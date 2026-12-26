@@ -91,25 +91,25 @@ func writeCaps(ctx context.Context, tx pgx.Tx, id int64, st CapState) error {
 	return err
 }
 
-// trimLog bounds a log (newest first) to MaxCapLog lines, dropping the
-// oldest REQUEST lines first: an agent's requests can push out only other
-// requests, never a person's grant, revoke or decline. Only when every line
-// left is a decision are the oldest decisions dropped.
+// trimLog bounds a log (newest first): its newest MaxCapRequestLog request
+// lines and its newest MaxCapDecisionLog decision lines (granted, revoked,
+// declined), each kind bounded apart, so an agent's requests never push out
+// a person's decision and decisions never push out the newest request: the
+// log always says who asked for what, and when.
 func trimLog(log []CapEvent) []CapEvent {
-	for len(log) > MaxCapLog {
-		drop := -1
-		for i := len(log) - 1; i >= 0; i-- {
-			if log[i].Action == "requested" {
-				drop = i
-				break
+	var out []CapEvent
+	req, dec := 0, 0
+	for _, e := range log {
+		if e.Action == "requested" {
+			if req++; req > MaxCapRequestLog {
+				continue
 			}
+		} else if dec++; dec > MaxCapDecisionLog {
+			continue
 		}
-		if drop < 0 {
-			drop = len(log) - 1
-		}
-		log = append(log[:drop:drop], log[drop+1:]...)
+		out = append(out, e)
 	}
-	return log
+	return out
 }
 
 // logged is st with e first in its log.
@@ -288,4 +288,28 @@ func removeCap(set []Capability, c Capability) []Capability {
 		}
 	}
 	return out
+}
+
+// CapRequestCounts is how many capability requests were made since a time:
+// on one page, on every page of that page's owner, and by one requester
+// (its label) across them.
+type CapRequestCounts struct {
+	Page, Owner, By int
+}
+
+// RecentCapabilityRequests counts the "requested" lines of the logs since
+// since — page id's, its owner's pages', and those whose requester is by —
+// as the caller reads them. The logs are the record: a restart forgets
+// nothing (each page keeps its newest MaxCapRequestLog requests, more than
+// any hourly limit counts on one page).
+func (s *PGStore) RecentCapabilityRequests(ctx context.Context, id int64, by string, since time.Time) (CapRequestCounts, error) {
+	var c CapRequestCounts
+	err := s.pool.QueryRow(ctx, `SELECT
+			count(*) FILTER (WHERE p.id = $1),
+			count(*),
+			count(*) FILTER (WHERE e->>'by' = $2)
+		FROM pages p, jsonb_array_elements(p.capability_log) e
+		WHERE p.owner_id = (SELECT owner_id FROM pages WHERE id = $1)
+			AND e->>'action' = 'requested' AND (e->>'at')::timestamptz > $3`, id, by, since).Scan(&c.Page, &c.Owner, &c.By)
+	return c, wrap("recent capability requests", err)
 }

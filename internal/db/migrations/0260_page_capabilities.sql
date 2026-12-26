@@ -11,9 +11,9 @@
 --       JSON: what it asked for that the page lacks, its reason, who asked,
 --       the owner card deciding it), or NULL for none. One at a time: a new
 --       request replaces it.
---   pages.capability_log      the newest 50 changes (pages.CapEvent as JSON,
---       newest first): who requested, granted, revoked or declined what, and
---       when.
+--   pages.capability_log      the newest 20 requests and the newest 50
+--       decisions (pages.CapEvent as JSON, newest first, each kind bounded
+--       apart): who requested, granted, revoked or declined what, and when.
 --
 -- Columns on an existing table: they inherit pages' row-level security and
 -- 0165's pages_team_guard (on a team's page only a manager changes them), as
@@ -54,4 +54,4 @@ ALTER TABLE public.pages ADD CONSTRAINT pages_capability_request_shape CHECK (
     OR (jsonb_typeof(capability_request) = 'object' AND pg_column_size(capability_request) <= 16384));
 ALTER TABLE public.pages DROP CONSTRAINT IF EXISTS pages_capability_log_shape;
 ALTER TABLE public.pages ADD CONSTRAINT pages_capability_log_shape CHECK (
-    jsonb_typeof(capability_log) = 'array' AND jsonb_array_length(capability_log) <= 50);
+    jsonb_typeof(capability_log) = 'array' AND jsonb_array_length(capability_log) <= 70);

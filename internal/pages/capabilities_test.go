@@ -2,6 +2,8 @@ package pages
 
 import (
 	"errors"
+
+	"golang.org/x/net/publicsuffix"
 	"regexp"
 	"strings"
 	"testing"
@@ -183,6 +185,9 @@ func TestAnAllowlistedOriginIsAnOriginAndNothingElse(t *testing.T) {
 		"https://example.test.evil.net": "https://example.test.evil.net",
 		"https://*.example.co.uk":       "https://*.example.co.uk",
 		"https://cdn.example.com:65535": "https://cdn.example.com:65535",
+		// No public suffix beneath them in the list muster links.
+		"https://*.cloudflare.com": "https://*.cloudflare.com",
+		"https://*.jsdelivr.net":   "https://*.jsdelivr.net",
 	} {
 		got, err := CanonicalOrigin(in, self)
 		if err != nil || got != want {
@@ -203,6 +208,10 @@ func TestAnAllowlistedOriginIsAnOriginAndNothingElse(t *testing.T) {
 		// list's ICANN and private sections), and ports that are none.
 		"https://localhost:8080", "https://dev.localhost", "https://*.localhost", "https://*.co.uk", "https://*.github.io",
 		"https://cdn.example.com:0", "https://cdn.example.com:65536", "https://cdn.example.com:99999",
+		// A wildcard over a domain with public suffixes BENEATH it, and names
+		// that resolve to the viewer's own machine or network.
+		"https://*.amazonaws.com", "https://*.nip.io", "https://127.0.0.1.nip.io", "https://lvh.me", "https://app.localtest.me",
+		"https://*.local", "https://*.lan", "https://*.home.arpa", "https://*.internal", "https://*.localdomain", "https://*.sslip.io",
 		// muster's own hosts, any port, or a wildcard over one.
 		"https://muster.example.test", "https://MUSTER.example.test:444", "https://pages.example.test", "https://*.example.test",
 		strings.Repeat("a", 190) + ".example.com",
@@ -291,5 +300,36 @@ func TestTheShellsOwnPolicyCombinesTheRecorderAndTheGrant(t *testing.T) {
 		if got := ShellPermissions(c.v); got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
+	}
+}
+
+// TestThePSLWitnessesAreTheLibrarys: every witness in pslWitnesses (the
+// generated file) is a public suffix by the golang.org/x/net/publicsuffix
+// muster links, lies beneath its key, and the list is not empty — so a stale
+// file is red the day the library drops a rule (rules it adds need
+// scripts/gen-psl-parents.py re-run).
+func TestThePSLWitnessesAreTheLibrarys(t *testing.T) {
+	if len(pslWitnesses) < 100 || pslWitnesses["amazonaws.com"] == "" {
+		t.Fatalf("CONTROL: %d witnesses, amazonaws.com's %q", len(pslWitnesses), pslWitnesses["amazonaws.com"])
+	}
+	unspelled := 0
+	for parent, rule := range pslWitnesses {
+		if rule == "-" {
+			unspelled++
+			continue
+		}
+		name := rule
+		if strings.HasPrefix(rule, "*.") {
+			name = "x" + rule[1:]
+		}
+		if got, _ := publicsuffix.PublicSuffix(name); got != name {
+			t.Errorf("%s's witness %s is not a public suffix here (%s)", parent, rule, got)
+		}
+		if !strings.HasSuffix(name, "."+parent) {
+			t.Errorf("%s's witness %s is not beneath it", parent, rule)
+		}
+	}
+	if unspelled > 3 {
+		t.Errorf("%d witnesses unspelled (the leak gate's lab names): check scripts/gen-psl-parents.py", unspelled)
 	}
 }

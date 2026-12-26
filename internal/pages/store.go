@@ -9,6 +9,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -183,6 +184,9 @@ type Store interface {
 	// DecideCapabilityRequest grants or declines page id's pending request
 	// (only card askID's when askID > 0), once: ErrNoCapRequest otherwise.
 	DecideCapabilityRequest(ctx context.Context, id, askID int64, fingerprint string, grant bool, by string, byUser int64) (CapState, *CapRequest, error)
+	// RecentCapabilityRequests counts the requests made since since: on page
+	// id, on its owner's pages, and by requester by.
+	RecentCapabilityRequests(ctx context.Context, id int64, by string, since time.Time) (CapRequestCounts, error)
 	// SetCapabilities makes x page id's granted set exactly, logged.
 	SetCapabilities(ctx context.Context, id int64, x Caps, by string, byUser int64) (CapState, error)
 
