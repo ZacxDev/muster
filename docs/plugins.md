@@ -3252,8 +3252,12 @@ instead of queueing it for a chief:
   neither where it runs nor the task in full: open the card in muster) nor
   from a mirrored session's `attention_answer`; and, like the task page's
   Start agent, only for an admin or an owner listed in
-  `MUSTER_CHIEF_DISPATCH_OWNERS`. When nothing starts, the card stays open and
-  says why. **Dismiss** closes the card; the task stays on the board.
+  `MUSTER_CHIEF_DISPATCH_OWNERS`: anyone else's card offers only **Dismiss**
+  and says the task stays on their board for one of their own sessions. The
+  task's hash is checked once, under the start's reservation lock, on the
+  read the agent's first message is built from. When nothing starts, the card
+  stays open and says why (a changed or gone task closes it: it could never
+  start). **Dismiss** closes the card; the task stays on the board.
 
 Such a task does not show as **Task to route**, and its event leaves the
 queue settled by muster (`settle_reason` *"muster: your chief is off — …"*):

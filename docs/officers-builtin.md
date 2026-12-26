@@ -1479,10 +1479,13 @@ officer may hand it to its owner's **chief**:
   agent's first message carries the officer's brief, as the owner approved
   it on the card. The card counts as the owner's card, so the officer's task
   may start from it, under the officer lane's caps (with no dispatch opt-in,
-  as with the chief on), never from the phone. When the start does not
-  happen (the host gone, a full lane) or the owner taps **Dismiss**, the
-  officer is queued its `handoff_not_started` item and may hand the task off
-  again.
+  as with the chief on), never from the phone. **Dismiss** is the owner's
+  no: the officer is queued its `handoff_not_started` item, but the hand-off
+  stays spent (as "Don't start" releases nothing with the chief on), so it
+  cannot offer the task again. When the start does not happen for another
+  reason (the task changed or is gone, the target gone, a full lane), the
+  hand-off is released, the card withdrawn, and the officer told it may hand
+  the task off again.
   On a server without the task-routing ledger the hand-off is refused as
   before, and the task stays on the board.
 - muster puts the hand-off to the chief **once**, as a turn in its default

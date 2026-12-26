@@ -10,8 +10,9 @@ import (
 )
 
 // TestAPluginCardStartsForAnAdminOrAListedOwnerOnly: as the task page's Start
-// agent, a plugin's card starts nothing for a member not listed in
-// MUSTER_CHIEF_DISPATCH_OWNERS (refused in plain words, the card open). An
+// agent, a plugin's card offers no Start agent to a member not listed in
+// MUSTER_CHIEF_DISPATCH_OWNERS — only Dismiss, in words that point at no
+// button they lack — and its Start agent, named anyway, starts nothing. An
 // officer's hand-off card needs no opt-in (TestAnOfficersHandOffCardStartsItsTask).
 func TestAPluginCardStartsForAnAdminOrAListedOwnerOnly(t *testing.T) {
 	h := newHoldFixtureOff(t)
@@ -21,9 +22,9 @@ func TestAPluginCardStartsForAnAdminOrAListedOwnerOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = h.srv.answerAskFrom(h.ownerCtx(time.Now()), ask.ID, ownerStartAgentOption, attention.AnswerSource{Via: attention.ViaBrowser})
-	if err == nil || !strings.Contains(err.Error(), taskStartNotAllowed) {
-		t.Fatalf("an unlisted member's Start agent: %v, want %q", err, taskStartNotAllowed)
+	if len(ask.Options) != 1 || ask.Options[0] != ownerStartDismiss || strings.Contains(ask.Question, "Start agent") {
+		t.Fatalf("an unlisted member's card: options %v, text %q; want Dismiss only and no Start agent", ask.Options, ask.Question)
 	}
+	_, _ = h.srv.answerAskFrom(h.ownerCtx(time.Now()), ask.ID, ownerStartAgentOption, attention.AnswerSource{Via: attention.ViaBrowser})
 	h.nothingStarted(t)
 }

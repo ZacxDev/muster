@@ -68,6 +68,7 @@ const (
 	taskStartNoTarget    = "Pick where the agent runs."
 	taskStartBusy        = "Muster is busy starting another agent. Try again in a moment."
 	taskStartFailed      = "The agent couldn't be started."
+	taskStartTaskChanged = "The task changed since this card was raised."
 	taskStartNotAllowed  = "Starting agents from the task page isn't turned on for your account. Ask your muster admin."
 	taskStartUnlinked    = "The agent started, but muster couldn't link it to this task. Find it under your agents."
 )
@@ -263,6 +264,9 @@ func (s *Server) taskStartProblem(ctx context.Context, in dispatchRequestIn, sen
 	}
 	if in.Repo != "" && s.connectedRepo(ctx, in.Repo) != "" {
 		return taskStartRepoMissing
+	}
+	if strings.Contains(sentence, heldTaskChangedSentence) {
+		return taskStartTaskChanged
 	}
 	if holdID != "" && sentence == fmt.Sprintf(dispatchApproveBusy, holdID) {
 		return taskStartBusy

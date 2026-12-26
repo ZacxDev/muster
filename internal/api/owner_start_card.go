@@ -121,10 +121,18 @@ func (s *Server) raiseOwnerStartCard(ctx context.Context, n notes.Note, card plu
 	if card.Repo == "" {
 		card.Repo = n.Repo
 	}
-	addendum += " " + ownerStartWhere(card)
 	card.TaskHash = handoffTaskHash(n)
-	a, err := s.askOwnerAboutTask(ctx, attention.Asker{System: true, Label: attention.SystemAskerLabel}, n, addendum,
-		ownerStartAgentOption, ownerStartDismiss)
+	options := []string{ownerStartAgentOption, ownerStartDismiss}
+	if card.Handoff == 0 && !s.ownerMayStart(ctx, n.OwnerID) {
+		// An owner Start agent is not offered to (taskStartAllowed): a card
+		// that only says so, with Dismiss — never a Start agent that could not
+		// start, nor a pointer to a button they do not have.
+		addendum = ownerNoStartAddendum(addendum)
+		options = []string{ownerStartDismiss}
+	} else {
+		addendum += " " + ownerStartWhere(card)
+	}
+	a, err := s.askOwnerAboutTask(ctx, attention.Asker{System: true, Label: attention.SystemAskerLabel}, n, addendum, options...)
 	if err != nil {
 		return attention.Ask{}, err
 	}
@@ -172,12 +180,14 @@ func (s *Server) ownerStartCardOf(ctx context.Context, id int64) (attention.Ask,
 // ordinary answer path, untouched), and for the card's Dismiss.
 func (s *Server) ownerStartForAnswer(ctx context.Context, id int64, answer string, src attention.AnswerSource) error {
 	if sameWords(answer) == ownerStartDismiss {
-		// A hand-off card dismissed: its officer is told nothing started
-		// (handoff_not_started), and may hand the task off again.
+		// A hand-off card dismissed: the owner's no. Its officer is told
+		// nothing started, and the hand-off stays SPENT (the chief-on rule:
+		// "Don't start" releases nothing), so it cannot offer the task again.
 		if a, card, ok := s.ownerStartCardOf(ctx, id); ok && card.Handoff > 0 && slices.ContainsFunc(a.Options, func(o string) bool {
 			return sameWords(o) == ownerStartDismiss
-		}) {
-			s.handoffNotStarted(ctx, a, handoffCard{ID: card.Handoff, Officer: card.Officer, TaskID: card.TaskID}, ownerStartDismissed)
+		}) && s.officerStore != nil {
+			s.tellHandoffNotStarted(s.officerPrincipal(context.WithoutCancel(ctx), a.Owner), a.Owner, card.Officer, card.Handoff, card.TaskID, a.ID,
+				ownerStartDismissed, false)
 		}
 		return nil
 	}
@@ -215,16 +225,15 @@ func (s *Server) ownerStartForAnswer(ctx context.Context, id int64, answer strin
 	}
 	n, err := s.ext.Notes.Get(ctx, a.TaskID)
 	if err != nil || n.OwnerID != a.Owner {
-		return errReleaseRefused("Not started: the task is gone.")
+		return s.ownerStartFailed(ctx, a, card, "the task is gone")
 	}
-	// 🔴 THE TASK THE CARD WAS RAISED FOR: an edit since refuses the start.
-	if card.TaskHash == "" || handoffTaskHash(n) != card.TaskHash {
-		return errReleaseRefused(ownerStartTaskChanged)
+	if card.Target == "" || card.TaskHash == "" {
+		return s.ownerStartFailed(ctx, a, card, "this server can't start an agent right now")
 	}
-	if card.Target == "" {
-		return errReleaseRefused(ownerStartNoTarget)
-	}
-	in := dispatchRequestIn{Target: card.Target, Repo: card.Repo, TaskID: n.ID}
+	// 🔴 THE TASK THE CARD WAS RAISED FOR: its hash rides with the start and is
+	// checked ONCE, under the reservation's lock (heldTaskChanged), on the
+	// read the agent's first message is built from.
+	in := dispatchRequestIn{Target: card.Target, Repo: card.Repo, TaskID: n.ID, TaskHash: card.TaskHash}
 	if card.Handoff > 0 {
 		// The officer's brief, relayed as the brief the owner approved
 		// (dispatchDoor.relay), as the chief-on hand-off card does.
@@ -232,15 +241,52 @@ func (s *Server) ownerStartForAnswer(ctx context.Context, id int64, answer strin
 	}
 	problem, _, agent := s.startTaskAgentThrough(ctx, ownerCardDispatchDoor(card.Handoff > 0), a.Owner, n, in)
 	if problem != "" && agent == "" {
-		if card.Handoff > 0 {
-			// The officer is told nothing started (and may hand the task off
-			// again); the card stays open for the owner to try again.
-			s.handoffNotStarted(ctx, a, handoffCard{ID: card.Handoff, Officer: card.Officer, TaskID: card.TaskID}, problem)
+		if problem == taskStartTaskChanged {
+			return s.ownerStartFailed(ctx, a, card, "the task changed since this card was raised")
 		}
-		return errReleaseRefused("Not started: " + problem)
+		if card.Handoff > 0 {
+			return s.ownerStartFailed(ctx, a, card, strings.TrimSuffix(cardWords(problem), "."))
+		}
+		return errReleaseRefused("Not started: " + cardWords(problem))
 	}
 	s.logger.Printf("owner start card: ask %d: started %s on task %d (%s)", id, agent, n.ID, in.Target)
 	return nil
+}
+
+// ownerStartFailed is a card's start that did not happen for a reason that is
+// not the owner's no (the task gone or changed, a target gone, a full lane):
+// for an officer's hand-off the hand-off is RELEASED and its officer told it
+// may hand the task off again, and the card is withdrawn — so the officer's
+// next hand-off is the one card about the task. A plugin's card stays open
+// for the owner to try again (or to dismiss), except for a changed or gone
+// task, which it can never start: withdrawn too. why is plain words.
+func (s *Server) ownerStartFailed(ctx context.Context, a attention.Ask, card plugins.OwnerStartCard, why string) error {
+	dead := card.Handoff > 0 || why == "the task is gone" || why == "the task changed since this card was raised"
+	if card.Handoff > 0 {
+		s.handoffNotStarted(ctx, a, handoffCard{ID: card.Handoff, Officer: card.Officer, TaskID: card.TaskID}, why)
+	}
+	if dead {
+		if _, err := s.cancelAsk(attention.WithCancelActor(context.WithoutCancel(ctx), attention.CancelledByAsker), a.ID); err != nil {
+			s.logger.Printf("owner start card: ask %d: withdraw after a start that did not happen: %v", a.ID, err)
+		}
+	}
+	msg := "Not started: " + why + "."
+	if dead {
+		msg += " This card is closed."
+		if card.Handoff > 0 {
+			msg += " Its officer was told, and may hand the task off again."
+		}
+	}
+	return errReleaseRefused(msg)
+}
+
+// cardWords is a start's plain-words problem as a card says it: never the task
+// page's "pick another one" (a card has nothing to pick).
+func cardWords(problem string) string {
+	if problem == taskStartRepoMissing {
+		return "That GitHub project isn't connected to muster. Connect it, then tap Start agent again."
+	}
+	return problem
 }
 
 // ownerStartSurfaceRefusal refuses a signed-in browser whose sign-in is stale:
@@ -266,6 +312,22 @@ func (s *Server) ownerStartStepUpWhy(ctx context.Context, a attention.Ask) strin
 		return ""
 	}
 	return OwnerStartCardStepUpWhy()
+}
+
+// ownerMayStart is taskStartAllowed for owner read with no request: an admin
+// (users.role) or an owner listed in MUSTER_CHIEF_DISPATCH_OWNERS.
+func (s *Server) ownerMayStart(ctx context.Context, owner int64) bool {
+	return owner > 0 && (chiefMayDispatch(s.ext, owner) || s.roleOf(ctx, owner) == authz.RoleAdmin)
+}
+
+// ownerNoStartAddendum is a card's text for an owner who may not start an
+// agent from muster: the task stays on the board, for one of their sessions.
+func ownerNoStartAddendum(addendum string) string {
+	const lead = " Your chief is off, so nothing will route it"
+	if i := strings.Index(addendum, lead); i >= 0 {
+		addendum = addendum[:i]
+	}
+	return addendum + " Your chief is off, so nothing will route it: it stays on your board, where one of your own sessions can pick it up. Dismiss closes this card."
 }
 
 // ownerStartWhere is where the card's Start agent starts one, in plain words.

@@ -251,6 +251,24 @@ type dispatchRequestIn struct {
 	WorkerPool string `json:"worker_pool"`
 	CCAccount  string `json:"cc_account"`
 	Clone      string `json:"clone"`
+	// TaskHash, set only by muster (an owner start card; never decoded from a
+	// caller's arguments), is the task's title-and-text hash the start must
+	// still match: checked under the reservation's lock (heldTaskChanged).
+	TaskHash string `json:"-"`
+}
+
+// heldTaskChangedSentence is the refusal of a held start whose task changed
+// since the card that asked for it was raised.
+const heldTaskChangedSentence = "the task changed since the card was raised"
+
+// heldTaskChanged is heldTaskChangedSentence when hold h binds a task hash
+// that task n no longer has, nil otherwise: the ONE check, read under the
+// reservation's lock (the read the agent's first message is built from).
+func heldTaskChanged(h heldDispatch, n notes.Note) error {
+	if h.TaskHash != "" && handoffTaskHash(n) != h.TaskHash {
+		return errTaskDispatch(heldTaskChangedSentence)
+	}
+	return nil
 }
 
 // heldDispatch is a hold's detail: the request exactly as it will start, and
@@ -281,6 +299,8 @@ type heldDispatch struct {
 	Prompt       string `json:"prompt,omitempty"`
 	PromptSHA256 string `json:"prompt_sha256"`
 	PromptBytes  int    `json:"prompt_bytes"`
+	// TaskHash binds the start to the task's text (dispatchRequestIn.TaskHash).
+	TaskHash string `json:"task_hash,omitempty"`
 }
 
 // heldDoorMCP is a hold's door: the owner's session over MCP. #487's card
@@ -649,7 +669,7 @@ func (s *Server) requestHold(ctx context.Context, d dispatchDoor, owner int64, i
 	}
 	h := heldDispatch{Door: d.door, Host: d.host, Session: d.session, SessionLabel: d.label,
 		Target: in.Target, Kind: kind, Model: model, Repo: in.Repo, Base: in.Base, TaskID: in.TaskID, Prompt: prompt,
-		PromptSHA256: promptDigest(prompt), PromptBytes: len(prompt), WorkerPool: in.WorkerPool, CCAccount: in.CCAccount}
+		PromptSHA256: promptDigest(prompt), PromptBytes: len(prompt), WorkerPool: in.WorkerPool, CCAccount: in.CCAccount, TaskHash: in.TaskHash}
 	if mr.Resolved {
 		h.ModelInput = mr.Input // the value as given, beside the id it resolved to
 	}
@@ -870,6 +890,9 @@ func (s *Server) approveHold(ctx context.Context, d dispatchDoor, owner int64, i
 			}
 			taskModel = tm.Model
 			recordDispatchModel(detail, tm)
+		}
+		if err := heldTaskChanged(h, n); err != nil {
+			return err
 		}
 		task = n
 		markDispatchLane(detail, n) // officer_lane.go: an officer's task is refused above

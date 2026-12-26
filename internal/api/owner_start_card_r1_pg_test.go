@@ -93,10 +93,13 @@ func TestAnOwnerStartCardIsBoundToItsTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, err = h.srv.answerAskFrom(h.ownerCtx(time.Now()), ask.ID, ownerStartAgentOption, attention.AnswerSource{Via: attention.ViaBrowser})
-	if err == nil || !strings.Contains(err.Error(), ownerStartTaskChanged) {
-		t.Fatalf("Start agent on an edited task: %v, want %q", err, ownerStartTaskChanged)
+	if err == nil || !strings.Contains(err.Error(), "the task changed since this card was raised") {
+		t.Fatalf("Start agent on an edited task: %v, want the task-changed refusal", err)
 	}
 	h.nothingStarted(t)
+	if a, _ := h.srv.ext.Attention.Get(h.asOwner, ask.ID); a.Status == attention.Open {
+		t.Errorf("a card whose task changed is still open: it can never start")
+	}
 }
 
 // TestAPluginTaskPlacedWithTheChiefOffLeavesTheQueue: the task event muster
@@ -199,6 +202,22 @@ func TestAHandOffCardTellsItsOfficerWhenNothingStarts(t *testing.T) {
 		}
 		if notStarted(handoff) != 1 {
 			t.Errorf("%s: %d handoff_not_started item(s) for hand-off %d, want one", c.name, notStarted(handoff), handoff)
+		}
+		// The officer offers the same task again: after the owner's Dismiss the
+		// hand-off stays spent (refused); after a start that did not happen it
+		// was released (taken), and the old card was withdrawn.
+		again := w.call("officer_task_handoff", string(b))
+		if c.answer == ownerStartDismiss && !isToolErr(again) {
+			t.Errorf("%s: a second hand-off of a dismissed task was taken: %s", c.name, again)
+		}
+		if c.answer == ownerStartAgentOption {
+			if isToolErr(again) {
+				t.Errorf("%s: a hand-off released by a failed start was refused: %s", c.name, again)
+			}
+			var open int
+			if err := w.f.pool.QueryRow(sys, `SELECT count(*) FROM attention_asks WHERE task_id = $1 AND status = 'open'`, task).Scan(&open); err != nil || open != 1 {
+				t.Errorf("%s: %d open cards on the task after a new hand-off (%v), want one", c.name, open, err)
+			}
 		}
 	}
 }

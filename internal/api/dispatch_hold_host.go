@@ -166,7 +166,7 @@ func (s *Server) requestHostHold(ctx context.Context, door dispatchDoor, owner i
 	}
 	h := heldDispatch{Door: door.door, Host: door.host, Session: door.session, SessionLabel: door.label,
 		Target: t.String(), Kind: hostHoldKind, Repo: canonical, Base: in.Base, TaskID: in.TaskID, Clone: clone, Prompt: prompt,
-		PromptSHA256: promptDigest(prompt), PromptBytes: len(prompt)}
+		PromptSHA256: promptDigest(prompt), PromptBytes: len(prompt), TaskHash: in.TaskHash}
 	hold, err := s.ext.ChiefDispatch.FileDispatchHold(ctx, h.detail())
 	if err != nil {
 		s.logger.Printf("dispatch_request: file the hold: %v", err)
@@ -252,6 +252,9 @@ func (s *Server) approveHostHold(ctx context.Context, d dispatchDoor, owner int6
 			return errTaskDispatch(fmt.Sprintf(dispatchApproveChanged, id, why))
 		case n.Repo != "" && !strings.EqualFold(n.Repo, h.Repo):
 			return errTaskDispatch(fmt.Sprintf(dispatchApproveChanged, id, fmt.Sprintf(dispatchRequestTaskRepo, h.TaskID, n.Repo)))
+		}
+		if err := heldTaskChanged(h, n); err != nil {
+			return err
 		}
 		task = n
 		markDispatchLane(detail, n)
