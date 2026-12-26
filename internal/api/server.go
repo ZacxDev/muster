@@ -520,6 +520,10 @@ type Server struct {
 	// (logPushOff). On a server with no push at all every notification is
 	// dropped, so it is said once rather than once per notification.
 	pushOffLogged atomic.Bool
+	// charterNoKeyLogged is the owners (int64 → true) whose missing model key
+	// the charter summary pass has logged since boot (logCharterSummaryPass):
+	// a configuration, said once per owner, not once per type per pass.
+	charterNoKeyLogged sync.Map
 	// personOwners remembers the owner ids known to be persons (never
 	// teams; users.kind never changes), so the push fan-out
 	// (teamPushRecipients) reads nothing for them after the first time.
