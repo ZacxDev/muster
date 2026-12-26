@@ -235,6 +235,14 @@ type Creator struct {
 	// pages. Set ONLY by internal/api token_asks.go, from the authenticated
 	// key.
 	APITokenID int64
+	// AsOwner is the page OWNER acting over their own API (a personal token:
+	// internal/api page_asset_api.go, POST /api/pages/{id}/assets) — not a
+	// creator. As a scope (creatorClause) it reaches the pages that owner
+	// owns, whoever made them, and ONLY when no creator is named: a Creator
+	// with any creator field set is scoped to that creator, AsOwner or not.
+	// It is never Valid, so no page is ever created by it. Set ONLY from an
+	// authenticated personal token's user.
+	AsOwner int64
 }
 
 // Valid reports whether c names exactly one creator.

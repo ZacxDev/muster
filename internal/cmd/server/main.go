@@ -32,6 +32,7 @@
 package server
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -1088,6 +1089,7 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		return nil, err
 	}
 	ext.PagesUploadBytes = cfg.PagesUploadBytes
+	applyPageAssetCaps(cfg)
 
 	srv := api.New(bus, cfg.authConfig(), logger)
 	srv.UseExtensions(ext)
@@ -2522,7 +2524,9 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 		l.Printf("shareable pages: ON (%s=1) — agents publish pages for their owner, and ask before a share link goes live unless the owner "+
 			"lets their agents share without asking (a per-owner Account setting); %s; "+
 			"links are served at %s<token>, sandboxed (an opaque origin, no page network); a page's files are kept under %s "+
-			"until it is deleted, %d bytes per page at most (%s)", envPages, reuse, pages.SharePrefix, uploads.PagePrefix, quota, envPagesUploadBytes)
+			"until it is deleted, %d bytes per page at most (%s); a page's author assets at most %d bytes each (%s), %d bytes (%s) and %d (%s) "+
+			"per page", envPages, reuse, pages.SharePrefix, uploads.PagePrefix, quota, envPagesUploadBytes,
+			pages.MaxAssetBytes, envPagesAssetMaxBytes, pages.MaxAssetBytesPerPage, envPagesAssetsMaxBytes, pages.MaxAssetsPerPage, envPagesAssetsMaxCount)
 	case a.cfg.Pages:
 		l.Printf("shareable pages: INERT — %s=1 but there is no database", envPages)
 	default:
@@ -3267,4 +3271,13 @@ func morningPlanUsageLine(ext api.Extensions) string {
 		return "NOT TRACKED (" + envCCUsagePoll + " is unset; the report says so)"
 	}
 	return "from the usage poll"
+}
+
+// applyPageAssetCaps sets the page asset caps in force from cfg (each 0 or
+// unset leaves its default): before the server serves a request.
+func applyPageAssetCaps(cfg config) {
+	pages.MaxAssetBytes, pages.MaxAssetBytesPerPage, pages.MaxAssetsPerPage =
+		cmp.Or(cfg.PagesAssetMaxBytes, pages.DefaultMaxAssetBytes),
+		cmp.Or(cfg.PagesAssetsMaxBytes, pages.DefaultMaxAssetBytesPerPage),
+		cmp.Or(cfg.PagesAssetsMaxCount, pages.DefaultMaxAssetsPerPage)
 }

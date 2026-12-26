@@ -64,6 +64,19 @@ questions, upload things, fill out a form etc."*
   > version and its keyed live data without a reload, through the shell's own
   > event stream (the frame still has no network to muster):
   > [pages.md](../pages.md#live-updates).
+  - **As built (page assets for real apps, migration 0260):** this non-goal is
+    being widened toward pages that are apps. A page's assets now carry its
+    code and media — JavaScript, CSS, fonts, WebAssembly, 3D models, audio,
+    video, data — up to 200 MiB each and 1 GiB a page (settings), so a library
+    like three.js runs as a page's asset. The frame still has no network and
+    its policy gained no source for it: the shell hands each asset over, a
+    script asset runs as an inline script of its text and a stylesheet as an
+    inline style element (what `'unsafe-inline'` already allowed the page's
+    own markup), a font as a `data:` URL. Only a video's **stream** needs a
+    source (`media-src <origin>/page-media/`), which neither this change nor the
+    capabilities add: the stream decision reads each page's own policy
+    (pages.PolicyFor), and no capability names that source yet. See the threat model's asset
+    rows.
 - **Viewer accounts.** A link is a bearer capability; there is no viewer
   sign-in, and v1 records no viewer identity beyond what they submit.
 - **Making page content safe.** It is untrusted and is kept away from muster.
@@ -517,6 +530,9 @@ label. Viewer data is never logged.
 | A link goes live while its page is being deleted | the delete's first step marks the page (`pages.links_closed_at`) under the row lock every link maker takes; from then on no link — an agent's, the owner's Share — is made on it | a failed delete leaves the page taking no new link until Delete is pressed again |
 | Prompt injection through responses | fenced DATA with a preface; the push carries no viewer text | the agent's own judgement |
 | Malicious uploads | sniffed type; served only through `SetServeHeaders` (attachment, sandbox CSP, `nosniff`); never inline on the shell or content | none known |
+| A page's asset is a page or a script of muster's origin (an SVG with a script, a JavaScript asset, HTML declared as text) | the type is SNIFFED (`pages.SniffAsset`): a declared type must be one the bytes may be, and HTML or any markup but SVG is no type at all; every asset response is its own type (never HTML), an **attachment**, `nosniff`, under `default-src 'none'; frame-ancestors 'none'; sandbox`, and refused unless the browser fetches it as the shell's fetch or a media element (`Sec-Fetch-Dest` `empty`, `video`, `audio`, or none) — so a `<script src>` or `<link>` of muster's own origin, a frame, or a navigation never gets its bytes | a client that sends no `Sec-Fetch-Dest` (an old browser, a script) gets the bytes, still an inert attachment; it is the shell's own fetch shape |
+| A page's script asset widens what a page can do | it runs as an INLINE script of its text, in the page's frame, under the page's unchanged policy (`'unsafe-inline'` let the page's own markup do the same); a stylesheet likewise; a font is a `data:` URL; the shell fetches only the version's own assets, by the two fixed routes, as before | equal to the page's own power: a 200 MiB asset can hold more code than a 256 KiB html block |
+| A video's stream (`/page-media/<cap>`) is a credential in the frame | the cap is an HMAC (the upload signing key, its own domain) over its kind, its user, its link or version, its page, its asset and a 4-hour expiry; each read re-checks the cap and re-reads, under the cap user's row-level security, that the asset is still the version's (a link's: the CURRENT version) and the link still LIVE, so a revoke ends it at once; only video and audio; served as every asset is, to a media element or a fetch only; an owner's cap is refused on the public pages listener; a link's counts against the link's read and byte limits, a range's length at a time (an open range at most 8 MiB). The mint and stream routes answer 404 until the frame's policy lets it play a stream. A stream alone is `Cross-Origin-Resource-Policy: cross-origin` (its reader, the sandboxed frame's `<video>`, has an opaque origin, which `same-origin` would refuse); every other asset response stays `same-origin` | a stream URL copied out of the frame plays that one video for up to 4 hours while its link is live — what the link itself already gives. The frame can play one only once its policy's `media-src` names the route: until the per-page capability adds it, nothing streams |
 | Exhaustion | [limits](../pages.md#limits) | bandwidth |
 | User B reaches user A's pages | RLS on all four tables; composite keys; the isolation walk covers every new route | none |
 | The shell's relay is abused | accepts only its own frame's messages and two ops; calls only two fixed routes, `credentials: 'omit'` | equal to the page's own power |

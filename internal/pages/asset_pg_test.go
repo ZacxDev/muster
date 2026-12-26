@@ -204,8 +204,11 @@ func TestAVersionKeepsItsAssetsAndTheirPageTakesThem(t *testing.T) {
 // WITH the new asset under the page row's lock: six 15 MiB assets (90 MiB),
 // then an 11 MiB one overshoots 100 MiB and is refused; a 10 MiB one lands it
 // exactly on 100 MiB and is taken; after that one byte is refused. AssetRoom
-// reports what is left.
+// reports what is left. The caps are the settings' (MUSTER_PAGES_ASSET_MAX_BYTES,
+// MUSTER_PAGES_ASSETS_MAX_BYTES), set here to 15 and 100 MiB.
 func TestAPagesAssetsAreCappedUnderItsLock(t *testing.T) {
+	defer func(one, all int64) { MaxAssetBytes, MaxAssetBytesPerPage = one, all }(MaxAssetBytes, MaxAssetBytesPerPage)
+	MaxAssetBytes, MaxAssetBytesPerPage = 15<<20, 100<<20
 	s, _ := pgStore(t)
 	two := asUser(2)
 	b, n := blocksOf(t, qBlocks)
