@@ -102,8 +102,21 @@ func NewPG(pool *pgxpool.Pool) *PG { return &PG{pool: pool} }
 
 var _ Store = (*PG)(nil)
 
+// sys is the scope every read and write of the lock runs in: the system
+// scope, the package's ONE authz.System site (authz's ledger names it).
+//
+// 🔴 WHY NOT THE ADMIN'S OWN PRINCIPAL. audit_log's row-level security lets a
+// person read only their own rows (0009's self_read), and the lock must see
+// EVERY admin's run — admin B's start must find admin A's, or two updates run
+// at once. The other way is a policy of its own (admins read the
+// muster.update.* rows), which needs a migration; the lock is instance-wide
+// state like instance_branding, whose store reads and writes it the same way
+// (branding.(*PG).Load and Apply). Only this package's three statements run
+// in it: the latest run (Object's rows only), its end, and the appends.
+func sys(ctx context.Context) context.Context { return authz.System(ctx) }
+
 func (s *PG) inLock(ctx context.Context, fn func(context.Context, pgx.Tx) error) error {
-	ctx = authz.System(ctx)
+	ctx = sys(ctx)
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
 		return err
@@ -162,7 +175,7 @@ func current(ctx context.Context, q querier) (Run, bool, error) {
 }
 
 func (s *PG) Current(ctx context.Context) (Run, bool, error) {
-	return current(authz.System(ctx), s.pool)
+	return current(sys(ctx), s.pool)
 }
 
 func (s *PG) Begin(ctx context.Context, by users.Actor, r Run, stale func(Run) bool) (Run, error) {

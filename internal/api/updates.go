@@ -615,7 +615,7 @@ func (s *Server) updateStarter(ctx context.Context, r updatelock.Run) string {
 	if u, ok := s.ext.Users.(interface {
 		ByID(ctx context.Context, id int64) (users.User, error)
 	}); ok {
-		if got, err := u.ByID(authz.System(ctx), r.By); err == nil {
+		if got, err := u.ByID(ctx, r.By); err == nil {
 			if got.DisplayName != "" {
 				return got.DisplayName
 			}
