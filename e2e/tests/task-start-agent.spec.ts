@@ -94,14 +94,19 @@ test("an open task's page offers Start agent in plain words, as a step-up form (
   const form = page.locator(`[data-task-start-form="${id}"]`);
   await expect(form).toBeVisible();
   await expect(form).toHaveAttribute('data-step-up-form', '');
-  await expect(form.getByLabel('Where it runs')).toBeVisible();
-  await expect(form.getByLabel('AI model')).toBeVisible();
+  // By name, not by label: a label's accessible name takes in its select's
+  // chosen option ("Another AI model …"), so a label match is ambiguous.
+  const where = form.locator('select[name="target"]');
+  await expect(where).toBeVisible();
+  await expect(form).toContainText('Where it runs');
+  await expect(where.locator('option')).not.toHaveCount(0);
+  await expect(form.locator('input[name="model"]')).toBeVisible();
   // The task names no GitHub project: the picker is offered, its list loaded
   // only once it is opened (never while the page renders).
   await expect(form.locator(`[data-task-start-repo="${id}"] [data-combobox-input]`)).toBeVisible();
   // Plain words only on the top layer: no target ids as text.
   await expect(form).not.toContainText('pod/');
-  await expect(form.getByRole('button', { name: 'Start' })).toBeVisible();
+  await expect(form.getByRole('button', { name: 'Start', exact: true })).toBeVisible();
   // The page carries the "Confirm it's you" dialog the form asks through.
   await expect(page.locator('#term-confirm')).toHaveCount(1);
 });
