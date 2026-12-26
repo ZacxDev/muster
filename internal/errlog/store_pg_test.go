@@ -32,7 +32,7 @@ func pgStore(t *testing.T) (*PG, *pgxpool.Pool) {
 	if err := db.Migrate(dbtest.AsOperator(ctx), pool, log.New(io.Discard, "", 0)); err != nil {
 		t.Fatalf("migrate: %v", err)
 	}
-	dbtest.OwnerExec(t, dsn, `TRUNCATE error_events`)
+	dbtest.OwnerExec(t, dsn, `TRUNCATE error_events, error_reports, error_report_state`)
 	return NewPG(pool), pool
 }
 
@@ -129,5 +129,64 @@ func TestPGTheTableIsBounded(t *testing.T) {
 	rows, _ := s.Rows(ctx, time.Time{}, 0)
 	if len(rows) != 2 {
 		t.Errorf("%d rows, want 2", len(rows))
+	}
+}
+
+// TestPGReportStateKeepsOneInstallID: the first Load makes the id, a second
+// keeps it; Save writes the progress and never the id.
+func TestPGReportStateKeepsOneInstallID(t *testing.T) {
+	s, _ := pgStore(t)
+	st := NewPGState(s)
+	ctx := context.Background()
+	a, err := st.Load(ctx)
+	if err != nil || !ValidInstallID(a.InstallID) || !a.LastSuccess.IsZero() {
+		t.Fatalf("first load %+v (%v)", a, err)
+	}
+	a.SentThrough, a.LastSuccess, a.LastAttempt, a.LastError = t0, t0.Add(time.Minute), t0.Add(time.Minute), "it answered 403"
+	a.InstallID = "0000000000000000000000000000000f"
+	if err := st.Save(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	b, err := NewPGState(s).Load(ctx)
+	if err != nil || b.InstallID == "0000000000000000000000000000000f" || !b.SentThrough.Equal(t0) || !b.LastSuccess.Equal(t0.Add(time.Minute)) || b.LastError != "it answered 403" {
+		t.Errorf("second load %+v (%v), first id %s", b, err, a.InstallID)
+	}
+}
+
+// TestPGIntakeKeepsAnInstallsLatestTotal: a report re-sent is the same row,
+// its count REPLACED; another install is another row; the stored message is
+// normalised and redacted; a member's principal sees nothing.
+func TestPGIntakeKeepsAnInstallsLatestTotal(t *testing.T) {
+	s, pool := pgStore(t)
+	in := NewPGIntake(s)
+	ctx := context.Background()
+	rep := func(install string, count int64) Batch {
+		return Batch{Format: ReportFormat, InstallID: install, Errors: []ReportedError{{Fingerprint: "0123456789abcdef", Source: SourceServer,
+			Kind: "http.500", Message: "GET /a/7 failed: token=" + fakeToken, Count: count, FirstSeen: t0, LastSeen: t0.Add(time.Minute), Version: "v1"}}}
+	}
+	const a, b = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+	for _, r := range []Batch{rep(a, 2), rep(a, 5), rep(b, 1)} {
+		if n, err := in.Take(ctx, r, t0.Add(time.Hour)); n != 1 || err != nil {
+			t.Fatalf("take: %d, %v", n, err)
+		}
+	}
+	rows, err := in.Rows(ctx, time.Time{})
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("%d rows (%v)", len(rows), err)
+	}
+	gs := GroupIntake(rows)
+	if len(gs) != 1 || gs[0].Installs != 2 || gs[0].Count != 6 || gs[0].Message != "GET <path> failed: token=«redacted»" {
+		t.Errorf("groups %+v", gs)
+	}
+	member := authz.WithPrincipal(context.Background(), authz.Principal{UserID: authz.OperatorUserID, Role: authz.RoleAdmin, Via: authz.ViaSession})
+	var n int
+	if err := pool.QueryRow(member, `SELECT count(*) FROM error_reports`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("a user principal sees %d rows (%v)", n, err)
+	}
+	if _, err := in.Take(ctx, Batch{Format: "other"}, t0); err == nil {
+		t.Error("a malformed report was taken")
+	}
+	if n, err := in.Prune(ctx, t0.Add(2*time.Hour)); n != 2 || err != nil {
+		t.Errorf("pruned %d (%v)", n, err)
 	}
 }

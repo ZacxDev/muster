@@ -3,14 +3,17 @@
 Every muster server with a database keeps a log of the errors it runs into:
 each problem once, with how many times it happened, when it was first and
 last seen, and the versions it was seen on. It is on by default and has no
-setting. **It never leaves the server on its own**: an admin reads it, and
-may save a copy to send on by hand.
+setting. **It never leaves the server unless you turn reporting on**
+([below](#sending-reports-to-the-muster-project)): an admin reads it, and may
+save a copy to send on by hand.
 
 - **Read it**: the **Errors** page (`/errors`, on the Account page under
   Server, for admins), or `muster errors list`
   ([cli.md](cli.md#reading-the-error-log)).
-- **Send it to someone**: `muster errors export > muster-errors.json`, read
-  it, then attach it to an issue or a message. Nothing else sends it.
+- **Send it to someone by hand**: `muster errors export > muster-errors.json`,
+  read it, then attach it to an issue or a message.
+- **Send it automatically, if you choose**: opt-in reporting
+  ([below](#sending-reports-to-the-muster-project)). Off by default.
 
 ## What is recorded, and where it comes from
 
@@ -74,6 +77,73 @@ last. **Details** opens the rest: the error's own message, its kind and
 source, where in the code, when first seen, the muster, muster-mirror and
 Claude Code versions, and one line per row (per version, and per connected
 computer for a mirror's errors). A failed answer links to the Answers page.
+
+## Sending reports to the muster project
+
+**Off by default.** Set both lines in `.env` (or the server's environment)
+and restart, and the server sends its error log's new groups to an intake,
+another muster server, every 15 minutes:
+
+```sh
+MUSTER_ERROR_REPORT_URL=https://<intake>/api/error-reports
+MUSTER_ERROR_REPORT_TOKEN=<the intake's error-report access key>
+```
+
+The installer (`install.sh`) offers it on a fresh install, when its release
+names an intake, and asks first (`MUSTER_ERROR_REPORTS=yes` or `no` answers
+without asking; with no terminal it stays off). `muster doctor` offers it
+again on its `error-reports` line, and once it is on, says when the last
+report succeeded or why the last one failed. The boot log's `error reports:`
+line says whether it is on and to which host. Remove the two lines (and
+restart) to turn it off.
+
+**Exactly what is sent**, per error and version
+(`internal/errlog` `ReportedError`):
+
+| field | what it is |
+|---|---|
+| `fingerprint` | the group key: 16 hex digits of a hash |
+| `source`, `kind` | where it was seen (`server`, `mirror`, `browser`, `job`) and its stable code (`http.500`, `mirror.tunnel.lost`, …) |
+| `location` | where in muster's code: a function name or a route pattern |
+| `message` | the error's text, **as stored (secrets already removed), then with every id, number, file path, address, URL, email and quoted value replaced** by a placeholder (`open <path>: …`) |
+| `count`, `first_seen`, `last_seen` | how many times on this install, and when |
+| `version`, `mirror_version`, `claude_version` | the muster, muster-mirror and Claude Code versions it was seen on |
+
+and, once per report, `install_id`, a random id this server makes the first
+time it reports and uses for nothing else (not the usage ping's), and this
+server's muster `version`.
+
+**Never sent**: a connected computer's name (a row's origin), a user, an
+email, an address, a prompt, a transcript, a question or an answer, a token,
+or a message's raw text. The reporter reads the table every 15 minutes and
+sends only the groups seen since its last successful report, at most 200 per
+request, backing off (one minute, doubling, at most six hours) when the
+intake does not take them; it never runs on a request's path.
+
+## Running an intake
+
+Any muster server with a database is an intake: it takes reports at `POST
+/api/error-reports`, from a key of the **error-report** scope only (a
+full-access key is refused there, and the error-report key reaches nothing
+else; [auth.md](auth.md), "Token scopes"). To run one:
+
+1. On the intake, an admin mints an access key with **Send error reports to
+   this server only** on the Access keys page.
+2. The reporting installs set `MUSTER_ERROR_REPORT_URL` to
+   `https://<intake>/api/error-reports` and `MUSTER_ERROR_REPORT_TOKEN` to
+   that key.
+3. Read the reports on the intake's **Error reports** page
+   (`/admin/error-reports`, admins): one line per error across installs —
+   "3 installs hit this on v0.400.0", how many times in all — and, behind
+   Details, the message, kind and code location, and each version with its
+   installs and its muster-mirror and Claude Code versions.
+
+The intake checks every report: its format, the install id's shape, at most
+200 errors and 512 KiB, each error's source, kind and fingerprint; it redacts
+and normalises each message again, keeps an install's **latest** count for a
+row (a report sent twice counts once), and takes at most 20 reports an hour
+from one install. It holds at most 50000 rows and deletes a row 90 days after
+it was last received. It keeps no request address.
 
 ## See also
 

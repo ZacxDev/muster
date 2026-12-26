@@ -208,6 +208,14 @@ const OfficerItemsReadTokenRefusal = "an officer-items-read token reaches only "
 const OfficerItemsReadScopeRefusal = "this route takes an officer-items-read token (request one with `muster token request --scope officer-items-read`): " +
 	"no other token reaches it, so what it reads is always the one officer the key was approved for"
 
+// ErrorReportTokenRefusal is the 403 body an error-report token gets on any
+// route other than the intake's.
+const ErrorReportTokenRefusal = "an error-report token reaches only POST " + apiErrorReportsPath + "; use a full-access token for anything else"
+
+// ErrorReportScopeRefusal is the 403 body every OTHER token (a full one
+// included) gets on the intake's route.
+const ErrorReportScopeRefusal = "this route takes an error-report token (an admin mints one on " + accountTokensPath + "): no other token reaches it"
+
 // taskDeliveryAPIRoutesText is the task-delivery scope's routes, as its words name them.
 const taskDeliveryAPIRoutesText = "POST /api/tasks/{id}/attachments, POST /api/tasks/{id}/comments and PATCH /api/tasks/{id}/status"
 
@@ -222,6 +230,8 @@ func scopedTokenRefusal(scope, pattern string) string {
 		return OfficerRelayScopeRefusal
 	case officerItemsReadRoutes[pattern]:
 		return OfficerItemsReadScopeRefusal
+	case errorReportRoutes[pattern]:
+		return ErrorReportScopeRefusal
 	case explicitScopeRoutes[pattern]:
 		return AgentCreateScopeRefusal
 	case scope == apitokens.ScopeOwnerAsks:
@@ -238,6 +248,8 @@ func scopedTokenRefusal(scope, pattern string) string {
 		return ContentSetsTokenRefusal
 	case scope == apitokens.ScopeTaskDelivery:
 		return TaskDeliveryTokenRefusal
+	case scope == apitokens.ScopeErrorReport:
+		return ErrorReportTokenRefusal
 	}
 	return ScopedTokenRefusal
 }
@@ -280,7 +292,15 @@ var tokenScopeRoutes = map[string]map[string]bool{
 	// read the key's ONE bound officer's items, and nothing else. ONLY this
 	// scope reaches it (explicitScopeRoutes).
 	apitokens.ScopeOfficerItemsRead: officerItemsReadRoutes,
+	// The error-report scope (migration 0259, error_reports.go): an
+	// install's report to this server's error-log intake, and nothing else.
+	// ONLY this scope reaches it (explicitScopeRoutes).
+	apitokens.ScopeErrorReport: errorReportRoutes,
 }
+
+// errorReportRoutes is the error-report scope's ONE route, the one list both
+// tokenScopeRoutes and explicitScopeRoutes read.
+var errorReportRoutes = map[string]bool{"POST " + apiErrorReportsPath: true}
 
 // officerItemsReadRoutes is the officer-items-read scope's ONE route, the one
 // list both tokenScopeRoutes and explicitScopeRoutes read.
@@ -315,6 +335,11 @@ var explicitScopeRoutes = func() map[string]bool {
 	// An officer-items-read key reads the one officer it was approved for; a
 	// full key names no officer, so it is refused that route too.
 	for p := range officerItemsReadRoutes {
+		m[p] = true
+	}
+	// An error-report key is an intake's door for OTHER installs' reports; a
+	// full key is a person's, and is refused it so the two are never one.
+	for p := range errorReportRoutes {
 		m[p] = true
 	}
 	return m
@@ -522,6 +547,7 @@ const (
 	scopeLabelOwnerAsks    = "Ask you and keep its own pages only"
 	scopeLabelOfficerRelay = "Relay between two officers only"
 	scopeLabelOfficerItems = "Read one officer's items only"
+	scopeLabelErrorReport  = "Send error reports to this server only"
 )
 
 // The access keys page's words (the jargon audit's F080, F091–F094): an
@@ -543,7 +569,8 @@ var accessKeyScopesCode = scopeLabelFull + ": every route you can use\n" +
 	scopeLabelTaskDelivery + ": " + taskDeliveryAPIRoutesText + "\n" +
 	scopeLabelOwnerAsks + ": " + tokenAsksRoutesText + "\n" +
 	scopeLabelOfficerRelay + " (requested by a machine, never minted here): " + tokenRelayRoutesText + "\n" +
-	scopeLabelOfficerItems + " (requested by a machine, never minted here): " + tokenOfficerItemsRoutesText
+	scopeLabelOfficerItems + " (requested by a machine, never minted here): " + tokenOfficerItemsRoutesText + "\n" +
+	scopeLabelErrorReport + " (for other installs to send this server their error reports): POST " + apiErrorReportsPath
 
 // scopeLabel is how the token list names a stored scope. An agent-create token
 // is never shown as a bar token.
@@ -565,6 +592,8 @@ func scopeLabel(scope string) string {
 		return scopeLabelOfficerRelay
 	case apitokens.ScopeOfficerItemsRead:
 		return scopeLabelOfficerItems
+	case apitokens.ScopeErrorReport:
+		return scopeLabelErrorReport
 	}
 	return scopeLabelSummary
 }
@@ -620,6 +649,8 @@ func (s *Server) renderAccountTokens(w http.ResponseWriter, r *http.Request, cod
 ` + scopeLabelTaskDelivery + `</label>
 <label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeOwnerAsks + `" class="h-5 w-5 shrink-0">
 ` + scopeLabelOwnerAsks + `</label>
+<label class="flex min-h-[44px] items-center gap-2 text-sm text-fg"><input type="radio" name="scope" value="` + apitokens.ScopeErrorReport + `" class="h-5 w-5 shrink-0">
+` + scopeLabelErrorReport + `</label>
 </fieldset>
 <div class="flex items-center gap-1"><p class="text-xs text-fg2">Each kind of key reaches only what its name says.</p>` +
 		ui.InfoSheetHTML(ui.InfoSheet{ID: "tokens-scopes", Label: "What each kind of access key reaches", Heading: "What each key reaches",

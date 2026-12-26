@@ -302,6 +302,9 @@ type app struct {
 	// (internal/errlog): with a database, always. nil without one.
 	errorLog   *errlog.Recorder
 	errorStore errlog.Store
+	// errorReporter sends the error log to an intake (errorreport.go): nil
+	// — the default — unless MUSTER_ERROR_REPORT_URL is set.
+	errorReporter *errlog.Reporter
 	// connect is the second listener that serves ONLY the agent-facing connector
 	// surface (api.OnlyConnectSurface); nil unless MUSTER_CONNECT_PORT is set.
 	connect *http.Server
@@ -1026,9 +1029,15 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		// with a database, always, on this server only. Its recorder is the
 		// process's default too, for the chokepoints with no server at hand
 		// (a goroutine's or a loop's recovered panic).
-		a.errorLog, a.errorStore = errlog.NewRecorder(api.BuildVersion, logger.Printf), errlog.NewPG(a.pool)
+		errPG := errlog.NewPG(a.pool)
+		a.errorLog, a.errorStore = errlog.NewRecorder(api.BuildVersion, logger.Printf), errPG
 		errlog.SetDefault(a.errorLog)
 		ext.ErrorLog, ext.ErrorStore = a.errorLog, a.errorStore
+		// Opt-in reporting (errorreport.go): nil unless MUSTER_ERROR_REPORT_URL
+		// is set. And this server as an intake for other installs' reports:
+		// with a database, always (a key of the error-report scope opens it).
+		a.errorReporter = buildErrorReporter(cfg, errPG, errlog.NewPGState(errPG), logger)
+		ext.ErrorReporter, ext.ErrorIntake = a.errorReporter, errlog.NewPGIntake(errPG)
 	}
 	var mirrorSvc *mirror.Service
 	if cfg.Mirror && a.pool != nil {
@@ -1671,6 +1680,11 @@ func (a *app) startBackgroundLoops(ctx context.Context) {
 	if a.errorLog != nil {
 		a.loop(ctx, "a.errorLog.Run", func(ctx context.Context) { a.errorLog.Run(ctx, a.errorStore) })
 	}
+	// Opt-in error reports (errorreport.go): only when MUSTER_ERROR_REPORT_URL
+	// is set.
+	if a.errorReporter != nil {
+		a.loop(ctx, "a.errorReporter.Run", func(ctx context.Context) { a.errorReporter.Run(ctx, nil) })
+	}
 	// 🔴 THE KICKOFF DELIVERER IS STARTED BEFORE THE pool GUARD, AND THE ORDER IS
 	// NOT INCIDENTAL. It exists only when the adapter was told a kickoff is
 	// deliverable, which already implies a store (buildAgentPlane refuses a
@@ -2022,6 +2036,8 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 	// The anonymous usage ping (usageping.go), in both directions, and how
 	// to turn it off.
 	l.Print(usagePingBannerLine(a.cfg, a.pool != nil))
+	// Opt-in error reports (errorreport.go): ON and where to, or OFF.
+	l.Print(errorReportBannerLine(a.cfg, a.pool != nil))
 
 	// The dial guard (internal/safedial), in both directions. It reads the
 	// WIRED guard (ext.DialGuard, set from config.dialGuard), not the variable.

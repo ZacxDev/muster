@@ -298,6 +298,9 @@ var bannerLedger = []string{
 	// deploy mode <mode> …)` or `usage ping: OFF (<why>)`
 	// (TestTheBannerAndRegistrySayWhetherTheUsagePingRuns).
 	envUsagePing,
+	// Opt-in error reports (errorreport.go): the `error reports:` line, ON
+	// naming the intake's host or OFF naming why.
+	envErrorReportURL,
 	// The Agents list's Idle section: one line in both directions (ON with the
 	// threshold / OFF).
 	envAgentsIdleAfter,
@@ -521,6 +524,8 @@ var bannerLedger = []string{
 var bannerExempt = map[string]string{
 	envOIDCClientSecretFile: "a _FILE twin (secretfiles.go): it only says where its variable's value is read from, and the value it " +
 		"yields is announced on that variable's own line (the single sign-on line, ON or OFF); an unreadable file refuses boot",
+	envErrorReportToken: "a credential: never printed; the `error reports: ON` line it completes names the intake's host only " +
+		"(envErrorReportURL is ledgered)",
 	envUsagePingURL: "the collector's host is printed on the `usage ping: ON` line, whichever URL is in force (the default's " +
 		"or this one's); off, nothing is sent, so where it would go is not the state — and a malformed URL refuses boot",
 	envUsagePingDeploy: "set by deploy/docker-compose.yml, never by an operator: its value is printed on the `usage ping: ON` " +
@@ -953,6 +958,8 @@ func bannerBothDirections(t *testing.T) (onOut, offOut string) {
 		// The usage ping: on here (with the pool below); undecided, so off,
 		// in the OFF render.
 		UsagePing: usageping.Decision{On: true},
+		// Opt-in error reports: on here (with the pool below); unset, off.
+		ErrorReportURL: "https://intake.example.test/api/error-reports", ErrorReportToken: "mst_banner-test",
 
 		AgentProvisioner: provisionerNoop,
 		AgentImageRepo:   "registry.example.test/muster/agent-runtime",
