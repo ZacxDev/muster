@@ -558,7 +558,7 @@ RULES: list[tuple[str, str, str]] = [
         # a public host's tail matched on its own (`ecr.aws/...` inside
         # `public.ecr.aws/...`), so every allowed multi-label host was refused.
         r"(?<![A-Za-z0-9.-])(?!(?:ghcr\.io|docker\.io|quay\.io|registry\.k8s\.io|gcr\.io|"
-        r"public\.ecr\.aws|mcr\.microsoft\.com)\b)"
+        r"mirror\.gcr\.io|public\.ecr\.aws|mcr\.microsoft\.com)\b)"
         r"[a-z0-9][a-z0-9.-]*\.[a-z]{2,}(?::\d+)?/[a-z0-9._/-]+:[A-Za-z0-9._-]+",
         "a container image on a registry that is not a public one — it names "
         "private infrastructure and the image will not pull for anyone else",
@@ -1163,6 +1163,9 @@ ALLOWED_CONTROLS = [
     ("        image: public.ecr.aws/docker/library/postgres:16-alpine",
      "a PUBLIC registry on the allow-list whose host has three labels: its tail "
      "`ecr.aws/...` must not be read as a host of its own"),
+    ("        image: mirror.gcr.io/library/postgres:16-alpine",
+     "Google's PUBLIC mirror of Docker Hub, named exactly: any other "
+     "`*.gcr.io` host is still refused"),
     ("image: mcr.microsoft.com/dotnet/runtime:8.0",
      "a PUBLIC registry on the allow-list whose tail `microsoft.com/...` is "
      "itself host-shaped"),

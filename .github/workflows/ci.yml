@@ -377,7 +377,7 @@ jobs:
     # Docker socket.
     services:
       postgres:
-        image: public.ecr.aws/docker/library/postgres:16-alpine  # Docker Hub's official image, byte-identical manifest; runners' Docker Hub pulls failed auth 2026-12-16
+        image: mirror.gcr.io/library/postgres:16-alpine  # Docker Hub's official image through Google's mirror, same manifest digest; Docker Hub refused runners' pulls, then ECR Public ("Data limit exceeded")
         env:
           POSTGRES_USER: muster
           POSTGRES_PASSWORD: muster
@@ -1274,7 +1274,7 @@ jobs:
         leg: [1, 2, 3, 4]
     services:
       postgres:
-        image: public.ecr.aws/docker/library/postgres:16-alpine  # Docker Hub's official image, byte-identical manifest; runners' Docker Hub pulls failed auth 2026-12-16
+        image: mirror.gcr.io/library/postgres:16-alpine  # Docker Hub's official image through Google's mirror, same manifest digest; Docker Hub refused runners' pulls, then ECR Public ("Data limit exceeded")
         env:
           POSTGRES_USER: muster
           POSTGRES_PASSWORD: muster
@@ -1460,7 +1460,7 @@ jobs:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: public.ecr.aws/docker/library/postgres:16-alpine  # Docker Hub's official image, byte-identical manifest; runners' Docker Hub pulls failed auth 2026-12-16
+        image: mirror.gcr.io/library/postgres:16-alpine  # Docker Hub's official image through Google's mirror, same manifest digest; Docker Hub refused runners' pulls, then ECR Public ("Data limit exceeded")
         env:
           POSTGRES_USER: muster
           POSTGRES_PASSWORD: muster
