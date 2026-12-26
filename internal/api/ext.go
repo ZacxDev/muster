@@ -11,6 +11,7 @@ import (
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/apitokens"
 	"github.com/ZacxDev/muster/internal/askattempt"
+	"github.com/ZacxDev/muster/internal/errlog"
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/branding"
 	"github.com/ZacxDev/muster/internal/ccfailover"
@@ -532,6 +533,14 @@ type Extensions struct {
 	// card, and the Answers page (answers_page.go). nil (no database) records
 	// nothing and the page answers 404.
 	AskAttempts askattempt.Store
+
+	// ErrorLog is where the chokepoints hand an error in (internal/errlog,
+	// migration 0258; errors.go): its queue, written by its own goroutine.
+	// nil hands them to errlog.Default (none: recorded nowhere). ErrorStore
+	// is the same log read back — the Errors page, GET /api/errors, the
+	// retention sweep; nil (no database) and the page says so.
+	ErrorLog   *errlog.Recorder
+	ErrorStore errlog.Store
 
 	// FleetReport is the fleet-report request's configuration
 	// (MUSTER_FLEET_REPORT_SENDERS, MUSTER_FLEET_REPORT_PATHS;

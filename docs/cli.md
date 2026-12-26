@@ -26,6 +26,7 @@ The verb set is pinned in two places:
 | setup | `doctor` ([below](#muster-doctor)) |
 | scheduled host jobs | `job list`, `job runs <name>`, `job run <name>`, `job pause <name>`, `job resume <name>`, `job forget <host> <name>` (the jobs your machines declare, their runs, run one now, pause or resume one's schedule, forget one of a machine that is gone: [host-jobs.md](host-jobs.md#reading-and-running-jobs-muster-job)) |
 | the ask log | `asks log`, `asks summary` (what your agents asked you, how you answered, how long it took: [below](#reading-the-ask-log)) |
+| the error log | `errors list`, `errors export` (what went wrong on this server, grouped and counted; admins: [below](#reading-the-error-log)) |
 | the fleet report | `fleet-report [--since D] [--until D] [--json]` (what each of your sessions worked on, with no chief turn: [below](#the-fleet-report-with-no-chief-turn)) |
 | chief nudges | `nudge next` (a host's oldest chief-nudge notice as a tmux target: [below](#jumping-to-a-chief-nudge)) |
 | several servers | `tenant list`, `tenant current`, `tenant use`, `tenant add`, `tenant remove` ([below](#several-servers-tenants)) |
@@ -407,6 +408,28 @@ muster asks log --kind plain_text --answered-by owner --since 7d | jq -r '.asks[
   it); and the usual codes otherwise.
 - **Credential:** a **personal** token (`mst_…`). The log is a person's own;
   the hook token acts as the machine user and is refused.
+
+## Reading the error log
+
+`errors list` reads `GET /api/errors` — the [error log](errors.md)'s groups,
+the most recently seen first, each with its rows — and `errors export` reads
+`GET /api/errors/export`: the same groups as one bundle (`"format":
+"muster-errors/1"`) without the rows, so a connected computer's name is not in
+it. Both take `--since` (`7d` by default; `36h`, `30d` or an RFC 3339 time).
+
+```sh
+muster errors list --since 1d
+muster errors export --since 30d > muster-errors.json
+```
+
+- **stdout** is the server's JSON and nothing else (there is no `--json`
+  flag: there is no other stdout); **stderr** has one line per group (`errors
+  list`) or how many groups the bundle holds (`errors export`).
+- **Exit status:** 0; **3** for a credential that is not an admin's personal
+  token; **4** when the server keeps no error log (no database); 2 for a
+  `--since` the server cannot read; the usual codes otherwise.
+- **Credential:** an **admin's** personal token (`mst_…`): the log is the
+  server's, not a person's.
 
 ## The fleet report with no chief turn
 

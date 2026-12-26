@@ -27,6 +27,7 @@ import (
 	"github.com/ZacxDev/muster/internal/chiefusage"
 	"github.com/ZacxDev/muster/internal/clientaddr"
 	"github.com/ZacxDev/muster/internal/connectors"
+	"github.com/ZacxDev/muster/internal/errlog"
 	"github.com/ZacxDev/muster/internal/fleet"
 	"github.com/ZacxDev/muster/internal/flows"
 	"github.com/ZacxDev/muster/internal/focus"
@@ -178,6 +179,8 @@ func fullyWiredServer(t *testing.T) *Server {
 		MorningReport: &MorningReport{Store: struct{ morning.Store }{}},
 		ChiefUsage:    struct{ chiefusage.Store }{},
 		AskAttempts:   &askattempt.Mem{},
+		ErrorLog:      errlog.NewRecorder("v-test", nil),
+		ErrorStore:    &errlog.Mem{},
 		FleetReport: &FleetReport{Senders: plugins.SenderList{"standup-desk/report-ask": true},
 			Paths: plugins.FleetReportPaths{"/srv/example-work"}, Replies: stubMusterReplier{}},
 		// NON-ZERO on purpose: an empty allowlist is the feature off.

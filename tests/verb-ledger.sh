@@ -78,6 +78,8 @@ content-set policy ls
 content-set policy put
 content-set put
 doctor
+errors export
+errors list
 fleet-report
 flow cancel
 flow enqueue

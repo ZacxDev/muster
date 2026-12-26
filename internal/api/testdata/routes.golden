@@ -98,6 +98,8 @@ GET /api/device/decisions/{id}/media/{sha256}
 GET /api/device/web
 GET /api/directories
 GET /api/doctor
+GET /api/errors
+GET /api/errors/export
 GET /api/fleet-report
 GET /api/flows/jobs
 GET /api/flows/jobs/{id}
@@ -160,6 +162,7 @@ GET /brand/icon-512.png
 GET /brand/logo.png
 GET /connectors
 GET /embed/preview-chat
+GET /errors
 GET /events
 GET /f/{id}
 GET /favicon.ico
@@ -619,6 +622,7 @@ POST /teams/{id}/officers/defs/{officer}
 POST /teams/{id}/officers/types/{key}
 POST /teams/{id}/plugins
 POST /teams/{id}/plugins/{plugin}/revoke
+POST /telemetry/errors
 POST /telemetry/faro
 POST /transcribe
 POST /ui/agents/{name}/chat-presence

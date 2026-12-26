@@ -1,0 +1,133 @@
+package errlog
+
+import (
+	"context"
+	"io"
+	"log"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/db"
+	"github.com/ZacxDev/muster/internal/dbtest"
+)
+
+// The error log on a real Postgres: counting into one row, the versions as
+// separate rows of one group, the redaction, the bound, the retention sweep,
+// and that a user's principal reads and writes nothing (scope_all).
+
+func pgStore(t *testing.T) (*PG, *pgxpool.Pool) {
+	t.Helper()
+	dsn := dbtest.DSN(t)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	t.Cleanup(cancel)
+	pool, err := db.Connect(ctx, dsn)
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	t.Cleanup(pool.Close)
+	if err := db.Migrate(dbtest.AsOperator(ctx), pool, log.New(io.Discard, "", 0)); err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	dbtest.OwnerExec(t, dsn, `TRUNCATE error_events`)
+	return NewPG(pool), pool
+}
+
+func TestPGCountsRedactsAndGroups(t *testing.T) {
+	s, _ := pgStore(t)
+	ctx := context.Background()
+	ev := func(win, version string, at time.Time) Event {
+		return Event{At: at, Source: SourceMirror, Kind: "mirror.connect", Message: "dial " + win + ": token=" + fakeToken,
+			Location: "internal/mirrorhost.(*Client).Run", Version: version, MirrorVersion: "v1.2.0", ClaudeVersion: "2.1.0", Origin: "ws"}
+	}
+	n, err := s.Record(ctx, []Event{ev("@1", "v1", t0), ev("@2", "v1", t0.Add(time.Minute)), ev("@3", "v2", t0.Add(2*time.Minute)),
+		{Source: "nowhere", Kind: "x"}})
+	if err != nil || n != 3 {
+		t.Fatalf("recorded %d (%v), want 3", n, err)
+	}
+	rows, err := s.Rows(ctx, time.Time{}, 0)
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("%d rows (%v), want 2", len(rows), err)
+	}
+	for _, r := range rows {
+		if strings.Contains(r.Message, "AbCdEf") || !strings.Contains(r.Message, "«redacted»") {
+			t.Errorf("message %q: not redacted", r.Message)
+		}
+	}
+	gs := GroupRows(rows)
+	if len(gs) != 1 || gs[0].Count != 3 || !gs[0].FirstSeen.Equal(t0) || !gs[0].LastSeen.Equal(t0.Add(2*time.Minute)) {
+		t.Fatalf("groups %+v", gs)
+	}
+	g := gs[0]
+	if strings.Join(g.Versions, ",") != "v2,v1" || g.Rows[1].Count != 2 || g.Rows[1].Message != "dial @2: token=«redacted»" ||
+		g.Rows[0].ClaudeVersion != "2.1.0" || g.Rows[0].Origin != "ws" || g.Kind != "mirror.connect" || g.Source != SourceMirror {
+		t.Errorf("group %+v", g)
+	}
+	// An earlier time moves first_seen back and leaves last_seen.
+	if _, err := s.Record(ctx, []Event{ev("@9", "v1", t0.Add(-time.Hour))}); err != nil {
+		t.Fatal(err)
+	}
+	gs, _ = Groups(ctx, s, time.Time{})
+	if !gs[0].FirstSeen.Equal(t0.Add(-time.Hour)) || !gs[0].LastSeen.Equal(t0.Add(2*time.Minute)) || gs[0].Count != 4 {
+		t.Errorf("after an earlier event: %+v", gs[0])
+	}
+
+	// Retention: by last_seen.
+	if n, err := s.Prune(ctx, t0.Add(90*time.Second)); err != nil || n != 1 {
+		t.Errorf("pruned %d (%v), want 1 (the v1 row)", n, err)
+	}
+}
+
+// TestPGAUserPrincipalReadsAndWritesNothing: the table is the system's. A
+// member's principal, and an admin's, see no row and cannot insert one: only
+// errlog's own system scope can (the admin check is the page's, in Go).
+func TestPGAUserPrincipalReadsAndWritesNothing(t *testing.T) {
+	s, pool := pgStore(t)
+	if _, err := s.Record(context.Background(), []Event{{At: t0, Source: SourceServer, Kind: "http.500", Message: "m"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, role := range []authz.Role{authz.RoleMember, authz.RoleAdmin} {
+		ctx := authz.WithPrincipal(context.Background(), authz.Principal{UserID: authz.OperatorUserID, Role: role, Via: authz.ViaSession})
+		var n int
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM error_events`).Scan(&n); err != nil || n != 0 {
+			t.Errorf("%s: sees %d rows (%v), want 0", role, n, err)
+		}
+		if _, err := pool.Exec(ctx, `INSERT INTO error_events (fingerprint, source, kind) VALUES ('0123456789abcdef', 'server', 'x')`); err == nil {
+			t.Errorf("%s: inserted a row", role)
+		}
+	}
+	var n int
+	if err := pool.QueryRow(sys(context.Background()), `SELECT count(*) FROM error_events`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("CONTROL: the system scope sees %d rows (%v), want 1", n, err)
+	}
+}
+
+// TestPGTheTableIsBounded: with the table at its bound, a new failure goes
+// to the overflow row. The bound is lowered by writing with a small limit
+// through write itself (MaxRows rows would make the test slow).
+func TestPGTheTableIsBounded(t *testing.T) {
+	s, _ := pgStore(t)
+	ctx := sys(context.Background())
+	p := func(kind string) prepared {
+		r, _ := prepare(Event{At: t0, Source: SourceServer, Kind: kind, Message: "m"}, t0)
+		return r
+	}
+	for _, k := range []string{"a", "b"} {
+		if ok, err := s.write(ctx, p(k), 2); err != nil || !ok {
+			t.Fatalf("write %s: %v %v", k, ok, err)
+		}
+	}
+	if ok, err := s.write(ctx, p("c"), 2); err != nil || ok {
+		t.Errorf("a third row under a bound of 2: written %v (%v)", ok, err)
+	}
+	if ok, err := s.write(ctx, p("a"), 2); err != nil || !ok {
+		t.Errorf("a known row at the bound is still counted: %v (%v)", ok, err)
+	}
+	rows, _ := s.Rows(ctx, time.Time{}, 0)
+	if len(rows) != 2 {
+		t.Errorf("%d rows, want 2", len(rows))
+	}
+}

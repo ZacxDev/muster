@@ -460,6 +460,11 @@ var (
 		// helper. It deletes rows past 30 days, by age only, across every
 		// owner (askattempt.PG.Prune), and returns only a count.
 		"internal/askattempt.sys",
+		// The error log (migration 0258): error_events belongs to the install,
+		// not to a user (scope_all, instance_branding's shape), so its one
+		// helper is every read and write. It holds no user's rows; the pages
+		// that show it check the caller is an admin first.
+		"internal/errlog.sys",
 		// The public demo's seed (`muster server demo-seed`, internal/demoseed):
 		// its one helper reads which persons exist, which have demo content and
 		// which have a question open, across every owner, and hands on only
