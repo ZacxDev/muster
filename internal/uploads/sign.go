@@ -97,6 +97,33 @@ func (s Signer) verify(id string, q url.Values, now time.Time, mac func(exp int6
 	return nil
 }
 
+// Tag is the HMAC of msg under the signing key in domain, as 43 characters of
+// unpadded base64url: a credential of another kind than a link (a page's
+// media stream, internal/api page_asset_stream.go), each kind under its own
+// domain so none verifies as another's. The domain is length-prefixed.
+func (s Signer) Tag(domain, msg string) string {
+	return base64.RawURLEncoding.EncodeToString(s.tag(domain, msg))
+}
+
+func (s Signer) tag(domain, msg string) []byte {
+	m := hmac.New(sha256.New, s.key)
+	m.Write([]byte("muster-tag-v1\n" + strconv.Itoa(len(domain)) + ":" + domain + "\n" + msg))
+	return m.Sum(nil)
+}
+
+// TagOK reports whether tag is Tag(domain, msg), compared in constant time.
+// A signer with no key, or no domain, verifies nothing.
+func (s Signer) TagOK(domain, msg, tag string) bool {
+	if len(s.key) == 0 || domain == "" {
+		return false
+	}
+	got, err := base64.RawURLEncoding.DecodeString(tag)
+	if err != nil {
+		return false
+	}
+	return hmac.Equal(got, s.tag(domain, msg))
+}
+
 // scopedDomain separates a SCOPED credential's HMAC from a link's (linkDomain)
 // and from any other use of the same key: a link's signature never verifies as
 // a scoped credential, nor one scoped credential as another scope's.

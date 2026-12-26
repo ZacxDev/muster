@@ -188,6 +188,12 @@ var publicRoutes = []string{
 	// and the one row it names is read under the system principal after that.
 	// It 404s with uploads off.
 	"GET /f/{id}",
+	// ⚠ NOT UNAUTHENTICATED EITHER: a page's media stream (page_asset_stream.go).
+	// No door admits it: the HMAC over the cap's fields IS the credential, and
+	// only then does the route admit the cap's user through the share link's
+	// own door (ViaPageLink) for that one asset's read. It 404s with uploads
+	// off.
+	"GET /page-media/{cap}",
 	"GET /static/",
 	"GET /sw.js",
 	"POST /login",
@@ -260,6 +266,8 @@ var routeVias = map[authz.Via][]string{
 		// An author's asset, as the owner's view of a version reads it
 		// (page_assets.go).
 		"GET /pages/{id}/versions/{v}/assets/{asset}",
+		// Its stream's cap, for a video or audio asset (page_asset_stream.go).
+		"GET /pages/{id}/versions/{v}/assets/{asset}/stream",
 		"POST /pages/{id}/links/{link}/revoke",
 		"POST /pages/{id}/share",
 		// A person's shared sessions: their full-access grants (session_guest.go).
@@ -822,6 +830,8 @@ var routeVias = map[authz.Via][]string{
 		// And its next version, published by that script (page_publish_api.go):
 		// the same door.
 		"POST /api/pages/{id}/versions",
+		// And a file attached to that page (page_asset_api.go): the same door.
+		"POST /api/pages/{id}/assets",
 		// A file added to the owner's task (task_attach.go): the same door.
 		"POST /api/tasks/{id}/attachments",
 		// An owner-asks key's asks and pages (token_asks.go): the same door,
@@ -968,6 +978,8 @@ var routeVias = map[authz.Via][]string{
 		"POST /s/{token}/upload",
 		// An author's asset the page's current version uses (page_assets.go).
 		"GET /s/{token}/assets/{asset}",
+		// Its stream's cap, for a video or audio asset (page_asset_stream.go).
+		"GET /s/{token}/assets/{asset}/stream",
 	},
 	// A mirrored SESSION's share link (0210) opens exactly the holder's
 	// routes (session_share.go sessionLinkRoutes); the token is in the path.

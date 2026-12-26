@@ -185,6 +185,10 @@ func (w *assetWorld) get(t *testing.T, path string, hdr map[string]string) *http
 // length is known, and while it streams when it is not; nothing is stored.
 // Control: 2 MiB is taken.
 func TestAnAssetOverItsCapIsRefusedByItsOwnGuard(t *testing.T) {
+	// The caps are settings (MUSTER_PAGES_ASSET_MAX_BYTES and
+	// MUSTER_PAGES_ASSETS_MAX_BYTES): 15 and 100 MiB here.
+	defer func(one, all int64) { pages.MaxAssetBytes, pages.MaxAssetBytesPerPage = one, all }(pages.MaxAssetBytes, pages.MaxAssetBytesPerPage)
+	pages.MaxAssetBytes, pages.MaxAssetBytesPerPage = 15<<20, 100<<20
 	w := newAssetWorld(t)
 	id := w.page(t, wsCreator, "Reels")
 	big := sized(assetMP4, 16<<20)
@@ -213,6 +217,9 @@ func TestAnAssetOverItsCapIsRefusedByItsOwnGuard(t *testing.T) {
 // only the page's total can refuse it — with 413 page_assets_full, known
 // length or streamed; nothing is stored. Control: a 9 MiB file fits.
 func TestAPageOverItsTotalIsRefusedByItsOwnGuard(t *testing.T) {
+	// The caps are settings: 15 and 100 MiB here.
+	defer func(one, all int64) { pages.MaxAssetBytes, pages.MaxAssetBytesPerPage = one, all }(pages.MaxAssetBytes, pages.MaxAssetBytesPerPage)
+	pages.MaxAssetBytes, pages.MaxAssetBytesPerPage = 15<<20, 100<<20
 	w := newAssetWorld(t)
 	id := w.page(t, wsCreator, "Reels")
 	for i := 0; i < 6; i++ {
@@ -242,10 +249,10 @@ func TestAPageOverItsTotalIsRefusedByItsOwnGuard(t *testing.T) {
 	}
 }
 
-// TestAnAssetIsTheTypeItsBytesAre: a type that is not one of the six — named,
+// TestAnAssetIsTheTypeItsBytesAre: a type that is not an asset type — named,
 // or only in the bytes — and a declared type the bytes contradict are refused
-// (415), and nothing is stored; the six, declared rightly or not at all, are
-// taken.
+// (415), and nothing is stored; an asset type, declared rightly or not at
+// all, is taken.
 func TestAnAssetIsTheTypeItsBytesAre(t *testing.T) {
 	w := newAssetWorld(t)
 	id := w.page(t, wsCreator, "Types")
@@ -255,10 +262,12 @@ func TestAnAssetIsTheTypeItsBytesAre(t *testing.T) {
 		data     []byte
 		want     string
 	}{
-		{"page.png", "image/png", html, "the file is text/html; charset=utf-8; a page asset is PNG, JPEG, WebP, GIF, MP4 or WebM"},
+		{"page.png", "image/png", html, "the file is text/html; charset=utf-8; a page asset is " + pages.AssetTypesSentence},
 		{"clip.png", "image/png", assetMP4, "the file was sent as image/png, but its bytes are video/mp4"},
-		{"page.html", "text/html", html, "the file was sent as text/html; a page asset is PNG, JPEG, WebP, GIF, MP4 or WebM"},
-		{"doc.bin", "", []byte("%PDF-1.7\n"), "the file is application/pdf; a page asset is PNG, JPEG, WebP, GIF, MP4 or WebM"},
+		{"page.html", "text/html", html, "the file was sent as text/html; a page asset is " + pages.AssetTypesSentence},
+		{"doc.bin", "", []byte("%PDF-1.7\n"), "the file is application/pdf; a page asset is " + pages.AssetTypesSentence},
+		// HTML sent as JavaScript: text, but markup — no text type takes it.
+		{"page.js", "text/javascript", html, "the file is text/html; charset=utf-8; a page asset is " + pages.AssetTypesSentence},
 	} {
 		code, out, _ := w.post(t, w.ws, id, c.name, c.ct, c.data, false)
 		if code != http.StatusUnsupportedMediaType || out["code"] != "unsupported_media_type" || out["error"] != c.want {
@@ -623,7 +632,7 @@ func TestPageAssetsAreAMirroredSessionsOnlyForNow(t *testing.T) {
 	} {
 		b, _ := json.Marshal(c.args)
 		text, ok := w.srv.dispatchCallerTool(ctx, callerOfAgent(w.op), c.name, string(b))
-		if !ok || !strings.Contains(text, "available from mirrored sessions only, for now") {
+		if !ok || !strings.Contains(text, "available from mirrored sessions only; with your owner's personal API token") {
 			t.Errorf("an agent's %s %v: %q", c.name, c.args, text)
 		}
 	}
