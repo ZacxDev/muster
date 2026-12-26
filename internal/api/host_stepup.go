@@ -108,16 +108,29 @@ var hostStepUpTools = map[string]string{
 	pluginContentSetDecideTool:    "approve or reject a content set — a standing approval of its scheduled posts — as you",
 }
 
+// taskBoardStepUpExempt is the four task tools' exemption: the owner's whole
+// board (read, comment, a status; never complete, never a delete), never a
+// phone card — a card per comment would stop the owner's own sessions working
+// tasks with the chief off (operator decision). 🔴 THE NARROW SCOPE OF A
+// SESSION MUSTER STARTED IS A MITIGATION, NOT A BOUNDARY (owner_session.go):
+// the pane is the caller's claim, so an agent on the same host that names the
+// owner's pane reaches the board too. An accepted risk, and with it every
+// task linked to an outside tracker: task_comment and task_set_status on one
+// post upstream through its plugin's identity with no approval step
+// (docs/auth.md).
+const taskBoardStepUpExempt = "the owner's board, never complete or delete; a session muster started gets its own tasks only, " +
+	"a mitigation, not a boundary: a same-host agent claiming the owner's pane reaches the board (an accepted risk)"
+
 // hostStepUpExempt is every other mirror door tool, with why it is not an
 // owner-authority tool.
 var hostStepUpExempt = map[string]string{
 	attentionAskTool:           "the session's own question to the owner",
 	attentionWaitTool:          "waits on the session's own ask",
 	attentionCancelTool:        "withdraws the session's own ask",
-	tasksListTool:              "the tasks this session created",
-	taskGetTool:                "the tasks this session created",
-	taskCommentTool:            "the tasks this session created",
-	taskSetStatusTool:          "the tasks this session created",
+	tasksListTool:              taskBoardStepUpExempt,
+	taskGetTool:                taskBoardStepUpExempt,
+	taskCommentTool:            taskBoardStepUpExempt,
+	taskSetStatusTool:          taskBoardStepUpExempt,
 	chiefAskTool:               "a question to the chief, never the owner's turn",
 	agentsListTool:             "a read",
 	connectorRequestsListTool:  "a read",

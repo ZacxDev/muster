@@ -53,7 +53,10 @@ const (
 	// pOfficerItemsToken is the walk's officer-items-read key, for the one
 	// route only that scope reaches (explicitScopeRoutes).
 	pOfficerItemsToken = "mst_DDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDDD"
-	pAgentToken        = "principal-test-agent-own-token-0123456789"
+	// pErrorReportToken is the walk's error-report key, for the intake's one
+	// route (explicitScopeRoutes: no other key reaches it).
+	pErrorReportToken = "mst_EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE"
+	pAgentToken       = "principal-test-agent-own-token-0123456789"
 	// pRunnerToken is shaped like a minted flow runner token
 	// (flows.RunnerTokenShapeOK); principalFlows resolves it to user 1.
 	pRunnerToken = "mfr_AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
@@ -506,6 +509,10 @@ var routeVias = map[authz.Via][]string{
 		"PUT /api/instance/theme",
 		// …and the page they are set on (appearance.go): requireAdminRole.
 		"GET /account/appearance",
+		// The error log's page (errors.go): requireAdminRole.
+		"GET /errors",
+		// The error-report intake's page (error_reports.go): requireAdminRole.
+		"GET /admin/error-reports",
 		"POST /admin/users/{id}/enable",
 		"POST /admin/users/{id}/reset-link",
 		"POST /admin/users/{id}/role",
@@ -600,6 +607,8 @@ var routeVias = map[authz.Via][]string{
 		"GET /events",
 		// The browser telemetry relay (faro_relay.go): a session, same-origin.
 		"POST /telemetry/faro",
+		// The error log's browser door (errors.go): a session, same-origin.
+		"POST /telemetry/errors",
 		"GET /share",
 		"GET /tasks",
 		"GET /tasks/{id}",
@@ -915,6 +924,13 @@ var routeVias = map[authz.Via][]string{
 		// Reading the ask log (ask_log_read.go): a personal token ONLY.
 		"GET /api/asks/log",
 		"GET /api/asks/summary",
+		// Reading the error log (errors.go): a personal token ONLY, and the
+		// handler refuses one whose owner is not an admin.
+		"GET /api/errors",
+		"GET /api/errors/export",
+		// The error-report intake (error_reports.go): an error-report key ONLY
+		// (explicitScopeRoutes).
+		"POST /api/error-reports",
 		// Claude account usage (cc_usage.go): a full or account-usage token.
 		"GET /api/cc-accounts/usage",
 	},
@@ -1167,6 +1183,9 @@ func (principalAPITokens) Authenticate(_ context.Context, tok string) (apitokens
 		return apitokens.Token{ID: 6, UserID: authz.OperatorUserID, Name: "principal-test-items", Scope: apitokens.ScopeOfficerItemsRead,
 			RelayReadOfficer: "inbox:principal"}, nil
 	}
+	if tok == pErrorReportToken {
+		return apitokens.Token{ID: 7, UserID: authz.OperatorUserID, Name: "principal-test-error-report", Scope: apitokens.ScopeErrorReport}, nil
+	}
 	return apitokens.Token{}, apitokens.ErrBadToken
 }
 
@@ -1275,6 +1294,9 @@ func credential(s *Server, req *http.Request, via authz.Via) {
 		}
 		if req.URL.Path == "/api/token-officer-items" {
 			tok = pOfficerItemsToken
+		}
+		if req.URL.Path == "/api/error-reports" {
+			tok = pErrorReportToken
 		}
 		req.Header.Set("Authorization", "Bearer "+tok)
 	case authz.ViaRunner:

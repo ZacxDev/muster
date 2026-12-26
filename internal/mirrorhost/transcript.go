@@ -718,7 +718,7 @@ func (h *hostSide) paste(m mirror.Msg) {
 			reply(fmt.Errorf("session %q has no active pane to send to", m.Session))
 			return
 		}
-		reply(h.typeInto(ctx, pane, func() error { return pb.PastePane(ctx, pane, text) }))
+		reply(h.pasteFailed(h.typeInto(ctx, pane, func() error { return pb.PastePane(ctx, pane, text) })))
 		return
 	}
 	cb, ok := h.claudeBackend()
@@ -757,7 +757,7 @@ func (h *hostSide) paste(m mirror.Msg) {
 		reply(ErrClaudeUncheckable)
 		return
 	}
-	reply(h.typeInto(ctx, p.Pane, func() error { return cp.PasteChecked(ctx, p, text, before, beforeEnter) }))
+	reply(h.pasteFailed(h.typeInto(ctx, p.Pane, func() error { return cp.PasteChecked(ctx, p, text, before, beforeEnter) })))
 }
 
 // leaveCopyModeFor cancels the copy-mode a drag-to-scroll on THIS connection
