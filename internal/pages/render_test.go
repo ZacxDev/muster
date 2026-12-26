@@ -9,8 +9,10 @@ import (
 )
 
 // TestTheContentHeadersAreExactlyTheSandbox pins EVERY header of a content
-// document, whole values: a weakened policy (allow-same-origin, a connect-src,
-// a missing sandbox) is a red test, not a review comment.
+// document of a page granted NOTHING, whole values, in both views: a weakened
+// policy (allow-same-origin, a connect-src, a missing sandbox) is a red test,
+// not a review comment. Each capability's own value is
+// TestEachCapabilityIsExactlyItsPolicy's.
 func TestTheContentHeadersAreExactlyTheSandbox(t *testing.T) {
 	want := map[string]string{
 		"Content-Security-Policy": "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; " +
@@ -23,53 +25,72 @@ func TestTheContentHeadersAreExactlyTheSandbox(t *testing.T) {
 		"Cache-Control":                "no-store",
 		"Content-Type":                 "text/html; charset=utf-8",
 	}
-	h := http.Header{}
-	// What the app's middleware set first must be REPLACED.
-	h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'")
-	h.Set("X-Frame-Options", "DENY")
-	h.Set("Permissions-Policy", "microphone=(self)")
-	SetContentHeaders(h)
-	if len(h) != len(want) {
-		t.Errorf("content headers: %d set, want exactly %d: %v", len(h), len(want), h)
-	}
-	for k, v := range want {
-		if got := h.Values(k); len(got) != 1 || got[0] != v {
-			t.Errorf("%s = %q, want exactly %q", k, got, v)
+	for _, owner := range []bool{false, true} {
+		h := http.Header{}
+		// What the app's middleware set first must be REPLACED.
+		h.Set("Content-Security-Policy", "default-src 'self'; script-src 'self' 'unsafe-inline'")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Permissions-Policy", "microphone=(self)")
+		pol := PolicyFor(Caps{}, owner)
+		SetContentHeadersFor(h, pol)
+		if len(h) != len(want) {
+			t.Errorf("owner %v: content headers: %d set, want exactly %d: %v", owner, len(h), len(want), h)
+		}
+		for k, v := range want {
+			if got := h.Values(k); len(got) != 1 || got[0] != v {
+				t.Errorf("owner %v: %s = %q, want exactly %q", owner, k, got, v)
+			}
+		}
+		if pol.Sandbox != "allow-scripts allow-forms" || pol.FrameAllow != "" || pol.TrustedSends ||
+			pol.ShellPermissions != "camera=(), microphone=(), geolocation=(), display-capture=(), usb=(), payment=()" {
+			t.Errorf("owner %v: the frame or shell of a page granted nothing: %+v", owner, pol)
 		}
 	}
-	if strings.Contains(ContentCSP, "allow-same-origin") || !strings.HasPrefix(ContentCSP, "sandbox ") {
-		t.Errorf("ContentCSP lost its sandbox: %s", ContentCSP)
+	if NoCaps() != PolicyFor(Caps{}, false) {
+		t.Error("NoCaps is not the policy of the empty set")
 	}
 }
 
 // TestThePageFrameHasNoWindowOfItsOwn pins the content's sandbox flags in
 // BOTH places a browser reads them (the frame's attribute and the header; it
-// applies their intersection): exactly scripts and forms. A link opens through
-// the shell (pageOpenJS), never by a popup flag; each forbidden flag is its
-// own check, so a mutant that adds one names it.
+// applies their intersection) for EVERY granted set, every capability at
+// once included: never a popup, top navigation, same-origin or modal flag.
+// A link opens through the shell (pageOpenJS), never by a popup flag; each
+// forbidden flag is its own check, so a mutant that adds one names it.
 func TestThePageFrameHasNoWindowOfItsOwn(t *testing.T) {
-	const want = "allow-scripts allow-forms"
-	m := regexp.MustCompile(`<iframe id="page"[^>]* sandbox="([^"]*)"`).FindStringSubmatch(
-		Shell(ShellView{Title: "x", FrameSrc: "/s/T/content", Base: "/s/T", Nonce: "N1"}))
-	if m == nil {
-		t.Fatal("the shell draws no page frame with a sandbox attribute")
-	}
-	csp := ContentHeaders()["Content-Security-Policy"]
-	header := strings.TrimPrefix(strings.SplitN(csp, ";", 2)[0], "sandbox ")
-	for where, got := range map[string]string{"the frame's sandbox attribute": m[1], "the content header's sandbox": header} {
-		if strings.Contains(got, "allow-popups") {
-			t.Errorf("%s lets page script open windows (allow-popups*): links open through the shell (%q)", where, got)
+	all := Caps{Set: AllCapabilities, Origins: []string{"https://cdn.example.net"}}
+	for _, tc := range []struct {
+		name  string
+		caps  Caps
+		owner bool
+		want  string
+	}{
+		{"nothing granted", Caps{}, false, "allow-scripts allow-forms"},
+		{"everything granted, a link's viewer", all, false, "allow-scripts allow-forms allow-pointer-lock allow-downloads"},
+		{"everything granted, the owner", all, true, "allow-scripts allow-forms allow-pointer-lock allow-downloads"},
+	} {
+		pol := PolicyFor(tc.caps, tc.owner)
+		m := regexp.MustCompile(`<iframe id="page"[^>]* sandbox="([^"]*)"`).FindStringSubmatch(
+			Shell(ShellView{Title: "x", FrameSrc: "/s/T/content", Base: "/s/T", Nonce: "N1", Policy: pol}))
+		if m == nil {
+			t.Fatalf("%s: the shell draws no page frame with a sandbox attribute", tc.name)
 		}
-		if strings.Contains(got, "allow-top-navigation") {
-			t.Errorf("%s allows top navigation: page script could move the viewer's tab away (%q)", where, got)
-		}
-		for _, never := range []string{"allow-same-origin", "allow-modals", "allow-downloads"} {
-			if strings.Contains(" "+got+" ", " "+never+" ") {
-				t.Errorf("%s has %s (%q)", where, never, got)
+		header := strings.TrimPrefix(strings.SplitN(ContentHeadersFor(pol)["Content-Security-Policy"], ";", 2)[0], "sandbox ")
+		for where, got := range map[string]string{"the frame's sandbox attribute": m[1], "the content header's sandbox": header} {
+			if strings.Contains(got, "allow-popups") {
+				t.Errorf("%s: %s lets page script open windows (allow-popups*): links open through the shell (%q)", tc.name, where, got)
 			}
-		}
-		if got != want {
-			t.Errorf("%s = %q, want exactly %q", where, got, want)
+			if strings.Contains(got, "allow-top-navigation") {
+				t.Errorf("%s: %s allows top navigation: page script could move the viewer's tab away (%q)", tc.name, where, got)
+			}
+			for _, never := range []string{"allow-same-origin", "allow-modals"} {
+				if strings.Contains(" "+got+" ", " "+never+" ") {
+					t.Errorf("%s: %s has %s (%q)", tc.name, where, never, got)
+				}
+			}
+			if got != tc.want {
+				t.Errorf("%s: %s = %q, want exactly %q", tc.name, where, got, tc.want)
+			}
 		}
 	}
 }
@@ -282,10 +303,11 @@ func TestTheSDKSendsOnlyOnItsPrivatePort(t *testing.T) {
 			t.Errorf("the SDK lacks %q", want)
 		}
 	}
-	// Six ways onto the port: send, scroll, viewer, a link's open
+	// Seven ways onto the port: send, scroll, viewer, a link's open
 	// (linkOpen, TestTheSDKSendsALinksClickToTheShell), a field mic's
-	// toggle (field_dictate.go: a version with no html block only) and the
-	// page switcher's shortcut (only once the shell said it has a switcher).
+	// toggle (field_dictate.go: a version with no html block only), the
+	// page switcher's shortcut (only once the shell said it has a switcher)
+	// and the reader's first typing (the live stream's "dirty", live.go).
 	if !strings.Contains(sdk, `ev.preventDefault();R(PM,port,[{muster:1,op:"switcher"}]);`) ||
 		!strings.Contains(sdk, `if(ev.isTrusted!==true||!swKey||!port||ev.defaultPrevented||ev.repeat||`) ||
 		!strings.Contains(sdk, `if(d.op==="keys"&&d.id===undefined){swKey=d.switcher===true;return;}`) {
@@ -298,7 +320,7 @@ func TestTheSDKSendsOnlyOnItsPrivatePort(t *testing.T) {
 			t.Errorf("the owner script lacks %q", want)
 		}
 	}
-	if strings.Count(sdk, `op:"scroll"`) != 1 || strings.Count(sdk, "R(PM,port,") != 6 {
+	if strings.Count(sdk, `op:"scroll"`) != 1 || strings.Count(sdk, "R(PM,port,") != 7 {
 		t.Error("the SDK sends some other way than its port, or posts a scroll report from elsewhere")
 	}
 	for _, gone := range []string{"userActivation", "isActive", "act:", ".act", ".map(", "SLICE", "MAP"} {
@@ -324,7 +346,7 @@ func TestTheShellRelaysOnlyOnItsPort(t *testing.T) {
 	for _, want := range []string{
 		`if(!f||port||ev.source!==f.contentWindow)return;
  var d=ev.data;if(!d||d.muster!==1||d.op!=="hello")return;`,
-		`port.onmessage=function(e){var m=e.data;if(!m||typeof m!=="object"||m.muster!==1)return;if(m.op==="scroll")onY(m.y);else if(m.op==="viewer")viewer(m.open===true);else if(m.op==="open")pageOpen(m.href);else if(m.op==="dictate"){if(fm)fm.on(m);}else relay(m);};`,
+		`port.onmessage=function(e){var m=e.data;if(!m||typeof m!=="object"||m.muster!==1)return;if(m.op==="scroll")onY(m.y);else if(m.op==="viewer")viewer(m.open===true);else if(m.op==="open")pageOpen(m.href);else if(m.op==="dictate"){if(fm)fm.on(m);}else if(m.op==="dirty"){window.__musterDirty=true;}else relay(m);};`,
 		`function reply(ok,x){port.postMessage(`,
 	} {
 		if !strings.Contains(js, want) {

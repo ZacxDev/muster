@@ -53,6 +53,8 @@ var PagesPublicRoutes = []string{
 	"GET " + pages.SharePrefix + "{token}/content",
 	"POST " + pages.SharePrefix + "{token}/submit",
 	"POST " + pages.SharePrefix + "{token}/upload",
+	// The shell's live stream (page_live.go).
+	"GET " + pages.SharePrefix + "{token}/live",
 	"GET " + pages.SharePrefix + "{token}/assets/{asset}",
 	// A video or audio asset streamed (page_asset_stream.go): the link's
 	// shell mints the cap, the frame's media element reads it. An owner's

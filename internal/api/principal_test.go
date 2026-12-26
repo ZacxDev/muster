@@ -255,6 +255,7 @@ var routeVias = map[authz.Via][]string{
 		"GET /pages",
 		"GET /pages/{id}",
 		"GET /pages/{id}/view",
+		"GET /pages/{id}/live",
 		"GET /pages/{id}/switcher",
 		"GET /pages/{id}/preview",
 		// notify_owner's tap target (notify_owner.go).
@@ -286,6 +287,8 @@ var routeVias = map[authz.Via][]string{
 		"POST /pages/{id}/share/revoke",
 		"GET /pages/{id}/card",
 		"POST /pages/{id}/rollback",
+		"POST /pages/{id}/capabilities",
+		"POST /pages/{id}/capabilities/request",
 		"POST /pages/{id}/delete",
 		// Routing rules (routing_rules.go) and the usage page (usage.go).
 		"GET /rules",
@@ -825,6 +828,8 @@ var routeVias = map[authz.Via][]string{
 		// And its next version, published by that script (page_publish_api.go):
 		// the same door.
 		"POST /api/pages/{id}/versions",
+		// And a key of its live data (page_live.go): the same door.
+		"PUT /api/pages/{id}/data/{key}",
 		// And a file attached to that page (page_asset_api.go): the same door.
 		"POST /api/pages/{id}/assets",
 		// A file added to the owner's task (task_attach.go): the same door.
@@ -969,6 +974,8 @@ var routeVias = map[authz.Via][]string{
 	authz.ViaPageLink: {
 		"GET /s/{token}",
 		"GET /s/{token}/content",
+		// The shell's live stream (page_live.go).
+		"GET /s/{token}/live",
 		"POST /s/{token}/submit",
 		"POST /s/{token}/upload",
 		// An author's asset the page's current version uses (page_assets.go).

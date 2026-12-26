@@ -36,6 +36,12 @@ func (oneLinkStore) Version(_ context.Context, id int64, v int) (pages.Version, 
 	return pages.Version{PageID: id, Version: v}, nil
 }
 
+// Capabilities is a page granted nothing: the shell and the content routes
+// read it for their policy (page_caps.go pagePolicy).
+func (oneLinkStore) Capabilities(context.Context, int64) (pages.CapState, error) {
+	return pages.CapState{}, nil
+}
+
 // limitsServer is a Server with pages and uploads on over oneLinkStore, its
 // clock fixed at *now.
 func limitsServer(t *testing.T, now *time.Time) http.Handler {
