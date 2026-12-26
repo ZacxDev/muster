@@ -640,14 +640,16 @@ test('a page runs its script and stylesheet assets in order, and reads a data as
     refs[file] = up.body.ref as string;
   }
   expect(refs['lib.js']).toMatch(/^asset:[A-Za-z0-9_-]{22}$/);
-  const dataID = refs['points.json'].slice('asset:'.length);
+  // The data asset is named by its whole ref, asset:<id>, in the page's
+  // script: that is what makes it one of the version's assets.
+  const dataRef = refs['points.json'];
   const html =
     '<link rel="stylesheet" href="' + refs['look.css'] + '"><p id="painted">painted</p>' +
     '<script>document.body.dataset.order = (document.body.dataset.order || "") + "before:" + (typeof window.LIB) + ",";</script>' +
     '<script src="' + refs['lib.js'] + '"></script>' +
     '<script>document.body.dataset.order += "after:" + window.LIB.answer + ",";' +
-    'muster.assetBytes("' + dataID + '").then(function (b) { document.body.dataset.points = JSON.parse(new TextDecoder().decode(b)).points.join("+"); });' +
-    'muster.asset("' + dataID + '").then(function (a) { document.body.dataset.meta = a.type + "|" + a.size + "|" + a.url.slice(0, 5); });</script>';
+    'muster.assetBytes("' + dataRef + '").then(function (b) { document.body.dataset.points = JSON.parse(new TextDecoder().decode(b)).points.join("+"); });' +
+    'muster.asset("' + dataRef + '").then(function (a) { document.body.dataset.meta = a.type + "|" + a.size + "|" + a.url.slice(0, 5); });</script>';
   const upd = await call('page_update', { page_id: pageID, blocks: [{ type: 'html', html }] });
   expect(upd.isError, JSON.stringify(upd.body)).toBe(false);
 

@@ -727,8 +727,12 @@ publish a version whose blocks use the `ref`:
 | `<script src="asset:<id>"></script>` | a JavaScript asset, run **in its place, in order** with the page's own scripts (a `type="module"` one as a module) |
 | `<link rel="stylesheet" href="asset:<id>">` | a CSS asset, applied in its place; an `asset:<id>` inside it names a font (or a loaded image) |
 | `url(asset:<id>)` in the page's own `<style>` | a font |
-| `await muster.asset(id)` | `{url, type, size}`: a `blob:` URL of it (a stream's URL for a streamed video), for anything that takes a URL |
-| `await muster.assetBytes(id)` | its bytes, an `ArrayBuffer`: a glTF or STL model to parse, a WebAssembly module, JSON or CSV |
+| `await muster.asset("asset:<id>")` | `{url, type, size}`: a `blob:` URL of it (a stream's URL for a streamed video), for anything that takes a URL |
+| `await muster.assetBytes("asset:<id>")` | its bytes, an `ArrayBuffer`: a glTF or STL model to parse, a WebAssembly module, JSON or CSV |
+
+Name the asset by its whole `asset:<id>` in the page's script, as anywhere
+else: a version's assets are the `asset:<id>` references its blocks hold, so
+a bare id names an asset only if the version also refers to it that way.
 
 The page goes in only once the scripts, stylesheets and fonts it names have
 arrived (or failed: a failed script is skipped, marked

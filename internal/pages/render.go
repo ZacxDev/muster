@@ -780,6 +780,10 @@ R(AEL,D,["error",function(ev){
  var e=R(gTarget,ev,[]);if(!(e instanceof HTMLMediaElement||e instanceof HTMLSourceElement))return;
  var src=R(GA,e,["src"]);for(var a in streamed)if(streamed[a]&&urls[a]===src){whole(a);return;}
 },true]);
+// aid is an asset's id as the page's script names it: asset:<id> (which the
+// markup swap made PH+id before the script ran), or the bare id. Only an
+// asset the version refers to as asset:<id> is one of its assets.
+function aid(x){x=String(x);if(x.indexOf(PH)===0)x=x.slice(PH.length);return x.replace(/^asset:/,"");}
 function when(a,cb){if(settled[a])cb();else(waits[a]=waits[a]||[]).push(cb);}
 // cssText is a stylesheet asset's text with each asset:<id> it names as the
 // asset's address: a font's data: URL, anything else's blob: URL.
@@ -872,14 +876,14 @@ W.muster=Object.freeze({
  // a blob: URL (a stream's, for a streamed video), for an <img>, a <video>,
  // an import() of a module, a Worker where the policy allows one.
  asset:function(id){return new P(function(res,rej){
-  id=String(id).replace(/^asset:/,"");if(!TYPES[id])return rej(new Error("no such asset in this version: "+id));
+  id=aid(id);if(!TYPES[id])return rej(new Error("no such asset in this version: "+id));
   if(!port)return rej(new Error("open this page through its link"));
   when(id,function(){if(urls[id])res(Object.freeze({url:urls[id],type:TYPES[id],size:SIZES[id]}));else rej(new Error("the asset could not be loaded"));});
  });},
  // Its bytes, as an ArrayBuffer: a model to parse, a WebAssembly module, a
  // JSON or CSV file (a streamed video's are fetched whole for this).
  assetBytes:function(id){return new P(function(res,rej){
-  id=String(id).replace(/^asset:/,"");if(!TYPES[id])return rej(new Error("no such asset in this version: "+id));
+  id=aid(id);if(!TYPES[id])return rej(new Error("no such asset in this version: "+id));
   if(!port)return rej(new Error("open this page through its link"));
   when(id,function(){
    if(blobs[id])return R(PT,R(BAB,blobs[id],[]),[res,rej]);
@@ -1755,7 +1759,8 @@ func shellScript(base string, owner, confirm, stream bool, keeps ...string) stri
 	}
 	keepJSON, _ := json.Marshal(keeps)
 	return `(function(){"use strict";
-var f=document.getElementById("page"),hdr=document.querySelector("header"),base=` + jsString(base) + `,OWNER=` + gate + `,CONFIRM=` + ask + `,port=null,KEEPS=` + string(keepJSON) + `,STREAM=` + strconv.FormatBool(stream) + `,MEDIA=` + jsString(MediaStreamPath) + `;
+var f=document.getElementById("page"),hdr=document.querySelector("header"),base=` + jsString(base) + `,OWNER=` + gate + `,CONFIRM=` + ask + `,port=null,KEEPS=` + string(keepJSON) + `;
+var STREAM=` + strconv.FormatBool(stream) + `,MEDIA=` + jsString(MediaStreamPath) + `;
 var H=hdr?(hdr.offsetHeight||` + shellHeaderPx + `):` + shellHeaderPx + `,lastY=0,floorY=0,quiet=0,cap=0,queue=Promise.resolve(),MAXBODY=` + strconv.Itoa(MaxReviewSubmitBytes+4<<10) + `;
 ` + pageOpenJS() + `
 function hidden(){return !!hdr&&hdr.hasAttribute("data-hidden");}

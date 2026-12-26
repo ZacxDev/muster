@@ -292,7 +292,7 @@ func TestTheShellStreamsOnlyWhenTheFramesPolicyLetsItPlayAStream(t *testing.T) {
 			t.Errorf("MediaStreamAllowed(%q) = %v, want %v", csp, got, want)
 		}
 	}
-	if s := Shell(ShellView{Title: "x", FrameSrc: "/s/T/content", Base: "/s/T", Nonce: "N", MediaStream: true}); !strings.Contains(s, `,STREAM=true,MEDIA="/page-media/";`) {
+	if s := Shell(ShellView{Title: "x", FrameSrc: "/s/T/content", Base: "/s/T", Nonce: "N", MediaStream: true}); !strings.Contains(s, `var STREAM=true,MEDIA="/page-media/";`) {
 		t.Error("a shell told to stream does not say so to its relay")
 	}
 }
@@ -339,6 +339,9 @@ func TestTheSDKRunsAPagesCodeAssetsInPlaceWithNoNewSource(t *testing.T) {
 		`R(PT,R(BT,x,[]),[function(t){texts[a]=t;done();},done]);`,
 		`if(k==="font"&&FRD){var fr=new FRD();`,
 		`asset:function(id){return new P(function(res,rej){`,
+		// asset:<id> in the page's script is swapped like any reference
+		// (PH+id) before it runs: the SDK reads either back as the id.
+		`function aid(x){x=String(x);if(x.indexOf(PH)===0)x=x.slice(PH.length);return x.replace(/^asset:/,"");}`,
 		`assetBytes:function(id){return new P(function(res,rej){`,
 		`send("asset",a,kind(a)==="media",function(ok,x){`,
 	} {

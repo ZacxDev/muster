@@ -686,6 +686,7 @@ var (
 		"internal/api.(*Server).requireDeviceToken",      // paired device credentials (0039): /api/device/*
 		"internal/api.(*Server).requireRunnerToken",      // browser-flow runner tokens (0012): /runner/flows/*
 		"internal/api.(*Server).requirePageLink",         // a page's share link (0116): /s/{token}/*
+		"internal/api.(*Server).requirePageMediaCap",     // a page's media stream cap (0258): /page-media/{cap}, an HMAC admitting ViaPageLink
 		"internal/api.(*Server).requireSessionLink",      // a session's share link (0211): /w/{token}/*
 		"internal/api.(*Server).requirePreviewChatToken", // a preview's chat token (0228): /embed/preview-chat/api/*
 		"internal/api.(*Server).requireSession",

@@ -466,7 +466,7 @@ func pageAssetUse(a pages.Asset) string {
 	case pages.KindImage:
 		return `markdown: ![what it shows](` + r + `) — html: <img src="` + r + `" alt="what it shows">`
 	}
-	return `script: const bytes = await muster.assetBytes("` + a.PublicID + `") (an ArrayBuffer), or const {url} = await muster.asset("` + a.PublicID + `")`
+	return `script: const bytes = await muster.assetBytes("` + r + `") (an ArrayBuffer), or const {url} = await muster.asset("` + r + `") — name it by its whole ref, which is what makes it the version's`
 }
 
 // --- the tools ----------------------------------------------------------------

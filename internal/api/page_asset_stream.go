@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"net/http"
 	"strconv"
 	"strings"
@@ -152,7 +153,7 @@ var pageContentPolicy = func() string { return pages.ContentCSP }
 func (s *Server) registerPageMediaRoutes(mux Mux) {
 	mux.HandleFunc("GET "+pages.SharePrefix+"{token}/assets/{asset}/stream", s.requirePageLink(s.handlePageLinkMediaMint))
 	mux.HandleFunc("GET "+pagesPath+"/{id}/versions/{v}/assets/{asset}/stream", s.requireSession(s.handleOwnerPageMediaMint))
-	mux.HandleFunc("GET "+pages.MediaStreamPath+"{cap}", s.handlePageMedia)
+	mux.HandleFunc("GET "+pages.MediaStreamPath+"{cap}", s.requirePageMediaCap(s.handlePageMedia))
 }
 
 // writeMediaMint answers a mint: the stream's URL (a path: the frame resolves
@@ -203,35 +204,52 @@ func (s *Server) handleOwnerPageMediaMint(w http.ResponseWriter, r *http.Request
 		Exp: s.now().Add(pageMediaTTL).Unix()})
 }
 
-// handlePageMedia is GET /page-media/{cap}: the stream a cap names, ranged.
-func (s *Server) handlePageMedia(w http.ResponseWriter, r *http.Request) {
-	if !s.pagesOn() || !s.pageMediaStream() {
-		http.NotFound(w, r)
-		return
-	}
-	c, ok := parsePageMedia(s.ext.Uploads.Signer, r.PathValue("cap"), s.now())
-	// The public pages listener serves share links only: an owner's stream
-	// is never served there.
-	if !ok || (c.Kind == pageMediaOwner && viaPagesPublic(r)) {
-		http.NotFound(w, r)
-		return
-	}
-	s.admit(w, r, func(w http.ResponseWriter, r *http.Request) {
-		ctx := r.Context()
-		if c.Kind == pageMediaLink {
-			l, err := s.ext.Pages.Link(ctx, c.Page, c.Ref)
-			if err != nil || l.State != pages.LinkLive || l.OwnerID != c.User {
-				refusePageLink(w, "asset")
-				return
-			}
-			s.serveLinkAsset(w, r, l, c.Asset, true)
-			return
-		}
-		a, err := s.ext.Pages.VersionAsset(ctx, c.Page, c.Version, c.Asset)
-		if err != nil || !pages.IsMedia(a.ContentType) {
+// pageMediaCapKey carries a verified stream cap to handlePageMedia.
+type pageMediaCapKey struct{}
+
+// requirePageMediaCap is the stream route's door: an AUTH WRAPPER like
+// requirePageLink, whose credential is the cap in the path. It answers 404
+// unless streams are on and the cap verifies (its HMAC, then its expiry; an
+// owner's cap is never served on the public pages listener), and only then
+// admits the cap's user through the share link's own door (ViaPageLink) for
+// the handler's one read, with the cap on the context.
+func (s *Server) requirePageMediaCap(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !s.pagesOn() || !s.pageMediaStream() {
 			http.NotFound(w, r)
 			return
 		}
-		s.servePageAsset(w, r, a, true, nil)
-	}, s.principalFor(r.Context(), c.User, authz.ViaPageLink))
+		c, ok := parsePageMedia(s.ext.Uploads.Signer, r.PathValue("cap"), s.now())
+		if !ok || (c.Kind == pageMediaOwner && viaPagesPublic(r)) {
+			http.NotFound(w, r)
+			return
+		}
+		r = r.WithContext(context.WithValue(r.Context(), pageMediaCapKey{}, c))
+		s.admit(w, r, next, s.principalFor(r.Context(), c.User, authz.ViaPageLink))
+	}
+}
+
+// handlePageMedia is GET /page-media/{cap}: the stream a cap names, ranged.
+func (s *Server) handlePageMedia(w http.ResponseWriter, r *http.Request) {
+	c, ok := r.Context().Value(pageMediaCapKey{}).(pageMediaCap)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	ctx := r.Context()
+	if c.Kind == pageMediaLink {
+		l, err := s.ext.Pages.Link(ctx, c.Page, c.Ref)
+		if err != nil || l.State != pages.LinkLive || l.OwnerID != c.User {
+			refusePageLink(w, "asset")
+			return
+		}
+		s.serveLinkAsset(w, r, l, c.Asset, true)
+		return
+	}
+	a, err := s.ext.Pages.VersionAsset(ctx, c.Page, c.Version, c.Asset)
+	if err != nil || !pages.IsMedia(a.ContentType) {
+		http.NotFound(w, r)
+		return
+	}
+	s.servePageAsset(w, r, a, true, nil)
 }
