@@ -531,7 +531,10 @@ revoked it; otherwise before the next thing the stream would send, and within
 session (an expired one; a sign-out ends a GoTrue session's streams at once,
 while a password session's cookie is stateless, so signing out of one ends no
 stream already open, as everywhere else in muster), and on a team's page for
-your membership: removed from the team, your open view of its page stops.
+your membership: removed from the team on this server, your open view of its
+page stops at once; removed on another server instance, it is sent nothing
+more once 5 seconds have passed since its last check, and ends within 10
+seconds (the team sweep).
 
 **Connections.** A stream is open only while its tab is visible: a hidden tab
 closes it, and showing the tab again reopens it (a version missed meanwhile

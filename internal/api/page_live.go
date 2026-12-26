@@ -99,6 +99,9 @@ var (
 // is the feed's recheck generation when it was read; ok false is a page
 // that could not be read (gone), which ends every stream.
 type liveSnap struct {
+	// seq orders a feed's snapshots: a stream drops one not newer than the
+	// last it took (its first came from snapshot, outside the refreshes).
+	seq     uint64
 	version int
 	data    map[string]json.RawMessage
 	gen     uint64
@@ -109,12 +112,17 @@ type liveSnap struct {
 type pageFeed struct {
 	// rmu serializes the feed's reads, so a slow read never hands out an
 	// older snapshot after a newer one (audit round 2, #1556 🟡2).
-	rmu     sync.Mutex
-	subs    map[chan liveSnap]struct{}
-	read    func() liveSnap
-	pending bool
-	gen     uint64
-	stop    chan struct{}
+	rmu  sync.Mutex
+	seq  uint64
+	subs map[chan liveSnap]struct{}
+	// idleEvery and debounce are pageLiveIdle and pageLiveDebounce as the
+	// feed was made: read once, under p.mu, so the feed's goroutines never
+	// read the globals a test resets (audit round 3, #1556 🟡2).
+	idleEvery, debounce time.Duration
+	read                func() liveSnap
+	pending             bool
+	gen                 uint64
+	stop                chan struct{}
 }
 
 // pageLive is the live streams' process state: each page's feed and the
@@ -148,9 +156,9 @@ func (p *pageLive) subscribe(id int64, keys []string, caps []int, read func() li
 	}
 	f := p.feeds[id]
 	if f == nil {
-		f = &pageFeed{subs: map[chan liveSnap]struct{}{}, read: read, stop: make(chan struct{})}
+		f = &pageFeed{subs: map[chan liveSnap]struct{}{}, read: read, stop: make(chan struct{}), idleEvery: pageLiveIdle, debounce: pageLiveDebounce}
 		p.feeds[id] = f
-		go p.idle(id, f)
+		go p.idle(id, f, f.idleEvery)
 	}
 	c := make(chan liveSnap, 1)
 	f.subs[c] = struct{}{}
@@ -178,9 +186,9 @@ func (p *pageLive) subscribe(id int64, keys []string, caps []int, read func() li
 	}, true
 }
 
-// idle re-reads page id's feed every pageLiveIdle while it has a stream.
-func (p *pageLive) idle(id int64, f *pageFeed) {
-	t := time.NewTicker(pageLiveIdle)
+// idle re-reads page id's feed every interval while it has a stream.
+func (p *pageLive) idle(id int64, f *pageFeed, every time.Duration) {
+	t := time.NewTicker(every)
 	defer t.Stop()
 	for {
 		select {
@@ -202,7 +210,28 @@ func (p *pageLive) wake(id int64) {
 		return
 	}
 	f.pending = true
-	time.AfterFunc(pageLiveDebounce, func() { p.refresh(id, f) })
+	time.AfterFunc(f.debounce, func() { p.refresh(id, f) })
+}
+
+// snapshot reads page id's feed now, on the same serialized path as the
+// refreshes (rmu, seq): a stream's first snapshot, so no read that started
+// before it can be taken after it.
+func (p *pageLive) snapshot(id int64) liveSnap {
+	p.mu.Lock()
+	f := p.feeds[id]
+	p.mu.Unlock()
+	if f == nil {
+		return liveSnap{}
+	}
+	f.rmu.Lock()
+	defer f.rmu.Unlock()
+	snap := f.read()
+	f.seq++
+	snap.seq = f.seq
+	p.mu.Lock()
+	snap.gen = f.gen
+	p.mu.Unlock()
+	return snap
 }
 
 // recheck tells page id's streams to check their door again before they
@@ -232,6 +261,8 @@ func (p *pageLive) refresh(id int64, f *pageFeed) {
 	p.reads++
 	p.mu.Unlock()
 	snap := f.read()
+	f.seq++
+	snap.seq = f.seq
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	snap.gen = f.gen
@@ -292,12 +323,20 @@ func (s *Server) handlePageOwnerLive(w http.ResponseWriter, r *http.Request) {
 	// 🔴 A MEMBER'S VIEW OF A TEAM'S PAGE LIVES ONLY AS LONG AS THE
 	// MEMBERSHIP (audit round 2, #1556 🔴1): the stream is registered with
 	// the team surface's closer (teamLiveOpen: a removal here ends it at
-	// once, the sweep one elsewhere), and its door reads the membership
-	// again, so a removal on another replica ends it before its next send.
+	// once), and its door reads the membership again when its re-check is
+	// due, so a removal on another replica stops its sends within
+	// pageLiveRecheck (5 s) of its last check, and ends it within the
+	// team sweep's interval (DisableSweepInterval, 10 s) with nothing to
+	// send. The membership is read once more right after the registration,
+	// so a removal between the door and it is not missed.
 	team := int64(0)
 	if memberOnTeamPage(r.Context(), p) {
 		ctx, done := s.teamLiveOpen(r.Context(), p.OwnerID, uid, authz.TeamViewer, errTeamStreamClosed)
 		defer done()
+		if !s.stillTeamMember(p.OwnerID, uid) {
+			http.NotFound(w, r)
+			return
+		}
 		r = r.WithContext(ctx)
 		team = p.OwnerID
 	}
@@ -391,11 +430,19 @@ func (s *Server) servePageLive(w http.ResponseWriter, r *http.Request, id int64,
 	}
 	defer leave()
 	since, _ := strconv.Atoi(r.URL.Query().Get("since"))
-	cur, err := s.liveRead(ctx, id)
-	if err != nil {
+	// The caller's own read decides it may see the page; what it is sent
+	// first is the feed's serialized snapshot (round 3, #1556 🟢).
+	if _, err := s.ext.Pages.Page(ctx, id); err != nil {
 		http.NotFound(w, r)
 		return
 	}
+	first := s.pageState.live.snapshot(id)
+	if !first.ok {
+		http.NotFound(w, r)
+		return
+	}
+	cur := liveState{version: first.version, data: first.data}
+	lastSeq := first.seq
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
@@ -481,6 +528,10 @@ func (s *Server) servePageLive(w http.ResponseWriter, r *http.Request, id int64,
 				return
 			}
 		case snap := <-snaps:
+			if snap.seq <= lastSeq {
+				continue // older than what this stream already sent
+			}
+			lastSeq = snap.seq
 			if !snap.ok || !fresh(snap.gen, false) {
 				return
 			}

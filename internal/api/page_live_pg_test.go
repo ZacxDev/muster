@@ -604,3 +604,32 @@ func TestARemovedMemberStopsReceivingATeamsPage(t *testing.T) {
 		t.Errorf("CONTROL: the creator's stream: %s", e.data)
 	}
 }
+
+// TestACrossReplicaMemberRemovalIsBoundedByTheRecheck: with the re-check at
+// a small, non-zero interval, a member removed behind the server's back
+// (the store alone) is sent nothing once that interval has passed since
+// their stream's last check, and the stream ends.
+func TestACrossReplicaMemberRemovalIsBoundedByTheRecheck(t *testing.T) {
+	slowPoll(t, time.Hour)
+	old := pageLiveRecheck
+	pageLiveRecheck = 300 * time.Millisecond
+	t.Cleanup(func() { pageLiveRecheck = old })
+	f := newTeamPageFixture(t)
+	id := f.teamPage(t, "Bounded board")
+	f.session = f.viewer
+	ch, _, stop := f.liveStream(t, pagePath(id)+"/live?since=2", f.operator())
+	defer stop()
+	if out := f.teamTool(t, pageDataPutTool, map[string]any{"page_id": id, "key": "k", "value": "one"}); out["error"] != nil {
+		t.Fatal(out)
+	}
+	next(t, ch, "data", 3*time.Second)
+	sys := authz.System(context.Background())
+	if err := f.users.RemoveTeamMember(sys, users.Actor{UserID: authz.OperatorUserID, Via: authz.ViaSession}, f.teamA, f.viewer); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * pageLiveRecheck)
+	if out := f.teamTool(t, pageDataPutTool, map[string]any{"page_id": id, "key": "k", "value": "two"}); out["error"] != nil {
+		t.Fatal(out)
+	}
+	endsWithout(t, ch, "data", 3*time.Second)
+}
