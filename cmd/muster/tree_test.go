@@ -105,7 +105,10 @@ import (
 // one is the browser's alone), and `agent content-set put|media`, the agent
 // door (POST /agent/content-sets/{plugin}, /agent/content-entries/{id}/media)
 // an agent working an officer's handed-off task files a set through.
-const wantVerbCount = 72
+//
+// 72 → 74: `errors list` and `errors export` (errors.go), GET /api/errors and
+// /api/errors/export — reading this install's error log (docs/errors.md).
+const wantVerbCount = 74
 
 // minRunnableCommands is a hardcoded floor BELOW wantVerbCount. It exists so
 // that a tree wired to NOTHING cannot pass this file vacuously: a tree that lost
@@ -222,6 +225,9 @@ var wiring = []struct {
 	// Reading the ask log (asks.go): your asks, and their summary.
 	{"asks log", []string{"asks", "log", "--kind", "plain_text", "--since", "7d"}, "GET /api/asks/log"},
 	{"asks summary", []string{"asks", "summary"}, "GET /api/asks/summary"},
+	// Reading the error log (errors.go): its groups, and the export bundle.
+	{"errors list", []string{"errors", "list", "--since", "7d"}, "GET /api/errors"},
+	{"errors export", []string{"errors", "export"}, "GET /api/errors/export"},
 	// The fleet report with no chief turn (fleet_report.go): --json, so the
 	// stdout sweep (output_test.go) reads the one JSON form.
 	{"fleet-report", []string{"fleet-report", "--since", "2d", "--json"}, "GET /api/fleet-report"},
@@ -427,6 +433,8 @@ func TestEveryCommandReachesItsRoute(t *testing.T) {
 			h.json("GET /api/pr-sessions", http.StatusOK, `{"repo":"acme/widget","pr":12,"sessions":[{"claude_session":"00000000-0000-4000-8000-000000000012","host":"alpha","kind":"gh-pr-create","first_seen":"2000-01-02T12:00:00Z"}]}`)
 			h.json("GET /api/asks/log", http.StatusOK, `{"asks":[{"id":3,"kind":"plain_text","question":"Shall I continue?","nested":{"a":1}}],"next":null}`)
 			h.json("GET /api/asks/summary", http.StatusOK, `{"total":1,"by_kind":{"plain_text":1},"top_questions":[]}`)
+			h.json("GET /api/errors", http.StatusOK, `{"groups":[]}`)
+			h.json("GET /api/errors/export", http.StatusOK, `{"format":"muster-errors/1","groups":[]}`)
 			h.json("GET /api/fleet-report", http.StatusOK, `{"type":"fleet_report","v":1,"window":{"since":"2000-01-01T00:00:00Z","until":"2000-01-03T00:00:00Z"},"coverage":{"sessions":0,"omitted":0,"hosts":[],"gaps":[]},"sessions":[]}`)
 			h.json("POST /api/chief/replace", http.StatusOK, `{"deleted":null,"created":true,"agent":{"id":2,"name":"chief"}}`)
 			h.json("GET /api/host-jobs", http.StatusOK, `{"hosts":[]}`)

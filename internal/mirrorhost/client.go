@@ -66,10 +66,6 @@ type Config struct {
 	// Host is this host's name; it must be the host the token was minted for.
 	Host    string
 	Backend Backend
-	// Build is this muster-mirror's release (-version's), sent in the hello
-	// (Msg.Build) so muster can say when a host runs an older one. "" sends
-	// none.
-	Build string
 	// Refresh is how often the session list is re-read (default 5s); a change is
 	// sent at once.
 	Refresh time.Duration
@@ -176,6 +172,12 @@ type Config struct {
 	// JobExec replaces the real command runner (runJobCommand). FOR TESTS
 	// ONLY; no flag sets it.
 	JobExec JobExec
+	// Version is this muster-mirror's build, sent in the hello
+	// (Msg.MirrorVersion) for muster's error log. "" sends none.
+	Version string
+	// ClaudeVersion reads this host's Claude Code version (ClaudeVersionReader),
+	// sent in the hello and with each error report. nil: none (tests).
+	ClaudeVersion func() string
 	// jobResultSending is called as a run's result is handed to
 	// sendJobResult, before it is sent or kept. FOR TESTS ONLY (it sees the
 	// host's job state at that instant); nil everywhere else.
@@ -288,11 +290,24 @@ type Client struct {
 	curMu sync.Mutex
 	cur   *hostSide
 
+	// errs is this host's error reports waiting to be sent (errreport.go):
+	// they outlive each connection.
+	errs hostErrors
+	// welcomed: the current connect got muster's welcome (Run reads and
+	// resets it: a tunnel that ended after it was lost, not refused).
+	welcomed atomic.Bool
+
 	// heldLogged: the attempt code was already printed (logHeld).
 	heldLogged atomic.Bool
 	// watchLogged is what the sessions watch already logged (sessionwatch.go):
 	// it outlives each connection, so a line is printed once per process.
 	watchLogged sync.Map
+	// tmuxPath is the tmux server's global PATH as last read (tmuxServerPath):
+	// what a read that timed out falls back to. It outlives each connection.
+	tmuxPath atomic.Pointer[string]
+	// tmuxPathTimeout bounds ONE read of it (0: tmuxPathAttemptTimeout); a
+	// test shortens it.
+	tmuxPathTimeout time.Duration
 }
 
 // beforeRefreshHook, when set (tests), runs on a connection after its hello
@@ -408,10 +423,14 @@ func (c *Client) Run(ctx context.Context) error {
 	backoff := time.Second
 	for {
 		start := time.Now()
+		c.welcomed.Store(false)
 		err := c.RunOnce(ctx)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		// The error log's chokepoint (errreport.go): kept, and sent once a
+		// connection's welcome says muster takes it.
+		c.reportTunnel(err, c.welcomed.Load())
 		if time.Since(start) > time.Minute {
 			backoff = time.Second
 		}
@@ -549,7 +568,6 @@ func (c *Client) runOnce(ctx context.Context, version int) error {
 	hello := first.msg(mirror.TypeHello)
 	hello.Version, hello.Host, hello.Interactive, hello.PanePaste = version, c.cfg.Host, c.cfg.Interactive, conn.panePaste()
 	hello.PaneScroll = conn.paneScroll()
-	hello.Build = c.cfg.Build
 	hello.AskAnswer = conn.askAnswer()
 	hello.AskCancel = conn.askCancel(hello.AskAnswer)
 	hello.StatusReport = reportsStatus(c.cfg.Backend)
@@ -575,6 +593,8 @@ func (c *Client) runOnce(ctx context.Context, version int) error {
 	// The spawn readiness (spawnready.go): re-read every minute after this
 	// and sent again when it changes.
 	hello.SpawnReady = conn.spawnReadiness()
+	// The versions muster's error log records beside this host's errors.
+	hello.MirrorVersion, hello.ClaudeVersion = mirror.CleanVersion(c.cfg.Version), c.claudeVersion()
 	conn.logSpawnReady(hello.SpawnReady)
 	if err := conn.send(hello); err != nil {
 		return err
@@ -598,6 +618,10 @@ func (c *Client) runOnce(ctx context.Context, version int) error {
 		}
 		return fmt.Errorf("muster refused the registration: %s", welcome.Error)
 	}
+	c.welcomed.Store(true)
+	// muster takes this host's error reports (errreport.go): sent once the
+	// connection is published, below.
+	conn.errorReport = version >= 2 && welcome.ErrorReport
 	if first.windows != nil {
 		c.log.Printf("muster-mirror: connected to %s as host %s with %d window(s) in %d session(s)", c.url, c.cfg.Host, len(first.windows), len(first.sessions))
 	} else {
@@ -656,6 +680,9 @@ func (c *Client) runOnce(ctx context.Context, version int) error {
 	c.curMu.Lock()
 	c.cur = conn
 	c.curMu.Unlock()
+	// What went wrong before this connection (its own failed connects among
+	// it), now that muster can hear it.
+	go conn.flushErrors()
 	defer func() {
 		c.curMu.Lock()
 		if c.cur == conn {
@@ -797,6 +824,9 @@ type hostSide struct {
 	ctx context.Context
 	// version is the tunnel version this connection speaks.
 	version int
+	// errorReport: muster's welcome said it takes this host's error reports
+	// (errreport.go). Set before the connection is published; read only.
+	errorReport bool
 	// wire counts what the connection wrote to its socket (wire.go): read
 	// only for a traced open's first batch.
 	wire *wireCounter

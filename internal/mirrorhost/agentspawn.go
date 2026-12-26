@@ -721,14 +721,16 @@ func (h *hostSide) agentSpawnRuntimes() []string {
 	if h.version < 2 || agentSpawnUnavailable(h.c.cfg) != "" {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(h.ctx, 5*time.Second)
-	defer cancel()
 	var out []string
-	if _, err := h.c.claudeBinary(ctx); err != nil {
+	// The PATH read bounds itself (tmuxServerPath: a timeout per attempt, one
+	// retry), so it is not cut short by the opencode check's budget below.
+	if _, err := h.c.claudeBinary(h.ctx); err != nil {
 		h.c.log.Printf("muster-mirror: -agent-spawn: claude is not offered: %v%s", err, claudePathHint)
 	} else {
 		out = append(out, mirror.SpawnRuntimeClaude)
 	}
+	ctx, cancel := context.WithTimeout(h.ctx, 5*time.Second)
+	defer cancel()
 	if why := h.c.openCodeSpawnOff(ctx, h.openCodeSend()); why != "" {
 		h.c.log.Printf("muster-mirror: -agent-spawn: opencode is not offered: %s", why)
 	} else {
@@ -768,11 +770,10 @@ func (c *Client) serverPathBinary(ctx context.Context, name, seam string) (strin
 	if !ok {
 		return "", errors.New("no tmux backend")
 	}
-	out, err := t.run(ctx, "show-environment", "-g", "PATH")
+	path, err := c.tmuxServerPath(ctx, t)
 	if err != nil {
-		return "", fmt.Errorf("the tmux server's PATH cannot be read: %v", err)
+		return "", err
 	}
-	path := strings.TrimPrefix(strings.TrimSpace(out), "PATH=")
 	for _, d := range filepath.SplitList(path) {
 		if !filepath.IsAbs(d) {
 			continue
@@ -783,6 +784,56 @@ func (c *Client) serverPathBinary(ctx context.Context, name, seam string) (strin
 		}
 	}
 	return "", fmt.Errorf("%s is not on the tmux server's PATH", name)
+}
+
+// tmuxPathAttemptTimeout bounds one `tmux show-environment -g PATH`; it is
+// tried twice (tmuxPathAttempts). A busy tmux server (a large session, a
+// paste in flight, a loaded machine) can take seconds to answer one command:
+// it was the 5 s budget of the whole readiness check, met in the field.
+const (
+	tmuxPathAttemptTimeout = 8 * time.Second
+	tmuxPathAttempts       = 2
+)
+
+// tmuxServerPath is the tmux server's global PATH.
+//
+// 🔴 ONE SLOW TMUX CALL DOES NOT WITHDRAW CLAUDE. The read is bounded per
+// attempt and retried once; when every attempt TIMED OUT, the PATH last read
+// is used (the binary is still checked against it on every call, so a claude
+// that was removed is still found missing). Only a read that never succeeded
+// since start, or one tmux ANSWERED with an error, is a failure: a definite
+// answer is not overridden by an old one. Before this a single timeout made
+// the readiness say claude was missing, which withdrew the offer (and, since
+// the readiness re-read, cost the connection a reconnect).
+func (c *Client) tmuxServerPath(ctx context.Context, t Tmux) (string, error) {
+	per := c.tmuxPathTimeout
+	if per <= 0 {
+		per = tmuxPathAttemptTimeout
+	}
+	var err error
+	timedOut := false
+	for i := 0; i < tmuxPathAttempts && ctx.Err() == nil; i++ {
+		actx, cancel := context.WithTimeout(ctx, per)
+		var out string
+		out, err = t.run(actx, "show-environment", "-g", "PATH")
+		timedOut = actx.Err() != nil
+		cancel()
+		if err == nil {
+			p := strings.TrimPrefix(strings.TrimSpace(out), "PATH=")
+			c.tmuxPath.Store(&p)
+			return p, nil
+		}
+	}
+	if err == nil { // ctx was already done: no attempt ran
+		err, timedOut = ctx.Err(), true
+	}
+	if last := c.tmuxPath.Load(); last != nil && timedOut {
+		if c.log != nil {
+			c.log.Printf("muster-mirror: the tmux server's PATH could not be read in time (%v); using the one last read", err)
+		}
+		return *last, nil
+	}
+	return "", fmt.Errorf("the tmux server's PATH cannot be read: %v", err)
 }
 
 // --- the audit log -----------------------------------------------------------

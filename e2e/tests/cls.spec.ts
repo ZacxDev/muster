@@ -88,6 +88,8 @@ const PAGES: Record<string, { where: Where; url: string; ready?: string }> = {
   'GET /usage': { where: 'signed-in', url: '/usage', ready: '[data-testid="usage-totals"]' },
   // Answer attempts (answers_page.go, #603): server-rendered rates and failures.
   'GET /answers': { where: 'signed-in', url: '/answers', ready: '[data-testid="answers-page"]' },
+  // The error log (errors.go): a server-rendered list of error groups, admins only.
+  'GET /errors': { where: 'signed-in', url: '/errors', ready: '[data-testid="errors-page"]' },
   'GET /admin/invites': { where: 'signed-in', url: '/admin/invites', ready: '#invite-ttl' },
   'GET /admin/users': { where: 'signed-in', url: '/admin/users', ready: '[data-user-email]' },
   'GET /admin/teams': { where: 'signed-in', url: '/admin/teams', ready: '#team-name' },

@@ -182,8 +182,11 @@ type doctorRun struct {
 	// filled as the run goes
 	reachable bool
 	report    *serverReport
-	signedIn  bool
-	checks    []doctorCheck
+	// browserListener: GET /api/doctor met the browser listener's refusal
+	// (checkHookToken), so the checks that need the report say why they skip.
+	browserListener bool
+	signedIn        bool
+	checks          []doctorCheck
 }
 
 // serverReport is the part of GET /api/doctor's body (internal/api.DoctorReport)
@@ -638,7 +641,27 @@ func (d *doctorRun) checkHookToken(ctx context.Context) {
 			return
 		}
 		d.add(name, statusFail, "GET "+doctorRoute+" answered 503", "check the server's logs: `docker compose logs muster`")
-	case http.StatusUnauthorized, http.StatusForbidden:
+	case http.StatusForbidden:
+		if browserListenerRefusal(body) {
+			// 🔴 NOT A TOKEN PROBLEM, AND NOT AN OUTAGE. The browser listener
+			// (MUSTER_BROWSER_PORT, what a public URL or tunnel fronts) refuses
+			// every machine token, the right one included, and says so with its
+			// marker (api.BrowserListenerRefusedField). Still a FAIL: the
+			// server-side checks below are not made, and a machine whose URL is
+			// the browser port cannot use its token for anything — but the line
+			// names the address, not the token. A 403 WITHOUT the marker (the
+			// main port refusing) keeps the token line below.
+			d.browserListener = true
+			d.add(name, statusFail, d.base+" is muster's browser listener (MUSTER_BROWSER_PORT), which never accepts a machine's token, "+
+				"the right one included: the server is up and this is not a token problem, but the server-side checks "+
+				"(database, mirror-hosts, features, officers) cannot be made through it",
+				"run doctor against the server's main address instead — its main port, MUSTER_PORT (8105 by default), over a private "+
+					"network or on the server itself: `muster doctor --api-url http://<server>:<MUSTER_PORT>`")
+			return
+		}
+		d.add(name, statusFail, fmt.Sprintf("the server refused this machine's token (%d)", resp.StatusCode),
+			"use the server's MUSTER_HOOK_TOKEN (its .env) or a personal token from /account/tokens as "+envToken)
+	case http.StatusUnauthorized:
 		d.add(name, statusFail, fmt.Sprintf("the server refused this machine's token (%d)", resp.StatusCode),
 			"use the server's MUSTER_HOOK_TOKEN (its .env) or a personal token from /account/tokens as "+envToken)
 	case http.StatusNotFound:
@@ -663,6 +686,10 @@ func unarmedBody(body []byte) bool {
 // was not read: the reason is on the hook-token line.
 func (d *doctorRun) needsReport(name string) bool {
 	if d.report == nil {
+		if d.browserListener {
+			d.add(name, statusSkip, "needs the server's report, which the browser listener does not serve (see the hook-token check)", "")
+			return true
+		}
 		d.add(name, statusSkip, "needs the server's report (see the hook-token check)", "")
 		return true
 	}

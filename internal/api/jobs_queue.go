@@ -98,7 +98,7 @@ func (s *Server) kickJobs(agentID int64) {
 	if s.ext.Jobs == nil || agentID == 0 || s.jobsStopping.Load() || !s.jobDrains.start(agentID) {
 		return
 	}
-	safeGo(s.logger, "job queue of agent "+strconv.FormatInt(agentID, 10), func() { s.drainJobs(agentID) })
+	safeGoJob(s.logger, "job queue of agent "+strconv.FormatInt(agentID, 10), func() { s.drainJobs(agentID) })
 }
 
 // drainJobs runs agentID's queue until it is empty (or its head cannot be
@@ -169,7 +169,7 @@ func (s *Server) drainJobsOnce(agentID int64) {
 		func() {
 			// Deferred directly, as safeGo's is: a job's panic is recorded on
 			// the job by runJob, logged here, and the drain goes on.
-			defer recoverGoroutine(s.logger, "job "+strconv.FormatInt(j.ID, 10))
+			defer recoverJob(s.logger, "job "+strconv.FormatInt(j.ID, 10))
 			s.runJob(ctx, j)
 		}()
 	}

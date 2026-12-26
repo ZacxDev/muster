@@ -137,6 +137,11 @@ var pgBackedPackages = []string{
 	// principal sees nothing" are claims about the store's check and row-level
 	// security.
 	"internal/branding",
+	// The error log (error_events, 0258): "a secret never reaches the
+	// table", "repeats count into one row", "the table is bounded" and "a
+	// user's principal sees nothing" are claims about what reaches Postgres
+	// and row-level security.
+	"internal/errlog",
 	// The account failover's event store (cc_account_failovers, 0066).
 	"internal/ccfailover",
 	"internal/ccpool",

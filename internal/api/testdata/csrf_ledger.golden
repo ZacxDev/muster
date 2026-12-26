@@ -349,6 +349,7 @@ cookie POST /teams/{id}/officers/defs/{officer}
 cookie POST /teams/{id}/officers/types/{key}
 cookie POST /teams/{id}/plugins
 cookie POST /teams/{id}/plugins/{plugin}/revoke
+cookie POST /telemetry/errors
 cookie POST /telemetry/faro
 cookie POST /transcribe
 cookie POST /ui/agents/{name}/chat-presence

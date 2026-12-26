@@ -81,9 +81,10 @@ type HostView struct {
 	// TmuxServer is the tmux server identity a CONNECTED host reports
 	// (Msg.TmuxServer), "" for none and for an offline host.
 	TmuxServer string
-	// Build is the muster-mirror release a CONNECTED host said it runs
-	// (Msg.Build, CleanBuild): "" for none — a host older than the field —
-	// and for an offline host. Display only.
+	// Build is the muster-mirror release a CONNECTED host said it runs (the
+	// hello's Msg.MirrorVersion, CleanVersion): "" for none — a host older
+	// than the field — and for an offline host. Display only: the sidebar's
+	// "older muster-mirror" count (internal/api updates.go).
 	Build string
 	// Owner is the user (a person, or a team) whose host this is: the owner
 	// half of the hub's (owner, host) key. Two entries named alike are two
@@ -253,9 +254,15 @@ type Hub struct {
 	statusNotify func(owner int64)
 	// jobsNotify and jobResultNotify are scheduled host jobs' inputs
 	// (hostjobs.go): each jobs message and each job-result.
-	jobsNotify      func(owner int64, host string, r HostJobsReport)
-	jobResultNotify func(owner int64, host string, r JobResult)
-	now             func() time.Time
+	jobsNotify func(owner int64, host string, r HostJobsReport)
+	// hostErrorNotify is the error log's input (hosterror.go): each host-error
+	// report, with the connection's versions filled in.
+	hostErrorNotify func(owner int64, host string, r HostErrorReport)
+	// hostErrorWindows is each host's error-report minute (hostErrorReported):
+	// how many it sent since when. Under mu.
+	hostErrorWindows map[hostKey]*hostErrorWindow
+	jobResultNotify  func(owner int64, host string, r JobResult)
+	now              func() time.Time
 	// maxHosts is MaxHosts; a test lowers it.
 	maxHosts int
 	// debounce coalesces change nudges (notifyDebounce; a test shortens it), and
@@ -340,6 +347,80 @@ func (h *Hub) SetNotify(fn func(owner int64)) {
 	h.mu.Lock()
 	h.notify = fn
 	h.mu.Unlock()
+}
+
+// SetHostErrorNotify installs the error log's input (hosterror.go): called
+// on the read loop's goroutine with each host-error report a host sends,
+// cleaned, its versions filled in from the connection. It must not block.
+func (h *Hub) SetHostErrorNotify(fn func(owner int64, host string, r HostErrorReport)) {
+	h.mu.Lock()
+	h.hostErrorNotify = fn
+	h.mu.Unlock()
+}
+
+// hostErrorReported hands m's report to the error log's hook. Read loop.
+func (h *Hub) hostErrorReported(hc *hostConn, m Msg) {
+	now := h.now()
+	r, ok := CleanHostError(m.HostError, now)
+	if !ok {
+		return
+	}
+	// The window is the HOST's (owner and name), kept on the hub, so a host
+	// that reconnects does not start a fresh minute.
+	h.mu.Lock()
+	if h.hostErrorWindows == nil {
+		h.hostErrorWindows = map[hostKey]*hostErrorWindow{}
+	}
+	w := h.hostErrorWindows[hc.key]
+	if w == nil || now.Sub(w.since) >= time.Minute {
+		// A fresh minute: forget every host whose minute is over, so the map
+		// holds only the hosts reporting now.
+		for k, o := range h.hostErrorWindows {
+			if now.Sub(o.since) >= time.Minute {
+				delete(h.hostErrorWindows, k)
+			}
+		}
+		w = &hostErrorWindow{since: now}
+		h.hostErrorWindows[hc.key] = w
+	}
+	if w.n >= HostErrorsPerMinute {
+		h.mu.Unlock()
+		return
+	}
+	w.n++
+	fn := h.hostErrorNotify
+	h.mu.Unlock()
+	if fn == nil {
+		return
+	}
+	hc.mu.Lock()
+	r.MirrorVersion = hc.mirrorVersion
+	if r.ClaudeVersion == "" {
+		r.ClaudeVersion = hc.claudeVersion
+	}
+	hc.mu.Unlock()
+	fn(hc.key.owner, hc.key.host, r)
+}
+
+// hostErrorWindow is one host's error-report minute.
+type hostErrorWindow struct {
+	since time.Time
+	n     int
+}
+
+// HostVersions is a connected host's muster-mirror and Claude Code versions,
+// as its hello (and sessions messages) said: "" when not connected or not
+// said.
+func (h *Hub) HostVersions(owner int64, host string) (mirrorVersion, claudeVersion string) {
+	h.mu.Lock()
+	hc := h.hosts[hostKey{owner, host}]
+	h.mu.Unlock()
+	if hc == nil {
+		return "", ""
+	}
+	hc.mu.Lock()
+	defer hc.mu.Unlock()
+	return hc.mirrorVersion, hc.claudeVersion
 }
 
 // SetWaitingNotify installs the hook called (on its own goroutine) with a
@@ -459,9 +540,10 @@ type hostConn struct {
 	// tmuxServer is the tmux server identity the host last reported
 	// (Msg.TmuxServer, CleanTmuxServer), "" for none.
 	tmuxServer string
-	// build is the muster-mirror release the hello named (Msg.Build,
-	// CleanBuild), "" for none.
-	build string
+	// mirrorVersion and claudeVersion are the host's muster-mirror and
+	// Claude Code versions (the hello's; claudeVersion also a sessions
+	// message's), for its errors (hosterror.go). Under mu.
+	mirrorVersion, claudeVersion string
 	// catalogReport: the host advertised Msg.CatalogReport and speaks v2.
 	catalogReport bool
 	// cairnReport: the host advertised Msg.CairnReport and speaks v2.
@@ -522,8 +604,8 @@ type hostConn struct {
 	// windows; cairnarcs.go).
 	fleetArcs map[string]WindowArc
 	streams   map[uint32]*stream
-	watches  map[uint32]*watch
-	pastes   map[uint32]chan error
+	watches   map[uint32]*watch
+	pastes    map[uint32]chan error
 	// scrolls are the scroll requests waiting for the host's scrolled, by id
 	// (the same id space as streams and pastes).
 	scrolls map[uint32]chan error
@@ -605,7 +687,7 @@ func (h *Hub) Hosts(owner int64) []HostView {
 			StatusReport: hc.statusReport, AskAnswer: hc.askAnswer, AskCancel: hc.askCancel, ResumeSpawn: hc.resumeSpawn, AgentSpawn: slices.Clone(hc.agentSpawn), AgentSpawnSkipPermissions: hc.agentSpawnSkip, AgentSpawnClones: hc.agentSpawnClones, AgentClose: hc.agentClose,
 			SpawnReady:     hc.spawnReady.clone(),
 			OpenCodeAnswer: hc.runtimeAnswers[RuntimeOpenCode], OpenCodeSend: hc.gatedSends[RuntimeOpenCode],
-			OpenCodeForms: hc.openCodeForms && hc.version >= 2, TmuxServer: hc.tmuxServer, Build: hc.build})
+			OpenCodeForms: hc.openCodeForms && hc.version >= 2, TmuxServer: hc.tmuxServer, Build: hc.mirrorVersion})
 		hc.mu.Unlock()
 	}
 	now := h.now()
@@ -890,7 +972,7 @@ func (h *Hub) ServeConnMarking(ctx context.Context, owner int64, host string, ws
 	hc.sessions, hc.windows, hc.claude, hc.labels, hc.activity = hc.list(hello, h.now().Unix())
 	hc.hostLimit = CleanHostLimit(hello.HostLimit)
 	hc.tmuxServer = CleanTmuxServer(hello.TmuxServer)
-	hc.build = CleanBuild(hello.Build)
+	hc.mirrorVersion, hc.claudeVersion = CleanVersion(hello.MirrorVersion), CleanVersion(hello.ClaudeVersion)
 	h.observe(owner, host, hc.windows, h.now())
 	if hc.version >= 2 {
 		// A read-only host cannot be pasted into whatever it claims.
@@ -986,7 +1068,8 @@ func (h *Hub) ServeConnMarking(ctx context.Context, owner int64, host string, ws
 	}
 	// The welcome names the version this connection SPEAKS: the host's own,
 	// which readHello accepted. A v1 host is never sent anything newer.
-	if err := writeJSON(ctx, ws, Msg{Type: TypeWelcome, Version: hc.version, Host: host}); err != nil {
+	// A v2 connection is told muster takes its error reports (hosterror.go).
+	if err := writeJSON(ctx, ws, Msg{Type: TypeWelcome, Version: hc.version, Host: host, ErrorReport: hc.version >= 2}); err != nil {
 		return err
 	}
 
@@ -1122,6 +1205,9 @@ func (h *Hub) ServeConnMarking(ctx context.Context, owner int64, host string, ws
 				hc.sessions, hc.windows, hc.labels, hc.activity, hc.claude = list, windows, labels, activity, claude
 				hc.hostLimit = CleanHostLimit(m.HostLimit)
 				hc.tmuxServer = server
+				if v := CleanVersion(m.ClaudeVersion); v != "" {
+					hc.claudeVersion = v
+				}
 				hc.mu.Unlock()
 				// 🔴 A STATUS-ONLY CHANGE NUDGES NO CARD (sameWindows ignores
 				// Status), so it gets its own hook: the attention queue must hear
@@ -1314,6 +1400,12 @@ func (h *Hub) ServeConnMarking(ctx context.Context, owner int64, host string, ws
 					if !same {
 						h.changed(hc.key.owner)
 					}
+				}
+			case TypeHostError:
+				// One of the host's own errors (hosterror.go): to the error log,
+				// at most HostErrorsPerMinute a minute from one connection.
+				if hc.version >= 2 {
+					h.hostErrorReported(hc, m)
 				}
 			case TypeClosed:
 				var why error

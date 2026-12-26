@@ -2031,6 +2031,8 @@ func (s *Server) RunAttentionSweep(ctx context.Context, interval time.Duration) 
 		s.sweepUnroutedMessages(ctx)
 		// The answer-attempt log's retention (ask_attempts.go): hourly.
 		s.pruneAskAttempts(ctx)
+		// The error log's retention (errors.go): hourly.
+		s.pruneErrorLog(ctx)
 		select {
 		case <-ctx.Done():
 			return

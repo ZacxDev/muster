@@ -560,7 +560,7 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		}
 	}
 	c, err := newMirrorClient(mirrorhost.Config{
-		URL: *url, Token: token, AttemptCode: attemptCode, Host: *host, Backend: backend, Codenames: codenames, Build: buildRevision,
+		URL: *url, Token: token, AttemptCode: attemptCode, Host: *host, Backend: backend, Codenames: codenames,
 		Interactive: *interactive, OpenCodeSend: *openCodeSend, AllowHTTP: *allowHTTP, Logger: logger,
 		ResumeSpawn: *resumeSpawn, ResumeSession: *resumeSession, ResumeClaude: *resumeClaude,
 		AgentSpawn:    spawnCfg,
@@ -573,6 +573,9 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		Cairn:         &mirrorhost.CairnReader{On: *cairnOn, Bin: *cairnBin},
 		FakeSpawn:     e2eSpawn, FakeSpawnRuntimes: e2eSpawnRuntimes,
 		Jobs:          jobs, JobsError: jobsErr,
+		// The versions muster's error log records beside this host's errors
+		// (mirrorhost/errreport.go).
+		Version: buildRevision, ClaudeVersion: mirrorhost.ClaudeVersionReader(""),
 	})
 	if err != nil {
 		fmt.Fprintln(stderr, err)
