@@ -287,6 +287,54 @@ type heldDispatch struct {
 // path would file its holds with its own.
 const heldDoorMCP = "mcp"
 
+// heldDoorBrowser is a hold's door: the owner's own Start agent on a task's
+// page (task_start_agent.go), filed and approved in one request.
+const heldDoorBrowser = "browser"
+
+// dispatchDoor is who files and approves a hold: the owner's mirrored
+// session over MCP (mcpDispatchDoor), or the owner in the browser
+// (browserDispatchDoor). ONE start path serves both (requestHold,
+// approveHold): the same checks, reservation, ledger and caps.
+type dispatchDoor struct {
+	// door is the hold's Door; a hold is approved only through its own door.
+	door string
+	// host, session and label name a session caller ("" in the browser).
+	host, session, label string
+	// ownerConsent: the owner pressed the button, which is their consent, so
+	// the chief's dispatch opt-in (MUSTER_CHIEF_DISPATCH_OWNERS) is not asked;
+	// the deployment's ability to start one still is (holdDeploymentRefusal).
+	ownerConsent bool
+}
+
+// mcpDispatchDoor is caller c's door: a mirrored session of the owner's.
+func mcpDispatchDoor(c toolCaller) dispatchDoor {
+	return dispatchDoor{door: heldDoorMCP, host: c.asker.MirrorHost, session: c.asker.MirrorSession, label: sessionLabel(c)}
+}
+
+// browserDispatchDoor is the owner's own Start agent in the browser.
+func browserDispatchDoor() dispatchDoor {
+	return dispatchDoor{door: heldDoorBrowser, label: "you, on the task's page", ownerConsent: true}
+}
+
+// approver is where an approval came from, as the audit rows name it.
+func (d dispatchDoor) approver() string {
+	if d.door == heldDoorBrowser {
+		return heldDoorBrowser
+	}
+	return d.host + "/" + d.session
+}
+
+// holdDeploymentRefusal is the first refusal of a hold's request and its
+// approval through door d: the chief's opt-in and the deployment
+// (dispatchRequestDeploymentRefusal) for a session; the deployment alone
+// (dispatchDeploymentRefusal) for the owner's own button.
+func (s *Server) holdDeploymentRefusal(owner int64, d dispatchDoor) string {
+	if d.ownerConsent {
+		return s.dispatchDeploymentRefusal()
+	}
+	return s.dispatchRequestDeploymentRefusal(owner)
+}
+
 func (h heldDispatch) detail() map[string]any {
 	raw, _ := json.Marshal(h)
 	var m map[string]any
@@ -432,7 +480,14 @@ func (s *Server) toolDispatchRequest(ctx context.Context, c toolCaller, argument
 	if !ok {
 		return toolErr("%s", dispatchRequestArgs)
 	}
-	if why := s.dispatchRequestDeploymentRefusal(owner); why != "" {
+	return s.requestHold(ctx, mcpDispatchDoor(c), owner, in)
+}
+
+// requestHold is dispatch_request past its caller's checks, for door d: the
+// ONE request side of a held start (see the header). It answers the tool's
+// JSON: the hold, or the refusal.
+func (s *Server) requestHold(ctx context.Context, d dispatchDoor, owner int64, in dispatchRequestIn) string {
+	if why := s.holdDeploymentRefusal(owner, d); why != "" {
 		return toolErr("%s", why)
 	}
 	refuse := func(msg string) string { return dispatchRefusal(msg, s.chiefBudgetNow(ctx)) }
@@ -443,7 +498,7 @@ func (s *Server) toolDispatchRequest(ctx context.Context, c toolCaller, argument
 	}
 	// A MIRRORED START: agent_dispatch's host path (requestHostHold).
 	if t, ok := parseHostTarget(in.Target); ok {
-		return s.requestHostHold(ctx, c, owner, in, t)
+		return s.requestHostHold(ctx, d, owner, in, t)
 	}
 	if in.Clone != "" {
 		return refuse(dispatchRequestCloneHostOnly)
@@ -542,7 +597,7 @@ func (s *Server) toolDispatchRequest(ctx context.Context, c toolCaller, argument
 			return dispatchRefusal(dispatchRequestDailyCap, b)
 		}
 	}
-	h := heldDispatch{Door: heldDoorMCP, Host: c.asker.MirrorHost, Session: c.asker.MirrorSession, SessionLabel: sessionLabel(c),
+	h := heldDispatch{Door: d.door, Host: d.host, Session: d.session, SessionLabel: d.label,
 		Target: in.Target, Kind: kind, Model: model, Repo: in.Repo, Base: in.Base, TaskID: in.TaskID, Prompt: prompt,
 		PromptSHA256: promptDigest(prompt), PromptBytes: len(prompt), WorkerPool: in.WorkerPool, CCAccount: in.CCAccount}
 	if mr.Resolved {
@@ -554,7 +609,7 @@ func (s *Server) toolDispatchRequest(ctx context.Context, c toolCaller, argument
 		s.logger.Printf("dispatch_request: file the hold: %v", err)
 		return refuse("the request could not be held; try again later")
 	}
-	s.logger.Printf("dispatch: %s held %s (%s) by the owner's session %s/%s", hold.ID, h.Target, h.Kind, h.Host, h.Session)
+	s.logger.Printf("dispatch: %s held %s (%s) by %s", hold.ID, h.Target, h.Kind, d.approver())
 	return s.holdAnswer(ctx, hold, h)
 }
 
@@ -628,7 +683,15 @@ func (s *Server) toolDispatchApprove(ctx context.Context, c toolCaller, argument
 	if err := dec.Decode(&in); err != nil {
 		return toolErr("%s", dispatchApproveArgs)
 	}
-	id := strings.TrimSpace(in.HoldID)
+	return s.approveHold(ctx, mcpDispatchDoor(c), owner, strings.TrimSpace(in.HoldID))
+}
+
+// approveHold is dispatch_approve past its caller's checks, for door d: the
+// ONE start of a held dispatch (see the header) — the reservation under the
+// owner's lock, the create, the ledger and the caps. A hold is approved only
+// through the door that filed it. It answers the tool's JSON: the start, or
+// the refusal.
+func (s *Server) approveHold(ctx context.Context, d dispatchDoor, owner int64, id string) string {
 	readHold := func() (plugins.DispatchHold, string) {
 		hold, err := s.ext.ChiefDispatch.DispatchHold(ctx, id)
 		switch {
@@ -649,15 +712,15 @@ func (s *Server) toolDispatchApprove(ctx context.Context, c toolCaller, argument
 		return refuse(why)
 	}
 	var h heldDispatch
-	if err := json.Unmarshal(hold.Detail, &h); err != nil || h.Door != heldDoorMCP || h.Target == "" {
-		s.logger.Printf("dispatch_approve: %s holds no MCP request (%v)", id, err)
+	if err := json.Unmarshal(hold.Detail, &h); err != nil || h.Door != d.door || h.Target == "" {
+		s.logger.Printf("dispatch_approve: %s holds no %s request (%v)", id, d.door, err)
 		return toolErr(dispatchApproveNoHold, id)
 	}
-	if why := s.dispatchRequestDeploymentRefusal(owner); why != "" {
+	if why := s.holdDeploymentRefusal(owner, d); why != "" {
 		return refuse(why)
 	}
 	if h.Kind == hostHoldKind {
-		return s.approveHostHold(ctx, c, owner, hold, h)
+		return s.approveHostHold(ctx, d, owner, hold, h)
 	}
 	// 🔴 A pool worker with a prompt is refused here too, before the hold is
 	// spent: dispatch_request never files one, so such a hold came some other
@@ -708,8 +771,8 @@ func (s *Server) toolDispatchApprove(ctx context.Context, c toolCaller, argument
 			return refuse("the start could not be reserved")
 		}
 	}
-	approver := c.asker.MirrorHost + "/" + c.asker.MirrorSession
-	detail := map[string]any{"kind": kind, "target": h.Target, plugins.DetailHeld: hold.ID, "door": heldDoorMCP,
+	approver := d.approver()
+	detail := map[string]any{"kind": kind, "target": h.Target, plugins.DetailHeld: hold.ID, "door": d.door,
 		"approved_from": approver, "requested_from": h.Host + "/" + h.Session, "prompt_sha256": h.PromptSHA256}
 	if h.Model != "" {
 		detail["model"] = h.Model
@@ -848,7 +911,7 @@ func (s *Server) toolDispatchApprove(ctx context.Context, c toolCaller, argument
 		return refuse("the agent could not be started. The hold is used: call dispatch_request again")
 	}
 	rec := st.agent
-	approved := map[string]any{"door": heldDoorMCP, "approved_from": approver, "approved_label": sessionLabel(c),
+	approved := map[string]any{"door": d.door, "approved_from": approver, "approved_label": d.label,
 		"requested_from": h.Host + "/" + h.Session, "requested_label": h.SessionLabel, "target": h.Target, "kind": kind,
 		"model": p.Model, "prompt_sha256": h.PromptSHA256, "agent_id": rec.ID, "agent": rec.Name, "reservation": res.ReservationID}
 	if onTask {
@@ -881,7 +944,10 @@ func (s *Server) toolDispatchApprove(ctx context.Context, c toolCaller, argument
 		s.advanceTaskToInProgress(ctx, h.TaskID)
 		s.attentionChanged(owner, "task-routed-"+strconv.FormatInt(h.TaskID, 10))
 	}
-	s.pushSessionDispatch(ctx, owner, h, rec, p.Model)
+	// The owner's own button needs no push telling them what they just did.
+	if d.door != heldDoorBrowser {
+		s.pushSessionDispatch(ctx, owner, h, rec, p.Model)
+	}
 	if b := s.chiefBudgetNow(ctx); b != nil {
 		out["budget"] = b
 	}

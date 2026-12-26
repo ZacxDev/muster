@@ -67,7 +67,7 @@ func (s *Server) spawnableHostNames(ctx context.Context, runtime string) string 
 }
 
 // requestHostHold is dispatch_request for host target t (see the header).
-func (s *Server) requestHostHold(ctx context.Context, c toolCaller, owner int64, in dispatchRequestIn, t hostTarget) string {
+func (s *Server) requestHostHold(ctx context.Context, door dispatchDoor, owner int64, in dispatchRequestIn, t hostTarget) string {
 	refuse := func(msg string) string { return dispatchRefusal(msg, s.chiefBudgetNow(ctx)) }
 	// The target names its host and its runtime: nobody is asked to choose.
 	if t.Host == "" {
@@ -164,7 +164,7 @@ func (s *Server) requestHostHold(ctx context.Context, c toolCaller, owner int64,
 			return dispatchRefusal(dispatchRequestDailyCap, b)
 		}
 	}
-	h := heldDispatch{Door: heldDoorMCP, Host: c.asker.MirrorHost, Session: c.asker.MirrorSession, SessionLabel: sessionLabel(c),
+	h := heldDispatch{Door: door.door, Host: door.host, Session: door.session, SessionLabel: door.label,
 		Target: t.String(), Kind: hostHoldKind, Repo: canonical, Base: in.Base, TaskID: in.TaskID, Clone: clone, Prompt: prompt,
 		PromptSHA256: promptDigest(prompt), PromptBytes: len(prompt)}
 	hold, err := s.ext.ChiefDispatch.FileDispatchHold(ctx, h.detail())
@@ -172,14 +172,14 @@ func (s *Server) requestHostHold(ctx context.Context, c toolCaller, owner int64,
 		s.logger.Printf("dispatch_request: file the hold: %v", err)
 		return refuse("the request could not be held; try again later")
 	}
-	s.logger.Printf("dispatch: %s held %s (host) by the owner's session %s/%s", hold.ID, h.Target, h.Host, h.Session)
+	s.logger.Printf("dispatch: %s held %s (host) by %s", hold.ID, h.Target, door.approver())
 	return s.holdAnswer(ctx, hold, h)
 }
 
 // approveHostHold is dispatch_approve for a held host start h (see the
 // header). The caller (toolDispatchApprove) has read the hold, found it open,
 // and answered the deployment's refusal.
-func (s *Server) approveHostHold(ctx context.Context, c toolCaller, owner int64, hold plugins.DispatchHold, h heldDispatch) string {
+func (s *Server) approveHostHold(ctx context.Context, d dispatchDoor, owner int64, hold plugins.DispatchHold, h heldDispatch) string {
 	id := hold.ID
 	refuse := func(msg string) string { return dispatchRefusal(msg, s.chiefBudgetNow(ctx)) }
 	changed := func(why string) string { return refuse(fmt.Sprintf(dispatchApproveChanged, id, why)) }
@@ -209,8 +209,8 @@ func (s *Server) approveHostHold(ctx context.Context, c toolCaller, owner int64,
 			return refuse("the start could not be reserved")
 		}
 	}
-	approver := c.asker.MirrorHost + "/" + c.asker.MirrorSession
-	detail := map[string]any{"kind": hostHoldKind, "target": t.String(), plugins.DetailHeld: id, "door": heldDoorMCP,
+	approver := d.approver()
+	detail := map[string]any{"kind": hostHoldKind, "target": t.String(), plugins.DetailHeld: id, "door": d.door,
 		"approved_from": approver, "requested_from": h.Host + "/" + h.Session, "prompt_sha256": h.PromptSHA256, "repo": h.Repo}
 	if h.Prompt != "" {
 		detail["instructions"] = h.Prompt
@@ -303,7 +303,7 @@ func (s *Server) approveHostHold(ctx context.Context, c toolCaller, owner int64,
 		// Refused (the hold is used: its reservation was written and released).
 		return text
 	}
-	approved := map[string]any{"door": heldDoorMCP, "approved_from": approver, "approved_label": sessionLabel(c),
+	approved := map[string]any{"door": d.door, "approved_from": approver, "approved_label": d.label,
 		"requested_from": h.Host + "/" + h.Session, "requested_label": h.SessionLabel, "target": t.String(), "kind": hostHoldKind,
 		"prompt_sha256": h.PromptSHA256, "host_dispatch_id": hd.ID, "repo": h.Repo, "reservation": res.ReservationID}
 	if onTask {
@@ -322,7 +322,9 @@ func (s *Server) approveHostHold(ctx context.Context, c toolCaller, owner int64,
 			where = ui.MirrorRef{Host: t.Host, Session: sess, Window: win}.ViewPath()
 		}
 	}
-	s.pushSessionHostDispatch(ctx, owner, h, t, hd.ID, where)
+	if d.door != heldDoorBrowser {
+		s.pushSessionHostDispatch(ctx, owner, h, t, hd.ID, where)
+	}
 	out["hold_id"] = id
 	if next, _ := out["next"].(string); next != "" {
 		out["next"] = next + " Your owner was notified. Do not approve again."

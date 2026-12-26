@@ -690,6 +690,7 @@ var routeVias = map[authz.Via][]string{
 		"POST /tasks/{id}/comments",
 		"POST /tasks/{id}/complete",
 		"POST /tasks/{id}/edit",
+		"POST /tasks/{id}/start-agent",
 		"POST /tasks/{id}/tags",
 		"POST /ui/connector-grants/{id}/rerun",
 		"POST /ui/connector-requests/{id}/approve",

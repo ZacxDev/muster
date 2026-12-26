@@ -139,6 +139,9 @@ func (s *Server) registerNotesRoutes(mux Mux) {
 	// only GET or POST): completes the task and answers 303 → home (ui.HomePath).
 	mux.HandleFunc("POST /tasks/{id}/complete", s.requireSession(s.requireSameOrigin(s.requireTaskOperator(s.handleNoteComplete))))
 	mux.HandleFunc("POST /tasks/{id}/comments", s.requireSession(s.requireTaskOperator(s.handleNoteComment)))
+	// Start agent on the task's page (task_start_agent.go): a fresh sign-in,
+	// spelled literally (it must equal taskStartAgentGate.route).
+	mux.HandleFunc("POST /tasks/{id}/start-agent", s.requireSession(s.requireSameOrigin(s.requireFreshSignIn(s.requireTaskOperator(s.handleTaskStartAgent), taskStartAgentGate))))
 	// The owner's "Add file" on a task's page (task_attach.go): same-origin,
 	// as complete is.
 	mux.HandleFunc("POST /tasks/{id}/attachments", s.requireSession(s.requireSameOrigin(s.requireTaskOperator(s.handleTaskAttachmentAdd))))

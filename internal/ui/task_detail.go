@@ -119,6 +119,11 @@ func TaskDetailPage(v TaskCardView, feat Features) g.Node {
 				// The error toasts' host is the sidebar's (sidebarIn).
 				// Keep the card's relative timestamp ('10s', '30m') live.
 				relTimeScript(),
+				// "Confirm it's you" for the card's step-up gated Start agent form
+				// (data-step-up-form): the dialog and the script that asks before it
+				// posts. Drawn whether or not the form is, since a live re-render of
+				// the card can add the form.
+				g.If(v.StepUp != nil, g.Group([]g.Node{StepUpDialog(v.StepUp), g.Raw(StepUpFormScript)})),
 				// The edit form's type-Enter-to-chip tag input.
 				tagScript(),
 				// 🔴 THE FAILURE-FEEDBACK LISTENERS LIVE HERE, and they are the only

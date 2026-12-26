@@ -440,6 +440,7 @@ var isolationClasses = map[string]routeClass{
 	"POST /tasks/{id}/complete":                    classParam,
 	"POST /tasks/{id}/attachments":                 classParam,
 	"POST /tasks/{id}/tags":                        classParam,
+	"POST /tasks/{id}/start-agent":                 classParam,
 	"POST /ui/connector-grants/{id}/rerun":         classParam,
 	"POST /ui/connector-requests/{id}/approve":     classParam,
 	"POST /ui/connector-requests/{id}/deny":        classParam,
