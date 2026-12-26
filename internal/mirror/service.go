@@ -156,6 +156,17 @@ func (s *Service) SetWaitingNotify(fn func(owner int64)) { s.hub.SetWaitingNotif
 // SetStatusNotify installs the hub's status hook (Hub.SetStatusNotify).
 func (s *Service) SetStatusNotify(fn func(owner int64)) { s.hub.SetStatusNotify(fn) }
 
+// SetHostErrorNotify installs the error log's input (Hub.SetHostErrorNotify).
+func (s *Service) SetHostErrorNotify(fn func(owner int64, host string, r HostErrorReport)) {
+	s.hub.SetHostErrorNotify(fn)
+}
+
+// HostVersions is a connected host's muster-mirror and Claude Code versions
+// (Hub.HostVersions).
+func (s *Service) HostVersions(owner int64, host string) (mirrorVersion, claudeVersion string) {
+	return s.hub.HostVersions(owner, host)
+}
+
 // SetSpawnReplyNotify installs the hub's late-reply hook (Hub.SetSpawnReplyNotify).
 func (s *Service) SetSpawnReplyNotify(fn func(owner int64, host string, m Msg)) {
 	s.hub.SetSpawnReplyNotify(fn)

@@ -58,6 +58,7 @@ var backgroundLoops = map[string]string{
 	"a.srv.RunClaimSweep":            rowOwners,
 	"a.srv.RunAgentWatchdog":         rowOwners,
 	"a.ccUsage.Run":                  noOwner,
+	"a.errorLog.Run":                 noOwner, // the error log's writer: error_events is the install's, written as System
 	"a.officerPools.Run":             noOwner,
 	"a.srv.RunSuggestSweep":          noOwner,
 	"a.srv.RunTaskRetention":         noOwner,

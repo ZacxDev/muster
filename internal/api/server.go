@@ -114,6 +114,13 @@ type Server struct {
 		sync.Mutex
 		last time.Time
 	}
+	// errorLogPrune is when the error log was last pruned (errors.go).
+	errorLogPrune struct {
+		sync.Mutex
+		last time.Time
+	}
+	// browserErrors is POST /telemetry/errors' rate windows (errors.go).
+	browserErrors browserErrors
 	// askAttemptWrites is the answer-attempt rows being written after their
 	// door answered (ask_attempts.go).
 	askAttemptWrites askAttemptWriters
@@ -1165,6 +1172,7 @@ func (s *Server) registerAll(mux Mux) {
 	s.registerUsageRoutes(mux)
 	// The answer-attempt log's page (answers_page.go): /answers, 404 without a database.
 	s.registerAnswersRoutes(mux)
+	s.registerErrorRoutes(mux)
 	// The attention queue (attention.go): /asks, its list and its badge; 404 without a store.
 	s.registerAttentionRoutes(mux)
 	// Reading the ask log (ask_log_read.go): /api/asks/log, /api/asks/summary and the Asks page's Log tab.

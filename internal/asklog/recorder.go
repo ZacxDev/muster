@@ -5,9 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"runtime/debug"
 	"sync"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/errlog"
 	"github.com/ZacxDev/muster/internal/metrics"
 )
 
@@ -190,6 +192,8 @@ func (r *Recorder) run(j job) {
 		if p := recover(); p != nil {
 			metrics.Panics.WithLabelValues("asklog").Inc()
 			Failed(r.logger, j.kind, AtStage(StageWrite, fmt.Errorf("panic: %v", p)))
+			// The error log's chokepoint (internal/errlog): the panic and where.
+			errlog.Report(errlog.PanicEvent(errlog.SourceServer, "asklog", p, debug.Stack()))
 		}
 	}()
 	ctx, cancel := context.WithTimeout(j.ctx, r.timeout)

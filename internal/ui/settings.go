@@ -142,6 +142,8 @@ var settingsRegistry = []SettingsPage{
 		Words: "admin plugins apps install", Href: "/admin/apps", Icon: "puzzle", Audience: SettingsAdmin, Need: needApps},
 	{ID: "account-appearance", Section: SettingsSectionServer, Title: "Server appearance", Description: "Name, logo and colours for everyone.",
 		Words: "admin branding theme logo colours colors name", Href: "/account/appearance", Icon: "palette", Audience: SettingsAdmin, Need: needAppearance},
+	{ID: "admin-errors-link", Section: SettingsSectionServer, Title: "Errors", Description: "Problems muster ran into, grouped.",
+		Words: "admin errors problems crashes failures log report", Href: "/errors", Icon: "info", Audience: SettingsAdmin},
 	{ID: "account-hosts-link", Section: SettingsSectionServer, Title: "Hosts", Description: "Add one of your computers to muster.",
 		Words: "admin machines computers join host", Href: "/account/hosts", Icon: "monitor", Audience: SettingsAdmin, Need: needHostJoin},
 	{ID: "team-chief-link", Section: SettingsSectionTeam, Title: "Team chief", Description: "One chief the whole team shares.",

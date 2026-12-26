@@ -279,6 +279,7 @@ var navWindowOnceLedger = []string{
 	"if (window.__musterTabSwipe) return;",                                // tab swipe
 	"if (window.__musterPreviewPanel) return;",                            // preview panel
 	"if (window.__musterDictate) return;",                                 // dictation
+	"if (window.__musterPageErrors) return;",                              // the error log's reporter (page_errors.go)
 }
 
 // navBindRe is a binding that outlives the page's elements: a listener on
