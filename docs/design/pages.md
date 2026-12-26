@@ -60,7 +60,7 @@ questions, upload things, fill out a form etc."*
   > `frame-ancestors 'self'`, and never network to muster itself. Still no
   > custom domains.
   >
-  > **As built (live updates, migration 0261):** an open page follows a new
+  > **As built (live updates, migration 0262):** an open page follows a new
   > version and its keyed live data without a reload, through the shell's own
   > event stream (the frame still has no network to muster):
   > [pages.md](../pages.md#live-updates).

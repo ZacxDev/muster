@@ -190,7 +190,7 @@ type Store interface {
 	// SetCapabilities makes x page id's granted set exactly, logged.
 	SetCapabilities(ctx context.Context, id int64, x Caps, by string, byUser int64) (CapState, error)
 
-	// The page's live data (live.go, migration 0261).
+	// The page's live data (live.go, migration 0262).
 
 	// Data is page id's live data, key to compact JSON value.
 	Data(ctx context.Context, id int64) (map[string]json.RawMessage, error)

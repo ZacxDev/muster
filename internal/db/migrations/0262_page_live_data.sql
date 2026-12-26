@@ -1,4 +1,4 @@
--- muster 0261 — A PAGE'S LIVE DATA (internal/pages live.go; internal/api
+-- muster 0262 — A PAGE'S LIVE DATA (internal/pages live.go; internal/api
 -- page_live.go; docs/pages.md "Live updates").
 --
 --   pages.live_data   keyed JSON the page's agent or its owner's script
@@ -19,7 +19,7 @@
 --
 -- ROLLBACK (after rolling the image back; an older image never reads it):
 --   ALTER TABLE public.pages DROP COLUMN IF EXISTS live_data;
---   DELETE FROM schema_migrations WHERE version = 261;
+--   DELETE FROM schema_migrations WHERE version = 262;
 
 SET LOCAL lock_timeout = '3s';
 

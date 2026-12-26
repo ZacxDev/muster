@@ -14,7 +14,7 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// A PAGE'S LIVE DATA (migration 0261; docs/pages.md "Live updates"): keyed
+// A PAGE'S LIVE DATA (migration 0262; docs/pages.md "Live updates"): keyed
 // JSON the page's agent (page_data_put) or its owner's script (PUT
 // /api/pages/{id}/data/{key}, the personal token) publishes WITHOUT a new
 // version. The shell delivers it to the open page over its live connection,
