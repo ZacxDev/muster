@@ -463,6 +463,40 @@ func TestRolloverDue(t *testing.T) {
 	}
 }
 
+// TestRolloverHardLimit pins the hard limit (1.5 × the threshold, derived) at
+// two thresholds that are no powers of two, and the hard-limit rule strictly
+// above it: one token under, at, one over, none recorded, and off.
+func TestRolloverHardLimit(t *testing.T) {
+	for _, c := range []struct{ threshold, want int64 }{
+		{123_458, 185_187},
+		{50_002, 75_003},
+		{150_000, 225_000},
+	} {
+		if got := rolloverHardLimit(c.threshold); got != c.want {
+			t.Errorf("rolloverHardLimit(%d) = %d, want %d", c.threshold, got, c.want)
+		}
+	}
+	for _, c := range []struct {
+		name              string
+		threshold, tokens int64
+		found, want       bool
+	}{
+		{"one under", 123_458, 185_186, true, false},
+		{"at", 123_458, 185_187, true, false},
+		{"one over", 123_458, 185_188, true, true},
+		{"one over, the lowest threshold", 50_002, 75_004, true, true},
+		{"at, the lowest threshold", 50_002, 75_003, true, false},
+		{"none recorded", 123_458, 918_000, false, false},
+		{"off", 0, 918_000, true, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := rolloverPastHardLimit(c.threshold, c.tokens, c.found); got != c.want {
+				t.Errorf("rolloverPastHardLimit(%d, %d, %v) = %v, want %v", c.threshold, c.tokens, c.found, got, c.want)
+			}
+		})
+	}
+}
+
 // TestTheHandoverPromptsAreTheirOwn pins both last prompts whole: the owner's
 // Fresh primary says the owner started it, the rollover says muster did,
 // automatically, because the context grew.
@@ -490,7 +524,8 @@ func TestTheHandoverPromptsAreTheirOwn(t *testing.T) {
 func TestTheSweepRollsAPrimaryOverItsThreshold(t *testing.T) {
 	f := newRollFixture(t, 150_000)
 	old := f.ag.primary()
-	f.usage.fill[old.ID] = 918_000
+	// Over the threshold, under the hard limit (225000): the idle path.
+	f.usage.fill[old.ID] = 201_234
 	if n := f.pass(t); n != 1 {
 		t.Fatalf("the pass rolled %d primaries, want 1", n)
 	}
@@ -516,7 +551,7 @@ func TestTheSweepRollsAPrimaryOverItsThreshold(t *testing.T) {
 	eventuallyAPI(t, "the handover's log line", func() bool { return strings.Contains(f.logs.String(), "handover written: true") })
 	logs := f.logs.String()
 	for _, want := range []string{
-		fmt.Sprintf("brisk-heron (chief %d): primary %d rolled over to fresh primary %d (context 918000 tokens; threshold 150000)", rollChiefID, old.ID, fresh.ID),
+		fmt.Sprintf("brisk-heron (chief %d): primary %d rolled over to fresh primary %d (context 201234 tokens; threshold 150000)", rollChiefID, old.ID, fresh.ID),
 		fmt.Sprintf("handover from primary %d to fresh primary %d ended (handover written: true)", old.ID, fresh.ID),
 	} {
 		if !strings.Contains(logs, want) {
@@ -581,7 +616,8 @@ func TestAZeroThresholdTurnsTheRolloverOff(t *testing.T) {
 // another fresh primary being made, the chief not running — and nothing is
 // switched, and the delivery claim is left as it was. Once the obstacle is
 // gone the next pass
-// rolls it.
+// rolls it. The fill is over the threshold and UNDER the hard limit: past it,
+// TestPastTheHardLimitTheSweepRollsAtAGapNotWhenIdle is the rule.
 func TestTheSweepWaitsForAnIdleChief(t *testing.T) {
 	for _, c := range []struct {
 		name  string
@@ -630,7 +666,7 @@ func TestTheSweepWaitsForAnIdleChief(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			f := newRollFixture(t, 150_000)
-			f.usage.fill[f.ag.primary().ID] = 400_000
+			f.usage.fill[f.ag.primary().ID] = 201_234
 			unblock := c.block(f)
 			claimBefore := f.ag.holder()
 			n, err := f.s.ChiefPrimaryRolloverPass(context.Background())
@@ -694,10 +730,12 @@ func TestABrokenPrimaryOverItsFillIsRolledAndTheNewOneStarts(t *testing.T) {
 // a delivery reaching for the chief's claim while it runs gets it, exactly as
 // during the owner's Fresh primary — so the store's one-transaction rule is
 // the whole guarantee on both paths (over Postgres:
-// TestTheRolloverIsAtomicForAConcurrentDelivery).
+// TestTheRolloverIsAtomicForAConcurrentDelivery). Under the hard limit only:
+// past it the sweep holds the claim on purpose
+// (TestPastTheHardLimitTheSweepHoldsTheClaimForTheSwitch).
 func TestTheSweepSwitchesAsTheOwnersFreshPrimaryDoes(t *testing.T) {
 	f := newRollFixture(t, 150_000)
-	f.usage.fill[f.ag.primary().ID] = 400_000
+	f.usage.fill[f.ag.primary().ID] = 201_234
 	var midWon bool
 	f.ag.duringSwitch = func() {
 		midWon, _ = f.ag.ClaimKickoffForDelivery(context.Background(), rollChiefID, "host/plugins/msg-9", time.Minute)
@@ -850,10 +888,22 @@ func TestTheButtonReplacesOnlyThePrimaryItWasDrawnFor(t *testing.T) {
 // refused with ErrPrimaryReplaced — never sent to the runtime in the archived
 // conversation, and the owner is told (the refusal is the chat's reply).
 // Control: the rollover's own last turn in that chat (muster's, untyped) ran.
+// Both paths: idle (201234, under the hard limit) and past the hard limit
+// (900000), where the page may well be open — the gate no longer waits for it.
 func TestALineTypedIntoARolledPrimaryIsRefused(t *testing.T) {
+	for _, fill := range []int64{201_234, 900_000} {
+		t.Run(strconv.FormatInt(fill, 10), func(t *testing.T) { lineTypedIntoARolledPrimary(t, fill) })
+	}
+}
+
+func lineTypedIntoARolledPrimary(t *testing.T, fill int64) {
 	f := newRollFixture(t, 150_000)
 	old := f.ag.primary()
-	f.usage.fill[old.ID] = 900_000
+	f.usage.fill[old.ID] = fill
+	if fill > 225_000 {
+		// Past the hard limit the page showing the primary does not hold it back.
+		f.s.chiefReply.setPresence(presenceChat{agent: rollChiefID, session: old.ID}, "tab-1", 1, true, f.s.now())
+	}
 	if n := f.pass(t); n != 1 {
 		t.Fatalf("rolled %d, want 1", n)
 	}

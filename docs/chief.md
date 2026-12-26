@@ -2698,7 +2698,36 @@ anyway, told that no handover was written.
 rolled while a turn is running on the chief, a plugin message is queued for
 it, another fresh primary is being made, you typed into that chat in the last
 15 minutes, or the chat is open on one of your pages; it is tried again at the
-next sweep. **Never in a loop:** a primary under an hour old is never rolled,
+next sweep.
+
+**Past the hard limit it does not wait for idle.** A chief that is busy, or
+has a delivery queued, at every sweep is never idle, so its primary could grow
+until the provider refused every turn of it. So past a **hard limit** of 1.5 ×
+`MUSTER_CHIEF_PRIMARY_ROLLOVER_TOKENS` (225,000 tokens at the default; derived,
+not a setting of its own) the primary is rolled at the **next gap between
+turns**, even with a delivery queued, even if you typed into it a moment ago,
+and even with it open on a page. A running turn is still never cut off: the
+rollover waits for it to end. The gap is caught at two points:
+
+- **Before each plugin delivery's turn.** A plugin delivery to the chief holds
+  the chief's delivery claim from picking its chat to the end of its turn; once it
+  has the claim (so the turn before it has ended) and before it picks the chat,
+  a primary past the hard limit is rolled, and that delivery's turn runs in the
+  new primary. A chief working through a queue is rolled between two of its
+  messages, never in the middle of one.
+- **The 10-minute sweep**, which takes the same claim for the switch (a claim
+  it cannot take means a turn is under way, and the rollover is left to the
+  next delivery or sweep), then hands the queued messages on, to the new
+  primary.
+
+A queued message belongs to its owner, not to a chat: the chat it goes to is
+picked when it is delivered. So every queued message is delivered once, into
+the new primary, and none is lost or sent to the retired chat. Still never
+rolled past the hard limit: a primary under an hour old, a chief that is not
+running, or a primary another fresh primary is already replacing. A line you
+then send from a page still showing the old chat is refused, as below.
+
+**Never in a loop:** a primary under an hour old is never rolled,
 so at most one rollover per chief per hour can happen. The switch itself is
 exactly the button's: one transaction, so every delivery lands in exactly one
 of the two chats, and every one after the switch in the new primary. It names
@@ -2721,8 +2750,10 @@ as it always did.)
 
 Each rollover is logged with the chief, the old and new chat, the size that
 triggered it and whether the old chat wrote a handover, and counted in
-`muster_chief_primary_rollovers_total{result}` (`rolled`, `not_idle`,
-`failed`).
+`muster_chief_primary_rollovers_total{result}`: `rolled` (the chief was idle),
+`hard_limit` (rolled past the hard limit at a gap between turns, its log line
+saying "past the hard limit … without waiting for idle"), `not_idle` (something
+was in the way; tried again later) or `failed`.
 
 **A primary on an OpenRouter model** runs in opencode, which compacts its own
 conversation at 128,000 tokens, below the default threshold; so the rollover
