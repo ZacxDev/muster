@@ -62,6 +62,14 @@ type TaskCardView struct {
 	// /tasks/{id}/attachments): only for a viewer the route admits (the
 	// task's owner, or an operator of its team). False on the board.
 	CanAttach bool
+
+	// StartAgent is the detail shape's "Start agent" form (task_start_agent.go):
+	// nil when it is not offered. The board does not draw it.
+	StartAgent *TaskStartAgentView
+
+	// StepUp is the task PAGE's "Confirm it's you" wiring, for its step-up
+	// gated form (Start agent); the card itself never reads it.
+	StepUp *StepUpView
 }
 
 // NotesPanel is the static shell for the Tasks tab. The + FAB (body-level, in
@@ -1158,6 +1166,9 @@ func noteCard(v TaskCardView) g.Node {
 			),
 			taskActionTrailing(v),
 		),
+		// Start agent (task_start_agent.go), under the row: detail shape only,
+		// while no agent is on the task.
+		taskStartAgentBlock(v),
 	)
 }
 
@@ -1238,8 +1249,9 @@ const (
 
 // taskActionTrailing is the right-hand side of a task card's action row. With NO
 // linked agent it draws nothing: the card's Dispatch button was deleted with the
-// dispatch form (docs/design/chief-dispatch.md phase 2, D8), and the chief starts
-// an agent on a task (agent_dispatch). Once an agent is linked it is a live
+// dispatch form (docs/design/chief-dispatch.md phase 2, D8); the task's own page
+// offers Start agent under this row instead (taskStartAgentBlock), and the
+// chief or a session starts one too. Once an agent is linked it is a live
 // agent-status chip (task-facing label) plus an "Open chat" button that
 // navigates to the agent's chat/detail view, so the card reflects that the task
 // is being worked.
