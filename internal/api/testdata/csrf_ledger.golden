@@ -333,6 +333,7 @@ cookie POST /tasks/{id}/edit
 cookie POST /tasks/{id}/move
 cookie POST /tasks/{id}/ref-writes/{wid}/dismiss
 cookie POST /tasks/{id}/ref-writes/{wid}/retry
+cookie POST /tasks/{id}/start-agent
 cookie POST /tasks/{id}/tags
 cookie POST /teams/{id}/chief/provision
 cookie POST /teams/{id}/chief/restart

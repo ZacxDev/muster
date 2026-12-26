@@ -123,6 +123,7 @@ func TestTheFreshGatesAreExactlyTheseRoutes(t *testing.T) {
 		"POST /agents/{id}/start",
 		"POST /flows/runner-tokens",
 		"POST /session-shares/{id}/repoint",
+		"POST /tasks/{id}/start-agent",
 		"POST /ui/connector-requests/{id}/approve",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
@@ -154,7 +155,11 @@ func TestEveryFreshGateRefusesAStaleSession(t *testing.T) {
 		// Pointing an ended share link at its session's window needs a real
 		// mirror and Postgres: driven stale and fresh by
 		// TestARepointNeedsAFreshSignIn (session_share_repoint_pg_test.go).
-		sessionShareRepointGate.route: true}
+		sessionShareRepointGate.route: true,
+		// Start agent on a task's page needs Postgres (the task, the ledger):
+		// driven stale and fresh by TestStartAgentOnATasksPage
+		// (task_start_agent_pg_test.go).
+		taskStartAgentGate.route: true}
 	defer func() {
 		for _, g := range freshGates {
 			if !covered[g.route] {

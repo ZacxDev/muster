@@ -90,10 +90,13 @@ func TestHostSpawnHasOneDoor(t *testing.T) {
 	// start it held (dispatch_hold_host.go approveHostHold, operator decision
 	// "dispatch and then another verb to approve the dispatch"): reached only
 	// from dispatch_approve on the mirror door (toolDispatchApprove, from
-	// dispatchHoldTool, from handleMirrorMCP), never an HTTP route of its own.
+	// dispatchHoldTool, from handleMirrorMCP), and from the owner's own Start
+	// agent on a task's page (task_start_agent.go startTaskAgent, behind a
+	// fresh sign-in) — both through approveHold, the one approval of a hold.
 	assertCallers(t, ".", "spawnReserved", []string{"host_dispatch.go:toolHostDispatch", "succession.go:reserveSuccession",
 		"dispatch_hold_host.go:approveHostHold"})
-	assertCallers(t, ".", "approveHostHold", []string{"dispatch_hold_tools.go:toolDispatchApprove"})
+	assertCallers(t, ".", "approveHostHold", []string{"dispatch_hold_tools.go:approveHold"})
+	assertCallers(t, ".", "approveHold", []string{"dispatch_hold_tools.go:toolDispatchApprove", "task_start_agent.go:startTaskAgent"})
 	assertCallers(t, ".", "toolDispatchApprove", []string{"dispatch_hold_tools.go:dispatchHoldTool"})
 	// (and from the step-up gate's run of the same call, once the owner
 	// confirmed it on their phone: runStepUpTool, from hostDecisionForAnswer)

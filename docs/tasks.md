@@ -36,6 +36,27 @@ scripts write them through the JSON API and the [CLI](cli.md).
   takes you home (the chief's chat, or the session you opened last). Without
   JavaScript the button is a plain form (`POST /tasks/{id}/complete`) that
   completes the task and redirects home too.
+- **Start agent:** an open task of yours with no agent on it shows **Start
+  agent** on its page. It opens a small form: where the agent runs (Claude
+  Code in the cloud, Claude Code on one of your machines that can start one
+  now, or another AI model in the cloud with the model you name) and, for a
+  task with no GitHub project, which of your connected projects it works in.
+  Starting needs a **recent sign-in** (the same "Confirm it's you" as the
+  agent page's Start). It starts through the same path as a session's
+  [`dispatch_request` / `dispatch_approve`](attention.md#the-agent-tools): a
+  hold and its approval (`chief.dispatch_held` / `chief.dispatch_approved`
+  audit rows, door `browser`), the reservation and the caps, whether your
+  chief is on, off or absent. It is offered only to an admin and to an owner
+  listed in `MUSTER_CHIEF_DISPATCH_OWNERS` (it draws on the deployment's Claude
+  pool and model key); anyone else sees no button, and the route refuses them
+  in plain words. It also needs a deployment that can start agents, and its
+  task-routing ledger. The GitHub project picker loads its list only when you
+  open it. When nothing
+  starts, the form says why in plain words: the server can't start agents, the
+  running or daily limit is reached, or the project isn't connected. The
+  server's own reason is under **Details**. A task an officer filed is started
+  from its officer's approval card, not here. `POST /tasks/{id}/start-agent`
+  (`target`, `model`, `repo`); another owner's task answers 404.
 - **Completing stops the chief's agent:** see [plugins.md](plugins.md#completing-a-task-stops-the-chiefs-agent).
 - **The idle reaper:** a task idle longer than `MUSTER_TASK_REAP_AFTER` (default
   7 days) is tagged `stale`, with a system comment. The sweep runs every 30

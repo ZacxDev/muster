@@ -452,6 +452,7 @@ var isolationClasses = map[string]routeClass{
 	"POST /tasks/{id}/complete":                    classParam,
 	"POST /tasks/{id}/attachments":                 classParam,
 	"POST /tasks/{id}/tags":                        classParam,
+	"POST /tasks/{id}/start-agent":                 classParam,
 	"POST /ui/connector-grants/{id}/rerun":         classParam,
 	"POST /ui/connector-requests/{id}/approve":     classParam,
 	"POST /ui/connector-requests/{id}/deny":        classParam,
@@ -1301,7 +1302,11 @@ type isoWorld struct {
 	upHost       string
 	up           *isoUpstream
 	router       *isoRouter
-	prov         *isoProvisioner
+	// rechecks holds the server's deferred re-checks (recheckLater: the
+	// re-sent withdrawal of an ask or a connector request the walk settled),
+	// run at each waitForPushes instead of on a 15-second timer.
+	rechecks *capturedAfter
+	prov     *isoProvisioner
 	// gt is the fake GoTrue the admin pages talk to (accounts PR 5); opInvite
 	// is a pending invite the operator created.
 	gt       *gotruetest.Fake
@@ -1908,6 +1913,11 @@ func newIsoWorld(t *testing.T) *isoWorld {
 		}
 		return authz.OperatorUserID
 	}
+	// The deferred re-checks run when the walk waits, never on a timer: one
+	// firing during waitForPushes' Wait did pushInFlight.Add from zero
+	// concurrently with it (the race detector, CI run 51974280032).
+	w.rechecks = &capturedAfter{}
+	srv.clearRetry.after = w.rechecks.after
 	w.srv = srv
 	w.h = srv.Handler()
 	w.connectH = OnlyConnectSurface(w.h)
@@ -3222,8 +3232,16 @@ func TestNoRouteLetsOneUserReachAnothersData(t *testing.T) {
 // Waiting for the deliveries first means no delivery can register a fan-out
 // once the Wait starts: the walk drives its requests synchronously and runs no
 // attention sweep, so nothing starts a new delivery between the two waits.
+//
+// 🔴 THE SAME FOR THE DEFERRED RE-CHECKS (recheckLater): an ask or a connector
+// request the walk settles schedules its withdrawal's re-send one fan-out
+// (15 s) later, and that timer's goNotifyOrdered did pushInFlight.Add from
+// zero while this Wait ran (CI run 51974280032: withdrawSettled's re-check
+// against this Wait). The world captures them (w.rechecks) and they run HERE,
+// in this goroutine, before the Wait: their fan-outs are counted first.
 func (w *isoWorld) waitForPushes() {
 	w.srv.WaitForAttentionDeliveries()
+	w.rechecks.runAll()
 	w.srv.WaitForPushes()
 }
 
