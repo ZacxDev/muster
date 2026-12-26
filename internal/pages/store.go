@@ -185,6 +185,14 @@ type Store interface {
 	// SetCapabilities makes x page id's granted set exactly, logged.
 	SetCapabilities(ctx context.Context, id int64, x Caps, by string, byUser int64) (CapState, error)
 
+	// The page's live data (live.go, migration 0261).
+
+	// Data is page id's live data, key to compact JSON value.
+	Data(ctx context.Context, id int64) (map[string]json.RawMessage, error)
+	// PutData sets (or, with a nil value, deletes) key of page id's live
+	// data, under its caps; the data after the write.
+	PutData(ctx context.Context, id int64, key string, value json.RawMessage) (map[string]json.RawMessage, error)
+
 	// The author's assets (asset.go, migration 0164).
 
 	// AssetRoom is what c's page id may still take, under its caps: the bytes

@@ -1053,6 +1053,7 @@ var isolationClasses = map[string]routeClass{
 	"POST /officers/{officer}/schedules":               classParam,
 	"POST /officers/{officer}/schedules/{name}/delete": classParam,
 	"GET /pages/{id}/view":                             classParam,
+	"GET /pages/{id}/live":                             classParam,
 	"GET /pages/{id}/switcher":                         classParam,
 	"GET /pages/{id}/preview":                          classParam,
 	"GET /pages/{id}/versions/{v}/content":             classParam,
@@ -1064,7 +1065,8 @@ var isolationClasses = map[string]routeClass{
 	// token only; the token's owner's sessions, never another's.
 	"GET /api/fleet-report": classAPIToken,
 	// ...and publishes its next version (page_publish_api.go): the same door.
-	"POST /api/pages/{id}/versions": classAPIToken,
+	"POST /api/pages/{id}/versions":  classAPIToken,
+	"PUT /api/pages/{id}/data/{key}": classAPIToken,
 	// The owner's token adds a file to their task (task_attach.go): the same
 	// door; another user's task is a 404.
 	"POST /api/tasks/{id}/attachments": classAPIToken,
@@ -1106,6 +1108,7 @@ var isolationClasses = map[string]routeClass{
 	"POST /pages/{id}/delete":                     classParam,
 	"GET /s/{token}":                              classPublic,
 	"GET /s/{token}/content":                      classPublic,
+	"GET /s/{token}/live":                         classPublic,
 	"POST /s/{token}/submit":                      classPublic,
 	"POST /s/{token}/feedback":                    classPublic,
 	"POST /s/{token}/upload":                      classPublic,
@@ -2716,6 +2719,7 @@ var sideEffectControlled = map[string]string{
 	// own page, and an unknown, pending, denied or revoked token is that 404.
 	"GET /s/{token}":                "a share link: its token is the credential no walker holds; controlled in pages_pg_test.go",
 	"GET /s/{token}/content":        "a share link: its token is the credential no walker holds; controlled in pages_pg_test.go",
+	"GET /s/{token}/live":           "a share link: its token is the credential no walker holds; controlled in page_live_pg_test.go (TestALinksStreamCarriesOnlyItsOwnPage)",
 	"POST /s/{token}/submit":        "a share link: its token is the credential no walker holds; controlled in pages_pg_test.go",
 	"POST /s/{token}/feedback":      "a share link: its token is the credential no walker holds; controlled in page_feedback_pg_test.go (TestFeedbackThroughARevokedLinkIsRefused)",
 	"POST /s/{token}/upload":        "a share link: its token is the credential no walker holds; controlled in pages_pg_test.go",

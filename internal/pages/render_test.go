@@ -300,10 +300,11 @@ func TestTheSDKSendsOnlyOnItsPrivatePort(t *testing.T) {
 			t.Errorf("the SDK lacks %q", want)
 		}
 	}
-	// Six ways onto the port: send, scroll, viewer, a link's open
+	// Seven ways onto the port: send, scroll, viewer, a link's open
 	// (linkOpen, TestTheSDKSendsALinksClickToTheShell), a field mic's
-	// toggle (field_dictate.go: a version with no html block only) and the
-	// page switcher's shortcut (only once the shell said it has a switcher).
+	// toggle (field_dictate.go: a version with no html block only), the
+	// page switcher's shortcut (only once the shell said it has a switcher)
+	// and the reader's first typing (the live stream's "dirty", live.go).
 	if !strings.Contains(sdk, `ev.preventDefault();R(PM,port,[{muster:1,op:"switcher"}]);`) ||
 		!strings.Contains(sdk, `if(ev.isTrusted!==true||!swKey||!port||ev.defaultPrevented||ev.repeat||`) ||
 		!strings.Contains(sdk, `if(d.op==="keys"&&d.id===undefined){swKey=d.switcher===true;return;}`) {
@@ -316,7 +317,7 @@ func TestTheSDKSendsOnlyOnItsPrivatePort(t *testing.T) {
 			t.Errorf("the owner script lacks %q", want)
 		}
 	}
-	if strings.Count(sdk, `op:"scroll"`) != 1 || strings.Count(sdk, "R(PM,port,") != 6 {
+	if strings.Count(sdk, `op:"scroll"`) != 1 || strings.Count(sdk, "R(PM,port,") != 7 {
 		t.Error("the SDK sends some other way than its port, or posts a scroll report from elsewhere")
 	}
 	for _, gone := range []string{"userActivation", "isActive", "act:", ".act", ".map(", "SLICE", "MAP"} {
@@ -342,7 +343,7 @@ func TestTheShellRelaysOnlyOnItsPort(t *testing.T) {
 	for _, want := range []string{
 		`if(!f||port||ev.source!==f.contentWindow)return;
  var d=ev.data;if(!d||d.muster!==1||d.op!=="hello")return;`,
-		`port.onmessage=function(e){var m=e.data;if(!m||typeof m!=="object"||m.muster!==1)return;if(m.op==="scroll")onY(m.y);else if(m.op==="viewer")viewer(m.open===true);else if(m.op==="open")pageOpen(m.href);else if(m.op==="dictate"){if(fm)fm.on(m);}else relay(m);};`,
+		`port.onmessage=function(e){var m=e.data;if(!m||typeof m!=="object"||m.muster!==1)return;if(m.op==="scroll")onY(m.y);else if(m.op==="viewer")viewer(m.open===true);else if(m.op==="open")pageOpen(m.href);else if(m.op==="dictate"){if(fm)fm.on(m);}else if(m.op==="dirty"){window.__musterDirty=true;}else relay(m);};`,
 		`function reply(ok,x){port.postMessage(`,
 	} {
 		if !strings.Contains(js, want) {

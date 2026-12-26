@@ -83,6 +83,7 @@ var teamPageRoutes = map[string]teamPageRule{
 	// images and video the version they view shows.
 	"GET /pages/{id}/versions/{v}/assets/{asset}": teamPageRead,
 	"GET /pages/{id}/view":                        teamPageRead,
+	"GET /pages/{id}/live":                        teamPageRead,
 	"GET /pages/{id}/switcher":                    teamPageRead,
 	"POST /pages/{id}/versions/{v}/submit":        teamPageRespond,
 	"POST /pages/{id}/versions/{v}/feedback":      teamPageNoFeedback,
@@ -103,6 +104,8 @@ var teamPageRoutes = map[string]teamPageRule{
 	// A script's publish of its owner's next version (page_publish_api.go):
 	// the same door and the store's owner check, so a member gets the 404.
 	"POST /api/pages/{id}/versions": teamPageNotAMemberDoor,
+	// And its live data (page_live.go): the same door.
+	"PUT /api/pages/{id}/data/{key}": teamPageNotAMemberDoor,
 	// A mirror host's file for its session's page (page_assets.go).
 	"POST /mirror/pages/{id}/assets": teamPageNotAMemberDoor,
 }

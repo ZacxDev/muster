@@ -130,6 +130,7 @@ var teamHostTools = map[string]teamHostRule{
 	pageListTool:         teamRefused(whyPage),
 	pageShareRequestTool: teamRefused(whyPage),
 	pageCapsRequestTool:  teamRefused(whyPage),
+	pageDataPutTool:      teamRefused(whyPage),
 	pageResponsesTool:    teamRefused(whyPage),
 	pageLinkRevokeTool:   teamRefused(whyPage),
 	pageAssetUploadTool:  teamRefused(whyPage),

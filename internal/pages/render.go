@@ -659,6 +659,18 @@ var R=Reflect.apply,W=window,D=document,PARENT=W.parent,gd=function(p,k){var x=p
 // onBack is what the shell's "back" closes (a gallery's open viewer), null
 // when nothing is open: the shell pops the history entry viewer(true) pushed.
 var onBack=null;
+// LIVE DATA (live.go): the page's keyed data, as the shell's live stream
+// delivers it ("data" on the port), and the page's subscriptions to it.
+// scrollY: where the shell asks the page to be once it is shown (a reload
+// for a new version keeps the reader's place). dirty: the reader has typed
+// into the page, so a new version waits for their Reload.
+var DATA=Object.create(null),SUBS=Object.create(null),scrollY=-1,dirty=false;
+function dataIn(k,v){
+ if(v===null||v===undefined)delete DATA[k];else DATA[k]=v;
+ var l=(SUBS[k]||[]).concat(SUBS["*"]||[]);
+ for(var i=0;i<l.length;i++){try{l[i](DATA[k]===undefined?null:DATA[k],k);}catch(e){(function(x){R(ST,W,[function(){throw x;},0]);})(e);}}
+}
+function scrollToY(){if(scrollY>=0&&shown){try{SE.scrollTop=scrollY;}catch(e){}scrollY=-1;}}
 // swKey: the shell has a page switcher, so Ctrl+K (⌘K) is handed on to it.
 var swKey=false;
 function later(){R(ST,W,[show,0]);}
@@ -697,6 +709,7 @@ function show(){
  gal();rev();chat();toc();keyHints();mics();
  R(DE,D,[new EV("DOMContentLoaded",{bubbles:true})]);
  if(R(gRS,D,[])==="complete")R(DE,W,[new EV("load")]);
+ scrollToY();
 }
 function report(){queued=false;if(port)R(PM,port,[{muster:1,op:"scroll",y:R(gTop,SE,[])}]);}
 function answer(ev){
@@ -704,6 +717,8 @@ function answer(ev){
  if(d.op==="back"&&d.id===undefined){var b=onBack;onBack=null;if(b)b();return;}
  if(d.op==="keys"&&d.id===undefined){swKey=d.switcher===true;return;}
  if(d.op==="dictate"&&d.id===undefined){dictate(d);return;}
+ if(d.op==="data"&&d.id===undefined&&typeof d.key==="string"){dataIn(d.key,d.value);return;}
+ if(d.op==="scrollTo"&&d.id===undefined&&typeof d.y==="number"&&isFinite(d.y)&&d.y>=0){scrollY=d.y;scrollToY();return;}
  if(typeof d.id!=="string")return;
  var cb=waiting[d.id];if(!cb)return;delete waiting[d.id];
  if(d.ok===true)cb(true,d.result);else cb(false,typeof d.error==="string"?d.error:"Not sent.");
@@ -735,6 +750,9 @@ function linkOpen(ev){
  ev.preventDefault();R(PM,port,[{muster:1,op:"open",href:h}]);
 }
 R(AEL,W,["click",linkOpen]);R(AEL,W,["auxclick",linkOpen]);
+// The reader typed into the page: told once, so a new version waits for
+// their Reload rather than taking what they typed (the shell's live stream).
+R(AEL,D,["input",function(ev){if(ev.isTrusted===true&&!dirty&&port){dirty=true;R(PM,port,[{muster:1,op:"dirty"}]);}},true]);
 // send posts one message, an object literal with its own op, and calls
 // done(ok, x) with the shell's answer.
 function send(op,component,value,done){
@@ -755,7 +773,21 @@ W.muster=Object.freeze({
  upload:function(file,o){
   if(!(file instanceof Blob))return P.reject(new TypeError("muster.upload takes a File"));
   return promise("upload",name(o),[{file:file,name:String(file.name||"file")}]);
- }
+ },
+ // The page's live data (docs/pages.md "Live updates"): get, keys, and
+ // subscribe(key or "*", fn(value, key)) → unsubscribe. A subscriber is
+ // called at once (in a task) with each value there is, then on each change;
+ // a deleted key arrives as null.
+ data:Object.freeze({
+  get:function(k){var v=DATA[String(k)];return v===undefined?null:v;},
+  keys:function(){return Object.keys(DATA).sort();},
+  subscribe:function(k,fn){
+   if(typeof fn!=="function")throw new TypeError("muster.data.subscribe takes a key and a function");
+   k=String(k);(SUBS[k]=SUBS[k]||[]).push(fn);
+   (k==="*"?Object.keys(DATA):(DATA[k]!==undefined?[k]:[])).forEach(function(x){var v=DATA[x];R(ST,W,[function(){fn(v,x);},0]);});
+   return function(){var l=SUBS[k]||[],j=l.indexOf(fn);if(j>=0)l.splice(j,1);};
+  }
+ })
 });
 function collect(kind,form,submitter){
  if(kind==="question")return {answer:form.elements.answer.value};
@@ -1140,6 +1172,10 @@ type ShellView struct {
 	// ThemeCSS is the server's theme block, as RenderOptions.ThemeCSS: the
 	// header is drawn in the instance's palette, as the frame is.
 	ThemeCSS string
+	// Live is the shell's live stream (liveJS; internal/api page_live.go):
+	// a new version reloads the page, and its live data reaches the page's
+	// script. nil draws none.
+	Live *LiveChrome
 	// Policy is what the page's granted capabilities make of this view
 	// (PolicyFor, capabilities.go): the frame's sandbox and allow attributes
 	// come from it, and the content route serves the SAME policy's headers.
@@ -1362,6 +1398,9 @@ func Shell(v ShellView) string {
 `)
 	}
 	css := shellCSS
+	if v.Live != nil {
+		css += "\n" + liveCSS
+	}
 	if v.Feedback != nil {
 		css += "\n" + feedbackCSS
 	}
@@ -1433,6 +1472,13 @@ func Shell(v ShellView) string {
 	// only for the owner's own view).
 	confirm := o != nil && !o.ScriptFree && !pol.TrustedSends
 	script := ShellScript(v.Base, o != nil, confirm, v.Keeps...)
+	if v.Live != nil {
+		// The live stream's "Updated" notice, muster's own markup in the
+		// shell, and its script.
+		b.WriteString(`<div class="live-note" role="status" aria-live="polite" data-live-note hidden></div>
+`)
+		script += "\n" + liveJS(*v.Live)
+	}
 	if v.Feedback != nil {
 		// The Feedback pill (feedback.go): muster's own markup in the shell,
 		// where the page's script cannot reach.
@@ -1652,6 +1698,8 @@ function setHidden(h){
 }
 function reveal(){setHidden(false);}
 window.__musterHeader=function(show){setHidden(!show);};
+// The page's last reported scroll (liveJS keeps it across a reload).
+window.__musterY=function(){return lastY;};
 function popOpen(){return !!document.querySelector('header [aria-haspopup="dialog"][aria-expanded="true"]');}
 function onY(y){
  if(typeof y!=="number"||!isFinite(y)||y<0)return;
@@ -1868,8 +1916,11 @@ window.addEventListener("message",function(ev){
  // "dictate" is the field microphone's (field_dictate.go): taken only where
  // the shell drew it (window.__musterFieldMic), ignored everywhere else.
  var fm=window.__musterFieldMic;
- port.onmessage=function(e){var m=e.data;if(!m||typeof m!=="object"||m.muster!==1)return;if(m.op==="scroll")onY(m.y);else if(m.op==="viewer")viewer(m.open===true);else if(m.op==="open")pageOpen(m.href);else if(m.op==="dictate"){if(fm)fm.on(m);}else relay(m);};
+ port.onmessage=function(e){var m=e.data;if(!m||typeof m!=="object"||m.muster!==1)return;if(m.op==="scroll")onY(m.y);else if(m.op==="viewer")viewer(m.open===true);else if(m.op==="open")pageOpen(m.href);else if(m.op==="dictate"){if(fm)fm.on(m);}else if(m.op==="dirty"){window.__musterDirty=true;}else relay(m);};
  f.contentWindow.postMessage({muster:1,op:"port"},"*",[ch.port2]);
+ // The live stream's half (liveJS): it hands the page its data, and the
+ // scroll a reload for a new version kept, on this port.
+ if(window.__musterLive)window.__musterLive(port);
  if(fm)fm.attach(port);
  // The page switcher's shortcut from the frame (sdkScript): wanted, and
  // taken, only where the owner's script drew a switcher.
@@ -2031,3 +2082,68 @@ if(copy)copy.addEventListener("click",function(){
  window.cgCopyText(id).then(function(){toast("ID copied");},function(){toast("Page ID: "+id);});
 });
 })();`
+
+// LiveChrome is the shell's live stream (liveJS).
+type LiveChrome struct {
+	// Src is the stream's route, with ?since= the version the shell shows
+	// (/s/{token}/live, or /pages/{id}/live for the owner's view).
+	Src string
+	// Pinned: the owner is looking at an older version on purpose (?v=N),
+	// so a new version does not move them; the data still arrives.
+	Pinned bool
+}
+
+// LiveSrc is a live stream's address: path with the version the shell shows.
+func LiveSrc(path string, since int) string { return path + "?since=" + strconv.Itoa(since) }
+
+// liveCSS is the "Updated" notice: small, at the top, out of the way.
+const liveCSS = `.live-note{position:fixed;z-index:5;top:` + shellHeaderPx + `px;right:8px;margin-top:6px;padding:6px 10px;border-radius:8px;background:var(--s1);color:var(--fg);` +
+	`border:1px solid var(--line);font-size:13px;box-shadow:0 2px 10px rgb(0 0 0/.15)}.live-note[hidden]{display:none}` +
+	`.live-note button{margin-left:6px;min-height:32px;padding:0 10px;border-radius:8px;border:1px solid var(--accent);background:var(--accent);color:var(--on-accent);font:inherit;font-weight:600;cursor:pointer}`
+
+// liveJS is the shell's live stream (internal/api page_live.go): one
+// EventSource on muster's own origin — the page's frame still has no network
+// to muster. "version": a new current version: the shell keeps the reader's
+// scroll (sessionStorage, muster's origin) and reloads, which re-renders
+// everything the server decides per version (the confirm, the kept keys,
+// the policy) — unless the reader typed into the page (the SDK's "dirty"),
+// when it shows "This page was updated." with Reload instead, and never for
+// an owner pinned to a version on purpose. "data": handed to the page's
+// script over the SDK's port (muster.data), held until the port exists.
+// After a reload it tells the page where to scroll and shows "Updated".
+func liveJS(l LiveChrome) string {
+	pinned := "false"
+	if l.Pinned {
+		pinned = "true"
+	}
+	return `(function(){"use strict";
+var SRC=` + jsString(l.Src) + `,PINNED=` + pinned + `,KEY="muster-live-y:"+location.pathname+location.search,port=null,pend=[],note=document.querySelector("[data-live-note]"),noteT=0;
+function say(t,btn){
+ if(!note)return;note.textContent=t;clearTimeout(noteT);
+ if(btn){var b=document.createElement("button");b.type="button";b.textContent="Reload";b.setAttribute("data-live-reload","");b.addEventListener("click",reload);note.appendChild(b);}
+ else noteT=setTimeout(function(){note.hidden=true;},4000);
+ note.hidden=false;
+}
+function reload(){try{sessionStorage.setItem(KEY,String(window.__musterY?window.__musterY():0));}catch(e){}location.reload();}
+function toFrame(m){if(port)port.postMessage(m);else pend.push(m);}
+var kept=null;try{kept=sessionStorage.getItem(KEY);sessionStorage.removeItem(KEY);}catch(e){}
+if(kept!==null)say("Updated");
+window.__musterLive=function(p){
+ port=p;var y=Number(kept);
+ if(kept!==null&&isFinite(y)&&y>0)p.postMessage({muster:1,op:"scrollTo",y:y});
+ for(var i=0;i<pend.length;i++)p.postMessage(pend[i]);pend=[];
+};
+if(typeof EventSource!=="function")return;
+var es=new EventSource(SRC);
+es.addEventListener("version",function(){
+ if(PINNED)return;
+ if(window.__musterDirty){say("This page was updated.",true);return;}
+ reload();
+});
+es.addEventListener("data",function(e){
+ var d=null;try{d=JSON.parse(e.data);}catch(x){return;}
+ if(!d||typeof d!=="object"||typeof d.key!=="string")return;
+ toFrame({muster:1,op:"data",key:d.key,value:d.value===undefined?null:d.value});
+});
+})();`
+}

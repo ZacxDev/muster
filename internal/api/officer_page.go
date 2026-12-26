@@ -90,6 +90,7 @@ func (s *Server) officerPagePublish(ctx context.Context, a agents.Agent, o offic
 		}
 		return pageToolRefusal("published", 0, err)
 	}
+	s.pageLiveWake(p.ID)
 	// 🔴 QUIET: both are classified as information for an officer
 	// (officerPushes), so neither pushes; called so an officer's page is
 	// held to the same table as every other officer push path.

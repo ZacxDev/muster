@@ -59,6 +59,11 @@ questions, upload things, fill out a form etc."*
   > separate pages origin), no top navigation, popups or modals,
   > `frame-ancestors 'self'`, and never network to muster itself. Still no
   > custom domains.
+  >
+  > **As built (live updates, migration 0261):** an open page follows a new
+  > version and its keyed live data without a reload, through the shell's own
+  > event stream (the frame still has no network to muster):
+  > [pages.md](../pages.md#live-updates).
 - **Viewer accounts.** A link is a bearer capability; there is no viewer
   sign-in, and v1 records no viewer identity beyond what they submit.
 - **Making page content safe.** It is untrusted and is kept away from muster.
@@ -515,6 +520,8 @@ label. Viewer data is never logged.
 | Exhaustion | [limits](../pages.md#limits) | bandwidth |
 | User B reaches user A's pages | RLS on all four tables; composite keys; the isolation walk covers every new route | none |
 | The shell's relay is abused | accepts only its own frame's messages and two ops; calls only two fixed routes, `credentials: 'omit'` | equal to the page's own power |
+| A share link's viewer learns more from the live stream than the page shows | the stream is the shell's (muster's origin, the link as its only credential), reads only the link's page, and says of a new version only that one exists (`{}`); data is the page's own live data, which the page shows anyway | a viewer can tell WHEN a page changes, and keep a connection open (rate-limited and capped per link and server) |
+| Live data written by someone else | only the page's creator (`page_data_put`, under `PageFor`) and the owner's own personal token (`PUT /api/pages/{id}/data/{key}`, `ownPage`); no share-link route writes it; capped per value, page and writer | what the agent writes there is visible to every link holder, as the page is |
 | A granted page reaches the network (`network`) | off by default; granted per page by a person who may manage it, at their own door (an owner card, a session's answer refused; or the page's screen behind a session and muster's Origin); each https origin named and shown to the owner before it applies, canonicalised to `https://host[:port]` or `https://*.domain` (the CSP can carry no second directive), never `http`, an IP, a bare `*` or muster's own hosts (any port, or a wildcard over them); the page's origin stays opaque, so its requests carry `Origin: null` and no muster cookie; logged on the page; revocable at once (next load) | **what the page shows, and what a viewer types into it, can be sent to those origins**, and a script loaded from them runs as the page's own — the owner trusts each origin they grant; a compromised CDN is the page's compromise. Without `allow-same-origin` it still cannot reach muster |
 | `eval` granted | as `network`; the owner reads a plain warning | injected text that reaches a string the page evaluates runs; the page is still sandboxed and opaque, so this is the page's compromise, not muster's |
 | `wasm`, `workers` | as `network` | WebAssembly and blob: workers run with the page's own (sandboxed, opaque) powers; a worker from an allowlisted origin needs `network` too, and `worker-src 'none'` holds without `workers` |

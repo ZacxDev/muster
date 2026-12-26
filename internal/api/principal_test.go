@@ -246,6 +246,7 @@ var routeVias = map[authz.Via][]string{
 		"GET /pages",
 		"GET /pages/{id}",
 		"GET /pages/{id}/view",
+		"GET /pages/{id}/live",
 		"GET /pages/{id}/switcher",
 		"GET /pages/{id}/preview",
 		// notify_owner's tap target (notify_owner.go).
@@ -811,6 +812,8 @@ var routeVias = map[authz.Via][]string{
 		// And its next version, published by that script (page_publish_api.go):
 		// the same door.
 		"POST /api/pages/{id}/versions",
+		// And a key of its live data (page_live.go): the same door.
+		"PUT /api/pages/{id}/data/{key}",
 		// A file added to the owner's task (task_attach.go): the same door.
 		"POST /api/tasks/{id}/attachments",
 		// An owner-asks key's asks and pages (token_asks.go): the same door,
@@ -946,6 +949,8 @@ var routeVias = map[authz.Via][]string{
 	authz.ViaPageLink: {
 		"GET /s/{token}",
 		"GET /s/{token}/content",
+		// The shell's live stream (page_live.go).
+		"GET /s/{token}/live",
 		"POST /s/{token}/submit",
 		"POST /s/{token}/upload",
 		"POST /s/{token}/feedback",

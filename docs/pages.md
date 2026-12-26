@@ -51,11 +51,12 @@ With the chief turned off, it reads only its own pages, like any agent.
 | tool | what it does |
 |---|---|
 | `page_create{title, blocks}` | Publishes a page (version 1). Returns `page_id` and `url`, [your own view](#the-owners-view) of it, which only you can open, signed in. (`preview_url` is the same address, kept for older callers.) Its `size` is the version's size against the cap (*78 KiB of 512 KiB*). A mirrored session may give `blocks_path` instead of `blocks` ([below](#blocks-from-a-file)). You are notified: *Page ready: <title>*, under the `page_published` toggle. |
-| `page_update{page_id, title?, blocks}` | Publishes the next version and makes it current, with its `size` as `page_create`'s (and `blocks_path` the same). Links keep working and show it. **No notification**: you heard of the page once, from `page_create`, and opening it shows its current version ([push.md](push.md#what-is-not-pushed)). |
+| `page_update{page_id, title?, blocks}` | Publishes the next version and makes it current, with its `size` as `page_create`'s (and `blocks_path` the same). Links keep working and show it, and every open view swaps to it ([Live updates](#live-updates)). **No notification**: you heard of the page once, from `page_create`, and opening it shows its current version ([push.md](push.md#what-is-not-pushed)). |
 | `page_get{page_id}` | Title, versions (the newest 50 and the current one, with `versions_total` and a `versions_note` when there are more), links (each one's state and label, never its address), the response count, and the page's [assets](#images-and-video) (`asset_id`, `ref`, name, type, size) with their total. |
 | `page_list{}` | The caller's pages (for your chief: every page you can read, your teams' included, each with `made_by` and `yours`, [above](#the-agents-tools)). |
 | `page_share_request{page_id, reason?}` | Shares the page ([below](#when-an-agent-shares)). For an owner who turned **Let my agents share pages without asking** off: asks you, and returns a pending link's `url` — **once** — with `link_id` and `ask_id` (`status: "pending"`). For an owner who left it on (the default): the page's link is live at once; returns `status: "live"` and its `url` (the same one on every request when the page has a reusable link). |
 | `page_capabilities_request{page_id, capabilities, origins?, reason?}` | Asks you to let the page do more than the sandbox allows ([Capabilities](#capabilities)): network to named https origins, WebAssembly, eval, workers, fullscreen, pointer lock, downloads, and in your own view the camera, the microphone and trusted sends. **Always asks you**, whatever your sharing setting: returns `status: "pending"` and `ask_id` (a team's page: no card; its creator decides on the page's screen), or `status: "granted"` when the page already has all of it. `page_get` shows `capabilities` (and `capabilities_requested` while one waits). |
+| `page_data_put{page_id, key, value}` | Publishes **live data** to the page without a new version ([Live updates](#live-updates)): `value` (any JSON; `null` deletes the key) under `key`, delivered at once to every open view of the page and to any opened later. Returns the page's `keys` and `bytes`. |
 | `page_responses{page_id, after_id?, wait_seconds?}` | What viewers sent — and what you sent from your own view — oldest first, after `after_id`, as one fenced block of JSON lines. `wait_seconds` (≤ 600) blocks until something arrives. At most 2 waits per caller at once. One read hands over at most 100 responses and 2 MiB of them (ending at a response; at least one): past that it says `more: true` and how to go on from `next_after_id`. |
 | `page_link_revoke{page_id, link_id}` | Revokes a pending or live link at once. Only the page owner's **Let my agents share pages without asking** (on unless they turned it off) lets a tool make a link live. |
 | `page_asset_upload{page_id, path, content_type?}` | Attaches an image or video file to the page ([below](#images-and-video)) and returns its `ref` (`asset:<id>`), which a block then uses. A mirrored Claude Code session's only, for now: a dispatched agent is not offered it (or `page_asset_delete`). |
@@ -445,6 +446,9 @@ Every page carries a small script:
 muster.submit(data, {component})   // → Promise<{id}>; component defaults to "custom"
 muster.upload(file, {component})   // → Promise<{id, name, size, type}>
 muster.page                        // {title, version}
+muster.data.get(key)               // → the key's current live value, or null
+muster.data.keys()                 // → every key there is, sorted
+muster.data.subscribe(key, fn)     // fn(value, key) now and on each change; "*" for every key; → unsubscribe()
 ```
 
 `custom` is accepted only from a version with an `html` block, and takes any
@@ -479,6 +483,42 @@ draws](#images-in-a-markdown-block)); a full-size image or a video is an
 content is served only into a frame: a browser opening `/s/<token>/content`
 on its own (`Sec-Fetch-Dest: document`) gets the link's 404, and only muster's
 shell may frame it (`frame-ancestors 'self'`).
+
+## Live updates
+
+An open page follows its page without a reload, in your own view and through a
+share link alike.
+
+**A new version.** When the page's current version changes (`page_update`, a
+[publish over the API](#publishing-a-version-over-the-api), a rollback, a
+scheduled job's page), every open view swaps to it: the shell keeps the
+reader's place (the page's scroll), reloads, and shows a small *Updated*
+notice. A reader who has typed into the page is not moved under their typing:
+the notice says *This page was updated.* with **Reload**, and only Reload
+moves them. Your own view of an older version on purpose (`?v=N`) is never
+moved.
+
+**Live data.** Keyed JSON the page's agent publishes with `page_data_put`, or a
+script of yours with `PUT /api/pages/{id}/data/{key}` (your personal token, the
+[publish API](#publishing-a-version-over-the-api)'s door; the body is the value,
+one JSON value, `null` deletes), **without** a new version. The page's script
+reads it with `muster.data` ([the SDK](#the-sdk)): `subscribe` is called at once
+with each value there is, then on each change; a page opened later gets the
+current values. Newest value wins. Only the page's creator and your own token
+write it; a share link's viewer reads it only through the page itself, so treat
+it as visible to anyone with the link. An object's keys may come back in
+another order (the database keeps them its own way).
+
+**How it gets there.** The page's frame still has no network to muster: the
+**shell** (muster's own document) holds one server-sent event stream —
+`GET /s/<token>/live?since=<version>` for a link (the link is its only
+credential, as every `/s/` route), `GET /pages/{id}/live?since=<version>` for
+your own view (your session) — and hands each data value to the page over the
+SDK's private port. A share link's stream says only **that** a new version
+exists, nothing else, and carries only its own page's data. A write here
+reaches open views at once; a change from another server instance or written
+any other way arrives within 10 seconds (each stream re-reads the page every 10
+seconds). A stream ends after 10 minutes and the browser reconnects.
 
 ## Capabilities
 
@@ -1823,6 +1863,9 @@ means a push service accepted it, not that the device showed it.
 | a page's [network](#capabilities) origins | 20, each at most 200 characters |
 | a capability request's reason | 500 characters (cut) |
 | a page's capability log | the newest 50 changes |
+| a page's [live data](#live-updates) | 64 keys, 256 KiB in all (keys and values as compact JSON); a value 64 KiB and 32 levels deep; a key 1 to 64 letters, digits, `_`, `-` or `.` |
+| live data writes | 600 a minute per writer (an agent, a token) |
+| live streams | 120 connects a minute per link (yours: per page), 50 open at once per link, 2000 on the server; each ends after 10 minutes |
 
 The MCP request bound is one constant (`mirror.MaxMCPRequestBytes`, derived
 from the page limit) read by both hops a mirrored session's call crosses:
@@ -1851,7 +1894,7 @@ blocks to test a large page.
 ## Telemetry
 
 `muster_page_link_requests_total{route,outcome}` (`route` is `shell`,
-`content`, `submit`, `upload`, `feedback` or `asset`; `served`, `not_found`,
+`content`, `submit`, `upload`, `feedback`, `asset` or `live`; `served`, `not_found`,
 `throttled`), `muster_page_responses_total{kind,outcome}` (`kind` is `submit`,
 `upload` or `feedback`; `recorded`,
 `invalid`, `throttled`, `full`, `not_found`, `error`) and
@@ -1877,6 +1920,11 @@ blocks to test a large page.
   its own for those.
 - **A capability card's "Open the page" button**: the card names the page by
   its title; open it from Pages to see the request on its screen.
+- **Live data from the page to its agent** (the other way round): a page
+  still sends with `muster.submit`.
+- **Swapping a version in place**: a new version reloads the shell (keeping the
+  scroll), so state the page's script holds in memory is lost unless it keeps
+  it (a gallery's picks are kept).
 - **A separate origin for pages**: a page still runs on muster's host, so it
   never gets `allow-same-origin` (and so no storage of its own); that waits
   for a dedicated pages domain.

@@ -135,7 +135,7 @@ func TestEveryMirrorToolIsClassifiedForTheStepUp(t *testing.T) {
 		dispatchRequestTool, internalHTTPToolName, notifyOwnerTool, officers.ToolAskPerson, officers.ToolBrief, officers.ToolClaim,
 		officers.ToolComplete, officers.ToolContactGet, officers.ToolContactNote, officers.ToolContactsList, officers.ToolEngagementByPost, officers.ToolHeartbeat,
 		officers.ToolItems, officers.ToolPostDraft, officers.ToolContentDue, officers.ToolPostReadback, officers.ToolPostMetrics, officers.ToolScoreboard, officers.ToolPagePublish, officers.ToolRelease, officers.ToolTaskCreate, officers.ToolTaskHandoff, pageAssetDeleteTool, pageAssetUploadTool, pageCreateTool, pageGetTool, pageLinkRevokeTool,
-		pageListTool, pageResponsesTool, pageShareRequestTool, pageCapsRequestTool, pageUpdateTool, pluginDraftRetryTool, pluginDraftsListTool, pluginMessagesListTool,
+		pageListTool, pageResponsesTool, pageShareRequestTool, pageCapsRequestTool, pageDataPutTool, pageUpdateTool, pluginDraftRetryTool, pluginDraftsListTool, pluginMessagesListTool,
 		pluginOutboundBatchGetTool, pluginRequestsListTool, postgresQueryToolName, taskCommentTool, taskGetTool,
 		taskSetStatusTool, tasksListTool, trackTaskTool, taskAttachTool,
 		pluginContentSetsGetTool, pluginContentEntryVetoTool, pluginContentSetSuspendTool, pluginContentTemplateSuspendTool,

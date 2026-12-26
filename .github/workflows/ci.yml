@@ -902,6 +902,14 @@ jobs:
       - name: a page's field mic takes only its toggle
         if: ${{ !cancelled() && strategy.job-index == 0 }}
         run: node --test e2e/pages-field-mic-shell.test.mjs
+      # A page's live stream, the shell's half (the rendered script,
+      # e2e/testdata/pages-live-shell.js, kept current by internal/pages
+      # TestTheLiveShellFixtureIsCurrent): a new version reloads with the
+      # scroll kept, asks a reader who typed, never moves a pinned owner;
+      # data waits for the port. Node only, < 1 s.
+      - name: a page's live stream reloads, asks or holds as it should
+        if: ${{ !cancelled() && strategy.job-index == 0 }}
+        run: node --test e2e/pages-live-shell.test.mjs
       # Every e2e port offset in e2e/lib/env.ts is its own. Node only, < 1 s.
       - name: e2e ports are unique
         if: ${{ !cancelled() && strategy.job-index == 0 }}

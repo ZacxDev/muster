@@ -313,6 +313,9 @@ func (s *Server) tokenPageWrite(w http.ResponseWriter, r *http.Request, id int64
 		}
 		if err == nil {
 			pg, v, err = s.ext.Pages.AddVersion(r.Context(), c, id, title, blocks, size)
+			if err == nil {
+				s.pageLiveWake(id)
+			}
 		}
 	}
 	switch {

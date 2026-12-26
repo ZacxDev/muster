@@ -93,8 +93,9 @@ func run(args []string) error {
 	if !titled && (len(args) != 2 || (args[0] != "seed" && args[0] != "clear" && args[0] != "phone" && args[0] != "phone-clear" &&
 		args[0] != "themed" && args[0] != "themed-clear" && args[0] != "feedback" && args[0] != "feedback-clear" && args[0] != "dictate" && args[0] != "dictate-clear" && args[0] != "search" && args[0] != "search-clear" &&
 		args[0] != "review" && args[0] != "review-clear" && args[0] != "rank" && args[0] != "rank-clear" && args[0] != "chat" && args[0] != "chat-clear" &&
-		args[0] != "display" && args[0] != "display-clear" && args[0] != "fleet" && args[0] != "fleet-clear")) {
-		return fmt.Errorf("usage: pagesfix seed <owner> | clear <owner> | phone <owner> | phone-clear <owner> | display <owner> | display-clear <owner> | fleet <owner> | fleet-clear <owner> | themed <owner> | themed-clear <owner> | feedback <owner> | feedback-clear <owner> | dictate <owner> | dictate-clear <owner> | review <owner> | review-clear <owner> | rank <owner> | rank-clear <owner> | chat <owner> | chat-clear <owner> | titled <owner> <title> | titled-clear <owner> <title> | search <owner> | search-clear <owner>")
+		args[0] != "display" && args[0] != "display-clear" && args[0] != "fleet" && args[0] != "fleet-clear" &&
+		args[0] != "live" && args[0] != "live-clear" && args[0] != "live-publish" && args[0] != "live-data")) {
+		return fmt.Errorf("usage: pagesfix seed <owner> | clear <owner> | phone <owner> | phone-clear <owner> | display <owner> | display-clear <owner> | fleet <owner> | fleet-clear <owner> | themed <owner> | themed-clear <owner> | feedback <owner> | feedback-clear <owner> | dictate <owner> | dictate-clear <owner> | review <owner> | review-clear <owner> | rank <owner> | rank-clear <owner> | chat <owner> | chat-clear <owner> | titled <owner> <title> | titled-clear <owner> <title> | search <owner> | search-clear <owner> | live <owner> | live-clear <owner> | live-publish <owner> | live-data <owner>")
 	}
 	owner, err := strconv.ParseInt(args[1], 10, 64)
 	if err != nil || owner <= 0 {
@@ -114,6 +115,9 @@ func run(args []string) error {
 	// AS the owner, never the system scope: row-level security confines the
 	// seed to that owner's rows.
 	as := authz.WithPrincipal(ctx, authz.Principal{UserID: owner, Role: role, Via: authz.ViaSession})
+	if args[0] == "live-publish" || args[0] == "live-data" {
+		return liveStep(as, pages.NewPG(pool), args[0])
+	}
 	if strings.HasPrefix(args[0], "search") {
 		if _, err := pool.Exec(as, `DELETE FROM pages`); err != nil || args[0] == "search-clear" {
 			return err
@@ -130,7 +134,7 @@ func run(args []string) error {
 	if strings.HasPrefix(args[0], "phone") || strings.HasPrefix(args[0], "themed") || strings.HasPrefix(args[0], "feedback") || strings.HasPrefix(args[0], "review") ||
 		strings.HasPrefix(args[0], "dictate") ||
 		strings.HasPrefix(args[0], "rank") || strings.HasPrefix(args[0], "chat") || strings.HasPrefix(args[0], "display") ||
-		strings.HasPrefix(args[0], "fleet") {
+		strings.HasPrefix(args[0], "fleet") || strings.HasPrefix(args[0], "live") {
 		// Only the phone, theme, feedback, dictation, review, ranking or chat page:
 		// every other page of the owner's is left alone.
 		title := PhoneTitle
@@ -151,6 +155,8 @@ func run(args []string) error {
 			title = DisplayTitle
 		case strings.HasPrefix(args[0], "fleet"):
 			title = FleetTitle
+		case strings.HasPrefix(args[0], "live"):
+			title = LiveTitle
 		}
 		if _, err := pool.Exec(as, `DELETE FROM pages WHERE title = $1`, title); err != nil || strings.HasSuffix(args[0], "-clear") {
 			return err
@@ -193,6 +199,9 @@ func run(args []string) error {
 	}
 	if args[0] == "fleet" {
 		return linkedPage(as, st, FleetTitle, fleetBlocks(time.Now()))
+	}
+	if args[0] == "live" {
+		return linkedPage(as, st, LiveTitle, liveBlocks(1))
 	}
 	out, err := seed(as, st)
 	if err != nil {
@@ -676,4 +685,49 @@ func searchPages(ctx context.Context, st *pages.PGStore) error {
 		return err
 	}
 	return json.NewEncoder(os.Stdout).Encode(map[string]any{"venue": venue.ID, "budget": budget.ID, "notes": notes.ID, "room": room.ID, "ledger": ledger.ID, "number": number})
+}
+
+// LiveTitle is the live page's title (e2e/tests/pages-live.spec.ts).
+const LiveTitle = "Live check"
+
+// liveBlocks is version n of the live page: one html block whose heading
+// names the version (data-testid "ver": "v<n>"), a text box (a reader typing
+// there is "dirty"), the "count" key of the page's live data as the page's
+// script reads it (muster.data.subscribe; "waiting" before any, "gone" once
+// deleted), and a tall spacer so the page scrolls.
+func liveBlocks(n int) []pages.Block {
+	return []pages.Block{{Type: pages.BlockHTML, HTML: `<h1 data-testid="ver">v` + strconv.Itoa(n) + `</h1>` +
+		`<label>Note <input data-testid="note" type="text"></label><p>Count: <span data-testid="count">waiting</span></p>` +
+		`<div style="height:3000px" aria-hidden="true"></div><p data-testid="end">end</p>` +
+		`<script>muster.data.subscribe("count",function(v){document.querySelector('[data-testid="count"]').textContent=v===null?"gone":String(v);});</script>`}}
+}
+
+// liveStep is live-publish (the live page's next version, written to the
+// store directly: no wake reaches the server, so its streams learn of it by
+// their poll) or live-data (its "count" key, set to 7).
+func liveStep(ctx context.Context, st *pages.PGStore, step string) error {
+	cr := pages.Creator{MirrorHost: "laptop", MirrorSession: "pagesfix-session", Label: "Release helper"}
+	ps, err := st.PagesFor(ctx, cr)
+	if err != nil {
+		return err
+	}
+	for _, p := range ps {
+		if p.Title != LiveTitle {
+			continue
+		}
+		if step == "live-data" {
+			_, err := st.PutData(ctx, p.ID, "count", json.RawMessage("7"))
+			return err
+		}
+		blocks, size, err := pages.Validate(liveBlocks(p.CurrentVersion + 1))
+		if err != nil {
+			return err
+		}
+		_, v, err := st.AddVersion(ctx, cr, p.ID, LiveTitle, blocks, size)
+		if err != nil {
+			return err
+		}
+		return json.NewEncoder(os.Stdout).Encode(map[string]any{"page": p.ID, "version": v.Version})
+	}
+	return fmt.Errorf("no page titled %q: run live first", LiveTitle)
 }

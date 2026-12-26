@@ -53,6 +53,8 @@ var PagesPublicRoutes = []string{
 	"GET " + pages.SharePrefix + "{token}/content",
 	"POST " + pages.SharePrefix + "{token}/submit",
 	"POST " + pages.SharePrefix + "{token}/upload",
+	// The shell's live stream (page_live.go).
+	"GET " + pages.SharePrefix + "{token}/live",
 	// The Feedback pill's message (page_feedback.go).
 	"POST " + pages.SharePrefix + "{token}" + pages.FeedbackPathSuffix,
 	"GET " + pages.SharePrefix + "{token}/assets/{asset}",
