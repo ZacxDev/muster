@@ -2,16 +2,15 @@ package api
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"html"
 	"net/http"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
-	"sync"
+	"time"
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/authz"
@@ -22,6 +21,7 @@ import (
 	"github.com/ZacxDev/muster/internal/stepup"
 	"github.com/ZacxDev/muster/internal/ui"
 	"github.com/ZacxDev/muster/internal/updatecheck"
+	"github.com/ZacxDev/muster/internal/updatelock"
 	"github.com/ZacxDev/muster/internal/usageping"
 	"github.com/ZacxDev/muster/internal/users"
 )
@@ -143,8 +143,6 @@ const (
 	UpdateChiefSent = "Your chief was asked to update muster. It starts an agent for it once you approve the card it raises."
 	// UpdateStartFailed: the start could not be reserved or sent.
 	UpdateStartFailed = "The update could not be started. Nothing is running: try again, or run the update yourself."
-	// UpdateAlready: an update to this release was already started.
-	UpdateAlready = "An update to this release was already started. Nothing new was started."
 )
 
 // UpdateStepUpWhy is the confirm dialog's sentence for the start.
@@ -164,7 +162,13 @@ func (s *Server) registerUpdateRoutes(mux Mux) {
 	// 🔴 AN ADMIN'S, ON A FRESH SIGN-IN: requireAdminRole (role, and a write
 	// from muster's own pages), then requireFreshSignIn.
 	mux.HandleFunc(updateStartGate.route, s.requireAdminRole(s.requireFreshSignIn(s.handleUpdateStart, updateStartGate)))
+	// Cancel frees the server-wide lock only (an agent already started is not
+	// stopped): an admin's, from muster's own pages.
+	mux.HandleFunc("POST "+updateCancelPath, s.requireAdminRole(s.handleUpdateCancel))
 }
+
+// updateCancelPath is the running update's Cancel.
+const updateCancelPath = ui.UpdatePagePath + "/cancel"
 
 // updateNotice is what a start said: a sentence (status or problem), and
 // the commands when they are the answer.
@@ -307,8 +311,19 @@ func (s *Server) renderUpdatePage(w http.ResponseWriter, r *http.Request, status
 	}
 	cmds := updateCommands(s.deployMode, target, strings.TrimRight(s.appSignInBase(r), "/"))
 	var rt updateRoute
+	run, running := s.runningUpdate(ctx)
+	// The commands, always: the answer when no agent can do it (then they
+	// LEAD, open, above the chief's offer — a chief often hands the steps
+	// back), and what the agent runs otherwise.
 	if latest != "" {
 		rt = s.updateRouteFor(ctx)
+	}
+	lead := latest != "" && len(rt.hosts) == 0
+	commands := updateCommandsHTML(cmds, lead)
+	if lead {
+		b.WriteString(commands)
+	}
+	if latest != "" {
 		b.WriteString(`<section class="flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line" id="update-action">
 <h2 class="text-sm font-semibold text-fg">Update with an agent</h2>
 `)
@@ -316,6 +331,12 @@ func (s *Server) renderUpdatePage(w http.ResponseWriter, r *http.Request, status
 		switch {
 		case !updateModeKnown(s.deployMode):
 			b.WriteString(`<p class="text-sm text-fg" id="update-unknown">` + UpdateUnknownMode + `</p>
+`)
+		case running:
+			b.WriteString(`<p class="text-sm font-semibold text-fg" id="update-running" role="status">` + html.EscapeString(s.updateRunText(ctx, run)) + `</p>
+<p class="text-sm text-fg2">Only one update runs at a time. If it never started or is over, cancel it and start again.</p>
+<form method="POST" action="` + updateCancelPath + `" id="update-cancel-form">
+<button type="submit" id="update-cancel" class="press min-h-[44px] rounded-md bg-bg px-3 py-2 text-base font-semibold text-fg ring-1 ring-inset ring-edge">Cancel it</button></form>
 `)
 		case len(rt.hosts) > 0:
 			def := defaultUpdateHost(rt.hosts)
@@ -337,7 +358,7 @@ func (s *Server) renderUpdatePage(w http.ResponseWriter, r *http.Request, status
 <button type="submit" id="update-start" class="press min-h-[44px] rounded-md bg-accent px-3 py-2 text-base font-semibold text-on-accent">Update with an agent</button></form>
 `)
 		case rt.chief:
-			b.WriteString(`<p class="text-sm text-fg">None of your computers can start an update agent now. Your chief can: it starts one once you approve its card.</p>
+			b.WriteString(`<p class="text-sm text-fg" id="update-chief-note">` + html.EscapeString(UpdateChiefNote) + `</p>
 <form method="POST" action="` + ui.UpdatePagePath + `" id="update-form" data-step-up-form data-step-up-why="` + why + `">
 <input type="hidden" name="via" value="chief">
 <button type="submit" id="update-start" class="press min-h-[44px] rounded-md bg-accent px-3 py-2 text-base font-semibold text-on-accent">Ask my chief to update muster</button></form>
@@ -358,21 +379,34 @@ func (s *Server) renderUpdatePage(w http.ResponseWriter, r *http.Request, status
 `)
 		b.WriteString(s.stepUpFormsHTML(r, UpdateStepUpWhy()))
 	}
-	// The commands, always: the answer when no agent can do it, and what the
-	// agent runs otherwise.
-	open := ""
-	if latest != "" && len(rt.hosts) == 0 && !rt.chief {
-		open = " open"
+	if !lead {
+		b.WriteString(commands)
 	}
-	b.WriteString(`<details class="rounded-2xl border border-line bg-s1/70 px-5 py-4 ring-1 ring-line" id="update-commands"` + open + `>
-<summary class="cursor-pointer text-sm font-semibold text-fg">Or run it yourself</summary>
+	b.WriteString(`<a href="` + accountPath + `" id="update-back" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to account</a></div>`)
+	s.writeNavDocument(w, r, status, UpdateHeading, ui.NavAccount, false, b.String())
+}
+
+// updateCommandsHTML is the commands' disclosure, with Copy: open when it
+// leads (no computer can start the agent).
+func updateCommandsHTML(cmds string, open bool) string {
+	o, label := "", "Or run it yourself"
+	if open {
+		o, label = " open", "Run it yourself"
+	}
+	return `<details class="rounded-2xl border border-line bg-s1/70 px-5 py-4 ring-1 ring-line" id="update-commands"` + o + `>
+<summary class="cursor-pointer text-sm font-semibold text-fg">` + label + `</summary>
 <pre class="mt-3 overflow-x-auto whitespace-pre-wrap rounded-md bg-bg p-3 font-mono text-xs text-fg" data-update-commands>` + html.EscapeString(cmds) + `</pre>
 <button type="button" id="update-copy" class="press mt-2 min-h-[44px] rounded-md bg-bg px-3 py-2 text-sm font-semibold text-fg ring-1 ring-inset ring-edge" data-copy-text="` +
 		html.EscapeString(cmds) + `" onclick="window.cgCopy &amp;&amp; window.cgCopy(this)">Copy</button>
 </details>
-<a href="` + accountPath + `" id="update-back" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to account</a></div>`)
-	s.writeNavDocument(w, r, status, UpdateHeading, ui.NavAccount, false, b.String())
+`
 }
+
+// UpdateChiefNote is the page's sentence above "Ask my chief": what the
+// chief can and often cannot do.
+const UpdateChiefNote = "None of your computers can start an update agent now, so the commands above are the surest way. Your chief can try: " +
+	"it asks you to approve an agent it starts. It may only be able to hand you the steps back — an agent it starts on a computer needs a " +
+	"repository that computer allows, and a chief in a container cannot reach the computer muster runs on."
 
 // updateHostLead is the page's sentence above the host picker.
 func updateHostLead(mode string) string {
@@ -413,9 +447,11 @@ func updateCommands(mode, v, base string) string {
 			"# On each other computer that runs muster-mirror:\n" +
 			"curl -fsSL " + installerURL(v) + " | MUSTER_JOIN_URL=" + base + " sh"
 	case usageping.DeployKubernetes:
-		return "# Where helm reaches the cluster (find the release with: helm list -A | grep muster):\n" +
-			"helm upgrade <release> " + chartURL(v) + " -n <namespace> --reuse-values --set image.tag=" + v + "\n" +
-			"# (use -f <your values file> instead of --reuse-values if you keep one)\n" +
+		return "# Where helm reaches the cluster (find the release with: helm list -A | grep muster).\n" +
+			"# With Helm 3.14 or later (helm version): the new chart's defaults, then your release's values:\n" +
+			"helm upgrade <release> " + chartURL(v) + " -n <namespace> " + helmKeepValues + " " + helmImageSets(v) + "\n" +
+			"# With an older Helm, or if you keep a values file (docs/kubernetes.md), use it instead:\n" +
+			"#   helm upgrade <release> " + chartURL(v) + " -n <namespace> -f <your values file> " + helmImageSets(v) + "\n" +
 			"# Then check it:\n" +
 			"curl -fsS " + base + "/health\n" +
 			"muster doctor --api-url " + base
@@ -427,6 +463,19 @@ func updateCommands(mode, v, base string) string {
 		"curl -fsS " + base + "/health\n" +
 		"muster doctor"
 }
+
+// helmKeepValues is how an upgrade keeps the release's values: the new
+// chart's defaults first, then the release's (Helm 3.14+). --reuse-values
+// would take the OLD chart's defaults too, so a key a later chart adds is
+// missing.
+const helmKeepValues = "--reset-then-reuse-values"
+
+// helmImageSets pins the release's image and clears a digest, which would
+// otherwise win over the tag and keep the old image.
+func helmImageSets(v string) string { return "--set image.tag=" + v + " --set image.digest=" }
+
+// updateLog is where the update agent's detached installer writes.
+const updateLog = "~/muster-upgrade.log"
 
 // updateMarker is the update instructions' fence marker.
 const updateMarker = "muster-update"
@@ -440,24 +489,32 @@ func updateSteps(mode, cur, v, base string) []string {
 			"Update muster from " + cur + " to " + v + ". It runs in Docker Compose, installed by muster's install.sh (its files are in ~/muster unless MUSTER_DIR was set).",
 			"1. First make sure muster runs on THIS computer: `docker compose ls` lists a project named muster (or MUSTER_PROJECT), and `curl -fsS " + base +
 				"/health` answers version " + cur + ". If either is not so, STOP: do not install muster here; report that this computer does not run it.",
-			"2. Re-run the installer of release " + v + ", with the same MUSTER_* settings it was first run with, if any: `curl -fsSL " + installerURL(v) + " | sh`. " +
-				"It updates the Compose stack and this computer's muster and muster-mirror, then runs `muster doctor`.",
+			"2. The installer restarts muster-mirror. Make sure that does not end THIS window: `grep -q muster-mirror.service /proc/$(tmux display -p '#{pid}')/cgroup` " +
+				"must find nothing (this tmux server runs outside muster-mirror's service). If it finds it, STOP before installing and report: " +
+				"restarting muster-mirror would end this window mid-update, so your owner should run the commands themselves.",
+			"3. Run the installer of release " + v + " DETACHED, with the same MUSTER_* settings it was first run with, if any, so neither a slow download nor " +
+				"the stack's restart cuts it off: `nohup sh -c 'curl -fsSL " + installerURL(v) + " | sh' > " + updateLog + " 2>&1 &`. Follow " + updateLog +
+				" until it ends (it updates the Compose stack and this computer's muster and muster-mirror, then runs `muster doctor`); poll `curl -fsS " + base +
+				"/health` meanwhile, for up to 10 minutes.",
 		}
 	case usageping.DeployKubernetes:
 		steps = []string{
 			"Update muster from " + cur + " to " + v + ". It runs on Kubernetes, installed with its Helm chart.",
 			"1. Make sure this computer reaches the cluster: `helm list -A | grep -i muster` names the release and its namespace. If helm is missing or the cluster refuses, STOP and report that: do not try other ways in.",
-			"2. Upgrade it to release " + v + "'s chart: `helm upgrade <release> " + chartURL(v) + " -n <namespace> --reuse-values --set image.tag=" + v +
-				"` (with `-f <values file>` instead of --reuse-values if the owner keeps one). The server is replaced, a short outage; its migrations run when it starts.",
+			"2. Run `helm version`. With Helm 3.14 or later, upgrade to release " + v + "'s chart keeping the release's own values over the NEW chart's defaults: `helm upgrade <release> " +
+				chartURL(v) + " -n <namespace> " + helmKeepValues + " " + helmImageSets(v) + "`. With an older Helm, do NOT use --reuse-values (it drops the defaults a newer chart adds): " +
+				"ask your owner for their values file and use `-f <values file> " + helmImageSets(v) + "` instead, or stop and report. " +
+				"`--set image.digest=` clears a pinned digest, which would otherwise keep the old image. The server is replaced, a short outage; its migrations run when it starts.",
 		}
 	default:
 		return nil
 	}
+	n := len(steps)
 	return append(steps,
-		"3. Check it: `curl -fsS "+base+"/health` reports version "+v+" (allow a minute or two for it to come back), and `muster doctor` passes; quote any line that fails.",
-		"4. Note which muster-mirror each of your owner's computers runs (`muster host -version` here; the others from muster's Account → Hosts). Do not log in to other computers: list those that still need `curl -fsSL "+
+		strconv.Itoa(n)+". Check it: `curl -fsS "+base+"/health` reports version "+v+" (allow a minute or two for it to come back), and `muster doctor` passes; quote any line that fails.",
+		strconv.Itoa(n+1)+". Note which muster-mirror each of your owner's computers runs (`muster host -version` here; the others from muster's Account → Hosts). Do not log in to other computers: list those that still need `curl -fsSL "+
 			installerURL(v)+" | MUSTER_JOIN_URL="+base+" sh` run on them.",
-		"5. Report back in this window: what you ran, the version /health reports, the doctor's verdict, the muster-mirror list, and anything that failed. Change nothing else.",
+		strconv.Itoa(n+2)+". Report back in this window: what you ran, the version /health reports, the doctor's verdict, the muster-mirror list, and anything that failed. Change nothing else.",
 		"Release notes: "+updatecheck.NotesURL(v))
 }
 
@@ -490,6 +547,126 @@ func updateChiefTurn(mode, cur, v, base string) string {
 
 // --- the start --------------------------------------------------------------
 
+// THE ONE UPDATE AT A TIME (internal/updatelock): server-wide, whichever
+// admin and whichever way. A run holds the lock while it is live
+// (updateRunLive): a start on a computer while its host dispatch has not
+// ended — briefly (updateUnconfirmed) while the host has not answered, up to
+// updateRunMax once its window runs; a chief's for updateChiefHold. Cancel
+// ends it at once.
+const (
+	// updateUnconfirmed is how long a start nothing confirmed holds the lock:
+	// a host answers a spawn within 150 s, so past this it never will.
+	updateUnconfirmed = 5 * time.Minute
+	// updateRunMax bounds any run, however its window lingers.
+	updateRunMax = 3 * time.Hour
+	// updateChiefHold is how long a request put to the chief holds the lock:
+	// muster cannot see the agent it starts, if any.
+	updateChiefHold = time.Hour
+)
+
+// UseUpdateLock wires the server-wide lock (updatelock.PG with a database).
+// Without one the lock is this process's own (updatelock.Mem).
+func (s *Server) UseUpdateLock(st updatelock.Store) { s.updateLock = st }
+
+func (s *Server) updateLocks() updatelock.Store {
+	if s.updateLock != nil {
+		return s.updateLock
+	}
+	return &s.updateLockMem
+}
+
+// updateRunLive reports whether run r still holds the lock now. THE one
+// rule, for the page, the start and the lock's own Begin.
+func (s *Server) updateRunLive(ctx context.Context, r updatelock.Run) bool {
+	now := s.now()
+	if now.After(r.StartedAt.Add(updateRunMax)) {
+		return false
+	}
+	if r.Dispatch > 0 {
+		if st := s.hostDispatches(); st != nil {
+			if hd, err := st.HostDispatchByID(s.hostDispatchPrincipal(ctx, r.By), r.Dispatch); err == nil {
+				if hd.Status == plugins.HostDispatchEnded {
+					return false
+				}
+				if hd.Window != "" {
+					return true
+				}
+			}
+		}
+	}
+	return now.Before(r.Until)
+}
+
+// runningUpdate is the run holding the lock now, ok false for none.
+func (s *Server) runningUpdate(ctx context.Context) (updatelock.Run, bool) {
+	cur, ok, err := s.updateLocks().Current(ctx)
+	if err != nil {
+		s.logger.Printf("update: read the running update: %v", err)
+		return updatelock.Run{}, false
+	}
+	if !ok || !s.updateRunLive(ctx, cur) {
+		return updatelock.Run{}, false
+	}
+	return cur, true
+}
+
+// updateStarter is who started run r, in words.
+func (s *Server) updateStarter(ctx context.Context, r updatelock.Run) string {
+	if u, ok := s.ext.Users.(interface {
+		ByID(ctx context.Context, id int64) (users.User, error)
+	}); ok {
+		if got, err := u.ByID(authz.System(ctx), r.By); err == nil {
+			if got.DisplayName != "" {
+				return got.DisplayName
+			}
+			if got.Email != "" {
+				return got.Email
+			}
+		}
+	}
+	if r.By == authz.OperatorUserID {
+		return "the operator"
+	}
+	return "user " + strconv.FormatInt(r.By, 10)
+}
+
+// UpdateRunningLead begins the sentence naming a running update.
+const UpdateRunningLead = "An update is running: "
+
+// updateRunText names run r: to which release, by whom, when, and how.
+func (s *Server) updateRunText(ctx context.Context, r updatelock.Run) string {
+	how := "asked of their chief"
+	if r.Via == updatelock.ViaHost {
+		how = "Claude Code on " + r.Host
+	}
+	return UpdateRunningLead + "to " + r.Version + ", started by " + s.updateStarter(ctx, r) + " at " +
+		r.StartedAt.UTC().Format("15:04 UTC, 2 Jan") + " (" + how + ")."
+}
+
+// beginUpdate takes the lock for r as the request's admin, or answers why
+// not (the running update, named).
+func (s *Server) beginUpdate(ctx context.Context, r updatelock.Run) (updatelock.Run, string) {
+	p, _ := authz.From(ctx)
+	run, err := s.updateLocks().Begin(ctx, users.Actor{UserID: p.UserID, Via: p.Via}, r, func(c updatelock.Run) bool { return !s.updateRunLive(ctx, c) })
+	var running updatelock.ErrRunning
+	switch {
+	case errors.As(err, &running):
+		return updatelock.Run{}, s.updateRunText(ctx, running.Run)
+	case err != nil:
+		s.logger.Printf("update: take the update lock: %v", err)
+		return updatelock.Run{}, UpdateStartFailed
+	}
+	return run, ""
+}
+
+// endUpdate ends run id (why: cancelled, not started …), logged on failure.
+func (s *Server) endUpdate(ctx context.Context, id int64, why string) {
+	p, _ := authz.From(ctx)
+	if err := s.updateLocks().End(ctx, users.Actor{UserID: p.UserID, Via: p.Via}, id, why); err != nil {
+		s.logger.Printf("update: end run %d (%s): %v", id, why, err)
+	}
+}
+
 // handleUpdateStart is POST /account/update (via=host&host=<name>, or
 // via=chief): an admin, on a fresh sign-in, starts the update of this
 // server to the newer release, through an agent.
@@ -514,9 +691,30 @@ func (s *Server) handleUpdateStart(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// updateOnHost starts the update agent on host: the reservation (the
-// chief_dispatches audit row, the caps, the host_dispatches row), then the
-// spawn, as every host start (spawnReserved).
+// UpdateCancelled is the page's answer to Cancel.
+const UpdateCancelled = "Cancelled: muster no longer counts that update as running, and you can start one again. An agent already started is not stopped: close its window if it is still working."
+
+// handleUpdateCancel is POST /account/update/cancel: an admin ends the
+// running update's hold on the lock (a start that never answered, or a run
+// they know is over), so an update can be started again.
+func (s *Server) handleUpdateCancel(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	if cur, ok, err := s.updateLocks().Current(ctx); err == nil && ok {
+		s.endUpdate(ctx, cur.ID, "cancelled")
+		s.logger.Printf("update: user %d cancelled update run %d (to %s)", requestOwner(ctx), cur.ID, cur.Version)
+	}
+	s.renderUpdatePage(w, r, http.StatusOK, updateNotice{status: UpdateCancelled})
+}
+
+// UpdateHostRefused is what the admin reads when the computer refused the
+// update agent (the host's own reason is logged).
+func UpdateHostRefused(host string) string {
+	return host + " could not start the update agent. Nothing is running: choose another computer, or run the update yourself."
+}
+
+// updateOnHost starts the update agent on host, holding the lock: the
+// reservation (the chief_dispatches audit row, the caps, the host_dispatches
+// row), then the spawn, as every host start (spawnReserved).
 func (s *Server) updateOnHost(w http.ResponseWriter, r *http.Request, host, latest, base string) {
 	ctx := r.Context()
 	owner := requestOwner(ctx)
@@ -526,38 +724,41 @@ func (s *Server) updateOnHost(w http.ResponseWriter, r *http.Request, host, late
 		s.renderUpdatePage(w, r, http.StatusConflict, updateNotice{problem: UpdateBadHost})
 		return
 	}
+	now := s.now()
+	run, refusal := s.beginUpdate(ctx, updatelock.Run{Via: updatelock.ViaHost, Host: host, Version: latest, From: s.version(),
+		StartedAt: now, Until: now.Add(updateUnconfirmed)})
+	if refusal != "" {
+		s.renderUpdatePage(w, r, http.StatusConflict, updateNotice{problem: refusal})
+		return
+	}
 	t := hostTarget{Host: host, Runtime: mirror.SpawnRuntimeClaude}
 	prompt := updateSpawnPrompt(host, s.deployMode, s.version(), latest, base, s.hostSkipsPermissions(ctx, host))
 	object, err := plugins.NewDispatchObject()
 	if err != nil {
+		s.endUpdate(ctx, run.ID, "not started")
 		s.renderUpdatePage(w, r, http.StatusInternalServerError, updateNotice{problem: UpdateStartFailed})
 		return
 	}
-	// One update per release: the request_key makes a second tap a replay,
-	// and a tap naming another computer a refusal, while the first stands.
-	key := "muster-update-" + latest
-	sum := sha256.Sum256([]byte("update|" + host + "|" + latest))
 	detail := map[string]any{"kind": "host", "target": t.String(), "purpose": "update", "from_version": s.version(), "to_version": latest,
-		"deploy": s.deployMode, "repo": "", plugins.DetailRequestKey: key, plugins.DetailRequestHash: hex.EncodeToString(sum[:])}
+		"deploy": s.deployMode, "repo": "", "update_run": run.ID}
 	row := plugins.HostDispatchNew{Host: host, Runtime: mirror.SpawnRuntimeClaude}
-	res, hd, err := st.ReserveHostDispatch(ctx, object, detail, nil, row)
-	switch {
-	case err == nil:
-	case errors.Is(err, plugins.ErrRequestKeyReused):
-		s.renderUpdatePage(w, r, http.StatusConflict, updateNotice{problem: UpdateAlready})
-		return
-	case errors.Is(err, plugins.ErrChiefLiveCap), errors.Is(err, plugins.ErrChiefDailyCap):
-		s.renderUpdatePage(w, r, http.StatusConflict, updateNotice{problem: "You have started as many agents as allowed for now. Nothing was started: " +
-			"close one, or wait, then try again."})
-		return
-	default:
+	_, hd, err := st.ReserveHostDispatch(ctx, object, detail, nil, row)
+	if err != nil {
+		s.endUpdate(ctx, run.ID, "not started")
+		if errors.Is(err, plugins.ErrChiefLiveCap) || errors.Is(err, plugins.ErrChiefDailyCap) {
+			s.renderUpdatePage(w, r, http.StatusConflict, updateNotice{problem: "You have started as many agents as allowed for now. Nothing was started: " +
+				"close one, or wait, then try again."})
+			return
+		}
 		s.logger.Printf("update: owner %d: reserve the update on %s: %v", owner, host, err)
 		s.renderUpdatePage(w, r, http.StatusInternalServerError, updateNotice{problem: UpdateStartFailed})
 		return
 	}
-	if res.Replayed {
-		s.renderUpdatePage(w, r, http.StatusOK, updateNotice{status: UpdateAlready})
-		return
+	// The run is now this dispatch's: it holds the lock while the dispatch
+	// runs, and lets go when it ends (updateRunLive).
+	p, _ := authz.From(ctx)
+	if err := s.updateLocks().Confirm(ctx, users.Actor{UserID: p.UserID, Via: p.Via}, run.ID, hd.ID, now.Add(updateUnconfirmed)); err != nil {
+		s.logger.Printf("update: record run %d's host dispatch %d: %v", run.ID, hd.ID, err)
 	}
 	req := mirror.AgentSpawnReq{Runtime: mirror.SpawnRuntimeClaude, Prompt: prompt, Name: "update muster to " + latest, Scratch: true}
 	out := s.spawnReserved(ctx, owner, t, hd, req, object, 0)
@@ -567,46 +768,23 @@ func (s *Server) updateOnHost(w http.ResponseWriter, r *http.Request, host, late
 	}
 	_ = json.Unmarshal([]byte(out), &got)
 	if got.Error != "" {
+		s.endUpdate(ctx, run.ID, "refused by the host")
 		s.logger.Printf("update: owner %d: %s refused the update agent: %s", owner, host, got.Error)
-		s.renderUpdatePage(w, r, http.StatusBadGateway, updateNotice{problem: "The update agent could not be started on " + host + ": " + got.Error})
+		s.renderUpdatePage(w, r, http.StatusBadGateway, updateNotice{problem: UpdateHostRefused(host)})
 		return
 	}
-	s.logger.Printf("update: owner %d: started the update to %s on %s (host dispatch %d)", owner, latest, host, hd.ID)
+	s.logger.Printf("update: owner %d: started the update to %s on %s (host dispatch %d, run %d)", owner, latest, host, hd.ID, run.ID)
 	n := updateNotice{status: "Started on " + host + ": Claude Code is updating muster to " + latest + " and will report back in its window."}
 	if got.Window != "" {
 		n.href, n.hrefText = ui.MirrorRef{Host: host, Session: mirror.AgentSpawnSession, Window: got.Window}.ViewPath(), "Open it"
+	} else {
+		n.status = host + " has not answered yet: Claude Code may be starting there. If nothing starts within a few minutes, you can start the update again."
 	}
 	s.renderUpdatePage(w, r, http.StatusOK, n)
 }
 
-// updateTurns keeps which (owner, release) chief turns this process put, so
-// a second tap puts none (in memory: a restart may put one again).
-type updateTurns struct {
-	mu   sync.Mutex
-	sent map[string]bool
-}
-
-func (u *updateTurns) take(key string) bool {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	if u.sent == nil {
-		u.sent = map[string]bool{}
-	}
-	if u.sent[key] {
-		return false
-	}
-	u.sent[key] = true
-	return true
-}
-
-func (u *updateTurns) give(key string) {
-	u.mu.Lock()
-	defer u.mu.Unlock()
-	delete(u.sent, key)
-}
-
-// updateByChief asks the admin's chief to start the update, recorded in the
-// audit log.
+// updateByChief asks the admin's chief to start the update, holding the
+// lock, recorded in the audit log.
 func (s *Server) updateByChief(w http.ResponseWriter, r *http.Request, latest, base string) {
 	ctx := r.Context()
 	owner := requestOwner(ctx)
@@ -615,27 +793,31 @@ func (s *Server) updateByChief(w http.ResponseWriter, r *http.Request, latest, b
 		s.renderUpdatePage(w, r, http.StatusConflict, updateNotice{problem: UpdateNoAgent})
 		return
 	}
+	now := s.now()
+	run, refusal := s.beginUpdate(ctx, updatelock.Run{Via: updatelock.ViaChief, Version: latest, From: s.version(), StartedAt: now, Until: now.Add(updateChiefHold)})
+	if refusal != "" {
+		s.renderUpdatePage(w, r, http.StatusConflict, updateNotice{problem: refusal})
+		return
+	}
 	text := updateChiefTurn(s.deployMode, s.version(), latest, base)
-	key := "update/" + latest + "/" + strings.TrimSpace(chief.Name)
 	sent := false
 	if chief.Provisioned() {
 		sess, err := s.primarySession(ctx, chief)
 		if err == nil {
-			sent = s.startChiefTurnOnce(ctx, chief, sess, chiefTurnOnce{by: "muster-update/" + latest, owner: owner, what: "update: chief turn",
+			// Once per run: the lock run is the once, so the mark always takes.
+			sent = s.startChiefTurnOnce(ctx, chief, sess, chiefTurnOnce{by: "muster-update/" + strconv.FormatInt(run.ID, 10), owner: owner, what: "update: chief turn",
 				trigger: chiefusage.TriggerOther,
-				mark:    func(context.Context) (bool, error) { return s.updateTurnsSent.take(key), nil },
-				unmark:  func(context.Context) error { s.updateTurnsSent.give(key); return nil },
+				mark:    func(context.Context) (bool, error) { return true, nil },
+				unmark:  func(context.Context) error { return nil },
 			}, text)
 		}
-	} else if s.updateTurnsSent.take(key) {
-		if err := s.hostChiefTurn(ctx, chief, text); err != nil {
-			s.updateTurnsSent.give(key)
-			s.logger.Printf("update: owner %d: the chief's turn: %v", owner, err)
-		} else {
-			sent = true
-		}
+	} else if err := s.hostChiefTurn(ctx, chief, text); err != nil {
+		s.logger.Printf("update: owner %d: the chief's turn: %v", owner, err)
+	} else {
+		sent = true
 	}
 	if !sent {
+		s.endUpdate(ctx, run.ID, "not sent")
 		s.renderUpdatePage(w, r, http.StatusConflict, updateNotice{problem: UpdateChiefBusy})
 		return
 	}

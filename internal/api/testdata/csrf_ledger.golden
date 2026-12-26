@@ -158,6 +158,7 @@ cookie POST /account/teams/{id}/notify
 cookie POST /account/tokens
 cookie POST /account/tokens/{id}/revoke
 cookie POST /account/update
+cookie POST /account/update/cancel
 cookie POST /admin/apps
 cookie POST /admin/apps/{id}/rotate
 cookie POST /admin/apps/{id}/uninstall

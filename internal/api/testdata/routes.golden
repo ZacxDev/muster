@@ -328,6 +328,7 @@ POST /account/teams/{id}/notify
 POST /account/tokens
 POST /account/tokens/{id}/revoke
 POST /account/update
+POST /account/update/cancel
 POST /admin/apps
 POST /admin/apps/{id}/rotate
 POST /admin/apps/{id}/uninstall

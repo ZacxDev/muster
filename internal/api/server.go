@@ -66,6 +66,7 @@ import (
 	"github.com/ZacxDev/muster/internal/sse"
 	"github.com/ZacxDev/muster/internal/stepup"
 	"github.com/ZacxDev/muster/internal/ui"
+	"github.com/ZacxDev/muster/internal/updatelock"
 	"github.com/ZacxDev/muster/web"
 )
 
@@ -439,10 +440,12 @@ type Server struct {
 	buildVersion string
 	// updates is the update check (updates.go, UseUpdates); nil when it is
 	// off. deployMode is how this server was deployed (UseDeployMode).
-	// updateTurnsSent is the update turns put to a chief (updateByChief).
-	updates         UpdateSource
-	deployMode      string
-	updateTurnsSent updateTurns
+	// updateLock is the server-wide one-update-at-a-time lock
+	// (UseUpdateLock); nil uses updateLockMem, this process's own.
+	updates       UpdateSource
+	deployMode    string
+	updateLock    updatelock.Store
+	updateLockMem updatelock.Mem
 	// turnRoleChecked, test-only (nil in production): called when a member's
 	// turn on a team agent has passed turnActingContext's first role read, so
 	// a test can change the membership between that read and the send.

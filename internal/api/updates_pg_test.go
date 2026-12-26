@@ -7,11 +7,14 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/dbtest"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/ui"
+	"github.com/ZacxDev/muster/internal/updatelock"
 	"github.com/ZacxDev/muster/internal/usageping"
 	"github.com/ZacxDev/muster/internal/users"
 )
@@ -32,6 +35,14 @@ func newUpdateFixture(t *testing.T) *hostFixture {
 	f.m.mu.Lock()
 	f.m.hosts = []mirror.HostView{updateHost("host-bravo", "0.413.0"), updateHost("host-charlie", "0.413.0"), spawnableHost("host-delta", false)}
 	f.m.mu.Unlock()
+	// The server-wide lock in the audit log, as production wires it; its runs
+	// are wiped around each test (they are server-wide, so one test's would
+	// hold the next one's).
+	f.srv.UseUpdateLock(updatelock.NewPG(f.pool))
+	dsn := dbtest.DSN(t)
+	wipe := func() { dbtest.OwnerExec(t, dsn, `DELETE FROM audit_log WHERE object = '`+updatelock.Object+`'`) }
+	wipe()
+	t.Cleanup(wipe)
 	return f
 }
 
@@ -124,23 +135,110 @@ func TestAnUpdateStartsThroughTheHostStartPath(t *testing.T) {
 	}
 }
 
-// TestASecondTapStartsNothing: the same tap again replays (nothing new), and
-// a tap naming another computer while the first stands is refused — one
-// update per release, one spawn, one audit row.
-func TestASecondTapStartsNothing(t *testing.T) {
+// TestOneUpdateRunsAtATime: while an update runs on a computer, a second
+// start — the same computer, another one, or the chief route — is refused,
+// naming the running one (release, who, how); one spawn, one dispatch
+// audit row. Cancel frees the lock, and a start then runs.
+func TestOneUpdateRunsAtATime(t *testing.T) {
 	f := newUpdateFixture(t)
+	rec := &handoffChief{agent: f.chief}
+	f.srv.answerTurn = rec.record
 	if w := f.startUpdate(t, url.Values{"via": {"host"}, "host": {"host-bravo"}}); w.Code != http.StatusOK {
 		t.Fatalf("first: %d %s", w.Code, w.Body)
 	}
-	for _, host := range []string{"host-bravo", "host-charlie"} {
-		w := f.startUpdate(t, url.Values{"via": {"host"}, "host": {host}})
-		if !says(w.Body.String(), UpdateAlready) {
-			t.Errorf("again on %s: %d, want %q:\n%s", host, w.Code, UpdateAlready, w.Body)
+	for _, form := range []url.Values{{"via": {"host"}, "host": {"host-bravo"}}, {"via": {"host"}, "host": {"host-charlie"}}, {"via": {"chief"}}} {
+		w := f.startUpdate(t, form)
+		body := w.Body.String()
+		if w.Code != http.StatusConflict || !says(body, UpdateRunningLead+"to 0.414.0, started by ") || !says(body, "(Claude Code on host-bravo)") {
+			t.Errorf("%v while one runs: %d, want 409 naming the running update:\n%s", form, w.Code, body)
 		}
 	}
-	if n, a := len(f.m.spawnCalls()), len(f.updateAuditRows(t)); n != 1 || a != 1 {
-		t.Fatalf("%d spawns and %d audit rows after three taps; want 1 and 1", n, a)
+	f.srv.attention.deliveries.Wait()
+	if n, a, turns := len(f.m.spawnCalls()), len(f.updateAuditRows(t)), len(rec.seen()); n != 1 || a != 1 || turns != 0 {
+		t.Fatalf("%d spawns, %d audit rows and %d chief turns after four taps; want 1, 1 and 0", n, a, turns)
 	}
+	// The page names it, with Cancel, and offers no start.
+	page := f.page(t)
+	if !says(page, UpdateRunningLead) || !strings.Contains(page, `id="update-cancel"`) || strings.Contains(page, `id="update-form"`) {
+		t.Fatalf("the page while it runs:\n%s", page)
+	}
+	if w := f.cancelUpdate(t); w.Code != http.StatusOK || !says(w.Body.String(), UpdateCancelled) {
+		t.Fatalf("cancel: %d %s", w.Code, w.Body)
+	}
+	if w := f.startUpdate(t, url.Values{"via": {"host"}, "host": {"host-charlie"}}); w.Code != http.StatusOK || len(f.m.spawnCalls()) != 2 {
+		t.Fatalf("a start after Cancel: %d (spawns %d)\n%s", w.Code, len(f.m.spawnCalls()), w.Body)
+	}
+}
+
+// TestAStartNobodyConfirmedCanBeRetried: a host that never answers the
+// spawn leaves the run unconfirmed; it holds the lock (a retry at once is
+// refused) only for updateUnconfirmed — past it, a retry starts.
+func TestAStartNobodyConfirmedCanBeRetried(t *testing.T) {
+	f := newUpdateFixture(t)
+	f.m.mu.Lock()
+	f.m.reply = func(string, int64, mirror.AgentSpawnReq) (mirror.AgentSpawned, error) {
+		return mirror.AgentSpawned{}, mirror.ErrSpawnUnconfirmed
+	}
+	f.m.mu.Unlock()
+	w := f.startUpdate(t, url.Values{"via": {"host"}, "host": {"host-bravo"}})
+	if w.Code != http.StatusOK || !says(w.Body.String(), "host-bravo has not answered yet") {
+		t.Fatalf("unconfirmed start: %d\n%s", w.Code, w.Body)
+	}
+	if w := f.startUpdate(t, url.Values{"via": {"host"}, "host": {"host-charlie"}}); w.Code != http.StatusConflict {
+		t.Fatalf("a retry at once: %d, want 409 (the start may still answer)", w.Code)
+	}
+	f.m.mu.Lock()
+	f.m.reply = nil
+	f.m.mu.Unlock()
+	later := time.Now().Add(updateUnconfirmed + time.Minute)
+	f.srv.now = func() time.Time { return later }
+	if w := f.startUpdate(t, url.Values{"via": {"host"}, "host": {"host-charlie"}}); w.Code != http.StatusOK || len(f.m.spawnCalls()) != 2 {
+		t.Fatalf("a retry past %s: %d (spawns %d)\n%s", updateUnconfirmed, w.Code, len(f.m.spawnCalls()), w.Body)
+	}
+}
+
+// TestARefusedStartFreesTheLock: a host that refuses the spawn ends the run
+// at once (the admin reads it in their own words, never the chief's), so a
+// retry on another computer starts.
+func TestARefusedStartFreesTheLock(t *testing.T) {
+	f := newUpdateFixture(t)
+	f.m.mu.Lock()
+	f.m.reply = func(string, int64, mirror.AgentSpawnReq) (mirror.AgentSpawned, error) {
+		return mirror.AgentSpawned{}, &mirror.SpawnRefusedError{Code: mirror.SpawnUnavailable, Detail: "rate limited"}
+	}
+	f.m.mu.Unlock()
+	w := f.startUpdate(t, url.Values{"via": {"host"}, "host": {"host-bravo"}})
+	if !says(w.Body.String(), UpdateHostRefused("host-bravo")) || says(w.Body.String(), "Offer your owner") {
+		t.Fatalf("refused: %d\n%s", w.Code, w.Body)
+	}
+	// Ended, not merely stale: the refusal is recorded on the run itself.
+	if cur, ok, err := updatelock.NewPG(f.pool).Current(f.asOwner); err != nil || ok {
+		t.Fatalf("after a refusal the run is still current (%+v, %v): it was not ended", cur, err)
+	}
+	f.m.mu.Lock()
+	f.m.reply = nil
+	f.m.mu.Unlock()
+	if w := f.startUpdate(t, url.Values{"via": {"host"}, "host": {"host-charlie"}}); w.Code != http.StatusOK {
+		t.Fatalf("a retry after a refusal: %d\n%s", w.Code, w.Body)
+	}
+}
+
+// page is the update page as the fixture's owner sees it.
+func (f *hostFixture) page(t *testing.T) string {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodGet, ui.UpdatePagePath, nil).WithContext(f.asOwner)
+	w := httptest.NewRecorder()
+	f.srv.handleUpdatePage(w, r)
+	return w.Body.String()
+}
+
+// cancelUpdate posts Cancel as the fixture's owner (the handler alone).
+func (f *hostFixture) cancelUpdate(t *testing.T) *httptest.ResponseRecorder {
+	t.Helper()
+	r := httptest.NewRequest(http.MethodPost, updateCancelPath, nil).WithContext(f.asOwner)
+	w := httptest.NewRecorder()
+	f.srv.handleUpdateCancel(w, r)
+	return w
 }
 
 // TestAnUpdateIsNeverSentToAComputerThatCannotStartIt: an offline computer,
@@ -193,8 +291,8 @@ func TestWithNoComputerTheChiefIsAsked(t *testing.T) {
 	if err := f.pool.QueryRow(authz.System(t.Context()), `SELECT count(*) FROM audit_log WHERE user_id = $1 AND action = $2`, f.owner, updateAuditAction).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("%d %s audit rows (%v), want 1", n, updateAuditAction, err)
 	}
-	if w := f.startUpdate(t, url.Values{"via": {"chief"}}); w.Code != http.StatusConflict {
-		t.Errorf("a second tap: %d, want 409 (no second turn)", w.Code)
+	if w := f.startUpdate(t, url.Values{"via": {"chief"}}); w.Code != http.StatusConflict || !says(w.Body.String(), "(asked of their chief)") {
+		t.Errorf("a second tap: %d, want 409 naming the chief's run (no second turn)", w.Code)
 	}
 	f.srv.attention.deliveries.Wait()
 	if got := len(rec.seen()); got != 1 {

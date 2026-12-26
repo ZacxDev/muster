@@ -318,8 +318,9 @@ var isolationClasses = map[string]routeClass{
 	"GET /account/appearance": classAdminOnly,
 	// The update page and its start (updates.go, requireAdminRole): the
 	// server's own version, no person's row.
-	"GET /account/update":  classAdminOnly,
-	"POST /account/update": classAdminOnly,
+	"GET /account/update":         classAdminOnly,
+	"POST /account/update":        classAdminOnly,
+	"POST /account/update/cancel": classAdminOnly,
 
 	// Server-installed apps (admin_apps.go): an admin's page; the rotate and
 	// uninstall name a server app by id, which no person owns.

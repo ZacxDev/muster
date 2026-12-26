@@ -45,21 +45,52 @@ check the result, in this order:
    `helm` reaches the cluster. The start is a host dispatch like any other:
    it counts against your agent limits and is written to the audit log
    (`chief.dispatch`, with `purpose: update`). The window opens in muster
-   and the agent reports back there.
+   and the agent reports back there. A computer that refuses it says so in
+   plain words, and nothing is left running.
 2. **Your chief**, when no computer can: muster asks it to start an agent for
-   the update; you approve that agent on the card it raises.
-3. **The commands**, when neither can, with a Copy button. They are always on
-   the page under **Or run it yourself**.
+   the update; you approve that agent on the card it raises. It may only be
+   able to hand you the steps back: an agent it starts on a computer needs a
+   repository that computer allows, and a chief in a container cannot reach
+   the computer muster runs on. So when no computer can start the agent, the
+   page leads with the commands.
+3. **The commands**, with a Copy button. They are always on the page, under
+   **Or run it yourself** (or **Run it yourself**, first, when no computer
+   can start the agent).
+
+**One update at a time, server-wide.** Whichever admin starts it and
+whichever way, a second start while one runs is refused, naming the running
+one (its release, who started it and when, and how). A start on a computer
+holds this until its agent's window is gone; a start the computer never
+answered holds it for 5 minutes only, so it can simply be started again; a
+request put to the chief holds it for an hour. **Cancel it** on the page lets
+go at once (an agent already started is not stopped: close its window). The
+runs are kept in the audit log (`muster.update.start`, `.confirm`, `.end`),
+beside the host start's own `chief.dispatch` row.
 
 What the agent does depends on how muster was installed (`MUSTER_DEPLOY_MODE`,
 which the Compose file sets, or a Kubernetes pod's own environment):
 
 - **Compose (`install.sh`, Linux or macOS):** it first checks muster runs on
-  that computer (and stops if not), then re-runs the release's installer:
-  `curl -fsSL https://github.com/ZacxDev/muster/releases/download/v<X.Y.Z>/install.sh | sh`.
+  that computer (and stops if not). The installer restarts muster-mirror, so
+  it then checks its own window's tmux server runs outside muster-mirror's
+  systemd service (it stops and hands you the commands if not), and runs the
+  release's installer detached, following its log (`~/muster-upgrade.log`)
+  and polling `/health`:
+  `nohup sh -c 'curl -fsSL https://github.com/ZacxDev/muster/releases/download/v<X.Y.Z>/install.sh | sh' > ~/muster-upgrade.log 2>&1 &`.
   That updates the stack and that computer's `muster` and `muster-mirror`.
-- **Kubernetes (the Helm chart):** `helm upgrade <release> <the release's muster-<X.Y.Z>.tgz> -n <namespace> --reuse-values --set image.tag=<X.Y.Z>`
-  ([kubernetes.md](kubernetes.md#upgrade-and-rollback)).
+  A tmux server that muster-mirror itself starts (a resume, or an agent
+  started where no tmux server ran) is started in a systemd scope of its own
+  (`systemd-run --user --scope`) when muster-mirror runs as a systemd user
+  service, so restarting muster-mirror never ends its windows.
+- **Kubernetes (the Helm chart):** with Helm 3.14 or later,
+  `helm upgrade <release> <the release's muster-<X.Y.Z>.tgz> -n <namespace> --reset-then-reuse-values --set image.tag=<X.Y.Z> --set image.digest=`:
+  the NEW chart's defaults, then your release's values. Never
+  `--reuse-values`: it keeps the old chart's defaults too, so a setting a
+  later chart adds is missing. `--set image.digest=` clears a pinned digest,
+  which would otherwise keep the old image. With an older Helm, or if you
+  keep a values file, use it instead, as
+  [kubernetes.md](kubernetes.md#upgrade-and-rollback) does:
+  `-f <your values file> --set image.tag=<X.Y.Z> --set image.digest=`.
 - **Anything else** (a source checkout, a release archive or package): muster
   cannot tell how it was installed, so it offers only the commands to update
   it the way it was installed ([development.md](development.md),

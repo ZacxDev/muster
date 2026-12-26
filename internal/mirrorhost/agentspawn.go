@@ -1863,7 +1863,9 @@ func (t Tmux) newAgentWindow(ctx context.Context, name, dir string, argv []strin
 		// may have exited since). A server started here must never load the
 		// user's tmux config (spawnRuntime: its plugins would save over and
 		// restore into the wrong server). On a running server tmux ignores -f.
-		out, err = t.runEnv(ctx, resumeEnv(), append(append([]string{spawnNoConfig[0], spawnNoConfig[1], "new-session", "-s", session}, opts...), argv...)...)
+		// It may start the server: outside muster-mirror's service
+		// (tmuxscope.go), so a restart of muster-mirror never ends it.
+		out, err = t.runServerEnv(ctx, resumeEnv(), append(append([]string{spawnNoConfig[0], spawnNoConfig[1], "new-session", "-s", session}, opts...), argv...)...)
 		if err != nil && strings.Contains(err.Error(), "duplicate session") {
 			out, err = t.runEnv(ctx, resumeEnv(), append(append([]string{"new-window", "-t", "=" + session + ":"}, opts...), argv...)...)
 		}

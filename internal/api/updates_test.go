@@ -277,11 +277,17 @@ func TestTheCommandsFollowTheDeployMode(t *testing.T) {
 		}
 	}
 	k := updateCommands(usageping.DeployKubernetes, "0.414.0", base)
-	for _, want := range []string{"helm upgrade <release> https://github.com/ZacxDev/muster/releases/download/v0.414.0/muster-0.414.0.tgz",
-		"--set image.tag=0.414.0", "muster doctor --api-url " + base} {
+	for _, want := range []string{
+		"helm upgrade <release> https://github.com/ZacxDev/muster/releases/download/v0.414.0/muster-0.414.0.tgz -n <namespace> --reset-then-reuse-values --set image.tag=0.414.0 --set image.digest=\n",
+		"-f <your values file> --set image.tag=0.414.0 --set image.digest=", "Helm 3.14 or later", "muster doctor --api-url " + base} {
 		if !strings.Contains(k, want) {
 			t.Errorf("kubernetes: no %q in:\n%s", want, k)
 		}
+	}
+	// 🔴 never --reuse-values: it takes the OLD chart's defaults, so a key a
+	// later chart adds is missing.
+	if strings.Contains(strings.ReplaceAll(k, "--reset-then-reuse-values", ""), "--reuse-values") {
+		t.Errorf("kubernetes: the commands use --reuse-values:\n%s", k)
 	}
 	if other := updateCommands(usageping.DeployBinary, "0.414.0", base); strings.Contains(other, "install.sh") || strings.Contains(other, "helm") {
 		t.Errorf("binary: a command of another mode:\n%s", other)
@@ -297,18 +303,32 @@ func TestTheUpdateAgentsPromptIsAnUpdateKind(t *testing.T) {
 	if k, ok := mirror.SpawnKindOf(p); !ok || k != mirror.SpawnKindUpdate {
 		t.Fatalf("the prompt's kind is %q (%v), want %q", k, ok, mirror.SpawnKindUpdate)
 	}
+	if strings.Contains(p, "[fence-marker]") {
+		t.Fatalf("a step spells the fence's marker, so the fence rewrote it:\n%s", p)
+	}
 	if len(p) > mirror.MaxSpawnPrompt {
 		t.Fatalf("the prompt is %d bytes, over %d", len(p), mirror.MaxSpawnPrompt)
 	}
 	for _, want := range []string{"STOP: do not install muster here", "releases/download/v0.414.0/install.sh", "https://muster.example.test/health",
+		// The installer restarts muster-mirror: the window's tmux server must
+		// be outside its service, and the installer runs detached, its log
+		// followed and /health polled.
+		"grep -q muster-mirror.service /proc/$(tmux display -p '#{pid}')/cgroup", "STOP before installing",
+		"nohup sh -c 'curl -fsSL https://github.com/ZacxDev/muster/releases/download/v0.414.0/install.sh | sh' > ~/muster-upgrade.log 2>&1 &",
 		"`muster doctor` passes", "muster-mirror", "Report back", "releases/tag/v0.414.0"} {
 		if !strings.Contains(p, want) {
 			t.Errorf("compose prompt: no %q", want)
 		}
 	}
 	k := updateSpawnPrompt("host-bravo", usageping.DeployKubernetes, "0.413.0", "0.414.0", "https://muster.example.test", false)
-	if !strings.Contains(k, "muster-0.414.0.tgz") || strings.Contains(k, "install.sh | sh`. It updates") {
-		t.Errorf("kubernetes prompt: no chart, or the installer step:\n%s", k)
+	for _, want := range []string{"muster-0.414.0.tgz -n <namespace> --reset-then-reuse-values --set image.tag=0.414.0 --set image.digest=",
+		"`helm version`", "do NOT use --reuse-values", "-f <values file> --set image.tag=0.414.0 --set image.digest="} {
+		if !strings.Contains(k, want) {
+			t.Errorf("kubernetes prompt: no %q:\n%s", want, k)
+		}
+	}
+	if strings.Contains(k, "/install.sh") && strings.Contains(k, "DETACHED") {
+		t.Errorf("kubernetes prompt carries the Compose installer step:\n%s", k)
 	}
 	if updateSteps(usageping.DeployBinary, "0.413.0", "0.414.0", "x") != nil {
 		t.Error("binary: the agent has steps, but muster cannot tell how it was installed")

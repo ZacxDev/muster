@@ -1740,6 +1740,10 @@ repository, a base branch, the prompt and a display name. The host:
   same trust-entry checks, and removes it (and its trust entry) once its window
   is gone. Only an officer's prompt, the chief's, or an admin's update
   agent's ([upgrading.md](upgrading.md#updating-from-muster)) starts there;
+- starts a tmux server, when it must (no server runs yet), in a systemd scope
+  of its own (`systemd-run --user --scope`) when it runs as a systemd user
+  service with a working user manager, so a restart of `muster-mirror.service`
+  (every re-run of install.sh) never ends the windows in it;
 - writes the trust entry in Claude Code's state file under Claude Code's own
   lock (`<file>.lock`), keeping the file's mode and never through a symlink; if
   the lock is not had within 5 seconds the window shows the trust dialog;

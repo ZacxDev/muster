@@ -111,6 +111,7 @@ import (
 	"github.com/ZacxDev/muster/internal/suggest"
 	"github.com/ZacxDev/muster/internal/ui"
 	"github.com/ZacxDev/muster/internal/updatecheck"
+	"github.com/ZacxDev/muster/internal/updatelock"
 	"github.com/ZacxDev/muster/internal/uploads"
 	"github.com/ZacxDev/muster/internal/usageping"
 	"github.com/ZacxDev/muster/internal/waitdone"
@@ -1142,6 +1143,11 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		srv.UseUpdates(a.updateCheck)
 	}
 	srv.UseDeployMode(cfg.UsagePingDeploy)
+	// One update at a time, server-wide (internal/updatelock): in the audit
+	// log with a database; else this process's own.
+	if a.pool != nil {
+		srv.UseUpdateLock(updatelock.NewPG(a.pool))
+	}
 	if port.Configured() {
 		srv.UseRouter(port)
 	}

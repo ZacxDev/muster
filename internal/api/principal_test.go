@@ -508,6 +508,7 @@ var routeVias = map[authz.Via][]string{
 		// start also on a fresh sign-in.
 		"GET /account/update",
 		"POST /account/update",
+		"POST /account/update/cancel",
 		"POST /admin/users/{id}/enable",
 		"POST /admin/users/{id}/reset-link",
 		"POST /admin/users/{id}/role",
