@@ -105,6 +105,19 @@ type Features struct {
 	// Settings is what the settings registry reads about this server and
 	// viewer (settings.go): which settings pages exist for them.
 	Settings SettingsAccess
+	// Version is the running build ("0.413.0", "dev"): drawn at the foot of
+	// the sidebar's More for everyone (nav_version.go). "" draws no foot.
+	Version string
+	// UpdateLatest is a release newer than Version that the update check
+	// found (internal/api updates.go), "" for none: "Update available" and
+	// a dot on More's header, for everyone.
+	UpdateLatest string
+	// UpdateAction draws "Update with an agent" (UpdatePagePath): an admin's
+	// only, with UpdateLatest. A link only — the route refuses anyone else.
+	UpdateAction bool
+	// OldMirrors is how many of the viewer's connected computers run a
+	// muster-mirror older than Version (0 draws nothing).
+	OldMirrors int
 }
 
 // NavFirstPaint is the sidebar list's entries as its partial would have been

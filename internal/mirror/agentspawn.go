@@ -102,6 +102,16 @@ const OfficerSpawnPreface = "muster: your owner's officer runtime started you"
 // muster-mirror.
 const ChiefSpawnPreface = "muster: you are your owner's chief, started on this machine"
 
+// UpdateSpawnPreface is how the first message of an UPDATE agent begins: the
+// Claude Code window an admin starts from muster's "Update with an agent"
+// (internal/api updates.go) to upgrade muster and check the result. The same
+// guard as SpawnPreface — never a subcommand name, never beginning with '-' —
+// and no prefix of it or of the other three. Its kind starts in a scratch
+// directory (it names no repository); a host older than this constant
+// refuses such a spawn, and muster offers only a host whose readiness says
+// it starts one (SpawnReadiness.Update).
+const UpdateSpawnPreface = "muster: an admin of this muster asked you to update it"
+
 // The kinds of host spawn (SpawnKindOf).
 const (
 	// SpawnKindAgent: an agent the chief started (SpawnPreface).
@@ -110,6 +120,8 @@ const (
 	SpawnKindOfficer = "officer"
 	// SpawnKindChief: the owner's chief itself (ChiefSpawnPreface).
 	SpawnKindChief = "chief"
+	// SpawnKindUpdate: an admin's update agent (UpdateSpawnPreface).
+	SpawnKindUpdate = "update"
 )
 
 // SpawnKindEnv is the environment variable a host-spawned OFFICER instance's
@@ -140,6 +152,8 @@ func SpawnKindOf(prompt string) (string, bool) {
 	switch {
 	case strings.HasPrefix(prompt, ChiefSpawnPreface):
 		return SpawnKindChief, true
+	case strings.HasPrefix(prompt, UpdateSpawnPreface):
+		return SpawnKindUpdate, true
 	case strings.HasPrefix(prompt, OfficerSpawnPreface):
 		return SpawnKindOfficer, true
 	case strings.HasPrefix(prompt, SpawnPreface):
@@ -213,8 +227,8 @@ type AgentSpawnReq struct {
 	// (SpawnBadClone) anything else; an older host ignores the field and keeps
 	// refusing a repository with several clones (no_repo), never guessing.
 	Clone string `json:"clone,omitempty"`
-	// Scratch asks for an OFFICER instance, or the CHIEF (SpawnKindOf), with
-	// no repository: Repo is empty,
+	// Scratch asks for an OFFICER instance, the CHIEF, or an UPDATE agent
+	// (SpawnKindOf), with no repository: Repo is empty,
 	// and the host starts it in a private scratch directory of its own
 	// (SpawnReadiness.Scratch: every host with -agent-spawn) that it removes
 	// once the window is gone. A host that does not offer scratch spawns

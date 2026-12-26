@@ -62,6 +62,10 @@ const PAGES: Record<string, { where: Where; url: string; ready?: string }> = {
   // Server appearance (the server's name, logo and theme): an admin's page; the
   // shared server's operator is one, and its database holds the branding.
   'GET /account/appearance': { where: 'shared', url: '/account/appearance', ready: '#branding-form' },
+  // The Update page (internal/api updates.go): an admin's; the shared server
+  // runs build e2e-a with its update check off, so it draws the version, the
+  // check's state and the commands.
+  'GET /account/update': { where: 'shared', url: '/account/update', ready: '#update-current' },
   'GET /tasks/{id}': { where: 'shared', url: '/tasks/1', ready: '#task-1' },
   'GET /agents/{name}': { where: 'shared', url: '/agents/docs-sweeper', ready: '#chat-log [data-tool-group]' },
   'GET /login': { where: 'login', url: '/login', ready: '#muster-password' },

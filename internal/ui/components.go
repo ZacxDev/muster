@@ -1110,7 +1110,7 @@ func sidebarIn(activeTab, currentTab string, hasPanels bool, feat Features, over
 			// 🔴 THE LINKS ARE THE NAV LIST'S (nav_pages.go), visibleTabs's tabs
 			// first: the palette searches the same list, so a page drawn here
 			// is found there, and one gated off here is found nowhere.
-			navMore(
+			navMore(navMoreUpdateDot(feat),
 				navPageLinks(navPagesOf(pages, navTab), activeTab, currentTab, hasPanels),
 				// The Connectors tab, when its feature is off: not dropped
 				// silently, but a muted entry saying so, linking to its ⓘ sheet on
@@ -1134,6 +1134,9 @@ func sidebarIn(activeTab, currentTab string, hasPanels bool, feat Features, over
 					installButton(),
 					navPageLinks(navPagesOf(pages, navPref), activeTab, currentTab, hasPanels),
 				),
+				// The version, for everyone, and a newer release when one is
+				// out (nav_version.go): More's last block.
+				navVersionFoot(feat),
 			),
 		),
 		// The command palette (palette.go): one per document, in the root and

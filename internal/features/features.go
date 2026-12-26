@@ -75,6 +75,7 @@ const (
 	Officers             = "officers"
 	Pages                = "pages"
 	UsagePing            = "usage-ping"
+	UpdateCheck          = "update-check"
 	ErrorReports         = "error-reports"
 )
 
