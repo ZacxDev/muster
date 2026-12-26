@@ -504,6 +504,8 @@ var routeVias = map[authz.Via][]string{
 		"PUT /api/instance/theme",
 		// …and the page they are set on (appearance.go): requireAdminRole.
 		"GET /account/appearance",
+		// The error log's page (errors.go): requireAdminRole.
+		"GET /errors",
 		"POST /admin/users/{id}/enable",
 		"POST /admin/users/{id}/reset-link",
 		"POST /admin/users/{id}/role",
@@ -598,6 +600,8 @@ var routeVias = map[authz.Via][]string{
 		"GET /events",
 		// The browser telemetry relay (faro_relay.go): a session, same-origin.
 		"POST /telemetry/faro",
+		// The error log's browser door (errors.go): a session, same-origin.
+		"POST /telemetry/errors",
 		"GET /share",
 		"GET /tasks",
 		"GET /tasks/{id}",
@@ -914,6 +918,10 @@ var routeVias = map[authz.Via][]string{
 		// Reading the ask log (ask_log_read.go): a personal token ONLY.
 		"GET /api/asks/log",
 		"GET /api/asks/summary",
+		// Reading the error log (errors.go): a personal token ONLY, and the
+		// handler refuses one whose owner is not an admin.
+		"GET /api/errors",
+		"GET /api/errors/export",
 		// Claude account usage (cc_usage.go): a full or account-usage token.
 		"GET /api/cc-accounts/usage",
 	},

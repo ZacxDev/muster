@@ -79,6 +79,7 @@ import (
 	"github.com/ZacxDev/muster/internal/db"
 	"github.com/ZacxDev/muster/internal/demoseed"
 	"github.com/ZacxDev/muster/internal/devices"
+	"github.com/ZacxDev/muster/internal/errlog"
 	"github.com/ZacxDev/muster/internal/fleet"
 	"github.com/ZacxDev/muster/internal/flows"
 	"github.com/ZacxDev/muster/internal/focus"
@@ -265,9 +266,9 @@ func Main(args []string) int {
 	// Tracing (internal/telemetry): on only when an OTLP endpoint is set.
 	// BEFORE buildApp: the pool's query tracer and the handler's server spans
 	// are decided when they are built.
-	flushTraces, err := telemetry.Setup(ctx, osGetenv, telemetry.Options{Service: "muster-server", Version: api.BuildVersion, Logger: logger})
-	if err != nil {
-		logger.Printf("telemetry: tracing stays off: %v", err)
+	flushTraces, tracingErr := telemetry.Setup(ctx, osGetenv, telemetry.Options{Service: "muster-server", Version: api.BuildVersion, Logger: logger})
+	if tracingErr != nil {
+		logger.Printf("telemetry: tracing stays off: %v", tracingErr)
 	}
 	defer func() { _ = flushTraces(context.Background()) }()
 	db.SetQueryTracer(telemetry.QueryTracer())
@@ -277,6 +278,11 @@ func Main(args []string) int {
 		logger.Fatalf("startup: %v", err)
 	}
 	defer app.Close()
+	// A boot step that failed without stopping the server is the error
+	// log's (it exists only now, with the database).
+	if tracingErr != nil {
+		errlog.Report(errlog.Event{Source: errlog.SourceServer, Kind: "boot.telemetry", Message: tracingErr.Error(), Location: "telemetry.Setup"})
+	}
 
 	if err := app.Run(ctx, nil); err != nil {
 		logger.Fatalf("http server error: %v", err)
@@ -292,6 +298,10 @@ type app struct {
 	logger *log.Logger
 	srv    *api.Server
 	http   *http.Server
+	// errorLog is the error log's recorder and errorStore its table
+	// (internal/errlog): with a database, always. nil without one.
+	errorLog   *errlog.Recorder
+	errorStore errlog.Store
 	// connect is the second listener that serves ONLY the agent-facing connector
 	// surface (api.OnlyConnectSurface); nil unless MUSTER_CONNECT_PORT is set.
 	connect *http.Server
@@ -1012,6 +1022,13 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		// a database, always — shapes and reason codes, never question or
 		// answer text; a failure's pane snapshot redacted and capped.
 		ext.AskAttempts = askattempt.NewPG(a.pool)
+		// The error log (internal/errlog; the Errors page, docs/errors.md):
+		// with a database, always, on this server only. Its recorder is the
+		// process's default too, for the chokepoints with no server at hand
+		// (a goroutine's or a loop's recovered panic).
+		a.errorLog, a.errorStore = errlog.NewRecorder(api.BuildVersion, logger.Printf), errlog.NewPG(a.pool)
+		errlog.SetDefault(a.errorLog)
+		ext.ErrorLog, ext.ErrorStore = a.errorLog, a.errorStore
 	}
 	var mirrorSvc *mirror.Service
 	if cfg.Mirror && a.pool != nil {
@@ -1108,6 +1125,9 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		// a pushed idle stop, ended the moment the owner takes the window back
 		// (the hub has one slot; MirrorStatusChanged runs both).
 		mirrorSvc.SetStatusNotify(srv.MirrorStatusChanged)
+		// A host's own errors, reported over its tunnel, to the error log
+		// (internal/api errors.go).
+		mirrorSvc.SetHostErrorNotify(srv.MirrorHostError)
 		// The host-dispatch reconciler's two inputs (host_dispatch_reconcile.go):
 		// every agent-spawned frame, late or not, and every applied listing.
 		mirrorSvc.SetSpawnReplyNotify(srv.HostDispatchSpawnReply)
@@ -1646,6 +1666,11 @@ func (a *app) Run(ctx context.Context, ready func(net.Addr)) error {
 // effect — but it is not zero, and it is why this deployment is
 // single-replica until the gate exists.
 func (a *app) startBackgroundLoops(ctx context.Context) {
+	// The error log's writer (internal/errlog): the one goroutine that writes
+	// what the chokepoints queued.
+	if a.errorLog != nil {
+		a.loop(ctx, "a.errorLog.Run", func(ctx context.Context) { a.errorLog.Run(ctx, a.errorStore) })
+	}
 	// 🔴 THE KICKOFF DELIVERER IS STARTED BEFORE THE pool GUARD, AND THE ORDER IS
 	// NOT INCIDENTAL. It exists only when the adapter was told a kickoff is
 	// deliverable, which already implies a store (buildAgentPlane refuses a
@@ -3115,6 +3140,7 @@ func checkGitHubApp(ctx context.Context, app *githubapp.App, logger *log.Logger)
 	logins, err := app.Check(cctx)
 	if err != nil {
 		logger.Printf("github app: the boot check FAILED: %v", err)
+		errlog.Report(errlog.Event{Source: errlog.SourceServer, Kind: "boot.github_app", Message: err.Error(), Location: "githubapp.(*App).Check"})
 		return
 	}
 	if r := app.Renames(); len(r) > 0 {

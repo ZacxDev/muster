@@ -92,6 +92,7 @@ it off. The full list of features, with every `.env` line, is
 - [usage-ping.md](usage-ping.md) — the anonymous daily usage ping: exactly what is sent, how often, where, what the collector keeps, and how to turn it off
 - [demo.md](demo.md) — a public demo with invented content (`muster server demo-seed`): the guard, reset/ensure/ask, a CronJob, and the settings a demo keeps off
 - [telemetry.md](telemetry.md) — tracing an open from the browser to the host: the hops, the spans, the metrics, the log line, and what to set
+- [errors.md](errors.md) — the error log every server keeps: what is recorded and from where, what never is, how it is grouped and kept, the Errors page, and `muster errors`
 - [auth.md](auth.md) — password or GoTrue sign-in, passkeys, invites, API tokens
 - [cli.md](cli.md) — the `muster` CLI and the other binaries
 - [schema.md](schema.md) — tables, migrations, row-level security, restore and rollback

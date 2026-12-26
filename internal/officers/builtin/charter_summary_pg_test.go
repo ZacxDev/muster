@@ -292,3 +292,28 @@ func TestOwnersWithNoKeyDoNotStarveAFreshEdit(t *testing.T) {
 		t.Fatalf("no key counted as an attempt: max attempts %d, %v", attempts, err)
 	}
 }
+
+// TestANoKeyJobIsNotAFailure: a type whose owner has no key is reported in the
+// pass's NoKey, not its Failed — the caller logs Failed one line per type, and
+// a missing key is a configuration that must not read as a fault every
+// CharterSummaryNoKeyWait. A real failure in a later pass is still Failed.
+//
+// 🔴 RED at origin/main: every no-key job was appended to Failed.
+func TestANoKeyJobIsNotAFailure(t *testing.T) {
+	w := newPGWorld(t, false)
+	if err := w.store.PutType(ctxOp(), 1, builtin.Type{Key: "keyless", Name: "K", Charter: "NOKEY watch the queue."}); err != nil {
+		t.Fatal(err)
+	}
+	w.SetCharter("", "Watch the deploy queue and report each failure.")
+	f := &fakeSummarizer{noKeyIf: "NOKEY"}
+	p := pass(t, w, f, time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC))
+	if len(p.Failed) != 0 || len(p.NoKey) != 1 || p.NoKey[0].Key != "keyless" || len(p.Written) != 1 {
+		t.Fatalf("pass: written %+v failed %+v no-key %+v; want the keyless type in NoKey only", p.Written, p.Failed, p.NoKey)
+	}
+	w.SetCharter("", "Close stale issues after a warning.")
+	f.err = errors.New("the model refused: rate limited")
+	p = pass(t, w, f, time.Date(2026, 11, 20, 9, 1, 0, 0, time.UTC))
+	if len(p.Failed) != 1 || len(p.NoKey) != 0 {
+		t.Fatalf("a real failure: failed %+v no-key %+v; want it in Failed", p.Failed, p.NoKey)
+	}
+}

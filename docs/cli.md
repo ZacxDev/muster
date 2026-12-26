@@ -26,6 +26,7 @@ The verb set is pinned in two places:
 | setup | `doctor` ([below](#muster-doctor)) |
 | scheduled host jobs | `job list`, `job runs <name>`, `job run <name>`, `job pause <name>`, `job resume <name>`, `job forget <host> <name>` (the jobs your machines declare, their runs, run one now, pause or resume one's schedule, forget one of a machine that is gone: [host-jobs.md](host-jobs.md#reading-and-running-jobs-muster-job)) |
 | the ask log | `asks log`, `asks summary` (what your agents asked you, how you answered, how long it took: [below](#reading-the-ask-log)) |
+| the error log | `errors list`, `errors export` (what went wrong on this server, grouped and counted; admins: [below](#reading-the-error-log)) |
 | the fleet report | `fleet-report [--since D] [--until D] [--json]` (what each of your sessions worked on, with no chief turn: [below](#the-fleet-report-with-no-chief-turn)) |
 | chief nudges | `nudge next` (a host's oldest chief-nudge notice as a tmux target: [below](#jumping-to-a-chief-nudge)) |
 | several servers | `tenant list`, `tenant current`, `tenant use`, `tenant add`, `tenant remove` ([below](#several-servers-tenants)) |
@@ -322,6 +323,15 @@ prints them with `docker compose exec muster /muster-server show-secret ui-passw
 - `GET /api/doctor` is behind the armed hook token: a server with no
   `MUSTER_HOOK_TOKEN` answers 503 with `"unarmed": true`, which is what the
   `hook-token` check reports.
+- Pointed at the **browser listener** (`MUSTER_BROWSER_PORT`, what a public URL
+  or tunnel usually fronts), `GET /api/doctor` meets that listener's 403, which
+  refuses every machine token, the right one included. `hook-token` then FAILs
+  naming the address, not the token ("is muster's browser listener … not a
+  token problem"), and says to run doctor against the main port (`MUSTER_PORT`,
+  8105 by default) with `--api-url`; `database`, `mirror-hosts`, `features` and
+  `officers` SKIP saying the browser listener does not serve their report. It
+  stays a FAIL because those checks were not made. A 403 from the main port
+  (no browser-listener marker) is still reported as a refused token.
 
 ## Jumping to a chief nudge
 
@@ -407,6 +417,29 @@ muster asks log --kind plain_text --answered-by owner --since 7d | jq -r '.asks[
   it); and the usual codes otherwise.
 - **Credential:** a **personal** token (`mst_…`). The log is a person's own;
   the hook token acts as the machine user and is refused.
+
+## Reading the error log
+
+`errors list` reads `GET /api/errors` — the [error log](errors.md)'s groups,
+the most recently seen first, each with its rows — and `errors export` reads
+`GET /api/errors/export`: the same groups as one bundle (`"format":
+"muster-errors/1"`) without the rows, so a connected computer's name is not in
+it, and each message [scrubbed](errors.md#what-leaves-the-server) of names,
+addresses and paths. Both take `--since` (`7d` by default; `36h`, `30d` or an RFC 3339 time).
+
+```sh
+muster errors list --since 1d
+muster errors export --since 30d > muster-errors.json
+```
+
+- **stdout** is the server's JSON and nothing else (there is no `--json`
+  flag: there is no other stdout); **stderr** has one line per group (`errors
+  list`) or how many groups the bundle holds (`errors export`).
+- **Exit status:** 0; **3** for a credential that is not an admin's personal
+  token; **4** when the server keeps no error log (no database); 2 for a
+  `--since` the server cannot read; the usual codes otherwise.
+- **Credential:** an **admin's** personal token (`mst_…`): the log is the
+  server's, not a person's.
 
 ## The fleet report with no chief turn
 

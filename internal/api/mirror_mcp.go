@@ -26,8 +26,9 @@ import (
 // MCP endpoint (internal/mirrorhost's MCPProxy) that forwards each call here
 // with the HOST's mirror token and the calling session's Claude session id
 // (X-Muster-Claude-Session) — so the session gets the "all agents" tools:
-// attention_ask/wait/cancel, and the task tools over the tasks THAT SESSION
-// created (taskScopeOf) — plus attention_answer, the operator answering one of
+// attention_ask/wait/cancel, and the task tools over the OWNER's whole board
+// (taskScopeOf: a session muster started keeps the tasks it created and its
+// own dispatch's) — plus attention_answer, the operator answering one of
 // their asks through their own session, and connector_requests_list /
 // connector_request_decide, the operator deciding one of their agents'
 // connector requests through it (connector_decide_tools.go), and
@@ -46,7 +47,10 @@ import (
 // host reaches the chief's tools by naming that window and session — no agent
 // connector tool, no flow. So a LEAKED mmt_
 // reaches, beyond what /mirror/connect already gives, the asks of that host's
-// sessions (file, wait, cancel), the tasks those sessions created, and — 🔴
+// sessions (file, wait, cancel), its owner's whole task board — read,
+// comment and a status, never complete and never a delete (an accepted risk,
+// by operator decision: any of the owner's own sessions works a task with the
+// chief off) — and — 🔴
 // through attention_answer — an answer AS THE OPERATOR to any of the owner's
 // open asks not raised by a mirrored session on that host (the chief's
 // included — and, by operator decision, as agent_dispatch instructions too:
@@ -119,8 +123,8 @@ const (
 // openCodeMirrorTools is the tools the door offers a mirrored opencode
 // session, by name: the attention tools — its answer is left for its
 // attention_wait, as every mirrored session's is (never typed into its pane)
-// — and the task tools, over the tasks that session created and its own host
-// dispatch's task (taskScopeOf). muster_help is serveMCP's own.
+// — and the task tools, over the owner's whole board as for a Claude Code
+// session (taskScopeOf). muster_help is serveMCP's own.
 var openCodeMirrorTools = map[string]bool{
 	attentionAskTool: true, attentionWaitTool: true, attentionCancelTool: true,
 	tasksListTool: true, taskGetTool: true, taskCommentTool: true, taskSetStatusTool: true,
@@ -192,10 +196,10 @@ const (
 // page tools (the calling session's own pages). muster_help is serveMCP's own.
 //
 // The task tools stay ON, over the same scope as a bound caller's
-// (taskScopeOf): the tasks that session created HERE. That is not empty by
-// construction: `muster task create` pointed at this instance (MUSTER_API_URL)
-// from inside the session sends its id (X-Muster-Session-Id), and the task's
-// `created` link names it (TestARemoteSessionWorksTheTasksItCreatedOnThatInstance).
+// (taskScopeOf): the owner's whole board HERE — a remote caller is one of the
+// owner's own sessions. A task `muster task create` filed on this instance
+// (MUSTER_API_URL) from inside the session is on it, its `created` link naming
+// the session (TestARemoteSessionWorksTheTasksItCreatedOnThatInstance).
 var remoteMirrorTools = map[string]bool{
 	attentionAnswerTool: true, agentDestroyTool: true, agentsListTool: true, chiefRestartTool: true,
 	connectorRequestsListTool: true, connectorRequestDecideTool: true,
