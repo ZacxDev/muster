@@ -324,6 +324,15 @@ prints them with `docker compose exec muster /muster-server show-secret ui-passw
 - `GET /api/doctor` is behind the armed hook token: a server with no
   `MUSTER_HOOK_TOKEN` answers 503 with `"unarmed": true`, which is what the
   `hook-token` check reports.
+- Pointed at the **browser listener** (`MUSTER_BROWSER_PORT`, what a public URL
+  or tunnel usually fronts), `GET /api/doctor` meets that listener's 403, which
+  refuses every machine token, the right one included. `hook-token` then FAILs
+  naming the address, not the token ("is muster's browser listener … not a
+  token problem"), and says to run doctor against the main port (`MUSTER_PORT`,
+  8105 by default) with `--api-url`; `database`, `mirror-hosts`, `features` and
+  `officers` SKIP saying the browser listener does not serve their report. It
+  stays a FAIL because those checks were not made. A 403 from the main port
+  (no browser-listener marker) is still reported as a refused token.
 
 ## Jumping to a chief nudge
 

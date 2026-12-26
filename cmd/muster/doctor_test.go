@@ -170,6 +170,9 @@ type fakeMuster struct {
 	heldUnknown bool
 	// browserPort: /mirror/host answers muster's browser-listener refusal.
 	browserPort bool
+	// doctorBrowserPort: /api/doctor answers it too (the whole run is pointed
+	// at the browser listener); doctorForbidden: a plain 403 with no marker.
+	doctorBrowserPort, doctorForbidden bool
 }
 
 // fakeMirrorToken is the mirror token runDoctorAgainst writes for the machine.
@@ -236,6 +239,14 @@ func (f *fakeMuster) handler() http.Handler {
 		}
 		if f.unarmed {
 			writeJSON(w, http.StatusServiceUnavailable, `{"error":"not armed","unarmed":true}`)
+			return
+		}
+		if f.doctorBrowserPort {
+			writeJSON(w, http.StatusForbidden, `{"browser_listener_refused":true,"error":"this is muster's browser port"}`)
+			return
+		}
+		if f.doctorForbidden {
+			writeJSON(w, http.StatusForbidden, `{"error":"forbidden"}`)
 			return
 		}
 		if r.Header.Get("Authorization") != "Bearer "+f.hookToken {
@@ -641,6 +652,8 @@ func TestDoctorEachCheckGoesRedWhenBroken(t *testing.T) {
 		}, detail: "incomplete"},
 		{check: "hook-token", why: "unarmed", breakM: func(m *fakeMuster) { m.unarmed = true }, detail: "no MUSTER_HOOK_TOKEN"},
 		{check: "hook-token", why: "wrong token", opts: doctorOpts{token: "not-the-servers-token"}, detail: "refused this machine's token"},
+		{check: "hook-token", why: "the browser listener", breakM: func(m *fakeMuster) { m.doctorBrowserPort = true }, detail: "is muster's browser listener"},
+		{check: "hook-token", why: "a plain 403 is still the token", breakM: func(m *fakeMuster) { m.doctorForbidden = true }, detail: "refused this machine's token (403)"},
 		{check: "hook-token", why: "old server", breakM: func(m *fakeMuster) { m.noDoctorRoute = true }, detail: "older than this CLI"},
 		{check: "hook-token", why: "personal token on an unarmed server", breakM: func(m *fakeMuster) { m.report["hook_token_armed"] = false }, detail: "no MUSTER_HOOK_TOKEN"},
 		{check: "mirror-hosts", why: "a host offline", breakM: func(m *fakeMuster) {
@@ -707,6 +720,41 @@ func TestDoctorEachCheckGoesRedWhenBroken(t *testing.T) {
 				t.Errorf("stderr does not show the FAIL and its fix:\n%s", r.stderr)
 			}
 		})
+	}
+}
+
+// TestDoctorOnTheBrowserListenerNamesTheAddressNotTheToken: run against the
+// browser listener (a public URL or tunnel in front of MUSTER_BROWSER_PORT),
+// GET /api/doctor meets the listener's marked 403. The hook-token line says the
+// ADDRESS is the browser listener and names the main port's setting to run
+// against — not "the server refused this machine's token" — and the checks
+// that need the report say why they skip. Still a FAIL (exit 1): the
+// server-side checks were not made.
+//
+// Regression: origin/main printed "the server refused this machine's token
+// (403)" with the fix "use the server's MUSTER_HOOK_TOKEN", which read like a
+// bad token on a broken server.
+func TestDoctorOnTheBrowserListenerNamesTheAddressNotTheToken(t *testing.T) {
+	m := healthyMuster()
+	m.doctorBrowserPort = true
+	r := runDoctorAgainst(t, m, healthySystem(), doctorOpts{})
+	ht := r.check("hook-token")
+	if ht.Status != statusFail || strings.Contains(ht.Detail, "refused this machine's token") ||
+		!strings.Contains(ht.Detail, "is muster's browser listener (MUSTER_BROWSER_PORT)") ||
+		!strings.Contains(ht.Detail, "not a token problem") {
+		t.Fatalf("hook-token = %+v", ht)
+	}
+	if !strings.Contains(ht.Fix, "MUSTER_PORT") || !strings.Contains(ht.Fix, "--api-url") {
+		t.Fatalf("hook-token fix %q does not name the main port's setting and --api-url", ht.Fix)
+	}
+	for _, name := range []string{"database", "mirror-hosts", "features", "officers"} {
+		c := r.check(name)
+		if c.Status != statusSkip || !strings.Contains(c.Detail, "the browser listener does not serve") {
+			t.Errorf("%s = %+v, want a SKIP naming the browser listener", name, c)
+		}
+	}
+	if r.code != exitServerError || r.doc.OK {
+		t.Errorf("exit %d ok=%v, want 1 and ok=false", r.code, r.doc.OK)
 	}
 }
 
