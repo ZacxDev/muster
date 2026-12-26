@@ -3,6 +3,7 @@ package api
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -488,32 +489,8 @@ func TestACardIsBoundToTheRequestItDescribes(t *testing.T) {
 // 🔴 REGRESSION TEST (audit round 1, #1555 🟡3).
 func TestAnAgentCannotPushTheOwnersDecisionsOutOfTheLog(t *testing.T) {
 	f := newPageFixture(t)
-	id := f.create(t, f.agent, "Log", formBlocks)
-	if code := f.capsPost(t, id, url.Values{"cap": {"fullscreen"}}); code != http.StatusSeeOther {
-		t.Fatal(code)
-	}
-	ctx := f.as(f.owner, authz.ViaAgent)
-	for i := range pages.MaxCapLog + 10 {
-		c := pages.CapWasm
-		if i%2 == 1 {
-			c = pages.CapEval
-		}
-		if _, _, _, err := f.pages.RequestCapabilities(ctx, id, pages.CapRequest{Caps: pages.Caps{Set: []pages.Capability{c}}, RequestedBy: "a"}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	st := f.capsOf(t, id)
-	granted := 0
-	for _, e := range st.Log {
-		if e.Action == "granted" {
-			granted++
-		}
-	}
-	if len(st.Log) != pages.MaxCapLog || granted != 1 {
-		t.Errorf("the log after %d requests: %d lines, %d grants; want %d lines and the grant kept", pages.MaxCapLog+10, len(st.Log), granted, pages.MaxCapLog)
-	}
-
-	// Through the tool: the same request twice files one card.
+	// Through the tool first (the store's requests below count toward the
+	// owner's hourly limit): the same request twice files one card.
 	id2 := f.create(t, f.agent, "Calm", formBlocks)
 	n := f.asksOf(t, f.owner)
 	a := f.tool(t, f.agent, pageCapsRequestTool, map[string]any{"page_id": id2, "capabilities": []string{"wasm"}})
@@ -529,9 +506,132 @@ func TestAnAgentCannotPushTheOwnersDecisionsOutOfTheLog(t *testing.T) {
 			t.Fatalf("request %d: %v", i, out)
 		}
 		if i == pageCapsRequestLimit-1 {
-			if e, _ := out["error"].(string); !strings.Contains(e, "times in the last hour") {
+			if e, _ := out["error"].(string); !strings.Contains(e, "this page has asked for capabilities") {
 				t.Errorf("request past the hour's limit: %v", out)
 			}
 		}
+	}
+
+	id := f.create(t, f.agent, "Log", formBlocks)
+	if code := f.capsPost(t, id, url.Values{"cap": {"fullscreen"}}); code != http.StatusSeeOther {
+		t.Fatal(code)
+	}
+	ctx := f.as(f.owner, authz.ViaAgent)
+	for i := range pages.MaxCapLog + 10 {
+		c := pages.CapWasm
+		if i%2 == 1 {
+			c = pages.CapEval
+		}
+		if _, _, _, err := f.pages.RequestCapabilities(ctx, id, pages.CapRequest{Caps: pages.Caps{Set: []pages.Capability{c}}, RequestedBy: "a"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st := f.capsOf(t, id)
+	granted, requested := 0, 0
+	for _, e := range st.Log {
+		switch e.Action {
+		case "granted":
+			granted++
+		case "requested":
+			requested++
+		}
+	}
+	if requested != pages.MaxCapRequestLog || granted != 1 {
+		t.Errorf("the log after %d requests: %d requests, %d grants; want %d requests and the grant kept", pages.MaxCapLog+10, requested, granted, pages.MaxCapRequestLog)
+	}
+}
+
+// TestTheLogAlwaysSaysWhoAskedLast: after 200 request-and-decline cycles the
+// log holds the newest MaxCapRequestLog requests (the newest of them first
+// among them) and the newest MaxCapDecisionLog declines.
+//
+// 🔴 REGRESSION TEST (audit round 2, #1555 🟡1): decisions overflowing
+// dropped every request line.
+func TestTheLogAlwaysSaysWhoAskedLast(t *testing.T) {
+	f := newPageFixture(t)
+	id := f.create(t, f.agent, "Busy log", formBlocks)
+	ctx := f.as(f.owner, authz.ViaSession)
+	for i := range 200 {
+		if _, _, _, err := f.pages.RequestCapabilities(ctx, id, pages.CapRequest{Caps: pages.Caps{Set: []pages.Capability{pages.CapWasm}},
+			RequestedBy: "agent-" + strconv.Itoa(i)}); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := f.pages.DecideCapabilityRequest(ctx, id, 0, "", false, "owner", f.owner); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st := f.capsOf(t, id)
+	req, dec, newest := 0, 0, ""
+	for _, e := range st.Log {
+		if e.Action == "requested" {
+			if req++; newest == "" {
+				newest = e.By
+			}
+		} else {
+			dec++
+		}
+	}
+	if req != pages.MaxCapRequestLog || dec != pages.MaxCapDecisionLog || newest != "agent-199" {
+		t.Errorf("after 200 cycles: %d requests (newest %q), %d decisions; want %d (agent-199) and %d", req, newest, dec,
+			pages.MaxCapRequestLog, pages.MaxCapDecisionLog)
+	}
+}
+
+// TestTheHourlyLimitsAreTheOwnersAndSurviveARestart: the limits count the
+// pages' own logs (requests filed straight into the store — as before a
+// restart — count), per requester across pages and per owner across
+// requesters; a request for what the page already has is a no-op, no slot.
+//
+// 🔴 REGRESSION TEST (audit round 2, #1555 🟡2): the limit was per page and
+// in memory.
+func TestTheHourlyLimitsAreTheOwnersAndSurviveARestart(t *testing.T) {
+	f := newPageFixture(t)
+	ctx := f.as(f.owner, authz.ViaAgent)
+	// Persisted: six requests in the page's log, none through this server.
+	stored := f.create(t, f.agent, "Stored", formBlocks)
+	for i := range pageCapsRequestLimit {
+		c := []pages.Capability{pages.CapWasm, pages.CapEval}[i%2]
+		if _, _, _, err := f.pages.RequestCapabilities(ctx, stored, pages.CapRequest{Caps: pages.Caps{Set: []pages.Capability{c}}, RequestedBy: "a script"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out := f.tool(t, f.agent, pageCapsRequestTool, map[string]any{"page_id": stored, "capabilities": []string{"downloads"}}); !strings.Contains(fmt.Sprint(out["error"]), "this page has asked") {
+		t.Errorf("past the page's limit counted from its log: %v", out)
+	}
+	// Per requester, across pages: 12 requests over three pages, then refused.
+	all := []string{"wasm", "eval", "workers", "fullscreen"}
+	var pagesOf []int64
+	for range 4 {
+		pagesOf = append(pagesOf, f.create(t, f.agent, "Spread", formBlocks))
+	}
+	for i := range pageCapsRequesterLimit {
+		if out := f.tool(t, f.agent, pageCapsRequestTool, map[string]any{"page_id": pagesOf[i/4], "capabilities": []string{all[i%4]}}); out["status"] != "pending" {
+			t.Fatalf("request %d: %v", i, out)
+		}
+	}
+	if out := f.tool(t, f.agent, pageCapsRequestTool, map[string]any{"page_id": pagesOf[3], "capabilities": []string{"wasm"}}); !strings.Contains(fmt.Sprint(out["error"]), "you have asked") {
+		t.Errorf("past the requester's limit across pages: %v", out)
+	}
+	// Per owner, across requesters: 6 (the script) + 12 (agent) so far; the
+	// other agent gets 2 more, then the owner's limit refuses.
+	other := f.create(t, f.agent2, "Other", formBlocks)
+	for i, c := range []string{"wasm", "eval"} {
+		if out := f.tool(t, f.agent2, pageCapsRequestTool, map[string]any{"page_id": other, "capabilities": []string{c}}); out["status"] != "pending" {
+			t.Fatalf("the other agent's request %d: %v", i, out)
+		}
+	}
+	if out := f.tool(t, f.agent2, pageCapsRequestTool, map[string]any{"page_id": other, "capabilities": []string{"workers"}}); !strings.Contains(fmt.Sprint(out["error"]), "your owner has been asked") {
+		t.Errorf("past the owner's limit: %v", out)
+	}
+	// What the page already has: no card and no slot, even past every limit.
+	if code := f.capsPost(t, other, url.Values{"cap": {"fullscreen"}}); code != http.StatusSeeOther {
+		t.Fatal(code)
+	}
+	n := f.asksOf(t, f.owner)
+	if out := f.tool(t, f.agent2, pageCapsRequestTool, map[string]any{"page_id": other, "capabilities": []string{"fullscreen"}}); out["status"] != "granted" {
+		t.Errorf("a request for what the page has, past the limits: %v", out)
+	}
+	if f.asksOf(t, f.owner) != n {
+		t.Error("a request for what the page has filed a card")
 	}
 }

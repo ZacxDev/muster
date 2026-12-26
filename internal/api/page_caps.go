@@ -55,8 +55,11 @@ const (
 	pageCapsGrantLabel = "Grant"
 	pageCapsDenyLabel  = "Not now"
 
-	// pageCapsRequestLimit bounds a page's NEW capability requests an hour.
-	pageCapsRequestLimit = 6
+	// The hourly limits on NEW capability requests: per page, per requester
+	// (an agent, a session's host, a token), per owner across their pages.
+	pageCapsRequestLimit   = 6
+	pageCapsRequesterLimit = 12
+	pageCapsOwnerLimit     = 20
 
 	pageCapsNotOwnersDoor = "Only you can grant a page more than the sandbox, in muster or on your paired phone — not from a session."
 	pageCapsDecided       = "That request was already decided."
@@ -163,10 +166,15 @@ func (s *Server) requestPageCaps(ctx context.Context, asker attention.Asker, c t
 	if !team && s.ext.Attention == nil {
 		return nil, "your owner cannot be asked on this server (no attention queue), so nothing can be granted"
 	}
-	// The same request again (what the page lacks is exactly what already
-	// waits) files nothing: no second card, no log line, no rate spent.
-	if cur, err := s.ext.Pages.Capabilities(ctx, p.ID); err == nil && cur.Request != nil {
-		if missing := cur.Granted.Missing(want); !missing.Empty() && missing.Equal(cur.Request.Caps) {
+	// A request for what the page already has, or the same request again
+	// (what the page lacks is exactly what already waits), files nothing: no
+	// card, no log line, no slot of the hourly limits.
+	if cur, err := s.ext.Pages.Capabilities(ctx, p.ID); err == nil {
+		if cur.Granted.Missing(want).Empty() {
+			return map[string]any{"page_id": p.ID, "granted": capsView(cur.Granted), "status": "granted",
+				"note": "The page already has everything you asked for."}, ""
+		}
+		if missing := cur.Granted.Missing(want); cur.Request != nil && missing.Equal(cur.Request.Caps) {
 			out := map[string]any{"page_id": p.ID, "granted": capsView(cur.Granted), "status": "pending", "requested": capsView(cur.Request.Caps),
 				"note": "This is already waiting for your owner; nothing new was filed."}
 			if cur.Request.AskID > 0 {
@@ -175,10 +183,22 @@ func (s *Server) requestPageCaps(ctx context.Context, asker attention.Asker, c t
 			return out, ""
 		}
 	}
-	// A new request: at most pageCapsRequestLimit an hour per page, so a
-	// page's agent cannot flood its owner with cards.
-	if !s.pageState.capsRequests.take("page-"+strconv.FormatInt(p.ID, 10), s.now(), time.Hour, pageCapsRequestLimit) {
+	// A new request, within the hourly limits — per page, per owner across
+	// all their pages, per requester — counted from the pages' own logs, so
+	// a restart forgets nothing and spreading requests over pages does not
+	// multiply the cards an owner gets.
+	n, err := s.ext.Pages.RecentCapabilityRequests(ctx, p.ID, by, s.now().Add(-time.Hour))
+	if err != nil {
+		s.logger.Printf("pages: page %d: count recent capability requests: %v", p.ID, err)
+		return nil, "the request could not be recorded"
+	}
+	switch {
+	case n.Page >= pageCapsRequestLimit:
 		return nil, "this page has asked for capabilities " + strconv.Itoa(pageCapsRequestLimit) + " times in the last hour; wait for your owner's answer"
+	case n.By >= pageCapsRequesterLimit:
+		return nil, "you have asked for capabilities " + strconv.Itoa(pageCapsRequesterLimit) + " times in the last hour; wait for your owner's answers"
+	case n.Owner >= pageCapsOwnerLimit:
+		return nil, "your owner has been asked for capabilities " + strconv.Itoa(pageCapsOwnerLimit) + " times in the last hour; wait for their answers"
 	}
 	st, prev, stored, err := s.ext.Pages.RequestCapabilities(ctx, p.ID, pages.CapRequest{Caps: want, Reason: reason, RequestedBy: by})
 	if err != nil {

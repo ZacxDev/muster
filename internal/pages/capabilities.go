@@ -171,8 +171,13 @@ const (
 	maxOriginLen = 200
 	// MaxCapReasonRunes bounds a request's reason.
 	MaxCapReasonRunes = 500
-	// MaxCapLog bounds the change log kept on a page: the newest MaxCapLog.
-	MaxCapLog = 50
+	// MaxCapRequestLog and MaxCapDecisionLog bound the change log kept on a
+	// page, apart: its newest requests, and its newest grants, revokes and
+	// declines — so neither kind ever pushes the other out.
+	MaxCapRequestLog  = 20
+	MaxCapDecisionLog = 50
+	// MaxCapLog is the two together, the log's whole bound.
+	MaxCapLog = MaxCapRequestLog + MaxCapDecisionLog
 )
 
 // ErrCaps is a capability set that cannot be granted, as a sentence.
@@ -225,12 +230,27 @@ func CanonicalOrigin(o string, self []string) (string, error) {
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") {
 		return "", fmt.Errorf("%w: %q is this machine (localhost), not a site on the web", ErrCaps, o)
 	}
+	// Names that resolve to a machine on the viewer's own network: the
+	// local-network names (.local, .lan, .home.arpa, .internal, .localdomain)
+	// and the public DNS services that answer with a loopback or LAN
+	// address (localLoopbackDomains).
+	for _, d := range localLoopbackDomains {
+		if host == d || strings.HasSuffix(host, "."+d) {
+			return "", fmt.Errorf("%w: %q names a machine on your own network, not a site on the web", ErrCaps, o)
+		}
+	}
 	// A wildcard over a PUBLIC SUFFIX (*.co.uk, *.github.io) is every site
 	// registered under it: refused by the public suffix list
 	// (golang.org/x/net/publicsuffix, ICANN and private sections alike).
+	// ... or over a domain with a public suffix BENEATH it (*.amazonaws.com
+	// covers s3.amazonaws.com's whole tree): pslWitnesses, generated from the
+	// same list (scripts/gen-psl-parents.py).
 	if wild {
 		if _, err := publicsuffix.EffectiveTLDPlusOne(host); err != nil {
 			return "", fmt.Errorf("%w: %q covers every site under a public suffix: name the site's own domain", ErrCaps, o)
+		}
+		if w, ok := pslWitnesses[host]; ok {
+			return "", fmt.Errorf("%w: %q covers every site under the public suffix %s: name the site's own domain", ErrCaps, o, w)
 		}
 	}
 	for _, s := range self {
@@ -245,6 +265,12 @@ func CanonicalOrigin(o string, self []string) (string, error) {
 	}
 	return c, nil
 }
+
+// localLoopbackDomains are names a browser resolves to the viewer's own
+// machine or network: the local-network suffixes, and the well-known public
+// DNS services that answer with a loopback or LAN address.
+var localLoopbackDomains = []string{"local", "lan", "home.arpa", "internal", "localdomain",
+	"nip.io", "sslip.io", "xip.io", "lvh.me", "localtest.me", "vcap.me", "lacolhost.com", "traefik.me"}
 
 // SelfHosts is the host of each of muster's own public addresses (its
 // MUSTER_PUBLIC_URL, its pages listener's), for CanonicalOrigin.

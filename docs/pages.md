@@ -558,7 +558,7 @@ by default, and no setting grants a request on its own (unlike
 
 | capability | what the page gets |
 |---|---|
-| `network` | Each https origin the agent names (you see every one) is added to `script-src`, `style-src`, `img-src`, `media-src` and `font-src`, and becomes `connect-src`: a library from a CDN and an external API both work. Its requests carry `Origin: null` (the page's origin is still opaque), so an API must answer CORS for any origin. Only `https://host[:port]`, or `https://*.example.com`; never `http`, an IP address, `localhost` or a `.localhost` name, a port outside 1 to 65535, a bare `*`, a wildcard over a public suffix (`*.co.uk`, `*.github.io`: the public suffix list), a path, or muster's own address (`MUSTER_PUBLIC_URL`'s host and the pages listener's, on any port, or a wildcard over either; on a server with neither set there is nothing to compare against, so set `MUSTER_PUBLIC_URL`). At most 20. Without `workers`, `worker-src 'none'`. |
+| `network` | Each https origin the agent names (you see every one) is added to `script-src`, `style-src`, `img-src`, `media-src` and `font-src`, and becomes `connect-src`: a library from a CDN and an external API both work. Its requests carry `Origin: null` (the page's origin is still opaque), so an API must answer CORS for any origin. Only `https://host[:port]`, or `https://*.example.com`; never `http`, an IP address, `localhost` or a `.localhost` name, a port outside 1 to 65535, a bare `*`, a wildcard over a public suffix or over a domain with public suffixes beneath it (`*.co.uk`, `*.github.io`, `*.amazonaws.com`: the public suffix list), names for your own network (`.local`, `.lan`, `.home.arpa`, `.internal`, `.localdomain`) and the DNS services that answer with your own machine's address (`nip.io`, `sslip.io`, `xip.io`, `lvh.me`, `localtest.me`, `vcap.me`, `lacolhost.com`, `traefik.me`), a path, or muster's own address (`MUSTER_PUBLIC_URL`'s host and the pages listener's, on any port, or a wildcard over either; on a server with neither set there is nothing to compare against, so set `MUSTER_PUBLIC_URL`). At most 20. Without `workers`, `worker-src 'none'`. |
 | `wasm` | `'wasm-unsafe-eval'` in `script-src`: WebAssembly. |
 | `eval` | `'unsafe-eval'` in `script-src`. **A plain warning**: code built from text (`eval`, `new Function`) runs, which also makes injected text easier to run. Grant it only to a page you trust. |
 | `workers` | `worker-src blob:` (and network's origins): `new Worker(URL.createObjectURL(blob))`. |
@@ -577,8 +577,10 @@ only through the SDK.
 reason?}` records what the page does not already have as its one pending
 request (a new one replaces it, and its card is withdrawn) and sends you a
 card: the page by its title, who asks, every capability and origin, the
-reason. The same request again files nothing new, and a page makes at most 6
-new requests an hour. Each card decides only the request it describes: a
+reason. A request for what the page already has, or the same request again,
+files nothing. New requests are limited per hour: 6 a page, 12 a requester
+(an agent, a session's machine, a script's token) and 20 for you across all
+your pages, counted from the pages' own logs (a restart forgets nothing). Each card decides only the request it describes: a
 card whose request was replaced before it was attached is withdrawn. **Grant** or **Not now**, from muster or your paired phone; an answer
 from a session is refused. A team's page files no card (no person is the
 team): its creator decides on the page's screen. A script publishing [over
@@ -591,9 +593,10 @@ a page with nothing granted or asked shows one closed *Capabilities*): you can
 turn each one off at any time. **Grant decides exactly the request the screen
 showed you**: if the agent replaced it since, your tap is refused (*That
 request changed. Review it again.*) and nothing is granted. Every change is
-logged on the page (the newest 50: who requested, granted, revoked or declined
-what, and when), under *Changes*; requests push out only older requests,
-never a grant, revoke or decline. Only a person who may
+logged on the page, under *Changes*: who requested, granted, revoked or
+declined what, and when. The log keeps the newest 20 requests and the newest
+50 decisions, each kind apart, so it always shows who asked last and what
+you decided. Only a person who may
 manage the page changes it: you, on a team's page its creator; never an
 agent, a share link's viewer or another member of the team.
 
@@ -614,6 +617,9 @@ a browser applies only what both say.
   the agent publishes later, as a share link shows the latest version.
 - **A revoke applies the next time the page is opened**: a view already open
   keeps what it loaded until it reloads.
+- **An allowed name may resolve to your own machine or network**: muster
+  refuses the well-known names that do, but any domain's owner can point it
+  at a private address.
 
 ## Showing information
 
@@ -1846,7 +1852,8 @@ means a push service accepted it, not that the device showed it.
 | one MCP request (any other tool or method) | 64 KiB |
 | a page's [network](#capabilities) origins | 20, each at most 200 characters |
 | a capability request's reason | 500 characters (cut) |
-| a page's capability log | the newest 50 changes |
+| a page's capability log | the newest 20 requests and the newest 50 decisions |
+| new capability requests an hour | 6 a page, 12 a requester, 20 an owner |
 | a page's [live data](#live-updates) | 64 keys, 256 KiB in all (keys and values as compact JSON); a value 64 KiB and 32 levels deep; a key 1 to 64 letters, digits, `_`, `-` or `.` |
 | live data writes | 600 a minute per writer (an agent, a token) |
 | live streams | 120 connects a minute per viewer (client address) of a link (yours: per person), 8 open at once per viewer (yours: per person), 200 per link, 2000 on the server; past a share: *busy*, come back in 20 to 40 seconds; each ends after 10 minutes |
