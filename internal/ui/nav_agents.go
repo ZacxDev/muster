@@ -872,7 +872,10 @@ const navMoreID = "sidebar-more"
 // grew it upward — a layout shift of More at the rail's foot (CI, desktop,
 // throttled; pinned by e2e/tests/cls-long-transcript.spec.ts's stall inside
 // More, red without this).
-func navMore(body ...g.Node) g.Node {
+//
+// dot is drawn in the header after its label (navMoreUpdateDot: a newer
+// release is out), nil for none.
+func navMore(dot g.Node, body ...g.Node) g.Node {
 	return Details(
 		ID(navMoreID),
 		Class("group shrink-0 border-t border-line pb-[env(safe-area-inset-bottom)] min-h-[calc(2.75rem+1px+env(safe-area-inset-bottom))]"),
@@ -881,6 +884,7 @@ func navMore(body ...g.Node) g.Node {
 			Class("press flex min-h-[44px] cursor-pointer list-none items-center gap-3 px-5 text-sm font-medium text-fg2 transition hover:bg-s2 hover:text-fg [&::-webkit-details-marker]:hidden"),
 			Span(Class("text-base"), g.Attr("aria-hidden", "true"), g.Text("⋯")),
 			Span(g.Text("More")),
+			dot,
 			g.Raw(`<svg class="ml-auto h-4 w-4 shrink-0 text-muted transition-transform group-open:rotate-180" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M14.77 12.79a.75.75 0 01-1.06-.02L10 8.832 6.29 12.77a.75.75 0 11-1.08-1.04l4.25-4.5a.75.75 0 011.08 0l4.25 4.5a.75.75 0 01-.02 1.06z" clip-rule="evenodd"/></svg>`),
 		),
 		Div(

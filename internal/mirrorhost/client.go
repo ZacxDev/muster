@@ -66,6 +66,10 @@ type Config struct {
 	// Host is this host's name; it must be the host the token was minted for.
 	Host    string
 	Backend Backend
+	// Build is this muster-mirror's release (-version's), sent in the hello
+	// (Msg.Build) so muster can say when a host runs an older one. "" sends
+	// none.
+	Build string
 	// Refresh is how often the session list is re-read (default 5s); a change is
 	// sent at once.
 	Refresh time.Duration
@@ -545,6 +549,7 @@ func (c *Client) runOnce(ctx context.Context, version int) error {
 	hello := first.msg(mirror.TypeHello)
 	hello.Version, hello.Host, hello.Interactive, hello.PanePaste = version, c.cfg.Host, c.cfg.Interactive, conn.panePaste()
 	hello.PaneScroll = conn.paneScroll()
+	hello.Build = c.cfg.Build
 	hello.AskAnswer = conn.askAnswer()
 	hello.AskCancel = conn.askCancel(hello.AskAnswer)
 	hello.StatusReport = reportsStatus(c.cfg.Backend)

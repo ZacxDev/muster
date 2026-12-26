@@ -212,6 +212,12 @@ const (
 	envUsagePing       = "MUSTER_USAGE_PING"
 	envUsagePingURL    = "MUSTER_USAGE_PING_URL"
 	envUsagePingDeploy = "MUSTER_DEPLOY_MODE"
+	// The update check (internal/updatecheck; docs/upgrading.md): ON by
+	// default; off turns it off, and so does DO_NOT_TRACK, always, with the
+	// usage ping's own rule (usageping.Decide). The URL overrides GitHub's
+	// latest-release address (a test stub, a mirror of GitHub).
+	envUpdateCheck    = "MUSTER_UPDATE_CHECK"
+	envUpdateCheckURL = "MUSTER_UPDATE_CHECK_URL"
 	// The OpenRouter model suggestions are generated with (suggest.DefaultModel
 	// when unset), spelled as OpenRouter's model list names it.
 	envSuggestModel = "MUSTER_SUGGEST_MODEL"
@@ -993,6 +999,11 @@ type config struct {
 	UsagePing       usageping.Decision
 	UsagePingURL    string
 	UsagePingDeploy string
+	// UpdateCheck is the update check's decision (usageping.Decide over
+	// MUSTER_UPDATE_CHECK and DO_NOT_TRACK); UpdateCheckURL its address (""
+	// is updatecheck.LatestURL).
+	UpdateCheck    usageping.Decision
+	UpdateCheckURL string
 	// SuggestModel is MUSTER_SUGGEST_MODEL (suggest.DefaultModel unset).
 	SuggestModel string
 	// AskHeadlinesOff is MUSTER_ASK_HEADLINES=off: no ask headline summary is
@@ -2255,6 +2266,17 @@ func loadConfig(getenv func(string) string) (config, error) {
 		}
 	}
 	c.UsagePingDeploy = usageping.Deploy(getenv, getenv(envUsagePingDeploy) == usageping.DeployCompose)
+	updateCheck, err := usageping.Decide(envUpdateCheck, getenv(envUpdateCheck), getenv(usageping.DoNotTrackEnv))
+	if err != nil {
+		return config{}, fmt.Errorf("invalid %w: want off or on", err)
+	}
+	c.UpdateCheck = updateCheck
+	c.UpdateCheckURL = strings.TrimSpace(getenv(envUpdateCheckURL))
+	if c.UpdateCheckURL != "" {
+		if u, perr := url.Parse(c.UpdateCheckURL); perr != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
+			return config{}, fmt.Errorf("invalid %s: want an http(s) URL", envUpdateCheckURL)
+		}
+	}
 	c.FocusModel = strings.TrimSpace(getenv(envFocusModel))
 	if c.FocusModel == "" {
 		c.FocusModel = focus.DefaultModel

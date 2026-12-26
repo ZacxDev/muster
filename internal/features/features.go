@@ -75,6 +75,7 @@ const (
 	Officers             = "officers"
 	Pages                = "pages"
 	UsagePing            = "usage-ping"
+	UpdateCheck          = "update-check"
 )
 
 // The plain names of the features a "how to turn it on" hint names

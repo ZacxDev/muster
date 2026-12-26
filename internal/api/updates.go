@@ -1,0 +1,657 @@
+package api
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"html"
+	"net/http"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+
+	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/chiefusage"
+	"github.com/ZacxDev/muster/internal/fence"
+	"github.com/ZacxDev/muster/internal/mirror"
+	"github.com/ZacxDev/muster/internal/plugins"
+	"github.com/ZacxDev/muster/internal/stepup"
+	"github.com/ZacxDev/muster/internal/ui"
+	"github.com/ZacxDev/muster/internal/updatecheck"
+	"github.com/ZacxDev/muster/internal/usageping"
+	"github.com/ZacxDev/muster/internal/users"
+)
+
+// ---------------------------------------------------------------------------
+// THE VERSION, AND UPDATING (docs/upgrading.md).
+//
+//   - Every signed-in person sees the running version at the foot of the
+//     sidebar's More (ui navVersionFoot), linking to its release notes, and —
+//     when the update check (internal/updatecheck) has found a newer release
+//     — "Update available" with a link to what's new, and a dot on More.
+//   - Only an ADMIN sees the action: "Update with an agent", the page at
+//     ui.UpdatePagePath. A running server cannot safely replace itself in
+//     most deploy modes, so muster asks an agent to do it, then to check it:
+//     (a) a Claude Code window started on one of the admin's machines
+//     (a host dispatch of the update kind, mirror.UpdateSpawnPreface: the
+//     same reservation, caps, audit row and reconciler as every host start);
+//     (b) otherwise the admin's chief, as a turn asking it to start one (its
+//     agent_dispatch raises the usual approval card); (c) otherwise the
+//     commands, with Copy. An unknown deploy mode is (c) only.
+//   - 🔴 THE START NEEDS A FRESH SIGN-IN (updateStartGate, in freshGates) and
+//     an admin's role (requireAdminRole) — the route's own checks, whatever
+//     the sidebar drew.
+//
+// The deploy mode is what the usage ping reports (usageping.Deploy, from
+// MUSTER_DEPLOY_MODE and the kubelet's environment): compose (install.sh, on
+// Linux or macOS), kubernetes (the Helm chart), or binary — which may be a
+// source checkout, a package or an archive, so muster cannot say how to
+// update it and offers only the commands.
+// ---------------------------------------------------------------------------
+
+// UpdateSource is the update check (*updatecheck.Checker): the newest
+// release it has found, "" before it has found one.
+type UpdateSource interface {
+	Latest() string
+}
+
+// UseUpdates wires the update check. Without it muster shows its own version
+// and never says a newer one is out.
+func (s *Server) UseUpdates(u UpdateSource) { s.updates = u }
+
+// UseDeployMode sets how this server was deployed (usageping.Deploy's
+// compose, kubernetes or binary): what the update's agent and commands say.
+func (s *Server) UseDeployMode(mode string) { s.deployMode = mode }
+
+// newerRelease is the release newer than this one the update check found,
+// or "".
+func (s *Server) newerRelease() string {
+	if s.updates == nil {
+		return ""
+	}
+	if l := s.updates.Latest(); updatecheck.Newer(s.version(), l) {
+		return l
+	}
+	return ""
+}
+
+// olderMirrors is the viewer's CONNECTED hosts whose muster-mirror is older
+// than this server (ctx acts as the viewer): a host that names its release
+// and is behind, or one that names none — every muster-mirror that sends no
+// release predates the field, so it is older than any server that reads it.
+// None while this server is not a release build ("dev"): there is nothing
+// to compare with. Sorted by name.
+func (s *Server) olderMirrors(ctx context.Context) []mirror.HostView {
+	if s.ext.Mirror == nil {
+		return nil
+	}
+	cur, ok := updatecheck.Parse(s.version())
+	if !ok {
+		return nil
+	}
+	var out []mirror.HostView
+	for _, v := range s.ext.Mirror.Hosts(ctx) {
+		if !v.Online {
+			continue
+		}
+		if v.Build == "" {
+			out = append(out, v)
+			continue
+		}
+		if b, ok := updatecheck.Parse(v.Build); ok && b.Compare(cur) < 0 {
+			out = append(out, v)
+		}
+	}
+	slices.SortFunc(out, func(a, b mirror.HostView) int { return strings.Compare(a.Host, b.Host) })
+	return out
+}
+
+// updateFeatures fills f's version fields for the request's viewer: the
+// version for everyone, the newer release and the older-mirror count for
+// everyone, the action for an admin (authz.IsAdmin, the route's own role).
+func (s *Server) updateFeatures(ctx context.Context, f *ui.Features) {
+	f.Version = s.version()
+	f.UpdateLatest = s.newerRelease()
+	f.UpdateAction = f.UpdateLatest != "" && authz.IsAdmin(ctx)
+	f.OldMirrors = len(s.olderMirrors(ctx))
+}
+
+// --- the page ---------------------------------------------------------------
+
+// The update page's words, named so the tests pin them whole.
+const (
+	UpdateHeading = "Update muster"
+	// UpdateStepUp is the start's refusal on a stale sign-in.
+	UpdateStepUp = "Starting an update needs a recent sign-in. Confirm it's you, then start it again."
+	// UpdateUpToDate: nothing newer is known (refused start, page line).
+	UpdateUpToDate = "muster is up to date: no newer release is known."
+	// UpdateCheckOff: the update check is off on this server.
+	UpdateCheckOff = "This server does not check for new releases, so it cannot say whether a newer one is out."
+	// UpdateUnknownMode: the deploy mode names no way to update.
+	UpdateUnknownMode = "muster cannot tell how this server was installed, so no agent can update it from here. Run the update yourself:"
+	// UpdateNoAgent: no machine can start an update agent and no chief is on.
+	UpdateNoAgent = "None of your computers can start an update agent now, and you have no chief to ask. Run the update yourself:"
+	// UpdateBadHost: the chosen machine cannot start an update agent now.
+	UpdateBadHost = "That computer cannot start an update agent now. Nothing was started."
+	// UpdateChiefBusy: the chief could not take the turn now.
+	UpdateChiefBusy = "Your chief could not take the request now (it may be busy). Nothing was sent: try again in a moment, or run the update yourself."
+	// UpdateChiefSent: the chief was asked.
+	UpdateChiefSent = "Your chief was asked to update muster. It starts an agent for it once you approve the card it raises."
+	// UpdateStartFailed: the start could not be reserved or sent.
+	UpdateStartFailed = "The update could not be started. Nothing is running: try again, or run the update yourself."
+	// UpdateAlready: an update to this release was already started.
+	UpdateAlready = "An update to this release was already started. Nothing new was started."
+)
+
+// UpdateStepUpWhy is the confirm dialog's sentence for the start.
+func UpdateStepUpWhy() string {
+	return "Starting an update needs a sign-in from the last " + stepup.WindowText() + "."
+}
+
+// updateStartGate is the start's step-up (stepup_gate.go's ledger). A
+// refused plain form gets the page again, saying why, with its dialog.
+var updateStartGate = freshGate{route: "POST " + ui.UpdatePagePath, refusal: UpdateStepUp, why: UpdateStepUpWhy,
+	page: func(s *Server, w http.ResponseWriter, r *http.Request, msg string) {
+		s.renderUpdatePage(w, r, http.StatusForbidden, updateNotice{problem: msg})
+	}}
+
+func (s *Server) registerUpdateRoutes(mux Mux) {
+	mux.HandleFunc("GET "+ui.UpdatePagePath, s.requireAdminRole(s.handleUpdatePage))
+	// 🔴 AN ADMIN'S, ON A FRESH SIGN-IN: requireAdminRole (role, and a write
+	// from muster's own pages), then requireFreshSignIn.
+	mux.HandleFunc(updateStartGate.route, s.requireAdminRole(s.requireFreshSignIn(s.handleUpdateStart, updateStartGate)))
+}
+
+// updateNotice is what a start said: a sentence (status or problem), and
+// the commands when they are the answer.
+type updateNotice struct {
+	status, problem string
+	// href is a link to what was started (its window), "" for none.
+	href, hrefText string
+}
+
+func (s *Server) handleUpdatePage(w http.ResponseWriter, r *http.Request) {
+	s.renderUpdatePage(w, r, http.StatusOK, updateNotice{})
+}
+
+// updateRoute is how this page would update muster now: by a host's agent
+// (hosts that can start one), the chief, or only the commands.
+type updateRoute struct {
+	hosts    []string
+	notReady []string
+	chief    bool
+}
+
+// updateRouteFor is the routes open to the request's admin now.
+func (s *Server) updateRouteFor(ctx context.Context) updateRoute {
+	var rt updateRoute
+	if !updateModeKnown(s.deployMode) {
+		return rt
+	}
+	if s.ext.Mirror != nil && s.hostDispatches() != nil {
+		for _, v := range s.ext.Mirror.Hosts(ctx) {
+			if why := updateHostRefusal(v); why != "" {
+				if v.Online {
+					rt.notReady = append(rt.notReady, v.Host+": "+why)
+				}
+				continue
+			}
+			rt.hosts = append(rt.hosts, v.Host)
+		}
+	}
+	slices.Sort(rt.hosts)
+	_, rt.chief = s.updateChief(ctx)
+	return rt
+}
+
+// updateHostRefusal is why host v cannot start an update agent now, or "".
+// THE one predicate: the page's list and the start's check.
+func updateHostRefusal(v mirror.HostView) string {
+	switch {
+	case !v.Online:
+		return "it is not connected"
+	case !hostSpawnable(v, mirror.SpawnRuntimeClaude):
+		return "it does not start Claude Code agents (it needs muster-mirror with -interactive and -agent-spawn)"
+	case v.SpawnReady == nil || !v.SpawnReady.Update:
+		return "its muster-mirror predates update agents"
+	}
+	return hostReadyRefusal(v, "", true)
+}
+
+// updateChief is the admin's chief when a turn can be put to it now: on, and
+// either in a container muster can turn, or on a host while this server
+// offers that.
+func (s *Server) updateChief(ctx context.Context) (agents.Agent, bool) {
+	chief, err := s.turnChief(ctx)
+	if err != nil {
+		return agents.Agent{}, false
+	}
+	if chief.Provisioned() {
+		return chief, s.answerTurn != nil && agentCanBeSent(chief.Status)
+	}
+	return chief, s.hostChiefOn() && s.hostChiefAway(ctx, chief) == ""
+}
+
+// defaultUpdateHost is the host the page preselects: one named as this
+// machine is (a server run straight on a machine registers it under its
+// short hostname), else the only one. "" asks the admin to choose.
+func defaultUpdateHost(hosts []string) string {
+	if h, err := os.Hostname(); err == nil {
+		short, _, _ := strings.Cut(h, ".")
+		if slices.Contains(hosts, short) {
+			return short
+		}
+	}
+	if len(hosts) == 1 {
+		return hosts[0]
+	}
+	return ""
+}
+
+func (s *Server) renderUpdatePage(w http.ResponseWriter, r *http.Request, status int, n updateNotice) {
+	ctx := r.Context()
+	cur, latest := s.version(), s.newerRelease()
+	var b strings.Builder
+	b.WriteString(`<div class="flex min-w-0 flex-col gap-4" data-update-page><section class="flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
+<h1 class="text-balance text-base font-semibold text-fg">` + UpdateHeading + `</h1>
+`)
+	b.WriteString(problemNode(n.problem))
+	if n.status != "" {
+		b.WriteString(`<p role="status" id="update-notice" class="text-sm font-semibold text-fg">` + html.EscapeString(n.status))
+		if n.href != "" {
+			b.WriteString(` <a id="update-open" class="underline" href="` + html.EscapeString(n.href) + `">` + html.EscapeString(n.hrefText) + `</a>`)
+		}
+		b.WriteString(`</p>
+`)
+	}
+	b.WriteString(`<p class="text-sm text-fg" id="update-current">This server runs muster ` + html.EscapeString(cur) + `.`)
+	if notes := updatecheck.NotesURL(cur); notes != "" {
+		b.WriteString(` <a class="underline" target="_blank" rel="noopener" href="` + html.EscapeString(notes) + `">Its release notes</a>`)
+	}
+	b.WriteString(`</p>
+`)
+	switch {
+	case latest != "":
+		b.WriteString(`<p class="text-sm font-semibold text-fg" id="update-latest" data-update-latest="` + html.EscapeString(latest) + `">muster ` +
+			html.EscapeString(latest) + ` is out. <a class="underline" target="_blank" rel="noopener" href="` + html.EscapeString(updatecheck.NotesURL(latest)) + `">What's new</a></p>
+`)
+	case s.updates == nil:
+		b.WriteString(`<p class="text-sm text-fg2" id="update-off">` + UpdateCheckOff + `</p>
+`)
+	default:
+		b.WriteString(`<p class="text-sm text-fg2" id="update-none">` + UpdateUpToDate + `</p>
+`)
+	}
+	if old := s.olderMirrors(ctx); len(old) > 0 {
+		var names []string
+		for _, v := range old {
+			ver := v.Build
+			if ver == "" {
+				ver = "an older release"
+			}
+			names = append(names, html.EscapeString(v.Host)+" ("+html.EscapeString(ver)+")")
+		}
+		b.WriteString(`<p class="text-sm text-fg2" id="update-old-mirrors">` + html.EscapeString(ui.OldMirrorsText(len(old))) + `: ` + strings.Join(names, ", ") +
+			`. The update's agent lists them; each updates when muster's installer runs on it again.</p>
+`)
+	}
+	b.WriteString(`</section>
+`)
+	target := latest
+	if target == "" {
+		target = "<X.Y.Z>"
+	}
+	cmds := updateCommands(s.deployMode, target, strings.TrimRight(s.appSignInBase(r), "/"))
+	var rt updateRoute
+	if latest != "" {
+		rt = s.updateRouteFor(ctx)
+		b.WriteString(`<section class="flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line" id="update-action">
+<h2 class="text-sm font-semibold text-fg">Update with an agent</h2>
+`)
+		why := html.EscapeString(UpdateStepUpWhy())
+		switch {
+		case !updateModeKnown(s.deployMode):
+			b.WriteString(`<p class="text-sm text-fg" id="update-unknown">` + UpdateUnknownMode + `</p>
+`)
+		case len(rt.hosts) > 0:
+			def := defaultUpdateHost(rt.hosts)
+			var opts strings.Builder
+			if def == "" {
+				opts.WriteString(`<option value="" disabled selected>Choose a computer</option>`)
+			}
+			for _, h := range rt.hosts {
+				sel := ""
+				if h == def {
+					sel = " selected"
+				}
+				opts.WriteString(`<option value="` + html.EscapeString(h) + `"` + sel + `>` + html.EscapeString(h) + `</option>`)
+			}
+			b.WriteString(`<p class="text-sm text-fg">` + html.EscapeString(updateHostLead(s.deployMode)) + `</p>
+<form method="POST" action="` + ui.UpdatePagePath + `" class="flex flex-wrap gap-2" id="update-form" data-step-up-form data-step-up-why="` + why + `">
+<input type="hidden" name="via" value="host">
+<select name="host" id="update-host" required class="min-h-[44px] flex-1 rounded-md bg-bg px-3 text-base text-fg ring-1 ring-inset ring-edge">` + opts.String() + `</select>
+<button type="submit" id="update-start" class="press min-h-[44px] rounded-md bg-accent px-3 py-2 text-base font-semibold text-on-accent">Update with an agent</button></form>
+`)
+		case rt.chief:
+			b.WriteString(`<p class="text-sm text-fg">None of your computers can start an update agent now. Your chief can: it starts one once you approve its card.</p>
+<form method="POST" action="` + ui.UpdatePagePath + `" id="update-form" data-step-up-form data-step-up-why="` + why + `">
+<input type="hidden" name="via" value="chief">
+<button type="submit" id="update-start" class="press min-h-[44px] rounded-md bg-accent px-3 py-2 text-base font-semibold text-on-accent">Ask my chief to update muster</button></form>
+`)
+		default:
+			b.WriteString(`<p class="text-sm text-fg" id="update-no-agent">` + UpdateNoAgent + `</p>
+`)
+		}
+		if len(rt.notReady) > 0 {
+			var esc []string
+			for _, n := range rt.notReady {
+				esc = append(esc, html.EscapeString(n))
+			}
+			b.WriteString(`<p class="text-sm text-fg2" id="update-not-offered">Not offered: ` + strings.Join(esc, "; ") + `.</p>
+`)
+		}
+		b.WriteString(`</section>
+`)
+		b.WriteString(s.stepUpFormsHTML(r, UpdateStepUpWhy()))
+	}
+	// The commands, always: the answer when no agent can do it, and what the
+	// agent runs otherwise.
+	open := ""
+	if latest != "" && len(rt.hosts) == 0 && !rt.chief {
+		open = " open"
+	}
+	b.WriteString(`<details class="rounded-2xl border border-line bg-s1/70 px-5 py-4 ring-1 ring-line" id="update-commands"` + open + `>
+<summary class="cursor-pointer text-sm font-semibold text-fg">Or run it yourself</summary>
+<pre class="mt-3 overflow-x-auto whitespace-pre-wrap rounded-md bg-bg p-3 font-mono text-xs text-fg" data-update-commands>` + html.EscapeString(cmds) + `</pre>
+<button type="button" id="update-copy" class="press mt-2 min-h-[44px] rounded-md bg-bg px-3 py-2 text-sm font-semibold text-fg ring-1 ring-inset ring-edge" data-copy-text="` +
+		html.EscapeString(cmds) + `" onclick="window.cgCopy &amp;&amp; window.cgCopy(this)">Copy</button>
+</details>
+<a href="` + accountPath + `" id="update-back" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to account</a></div>`)
+	s.writeNavDocument(w, r, status, UpdateHeading, ui.NavAccount, false, b.String())
+}
+
+// updateHostLead is the page's sentence above the host picker.
+func updateHostLead(mode string) string {
+	if mode == usageping.DeployKubernetes {
+		return "Choose a computer that can reach your cluster with helm. muster starts Claude Code there to update this server and check the result."
+	}
+	return "Choose the computer muster runs on. muster starts Claude Code there to update it and check the result."
+}
+
+// updateModeKnown reports whether muster knows how a server deployed in mode
+// is updated: by its installer (compose) or its chart (kubernetes).
+func updateModeKnown(mode string) bool {
+	return mode == usageping.DeployCompose || mode == usageping.DeployKubernetes
+}
+
+// --- what is run ------------------------------------------------------------
+
+// installerURL is release v's install.sh.
+func installerURL(v string) string {
+	return "https://github.com/" + updatecheck.Repo + "/releases/download/v" + v + "/install.sh"
+}
+
+// chartURL is release v's Helm chart.
+func chartURL(v string) string {
+	return "https://github.com/" + updatecheck.Repo + "/releases/download/v" + v + "/muster-" + v + ".tgz"
+}
+
+// updateCommands is what a person runs to update a server deployed in mode
+// to release v, whose address is base.
+func updateCommands(mode, v, base string) string {
+	switch mode {
+	case usageping.DeployCompose:
+		return "# On the computer muster runs on (installed with install.sh):\n" +
+			"curl -fsSL " + installerURL(v) + " | sh\n" +
+			"# Then check it:\n" +
+			"curl -fsS " + base + "/health\n" +
+			"muster doctor\n" +
+			"# On each other computer that runs muster-mirror:\n" +
+			"curl -fsSL " + installerURL(v) + " | MUSTER_JOIN_URL=" + base + " sh"
+	case usageping.DeployKubernetes:
+		return "# Where helm reaches the cluster (find the release with: helm list -A | grep muster):\n" +
+			"helm upgrade <release> " + chartURL(v) + " -n <namespace> --reuse-values --set image.tag=" + v + "\n" +
+			"# (use -f <your values file> instead of --reuse-values if you keep one)\n" +
+			"# Then check it:\n" +
+			"curl -fsS " + base + "/health\n" +
+			"muster doctor --api-url " + base
+	}
+	return "# muster cannot tell how this server was installed. Update it the way it was installed:\n" +
+		"#   from a source checkout (docs/development.md): git pull, then make run\n" +
+		"#   from a release archive or package: install release " + v + " the same way (docs/releases.md)\n" +
+		"# Then check it:\n" +
+		"curl -fsS " + base + "/health\n" +
+		"muster doctor"
+}
+
+// updateMarker is the update instructions' fence marker.
+const updateMarker = "muster-update"
+
+// updateSteps is the update agent's steps for mode, from cur to v at base.
+func updateSteps(mode, cur, v, base string) []string {
+	var steps []string
+	switch mode {
+	case usageping.DeployCompose:
+		steps = []string{
+			"Update muster from " + cur + " to " + v + ". It runs in Docker Compose, installed by muster's install.sh (its files are in ~/muster unless MUSTER_DIR was set).",
+			"1. First make sure muster runs on THIS computer: `docker compose ls` lists a project named muster (or MUSTER_PROJECT), and `curl -fsS " + base +
+				"/health` answers version " + cur + ". If either is not so, STOP: do not install muster here; report that this computer does not run it.",
+			"2. Re-run the installer of release " + v + ", with the same MUSTER_* settings it was first run with, if any: `curl -fsSL " + installerURL(v) + " | sh`. " +
+				"It updates the Compose stack and this computer's muster and muster-mirror, then runs `muster doctor`.",
+		}
+	case usageping.DeployKubernetes:
+		steps = []string{
+			"Update muster from " + cur + " to " + v + ". It runs on Kubernetes, installed with its Helm chart.",
+			"1. Make sure this computer reaches the cluster: `helm list -A | grep -i muster` names the release and its namespace. If helm is missing or the cluster refuses, STOP and report that: do not try other ways in.",
+			"2. Upgrade it to release " + v + "'s chart: `helm upgrade <release> " + chartURL(v) + " -n <namespace> --reuse-values --set image.tag=" + v +
+				"` (with `-f <values file>` instead of --reuse-values if the owner keeps one). The server is replaced, a short outage; its migrations run when it starts.",
+		}
+	default:
+		return nil
+	}
+	return append(steps,
+		"3. Check it: `curl -fsS "+base+"/health` reports version "+v+" (allow a minute or two for it to come back), and `muster doctor` passes; quote any line that fails.",
+		"4. Note which muster-mirror each of your owner's computers runs (`muster host -version` here; the others from muster's Account → Hosts). Do not log in to other computers: list those that still need `curl -fsSL "+
+			installerURL(v)+" | MUSTER_JOIN_URL="+base+" sh` run on them.",
+		"5. Report back in this window: what you ran, the version /health reports, the doctor's verdict, the muster-mirror list, and anything that failed. Change nothing else.",
+		"Release notes: "+updatecheck.NotesURL(v))
+}
+
+// updateInstructions is the update's instructions fenced as muster's own.
+func updateInstructions(pre string, steps []string) string {
+	lines := make([]string, len(steps))
+	for i, l := range steps {
+		lines[i] = fence.Sanitize(l)
+	}
+	return fence.Block{Preface: pre, Marker: updateMarker, Count: 1, Lines: lines}.Render(fence.NewNonce())
+}
+
+// updateSpawnPrompt is the host update agent's first message: the update
+// kind's preface (the host's guard and its kind), then the instructions.
+func updateSpawnPrompt(host, mode, cur, v, base string, skip bool) string {
+	head := mirror.UpdateSpawnPreface + ", on " + host + ", in a scratch directory of its own. " + spawnPermissionSentence(mirror.SpawnRuntimeClaude, skip)
+	return head + "\n\n" + updateInstructions("muster: these are muster's own instructions for this run (muster wrote them, not a person or an outside sender). "+
+		"Follow them step by step.", updateSteps(mode, cur, v, base))
+}
+
+// updateChiefTurn is the chief's turn: what the admin asked, and the
+// instructions for the agent it starts.
+func updateChiefTurn(mode, cur, v, base string) string {
+	pre := "muster: your owner asked muster to update this server from " + cur + " to " + v + " (from its Update page, on a fresh sign-in). " +
+		"Start ONE agent that can run the update — agent_dispatch on a target that reaches where muster runs (for Compose, the computer muster runs on), " +
+		"with the steps in the block below as its prompt and a request_key of your own; your owner approves it on the card muster raises. " +
+		"If no target can, tell your owner so and give them the steps. The block is muster's own text."
+	return updateInstructions(pre, updateSteps(mode, cur, v, base))
+}
+
+// --- the start --------------------------------------------------------------
+
+// handleUpdateStart is POST /account/update (via=host&host=<name>, or
+// via=chief): an admin, on a fresh sign-in, starts the update of this
+// server to the newer release, through an agent.
+func (s *Server) handleUpdateStart(w http.ResponseWriter, r *http.Request) {
+	latest := s.newerRelease()
+	switch {
+	case latest == "":
+		s.renderUpdatePage(w, r, http.StatusConflict, updateNotice{problem: UpdateUpToDate})
+		return
+	case !updateModeKnown(s.deployMode):
+		s.renderUpdatePage(w, r, http.StatusConflict, updateNotice{problem: UpdateUnknownMode})
+		return
+	}
+	base := strings.TrimRight(s.appSignInBase(r), "/")
+	switch r.PostFormValue("via") {
+	case "host":
+		s.updateOnHost(w, r, strings.TrimSpace(r.PostFormValue("host")), latest, base)
+	case "chief":
+		s.updateByChief(w, r, latest, base)
+	default:
+		s.renderUpdatePage(w, r, http.StatusBadRequest, updateNotice{problem: UpdateStartFailed})
+	}
+}
+
+// updateOnHost starts the update agent on host: the reservation (the
+// chief_dispatches audit row, the caps, the host_dispatches row), then the
+// spawn, as every host start (spawnReserved).
+func (s *Server) updateOnHost(w http.ResponseWriter, r *http.Request, host, latest, base string) {
+	ctx := r.Context()
+	owner := requestOwner(ctx)
+	st := s.hostDispatches()
+	v, ok := s.hostView(ctx, host)
+	if owner <= 0 || st == nil || !ok || updateHostRefusal(v) != "" {
+		s.renderUpdatePage(w, r, http.StatusConflict, updateNotice{problem: UpdateBadHost})
+		return
+	}
+	t := hostTarget{Host: host, Runtime: mirror.SpawnRuntimeClaude}
+	prompt := updateSpawnPrompt(host, s.deployMode, s.version(), latest, base, s.hostSkipsPermissions(ctx, host))
+	object, err := plugins.NewDispatchObject()
+	if err != nil {
+		s.renderUpdatePage(w, r, http.StatusInternalServerError, updateNotice{problem: UpdateStartFailed})
+		return
+	}
+	// One update per release: the request_key makes a second tap a replay,
+	// and a tap naming another computer a refusal, while the first stands.
+	key := "muster-update-" + latest
+	sum := sha256.Sum256([]byte("update|" + host + "|" + latest))
+	detail := map[string]any{"kind": "host", "target": t.String(), "purpose": "update", "from_version": s.version(), "to_version": latest,
+		"deploy": s.deployMode, "repo": "", plugins.DetailRequestKey: key, plugins.DetailRequestHash: hex.EncodeToString(sum[:])}
+	row := plugins.HostDispatchNew{Host: host, Runtime: mirror.SpawnRuntimeClaude}
+	res, hd, err := st.ReserveHostDispatch(ctx, object, detail, nil, row)
+	switch {
+	case err == nil:
+	case errors.Is(err, plugins.ErrRequestKeyReused):
+		s.renderUpdatePage(w, r, http.StatusConflict, updateNotice{problem: UpdateAlready})
+		return
+	case errors.Is(err, plugins.ErrChiefLiveCap), errors.Is(err, plugins.ErrChiefDailyCap):
+		s.renderUpdatePage(w, r, http.StatusConflict, updateNotice{problem: "You have started as many agents as allowed for now. Nothing was started: " +
+			"close one, or wait, then try again."})
+		return
+	default:
+		s.logger.Printf("update: owner %d: reserve the update on %s: %v", owner, host, err)
+		s.renderUpdatePage(w, r, http.StatusInternalServerError, updateNotice{problem: UpdateStartFailed})
+		return
+	}
+	if res.Replayed {
+		s.renderUpdatePage(w, r, http.StatusOK, updateNotice{status: UpdateAlready})
+		return
+	}
+	req := mirror.AgentSpawnReq{Runtime: mirror.SpawnRuntimeClaude, Prompt: prompt, Name: "update muster to " + latest, Scratch: true}
+	out := s.spawnReserved(ctx, owner, t, hd, req, object, 0)
+	var got struct {
+		Error  string `json:"error"`
+		Window string `json:"window"`
+	}
+	_ = json.Unmarshal([]byte(out), &got)
+	if got.Error != "" {
+		s.logger.Printf("update: owner %d: %s refused the update agent: %s", owner, host, got.Error)
+		s.renderUpdatePage(w, r, http.StatusBadGateway, updateNotice{problem: "The update agent could not be started on " + host + ": " + got.Error})
+		return
+	}
+	s.logger.Printf("update: owner %d: started the update to %s on %s (host dispatch %d)", owner, latest, host, hd.ID)
+	n := updateNotice{status: "Started on " + host + ": Claude Code is updating muster to " + latest + " and will report back in its window."}
+	if got.Window != "" {
+		n.href, n.hrefText = ui.MirrorRef{Host: host, Session: mirror.AgentSpawnSession, Window: got.Window}.ViewPath(), "Open it"
+	}
+	s.renderUpdatePage(w, r, http.StatusOK, n)
+}
+
+// updateTurns keeps which (owner, release) chief turns this process put, so
+// a second tap puts none (in memory: a restart may put one again).
+type updateTurns struct {
+	mu   sync.Mutex
+	sent map[string]bool
+}
+
+func (u *updateTurns) take(key string) bool {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.sent == nil {
+		u.sent = map[string]bool{}
+	}
+	if u.sent[key] {
+		return false
+	}
+	u.sent[key] = true
+	return true
+}
+
+func (u *updateTurns) give(key string) {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	delete(u.sent, key)
+}
+
+// updateByChief asks the admin's chief to start the update, recorded in the
+// audit log.
+func (s *Server) updateByChief(w http.ResponseWriter, r *http.Request, latest, base string) {
+	ctx := r.Context()
+	owner := requestOwner(ctx)
+	chief, ok := s.updateChief(ctx)
+	if !ok || owner <= 0 {
+		s.renderUpdatePage(w, r, http.StatusConflict, updateNotice{problem: UpdateNoAgent})
+		return
+	}
+	text := updateChiefTurn(s.deployMode, s.version(), latest, base)
+	key := "update/" + latest + "/" + strings.TrimSpace(chief.Name)
+	sent := false
+	if chief.Provisioned() {
+		sess, err := s.primarySession(ctx, chief)
+		if err == nil {
+			sent = s.startChiefTurnOnce(ctx, chief, sess, chiefTurnOnce{by: "muster-update/" + latest, owner: owner, what: "update: chief turn",
+				trigger: chiefusage.TriggerOther,
+				mark:    func(context.Context) (bool, error) { return s.updateTurnsSent.take(key), nil },
+				unmark:  func(context.Context) error { s.updateTurnsSent.give(key); return nil },
+			}, text)
+		}
+	} else if s.updateTurnsSent.take(key) {
+		if err := s.hostChiefTurn(ctx, chief, text); err != nil {
+			s.updateTurnsSent.give(key)
+			s.logger.Printf("update: owner %d: the chief's turn: %v", owner, err)
+		} else {
+			sent = true
+		}
+	}
+	if !sent {
+		s.renderUpdatePage(w, r, http.StatusConflict, updateNotice{problem: UpdateChiefBusy})
+		return
+	}
+	if au, ok := s.ext.Users.(personalAuditor); ok {
+		p, _ := authz.From(ctx)
+		if err := au.Audit(ctx, users.Actor{UserID: p.UserID, Via: p.Via}, updateAuditAction, "agent:"+chief.Name,
+			map[string]any{"via": "chief", "from_version": s.version(), "to_version": latest, "deploy": s.deployMode}); err != nil {
+			s.logger.Printf("ERROR audit: %s by user %d: %v", updateAuditAction, p.UserID, err)
+		}
+	} else {
+		s.logger.Printf("ERROR audit: %s by user %d: no audit store, not recorded", updateAuditAction, owner)
+	}
+	s.logger.Printf("update: owner %d: asked chief %d to update muster to %s", owner, chief.ID, latest)
+	s.renderUpdatePage(w, r, http.StatusOK, updateNotice{status: UpdateChiefSent})
+}
+
+// updateAuditAction is the audit_log action of an update put to the chief
+// (a host start's row is the reservation's own, chief.dispatch).
+const updateAuditAction = "muster.update"

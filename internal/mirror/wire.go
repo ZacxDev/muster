@@ -559,6 +559,13 @@ type Msg struct {
 	// Backward-compatible both ways: an older muster ignores it, and an older
 	// host's windows simply cannot be shared.
 	TmuxServer string `json:"tmuxServer,omitempty"`
+	// Build (hello only) is the muster-mirror release the host runs, as its
+	// -version prints it ("0.413.0", or "dev" for an unstamped build;
+	// CleanBuild). Display only: the sidebar's "older muster-mirror" count
+	// (internal/api updates.go) compares it with the server's. A host older
+	// than this field sends none, which is itself older than every server
+	// that reads it. Backward-compatible both ways.
+	Build string `json:"build,omitempty"`
 	// Window (open, watch, paste) is the tmux window id (Window.ID) the request
 	// is for, within Session. Empty — every request before this field existed,
 	// and every request to a per-session host — is the session's ACTIVE window.

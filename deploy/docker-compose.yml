@@ -262,6 +262,10 @@ services:
       MUSTER_USAGE_PING: ${MUSTER_USAGE_PING:-}
       DO_NOT_TRACK: ${DO_NOT_TRACK:-}
       MUSTER_DEPLOY_MODE: compose
+      # The update check (docs/upgrading.md): every 6 hours, one plain request
+      # to GitHub for the latest release. ON unless .env says
+      # MUSTER_UPDATE_CHECK=off or DO_NOT_TRACK=1.
+      MUSTER_UPDATE_CHECK: ${MUSTER_UPDATE_CHECK:-}
 
       # ---- optional: every value below is empty unless .env sets it --------
       # docs/features.md names what each feature needs; .env.example has every

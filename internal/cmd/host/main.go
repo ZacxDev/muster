@@ -560,7 +560,7 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		}
 	}
 	c, err := newMirrorClient(mirrorhost.Config{
-		URL: *url, Token: token, AttemptCode: attemptCode, Host: *host, Backend: backend, Codenames: codenames,
+		URL: *url, Token: token, AttemptCode: attemptCode, Host: *host, Backend: backend, Codenames: codenames, Build: buildRevision,
 		Interactive: *interactive, OpenCodeSend: *openCodeSend, AllowHTTP: *allowHTTP, Logger: logger,
 		ResumeSpawn: *resumeSpawn, ResumeSession: *resumeSession, ResumeClaude: *resumeClaude,
 		AgentSpawn:    spawnCfg,

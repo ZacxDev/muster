@@ -61,6 +61,7 @@ var apiNavWriters = []string{
 	"renderTeamConnectors",         // /teams/{id}/connectors (the team agents' connector requests, 4.8)
 	"renderTeamHosts",              // /teams/{id}/hosts (a team's host tokens, phase 2b.2)
 	"renderTeamPlugins",            // /teams/{id}/plugins (a team's viewer plugins, 2b.3b)
+	"renderUpdatePage",             // /account/update (an admin's update page, updates.go)
 	"handleAgentRotateCredentials", // a rotation's outcome page (team_admin.go)
 	"renderOfficerSpawns",          // /officers/spawns (host officer spawns and their team lend)
 	"handleContentEntryDetail",     // /plugins/content-entries/{id} (one content entry, from an officer's Content tab)
@@ -411,6 +412,7 @@ var apiNavSecret = map[string]bool{
 	"renderTeamHosts":              true,  // shows a minted team host token once
 	"renderAccountHosts":           true,  // takes a join code, which with its machine's binding collects a host token
 	"renderTeamPlugins":            true,  // shows a minted team viewer plugin token once
+	"renderUpdatePage":             false, // versions and commands, no secret
 	"writeAdminDocument":           true,  // shows reset and invite links once
 	"renderCredentials":            true,  // takes a Claude OAuth token / an OpenRouter key
 	"renderAccountPasskeys":        true,  // runs passkey ceremonies

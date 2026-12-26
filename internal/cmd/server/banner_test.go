@@ -298,6 +298,9 @@ var bannerLedger = []string{
 	// deploy mode <mode> …)` or `usage ping: OFF (<why>)`
 	// (TestTheBannerAndRegistrySayWhetherTheUsagePingRuns).
 	envUsagePing,
+	// The update check: `update check: ON — … to <host> …` or `update check:
+	// OFF (<why>)` (TestTheBannerAndRegistrySayWhetherTheUpdateCheckRuns).
+	envUpdateCheck,
 	// The Agents list's Idle section: one line in both directions (ON with the
 	// threshold / OFF).
 	envAgentsIdleAfter,
@@ -523,6 +526,8 @@ var bannerExempt = map[string]string{
 		"yields is announced on that variable's own line (the single sign-on line, ON or OFF); an unreadable file refuses boot",
 	envUsagePingURL: "the collector's host is printed on the `usage ping: ON` line, whichever URL is in force (the default's " +
 		"or this one's); off, nothing is sent, so where it would go is not the state — and a malformed URL refuses boot",
+	envUpdateCheckURL: "the host asked is printed on the `update check: ON` line, whichever URL is in force (GitHub's or this " +
+		"one's); off, nothing is asked, so where it would go is not the state — and a malformed URL refuses boot",
 	envUsagePingDeploy: "set by deploy/docker-compose.yml, never by an operator: its value is printed on the `usage ping: ON` " +
 		"line as the deploy mode; off, it is not sent",
 	envMorningReportTZ: "printed with its value on the `morning report: ON` line; off, the report does not run, and a bad value " +
@@ -952,7 +957,7 @@ func bannerBothDirections(t *testing.T) (onOut, offOut string) {
 		OfficerAutoRestart: officers.AutoRestart{After: 7 * time.Minute, MaxPerDay: 3},
 		// The usage ping: on here (with the pool below); undecided, so off,
 		// in the OFF render.
-		UsagePing: usageping.Decision{On: true},
+		UsagePing: usageping.Decision{On: true}, UpdateCheck: usageping.Decision{On: true},
 
 		AgentProvisioner: provisionerNoop,
 		AgentImageRepo:   "registry.example.test/muster/agent-runtime",

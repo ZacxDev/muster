@@ -63,6 +63,7 @@ GET /account/passkeys
 GET /account/passkeys/proof/status
 GET /account/teams
 GET /account/tokens
+GET /account/update
 GET /admin/apps
 GET /admin/invites
 GET /admin/teams
@@ -326,6 +327,7 @@ POST /account/suggest
 POST /account/teams/{id}/notify
 POST /account/tokens
 POST /account/tokens/{id}/revoke
+POST /account/update
 POST /admin/apps
 POST /admin/apps/{id}/rotate
 POST /admin/apps/{id}/uninstall

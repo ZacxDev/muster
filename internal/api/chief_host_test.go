@@ -920,7 +920,11 @@ func TestTheHostChiefSeamsAreALedger(t *testing.T) {
 	// alone: the plugin deliverer (wired in UseExtensions, a method value) and
 	// a session's question. Never the hook token's `muster chief ask` door
 	// (round 0, D1): TestTheHookTokenNeverTypesIntoAHostChief.
-	assertCallers(t, ".", "hostChiefTurn", []string{"chief_host_turns.go:putQuestionToHostChief"})
+	// And an ADMIN's "Update with an agent" put to their own chief on a host
+	// (updates.go updateByChief): an admin's route on a fresh sign-in
+	// (requireAdminRole, updateStartGate), muster's own fenced text, once per
+	// release.
+	assertCallers(t, ".", "hostChiefTurn", []string{"chief_host_turns.go:putQuestionToHostChief", "updates.go:updateByChief"})
 	assertCallers(t, ".", "putQuestionToHostChief", []string{"chief_ask_tool.go:putQuestionToChief"})
 	assertCallers(t, ".", "toolChiefRestartOnHost", []string{"chief_restart_tool.go:toolChiefRestart"})
 	// PR 5c: the move hands a chief no longer in a container back to it.

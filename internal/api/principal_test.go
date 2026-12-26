@@ -504,6 +504,10 @@ var routeVias = map[authz.Via][]string{
 		"PUT /api/instance/theme",
 		// …and the page they are set on (appearance.go): requireAdminRole.
 		"GET /account/appearance",
+		// The update page and its start (updates.go): requireAdminRole, the
+		// start also on a fresh sign-in.
+		"GET /account/update",
+		"POST /account/update",
 		"POST /admin/users/{id}/enable",
 		"POST /admin/users/{id}/reset-link",
 		"POST /admin/users/{id}/role",

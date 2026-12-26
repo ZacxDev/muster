@@ -81,6 +81,10 @@ type HostView struct {
 	// TmuxServer is the tmux server identity a CONNECTED host reports
 	// (Msg.TmuxServer), "" for none and for an offline host.
 	TmuxServer string
+	// Build is the muster-mirror release a CONNECTED host said it runs
+	// (Msg.Build, CleanBuild): "" for none — a host older than the field —
+	// and for an offline host. Display only.
+	Build string
 	// Owner is the user (a person, or a team) whose host this is: the owner
 	// half of the hub's (owner, host) key. Two entries named alike are two
 	// owners' hosts (Service.VisibleHosts), and a caller acts on one by its
@@ -455,6 +459,9 @@ type hostConn struct {
 	// tmuxServer is the tmux server identity the host last reported
 	// (Msg.TmuxServer, CleanTmuxServer), "" for none.
 	tmuxServer string
+	// build is the muster-mirror release the hello named (Msg.Build,
+	// CleanBuild), "" for none.
+	build string
 	// catalogReport: the host advertised Msg.CatalogReport and speaks v2.
 	catalogReport bool
 	// cairnReport: the host advertised Msg.CairnReport and speaks v2.
@@ -598,7 +605,7 @@ func (h *Hub) Hosts(owner int64) []HostView {
 			StatusReport: hc.statusReport, AskAnswer: hc.askAnswer, AskCancel: hc.askCancel, ResumeSpawn: hc.resumeSpawn, AgentSpawn: slices.Clone(hc.agentSpawn), AgentSpawnSkipPermissions: hc.agentSpawnSkip, AgentSpawnClones: hc.agentSpawnClones, AgentClose: hc.agentClose,
 			SpawnReady:     hc.spawnReady.clone(),
 			OpenCodeAnswer: hc.runtimeAnswers[RuntimeOpenCode], OpenCodeSend: hc.gatedSends[RuntimeOpenCode],
-			OpenCodeForms: hc.openCodeForms && hc.version >= 2, TmuxServer: hc.tmuxServer})
+			OpenCodeForms: hc.openCodeForms && hc.version >= 2, TmuxServer: hc.tmuxServer, Build: hc.build})
 		hc.mu.Unlock()
 	}
 	now := h.now()
@@ -883,6 +890,7 @@ func (h *Hub) ServeConnMarking(ctx context.Context, owner int64, host string, ws
 	hc.sessions, hc.windows, hc.claude, hc.labels, hc.activity = hc.list(hello, h.now().Unix())
 	hc.hostLimit = CleanHostLimit(hello.HostLimit)
 	hc.tmuxServer = CleanTmuxServer(hello.TmuxServer)
+	hc.build = CleanBuild(hello.Build)
 	h.observe(owner, host, hc.windows, h.now())
 	if hc.version >= 2 {
 		// A read-only host cannot be pasted into whatever it claims.

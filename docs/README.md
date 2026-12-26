@@ -90,6 +90,7 @@ it off. The full list of features, with every `.env` line, is
 - [features.md](features.md) — every optional feature: what it needs, the `.env` lines that turn it on, and how to check it is on
 - [configuration.md](configuration.md) — every environment variable, checked by a test
 - [usage-ping.md](usage-ping.md) — the anonymous daily usage ping: exactly what is sent, how often, where, what the collector keeps, and how to turn it off
+- [upgrading.md](upgrading.md) — the version shown in the menu, the update check (what it asks GitHub, how to turn it off), and updating muster: by an agent from the Update page, or by hand per install
 - [demo.md](demo.md) — a public demo with invented content (`muster server demo-seed`): the guard, reset/ensure/ask, a CronJob, and the settings a demo keeps off
 - [telemetry.md](telemetry.md) — tracing an open from the browser to the host: the hops, the spans, the metrics, the log line, and what to set
 - [auth.md](auth.md) — password or GoTrue sign-in, passkeys, invites, API tokens

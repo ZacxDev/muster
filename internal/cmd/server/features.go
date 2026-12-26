@@ -311,6 +311,14 @@ func featureCatalog() []features.Feature {
 			Description: "An anonymous daily heartbeat: a random install id, the version, deploy mode, OS and banded host and agent counts (docs/usage-ping.md). On by default; " + envUsagePing + "=off or DO_NOT_TRACK=1 turns it off.",
 			Note:        "on by default: remove " + envUsagePing + "=off and DO_NOT_TRACK from .env and restart",
 			Settings:    []string{envUsagePing, envUsagePingURL}},
+		// ON BY DEFAULT, like the usage ping and with its off switches
+		// (updatecheck.go): DO_NOT_TRACK turns it off too.
+		{ID: features.UpdateCheck, Name: "Update check",
+			PlainName:   "New version check",
+			OneLine:     "Checks a few times a day whether a newer muster is out, and says so in the menu's More.",
+			Description: "Every 6 hours, a plain request to GitHub for muster's latest release, so More can say when a newer one is out (docs/upgrading.md). Nothing about this install is sent. On by default; " + envUpdateCheck + "=off or DO_NOT_TRACK=1 turns it off.",
+			Note:        "on by default: remove " + envUpdateCheck + "=off and DO_NOT_TRACK from .env and restart",
+			Settings:    []string{envUpdateCheck, envUpdateCheckURL}},
 	}
 }
 
@@ -717,6 +725,7 @@ func (a *app) featureStatuses(ext api.Extensions, port router.Port) map[string]f
 	}
 	st[features.Officers] = pick(len(c.Officers) > 0 || a.pool != nil, false, officersOn, "", envOfficers+" declares none, and there is no database to declare one in")
 	st[features.UsagePing] = usagePingStatus(c, a.pool != nil)
+	st[features.UpdateCheck] = updateCheckStatus(c)
 
 	for id, s := range st {
 		s.Reason = c.redact(s.Reason)
