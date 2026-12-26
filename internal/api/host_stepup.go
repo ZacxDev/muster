@@ -187,6 +187,7 @@ var hostStepUpExempt = map[string]string{
 	// mislabel that one session's tasks, never act as the owner.
 	trackTaskTool:                 "the session's own declared tasks (untrusted data; no owner authority)",
 	pageShareRequestTool:          "on a machine this gate covers it always asks the owner for a link, whatever their pages setting says (pageShareGoesLive), so their tap decides",
+	pageCapsRequestTool:           "it only asks: every capability request files an owner card (or waits on a team page's screen), and only the owner's own door grants it (pageCapsForAnswer)",
 	pageResponsesTool:             "a read of the session's own page",
 	pageLinkRevokeTool:            "revokes a link of the session's own page",
 	pageAssetUploadTool:           "an image or video for the session's own page (shown once a version of it uses it)",
