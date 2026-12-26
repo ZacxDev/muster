@@ -399,9 +399,24 @@ func pageActor(ctx context.Context) int64 {
 func pageCapsSectionHTML(id int64, st pages.CapState, manage bool, now time.Time) string {
 	esc := html.EscapeString
 	base := pagePath(id)
+	// 🔴 A PAGE WITH NOTHING GRANTED AND NOTHING ASKED SAYS ONE WORD: the
+	// screen draws a thing only when there is one (pages-declutter.spec.ts
+	// caps its words), so the section is then a closed "Capabilities" the
+	// owner opens to grant — and, for a reader who may not, nothing at all.
+	quiet := st.Granted.Empty() && st.Request == nil && len(st.Log) == 0
+	if quiet && !manage {
+		return ""
+	}
 	var b strings.Builder
-	b.WriteString(`<section id="capabilities" class="flex flex-col gap-2" data-page-caps>
-<div class="flex items-center gap-1"><h2 class="text-sm font-semibold text-fg">Capabilities</h2>` +
+	if quiet {
+		b.WriteString(`<details id="capabilities" data-page-caps><summary class="press flex min-h-[44px] cursor-pointer list-none items-center text-sm text-fg2 [&::-webkit-details-marker]:hidden" data-page-caps-summary>Capabilities</summary>
+<div class="flex flex-col gap-2">
+`)
+	} else {
+		b.WriteString(`<section id="capabilities" class="flex flex-col gap-2" data-page-caps>
+`)
+	}
+	b.WriteString(`<div class="flex items-center gap-1"><h2 class="text-sm font-semibold text-fg">Capabilities</h2>` +
 		ui.InfoSheetHTML(ui.InfoSheet{ID: "page-caps-about", Label: "About capabilities", Heading: "Capabilities",
 			Lead: "A page runs in a sandbox: no network, no eval, no WebAssembly, no workers, no fullscreen, no downloads. Its agent can ask for more; " +
 				"nothing changes until you grant it, and a change applies the next time the page is opened. A share link's viewer never gets the camera, the microphone or trusted sends."}) + `</div>
@@ -474,7 +489,12 @@ func pageCapsSectionHTML(id int64, st pages.CapState, manage bool, now time.Time
 		b.WriteString(`</ul></details>
 `)
 	}
-	b.WriteString(`</section>
+	if quiet {
+		b.WriteString(`</div></details>
 `)
+	} else {
+		b.WriteString(`</section>
+`)
+	}
 	return b.String()
 }
