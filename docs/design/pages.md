@@ -46,7 +46,7 @@ questions, upload things, fill out a form etc."*
 - **Hosting websites.** A page is small (512 KiB), self-contained, and has no
   external network. No custom domains.
 
-  > **As built (capabilities, migration 0260):** this non-goal is narrowed on
+  > **As built (capabilities, migration 0261):** this non-goal is narrowed on
   > purpose. A page still starts self-contained with no network, but its
   > OWNER can grant it, per page, network to named https origins, WebAssembly,
   > eval, workers, fullscreen, pointer lock and downloads, and in the owner's
