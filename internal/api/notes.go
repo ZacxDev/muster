@@ -168,6 +168,15 @@ func (s *Server) taskCardView(ctx context.Context, n notes.Note) ui.TaskCardView
 	return v
 }
 
+// withStartAgent is v with its detail shape's Start agent form
+// (task_start_agent.go), read only for the detail shape: the board draws none.
+func (s *Server) withStartAgent(ctx context.Context, v ui.TaskCardView) ui.TaskCardView {
+	if v.Detail {
+		v.StartAgent = s.taskStartAgentView(ctx, v.Note, v.Agent != nil)
+	}
+	return v
+}
+
 // agentBrief projects a stored agent into the minimal linked-agent view a task
 // card renders (id, slug name, display name, stored status) plus its latest
 // session id (0 for none), which the card's "Open chat" link names.
@@ -2192,6 +2201,7 @@ func (s *Server) renderNoteCard(w http.ResponseWriter, r *http.Request, note not
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	v := s.taskCardView(r.Context(), note)
 	v.Detail = rendersInDetailShape(r, note.ID)
+	v = s.withStartAgent(r.Context(), v)
 	if err := ui.RenderNoteCard(w, v); err != nil {
 		s.logger.Printf("notes: render card: %v", err)
 	}
@@ -2244,6 +2254,10 @@ func (s *Server) handleTaskDetail(w http.ResponseWriter, r *http.Request) {
 	}
 	view := s.taskCardView(r.Context(), note)
 	view.Detail = true
+	view = s.withStartAgent(r.Context(), view)
+	// The Start agent form's "Confirm it's you" (task_start_agent.go).
+	view.StepUp = s.stepUpView(r)
+	view.StepUp.Why = TaskStartAgentStepUpWhy()
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := ui.RenderTaskDetail(w, view, s.navFeatures(r)); err != nil {
 		s.logger.Printf("notes: render task detail %d: %v", id, err)

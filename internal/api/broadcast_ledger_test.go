@@ -208,6 +208,9 @@ func TestEveryBroadcastCallSiteIsClassified(t *testing.T) {
 		// decideConnectorGrant's approval is.
 		"(*Server).handleTeamStandingRevoke → broadcast(tctx)",
 		"(*Server).handleNoteEdit → broadcast(r.Context())",
+		// Start agent on a task's page (task_start_agent.go): the owner's own
+		// session request, its own task.
+		"(*Server).handleTaskStartAgent → broadcast(ctx)",
 		"(*Server).handleNoteTagAdd → broadcast(r.Context())",
 		"(*Server).handleNoteTagRemove → broadcast(r.Context())",
 		"(*Server).handleTaskMerge → broadcast(r.Context())",

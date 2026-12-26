@@ -164,8 +164,11 @@ var uiExempt = map[string]exemption{
 	"settings.go SettingsTileNode t.Title":          {2, whyStatic},
 	"settings.go SettingsTileNode t.Description":    {2, whyStatic},
 	"settings.go tileOf p.Title":                    {1, whyStatic},
-	"settings.go tileOf p.Description":              {1, whyStatic},
-	"mirror_ask.go askForm o.Description":           {2, whyOption},
+	// Start agent's "Where it runs" options: muster's own words for a
+	// target (internal/api taskStartTargets), never author text.
+	"task_start_agent.go taskStartAgentBlock t.Label": {1, whyStatic},
+	"settings.go tileOf p.Description":                {1, whyStatic},
+	"mirror_ask.go askForm o.Description":             {2, whyOption},
 	// The chief's question card (owner_ask.go): an option is sent verbatim as the
 	// owner's answer, so it is shown verbatim; the decoder's reads only check it.
 	"owner_ask.go ownerAskForm o.Label":         {4, whyOption},

@@ -3228,6 +3228,52 @@ none: an action before that does not count. So a new event for a task already
 in progress is listed again until the chief routes it, and a queued event can
 reappear on the list after a later failed attempt to hand it over.
 
+### With your chief off
+
+When your chief is **turned off** (Account → Chief) or you have none, nothing
+would ever take a task event, so muster places it itself when it arrives,
+instead of queueing it for a chief:
+
+- a [claimed](tasks.md#claims) task is left alone;
+- a change to a task an agent is already working, and that a forward can
+  reach, is forwarded to that agent (the notice fenced as outside text);
+- anything else becomes **one card of muster's own** on your Asks page,
+  *"Task #N needs you: …"*, with **Start agent** and **Dismiss**. **Start
+  agent** starts an agent on the task through the same path as the task
+  page's [Start agent](tasks.md) (the hold and its approval, door
+  `owner_card`, the reservation and the caps). Where it runs is fixed when
+  the card is raised, and the card says so (*"Start agent starts one: Claude
+  Code (in the cloud), in owner/name."*): Claude Code in the cloud when this
+  server can start one, else the first place the task page offers. The card
+  is bound to the task as it was raised: a task edited since refuses the
+  start (*"the task changed since this card was raised"*). It needs a
+  **recent sign-in** in the browser (the card asks "Confirm it's you" first);
+  it is never taken from your phone (its notification and its app show
+  neither where it runs nor the task in full: open the card in muster) nor
+  from a mirrored session's `attention_answer`; and, like the task page's
+  Start agent, only for an admin or an owner listed in
+  `MUSTER_CHIEF_DISPATCH_OWNERS`: anyone else's card offers only **Dismiss**
+  and says the task stays on their board for one of their own sessions. The
+  task's hash is checked once, under the start's reservation lock, on the
+  read the agent's first message is built from. When nothing starts, the card
+  stays open and says why (a changed or gone task closes it: it could never
+  start). **Dismiss** closes the card; the task stays on the board.
+
+Such a task does not show as **Task to route**, and its event leaves the
+queue settled by muster (`settle_reason` *"muster: your chief is off — …"*):
+turning your chief on later never hands it the event again. A plugin with an
+[auto-start](#auto-start) (or a content policy that auto-starts its tasks)
+whose start did not happen gets the same card. The card is recorded as a
+`task.owner_start_card` audit row naming the ask and the task: muster acts
+on an answer only for an ask such a row names, never on an ask's words. The
+same card stands in for an [auto-start](#auto-start)'s fallback question,
+and a **Retry** of a task event while your chief is off places the task this
+way instead of being refused. Routing the task to one of your sessions from
+the card is not offered: with your chief off, any of your own mirrored
+sessions can pick the task up itself with the task tools
+([attention.md](attention.md#mirrored-claude-code-sessions)). With your chief
+on, none of this happens.
+
 ### An assigned task muster places itself
 
 The chief's turn for an `assigned` task event is formulaic. It looks for the

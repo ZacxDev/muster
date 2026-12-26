@@ -662,10 +662,17 @@ export const officerPagePassConnectPort = port + 947;
 export const officerChatUiPort = port + 948;
 export const officerChatUiConnectPort = port + 949;
 export const officerChatUiSttPort = port + 950;
+// tests/task-start-agent.spec.ts: Start agent on a task's page — its own
+// server that can start agents (the noop driver behind an agent gateway, task
+// routing on), its connect listener and its fake GitHub App. +951: clear of
+// the blocks above.
+export const taskStartAgentPort = port + 951;
+export const taskStartAgentConnectPort = port + 952;
+export const taskStartAgentFakePort = port + 953;
 // tests/pages-live.spec.ts: an open page follows a new version and its live
-// data — its own password-mode server (+951, its link key's listener +952).
-export const pagesLivePort = port + 951;
-export const pagesLiveConnectPort = port + 952;
+// data — its own password-mode server (+954, its link key's listener +955).
+export const pagesLivePort = port + 954;
+export const pagesLiveConnectPort = port + 955;
 // tests/pages-theme-width.spec.ts: a page drawn in the server's theme, full
 // width — its own password-mode server (+498, its link key's listener +499:
 // clear of the blocks above), so no other server caches the theme it saves.

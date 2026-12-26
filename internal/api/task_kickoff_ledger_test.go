@@ -77,7 +77,7 @@ const (
 var expectedTaskTextReaders = map[string]string{
 	// The doors that start an agent on a task — the text goes through the rule.
 	"toolAgentDispatch":    kickoffViaHelper, // the chief's agent_dispatch (it also names the agent from the body)
-	"toolDispatchApprove":  kickoffViaHelper, // a session's dispatch_request, approved (and the agent's name)
+	"approveHold":          kickoffViaHelper, // a held start approved: a session's dispatch_approve or the owner's Start agent (and the agent's name)
 	"autostartStart":       "names the auto-started agent from the body (dispatchDisplayName); its first message is autostartKickoff",
 	"handleAPIAgentCreate": kickoffViaHelper, // POST /api/agents with note_id (and the agent's name)
 	// The rule itself.
@@ -115,7 +115,7 @@ var expectedTaskTextReaders = map[string]string{
 // kickoff readers above, plus the host spawn, which reads no text itself.
 var expectedKickoffBuilders = map[string]bool{
 	"toolAgentDispatch":    true,
-	"toolDispatchApprove":  true,
+	"approveHold":          true,
 	"autostartKickoff":     true, // an auto-started agent's first message (plugin_autostart.go)
 	"handleAPIAgentCreate": true,
 	"spawnPromptWith":      true, // host_dispatch.go: a host-spawned session's prompt, cut to fit (spawnPromptFor's body, and a session's mirrored start's)
