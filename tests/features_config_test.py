@@ -69,6 +69,8 @@ NOT_FORWARDED = {
     "it, so .env sets MUSTER_OIDC_CLIENT_SECRET itself (forwarded)",
     "MUSTER_USAGE_PING_URL": "points the usage ping at a collector you host or a test stub; the Compose stack sends to the "
     "default collector, and MUSTER_USAGE_PING=off (which it forwards) is the switch an install needs",
+    "MUSTER_UPDATE_CHECK_URL": "points the update check at a test stub or a mirror of GitHub; the Compose stack asks GitHub "
+    "itself, and MUSTER_UPDATE_CHECK=off (which it forwards) is the switch an install needs",
     "MUSTER_CC_USAGE_POLL": "opt-in: the Claude account usage poller calls the provider's usage endpoint with every pooled "
     "account's token, so the Compose file leaves it off rather than forwarding a switch nobody set",
     "MUSTER_CC_USAGE_POLL_INTERVAL": "the usage poller's interval; refused without MUSTER_CC_USAGE_POLL, which the Compose file does not forward",

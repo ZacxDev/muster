@@ -81,6 +81,11 @@ type HostView struct {
 	// TmuxServer is the tmux server identity a CONNECTED host reports
 	// (Msg.TmuxServer), "" for none and for an offline host.
 	TmuxServer string
+	// Build is the muster-mirror release a CONNECTED host said it runs (the
+	// hello's Msg.MirrorVersion, CleanVersion): "" for none — a host older
+	// than the field — and for an offline host. Display only: the sidebar's
+	// "older muster-mirror" count (internal/api updates.go).
+	Build string
 	// Owner is the user (a person, or a team) whose host this is: the owner
 	// half of the hub's (owner, host) key. Two entries named alike are two
 	// owners' hosts (Service.VisibleHosts), and a caller acts on one by its
@@ -682,7 +687,7 @@ func (h *Hub) Hosts(owner int64) []HostView {
 			StatusReport: hc.statusReport, AskAnswer: hc.askAnswer, AskCancel: hc.askCancel, ResumeSpawn: hc.resumeSpawn, AgentSpawn: slices.Clone(hc.agentSpawn), AgentSpawnSkipPermissions: hc.agentSpawnSkip, AgentSpawnClones: hc.agentSpawnClones, AgentClose: hc.agentClose,
 			SpawnReady:     hc.spawnReady.clone(),
 			OpenCodeAnswer: hc.runtimeAnswers[RuntimeOpenCode], OpenCodeSend: hc.gatedSends[RuntimeOpenCode],
-			OpenCodeForms: hc.openCodeForms && hc.version >= 2, TmuxServer: hc.tmuxServer})
+			OpenCodeForms: hc.openCodeForms && hc.version >= 2, TmuxServer: hc.tmuxServer, Build: hc.mirrorVersion})
 		hc.mu.Unlock()
 	}
 	now := h.now()

@@ -148,7 +148,7 @@ const PluginChipSandbox = "allow-scripts allow-same-origin allow-forms allow-pop
 
 // SessionPageSandbox is the Pages tab's frame's sandbox: the owner's own view
 // of a page (muster's shell, which frames the page's content in its own
-// sandbox, pages.ContentCSP). Same-origin and scripts, as the shell needs.
+// sandbox, pages.PolicyFor). Same-origin and scripts, as the shell needs.
 // 🔴 NO allow-top-navigation OF ANY KIND, as the preview's frame
 // (TestThePanelsNewTabAndFrameAreLockedDown): the shell's own links to
 // muster's screens open in a new tab when embedded (pages.ShellView.Embed).

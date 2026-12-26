@@ -280,6 +280,10 @@ var pgBackedPackages = []string{
 	// id across restarts" and "a user's principal reads nothing" are claims
 	// about an ON CONFLICT insert and row-level security.
 	"internal/usageping",
+	// The one-update-at-a-time lock (internal/updatelock): "two admins'
+	// starts take one lock" and "a run ends once" are claims about an
+	// advisory transaction lock and audit_log rows under row-level security.
+	"internal/updatelock",
 	// The usage ping's collector: "one row per install per day", "no column
 	// for the request" and the stats' numbers are claims about an upsert,
 	// a table's columns and SQL aggregation.

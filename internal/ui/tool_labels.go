@@ -58,15 +58,16 @@ var musterToolLabels = map[string]string{
 	"notify_owner":            "Sent you a notification",
 
 	// Pages.
-	"page_create":        "Made a page",
-	"page_update":        "Updated a page",
-	"page_get":           "Read a page",
-	"page_list":          "Looked at its pages",
-	"page_responses":     "Read a page's responses",
-	"page_share_request": "Asked to share a page",
-	"page_link_revoke":   "Turned off a page link",
-	"page_asset_upload":  "Added an image or video to a page",
-	"page_asset_delete":  "Removed an image or video from a page",
+	"page_create":               "Made a page",
+	"page_update":               "Updated a page",
+	"page_get":                  "Read a page",
+	"page_list":                 "Looked at its pages",
+	"page_responses":            "Read a page's responses",
+	"page_share_request":        "Asked to share a page",
+	"page_link_revoke":          "Turned off a page link",
+	"page_capabilities_request": "Asked to let a page do more",
+	"page_asset_upload":         "Added an image or video to a page",
+	"page_asset_delete":         "Removed an image or video from a page",
 
 	// Sessions and agents.
 	"fleet_list":           "Looked over your sessions",

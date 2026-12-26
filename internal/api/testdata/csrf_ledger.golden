@@ -159,6 +159,8 @@ cookie POST /account/suggest
 cookie POST /account/teams/{id}/notify
 cookie POST /account/tokens
 cookie POST /account/tokens/{id}/revoke
+cookie POST /account/update
+cookie POST /account/update/cancel
 cookie POST /admin/apps
 cookie POST /admin/apps/{id}/rotate
 cookie POST /admin/apps/{id}/uninstall
@@ -264,6 +266,8 @@ cookie POST /officers/{officer}/resume
 cookie POST /officers/{officer}/run
 cookie POST /officers/{officer}/schedules
 cookie POST /officers/{officer}/schedules/{name}/delete
+cookie POST /pages/{id}/capabilities
+cookie POST /pages/{id}/capabilities/request
 cookie POST /pages/{id}/delete
 cookie POST /pages/{id}/links/{link}/revoke
 cookie POST /pages/{id}/rollback

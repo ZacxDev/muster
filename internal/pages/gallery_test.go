@@ -312,9 +312,9 @@ func TestAGallerysScriptIsTheSDKsOwn(t *testing.T) {
 		t.Error("a version without a gallery carries the gallery's styles")
 	}
 	// The frame and its policy are the sandbox's, gallery or not.
-	if ContentCSP != "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "+
+	if csp := NoCaps().CSP; csp != "sandbox allow-scripts allow-forms; default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "+
 		"img-src data: blob:; media-src data: blob:; font-src data:; connect-src 'none'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'" {
-		t.Errorf("the content policy changed: %s", ContentCSP)
+		t.Errorf("the content policy changed: %s", csp)
 	}
 	shell := Shell(ShellView{Title: "x", FrameSrc: "/s/T/content", Base: "/s/T", Nonce: "N1"})
 	if !strings.Contains(shell, `sandbox="allow-scripts allow-forms" referrerpolicy="no-referrer"></iframe>`) || !strings.Contains(shell, `<script nonce="N1">`) ||

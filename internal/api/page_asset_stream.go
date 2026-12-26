@@ -133,22 +133,23 @@ func parsePageMedia(sig uploads.Signer, raw string, now time.Time) (pageMediaCap
 	return c, true
 }
 
-// pageMediaStream reports whether the shell offers streams: the server can
-// mint them (an upload store, whose key signs them) and the content
-// document's policy lets its media elements play them
-// (pages.MediaStreamAllowed). 🔴 THE POLICY IS READ, NEVER WIDENED, HERE:
-// with today's content policy (media-src data: blob:) it is false, and every
-// asset is handed over whole. The per-page content policy, when it names
-// pages.MediaStreamSource, turns it on (read that policy here then).
-func (s *Server) pageMediaStream() bool {
-	return s.ext.Uploads != nil && pages.MediaStreamAllowed(pageContentPolicy())
+// pageMediaStream reports whether a view under pol (the page's own policy,
+// pages.PolicyFor of its granted capabilities: Server.pagePolicy) offers
+// streams: the server can mint them (an upload store, whose key signs them)
+// and THAT page's content policy lets its media elements play them
+// (pages.MediaStreamAllowed). 🔴 THE POLICY IS READ, NEVER WIDENED, HERE.
+// No capability names pages.MediaStreamSource yet — PolicyFor builds the CSP
+// without knowing which origin the content is served on (muster's own, or
+// the public pages listener's), and the stream source must name it — so
+// every page's policy reads false today and each asset is handed over whole;
+// a capability that adds the source turns it on for its page here.
+func (s *Server) pageMediaStream(pol pages.Policy) bool {
+	return s.ext.Uploads != nil && pages.MediaStreamAllowed(pageContentPolicy(pol))
 }
 
-// pageContentPolicy is the content document's policy the stream decision
-// reads (a var: a test names one that plays streams). 🔴 THE SEAM FOR THE
-// PER-PAGE CAPABILITIES: once a page's policy is its own, this reads THAT
-// page's policy, not the baseline.
-var pageContentPolicy = func() string { return pages.ContentCSP }
+// pageContentPolicy is the content policy the stream decision reads, of a
+// view's policy (a var: a test names one that plays streams).
+var pageContentPolicy = func(pol pages.Policy) string { return pol.CSP }
 
 func (s *Server) registerPageMediaRoutes(mux Mux) {
 	mux.HandleFunc("GET "+pages.SharePrefix+"{token}/assets/{asset}/stream", s.requirePageLink(s.handlePageLinkMediaMint))
@@ -169,7 +170,7 @@ func (s *Server) handlePageLinkMediaMint(w http.ResponseWriter, r *http.Request)
 	l, _ := pageLinkOf(r.Context())
 	// Off unless the frame may play a stream: no cap is minted that nothing
 	// could use.
-	if !s.pageMediaStream() {
+	if !s.pageMediaStream(s.pagePolicy(r.Context(), l.PageID, false)) {
 		refusePageLink(w, "asset")
 		return
 	}
@@ -186,12 +187,16 @@ func (s *Server) handlePageLinkMediaMint(w http.ResponseWriter, r *http.Request)
 // a stream cap for a video or audio asset version v of the caller's page
 // refers to, acting as the caller.
 func (s *Server) handleOwnerPageMediaMint(w http.ResponseWriter, r *http.Request) {
-	if !s.pageMediaStream() {
+	if s.ext.Uploads == nil {
 		http.NotFound(w, r)
 		return
 	}
 	a, ok := s.ownerVersionAsset(w, r)
 	if !ok {
+		return
+	}
+	if !s.pageMediaStream(s.pagePolicy(r.Context(), a.PageID, true)) {
+		http.NotFound(w, r)
 		return
 	}
 	p, _ := authz.From(r.Context())
@@ -215,7 +220,7 @@ type pageMediaCapKey struct{}
 // the handler's one read, with the cap on the context.
 func (s *Server) requirePageMediaCap(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !s.pagesOn() || !s.pageMediaStream() {
+		if !s.pagesOn() || s.ext.Uploads == nil {
 			http.NotFound(w, r)
 			return
 		}
@@ -237,6 +242,12 @@ func (s *Server) handlePageMedia(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
+	// Streams are the page's to play: its own policy, read now (a cap minted
+	// while they were on reads nothing once they are off).
+	if !s.pageMediaStream(s.pagePolicy(ctx, c.Page, c.Kind == pageMediaOwner)) {
+		http.NotFound(w, r)
+		return
+	}
 	if c.Kind == pageMediaLink {
 		l, err := s.ext.Pages.Link(ctx, c.Page, c.Ref)
 		if err != nil || l.State != pages.LinkLive || l.OwnerID != c.User {

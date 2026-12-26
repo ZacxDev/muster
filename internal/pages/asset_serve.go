@@ -165,7 +165,7 @@ func MediaStreamSource(origin string) string {
 // the SDK hands each video over whole (as a blob:), as before.
 //
 // 🔴 THE POLICY IS NOT WIDENED HERE. The content policy is its own owner's
-// (render.go ContentCSP, and the per-page capabilities built from it);
+// (capabilities.go PolicyFor, of the page's granted capabilities);
 // this only reads it, so the shell offers streams exactly when the frame
 // may play them.
 func MediaStreamAllowed(csp string) bool {

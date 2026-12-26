@@ -1418,9 +1418,11 @@ func (c *Client) spawnAgentSteps(ctx context.Context, h *hostSide, m mirror.Msg,
 		// operator's Q1): an officer with no repository, or the owner's chief
 		// (docs/design/three-components.md, "The chief on a host"), starts in
 		// <agent-spawn-dir>/scratch/<dispatch>, under every path guard below
-		// and trustSpawnedWorktree's. An agent the chief starts never does.
-		if kind != mirror.SpawnKindOfficer && kind != mirror.SpawnKindChief {
-			return w, false, true, refuseSpawn(mirror.SpawnNoRepo, "only an officer instance or the chief starts with no repository")
+		// and trustSpawnedWorktree's. So does an admin's UPDATE agent
+		// (mirror.UpdateSpawnPreface): it upgrades muster, which is no
+		// repository of the owner's. An agent the chief starts never does.
+		if kind != mirror.SpawnKindOfficer && kind != mirror.SpawnKindChief && kind != mirror.SpawnKindUpdate {
+			return w, false, true, refuseSpawn(mirror.SpawnNoRepo, "only an officer instance, the chief or an update agent starts with no repository")
 		}
 		if req.Repo != "" || req.Base != "" || req.Clone != "" || req.Runtime != mirror.SpawnRuntimeClaude {
 			return w, false, true, refuseSpawn(mirror.SpawnFailed, "a scratch spawn names no repository, base or clone, and runs claude (a muster bug)")
@@ -1912,7 +1914,9 @@ func (t Tmux) newAgentWindow(ctx context.Context, name, dir string, argv []strin
 		// may have exited since). A server started here must never load the
 		// user's tmux config (spawnRuntime: its plugins would save over and
 		// restore into the wrong server). On a running server tmux ignores -f.
-		out, err = t.runEnv(ctx, resumeEnv(), append(append([]string{spawnNoConfig[0], spawnNoConfig[1], "new-session", "-s", session}, opts...), argv...)...)
+		// It may start the server: outside muster-mirror's service
+		// (tmuxscope.go), so a restart of muster-mirror never ends it.
+		out, err = t.runServerEnv(ctx, resumeEnv(), append(append([]string{spawnNoConfig[0], spawnNoConfig[1], "new-session", "-s", session}, opts...), argv...)...)
 		if err != nil && strings.Contains(err.Error(), "duplicate session") {
 			out, err = t.runEnv(ctx, resumeEnv(), append(append([]string{"new-window", "-t", "=" + session + ":"}, opts...), argv...)...)
 		}

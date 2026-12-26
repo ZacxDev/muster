@@ -994,9 +994,11 @@ func (s *Server) actViewOnly(octx context.Context, c nudgeCandidate, d chiefnudg
 // prompt: the chief's relay and the task, never the owner's own words), so it
 // is never the owner's authority, however the transcript was read.
 // mirror.OfficerSpawnPreface opens a host officer instance's first message (its
-// kickoff), muster's text as well. retiredFleetHeaderPrefix opened the texts
-// the retired fleet proposals pasted: a transcript may still hold one.
-var nudgeInjectedPrefixes = []string{RoutedPrefacePrefix, chiefnudge.NudgeLabel, mirror.SpawnPreface, mirror.OfficerSpawnPreface, retiredFleetHeaderPrefix}
+// kickoff), muster's text as well, and mirror.UpdateSpawnPreface an admin's
+// update agent's (updates.go). retiredFleetHeaderPrefix opened the texts the
+// retired fleet proposals pasted: a transcript may still hold one.
+var nudgeInjectedPrefixes = []string{RoutedPrefacePrefix, chiefnudge.NudgeLabel, mirror.SpawnPreface, mirror.OfficerSpawnPreface, mirror.UpdateSpawnPreface,
+	retiredFleetHeaderPrefix}
 
 // retiredFleetHeaderPrefix is the attribution line the retired fleet
 // proposals (MUSTER_FLEET_ORCHESTRATION, removed) opened every paste with:
