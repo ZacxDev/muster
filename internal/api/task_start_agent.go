@@ -202,13 +202,18 @@ func (s *Server) handleTaskStartAgent(w http.ResponseWriter, r *http.Request) {
 // It answers the started agent's name, or the problem in plain words with the
 // path's own sentence as its detail.
 func (s *Server) startTaskAgent(ctx context.Context, owner int64, n notes.Note, in dispatchRequestIn) (problem, detail, agent string) {
+	return s.startTaskAgentThrough(ctx, browserDispatchDoor(), owner, n, in)
+}
+
+// startTaskAgentThrough is startTaskAgent through door (the browser's button,
+// or the owner's tap on an owner start card).
+func (s *Server) startTaskAgentThrough(ctx context.Context, door dispatchDoor, owner int64, n notes.Note, in dispatchRequestIn) (problem, detail, agent string) {
 	if in.Target == "" {
 		return taskStartNoTarget, "", ""
 	}
 	if s.ext.ChiefDispatch == nil {
 		return taskStartNoServer, "", ""
 	}
-	door := browserDispatchDoor()
 	held := s.requestHold(ctx, door, owner, in)
 	var h struct {
 		HoldID string `json:"hold_id"`

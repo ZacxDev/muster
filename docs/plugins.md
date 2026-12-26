@@ -3228,6 +3228,37 @@ none: an action before that does not count. So a new event for a task already
 in progress is listed again until the chief routes it, and a queued event can
 reappear on the list after a later failed attempt to hand it over.
 
+### With your chief off
+
+When your chief is **turned off** (Account → Chief) or you have none, nothing
+would ever take a task event, so muster places it itself when it arrives,
+instead of queueing it for a chief:
+
+- a [claimed](tasks.md#claims) task is left alone;
+- a change to a task an agent is already working, and that a forward can
+  reach, is forwarded to that agent (the notice fenced as outside text);
+- anything else becomes **one card of muster's own** on your Asks page,
+  *"Task #N needs you: …"*, with **Start agent** and **Dismiss**. **Start
+  agent** starts an agent on the task through the same path as the task
+  page's [Start agent](tasks.md) (the hold and its approval, door
+  `owner_card`, the reservation and the caps). It runs in Claude Code in the
+  cloud when this server can start one, else on the first place the task page
+  offers. It needs a **recent sign-in** in the browser (the card asks "Confirm
+  it's you" first), and it is never taken from a mirrored session's
+  `attention_answer`. When nothing starts, the card stays open and says why.
+  **Dismiss** closes the card; the task stays on the board.
+
+Such a task does not show as **Task to route**. The card is recorded as a
+`task.owner_start_card` audit row naming the ask and the task: muster acts
+on an answer only for an ask such a row names, never on an ask's words. The
+same card stands in for an [auto-start](#auto-start)'s fallback question,
+and a **Retry** of a task event while your chief is off places the task this
+way instead of being refused. Routing the task to one of your sessions from
+the card is not offered: with your chief off, any of your own mirrored
+sessions can pick the task up itself with the task tools
+([attention.md](attention.md#mirrored-claude-code-sessions)). With your chief
+on, none of this happens.
+
 ### An assigned task muster places itself
 
 The chief's turn for an `assigned` task event is formulaic. It looks for the

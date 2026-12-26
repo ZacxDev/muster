@@ -104,7 +104,7 @@ func (s *Server) requestHostHold(ctx context.Context, door dispatchDoor, owner i
 	}
 	effective := in.Repo
 	if in.TaskID > 0 {
-		n, why, err := s.holdTask(ctx, owner, in.TaskID)
+		n, why, err := s.holdTask(ctx, owner, in.TaskID, door.officerCard)
 		switch {
 		case err != nil:
 			s.logger.Printf("dispatch_request: read task %d: %v", in.TaskID, err)
@@ -244,7 +244,7 @@ func (s *Server) approveHostHold(ctx context.Context, d dispatchDoor, owner int6
 		if !onTask {
 			return nil
 		}
-		n, why, err := s.holdTask(ctx, owner, h.TaskID)
+		n, why, err := s.holdTask(ctx, owner, h.TaskID, d.officerCard)
 		switch {
 		case err != nil:
 			return err
@@ -322,7 +322,7 @@ func (s *Server) approveHostHold(ctx context.Context, d dispatchDoor, owner int6
 			where = ui.MirrorRef{Host: t.Host, Session: sess, Window: win}.ViewPath()
 		}
 	}
-	if d.door != heldDoorBrowser {
+	if !d.ownerConsent {
 		s.pushSessionHostDispatch(ctx, owner, h, t, hd.ID, where)
 	}
 	out["hold_id"] = id

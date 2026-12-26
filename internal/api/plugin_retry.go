@@ -51,6 +51,13 @@ func (s *Server) registerPluginRetryRoutes(mux Mux) {
 // ("" on success).
 func (s *Server) retryPluginMessage(ctx context.Context, id int64) (int, plugins.Message, string) {
 	if _, err := s.turnChief(ctx); err != nil {
+		// A task event with the chief off (or none): muster places it itself,
+		// as a new one is placed (owner_start_card.go), instead of refusing.
+		if errors.Is(err, ErrChiefOff) || errors.Is(err, ErrNoChief) {
+			if code, m, why, ok := s.retryTaskEventWithoutChief(ctx, id); ok {
+				return code, m, why
+			}
+		}
 		if errors.Is(err, ErrChiefOff) {
 			return http.StatusConflict, plugins.Message{}, "Your chief is turned off (Account → Chief), so there is nothing to deliver it to."
 		}

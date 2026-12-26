@@ -1469,8 +1469,16 @@ officer may hand it to its owner's **chief**:
   **this officer filed** that is live and not complete — any other task
   answers "no such task". A task is handed off **at most once**, and an
   officer hands off **at most 3 a day**. Each hand-off is audited
-  (`officer.task.handoff`, naming the instance). It needs the owner's chief
-  to be running; with none, the task simply stays on the board.
+  (`officer.task.handoff`, naming the instance). With the owner's chief
+  **off** (or none), the hand-off is not refused: muster records it,
+  stamped delivered (it is never held for a chief), and puts the task to
+  the owner on **one card of its own**, with **Start agent** and **Dismiss**
+  ([plugins.md](plugins.md#with-your-chief-off)). **Start agent** starts an
+  agent on the officer's `target` and `repo` when it named them, otherwise
+  on muster's first target. The card counts as the owner's card, so the
+  officer's task may start from it, under the officer lane's caps.
+  On a server without the task-routing ledger the hand-off is refused as
+  before, and the task stays on the board.
 - muster puts the hand-off to the chief **once**, as a turn in its default
   session: muster's own words (which officer, which task, what to do), then,
   fenced as data, the task's title and the officer's why. While the chief is
