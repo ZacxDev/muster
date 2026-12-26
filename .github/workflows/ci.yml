@@ -896,9 +896,8 @@ jobs:
       # A page's field microphone, the shell's half (the rendered script,
       # e2e/testdata/pages-field-mic-shell.js, kept current by internal/pages
       # TestTheFieldMicShellFixtureIsCurrent): only exactly {toggle:true}
-      # presses the recorder; state, note and transcript go back. And the
-      # Feedback panel's "Transcribe & send" (e2e/testdata/pages-feedback-shell.js,
-      # TestTheFeedbackShellFixtureIsCurrent). Node only, < 1 s.
+      # presses the recorder; state, note and transcript go back. Node only,
+      # < 1 s.
       - name: a page's field mic takes only its toggle
         if: ${{ !cancelled() && strategy.job-index == 0 }}
         run: node --test e2e/pages-field-mic-shell.test.mjs
