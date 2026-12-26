@@ -471,7 +471,7 @@ func TestTheReportedFingerprintIsTheScrubbedOnes(t *testing.T) {
 	ctx := context.Background()
 	msg := func(host string) string { return "dial tcp: lookup " + host + " on [::1]:53: no such host" }
 	_, _ = m.Record(ctx, []Event{
-		{At: t0, Source: SourceMirror, Kind: "mirror.tunnel.connect", Message: msg("zachs-laptop"), Location: "mirrorhost.(*Client).Run", Version: "v1"},
+		{At: t0, Source: SourceMirror, Kind: "mirror.tunnel.connect", Message: msg("jdoes-laptop"), Location: "mirrorhost.(*Client).Run", Version: "v1"},
 		{At: t0, Source: SourceMirror, Kind: "mirror.tunnel.connect", Message: msg("acme-payroll"), Location: "mirrorhost.(*Client).Run", Version: "v1"},
 	})
 	rows, _ := m.Rows(ctx, time.Time{}, 0)
@@ -482,11 +482,11 @@ func TestTheReportedFingerprintIsTheScrubbedOnes(t *testing.T) {
 	if len(errs) != 1 || errs[0].Count != 2 {
 		t.Fatalf("reported %+v; want one error counted twice", errs)
 	}
-	want := Fingerprint("mirror.tunnel.connect", Scrub(msg("zachs-laptop")), ScrubLocation("mirrorhost.(*Client).Run"))
+	want := Fingerprint("mirror.tunnel.connect", Scrub(msg("jdoes-laptop")), ScrubLocation("mirrorhost.(*Client).Run"))
 	if errs[0].Fingerprint != want || errs[0].Fingerprint == rows[0].Fingerprint || errs[0].Fingerprint == rows[1].Fingerprint {
 		t.Errorf("reported fingerprint %s; want %s, and neither local one", errs[0].Fingerprint, want)
 	}
-	if strings.Contains(errs[0].Message, "zachs") || strings.Contains(errs[0].Message, "payroll") {
+	if strings.Contains(errs[0].Message, "jdoes") || strings.Contains(errs[0].Message, "payroll") {
 		t.Errorf("message %q", errs[0].Message)
 	}
 }
@@ -528,12 +528,12 @@ func TestAProbeThatTheBudgetRefusesEvictsNobody(t *testing.T) {
 func TestTheIntakeStoresItsOwnFingerprint(t *testing.T) {
 	in := &MemIntake{}
 	_, err := in.Take(context.Background(), Batch{Format: ReportFormat, InstallID: strings.Repeat("a", 32), Errors: []ReportedError{{
-		Fingerprint: "ffffffffffffffff", Source: SourceServer, Kind: "k", Location: "internal/x.f", Message: "lookup zachs-laptop: no such host", Count: 1}}}, t0)
+		Fingerprint: "ffffffffffffffff", Source: SourceServer, Kind: "k", Location: "internal/x.f", Message: "lookup jdoes-laptop: no such host", Count: 1}}}, t0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	rows, _ := in.Rows(context.Background(), time.Time{})
-	if want := SharedFingerprint("k", "lookup zachs-laptop: no such host", "internal/x.f"); len(rows) != 1 || rows[0].Fingerprint != want {
+	if want := SharedFingerprint("k", "lookup jdoes-laptop: no such host", "internal/x.f"); len(rows) != 1 || rows[0].Fingerprint != want {
 		t.Errorf("rows %+v; want the fingerprint %s", rows, want)
 	}
 }
