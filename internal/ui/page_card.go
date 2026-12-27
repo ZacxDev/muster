@@ -226,6 +226,19 @@ func PageShareQuietButton(id int64, title, shareURL string, reusable bool) g.Nod
 	return pageShareForm(id, pageCardTitle(title), shareURL, reusable, pageButtonQuiet)
 }
 
+// PageShareIconButton is PageShareButton drawn as its icon alone, for the
+// owner's page view's header (internal/pages Shell, whose stylesheet draws it:
+// it loads none of the app's). Its name is every Share button's, and its
+// tooltip says Share; what a Share did is pageShareJS's toast, as everywhere.
+func PageShareIconButton(id int64, title, shareURL string, reusable bool) g.Node {
+	return pageShareForm(id, pageCardTitle(title), shareURL, reusable, "", g.Attr("title", "Share"), g.Raw(pageShareIcon))
+}
+
+// pageShareIcon is an arrow out of a box, drawn as the header's other icon is
+// (pages.sessionIcon's grid and stroke).
+const pageShareIcon = `<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">` +
+	`<path d="M8 10V1.8M5.2 4.4 8 1.6l2.8 2.8M4.8 7H3.5v7h9V7h-1.3"/></svg>`
+
 // PageShareMenuItem is PageShareButton drawn as an item of a ⋯ menu (a Pages
 // row's, pageRowMenu): the same form and data, so pageShareJS shares it.
 func PageShareMenuItem(id int64, title, shareURL string, reusable bool) g.Node {
@@ -233,15 +246,19 @@ func PageShareMenuItem(id int64, title, shareURL string, reusable bool) g.Node {
 }
 
 // pageShareForm is every Share control: t is the title ALREADY PLAINED by its
-// caller (pageCardTitle), class how it is drawn.
-func pageShareForm(id int64, t, shareURL string, reusable bool, class string) g.Node {
+// caller (pageCardTitle), class how it is drawn, face what is in it (none: ↗
+// and the word Share).
+func pageShareForm(id int64, t, shareURL string, reusable bool, class string, face ...g.Node) g.Node {
+	if len(face) == 0 {
+		face = []g.Node{Span(g.Attr("aria-hidden", "true"), g.Text("↗")), Span(g.Text("Share"))}
+	}
 	pid := strconv.FormatInt(id, 10)
 	return Form(Method("POST"), Action(PageSharePath(id)), Class("contents"),
 		Button(Type("submit"), g.Attr("data-page-share", ""), g.Attr("data-page-id", pid), g.Attr("data-share-title", t),
 			g.If(shareURL != "", g.Attr("data-share-url", shareURL)),
 			g.If(reusable, g.Attr("data-share-reusable", "")),
-			g.Attr("aria-label", "Share “"+t+"”"), Class(class),
-			Span(g.Attr("aria-hidden", "true"), g.Text("↗")), Span(g.Text("Share"))))
+			g.Attr("aria-label", "Share “"+t+"”"), g.If(class != "", Class(class)),
+			g.Group(face)))
 }
 
 // pageMenuItem is one item of a page's ⋯ menu: a full-width row, 44px tall.
@@ -361,8 +378,8 @@ const cgCopyTextJS = `  window.cgCopyText = function (text) {
 
 // PageShareScript is the page Share button's behaviour with what it needs,
 // for a document without appScript: the owner's own view of a page (its
-// shell, internal/pages Shell), whose version popover carries the same
-// PageShareButton — and draws that popover's times in the reader's own zone
+// shell, internal/pages Shell), whose header carries the same button
+// (PageShareIconButton) — and draws its popovers' times in the reader's own zone
 // (plainWhenJS). A toast needs an #action-toasts element on the page.
 func PageShareScript() string { return cgCopyTextJS + pageShareJS + plainWhenJS }
 

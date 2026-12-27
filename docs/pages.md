@@ -1464,7 +1464,8 @@ muster's own components can be answered without the mouse, on any page:
   half second, and Ctrl+Enter still saves at once.
 
 Your header starts with **breadcrumbs** where the instance's name would be:
-**Pages ›**, a tap back to the Pages screen, and on a team's page the team's
+**Pages ▾ ›**, one button that opens the [page switcher](#switching-pages)
+(its **All pages** goes to the Pages screen), and on a team's page the team's
 name after it (as words: there is no screen of one team's pages). On a narrow
 screen the team's name is cut short first, then the title; the header stays
 one row.
@@ -1474,7 +1475,8 @@ wrapped, then *Page #12 · v3 · updated today at 9:14* (the page's id, the
 version you are viewing, and when the page last changed, in your own time
 zone), and **Copy ID**, which puts the id on your clipboard.
 
-Your header also has the **version chip** (`v3 ▾`). It opens a list of every
+Your header also has the **version** you are viewing, as small text with a
+chevron (`v3 ▾`). It opens a list of every
 version, when it was made in words (*today at 9:14*, in your own time zone)
 and which is current (the one links show); tapping
 one views it. Under the list is **Page details**, the page's screen. Both
@@ -1482,7 +1484,7 @@ popovers are a sheet from the bottom on a phone and hang under the header on
 a wider screen; one is open at a time, and Escape, a tap outside or its own
 button closes it.
 
-**Share** ends the header (the same Share as everywhere else): on a device
+**Share** ends the header, as an icon (the same Share as everywhere else): on a device
 with a share sheet it opens it with the page's link; otherwise it copies the
 link and says *Link copied*. It is drawn only for someone who may manage the
 page — its owner, or on a team's page the person who started the agent that
@@ -1491,7 +1493,7 @@ team member does not see it here, and shares from the Pages screen instead.
 A link's viewer sees none of these: their header is the instance's brand
 and the title.
 
-Beside the chip is the **session that made the page**: a button with its
+Beside the version is the **session that made the page**: a button with its
 name, one tap to it. For a page a mirrored Claude Code session made, that is
 the session's view in muster, at the window it runs in **now** — muster
 records the session (not its window, which moves) when the page is made, and
@@ -1521,7 +1523,7 @@ the same search box, **Waiting on you** chip and rows (number, maker, badges,
 **⋯** with Share and Details) — with the
 [session filter](#finding-a-page) on: the pages the session **created**,
 newest activity first, as on the Pages screen. Tap a row to read the page in the panel (your own view of it,
-with its version chip), or **Open full page** for `/pages/{id}/view`. A
+with its version list), or **Open full page** for `/pages/{id}/view`. A
 search typed there narrows the session's pages without leaving the chat
 (Enter included), and is still there when you come back from a page. **See in
 Pages** opens the Pages screen with the same filter. The **From …** chip's
@@ -1633,10 +1635,11 @@ at 9:14*).
 
 ### Switching pages
 
-In [your own view](#the-owners-view) of a page, the **▾** right after
-**Pages** in the header opens the page switcher: your pages as cards, each
-with its title, its number, who made it and how long ago it changed. **Pages**
-itself is still the link to the list. The switcher is the Pages list in
+In [your own view](#the-owners-view) of a page, **Pages ▾** in
+the header opens the page switcher: your pages as cards, each
+with its title, its number, who made it and how long ago it changed. **All
+pages**, under its search box, goes to the Pages screen (in a session's Open
+panel, in a new tab). The switcher is the Pages list in
 another shape:
 
 - **The same pages, in the same order**: every page the list shows you (your
@@ -1656,7 +1659,8 @@ while the keyboard is in the page itself, unless you are typing in one of its
 fields or the page uses Ctrl+K itself. On a Mac, in a text box of the header's
 own (the switcher's search), only **⌘K** opens it: there Ctrl+K
 deletes to the end of the line. **↑** and **↓** move through the cards, **Enter** opens the highlighted
-one, and **Escape** closes it and puts the focus back on **▾**. On a phone it
+one, and **Escape** closes it and puts the focus back on **Pages**. **Tab** from the
+search box reaches **All pages**. On a phone it
 opens as a bottom sheet the width of the screen.
 
 Its cards are fetched when you open it, never with the page. A link's viewer
@@ -1682,7 +1686,7 @@ version shown:
   link shows it, nothing is deleted). The newest 50 are listed, and the
   current version always is, wherever it is; the other older
   ones fold under **Show N older versions**, which opens in place, each with
-  its own **Make current**. The view's version menu (the *vN ▾* chip) folds
+  its own **Make current**. The view's version menu (*vN ▾* in its header) folds
   them the same way.
 - **Responses**, only when there is one: everything viewers sent and you sent
   from your view (marked *Sent by you*), newest first, each as labelled fields named by the page's

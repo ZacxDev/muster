@@ -906,7 +906,9 @@ for (const vp of [
       // 2. The chip opens the popover; Escape closes it.
       const chip = page.locator('[data-version-chip]');
       const pop = page.locator('#page-versions');
-      await expect(chip).toHaveText('v2 ▾');
+      await expect(chip).toHaveText('v2');
+      // Text and a small chevron: no pill, no border, no fill.
+      expect(await chip.evaluate((e) => { const c = getComputedStyle(e); return [c.borderTopWidth, c.backgroundColor, e.querySelectorAll('svg').length]; })).toEqual(['0px', 'rgba(0, 0, 0, 0)', 1]);
       await expect(chip).toHaveAttribute('aria-expanded', 'false');
       await chip.click();
       await expect(chip).toHaveAttribute('aria-expanded', 'true');
@@ -935,7 +937,7 @@ for (const vp of [
       await chip.click();
       await Promise.all([page.waitForURL(origin + `/pages/${pageID}/view?v=1`), pop.locator('[data-version-link="1"]').click()]);
       await expect(frame.locator('h1')).toHaveText('version one');
-      await expect(chip).toHaveText('v1 ▾');
+      await expect(chip).toHaveText('v1');
 
       // 4. The owner submits from it, confirms in muster's bar: "Sent",
       // recorded as theirs, at version 1. (The page's send on load asks
@@ -1911,10 +1913,10 @@ for (const vp of ROUND_VIEWPORTS) {
       expect(href, 'the button links the mirrored window of the session').toMatch(new RegExp(`^/mirror/view\\?host=${host}&session=[^&]+&window=%40\\d+$`));
       const box = (await sess.boundingBox())!;
       expect(box.height, 'the button fits the slim header').toBeLessThanOrEqual(32);
-      // The tap targets of the header's two buttons (their ::after) are 44px
+      // The tap targets of the header's 30px buttons (their ::after) are 44px
       // tall, and stay INSIDE the 40px header: the whole header's height at
       // their middle is the button, and the page just below it is the page.
-      for (const sel of ['[data-page-session]', '[data-version-chip]']) {
+      for (const sel of ['[data-page-session]', '[data-version-chip]', '[data-page-share]']) {
         const b = (await page.locator('header ' + sel).boundingBox())!;
         const at = (y: number) => page.evaluate(([px, py, s]) => !!document.elementFromPoint(px as number, py as number)?.closest(s as string), [b.x + b.width / 2, y, sel]);
         for (const y of [1, 20, 39]) expect(await at(y), `${sel}'s target at y=${y}`).toBe(true);

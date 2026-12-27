@@ -9,8 +9,8 @@ import (
 	"github.com/ZacxDev/muster/internal/pages"
 )
 
-// THE PAGE SWITCHER'S CARDS (the owner's page view: the ▾ after "Pages" in
-// its header, internal/pages render.go). The view's shell fetches them when
+// THE PAGE SWITCHER'S CARDS (the owner's page view: the "Pages" crumb
+// of its header, internal/pages render.go). The view's shell fetches them when
 // the switcher is OPENED (internal/api handlePageSwitcher), never on render:
 // one answer, every page the list keeps. Each card is a page of the Pages
 // list — the same pages, in the same order, under the same search — saying

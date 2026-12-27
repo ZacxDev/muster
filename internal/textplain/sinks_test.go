@@ -104,6 +104,7 @@ var plainingHelpers = map[string]bool{
 	// The Pages screens' Share controls and ⋯ menus (page_card.go,
 	// page_rows.go): each plains its title argument through pageCardTitle.
 	"PageShareQuietButton": true,
+	"PageShareIconButton":  true,
 	"PageShareMenuItem":    true,
 	"PageLinkMenu":         true,
 }
@@ -122,6 +123,7 @@ var helperNameArgs = map[string][]int{
 	"PageShareMenu":       {1},    // title
 
 	"PageShareQuietButton": {1}, // title (id and the address are not names)
+	"PageShareIconButton":  {1}, // title
 	"PageShareMenuItem":    {1}, // title
 	"PageLinkMenu":         {1}, // title
 }
