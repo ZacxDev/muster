@@ -147,6 +147,11 @@ type RenderOptions struct {
 	// request's now ("5 min ago"; the content document is no-store, so the
 	// words are as fresh as the load). nil writes the day ("on Dec 6, 2026").
 	When func(time.Time) string
+	// Embeds is how this view draws the page's links to other pages
+	// (embed.go); nil leaves each link as it was written.
+	Embeds *Embeds
+	// embeds is the document's one pass over them, set by Content.
+	embeds *embedPass
 	// chatLangs are the page's chat languages (ChatVariants), set by Content:
 	// each chat draws one text per language, and the page one switch.
 	chatLangs []string
@@ -158,18 +163,31 @@ const TeamUploadsOff = "Files can't be sent from a team page yet."
 
 // Content is the content document of version v: muster's base styles, the
 // SDK, then every block. It is served with ContentHeaders. A link's viewer
-// and the page's owner get the SAME document: whose a response is, is the
-// shell's route's to say (ShellScript), never the content's.
+// and the page's owner get the same document but for its EMBEDS of other
+// pages, which show each reader only what they may see (o.Embeds; embed.go).
+// Whose a response is, is the shell's route's to say (ShellScript), never the
+// content's.
 //
 // 🔴 ITS THEME IS THE APP'S, AND IT IS THE SAME FOR EVERY VIEWER. The <html>
 // carries contentThemeClass, as every document of the app does, and the
 // stylesheet is the app's palette (contentThemeCSS); nothing about the viewer
-// (a cookie, a header, the device's colour scheme) is read, so the document
-// stays one document and no cache can hand one viewer's theme to another.
+// (a cookie, a header, the device's colour scheme) is read for it, so no
+// cache can hand one viewer's theme to another.
 // The INSTANCE's theme (o.ThemeCSS) is inlined after it: the document
 // depends on the server's branding, never on who is looking.
 func Content(v Version, o RenderOptions) string {
 	esc := html.EscapeString
+	o.embeds = newEmbedPass(o)
+	var blocks strings.Builder
+	// The chats' one language switch, above every block (chat.go).
+	if o.chatLangs = ChatVariants(v.Blocks); len(o.chatLangs) > 0 {
+		blocks.WriteString(chatLangSwitch(o.chatLangs) + "\n")
+	}
+	for _, blk := range v.Blocks {
+		blocks.WriteString(renderBlock(blk, o))
+		blocks.WriteString("\n")
+	}
+	drawn := o.embeds.finish(blocks.String())
 	var b strings.Builder
 	b.WriteString("<!doctype html>\n<html lang=\"en\" class=\"" + contentThemeClass + "\"><head><meta charset=\"utf-8\">" +
 		"<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
@@ -190,22 +208,16 @@ func Content(v Version, o RenderOptions) string {
 	if HasFleet(v.Blocks) {
 		b.WriteString("\n" + fleetCSS)
 	}
+	if len(o.embeds.held) > 0 {
+		b.WriteString("\n" + embedCSS)
+	}
 	if !HasHTML(v.Blocks) {
 		// The owner's field microphones (field_dictate.go): never on a
 		// version with an html block.
 		b.WriteString("\n" + fieldDictateCSS)
 	}
 	b.WriteString("</style>\n<script>")
-	var blocks strings.Builder
-	// The chats' one language switch, above every block (chat.go).
-	if o.chatLangs = ChatVariants(v.Blocks); len(o.chatLangs) > 0 {
-		blocks.WriteString(chatLangSwitch(o.chatLangs) + "\n")
-	}
-	for _, blk := range v.Blocks {
-		blocks.WriteString(renderBlock(blk, o))
-		blocks.WriteString("\n")
-	}
-	b.WriteString(sdkScript(v, blocks.String(), o.Assets))
+	b.WriteString(sdkScript(v, drawn, o.Assets))
 	b.WriteString("</script></head>\n<body><main class=\"mp\"></main></body></html>\n")
 	return b.String()
 }
@@ -321,6 +333,12 @@ func renderBlock(b Block, o RenderOptions) string {
 		return renderFleet(b, o)
 	case BlockOfficers:
 		return renderOfficers(b)
+	case BlockPage:
+		if o.embeds == nil {
+			o.embeds = newEmbedPass(o)
+			return o.embeds.finish(o.embeds.block(b))
+		}
+		return o.embeds.block(b)
 	}
 	return ""
 }
@@ -459,6 +477,8 @@ func MarkdownImageDrawn(m string) bool {
 // an <img> of it (the content document's policy allows img-src data:). Any
 // other image syntax is the renderer's to draw as text.
 //
+// A link to another page is drawn as its embed (embedPass.markdown).
+//
 // It is the PAGE's markdown only: ui.MarkdownHTML, which task bodies, chat
 // and comments also use, draws no image at all.
 //
@@ -475,7 +495,7 @@ func markdownWithAssets(text string, o RenderOptions) string {
 	hasAsset := len(kinds) > 0 && strings.Contains(text, "](asset:")
 	hasData := strings.Contains(text, "](data:image/")
 	if !hasAsset && !hasData {
-		return o.Markdown(text)
+		return o.embeds.markdown(o.Markdown(text))
 	}
 	nonce := make([]byte, 9)
 	_, _ = rand.Read(nonce)
@@ -518,7 +538,7 @@ func markdownWithAssets(text string, o RenderOptions) string {
 			return hold(m, `<img src="`+sub[2]+`" alt="`+html.EscapeString(sub[1])+`">`)
 		})
 	}
-	return spliceAssets(o.Markdown(text), mark, tags, literals)
+	return o.embeds.markdown(spliceAssets(o.Markdown(text), mark, tags, literals))
 }
 
 // placeholderAt matches a placeholder's number at the start of what follows

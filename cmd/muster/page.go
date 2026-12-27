@@ -100,7 +100,7 @@ page's room, is refused (exit 2).`,
 }
 
 func newPagePublishCmd(a *app) *cobra.Command {
-	var blocksFile, title string
+	var blocksFile, title, summary, cover string
 	var notify bool
 	var ifVersion int
 	cmd := &cobra.Command{
@@ -139,6 +139,12 @@ token is refused (exit 3). Another person's page, or a team's, is not found
 			if cmd.Flags().Changed("title") {
 				body["title"] = title
 			}
+			if cmd.Flags().Changed("summary") {
+				body["summary"] = summary
+			}
+			if cmd.Flags().Changed("cover") {
+				body["cover"] = cover
+			}
 			if notify {
 				body["notify"] = true
 			}
@@ -163,6 +169,8 @@ token is refused (exit 3). Another person's page, or a team's, is not found
 	}
 	cmd.Flags().StringVar(&blocksFile, "blocks", "", "the version's blocks, a JSON list (- reads stdin)")
 	cmd.Flags().StringVar(&title, "title", "", "a new title (default: the page's own)")
+	cmd.Flags().StringVar(&summary, "summary", "", "one plain line saying what the page is, shown wherever it is linked (default: the page's own; \"\" removes it)")
+	cmd.Flags().StringVar(&cover, "cover", "", "the picture shown where another page links this one: one of its image assets, asset:<id> (default: the page's own; \"\" removes it)")
 	cmd.Flags().BoolVar(&notify, "notify", false, "push \"Page updated\" to your devices (default: quiet)")
 	cmd.Flags().IntVar(&ifVersion, "if-version", 0, "publish only if this version is current (else exit 5)")
 	return cmd

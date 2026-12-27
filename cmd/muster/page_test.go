@@ -28,6 +28,9 @@ func TestPagePublishSendsTheBlocksAndFlags(t *testing.T) {
 		{"bare", nil, map[string]any{}},
 		{"every flag", []string{"--title", "Sign-ups today", "--notify", "--if-version", "7"},
 			map[string]any{"title": "Sign-ups today", "notify": true, "if_version": float64(7)}},
+		{"a summary and a cover", []string{"--summary", "Where we are", "--cover", "asset:AAAAAAAAAAAAAAAAAAAAAA"},
+			map[string]any{"summary": "Where we are", "cover": "asset:AAAAAAAAAAAAAAAAAAAAAA"}},
+		{"an empty one is sent, to remove it", []string{"--summary", "", "--cover", ""}, map[string]any{"summary": "", "cover": ""}},
 		{"if-version 0 is still sent", []string{"--if-version", "0"}, map[string]any{"if_version": float64(0)}},
 	} {
 		t.Run(c.name, func(t *testing.T) {

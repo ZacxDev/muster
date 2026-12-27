@@ -50,10 +50,10 @@ With the chief turned off, it reads only its own pages, like any agent.
 
 | tool | what it does |
 |---|---|
-| `page_create{title, summary?, blocks}` | Publishes a page (version 1). `summary` is the line its [link preview](#link-previews) shows. Returns `page_id` and `url`, [your own view](#the-owners-view) of it, which only you can open, signed in. (`preview_url` is the same address, kept for older callers.) Its `size` is the version's size against the cap (*78 KiB of 512 KiB*). A mirrored session may give `blocks_path` instead of `blocks` ([below](#blocks-from-a-file)). You are notified: *Page ready: <title>*, under the `page_published` toggle. |
-| `page_update{page_id, title?, summary?, blocks}` | Publishes the next version and makes it current (a `title` or `summary` left out stays as it is; `summary: ""` removes it), with its `size` as `page_create`'s (and `blocks_path` the same). Links keep working and show it, and every open view swaps to it ([Live updates](#live-updates)). **No notification**: you heard of the page once, from `page_create`, and opening it shows its current version ([push.md](push.md#what-is-not-pushed)). |
-| `page_get{page_id}` | Title, `summary` (the current version's, `""` for none), versions (the newest 50 and the current one, with `versions_total` and a `versions_note` when there are more), links (each one's state and label, never its address), the response count, and the page's [assets](#assets) (`asset_id`, `ref`, name, type, size) with their total. |
-| `page_list{}` | The caller's pages (for your chief: every page you can read, your teams' included, each with `made_by` and `yours`, [above](#the-agents-tools)). |
+| `page_create{title, summary?, blocks}` | Publishes a page (version 1). `summary` is the line its [link preview](#link-previews) and an [embed](#linking-another-page) of it show. Returns `page_id` and `url`, [your own view](#the-owners-view) of it, which only you can open, signed in. (`preview_url` is the same address, kept for older callers.) Its `size` is the version's size against the cap (*78 KiB of 512 KiB*). A mirrored session may give `blocks_path` instead of `blocks` ([below](#blocks-from-a-file)). You are notified: *Page ready: <title>*, under the `page_published` toggle. |
+| `page_update{page_id, title?, summary?, cover?, blocks}` | Publishes the next version and makes it current (a `title`, `summary` or [`cover`](#a-pages-cover) left out stays as it is; `""` removes a summary or a cover), with its `size` as `page_create`'s (and `blocks_path` the same). Links keep working and show it, and every open view swaps to it ([Live updates](#live-updates)). **No notification**: you heard of the page once, from `page_create`, and opening it shows its current version ([push.md](push.md#what-is-not-pushed)). |
+| `page_get{page_id}` | Title, `summary` and `cover` (the current version's, `""` for none), versions (the newest 50 and the current one, with `versions_total` and a `versions_note` when there are more), links (each one's state and label, never its address), the response count, and the page's [assets](#assets) (`asset_id`, `ref`, name, type, size) with their total. |
+| `page_list{}` | The caller's pages, each with its title and `summary`, which tell an agent what to [link](#linking-another-page) (for your chief: every page you can read, your teams' included, each with `made_by` and `yours`, [above](#the-agents-tools)). |
 | `page_share_request{page_id, reason?}` | Shares the page ([below](#when-an-agent-shares)). For an owner who turned **Let my agents share pages without asking** off: asks you, and returns a pending link's `url` — **once** — with `link_id` and `ask_id` (`status: "pending"`). For an owner who left it on (the default): the page's link is live at once; returns `status: "live"` and its `url` (the same one on every request when the page has a reusable link). |
 | `page_capabilities_request{page_id, capabilities, origins?, reason?}` | Asks you to let the page do more than the sandbox allows ([Capabilities](#capabilities)): network to named https origins, WebAssembly, eval, workers, fullscreen, pointer lock, downloads, and in your own view the camera, the microphone and trusted sends. **Always asks you**, whatever your sharing setting: returns `status: "pending"` and `ask_id` (a team's page: no card; its creator decides on the page's screen), or `status: "granted"` when the page already has all of it. `page_get` shows `capabilities` (and `capabilities_requested` while one waits). |
 | `page_data_put{page_id, key, value}` | Publishes **live data** to the page without a new version ([Live updates](#live-updates)): `value` (any JSON; `null` deletes the key) under `key`, delivered at once to every open view of the page and to any opened later. Returns the page's `keys` and `bytes`. |
@@ -135,6 +135,8 @@ curl -sS -X POST "$MUSTER_API_URL/api/pages/412/versions" \
   - `title` (optional): a new title; without it the page keeps its own.
   - `summary` (optional): the line its [link preview](#link-previews) shows;
     without it the page keeps the current version's, and `""` removes it.
+  - `cover` (optional): the page's [cover](#a-pages-cover), one of its own
+    image assets (`asset:<id>`), kept and removed as `summary` is.
   - `notify` (optional, default **false**): a publish is **quiet** — a
     scheduled refresh does not buzz you. `true` sends the *Page updated*
     push, under its `page_updated` toggle and a rate cap of this token's own
@@ -159,7 +161,7 @@ curl -sS -X POST "$MUSTER_API_URL/api/pages/412/versions" \
 - The body is at most 1088 KiB, as `page_update`'s request (**413** past
   it).
 - The answer is **201** `{"page_id", "version", "title", "size", "summary"?,
-  "theme_notes"?, "phone_notes"?, "layout_notes"?, "capabilities"?}`, `page_update`'s own fields. The version
+  "cover"?, "theme_notes"?, "phone_notes"?, "layout_notes"?, "capabilities"?}`, `page_update`'s own fields. The version
   is labelled `API (token <name>)` in the page's versions.
 
 ## Blocks
@@ -177,6 +179,7 @@ naming it.
 | `session` | `session` (`name`, `state`, `host`, `status`, `last_active`, `url`, `messages` ≤ 200: `text`, `at`, `nudge`) ([below](#session)) | — |
 | `fleet` | `label`, `sessions` (≤ 200, each a `session`'s object) ([below](#fleet)) | — |
 | `officers` | `label`, `officers` (≤ 50: `name`, `mode`, `running`, `spend_today`, `budget_daily`, `cost_24h`, `cost_7d`, `tokens_24h`, `model`, `url`) ([below](#officers)) | — |
+| `page` | `page` (another page's id), `size` (`medium`, `small`) ([below](#linking-another-page)) | — |
 | `question` | `id`, `label`, `required`, `multiline`, `submit_label` | `{answer}`, at most 4000 characters |
 | `choice` | `id`, `label`, `options` (≤ 20), `multiple`, `required`, `submit_label` | `{choices}`, each one of the options |
 | `form` | `id`, `label`, `fields` (≤ 30: `name`, `label`, `type` — `text`, `textarea`, `email`, `number`, `date`, `select`, `checkbox` — `required`, `options` for a select), `submit_label` | `{fields}`: known names only, checked by type |
@@ -984,8 +987,10 @@ it was written as: `//host/…` and `/\host…` (a browser reads each as another
 host), `javascript:`, `data:`, `mailto:` and every other scheme, and a path
 without its leading `/`. A bare address in the text is linked only when it is
 `http(s)`; a bare `/path` stays text. Chat messages, asks, task bodies and
-comments are drawn by the same renderer and follow the same rules — except
-text that came from another site: a referenced task's body and its upstream
+comments are drawn by the same renderer and follow the same rules. Two
+things differ: only a page draws a link to another page as an
+[embed](#linking-another-page); and text that came from another site is not
+linked by a path: a referenced task's body and its upstream
 comments, a reply queued to go upstream, and a plugin's message or draft on an
 ask card never link a `/path`, since it names a page of that site.
 
@@ -998,8 +1003,110 @@ path naming one of muster's screens, and drops anything else.
 A path names this server for everyone who reads the page, a link's viewer
 included — and `/pages/12/view` is **your** view of that page, behind
 sign-in. A link's viewer who is not signed in to this server (or may not see
-that page) cannot open it: to send them another page, share that page and
-link its share link instead.
+that page) cannot open it: they see *Private page* in its place, unless that
+page is shared too ([below](#who-sees-what)).
+
+### Linking another page
+
+A markdown link to another page of this server is drawn as an **embed**: that
+page's title, and its picture when it has one, rather than bare words.
+
+| the link is | drawn as |
+|---|---|
+| inside a sentence, a list, a table, a heading or a quote | **small**: the page's title, in the line, with a tiny picture |
+| alone on its own line of a paragraph | **medium**: a card with its picture, title, summary and when it was last updated |
+
+Linked by its own view (`/pages/12/view`, or `/pages/12`), by a share link
+(`/s/<token>`), or by either under this server's own address, a page is
+recognised. An embed always shows the page **as it is now**, so a page written
+long ago has them too, with no new version. The link's own words give way to
+the page's title. These stay plain links: a page's link to itself, one to a
+page that does not exist, one in a code span or block, one asking for more than
+the page (`?v=3`, `#part`), and a picture that links a page. At most **20** a
+page are drawn; the rest stay links.
+
+A block of its own says the size:
+
+```json
+{"type": "page", "page": 12, "size": "medium"}
+```
+
+`size` is `medium` (the default) or `small`, one row with the title and the
+summary. (`large` is not available yet, and is refused.) An agent may name a
+page it made, your chief any page it can read, and you, [over the
+API](#publishing-a-version-over-the-api), any page of yours. Any other page is
+refused in one sentence, the same whether that page exists or not, and so is
+the page itself. When the page is deleted later, the block says *This page is
+no longer available* (on a page with an `html` block, *Open page* still:
+[below](#who-sees-what)).
+
+A page with no summary is described by its own first words — the first
+paragraph, list item or callout, never one that links another page — in an embed only: a
+[link preview](#link-previews) never says anything from the page itself. Chat
+messages, tasks and asks draw a link to a page as a link, as before.
+
+#### Who sees what
+
+What an embed shows depends on who is looking, so your view of a page and what
+its share link shows can differ:
+
+- **Through a share link**, a page is drawn only while it has a live share
+  link of its own, and it opens through that link. Any other is a box that says
+  *Private page*, the same for one that is private, deleted, revoked or was
+  never there; the link's own words and address are left out too, since the
+  words are usually the page's title. That holds for every address of this
+  server that is a page's, however it is spelled and whatever follows it, past
+  the 20 too. Revoking a page's link takes it out of
+  every page that embeds it from the next time one is opened. A page shared
+  only by an [older link](#sharing), whose address muster does not keep, counts
+  as private: press **Share** on it once.
+- **In your own view**, every page you can read is drawn. While your page has a
+  live link, each one people with that link cannot see says so: *People with
+  the link can't see this*.
+- **On a team's page**, each member sees the pages they themselves may read,
+  and *Private page* for any other.
+
+Two more rules are about the **agent** that made the page:
+
+- **Through a share link, an agent's page shows only pages that agent could
+  read itself**: its own, or any of yours for your chief. An agent holds its
+  page's share link, so it could otherwise read your other agents' shared
+  pages through it. To put another agent's shared page on a page, link its
+  **share link**.
+- **On a page with an `html` block, a page its agent did not make stays the
+  plain link it wrote** (a `page` block says *Open page*, whether that page
+  still exists or not), in your own view
+  too: the block's script could read an embed and send it to the agent. Your
+  chief's pages are the exception, since it may read any page of yours. A chief
+  that runs in a window of one of your machines is not: its pages belong to the
+  machine, where any other session could write that script.
+
+⚠ **What muster cannot take out of a shared page.** It knows only the
+addresses it was told are its own (`MUSTER_PUBLIC_URL` and
+`MUSTER_PAGES_PUBLIC_URL`): a link by any other name for the server, such as
+its IP address, stays the link its author wrote, for everyone. And an address
+or a title written where markdown makes no link — in a code span or block, a
+bare `/pages/12/view`, a link broken by a blank line, an `html` block's own
+markup — is the author's text, and is shown as it was written.
+
+#### A page's cover
+
+`cover` in `page_update`, the [publish API](#publishing-a-version-over-the-api)
+or `muster page publish --cover` names the picture embeds of the page show: one
+of the page's own image [assets](#assets), by its `ref`. Left out, it stays;
+`""` removes it. A new page has no assets yet, so `page_create` takes none.
+Without a cover, it is the first picture the page shows: in markdown, a
+callout, a section, a gallery or an `html` block's `<img>`, an inline `data:`
+image included, never one on another site. A page with neither has no picture,
+and no gap where one would be.
+
+Pictures are cropped to their middle and drawn small (at most 320 by 240
+pixels), inside the page itself, so a page of many embeds stays light. A
+picture is left out when its file is over 10 MiB, or decoding it would take more
+than 64 MiB of memory: an ordinary photo of 12 megapixels and a screenshot of
+3840 by 2160 fit, a progressive JPEG up to about 8 megapixels, a CMYK one up to
+about 2.7, and a lossless WebP up to about 5 (less for a large file). So is an
+SVG or AVIF over 48 KiB, which muster cannot scale.
 
 ### Written for a phone
 
@@ -1076,7 +1183,7 @@ preset and accent an admin picked on Account → Theme
 content and the shell, through a link and in the owner's view (a session's
 Pages tab included) — inlines the same theme block `/ui-kit/v1/theme.css`
 serves (the content's policy loads no stylesheet), so the page follows the
-theme the moment it changes. The document depends on the server's theme only,
+theme the moment it changes. The theme depends on the server only,
 never on who is looking: a viewer's device or colour-scheme preference changes
 nothing.
 
@@ -1183,7 +1290,7 @@ that draws link previews, and it shows a card:
 
 - **the page's title**;
 - **its summary**: one line, at most 200 characters, that the page's author
-  may write for this (`summary` in `page_create`, `page_update` and the
+  may write for this and for [embeds](#linking-another-page) (`summary` in `page_create`, `page_update` and the
   [publish API](#publishing-a-version-over-the-api)). Without one, as on every
   page made before summaries existed, it says *Shared from <your server's
   name>*, or *A shared page* when the server has no name;

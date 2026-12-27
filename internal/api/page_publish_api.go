@@ -63,6 +63,7 @@ const pagePublishMaxBody = mirror.MaxMCPRequestBytes
 type pagePublishBody struct {
 	Title     *string         `json:"title"`
 	Summary   *string         `json:"summary"`
+	Cover     *string         `json:"cover"`
 	Blocks    json.RawMessage `json:"blocks"`
 	Notify    bool            `json:"notify"`
 	IfVersion *int            `json:"if_version"`
@@ -72,7 +73,7 @@ type pagePublishBody struct {
 }
 
 // handlePagePublishAPI answers 201 {page_id, version, title, size,
-// summary?, theme_notes?, phone_notes?, layout_notes?} (withPageNotes).
+// summary?, cover?, theme_notes?, phone_notes?, layout_notes?} (withPageNotes).
 func (s *Server) handlePagePublishAPI(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	p, ok := personalTokenPrincipal(ctx)
@@ -114,6 +115,11 @@ func (s *Server) handlePagePublishAPI(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": refusal})
 		return
 	}
+	cover, refusal := pageCoverInput(in.Cover)
+	if refusal != "" {
+		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": refusal})
+		return
+	}
 	// A capability request is checked BEFORE anything is published, so a bad
 	// allowlist publishes nothing.
 	if in.Capabilities != nil {
@@ -124,7 +130,7 @@ func (s *Server) handlePagePublishAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	tok, _ := apiTokenFromContext(ctx)
 	pg, v, err := s.ext.Pages.AddVersionAsOwner(ctx, id, title, blocks, size, pages.OwnerPublish{
-		By: pagePublishLabel(tok.Name), IfVersion: in.IfVersion, Summary: summary})
+		By: pagePublishLabel(tok.Name), IfVersion: in.IfVersion, Summary: summary, Cover: cover})
 	if err != nil {
 		var stale *pages.StaleVersionError
 		switch {
@@ -184,7 +190,7 @@ func readPagePublishBody(w http.ResponseWriter, r *http.Request) (pagePublishBod
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
-		return in, "the body is one JSON object {title?, summary?, blocks, notify?, if_version?, capabilities?}: " + err.Error(), http.StatusBadRequest
+		return in, "the body is one JSON object {title?, summary?, cover?, blocks, notify?, if_version?, capabilities?}: " + err.Error(), http.StatusBadRequest
 	}
 	if dec.More() {
 		return in, "the body is one JSON object, and something follows it", http.StatusBadRequest

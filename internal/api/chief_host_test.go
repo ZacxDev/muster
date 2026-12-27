@@ -947,9 +947,9 @@ func TestTheHostChiefSeamsAreALedger(t *testing.T) {
 // TestTheChiefsTeamPageReadIsALedger: the owner's team memberships reach the
 // database on an agent's or a machine's door only through
 // chiefPageReadContext (authz's own ledger pins that), and that only from the
-// chief's two page reads; the decision whose reads they are is made once,
-// pageReadsOwners, from the page tools' dispatch alone.
+// chief's two page reads and which pages it may embed; the decision whose reads they are is made once,
+// pageReadsOwners, from the page tools' dispatch and their new versions.
 func TestTheChiefsTeamPageReadIsALedger(t *testing.T) {
-	assertCallers(t, ".", "chiefPageReadContext", []string{"page_tools.go:toolPageGet", "page_tools.go:toolPageList"})
-	assertCallers(t, ".", "pageReadsOwners", []string{"page_tools.go:dispatchPageTool"})
+	assertCallers(t, ".", "chiefPageReadContext", []string{"page_embeds.go:chiefEmbeddable", "page_tools.go:toolPageGet", "page_tools.go:toolPageList"})
+	assertCallers(t, ".", "pageReadsOwners", []string{"page_embeds.go:pageVersionOptions", "page_tools.go:dispatchPageTool"})
 }

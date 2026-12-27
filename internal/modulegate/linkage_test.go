@@ -80,6 +80,9 @@ var notLinkedLedger = map[string]string{
 	"internal/agentprovision/worktreetest": "the repository a machine job's worktree is made from in " +
 		"the job tests: an origin, a clone, and a commit carrying hostile agent configuration (hooks and an " +
 		"MCP server that write marker files). Imported only by _test.go files, the real-CLI one among them.",
+	"internal/imagecost/imagecosttest": "plain images in the shapes Go's encoders do not write (a progressive " +
+		"JPEG, an interlaced PNG, a lossless WebP), for the tests of what decoding an image costs. Imported " +
+		"only by _test.go files.",
 	"internal/uploads/uploadstest": "in-memory fakes of the upload row store and object store, for the " +
 		"route tests. Imported only by _test.go files: a row store with no row-level security linked " +
 		"into the server would be a way round the uploads table's owner isolation.",

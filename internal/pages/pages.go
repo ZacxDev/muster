@@ -24,6 +24,7 @@ import (
 	"errors"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/authz"
@@ -192,13 +193,18 @@ type OwnerPublish struct {
 	IfVersion *int
 	// Summary is the version's, as WithSummary: nil keeps the current one.
 	Summary *string
+	// Cover is the version's, as WithCover: nil keeps the current one.
+	Cover *string
 }
 
 // VersionOption is an optional part of a new version (Store.Create,
 // Store.AddVersion).
 type VersionOption func(*versionExtras)
 
-type versionExtras struct{ summary *string }
+type versionExtras struct {
+	summary, cover *string
+	embeds         map[int64]bool
+}
 
 // WithSummary sets the version's summary (CleanSummary's output); "" is none.
 // nil, like no option at all, keeps the page's current version's.
@@ -206,13 +212,46 @@ func WithSummary(s *string) VersionOption {
 	return func(x *versionExtras) { x.summary = s }
 }
 
-// summaryOf is the summary opts name, nil for none given.
-func summaryOf(opts []VersionOption) *string {
+// WithCover sets the version's cover: the id of one of the page's own image
+// assets, which an embed of the page shows (embed.go); "" is none. nil, like
+// no option at all, keeps the page's current version's.
+func WithCover(id *string) VersionOption {
+	return func(x *versionExtras) { x.cover = id }
+}
+
+// WithEmbeddable lets the version's page blocks name pages ids beside the
+// ones its creator made: what the caller has checked its writer may read
+// (internal/api: the chief, by page_get's own rule).
+func WithEmbeddable(ids []int64) VersionOption {
+	return func(x *versionExtras) {
+		x.embeds = map[int64]bool{}
+		for _, id := range ids {
+			x.embeds[id] = true
+		}
+	}
+}
+
+// extrasOf is what opts give.
+func extrasOf(opts []VersionOption) versionExtras {
 	var x versionExtras
 	for _, o := range opts {
 		o(&x)
 	}
-	return x.summary
+	return x
+}
+
+// CleanCover reads a cover as its author writes one — asset:<id>, the ref
+// page_asset_upload returned, or the bare id — and returns the id, "" for
+// none. That it is an image of the page's own is the store's check.
+func CleanCover(s string) (string, error) {
+	if s = strings.TrimSpace(s); s == "" {
+		return "", nil
+	}
+	id := strings.TrimPrefix(s, AssetScheme)
+	if !galleryAssetPattern.MatchString(AssetScheme + id) {
+		return "", invalid("cover %q is not an asset reference (asset:<id>, one of the page's own images)", cutRunes(s, 40))
+	}
+	return id, nil
 }
 
 // Creator is who made a page, and so who a tool may act on it as: a
@@ -388,6 +427,8 @@ type Summary struct {
 	LiveLinks int
 	Pending   int
 	Responses int
+	// Line is the current version's summary, "" for none.
+	Line string
 }
 
 // Version is one immutable version of a page.
@@ -398,7 +439,10 @@ type Version struct {
 	Title   string
 	// Summary is the one line its author wrote for a share link's preview
 	// (preview.go), "" for none. 🔴 It is PUBLIC: chat apps copy it.
-	Summary   string
+	Summary string
+	// Cover is the id of the page's own image asset an embed of the page
+	// shows (embed.go), "" for none.
+	Cover     string
 	Blocks    []Block
 	SizeBytes int
 	CreatedBy string

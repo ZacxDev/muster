@@ -145,6 +145,7 @@ func pageBlocksSchema() map[string]any {
 			"(one left out shows text), and the page draws ONE language switch for every chat (its chats and reviews together name at most " + strconv.Itoa(pages.MaxReviewVariants) + " different variants). decisions is a subset of approve, feedback and dont_reply (default all three), " +
 			"decision_labels their button words ({\"approve\":\"Approve & send\",\"feedback\":\"Feedback / question\",\"dont_reply\":\"Don't reply\"}); Approve and Don't reply send on ONE press, " +
 			"Feedback opens a note with its own Send (submit_label); page_responses then has {decision, feedback?}, one response per press (a later press adds another: take the newest per component). " +
+			"{type:\"page\", page, size?} — another of your pages, embedded: page its page_id; size medium (the default: a card with its picture, title, summary and when it was updated) or small (one row with its title and summary); " +
 			"{type:\"html\", html} — your own HTML and <script>, run in a locked-down frame (no network requests, and it is shown only inside muster's share page); it saves data with " +
 			"muster.submit(data) and files with muster.upload(file) (each returns a Promise), and reads muster.page {title, version}. " +
 			"The page is drawn full width in the server's dark theme; style html with its CSS variables, never colour literals for backgrounds or text: " +
@@ -155,7 +156,9 @@ func pageBlocksSchema() map[string]any {
 			"A small image may instead be inline: in markdown only as ![what it shows](data:image/png;base64,...) (png, jpeg, webp or gif); in html as any data: URI. " +
 			"No other markdown image is drawn (an http(s) address or an SVG shows as text). " +
 			"A markdown link [text](url) is drawn for an http(s) url or a path naming one of this server's screens such as /pages/12/view (another page's owner view) or /tasks/7; any other url (a file path, another site's path) shows as text. A click opens it in a new tab. " +
-			"A share link's viewer who is not signed in cannot open a /pages/N/view path: to send them another page, link that page's share link. " +
+			"A markdown link to another muster page is drawn as an embed: alone on its own line, a card with its picture, title and summary; inside a sentence, its title in the line. It always shows that page as it is now (at most " + strconv.Itoa(pages.MaxEmbeds) + " a page; the rest stay links). " +
+			"Someone who opens your page through its share link sees a linked page only if that page is shared too: otherwise they see \"Private page\". Share it first, or link its share link. " +
+			"On a page with an html block, a page you did not make stays a plain link. " +
 			"Limits: the whole page " + strconv.Itoa(pages.MaxVersionBytes>>10) + " KiB as JSON, " + strconv.Itoa(pages.MaxBlocks) + " blocks, a markdown block " +
 			strconv.Itoa(pages.MaxMarkdownBytes>>10) + " KiB, an html block " + strconv.Itoa(pages.MaxHTMLBytes>>10) + " KiB, a review " + strconv.Itoa(pages.MaxReviewItems) +
 			" items (each body " + strconv.Itoa(pages.MaxMarkdownBytes>>10) + " KiB), a gallery " + strconv.Itoa(pages.MaxGalleryItems) + " items, a chat " + strconv.Itoa(pages.MaxChatMessages) + " messages, a fleet " + strconv.Itoa(pages.MaxFleetSessions) + " sessions (each " + strconv.Itoa(pages.MaxSessionMessages) + " messages), an officers block " + strconv.Itoa(pages.MaxOfficers) + " officers. " +
@@ -165,7 +168,7 @@ func pageBlocksSchema() map[string]any {
 			"and a long URL linked once rather than repeated (the result's phone_notes names a block to change).",
 		"items": map[string]any{"type": "object", "required": []string{"type"},
 			"properties": map[string]any{
-				"type":         map[string]any{"type": "string", "enum": []string{pages.BlockMarkdown, pages.BlockCallout, pages.BlockStats, pages.BlockSections, pages.BlockSession, pages.BlockFleet, pages.BlockOfficers, pages.BlockQuestion, pages.BlockChoice, pages.BlockForm, pages.BlockUpload, pages.BlockApproval, pages.BlockHTML, pages.BlockGallery, pages.BlockReview, pages.BlockChat}},
+				"type":         map[string]any{"type": "string", "enum": []string{pages.BlockMarkdown, pages.BlockCallout, pages.BlockStats, pages.BlockSections, pages.BlockSession, pages.BlockFleet, pages.BlockOfficers, pages.BlockPage, pages.BlockQuestion, pages.BlockChoice, pages.BlockForm, pages.BlockUpload, pages.BlockApproval, pages.BlockHTML, pages.BlockGallery, pages.BlockReview, pages.BlockChat}},
 				"id":           strProp("A component's id (every type but markdown and html)."),
 				"label":        strProp("The component's label or question, or a stats, fleet or officers block's heading."),
 				"text":         strProp("A markdown block's or a callout's text (markdown)."),
@@ -179,6 +182,8 @@ func pageBlocksSchema() map[string]any {
 				"fields":       map[string]any{"type": "array", "items": field},
 				"submit_label": strProp("The component's button text."),
 				"comment":      map[string]any{"type": "boolean"},
+				"page":         intProp("A page block's: the page_id of the page to embed, one you made.", 1, 1<<53),
+				"size":         map[string]any{"type": "string", "enum": []string{pages.EmbedSmall, pages.EmbedMedium}, "description": "A page block's size (medium when omitted)."},
 				"items": map[string]any{"type": "array", "maxItems": pages.MaxReviewItems, "description": "A gallery's images (asset, caption?, group?; at most " +
 					strconv.Itoa(pages.MaxGalleryItems) + "), a review's items (id, title, body, group?, meta?; at most " + strconv.Itoa(pages.MaxReviewItems) + "), " +
 					"a stats block's tiles (value, label, change?, tone?; at most " + strconv.Itoa(pages.MaxStatsItems) + ") or a sections block's sections (title, text, open?; at most " +
@@ -337,7 +342,9 @@ func pageToolDefsFor(mirror bool) []agents.ToolDef {
 		"page_id": id,
 		"title":   strProp("The new title (the current one when omitted)."),
 		"summary": strProp("The new summary (the current one when omitted; \"\" removes it). " + pageSummaryDescription),
-		"blocks":  pageBlocksSchema(),
+		"cover": strProp("The picture another page shows when it links this one: one of this page's own image assets, by its ref (asset:<id>). " +
+			"The current one when omitted; \"\" removes it. Without one, the first image the page shows is used."),
+		"blocks": pageBlocksSchema(),
 	}
 	createReq, updateReq := []string{"title", "blocks"}, []string{"page_id", "blocks"}
 	fromFile, chiefRead := "", ""
@@ -362,11 +369,11 @@ func pageToolDefsFor(mirror bool) []agents.ToolDef {
 				pageCapsLine() + fromFile,
 			Parameters: objSchema(updateProps, updateReq...)},
 		{Type: "function", Name: pageGetTool,
-			Description: "Read one of your pages: its title, summary, versions, links (each one's state and label — never its address, which page_share_request showed once) and how many responses it has." +
+			Description: "Read one of your pages: its title, summary, cover, versions, links (each one's state and label — never its address, which page_share_request showed once) and how many responses it has." +
 				chiefRead,
 			Parameters: objSchema(map[string]any{"page_id": id}, "page_id")},
 		{Type: "function", Name: pageListTool,
-			Description: "List your pages, newest activity first: id, title, current version, live and pending links, responses." + chiefRead,
+			Description: "List your pages, newest activity first: id, title, summary, current version, live and pending links, responses. The titles and summaries tell you which page to link from another." + chiefRead,
 			Parameters:  objSchema(map[string]any{})},
 		{Type: "function", Name: pageShareRequestTool,
 			Description: "Share one of your pages: a link anyone can open without a muster account. How depends on your owner's own " +
@@ -502,7 +509,8 @@ func (s *Server) pageReadsOwners(ctx context.Context, c toolCaller) bool {
 // principal's own team memberships (resolved at the door, principalFor) reach
 // the database, so the pages of a team its owner belongs to read too
 // (authz.WithTeamRead, by operator decision; every other door and tool keeps
-// teamVias). Only toolPageGet and toolPageList, and only for pageReadsOwners,
+// teamVias). Only toolPageGet, toolPageList and chiefEmbeddable (which pages the
+// chief may embed in its own), and only for pageReadsOwners,
 // call it — never a write.
 func chiefPageReadContext(ctx context.Context) context.Context { return authz.WithTeamRead(ctx) }
 
@@ -553,18 +561,19 @@ func pageToolRefusal(what string, id int64, err error) string {
 	return toolErr("the page could not be %s", what)
 }
 
-// pageInput reads a create or update's title, summary (nil when none is
-// given) and blocks.
-func pageInput(arguments string, needTitle bool) (id int64, title string, summary *string, blocks []pages.Block, size int, bad string) {
+// pageInput reads a create or update's title, summary and cover (each nil
+// when none is given) and blocks.
+func pageInput(arguments string, needTitle bool) (id int64, title string, summary, cover *string, blocks []pages.Block, size int, bad string) {
 	var in struct {
 		PageID     int64           `json:"page_id"`
 		Title      *string         `json:"title"`
 		Summary    *string         `json:"summary"`
+		Cover      *string         `json:"cover"`
 		Blocks     json.RawMessage `json:"blocks"`
 		BlocksPath *string         `json:"blocks_path"`
 	}
 	if err := json.Unmarshal([]byte(orEmptyJSON(arguments)), &in); err != nil {
-		return 0, "", nil, nil, 0, toolErr("arguments are {title, summary?, blocks} (page_update: {page_id, title?, summary?, blocks})")
+		return 0, "", nil, nil, nil, 0, toolErr("arguments are {title, summary?, blocks} (page_update: {page_id, title?, summary?, cover?, blocks})")
 	}
 	// blocks_path is read on a mirrored session's HOST, which sends the
 	// file's contents as blocks in its place (internal/mirrorhost
@@ -573,22 +582,25 @@ func pageInput(arguments string, needTitle bool) (id int64, title string, summar
 	// muster-mirror is older than blocks_path.
 	if in.BlocksPath != nil {
 		if hasBlocks(in.Blocks) {
-			return 0, "", nil, nil, 0, toolErr("give blocks or blocks_path, not both")
+			return 0, "", nil, nil, nil, 0, toolErr("give blocks or blocks_path, not both")
 		}
-		return 0, "", nil, nil, 0, toolErr("blocks_path is read by muster-mirror on a mirrored session's machine, and this call's was not: " +
+		return 0, "", nil, nil, nil, 0, toolErr("blocks_path is read by muster-mirror on a mirrored session's machine, and this call's was not: " +
 			"from a dispatched agent, send blocks; from a mirrored session, update muster-mirror on its machine")
 	}
 	if !hasBlocks(in.Blocks) {
-		return 0, "", nil, nil, 0, toolErr("blocks is required: a list of blocks (a mirrored session may give blocks_path instead, a JSON file of them)")
+		return 0, "", nil, nil, nil, 0, toolErr("blocks is required: a list of blocks (a mirrored session may give blocks_path instead, a JSON file of them)")
 	}
 	title, blocks, size, refusal := pageVersionInput(in.Title, needTitle, in.Blocks)
 	if refusal == "" {
 		summary, refusal = pageSummaryInput(in.Summary)
 	}
-	if refusal != "" {
-		return 0, "", nil, nil, 0, toolErr("%s", refusal)
+	if refusal == "" {
+		cover, refusal = pageCoverInput(in.Cover)
 	}
-	return in.PageID, title, summary, blocks, size, ""
+	if refusal != "" {
+		return 0, "", nil, nil, nil, 0, toolErr("%s", refusal)
+	}
+	return in.PageID, title, summary, cover, blocks, size, ""
 }
 
 // pageSummaryInput is THE check of a version's summary, shared by page_create,
@@ -605,11 +617,14 @@ func pageSummaryInput(raw *string) (*string, string) {
 	return &clean, ""
 }
 
-// withPageSummary adds a published version's summary to a result, when it has
-// one: a version that gave none may have kept the last.
+// withPageSummary adds a published version's summary and cover to a result,
+// each when it has one: a version that gave none may have kept the last.
 func withPageSummary(out map[string]any, v pages.Version) map[string]any {
 	if v.Summary != "" {
 		out["summary"] = v.Summary
+	}
+	if v.Cover != "" {
+		out["cover"] = pages.AssetScheme + v.Cover
 	}
 	return out
 }
@@ -687,13 +702,16 @@ func (s *Server) pagePublished(p pages.Page, byOfficer bool) {
 }
 
 func (s *Server) toolPageCreate(ctx context.Context, caller toolCaller, c pages.Creator, arguments string) string {
-	_, title, summary, blocks, size, bad := pageInput(arguments, true)
+	_, title, summary, cover, blocks, size, bad := pageInput(arguments, true)
 	if bad != "" {
 		return bad
 	}
-	p, v, err := s.ext.Pages.Create(ctx, c, title, blocks, size, pages.WithSummary(summary))
+	if cover != nil && *cover != "" {
+		return toolErr("%s", pageCoverOnCreate)
+	}
+	p, v, err := s.ext.Pages.Create(ctx, c, title, blocks, size, s.pageVersionOptions(ctx, caller, summary, nil, blocks)...)
 	if err != nil {
-		if !errors.Is(err, pages.ErrTooMany) {
+		if !errors.Is(err, pages.ErrTooMany) && !errors.Is(err, pages.ErrInvalid) {
 			s.logger.Printf("pages: create by %s: %v", c.Label, err)
 		}
 		return pageToolRefusal("created", 0, err)
@@ -722,7 +740,7 @@ func withPageNotes(out map[string]any, blocks []pages.Block) map[string]any {
 }
 
 func (s *Server) toolPageUpdate(ctx context.Context, caller toolCaller, c pages.Creator, arguments string) string {
-	id, title, summary, blocks, size, bad := pageInput(arguments, false)
+	id, title, summary, cover, blocks, size, bad := pageInput(arguments, false)
 	if bad != "" {
 		return bad
 	}
@@ -736,7 +754,7 @@ func (s *Server) toolPageUpdate(ctx context.Context, caller toolCaller, c pages.
 		}
 		title = p.Title
 	}
-	p, v, err := s.ext.Pages.AddVersion(ctx, c, id, title, blocks, size, pages.WithSummary(summary))
+	p, v, err := s.ext.Pages.AddVersion(ctx, c, id, title, blocks, size, s.pageVersionOptions(ctx, caller, summary, cover, blocks)...)
 	if err != nil {
 		if !errors.Is(err, pages.ErrNotFound) && !errors.Is(err, pages.ErrTooMany) {
 			s.logger.Printf("pages: update %d by %s: %v", id, c.Label, err)
@@ -846,10 +864,13 @@ func (s *Server) toolPageGet(ctx context.Context, c pages.Creator, owners bool, 
 	for _, v := range listed {
 		vs = append(vs, map[string]any{"version": v.Version, "title": v.Title, "size_bytes": v.SizeBytes, "created_at": v.CreatedAt.UTC().Format(time.RFC3339)})
 	}
-	summary := ""
+	summary, cover := "", ""
 	for _, v := range versions {
 		if v.Version == p.CurrentVersion {
 			summary = v.Summary
+			if v.Cover != "" {
+				cover = pages.AssetScheme + v.Cover
+			}
 		}
 	}
 	ls := make([]map[string]any, 0, len(links))
@@ -857,7 +878,7 @@ func (s *Server) toolPageGet(ctx context.Context, c pages.Creator, owners bool, 
 		ls = append(ls, s.pageLinkView(l))
 	}
 	av, abytes := pageAssetsView(assets)
-	out := map[string]any{"page_id": p.ID, "title": p.Title, "summary": summary, "current_version": p.CurrentVersion, "versions": vs, "versions_total": len(versions), "links": ls,
+	out := map[string]any{"page_id": p.ID, "title": p.Title, "summary": summary, "cover": cover, "current_version": p.CurrentVersion, "versions": vs, "versions_total": len(versions), "links": ls,
 		"responses": len(resps), "assets": av, "asset_bytes": abytes, "preview_url": s.pageViewURL(p.ID),
 		"note": "A link's url is never shown here: page_share_request gave it (a pending link's only once; where links go live at once, page_share_request returns the page's reusable link again). A hash-only link you no longer have the url of cannot be recovered — ask for a new one and revoke the old. preview_url is the owner's view: your owner's own view of the page, signed in."}
 	if len(versions) > len(vs) {
@@ -929,7 +950,7 @@ func (s *Server) toolPageList(ctx context.Context, c pages.Creator, owners bool)
 	}
 	out := make([]map[string]any, 0, len(list))
 	for _, p := range list {
-		row := map[string]any{"page_id": p.ID, "title": p.Title, "current_version": p.CurrentVersion,
+		row := map[string]any{"page_id": p.ID, "title": p.Title, "summary": p.Line, "current_version": p.CurrentVersion,
 			"live_links": p.LiveLinks, "pending_links": p.Pending, "responses": p.Responses, "updated_at": p.UpdatedAt.UTC().Format(time.RFC3339)}
 		if owners {
 			row["made_by"], row["yours"] = p.Creator.Label, yours[p.ID]

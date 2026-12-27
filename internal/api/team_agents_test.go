@@ -506,6 +506,7 @@ var agentReadCallers = map[string]string{
 	// page's own owner — the viewer, whose page it is under row-level
 	// security — is linked.
 	"Get Server.pageSessionLink":             "own: a.OwnerID == p.OwnerID, the page's owner (the viewer)",
+	"Get Server.pageMadeByChief":             "own: p.OwnerID == requestOwner(ctx) first, and a.OwnerID == p.OwnerID; a member reading a team's page is answered false with no read",
 	"Get Server.approvalItems":               "own: a.OwnerID == requestOwner(ctx)",
 	"Get Server.approveFromStanding":         "own: the grant is owner-isolated (connector_grants)",
 	"Get Server.agentIsOfficer":              "own: a.OwnerID == owner, the owner of the push it decides (else false); it only routes that push through officerPushes, never acts on the row",
