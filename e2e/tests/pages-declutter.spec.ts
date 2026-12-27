@@ -417,7 +417,7 @@ for (const [size, viewport] of sizes) {
       await expect(header.locator('[data-brand-name]'), 'the brand name is drawn beside the crumbs').toHaveCount(0);
       await expect(header.getByRole('button', { name: `Share “${FIXTURE[0]}”` })).toBeVisible();
       await expect(header.locator('[data-page-share]'), 'Share is its icon alone').toHaveText('');
-      await expect(header.locator('[data-page-share]')).toHaveAttribute('title', 'Share');
+      await expect(header.locator('[data-page-share]')).toHaveAttribute('title', "Share. Posted in a chat, the link shows the page's title on a plain card.");
       await shot(page, `${size}-05-owner-header`);
 
       // 1. One row; the title cut short but there; nothing past the edge.

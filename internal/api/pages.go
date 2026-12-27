@@ -1563,18 +1563,19 @@ func (s *Server) renderPageDetail(w http.ResponseWriter, r *http.Request, id int
 }
 
 // pageChatShowsHTML is what a chat shows of page p's link, under its Share:
-// the picture itself (handleOwnerPageCard, fetched after the screen is drawn)
-// and one plain sentence. "" when it cannot be read.
+// the picture itself (handleOwnerPageCard, fetched after the screen is drawn),
+// named in two words; the sentence is its ⓘ's and, for a screen reader, the
+// picture's. "" when it cannot be read.
 func (s *Server) pageChatShowsHTML(ctx context.Context, p pages.Page) string {
 	words := s.pagePreviewWords(ctx, p)
 	if words == "" {
 		return ""
 	}
 	return `<div class="flex items-start gap-3 pt-1" data-page-chat-shows>
-<img src="` + pagePath(p.ID) + `/link-picture" alt="" width="1200" height="630" loading="lazy" class="h-auto w-48 shrink-0 rounded-lg ring-1 ring-line" data-page-chat-picture>
-<div class="min-w-0 flex-1"><p class="text-sm text-fg2" data-page-chat-words>` + html.EscapeString(words) + `</p>` +
+<img src="` + pagePath(p.ID) + `/link-picture" alt="` + html.EscapeString(words) + `" width="1200" height="630" loading="lazy" class="h-auto w-48 shrink-0 rounded-lg ring-1 ring-line" data-page-chat-picture>
+<div class="min-w-0 flex-1"><p class="text-sm text-fg2" data-page-chat-label>Chat preview</p>` +
 		ui.InfoSheetHTML(ui.InfoSheet{ID: "page-chat-about", Label: "About what a chat shows", Heading: "What a chat shows",
-			Lead: "When someone posts the page's link in a chat, the app draws this picture. Apps keep their own copy, so it stays in the chat even after you revoke the link. " +
+			Lead: words + " Apps keep their own copy, so it stays in the chat even after you revoke the link. " +
 				"To change it, ask the page's agent for another cover, or for a plain card with only the title."}) + `</div>
 </div>
 `
