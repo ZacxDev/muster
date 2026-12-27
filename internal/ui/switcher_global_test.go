@@ -59,6 +59,11 @@ func TestEveryNavDocumentIsAGlobalBarPageOrASessionPage(t *testing.T) {
 	for k := range sessionDocuments {
 		got = append(got, k)
 	}
+	// The sidebar's own document is a layer over a page's view: no bar.
+	got = append(got, "NavFramePage")
+	if doc := documentSource(t, NavFramePage(Features{Connectors: true, Switcher: globalBarFixture()}, NavPages)); strings.Contains(doc, `id="`+GlobalSwitcherID+`"`) {
+		t.Error("the sidebar's own document draws the global bar")
+	}
 	sort.Strings(got)
 	got = dedupe(got)
 	want := append([]string(nil), navLedgerNav...)

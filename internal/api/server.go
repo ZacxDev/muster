@@ -1106,6 +1106,9 @@ func (s *Server) registerAll(mux Mux) {
 	// The sidebar's agent list (nav_agents.go): a partial every nav document loads.
 	mux.HandleFunc("GET "+ui.NavAgentsPath, s.requireSession(s.handleNavAgents))
 	mux.HandleFunc("GET "+ui.NavWaitingPath, s.requireSession(s.handleNavWaiting))
+	// The sidebar as a document of its own, which a page's own view opens in a
+	// frame (nav_agents.go).
+	mux.HandleFunc("GET "+ui.NavFramePath, s.requireSession(s.handleNavFrame))
 	// The sidebar's Asks tab (nav_asks.go): read once the tab is shown.
 	mux.HandleFunc("GET "+ui.NavAsksPath, s.requireSession(s.handleNavAsks))
 	// A session view's Preview button (plugin_chip.go), which its slot polls.

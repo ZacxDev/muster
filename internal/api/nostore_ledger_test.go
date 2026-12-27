@@ -140,6 +140,7 @@ var noStoreLiterals = map[string]string{
 	"handleNavAgents":             "the sidebar's agent list",
 	"handleNavWaiting":            "the ☰ button's waiting badge",
 	"handleNavAsks":               "the sidebar's Asks tab: the caller's open asks",
+	"handleNavFrame":              "the sidebar as a document of its own, over a page's view: the caller's agents and asks, now",
 	"handleNotifyOpen":            "a redirect to an agent's link, re-checked against the allowlist on every tap",
 	"handlePreviewButton":         "a session view's Preview button: the window's live preview counts",
 	"handleAgentOpenButton":       "an agent page's Open button: the agent's pages, counted now",

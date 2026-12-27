@@ -673,6 +673,11 @@ export const taskStartAgentFakePort = port + 953;
 // data — its own password-mode server (+954, its link key's listener +955).
 export const pagesLivePort = port + 954;
 export const pagesLiveConnectPort = port + 955;
+// tests/page-menu.spec.ts: the menu button of a page's own view, and the
+// Pages list's width — its own server (pages on, a link key and so its
+// connect listener). +956 and +957: clear of the blocks above.
+export const pageMenuPort = port + 956;
+export const pageMenuConnectPort = port + 957;
 // tests/pages-theme-width.spec.ts: a page drawn in the server's theme, full
 // width — its own password-mode server (+498, its link key's listener +499:
 // clear of the blocks above), so no other server caches the theme it saves.

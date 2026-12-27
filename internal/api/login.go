@@ -563,7 +563,7 @@ func (s *Server) writeNavDocument(w http.ResponseWriter, r *http.Request, code i
 
 // navLayout is a writeNavDocument option: navNarrow keeps the page in the
 // narrow column (ui.NavDocumentView.Narrow); navFull drops the column's cap
-// (ui.NavDocumentView.Full: a page of cards in an auto-fill grid). Who passes
+// (ui.NavDocumentView.Full: a page of cards or rows that flow into columns). Who passes
 // navFull is a ledger too: TestTheFullWidthPagesAreEnumerated. navAgentColumn
 // lays the page out in the agent page's own column
 // (ui.NavDocumentView.AgentColumn); its ledger is
