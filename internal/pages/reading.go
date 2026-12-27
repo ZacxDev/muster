@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"html"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -434,56 +435,30 @@ var htmlInline = map[string]bool{"a": true, "abbr": true, "b": true, "bdi": true
 
 // htmlWords is the words and pictures an html block shows (walkShown: what it
 // hides by its own markup is not), as paragraphs, headings and lists of
-// muster's own.
+// muster's own (wordsWriter).
 //
 // 🔴 THE WORDS OF A LINK TO ANOTHER PAGE ARE "another page": the page itself
 // shows them, but whether this reader may see them is not decided here. A link
-// left open withholds everything up to the next one.
+// left open withholds everything up to the next one. So are those of any
+// relative address, which may be a page's (relativeAddress).
 func (r *reader) htmlWords(block string) string {
-	var out, line strings.Builder
-	kind, list, withheld := "p", false, false
-	endList := func() {
-		if list {
-			out.WriteString(`</ul>`)
-		}
-		list = false
-	}
-	flush := func() {
-		words := strings.Trim(strings.Join(strings.Fields(line.String()), " "), " ·")
-		line.Reset()
-		if words == "" {
-			return
-		}
-		words = html.EscapeString(words)
-		if kind == "li" {
-			if !list {
-				out.WriteString(`<ul class="my-1 list-disc space-y-0.5 pl-5">`)
-			}
-			list = true
-			out.WriteString(`<li>` + words + `</li>`)
-			return
-		}
-		endList()
-		if kind == "p" {
-			out.WriteString(paraOpen + words + `</p>`)
-			return
-		}
-		out.WriteString(`<` + kind + `>` + words + `</` + kind + `>`)
-	}
+	var w wordsWriter
+	withheld := false
 	walkShown(block, htmlSilent, func(t shownPart) bool {
+		heading := len(t.name) == 2 && t.name[0] == 'h' && t.name[1] >= '1' && t.name[1] <= '6'
 		switch {
 		case t.name == "":
 			if !withheld {
-				line.WriteString(t.text)
+				w.line.WriteString(t.text)
 			}
 		case t.name == "a":
-			withheld = !t.end && r.isPage(t.href)
+			withheld = !t.end && (relativeAddress(t.href) || r.isPage(t.href))
 			if withheld {
-				line.WriteString("another page")
+				w.line.WriteString("another page")
 			}
 		case t.name == "td" || t.name == "th":
 			if t.end {
-				line.WriteString(" · ")
+				w.line.WriteString(" · ")
 			}
 		case t.name == "img":
 			id := ""
@@ -493,23 +468,190 @@ func (r *reader) htmlWords(block string) string {
 				id = r.inlined(t.src, m[1])
 			}
 			if id != "" && !withheld {
-				flush()
-				endList()
-				out.WriteString(paraOpen + `<img src="` + AssetScheme + id + `" alt="` + html.EscapeString(cutRunes(t.alt, 200)) + `"></p>`)
+				w.flush()
+				w.put(paraOpen+`<img src="`+AssetScheme+id+`" alt="`+html.EscapeString(cutRunes(t.alt, 200))+`"></p>`, false)
 			}
 		case htmlInline[t.name]:
-		default:
-			flush()
-			kind = "p"
-			if !t.end && (t.name == "li" || len(t.name) == 2 && t.name[0] == 'h' && t.name[1] >= '1' && t.name[1] <= '6') {
-				kind = t.name
+		case heading:
+			w.flush()
+			w.heading = ""
+			if !t.end {
+				w.heading = t.name
 			}
+		case w.heading != "":
+			w.line.WriteString(" ") // a heading is one line until its own end
+		case t.name == "ul" || t.name == "ol":
+			w.flush()
+			if t.end {
+				w.endList(t.name)
+			} else {
+				w.startList(t.name, t.start)
+			}
+		case t.name == "li":
+			w.flush()
+			w.endItem()
+			if !t.end {
+				w.startItem()
+			}
+		default:
+			w.flush()
 		}
-		return out.Len()+line.Len() <= MaxReadingBytes
+		return w.out.Len()+w.line.Len() <= MaxReadingBytes
 	})
-	flush()
-	endList()
-	return out.String()
+	w.flush()
+	for len(w.lists) > 0 {
+		w.endList(w.lists[len(w.lists)-1].tag)
+	}
+	return w.out.String()
+}
+
+// relativeAddress reports whether a browser would read href as relative to the
+// page it is in, which muster cannot: neither a whole address, nor a path from
+// this server's root, nor a #part. "" is no address.
+func relativeAddress(href string) bool {
+	h := strings.Map(func(c rune) rune {
+		switch {
+		case c <= ' ':
+			return -1
+		case c == '\\':
+			return '/'
+		}
+		return c
+	}, href)
+	if h == "" || h[0] == '#' || h[0] == '/' {
+		return false
+	}
+	scheme, rest, ok := strings.Cut(h, ":")
+	if !ok || strings.ContainsAny(scheme, "/?#") {
+		return true
+	}
+	if scheme = strings.ToLower(scheme); scheme == "http" || scheme == "https" {
+		return !strings.HasPrefix(rest, "//") // https:a/b is relative too
+	}
+	return false
+}
+
+// maxWordsLists is how deep lists are kept in one another.
+const maxWordsLists = 16
+
+// wordsWriter writes an html block's words a line at a time.
+type wordsWriter struct {
+	out, line strings.Builder
+	// heading is the open heading's element, "" for none.
+	heading string
+	lists   []wordsList
+	deeper  int // lists open past maxWordsLists, drawn as part of the last
+}
+
+// wordsList is an open list. Its tag, and its item's, are written with the
+// first thing in them.
+type wordsList struct {
+	tag, start                   string
+	item                         bool // an item is open
+	implied                      bool // its items stand in no list
+	written, itemWritten, inText bool // inText: the item ends in a line of text
+}
+
+// flush writes the line read so far.
+func (w *wordsWriter) flush() {
+	words := html.EscapeString(strings.Trim(strings.Join(strings.Fields(w.line.String()), " "), " ·"))
+	w.line.Reset()
+	switch {
+	case words == "":
+	case w.heading != "":
+		w.put(`<`+w.heading+`>`+words+`</`+w.heading+`>`, false)
+	default:
+		w.put(words, true)
+	}
+}
+
+// put writes s, a line of text or an element, in the open item if there is
+// one.
+func (w *wordsWriter) put(s string, text bool) {
+	if n := len(w.lists); n > 0 && !w.lists[n-1].item && w.lists[n-1].implied {
+		w.endList(w.lists[n-1].tag)
+	}
+	if len(w.lists) == 0 {
+		if text {
+			s = paraOpen + s + `</p>`
+		}
+		w.out.WriteString(s)
+		return
+	}
+	for i := range w.lists {
+		l := &w.lists[i]
+		if !l.written {
+			class := "list-disc"
+			if l.tag == "ol" {
+				class = "list-decimal"
+			}
+			w.out.WriteString(`<` + l.tag + ` class="my-1 ` + class + ` space-y-0.5 pl-5"` + l.start + `>`)
+			l.written = true
+		}
+		if !l.itemWritten {
+			w.out.WriteString(`<li>`)
+			l.item, l.itemWritten = true, true
+		}
+		if i < len(w.lists)-1 {
+			l.inText = false
+			continue
+		}
+		if text && l.inText {
+			w.out.WriteString(`<br>`)
+		}
+		l.inText = text
+	}
+	w.out.WriteString(s)
+}
+
+func (w *wordsWriter) startList(tag, start string) {
+	if len(w.lists) >= maxWordsLists {
+		w.deeper++
+		return
+	}
+	l := wordsList{tag: tag}
+	if n, err := strconv.Atoi(start); err == nil && tag == "ol" && n >= 0 && n < 1e6 {
+		l.start = ` start="` + strconv.Itoa(n) + `"`
+	}
+	w.lists = append(w.lists, l)
+}
+
+// endList ends the innermost list named tag and those left open in it; none
+// when there is no such list.
+func (w *wordsWriter) endList(tag string) {
+	if w.deeper > 0 {
+		w.deeper--
+		return
+	}
+	at := len(w.lists) - 1
+	for at >= 0 && w.lists[at].tag != tag {
+		at--
+	}
+	for at >= 0 && len(w.lists) > at {
+		w.endItem()
+		if w.lists[len(w.lists)-1].written {
+			w.out.WriteString(`</` + w.lists[len(w.lists)-1].tag + `>`)
+		}
+		w.lists = w.lists[:len(w.lists)-1]
+	}
+}
+
+func (w *wordsWriter) startItem() {
+	if len(w.lists) == 0 {
+		w.lists = append(w.lists, wordsList{tag: "ul", implied: true})
+	}
+	w.lists[len(w.lists)-1].item = true
+}
+
+func (w *wordsWriter) endItem() {
+	if len(w.lists) == 0 {
+		return
+	}
+	l := &w.lists[len(w.lists)-1]
+	if l.itemWritten {
+		w.out.WriteString(`</li>`)
+	}
+	l.item, l.itemWritten, l.inText = false, false, false
 }
 
 // cutAfter is the elements a Reading may be cut after.
@@ -517,7 +659,10 @@ var cutAfter = map[string]bool{"p": true, "li": true, "ul": true, "ol": true, "t
 	"h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true, "pre": true, "blockquote": true, "article": true, "dl": true, "mp-page": true}
 
 // cutHTML is s, muster's own markup, cut to at most limit bytes after a whole
-// element or line, what is open there closed; and whether it was cut.
+// element or line (a line of code included), what is open there closed; and
+// whether it was cut. Where that would leave less than half of what fits — one
+// paragraph longer than the limit — it is cut at a space instead, never one in
+// a link. "" when there is not even that.
 func cutHTML(s string, limit int) (string, bool) {
 	if len(s) <= limit {
 		return s, false
@@ -526,14 +671,38 @@ func cutHTML(s string, limit int) (string, bool) {
 		name string
 		up   int // the closing tags of it and all it is in, in bytes
 	}
-	var open, left []tag
-	at := 0
+	type place struct {
+		at   int
+		open []tag
+	}
+	var open []tag
+	var whole, space place
+	cut := func(p *place, at int) { p.at, p.open = at, append(p.open[:0], open...) }
+	up := func() int {
+		if len(open) == 0 {
+			return 0
+		}
+		return open[len(open)-1].up
+	}
+	within := func(name string) bool {
+		return slices.ContainsFunc(open, func(t tag) bool { return t.name == name })
+	}
 	for i := 0; i < limit; {
 		k := strings.IndexByte(s[i:], '<')
 		if k < 0 {
+			k = len(s) - i
+		}
+		if room := min(i+k, limit-up()); room > i {
+			if at := strings.LastIndexByte(s[i:room], '\n'); at > 0 && within("pre") {
+				cut(&whole, i+at)
+			}
+			if at := strings.LastIndexByte(s[i:room], ' '); at > 0 && !within("a") {
+				cut(&space, i+at)
+			}
+		}
+		if i += k + 1; i > len(s) {
 			break
 		}
-		i += k + 1
 		end := strings.IndexByte(s[i:], '>')
 		if end < 0 {
 			break
@@ -542,33 +711,29 @@ func cutHTML(s string, limit int) (string, bool) {
 		i += end + 1
 		name, _, _ := strings.Cut(t, " ")
 		if !strings.HasPrefix(t, "/") {
-			if name == "br" && len(open) > 0 && i+open[len(open)-1].up <= limit {
-				at, left = i-len("<br>"), append(left[:0], open...) // between two lines
+			if name == "br" && len(open) > 0 && i+up() <= limit {
+				cut(&whole, i-len("<br>")) // between two lines
 			}
 			if !strings.HasSuffix(t, "/") && !htmlVoid[name] {
-				up := len(name) + 3
-				if len(open) > 0 {
-					up += open[len(open)-1].up
-				}
-				open = append(open, tag{name, up})
+				open = append(open, tag{name, up() + len(name) + 3})
 			}
 			continue
 		}
-		up := 0
 		if len(open) > 0 {
 			open = open[:len(open)-1]
 		}
-		if len(open) > 0 {
-			up = open[len(open)-1].up
-		}
-		if cutAfter[name[1:]] && i+up <= limit {
-			at, left = i, append(left[:0], open...)
+		if cutAfter[name[1:]] && i+up() <= limit {
+			cut(&whole, i)
 		}
 	}
+	p := whole
+	if p.at < limit/2 && space.at > p.at {
+		p = space
+	}
 	var b strings.Builder
-	b.WriteString(s[:at])
-	for k := len(left) - 1; k >= 0; k-- {
-		b.WriteString(`</` + left[k].name + `>`)
+	b.WriteString(s[:p.at])
+	for k := len(p.open) - 1; k >= 0; k-- {
+		b.WriteString(`</` + p.open[k].name + `>`)
 	}
 	return b.String(), true
 }

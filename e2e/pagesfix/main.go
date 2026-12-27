@@ -21,7 +21,7 @@
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix rank-clear <owner>
 //	  go run ./e2e/pagesfix chat <owner>    the chat page (pages-chat.spec.ts), {page, token}
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix chat-clear <owner>
-//	  go run ./e2e/pagesfix embeds <owner>     pages that embed others (pages-embeds.spec.ts), {page, token, shared, sharedToken, private, large, largeToken, guideToken}
+//	  go run ./e2e/pagesfix embeds <owner>     pages that embed others (pages-embeds.spec.ts), {page, token, shared, sharedToken, private, large, largeToken, guideToken, turn}
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix embeds-clear <owner>
 //	  go run ./e2e/pagesfix display <owner>    the display blocks' page (pages-display-blocks.spec.ts), {page, token}
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix display-clear <owner>
@@ -130,7 +130,7 @@ func run(args []string) error {
 	}
 	if strings.HasPrefix(args[0], "embeds") {
 		// Only the embeds' pages: every other page is left alone.
-		if _, err := pool.Exec(as, `DELETE FROM pages WHERE title = ANY($1)`, []string{EmbedsTitle, EmbedSharedTitle, EmbedPrivateTitle, LargeTitle, LargeGuideTitle, LargeShortTitle}); err != nil {
+		if _, err := pool.Exec(as, `DELETE FROM pages WHERE title = ANY($1)`, []string{EmbedsTitle, EmbedSharedTitle, EmbedPrivateTitle, LargeTitle, LargeGuideTitle, LargeShortTitle, LargeTurnTitle, LargeTidesTitle}); err != nil {
 			return err
 		}
 	}
@@ -508,6 +508,9 @@ const (
 	LargeTitle      = "Reading list"
 	LargeGuideTitle = "Field guide"
 	LargeShortTitle = "Short note"
+	// And one that shows a page short enough for a wide screen alone.
+	LargeTurnTitle  = "Turning list"
+	LargeTidesTitle = "Tide notes"
 )
 
 // embedPages makes them. Of the first three, the first links the shared one in a sentence and
@@ -597,6 +600,20 @@ func embedPages(ctx context.Context, st *pages.PGStore) error {
 	if err != nil {
 		return err
 	}
+	tides, err := create(LargeTidesTitle, []pages.Block{{Type: pages.BlockSections, Items: []pages.GalleryItem{
+		{Title: "In short", Text: strings.Repeat("The water turns at noon. ", 70), Open: true},
+		{Title: "Every hour", Text: strings.Repeat("- One more hour\n", 60)},
+	}}})
+	if err != nil {
+		return err
+	}
+	turn, err := create(LargeTurnTitle, []pages.Block{
+		{Type: pages.BlockPage, Page: tides, Size: pages.EmbedLarge},
+		{Type: pages.BlockMarkdown, Text: "That is the list."},
+	})
+	if err != nil {
+		return err
+	}
 	ll, _, err := st.ShareLink(ctx, large, "you", false)
 	if err != nil {
 		return err
@@ -609,7 +626,7 @@ func embedPages(ctx context.Context, st *pages.PGStore) error {
 		return err
 	}
 	return json.NewEncoder(os.Stdout).Encode(map[string]any{"page": page, "token": l.Token, "shared": shared, "sharedToken": sl.Token, "private": private,
-		"large": large, "largeToken": ll.Token, "guideToken": gl.Token})
+		"large": large, "largeToken": ll.Token, "guideToken": gl.Token, "turn": turn})
 }
 
 // DisplayTitle is the display blocks' page's title

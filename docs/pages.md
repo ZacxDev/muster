@@ -1072,14 +1072,15 @@ review shows its items, folded, and a chat its messages, each in the first of
 its languages, without their decisions; a gallery shows its pictures without
 the viewer or the picks; a video's place says *Open the page to play this*. An
 `html` block shows its words and pictures, plainly (headings, paragraphs,
-lists; not what [its own markup hides](#link-previews), and not its script or
+bulleted and numbered lists; not what [its own markup hides](#link-previews), and not its script or
 styles), and *Open the page to see all of this part*.
 
 Content taller than about half a screen is cut there, and **Show more** opens the
 rest in place. That is only how it is drawn: the whole of what is shown is in
 the document, so a screen reader reads it all, and the keyboard or a search in
-the page that reaches a part out of sight opens it. The button keeps the
-keyboard, and nothing is animated. (A page is put in its frame by muster's
+the page that reaches a part out of sight opens it, and what was reached stays
+where it is on the screen. The button keeps the keyboard, and nothing is
+animated. A section the reader opens in it stays open when the window changes. (A page is put in its frame by muster's
 script, so with scripts off in the browser no page shows, embeds included; if
 only that button's part fails, the content is simply not cut.)
 
@@ -1092,10 +1093,10 @@ looking, exactly as in that page's own view ([below](#who-sees-what)).
 | | limit | past it |
 |---|---|---|
 | large embeds | the first 3 of a page | medium |
-| content | 128 KiB of drawn text and markup each | cut at a whole paragraph, item or row: *This is the first part. Open the page to read the rest.* |
+| content | 128 KiB of drawn text and markup each | cut at a whole paragraph, item, row or line of code (one longer paragraph, at a space): *This is the first part. Open the page to read the rest.* When not even that is possible, medium |
 | pictures | 8 each, at most 960 by 1200 pixels and 96 KiB (480 and 40 KiB in a gallery) | *Open the page to see this picture* |
 | pictures of a page's large embeds together | 1.5 MiB | the same |
-| embeds in it | count toward the page's 20 | links, or *Private page* |
+| embeds in it | count toward the page's 20 | links, or *Private page* for one the reader may not see; past 200 different pages, *Private page* |
 | making the pictures | 4 seconds a request, for all of a page's embeds | the content without the rest of them, which are there the next time; content that could not be read in time is a medium embed |
 
 Its pictures are made by the server and stand in the document, under the same
@@ -1130,8 +1131,9 @@ its share link shows can differ:
 The pages that a [large](#a-large-one) embed's content names go through the same
 rule once more, from that page's side: a stranger sees there what its own share
 link would show them, and you what your own view of it would. The words of a
-link inside an `html` block are left out of it for everyone (*another page*),
-and so is a card's address that names a page.
+link inside an `html` block that names a page, or whose address is relative
+(`../7/view`: muster cannot tell what it names), are left out of it for
+everyone (*another page*), and so is a card's address that names a page.
 
 Two more rules are about the **agent** that made the page:
 

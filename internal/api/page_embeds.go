@@ -295,7 +295,9 @@ func readAddress(addr string) (host, path string, more bool) {
 	}
 	scheme := strings.ToLower(a[:min(len(a), 6)])
 	switch {
-	case strings.HasPrefix(a, "/") && !strings.HasPrefix(a, "//"):
+	case strings.HasPrefix(a, "//"):
+		more = true // this page's own scheme
+	case strings.HasPrefix(a, "/"):
 		return "", a, more
 	case strings.HasPrefix(scheme, "https:"):
 		a = a[6:]

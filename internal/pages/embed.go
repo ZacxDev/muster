@@ -49,8 +49,9 @@ const (
 	// as embeds, in document order. The rest stay links.
 	MaxEmbeds = 20
 	// maxEmbedAsks bounds the different pages one document asks about, the
-	// links past MaxEmbeds included (through a share link each of those is
-	// still answered for: private, or a link the viewer may open).
+	// links past MaxEmbeds included (through a share link, and in a large embed,
+	// each of those is still answered for: private, or a link the viewer may
+	// open).
 	maxEmbedAsks = 200
 	// MaxLargeEmbeds is how many page blocks of a page are drawn large, in
 	// document order; the rest are medium.
@@ -186,12 +187,18 @@ func (p *embedPass) note(r PageRef, block bool) {
 		p.asks[i].Draw = p.asks[i].Draw || draw
 		return
 	}
-	if !draw && !block && (!p.e.Shared || len(p.asks) >= maxEmbedAsks) {
-		return // left as written; through a share link, private
+	if !draw && !block && (!p.decided() || len(p.asks) >= maxEmbedAsks) {
+		return // left as written; where all are decided, private
 	}
 	p.at[r] = len(p.asks)
 	p.asks = append(p.asks, EmbedAsk{Ref: r, Draw: draw})
 }
+
+// decided reports whether every reference is answered for, those past
+// MaxEmbeds too, and one that is not is private: through a share link, and in
+// a large embed for anyone. There, whoever reads this page may not be someone
+// who may read all that the other one links, whose own view says so.
+func (p *embedPass) decided() bool { return p.e.Shared || p.inside }
 
 func (p *embedPass) hold(h heldEmbeds) string {
 	p.held = append(p.held, h)
@@ -271,7 +278,7 @@ func (p *embedPass) finish(out string) string {
 func (p *embedPass) answer(r PageRef, n int) Embed {
 	a, ok := p.got[r]
 	if !ok {
-		if p.e.Shared {
+		if p.decided() {
 			return Embed{Kind: EmbedPrivate}
 		}
 		return Embed{}
@@ -409,7 +416,7 @@ func (p *embedPass) drawBlock(b Block, n int, large bool, level int) string {
 	if a.Kind == EmbedPlain {
 		return `<p class="mp-block mp-embed-open"><a href="` + html.EscapeString(a.Href) + `" target="_blank" rel="noopener">Open page</a></p>`
 	}
-	if large && a.Kind == EmbedFull && a.Large != nil && a.Large.Inside != nil {
+	if large && a.Kind == EmbedFull && a.Large != nil && a.Large.Inside != nil && a.Large.Reading.HTML != "" {
 		return p.drawLarge(a, level)
 	}
 	size := b.Size
@@ -606,6 +613,9 @@ a.mp-embed-chip:hover{border-color:var(--edge);text-decoration:underline}
 .mp-embed-open a{display:inline-flex;align-items:center;min-height:44px}
 @media (max-width:640px){.mp-embed-medium .mp-embed-img{width:96px;height:72px}}`
 
+// readCutRem is how tall a large embed's content is while it is cut, in rem.
+const readCutRem = "28"
+
 // readCSS is a large embed's styles. Its content is not cut until the SDK says
 // so (mp-read-cut), and never on paper.
 const readCSS = `.mp-read{min-width:0;border:1px solid var(--line);border-radius:12px;background:var(--bg);color:var(--fg)}
@@ -613,7 +623,7 @@ const readCSS = `.mp-read{min-width:0;border:1px solid var(--line);border-radius
 .mp-read-head p{margin:0}.mp-read-title{margin:0;font-size:1.15em;line-height:1.3;font-weight:600;overflow-wrap:anywhere}
 .mp-read-title a{display:inline-flex;align-items:center;min-height:32px;color:var(--fg);text-decoration:none}.mp-read-title a:hover{text-decoration:underline}
 .mp-read-body{position:relative;min-width:0;padding:16px 16px 0}.mp-read-body>:last-child{margin-bottom:0}
-.mp-read-cut{max-height:28rem;overflow:hidden;-webkit-mask-image:linear-gradient(#000 calc(100% - 4rem),transparent);mask-image:linear-gradient(#000 calc(100% - 4rem),transparent)}
+.mp-read-cut{max-height:` + readCutRem + `rem;overflow:hidden;-webkit-mask-image:linear-gradient(#000 calc(100% - 4rem),transparent);mask-image:linear-gradient(#000 calc(100% - 4rem),transparent)}
 .mp-read-body img{border-radius:8px}.mp-read-body .mp-markdown :is(h3,h4,h5,h6){font-size:1.08em;color:var(--fg)}
 .mp-read-foot{display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;padding:12px 16px}
 .mp-read-foot button{align-self:auto}.mp-read-foot [hidden]{display:none}
@@ -636,7 +646,13 @@ const readCSS = `.mp-read{min-width:0;border:1px solid var(--line);border-radius
 //   - It hides nothing from anyone: all the reader may read is in the
 //     document, and stays there for a screen reader.
 //   - The keyboard or a search that reaches what is cut off shows the rest, so
-//     nothing out of sight is ever focused.
+//     nothing out of sight is ever focused; what was reached stays where it is
+//     on the screen, the page scrolling by what the box had.
+//   - It is measured again only when the window's WIDTH changes (a phone's
+//     address bar changes its height as the reader scrolls), without folding
+//     anything to measure it, and never once the reader has pressed the button
+//     or opened or closed a section in it. A section the page has open says
+//     "toggle" as it is drawn, which is nobody's doing.
 //   - The button keeps the keyboard, and is brought back into view when the
 //     content folds above it. Nothing is animated.
 func largeJS(blocks string) string {
@@ -646,14 +662,15 @@ func largeJS(blocks string) string {
 	return `function large(){
  var l=D.querySelectorAll("section[data-muster-large]");
  for(var i=0;i<l.length;i++)(function(sec){
-  var body=sec.querySelector("[data-muster-large-body]"),btn=sec.querySelector("[data-muster-large-more]"),said=btn&&btn.firstElementChild,cut=false,chosen=false;
+  var body=sec.querySelector("[data-muster-large-body]"),btn=sec.querySelector("[data-muster-large-more]"),said=btn&&btn.firstElementChild,cut=false,chosen=false,wide=W.innerWidth,drawn=body?body.querySelectorAll("details[open]"):[];
   if(!body||!said)return;
   function set(on){cut=on;body.classList.toggle("mp-read-cut",on);btn.setAttribute("aria-expanded",on?"false":"true");said.textContent=on?"Show more":"Show less";}
   function fit(){
-   if(chosen)return;set(true);
-   if(body.scrollHeight-body.clientHeight<=96){set(false);btn.hidden=true;}else btn.hidden=false;
+   if(chosen)return;
+   var tall=body.scrollHeight>` + readCutRem + `*parseFloat(W.getComputedStyle(D.documentElement).fontSize)+96;
+   btn.hidden=!tall;if(tall!==cut)set(tall);
   }
-  function reveal(){chosen=true;set(false);body.scrollTop=0;}
+  function reveal(){var y=body.scrollTop;chosen=true;set(false);body.scrollTop=0;if(y>0)SE.scrollTop+=y;}
   btn.addEventListener("click",function(){
    chosen=true;set(!cut);body.scrollTop=0;
    if(cut)try{btn.scrollIntoView({block:"nearest"});}catch(e){}
@@ -663,7 +680,11 @@ func largeJS(blocks string) string {
    reveal();try{ev.target.scrollIntoView({block:"nearest"});}catch(e){}
   });
   body.addEventListener("scroll",function(){if(cut&&body.scrollTop>0)reveal();});
-  R(AEL,W,["resize",fit]);
+  body.addEventListener("toggle",function(ev){
+   var d=ev.target;for(var j=0;j<drawn.length;j++)if(d.open&&drawn[j]===d)return;
+   chosen=true;
+  },true);
+  R(AEL,W,["resize",function(){if(W.innerWidth!==wide){wide=W.innerWidth;fit();}}]);
   fit();
  })(l[i]);
 }`

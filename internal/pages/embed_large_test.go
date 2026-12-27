@@ -2,7 +2,9 @@ package pages_test
 
 import (
 	"fmt"
+	"math/rand/v2"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -159,10 +161,20 @@ func TestNothingInALargeEmbedRunsOrAnswers(t *testing.T) {
 // not what it hides, nor the words of a link to another page.
 func TestTheWordsOfAnHTMLBlock(t *testing.T) {
 	const ul = `<ul class="my-1 list-disc space-y-0.5 pl-5">`
+	const ol = `<ol class="my-1 list-decimal space-y-0.5 pl-5"`
 	p := func(s string) string { return `<p class="my-1">` + s + `</p>` }
 	for name, c := range map[string]struct{ in, want string }{
 		"text":                      {"a <i>b</i>\n c", p("a b c")},
 		"headings and lists":        {"<h2>A</h2><ul><li>b<li>c</ul>d", "<h2>A</h2>" + ul + "<li>b</li><li>c</li></ul>" + p("d")},
+		"a list item's paragraph":   {"<ul><li><p>One</p></li><li><p>Two</p><p>b</p></li></ul>", ul + "<li>One</li><li>Two<br>b</li></ul>"},
+		"a heading of two lines":    {"<h2>Head<br>two <div>three</div></h2>d", "<h2>Head two three</h2>" + p("d")},
+		"numbers":                   {"<ol><li>a<ul><li>b</li></ul>c</li><li>d</ol><ol start='4'><li>e</li></ol>", ol + ">" + "<li>a" + ul + "<li>b</li></ul>c</li><li>d</li></ol>" + ol + ` start="4"><li>e</li></ol>`},
+		"a heading in an item":      {"<ul><li><h3>T</h3>a</li></ul>", ul + "<li><h3>T</h3>a</li></ul>"},
+		"items with no list":        {"<li>a</li><li>b</li><p>c</p>", ul + "<li>a</li><li>b</li></ul>" + p("c")},
+		"a list with no items":      {"<ul></ul><ol><li></li></ol>a</ul>", p("a")},
+		"a picture in an item":      {`<ol><li>a<img src="asset:` + picA + `">b</li><li>c</ol>`, ol + `><li>a` + p(`<img src="asset:`+picA+`" alt="">`) + "b</li><li>c</li></ol>"},
+		"a relative link":           {`see <a href="../pages/7/view">Kumquat</a>, <a href="7/view">Kumquat</a>, <a href="?v=2">Kumquat</a>, <a href=" .\\7">Kumquat</a>, <a href="https:pages/7">Kumquat</a>`, p("see another page, another page, another page, another page, another page")},
+		"a link that is not one":    {`<a href="#part">down</a> <a name="x">here</a> <a href="mailto:a@example.com">mail</a> <a href="/tasks/3">task</a> <a href="//example.com/x">docs</a>`, p("down here mail task docs")},
 		"a table's rows":            {"<table><tr><th>a</th><th>b</th></tr><tr><td>c</td><td>d</td></tr></table>", p("a · b") + p("c · d")},
 		"escaped":                   {"a &lt;script&gt; &amp; b", p("a &lt;script&gt; &amp; b")},
 		"hidden":                    {"<div hidden>no</div><p style='display: none'>no</p><template>no</template>yes", p("yes")},
@@ -207,6 +219,36 @@ func balanced(t *testing.T, name, s string) {
 			}
 			open = open[:len(open)-1]
 		}
+	}
+}
+
+// TestAnHTMLBlocksWordsAreAlwaysWhole: however its tags are nested, crossed or
+// left open, and wherever it is cut, what is drawn of it is well formed.
+func TestAnHTMLBlocksWordsAreAlwaysWhole(t *testing.T) {
+	rnd := rand.New(rand.NewPCG(7, 7))
+	tags := []string{"ul", "ol", "li", "li", "h2", "h3", "p", "div", "br", "td", "tr", "a href='7'", "b", "pre", "div hidden"}
+	for n := range 400 {
+		size := 60
+		if n%40 == 0 {
+			size = 60000
+		}
+		var b strings.Builder
+		for range size {
+			tag := tags[rnd.IntN(len(tags))]
+			switch rnd.IntN(5) {
+			case 0, 1:
+				b.WriteString("<" + tag + ">")
+			case 2, 3:
+				b.WriteString("</" + strings.Fields(tag)[0] + ">")
+			default:
+				b.WriteString("word ")
+			}
+		}
+		r := reading(nil, pages.Block{Type: pages.BlockHTML, HTML: b.String()})
+		if len(r.HTML) > 131072 {
+			t.Fatalf("%d bytes", len(r.HTML))
+		}
+		balanced(t, "random "+strconv.Itoa(n), r.HTML)
 	}
 }
 
@@ -410,5 +452,56 @@ func TestALargeEmbedBringsItsStyles(t *testing.T) {
 	}
 	if !strings.Contains(medium, "function large(){}") || !strings.Contains(large, `querySelectorAll("section[data-muster-large]")`) {
 		t.Error("the button's script is on the wrong document")
+	}
+}
+
+// TestALinkInsidePastTheTwentyIsStillDecided: a signed-in reader's link in a
+// large embed is asked about however many the page has, so one to a page they
+// may not read is private; one nobody was asked about, past the limit on
+// that, is private too; and one they may read is the link as it was written.
+func TestALinkInsidePastTheTwentyIsStillDecided(t *testing.T) {
+	outer := md(strings.Repeat("a [x](/pages/13/view) b\n\n", 20))
+	inner := reading(nil, md("in [Kumquat](/pages/7/view) x\n\nin [Durian](/pages/13/view) y"))
+	known := map[int64]pages.Embed{7: {Kind: pages.EmbedPrivate}, 13: plan()}
+	got := drawEmbeds(t, embedsOf(false, map[int64]pages.Embed{12: largePlan(inner, false, known), 13: plan()}), largeBlock(), outer)
+	if strings.Contains(got, "Kumquat") || strings.Contains(got, "/pages/7/") || strings.Count(got, "Private page") != 1 || strings.Count(got, ">Durian</a>") != 1 {
+		t.Errorf("past the 20: %s", got)
+	}
+
+	var many strings.Builder
+	all := map[int64]pages.Embed{}
+	for i := range 250 {
+		fmt.Fprintf(&many, "- [Kumquat %d](/pages/%d/view) x\n", i, 7000+i)
+		all[int64(7000+i)] = plan()
+	}
+	got = drawEmbeds(t, embedsOf(false, map[int64]pages.Embed{12: largePlan(reading(nil, md(many.String())), false, all), 13: plan()}), largeBlock(), outer)
+	if n, private := strings.Count(got, ">Kumquat "), strings.Count(got, "Private page"); n != 200 || private != 50 {
+		t.Errorf("250 pages inside: %d links and %d private boxes, want 200 and 50", n, private)
+	}
+}
+
+// TestOneBlockLongerThanTheLimitStillShowsItsStart: code is cut at a line, one
+// long paragraph at a space, never inside a link; what cannot be cut at all is
+// a medium embed, not an empty box.
+func TestOneBlockLongerThanTheLimitStillShowsItsStart(t *testing.T) {
+	r := reading(nil, md("```\n"+strings.Repeat("&&&&&&&\n", 7000)+"```"))
+	if !r.Cut || len(r.HTML) < 100000 || len(r.HTML) > 131072 || !strings.HasSuffix(r.HTML, "&amp;&amp;&amp;&amp;&amp;&amp;&amp;</code></pre></details></div>") {
+		t.Errorf("code: %d bytes, …%s", len(r.HTML), r.HTML[max(0, len(r.HTML)-120):])
+	}
+	balanced(t, "code", r.HTML)
+	r = reading(nil, md("# Short\n\n"+strings.Repeat("&&&&&&& ", 7000)))
+	if !r.Cut || len(r.HTML) < 100000 || len(r.HTML) > 131072 || !strings.HasSuffix(r.HTML, " &amp;&amp;&amp;&amp;&amp;&amp;&amp;</p></div>") {
+		t.Errorf("a paragraph: %d bytes, …%s", len(r.HTML), r.HTML[max(0, len(r.HTML)-120):])
+	}
+	balanced(t, "a paragraph", r.HTML)
+	r = reading(nil, md("start here [Kumquat "+strings.Repeat("&&&&&&& ", 7000)+"](/pages/7/view)"))
+	if want := `<div class="mp-block mp-markdown"><p class="my-1">start here</p></div>`; r.HTML != want {
+		t.Errorf("a link longer than the limit: %.300s, want %s", r.HTML, want)
+	}
+	r = reading(nil, md(strings.Repeat("&", 60000)))
+	known := embedsOf(false, map[int64]pages.Embed{12: largePlan(r, false, nil)})
+	got, want := drawEmbeds(t, known, largeBlock()), drawEmbeds(t, known, pages.Block{Type: pages.BlockPage, Page: 12, Size: "medium"})
+	if got != want {
+		t.Errorf("nothing that can be cut: %.600s, want the medium embed", got)
 	}
 }

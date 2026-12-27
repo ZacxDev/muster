@@ -26,7 +26,7 @@ func TestWhichAddressesNameAPageHere(t *testing.T) {
 		"https://pages.example.test//m/s/" + tok:         shared}
 	loose := map[string]pages.PageRef{
 		"/pages/12/view?v=3": twelve, "/pages/12/view#part": twelve, "/pages/12/view#%zz": twelve, "/pages/%31%32/view": twelve, "/pages/12/view/": twelve,
-		"/pages/012/view": twelve, "/pages/+12/view": twelve, "/pages//12/view": twelve, "/pages/./12/view": twelve, "/pages/x/../12/view": twelve,
+		"/pages/012/view": twelve, "/pages/+12/view": twelve, "/pages//12/view": twelve, "//muster.example.test/pages/12/view": twelve, `/\muster.example.test/pages/12/view`: twelve, "//pages.example.test/m/s/" + tok: shared, "/pages/./12/view": twelve, "/pages/x/../12/view": twelve,
 		"/tasks/../pages/12/view": twelve, "/Pages/12/view": twelve, "/pages/12/versions/3/content": twelve, "/pages\\12\\view": twelve,
 		here + `/pages/12/view>`: twelve, here + `/pages/12/view"`: twelve, here + `/pages/12>`: twelve, here + "/pages/12/view%zz": twelve,
 		"https://a:b@muster.example.test/pages/12/view": twelve, "https:////muster.example.test/pages/12/view": twelve, "/s/" + tok + "/content": shared, "/s/" + tok + ">": shared, "/s//" + tok: shared, "/pages/0/view": noPage, "/pages/-12/view": noPage, "/pages/99999999999999999999/view": noPage, "/pages/twelve": noPage, "/pages/12abc": noPage,
@@ -42,7 +42,7 @@ func TestWhichAddressesNameAPageHere(t *testing.T) {
 			t.Errorf("%s: %+v exact=%v ok=%v, want %+v, not exact", addr, ref, plain, ok, want)
 		}
 	}
-	for _, addr := range []string{"", "/", "/pages", "/pages/", "/s/", "/tasks/12", "/pagesx/12", "//muster.example.test/pages/12/view", "https://muster.example.test.evil.test/pages/12",
+	for _, addr := range []string{"", "/", "/pages", "/pages/", "/s/", "/tasks/12", "/pagesx/12", "//example.com/pages/12/view", "https://muster.example.test.evil.test/pages/12",
 		"https://muster.example.test@evil.test/pages/12", here + ":8443/pages/12/view", "https://example.com/pages/12/view", "javascript://muster.example.test/pages/12/view",
 		"https://pages.example.test/s/" + tok, "mailto:a@muster.example.test/pages/12"} {
 		if ref, _, ok := s.pageRef(addr); ok {

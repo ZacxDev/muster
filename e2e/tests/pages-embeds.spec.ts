@@ -32,7 +32,7 @@ const TITLE = 'Launch week: every announcement, every channel and who has said y
 const SECRET = 'Zanzibar budget';
 const NOTE = 'People with the link can’t see this';
 let server: Running | undefined;
-let made: { page: number; token: string; shared: number; sharedToken: string; private: number; large: number; largeToken: string; guideToken: string };
+let made: { page: number; token: string; shared: number; sharedToken: string; private: number; large: number; largeToken: string; guideToken: string; turn: number };
 
 const fix = (cmd: 'embeds' | 'embeds-clear') =>
   execFileSync('go', ['run', './e2e/pagesfix', cmd, '1'], {
@@ -231,5 +231,56 @@ test.describe('a page to read in place', () => {
     await expect(less(frame)).toHaveAttribute('aria-expanded', 'true');
     await expect(last).toBeInViewport();
     expect(await cut(frame)).toEqual({ hidden: 0, top: 0 });
+  });
+
+  test('what a search reaches stays where it was when the rest is shown', async ({ page }) => {
+    await signIn(page, origin);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${origin}/pages/${made.large}/view`);
+    const frame = page.frameLocator('iframe#page');
+    await expect(more(frame)).toBeVisible();
+    // As a browser's search does: the words are brought to the middle of the
+    // screen, through the box they are cut off in.
+    const last = frame.getByRole('link', { name: 'more on tides' });
+    const at = () => last.evaluate((a) => Math.round(a.getBoundingClientRect().top));
+    const before = await last.evaluate((a) => {
+      a.scrollIntoView({ block: 'center' });
+      return Math.round(a.getBoundingClientRect().top);
+    });
+    await expect(less(frame)).toHaveAttribute('aria-expanded', 'true');
+    expect(Math.abs((await at()) - before), 'the words moved').toBeLessThanOrEqual(2);
+    await expect(last).toBeInViewport();
+  });
+
+  test('a section the reader opened stays open to them when the window changes', async ({ page }) => {
+    await signIn(page, origin);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${origin}/pages/${made.turn}/view`);
+    const frame = page.frameLocator('iframe#page');
+    const tides = frame.getByRole('region', { name: 'Tide notes', exact: true });
+    const body = tides.locator('.mp-read-body');
+    const isCut = () => body.evaluate((b) => b.scrollHeight > b.clientHeight);
+    const top = () => frame.locator('html').evaluate((h) => Math.round(h.scrollTop));
+    await expect(tides).toBeVisible();
+    await expect(tides.getByRole('button')).toHaveCount(0);
+
+    // Nothing touched yet, its first section open by itself: a narrow window
+    // cuts it, and a wide one does not.
+    await page.setViewportSize({ width: 390, height: 800 });
+    await expect(tides.getByRole('button', { name: 'Show more Tide notes' })).toBeVisible();
+    expect(await isCut()).toBe(true);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect(tides.getByRole('button')).toHaveCount(0);
+
+    await tides.getByText('Every hour').click();
+    await frame.getByText('That is the list.').scrollIntoViewIfNeeded();
+    const y = await top();
+    expect(y, 'the opened section makes the page scroll').toBeGreaterThan(400);
+    for (const size of [{ width: 1280, height: 740 }, { width: 1180, height: 740 }]) {
+      await page.setViewportSize(size);
+      await page.waitForTimeout(300);
+      expect(await isCut(), `folded at ${size.width} by ${size.height}`).toBe(false);
+      expect(Math.abs((await top()) - y), `the place was lost at ${size.width} by ${size.height}`).toBeLessThanOrEqual(60);
+    }
   });
 });

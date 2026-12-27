@@ -57,7 +57,7 @@ func naming(id int64, block bool) string {
 	return s
 }
 
-const kumquatHTML = `,{"type":"html","html":"<p>Tamarind <a href='PAGE'>Kumquat</a></p>"}`
+const kumquatHTML = `,{"type":"html","html":"<p>Tamarind <a href='PAGE'>Kumquat</a> <a href='//muster.example.testPAGE'>Kumquat</a> <a href='../..PAGE'>Kumquat</a></p>"}`
 
 // TestALargeEmbedDecidesItsLinksAgain is the sharing rule one page further in,
 // over the whole document a stranger is served: a shared page, large in a
@@ -243,6 +243,41 @@ func TestAMemberReadsALargeEmbedAsThemselves(t *testing.T) {
 		f.session = c.uid
 		got := pageContentBlocks(t, f.ownerDoc(t, parent))
 		if !strings.Contains(got, "Marigold") || strings.Contains(got, "Kumquat") || strings.Contains(got, "Zanzibar") != c.sees || strings.Contains(got, "Private page") == c.sees {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+}
+
+// TestAMembersLinkInsidePastTheTwentyIsPrivate: on a team's page with 20 other
+// references, a large page's link to a page only one member may read is private
+// to another, its words and address included, as in that page's own view.
+func TestAMembersLinkInsidePastTheTwentyIsPrivate(t *testing.T) {
+	f := newTeamPageFixture(t)
+	worker := f.newAgent(t, f.viewer, "tew-"+lettersSuffix())
+	theirs := f.secretPage(t, worker)
+	made := func(title, blocks string) int64 {
+		out := f.teamTool(t, pageCreateTool, map[string]any{"title": title, "blocks": json.RawMessage("[" + blocks + "]")})
+		id := pnum(out["page_id"])
+		if id <= 0 {
+			t.Fatalf("page_create: %v", out)
+		}
+		return id
+	}
+	other := made("Offsite plan", `{"type":"markdown","text":"x"}`)
+	target := made("Launch", `{"type":"markdown","text":"Marigold [Kumquat](`+pageViewPath(theirs)+`) x"}`)
+	twenty, _ := json.Marshal(strings.Repeat("- see [Durian]("+pageViewPath(other)+") now\n", 20))
+	parent := made("Index", `{"type":"markdown","text":"x"}`+largeBlock(target)+`,{"type":"markdown","text":`+string(twenty)+`}`)
+	for name, c := range map[string]struct {
+		uid  int64
+		sees bool
+	}{"the member whose page it is": {f.viewer, true}, "another member": {f.creator, false}} {
+		f.session = c.uid
+		own := pageContentBlocks(t, f.ownerDoc(t, target))
+		if strings.Contains(own, "Private page") == c.sees {
+			t.Fatalf("CONTROL: %s, the large page's own view: %s", name, own)
+		}
+		got := pageContentBlocks(t, f.ownerDoc(t, parent))
+		if !strings.Contains(got, "Marigold") || strings.Contains(got, "Kumquat") != c.sees || strings.Contains(got, pageViewPath(theirs)) != c.sees || strings.Contains(got, "Private page") == c.sees {
 			t.Errorf("%s: %s", name, got)
 		}
 	}

@@ -26,8 +26,8 @@ type shownPart struct {
 	text string // words, when name is ""
 	name string
 	end  bool
-	// src, alt and href are a start tag's own.
-	src, alt, href string
+	// src, alt, href and start are a start tag's own.
+	src, alt, href, start string
 }
 
 // walkShown calls each with every piece of an html block that the block itself
@@ -79,7 +79,7 @@ func walkShown(block string, silent map[string]bool, each func(shownPart) (more 
 			var k, v []byte
 			k, v, more = z.TagAttr()
 			key := string(k)
-			if key != "src" && key != "alt" && key != "href" && key != "hidden" && key != "style" || seen[key] {
+			if key != "src" && key != "alt" && key != "href" && key != "start" && key != "hidden" && key != "style" || seen[key] {
 				continue // the first of a name counts, as in a browser
 			}
 			seen[key] = true
@@ -90,6 +90,8 @@ func walkShown(block string, silent map[string]bool, each func(shownPart) (more 
 				t.alt = string(v)
 			case "href":
 				t.href = string(v)
+			case "start":
+				t.start = string(v)
 			case "hidden":
 				hides = true
 			case "style":
