@@ -1576,7 +1576,7 @@ func (s *Server) pageChatShowsHTML(ctx context.Context, p pages.Page) string {
 	}
 	return `<div class="flex items-start gap-3 pt-1" data-page-chat-shows>
 <img src="` + pagePath(p.ID) + `/link-picture" alt="` + html.EscapeString(words) + `" width="1200" height="630" loading="lazy" class="h-auto w-48 shrink-0 rounded-lg ring-1 ring-line" data-page-chat-picture>
-<div class="min-w-0 flex-1"><p class="text-sm text-fg2" data-page-chat-label>In a chat</p>` +
+<div class="flex min-w-0 items-center gap-1"><p class="text-sm text-fg2" data-page-chat-label>In a chat</p>` +
 		ui.InfoSheetHTML(ui.InfoSheet{ID: "page-chat-about", Label: "About what a chat shows", Heading: "What a chat shows",
 			Lead: words + " Apps keep their own copy, so it stays in the chat even after you revoke the link. " +
 				"To change it, ask the page's agent for another cover, or for a plain card with only the title."}) + `</div>
