@@ -249,8 +249,8 @@ func TestThePageBlocksRefusals(t *testing.T) {
 	for raw, want := range map[string]string{
 		`{"type":"page"}`:                            "block 1 (page): a page block needs page: the page_id of another page",
 		`{"type":"page","page":-3}`:                  "block 1 (page): a page block needs page: the page_id of another page",
-		`{"type":"page","page":3,"size":"large"}`:    "block 1 (page): size large is not available yet: use small or medium",
-		`{"type":"page","page":3,"size":"huge"}`:     `block 1 (page): size "huge" is not small or medium`,
+		`{"type":"page","page":3,"size":"large"}`:    "",
+		`{"type":"page","page":3,"size":"huge"}`:     `block 1 (page): size "huge" is not small, medium or large`,
 		`{"type":"page","page":3,"text":"x"}`:        "block 1 (page): a page block does not take text",
 		`{"type":"page","page":3,"id":"p"}`:          "block 1 (page): a page block takes no id",
 		`{"type":"markdown","text":"x","page":3}`:    "block 1 (markdown): a markdown block does not take page",

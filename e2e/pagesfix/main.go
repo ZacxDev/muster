@@ -21,7 +21,7 @@
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix rank-clear <owner>
 //	  go run ./e2e/pagesfix chat <owner>    the chat page (pages-chat.spec.ts), {page, token}
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix chat-clear <owner>
-//	  go run ./e2e/pagesfix embeds <owner>     a page that embeds two others (pages-embeds.spec.ts), {page, token, shared, sharedToken, private}
+//	  go run ./e2e/pagesfix embeds <owner>     pages that embed others (pages-embeds.spec.ts), {page, token, shared, sharedToken, private, large, largeToken, guideToken, turn}
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix embeds-clear <owner>
 //	  go run ./e2e/pagesfix display <owner>    the display blocks' page (pages-display-blocks.spec.ts), {page, token}
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix display-clear <owner>
@@ -130,7 +130,7 @@ func run(args []string) error {
 	}
 	if strings.HasPrefix(args[0], "embeds") {
 		// Only the embeds' pages: every other page is left alone.
-		if _, err := pool.Exec(as, `DELETE FROM pages WHERE title = ANY($1)`, []string{EmbedsTitle, EmbedSharedTitle, EmbedPrivateTitle}); err != nil {
+		if _, err := pool.Exec(as, `DELETE FROM pages WHERE title = ANY($1)`, []string{EmbedsTitle, EmbedSharedTitle, EmbedPrivateTitle, LargeTitle, LargeGuideTitle, LargeShortTitle, LargeTurnTitle, LargeTidesTitle}); err != nil {
 			return err
 		}
 	}
@@ -504,11 +504,20 @@ const (
 	EmbedsTitle       = "Embeds check"
 	EmbedSharedTitle  = "Launch week: every announcement, every channel and who has said yes to what so far"
 	EmbedPrivateTitle = "Zanzibar budget"
+	// The page of large embeds, and the long and the short page it shows.
+	LargeTitle      = "Reading list"
+	LargeGuideTitle = "Field guide"
+	LargeShortTitle = "Short note"
+	// And one that shows a page short enough for a wide screen alone.
+	LargeTurnTitle  = "Turning list"
+	LargeTidesTitle = "Tide notes"
 )
 
-// embedPages makes the three: the first links the shared one in a sentence and
+// embedPages makes them. Of the first three, the first links the shared one in a sentence and
 // on its own line, and the private one in a sentence, on its own line and as a
-// block. The shared one has a picture and a right-to-left summary.
+// block. The shared one has a picture and a right-to-left summary. The page of
+// large embeds shows a long page (with a picture, a wide table, parts to answer
+// and a script), a short one and the private one, each large.
 func embedPages(ctx context.Context, st *pages.PGStore) error {
 	cr := pages.Creator{MirrorHost: "laptop", MirrorSession: "pagesfix-session", Label: "Release helper"}
 	create := func(title string, in []pages.Block, o ...pages.VersionOption) (int64, error) {
@@ -553,7 +562,71 @@ func embedPages(ctx context.Context, st *pages.PGStore) error {
 	if err != nil {
 		return err
 	}
-	return json.NewEncoder(os.Stdout).Encode(map[string]any{"page": page, "token": l.Token, "shared": shared, "sharedToken": sl.Token, "private": private})
+	photo := image.NewRGBA(image.Rect(0, 0, 1200, 600))
+	for i := range 1200 * 600 {
+		photo.Set(i%1200, i/1200, color.RGBA{R: uint8(i % 1200 / 5), G: uint8(i / 1200 / 3), B: 160, A: 255})
+	}
+	pic.Reset()
+	if err := png.Encode(&pic, photo); err != nil {
+		return err
+	}
+	guide, err := create(LargeGuideTitle, []pages.Block{
+		{Type: pages.BlockMarkdown, Text: "# Before you go\n\nPack light. See " + link("the plan", shared) + " and " + link("the budget", private) + ".\n\n" +
+			"![The ridge at noon](data:image/png;base64," + base64.StdEncoding.EncodeToString(pic.Bytes()) + ")\n\n## Distances\n\n" +
+			"| Leg | From | To | Kilometres | Climb | Water | Shelter |\n|---|---|---|---|---|---|---|\n| One | Harbour | Mill | 12 | 340 m | Yes | Hut |\n| Two | Mill | Ridge | 9 | 780 m | No | None |"},
+		{Type: pages.BlockCallout, Tone: pages.CalloutWarning, Title: "Weather", Text: "The ridge closes in high wind."},
+		{Type: pages.BlockStats, Label: "Last season", Items: []pages.GalleryItem{{Value: "214", Label: "Walkers", Change: "+12%", Tone: pages.StatGood}, {Value: "3", Label: "Turned back"}}},
+		{Type: pages.BlockSections, Items: []pages.GalleryItem{{Title: "What to bring", Text: "- Water\n- A map\n- A hat"}, {Title: "Who to call", Text: "The hut keeper.", Open: true}}},
+		{Type: pages.BlockQuestion, ID: "q1", Label: "Which day suits you?"},
+		{Type: pages.BlockChoice, ID: "c1", Label: "Which route?", Options: []string{"Coast", "Ridge"}},
+		{Type: pages.BlockHTML, HTML: "<h2>Tide table</h2><p>High water at <b>six</b>.</p><script>window.INNER_RAN = 1</script><button>Refresh</button>"},
+		{Type: pages.BlockPage, Page: private},
+		{Type: pages.BlockMarkdown, Text: "The end: [more on tides](https://example.com/tides)."},
+	})
+	if err != nil {
+		return err
+	}
+	short, err := create(LargeShortTitle, []pages.Block{{Type: pages.BlockMarkdown, Text: "One line is all there is."}})
+	if err != nil {
+		return err
+	}
+	large, err := create(LargeTitle, []pages.Block{
+		{Type: pages.BlockMarkdown, Text: "# Reading list\n\n## This week"},
+		{Type: pages.BlockPage, Page: guide, Size: pages.EmbedLarge},
+		{Type: pages.BlockPage, Page: short, Size: pages.EmbedLarge},
+		{Type: pages.BlockPage, Page: private, Size: pages.EmbedLarge},
+		{Type: pages.BlockMarkdown, Text: "That is the list."},
+	})
+	if err != nil {
+		return err
+	}
+	tides, err := create(LargeTidesTitle, []pages.Block{{Type: pages.BlockSections, Items: []pages.GalleryItem{
+		{Title: "In short", Text: strings.Repeat("The water turns at noon. ", 70), Open: true},
+		{Title: "Every hour", Text: strings.Repeat("- One more hour\n", 60)},
+	}}})
+	if err != nil {
+		return err
+	}
+	turn, err := create(LargeTurnTitle, []pages.Block{
+		{Type: pages.BlockPage, Page: tides, Size: pages.EmbedLarge},
+		{Type: pages.BlockMarkdown, Text: "That is the list."},
+	})
+	if err != nil {
+		return err
+	}
+	ll, _, err := st.ShareLink(ctx, large, "you", false)
+	if err != nil {
+		return err
+	}
+	gl, _, err := st.ShareLink(ctx, guide, "you", false)
+	if err != nil {
+		return err
+	}
+	if _, _, err := st.ShareLink(ctx, short, "you", false); err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(map[string]any{"page": page, "token": l.Token, "shared": shared, "sharedToken": sl.Token, "private": private,
+		"large": large, "largeToken": ll.Token, "guideToken": gl.Token, "turn": turn})
 }
 
 // DisplayTitle is the display blocks' page's title

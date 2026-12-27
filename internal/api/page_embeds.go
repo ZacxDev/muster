@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"path"
 	"regexp"
@@ -52,6 +53,11 @@ import (
 // window of a machine is NOT recognised here: its pages are the machine's, and
 // any other session there may write to them.
 // ---------------------------------------------------------------------------
+
+// 🔴 WHAT A LARGE EMBED SHOWS IS DECIDED TWICE, BY THE SAME decide: the other
+// page as above, and every page ITS content names again, for the same reader,
+// as that page's own view would (inside). So a shared page that links a
+// private one shows the private box here as it does through its own link.
 
 // embedView is one view of one page.
 type embedView struct {
@@ -134,20 +140,61 @@ func (w embedView) decide(ref pages.PageRef, t *pages.EmbedTarget, own bool) pag
 	return e
 }
 
+// inside is the view of page t's own content, large in w's page and drawn there
+// as e: what t names is decided from t's side. script: t has an html block.
+//
+// 🔴 A SCRIPT BESIDE THE LARGE EMBED READS WHAT IS IN IT, so w's html block
+// counts here as t's own would (t's does not run in w's page; it is counted so
+// that no page shows more through another than in its own view). Whoever made
+// w's page may read all that t's maker may: decide let the script have t only
+// because they are the same, or w's is the owner's chief.
+func (s *Server) inside(ctx context.Context, w embedView, t pages.EmbedTarget, e pages.Embed, script bool) embedView {
+	return embedView{parent: t.Page, shared: w.shared, member: !w.shared && memberOnTeamPage(ctx, t.Page), script: w.script || script,
+		chief: s.pageMadeByChief(ctx, t.Page), linked: w.linked && !e.NotShared}
+}
+
 // pageEmbeds is how version v's links to other pages are drawn: for a share
 // link's viewer (shared), or for the signed-in reader of ctx.
 func (s *Server) pageEmbeds(ctx context.Context, v pages.Version, shared bool) *pages.Embeds {
-	return &pages.Embeds{Shared: shared,
-		Ref: func(addr string) (pages.PageRef, bool) {
-			r, exact, ok := s.pageRef(addr)
-			// An address with more to it (?v=3, #part) asks for something an
-			// embed does not show, so a signed-in reader keeps the link; a
-			// stranger's is still held to the sharing rule.
-			return r, ok && (exact || shared) && r.ID != v.PageID
-		},
+	return &pages.Embeds{Shared: shared, Ref: s.embedRef(v.PageID, shared),
 		Resolve: func(asks []pages.EmbedAsk) map[pages.PageRef]pages.Embed {
-			return s.resolveEmbeds(ctx, v, shared, asks)
+			w, err := s.embedViewOf(ctx, v, shared)
+			if err != nil {
+				// Nothing answered: private through a share link, else plain links.
+				s.logger.Printf("pages: page %d: embeds: %v", v.PageID, err)
+				return nil
+			}
+			return s.resolveEmbeds(ctx, w, asks, time.Now().Add(pageEmbedWait))
 		}}
+}
+
+// embedRef reads the links of page id's content (pages.Embeds.Ref).
+func (s *Server) embedRef(id int64, shared bool) func(addr string) (pages.PageRef, bool) {
+	return func(addr string) (pages.PageRef, bool) {
+		r, exact, ok := s.pageRef(addr)
+		// An address with more to it (?v=3, #part) asks for something an
+		// embed does not show, so a signed-in reader keeps the link; a
+		// stranger's is still held to the sharing rule.
+		return r, ok && (exact || shared) && r.ID != id
+	}
+}
+
+// embedViewOf is the view of version v: a share link's, or ctx's reader's.
+func (s *Server) embedViewOf(ctx context.Context, v pages.Version, shared bool) (embedView, error) {
+	parent, err := s.ext.Pages.Page(ctx, v.PageID)
+	if err != nil {
+		return embedView{}, fmt.Errorf("read the page: %w", err)
+	}
+	w := embedView{parent: parent, shared: shared, member: !shared && memberOnTeamPage(ctx, parent), script: pages.HasHTML(v.Blocks),
+		chief: s.pageMadeByChief(ctx, parent)}
+	if !shared {
+		sum, err := s.ext.Pages.Summary(ctx, v.PageID)
+		if err != nil {
+			return embedView{}, fmt.Errorf("read its links: %w", err)
+		}
+		w.linked = sum.LiveLinks > 0
+	}
+	return w, nil
 }
 
 var (
@@ -248,7 +295,9 @@ func readAddress(addr string) (host, path string, more bool) {
 	}
 	scheme := strings.ToLower(a[:min(len(a), 6)])
 	switch {
-	case strings.HasPrefix(a, "/") && !strings.HasPrefix(a, "//"):
+	case strings.HasPrefix(a, "//"):
+		more = true // this page's own scheme
+	case strings.HasPrefix(a, "/"):
 		return "", a, more
 	case strings.HasPrefix(scheme, "https:"):
 		a = a[6:]
@@ -302,29 +351,19 @@ func (s *Server) ownPath(host, path string) (string, bool) {
 	return "", false
 }
 
-// resolveEmbeds answers for every page a document refers to. It reads the
-// page itself, its creator's standing, the tokens' links (one query), the
-// pages (one query, and one more for each OTHER person whose share link is
-// linked), then the words and pictures of the ones drawn (the same again) —
-// however many references there are.
-func (s *Server) resolveEmbeds(ctx context.Context, v pages.Version, shared bool, asks []pages.EmbedAsk) map[pages.PageRef]pages.Embed {
+// resolveEmbeds answers, in view w, for every page a document refers to. It
+// reads the tokens' links (one query), the pages (one query, and one more for
+// each OTHER person whose share link is linked), then the words and pictures of
+// the ones drawn (the same again) — however many references there are — and the
+// content of the large ones, each of which asks once more for the pages it
+// names (inside). No picture is begun after until, which is the whole
+// document's.
+func (s *Server) resolveEmbeds(ctx context.Context, w embedView, asks []pages.EmbedAsk, until time.Time) map[pages.PageRef]pages.Embed {
+	page := w.parent.ID
 	fail := func(what string, err error) map[pages.PageRef]pages.Embed {
 		// Nothing answered: private through a share link, else plain links.
-		s.logger.Printf("pages: page %d: embeds: %s: %v", v.PageID, what, err)
+		s.logger.Printf("pages: page %d: embeds: %s: %v", page, what, err)
 		return nil
-	}
-	parent, err := s.ext.Pages.Page(ctx, v.PageID)
-	if err != nil {
-		return fail("read the page", err)
-	}
-	w := embedView{parent: parent, shared: shared, member: !shared && memberOnTeamPage(ctx, parent), script: pages.HasHTML(v.Blocks),
-		chief: s.pageMadeByChief(ctx, parent)}
-	if !shared {
-		sum, err := s.ext.Pages.Summary(ctx, v.PageID)
-		if err != nil {
-			return fail("read its links", err)
-		}
-		w.linked = sum.LiveLinks > 0
 	}
 	var ids []int64
 	var tokens []string
@@ -364,7 +403,7 @@ func (s *Server) resolveEmbeds(ctx context.Context, v pages.Version, shared bool
 		}
 		got, err := s.ext.Pages.EmbedTargets(octx, list)
 		if err != nil {
-			s.logger.Printf("pages: page %d: embeds: read a linked page: %v", v.PageID, err)
+			s.logger.Printf("pages: page %d: embeds: read a linked page: %v", page, err)
 		}
 		for id, t := range got {
 			theirs[id] = t
@@ -386,6 +425,9 @@ func (s *Server) resolveEmbeds(ctx context.Context, v pages.Version, shared bool
 			at = &t
 		}
 		e := w.decide(a.Ref, at, mine)
+		if a.Large && mine && e.Kind == pages.EmbedFull {
+			e.Large = s.largeEmbed(ctx, w, t, e, until)
+		}
 		out[a.Ref] = e
 		if a.Draw && e.Kind == pages.EmbedFull {
 			drawn[id] = true
@@ -399,7 +441,7 @@ func (s *Server) resolveEmbeds(ctx context.Context, v pages.Version, shared bool
 				list = append(list, t)
 			}
 		}
-		s.embedArt(ctx, list, art)
+		s.embedArt(ctx, list, art, until)
 	}
 	take(ctx, own)
 	for owner := range others {
@@ -523,12 +565,12 @@ func (s *Server) keptArt(targets []pages.EmbedTarget, art map[int64]pageEmbedArt
 }
 
 // embedArt puts the art of each of targets, which ctx may read, in art.
-func (s *Server) embedArt(ctx context.Context, targets []pages.EmbedTarget, art map[int64]pageEmbedArt) {
+func (s *Server) embedArt(ctx context.Context, targets []pages.EmbedTarget, art map[int64]pageEmbedArt, until time.Time) {
 	need := s.keptArt(targets, art)
 	if len(need) == 0 {
 		return
 	}
-	ctx, cancel := context.WithTimeout(ctx, pageEmbedWait)
+	ctx, cancel := context.WithDeadline(ctx, until)
 	defer cancel()
 	leave, ok := s.pageState.embeds.turns.take(ctx, pageEmbedTurns, pageEmbedWait)
 	if !ok {
@@ -555,14 +597,14 @@ func (s *Server) embedArt(ctx context.Context, targets []pages.EmbedTarget, art 
 		p := picture{page: x.PageID, version: x.Version, asset: x.Cover,
 			line: pages.EmbedLine(x.Blocks, ui.MarkdownHTML, func(addr string) bool { _, _, ok := s.pageRef(addr); return ok })}
 		types := map[string]string{}
-		for _, a := range x.Images {
+		for _, a := range x.Media {
 			types[a.PublicID] = a.ContentType
 		}
 		if p.asset == "" {
 			p.asset, p.data = pages.EmbedImage(x.Blocks, types)
 			p.data = strings.Clone(p.data) // not the whole block with it
 		}
-		for _, a := range x.Images {
+		for _, a := range x.Media {
 			if a.PublicID == p.asset {
 				p.contentType, p.size = a.ContentType, a.Size
 			}
@@ -586,25 +628,179 @@ func (s *Server) embedArt(ctx context.Context, targets []pages.EmbedTarget, art 
 	}
 }
 
+// largeEmbed is what a large embed of t, decided to be e in view w, draws: nil
+// when its content could not be read in time, which draws a medium one.
+func (s *Server) largeEmbed(ctx context.Context, w embedView, t pages.EmbedTarget, e pages.Embed, until time.Time) *pages.LargeEmbed {
+	r, pictures := s.embedReading(ctx, t, until)
+	if r == nil {
+		return nil
+	}
+	return &pages.LargeEmbed{Reading: r, Pictures: pictures, Inside: &pages.Embeds{Shared: w.shared, Ref: s.embedRef(t.ID, w.shared),
+		Resolve: func(asks []pages.EmbedAsk) map[pages.PageRef]pages.Embed {
+			return s.resolveEmbeds(ctx, s.inside(ctx, w, t, e, r.Script), asks, until)
+		}}}
+}
+
+const (
+	// pageReadingsKept bounds the pages' content kept in memory for large
+	// embeds, and pageReadPicturesKept its pictures.
+	pageReadingsKept          = 64
+	pageReadingsKeptBytes     = 8 << 20
+	pageReadPicturesKept      = 256
+	pageReadPicturesKeptBytes = 16 << 20
+	// A picture of a large embed fits readWidth by readHeight and is at most
+	// readPictureBytes of file; one in a gallery's grid, readSmallSide square
+	// and readSmallBytes.
+	readWidth, readHeight = 960, 1200
+	readPictureBytes      = 96 << 10
+	readSmallSide         = 480
+	readSmallBytes        = 40 << 10
+)
+
+// readPicture is a picture made for a large embed, no URI when there is none.
+// until, when set, is when one that could not be read is tried again.
+type readPicture struct {
+	pages.EmbedPicture
+	until time.Time
+}
+
+// readPictureKey names a picture of a page: an asset's bytes never change, and
+// an inline one's id is made of them.
+func readPictureKey(page int64, p pages.ReadingPicture) string {
+	size := "l"
+	if p.Small {
+		size = "s"
+	}
+	if p.Inline {
+		return "inline." + size + "." + p.ID
+	}
+	return strconv.FormatInt(page, 10) + "." + size + "." + p.ID
+}
+
+// keptReadPictures is the pictures of r that are kept, and whether that is all
+// of them.
+func (s *Server) keptReadPictures(page int64, r *pages.Reading) (got map[string]pages.EmbedPicture, all bool) {
+	got, all = map[string]pages.EmbedPicture{}, true
+	for _, p := range r.Pictures {
+		key := readPictureKey(page, p)
+		x, ok := s.pageState.readPictures.get(key)
+		if ok && !x.until.IsZero() && !s.now().Before(x.until) {
+			s.pageState.readPictures.drop(key)
+			ok = false
+		}
+		if ok {
+			got[p.ID] = x.EmbedPicture
+		}
+		all = all && ok
+	}
+	return got, all
+}
+
+// embedReading is t's content to be read, and its pictures by id. Each version
+// is read and made ready once, and each picture made once, by the one document
+// that has the turn (pageEmbedArts), which holds one page's blocks at a time;
+// a picture not begun by until is left for a later document.
+func (s *Server) embedReading(ctx context.Context, t pages.EmbedTarget, until time.Time) (*pages.Reading, map[string]pages.EmbedPicture) {
+	kept := func() (*pages.Reading, map[string]pages.EmbedPicture, bool) {
+		r, ok := s.pageState.readings.get(embedArtKey(t.ID, t.CurrentVersion))
+		if !ok {
+			return nil, nil, false
+		}
+		got, all := s.keptReadPictures(t.ID, r)
+		return r, got, all
+	}
+	r, got, all := kept()
+	if all {
+		return r, got
+	}
+	ctx, cancel := context.WithDeadline(ctx, until)
+	defer cancel()
+	leave, ok := s.pageState.embeds.turns.take(ctx, pageEmbedTurns, pageEmbedWait)
+	if !ok {
+		return r, got
+	}
+	defer leave()
+	if r, got, all = kept(); all {
+		return r, got
+	}
+	var made *pages.Reading
+	version := 0
+	err := s.ext.Pages.EmbedSources(ctx, []int64{t.ID}, func(x pages.EmbedSource) {
+		version = x.Version
+		made = pages.MakeReading(x.Blocks, x.Media, ui.MarkdownHTML, func(addr string) bool { _, _, ok := s.pageRef(addr); return ok })
+	})
+	if err != nil || made == nil {
+		s.logger.Printf("pages: page %d: its content for an embed: %v", t.ID, err)
+		return r, got
+	}
+	got, _ = s.keptReadPictures(t.ID, made)
+	for _, p := range made.Pictures {
+		if _, ok := got[p.ID]; ok || ctx.Err() != nil {
+			continue
+		}
+		var x readPicture
+		if x.EmbedPicture, err = s.embedPicture(ctx, t.ID, p); err != nil {
+			s.logger.Printf("pages: page %d: a picture for an embed: %v", t.ID, err)
+			if ctx.Err() != nil {
+				continue // out of time, which says nothing of the picture
+			}
+			x.until = s.now().Add(pageEmbedRetry)
+		}
+		got[p.ID] = x.EmbedPicture
+		s.pageState.readPictures.put(readPictureKey(t.ID, p), x, len(x.URI)+64, pageReadPicturesKept, pageReadPicturesKeptBytes)
+	}
+	made.Forget()
+	s.pageState.readings.put(embedArtKey(t.ID, version), made, len(made.HTML)+1024, pageReadingsKept, pageReadingsKeptBytes)
+	return made, got
+}
+
+// embedPicture is one picture of a large embed; none, and no error, when none
+// can be made of it.
+func (s *Server) embedPicture(ctx context.Context, page int64, p pages.ReadingPicture) (pages.EmbedPicture, error) {
+	src, err := s.pictureSource(ctx, page, p.ID, p.Size, p.Data)
+	if err != nil || src == nil {
+		return pages.EmbedPicture{}, err
+	}
+	if !imagecost.Turn.LockWithin(ctx, pageEmbedWait) {
+		return pages.EmbedPicture{}, errDecodeBusy
+	}
+	defer imagecost.Turn.Unlock()
+	w, h, limit := readWidth, readHeight, readPictureBytes
+	if p.Small {
+		w, h, limit = readSmallSide, readSmallSide, readSmallBytes
+	}
+	x, err := pagethumb.Fit(src, p.ContentType, w, h, limit)
+	if errors.Is(err, pagethumb.ErrNoThumb) {
+		return pages.EmbedPicture{}, nil
+	}
+	return pages.EmbedPicture{URI: x.URI, Width: x.Width, Height: x.Height}, err
+}
+
+var errDecodeBusy = errors.New("another image is being decoded")
+
+// pictureSource is the file of a page's picture: its image asset id, size
+// bytes, or the base64 data. nil, and no error, when it has neither or it is
+// too large.
+func (s *Server) pictureSource(ctx context.Context, page int64, id string, size int64, data string) ([]byte, error) {
+	switch {
+	case data != "":
+		return base64.StdEncoding.DecodeString(data)
+	case id == "" || s.ext.Uploads == nil || size <= 0 || size > pagethumb.MaxSource:
+		return nil, nil
+	}
+	return s.readPageAsset(ctx, page, id, size)
+}
+
 // embedThumb is a page's picture: its image asset id, size bytes of
 // contentType, or the base64 data. None, and no error, when it has neither or
 // none can be made of it.
 func (s *Server) embedThumb(ctx context.Context, page int64, id, contentType string, size int64, data string) (pagethumb.Thumb, error) {
-	var src []byte
-	var err error
-	switch {
-	case data != "":
-		src, err = base64.StdEncoding.DecodeString(data)
-	case id == "" || s.ext.Uploads == nil || size <= 0 || size > pagethumb.MaxSource:
-		return pagethumb.Thumb{}, nil
-	default:
-		src, err = s.readPageAsset(ctx, page, id, size)
-	}
-	if err != nil {
+	src, err := s.pictureSource(ctx, page, id, size, data)
+	if err != nil || src == nil {
 		return pagethumb.Thumb{}, err
 	}
 	if !imagecost.Turn.LockWithin(ctx, pageEmbedWait) {
-		return pagethumb.Thumb{}, errors.New("another image is being decoded")
+		return pagethumb.Thumb{}, errDecodeBusy
 	}
 	defer imagecost.Turn.Unlock()
 	t, err := pagethumb.Make(src, contentType)
