@@ -1,7 +1,6 @@
 package api
 
 import (
-	"container/list"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,7 +9,6 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
-	"sync"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/linkcard"
@@ -68,46 +66,12 @@ var errPageCardBusy = errors.New("pages: too many preview cards are being drawn"
 // pageCards is the cards drawn lately, the least recently used dropped first.
 // The zero value is ready.
 type pageCards struct {
-	mu    sync.Mutex
-	items map[string]*list.Element // of pageCardKept
-	order list.List                // most recently used first
-	bytes int
-	once  sync.Once
-	slots chan struct{}
-}
-
-type pageCardKept struct {
-	key string
-	png []byte
-}
-
-func (c *pageCards) get(key string) ([]byte, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	e, ok := c.items[key]
-	if !ok {
-		return nil, false
-	}
-	c.order.MoveToFront(e)
-	return e.Value.(pageCardKept).png, true
+	keptCache[[]byte]
+	turns drawTurns
 }
 
 func (c *pageCards) keep(key string, png []byte) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if _, ok := c.items[key]; ok || len(png) > pageCardsKeptBytes {
-		return
-	}
-	if c.items == nil {
-		c.items = map[string]*list.Element{}
-	}
-	c.items[key] = c.order.PushFront(pageCardKept{key, png})
-	c.bytes += len(png)
-	for len(c.items) > pageCardsKept || c.bytes > pageCardsKeptBytes {
-		old := c.order.Remove(c.order.Back()).(pageCardKept)
-		delete(c.items, old.key)
-		c.bytes -= len(old.png)
-	}
+	c.put(key, png, len(png), pageCardsKept, pageCardsKeptBytes)
 }
 
 // png is card's picture: the one kept, or draw's, at most pageCardRenders at
@@ -118,17 +82,14 @@ func (c *pageCards) png(ctx context.Context, card linkcard.Card, draw func(linkc
 	if b, ok := c.get(key); ok {
 		return b, nil
 	}
-	c.once.Do(func() { c.slots = make(chan struct{}, pageCardRenders) })
-	wait := time.NewTimer(pageCardWait)
-	defer wait.Stop()
-	select {
-	case c.slots <- struct{}{}:
-		defer func() { <-c.slots }()
-	case <-wait.C:
+	leave, ok := c.turns.take(ctx, pageCardRenders, pageCardWait)
+	if !ok {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		return nil, errPageCardBusy
-	case <-ctx.Done():
-		return nil, ctx.Err()
 	}
+	defer leave()
 	if b, ok := c.get(key); ok {
 		return b, nil
 	}

@@ -122,3 +122,21 @@ func TestASiteRelativeLinkInChatAndInAnAsk(t *testing.T) {
 		t.Errorf("ask: a relative link drew a host after it\n%s", out)
 	}
 }
+
+// TestALinkToAPageAloneOnItsLineIsOnlyALinkHere: a page draws such a link as
+// a card (internal/pages embed.go), and nothing else does: a chat message, a
+// task's body, an ask and the renderer itself draw the one anchor.
+func TestALinkToAPageAloneOnItsLineIsOnlyALinkHere(t *testing.T) {
+	const src = "[the plan](/pages/71/view)"
+	want := `<p class="my-1">` + relAnchor("/pages/71/view", "the plan") + `</p>`
+	for name, got := range map[string]string{"task": markdownHTML(src), "document": MarkdownHTML(src)} {
+		if got != want {
+			t.Errorf("%s:\n got  %s\n want %s", name, got, want)
+		}
+	}
+	for name, got := range map[string]string{"chat": ChatMessageHTML("assistant", src), "ask": AskTextHTML(src)} {
+		if !strings.Contains(got, relAnchor("/pages/71/view", "the plan")) || strings.Contains(got, "mp-embed") {
+			t.Errorf("%s: %s", name, got)
+		}
+	}
+}

@@ -119,6 +119,8 @@ type pageState struct {
 	uploadSlots pageSlots
 	// cards is the link previews' pictures (page_link_card.go).
 	cards pageCards
+	// embeds is what embeds of pages show of them (page_embeds.go).
+	embeds pageEmbedArts
 }
 
 // pagesOn reports whether pages are served here: a store, and the registry
@@ -290,7 +292,10 @@ func (s *Server) pageRenderOptions(ctx context.Context, v pages.Version) pages.R
 		if err != nil {
 			s.logger.Printf("pages: page %d: the assets of version %d: %v", v.PageID, v.Version, err)
 		}
-		o.Assets = a
+		// The ones its blocks use: its cover is an embed's (page_embeds.go),
+		// and the page itself does not load it.
+		used := pages.AssetRefs(v.Blocks)
+		o.Assets = slices.DeleteFunc(a, func(x pages.Asset) bool { return !slices.Contains(used, x.PublicID) })
 	}
 	return o
 }
@@ -398,7 +403,9 @@ func (s *Server) handlePageContent(w http.ResponseWriter, r *http.Request) {
 	}
 	// 🔴 A LINK'S VIEWER IS NEVER THE OWNER: owner false, so the owner's
 	// view's capabilities (camera, microphone, trusted-sends) never reach it.
-	if servePageContent(w, r, pages.Content(v, s.pageRenderOptions(r.Context(), v)), s.pagePolicy(r.Context(), l.PageID, false)) {
+	opts := s.pageRenderOptions(r.Context(), v)
+	opts.Embeds = s.pageEmbeds(r.Context(), v, true)
+	if servePageContent(w, r, pages.Content(v, opts), s.pagePolicy(r.Context(), l.PageID, false)) {
 		metrics.PageLinkRequests.WithLabelValues("content", "served").Inc()
 	}
 }
@@ -2057,8 +2064,9 @@ func (s *Server) handlePagePreview(w http.ResponseWriter, r *http.Request) {
 }
 
 // handlePageVersionContent is GET /pages/{id}/versions/{v}/content: the
-// owner's view's content, sandboxed exactly as a link's (it is the same
-// document).
+// owner's view's content, sandboxed exactly as a link's. It is the same
+// document but for its embeds of other pages, which show this reader what
+// they may see (pageEmbeds).
 func (s *Server) handlePageVersionContent(w http.ResponseWriter, r *http.Request) {
 	if !s.pagesOn() {
 		http.NotFound(w, r)
@@ -2076,6 +2084,7 @@ func (s *Server) handlePageVersionContent(w http.ResponseWriter, r *http.Request
 		return
 	}
 	opts := s.pageRenderOptions(r.Context(), v)
+	opts.Embeds = s.pageEmbeds(r.Context(), v, false)
 	p, perr := s.ext.Pages.Page(r.Context(), id)
 	// A team member's own view of a TEAM's page takes no file yet (0165;
 	// team_pages.go teamPageNoFile refuses the upload too): its file fields

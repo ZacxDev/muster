@@ -709,6 +709,11 @@ export const chatSearchPort = port + 650;
 // listener). +675: clear of the blocks above.
 export const pagesDisplayPort = port + 675;
 export const pagesDisplayConnectPort = port + 676;
+// tests/pages-embeds.spec.ts: a page that embeds others, through its share
+// link and in its owner's view — its own server (pages on, a link key, so
+// +678 its connect listener). +677: clear of the blocks above.
+export const pagesEmbedsPort = port + 677;
+export const pagesEmbedsConnectPort = port + 678;
 // tests/pages-fleet-blocks.spec.ts: the session, fleet and officers blocks on
 // a phone — its own server (pages on, a link key, so +766 its connect
 // listener). +765: clear of the blocks above.

@@ -21,6 +21,8 @@
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix rank-clear <owner>
 //	  go run ./e2e/pagesfix chat <owner>    the chat page (pages-chat.spec.ts), {page, token}
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix chat-clear <owner>
+//	  go run ./e2e/pagesfix embeds <owner>     a page that embeds two others (pages-embeds.spec.ts), {page, token, shared, sharedToken, private}
+//	DATABASE_URL=…_e2e go run ./e2e/pagesfix embeds-clear <owner>
 //	  go run ./e2e/pagesfix display <owner>    the display blocks' page (pages-display-blocks.spec.ts), {page, token}
 //	DATABASE_URL=…_e2e go run ./e2e/pagesfix display-clear <owner>
 //	  go run ./e2e/pagesfix fleet <owner>    the fleet blocks' page (pages-fleet-blocks.spec.ts), {page, token}
@@ -55,10 +57,15 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
 	"os"
 	"strconv"
 	"strings"
@@ -90,9 +97,9 @@ func run(args []string) error {
 	if !titled && (len(args) != 2 || (args[0] != "seed" && args[0] != "clear" && args[0] != "phone" && args[0] != "phone-clear" &&
 		args[0] != "themed" && args[0] != "themed-clear" && args[0] != "dictate" && args[0] != "dictate-clear" && args[0] != "search" && args[0] != "search-clear" &&
 		args[0] != "review" && args[0] != "review-clear" && args[0] != "rank" && args[0] != "rank-clear" && args[0] != "chat" && args[0] != "chat-clear" &&
-		args[0] != "display" && args[0] != "display-clear" && args[0] != "fleet" && args[0] != "fleet-clear" &&
+		args[0] != "embeds" && args[0] != "embeds-clear" && args[0] != "display" && args[0] != "display-clear" && args[0] != "fleet" && args[0] != "fleet-clear" &&
 		args[0] != "live" && args[0] != "live-clear" && args[0] != "live-publish" && args[0] != "live-data")) {
-		return fmt.Errorf("usage: pagesfix seed <owner> | clear <owner> | phone <owner> | phone-clear <owner> | display <owner> | display-clear <owner> | fleet <owner> | fleet-clear <owner> | themed <owner> | themed-clear <owner> | dictate <owner> | dictate-clear <owner> | review <owner> | review-clear <owner> | rank <owner> | rank-clear <owner> | chat <owner> | chat-clear <owner> | titled <owner> <title> | titled-clear <owner> <title> | search <owner> | search-clear <owner> | live <owner> | live-clear <owner> | live-publish <owner> | live-data <owner>")
+		return fmt.Errorf("usage: pagesfix seed <owner> | clear <owner> | phone <owner> | phone-clear <owner> | embeds <owner> | embeds-clear <owner> | display <owner> | display-clear <owner> | fleet <owner> | fleet-clear <owner> | themed <owner> | themed-clear <owner> | dictate <owner> | dictate-clear <owner> | review <owner> | review-clear <owner> | rank <owner> | rank-clear <owner> | chat <owner> | chat-clear <owner> | titled <owner> <title> | titled-clear <owner> <title> | search <owner> | search-clear <owner> | live <owner> | live-clear <owner> | live-publish <owner> | live-data <owner>")
 	}
 	owner, err := strconv.ParseInt(args[1], 10, 64)
 	if err != nil || owner <= 0 {
@@ -120,6 +127,12 @@ func run(args []string) error {
 			return err
 		}
 		return searchPages(as, pages.NewPG(pool))
+	}
+	if strings.HasPrefix(args[0], "embeds") {
+		// Only the embeds' pages: every other page is left alone.
+		if _, err := pool.Exec(as, `DELETE FROM pages WHERE title = ANY($1)`, []string{EmbedsTitle, EmbedSharedTitle, EmbedPrivateTitle}); err != nil {
+			return err
+		}
 	}
 	if titled {
 		// Only the pages titled args[2]: every other page is left alone.
@@ -156,8 +169,13 @@ func run(args []string) error {
 		if _, err := pool.Exec(as, `DELETE FROM pages WHERE title = $1`, title); err != nil || strings.HasSuffix(args[0], "-clear") {
 			return err
 		}
+	} else if strings.HasPrefix(args[0], "embeds") {
+		// cleared above
 	} else if _, err := pool.Exec(as, `DELETE FROM pages`); err != nil || args[0] == "clear" {
 		return err
+	}
+	if args[0] == "embeds-clear" {
+		return nil // cleared above
 	}
 	// The server's link key, so the share links made here are its own.
 	key, err := base64.StdEncoding.DecodeString(strings.TrimSpace(os.Getenv("MUSTER_CONNECTOR_ENCRYPTION_KEY")))
@@ -167,6 +185,9 @@ func run(args []string) error {
 	st, err := pages.NewPG(pool).WithLinkKey(key)
 	if err != nil {
 		return err
+	}
+	if args[0] == "embeds" {
+		return embedPages(as, st)
 	}
 	if args[0] == "phone" {
 		return linkedPage(as, st, PhoneTitle, phoneBlocks())
@@ -474,6 +495,65 @@ func chatBlocks() []pages.Block {
 			Messages: []pages.ChatMessage{{From: pages.ChatThem, Text: "Ben ES 1", Variants: map[string]string{"EN": "Ben EN 1"}}},
 			Draft:    &pages.ChatDraft{Text: "Ben draft ES", Variants: map[string]string{"EN": "Ben draft EN"}}},
 	}
+}
+
+// The embeds' pages' titles (e2e/tests/pages-embeds.spec.ts): the page that
+// links, one it links that is shared — its title too long for a phone's line —
+// and one that is not.
+const (
+	EmbedsTitle       = "Embeds check"
+	EmbedSharedTitle  = "Launch week: every announcement, every channel and who has said yes to what so far"
+	EmbedPrivateTitle = "Zanzibar budget"
+)
+
+// embedPages makes the three: the first links the shared one in a sentence and
+// on its own line, and the private one in a sentence, on its own line and as a
+// block. The shared one has a picture and a right-to-left summary.
+func embedPages(ctx context.Context, st *pages.PGStore) error {
+	cr := pages.Creator{MirrorHost: "laptop", MirrorSession: "pagesfix-session", Label: "Release helper"}
+	create := func(title string, in []pages.Block, o ...pages.VersionOption) (int64, error) {
+		blocks, size, err := pages.Validate(in)
+		if err != nil {
+			return 0, err
+		}
+		p, _, err := st.Create(ctx, cr, title, blocks, size, o...)
+		return p.ID, err
+	}
+	img := image.NewRGBA(image.Rect(0, 0, 64, 48))
+	draw.Draw(img, img.Bounds(), image.NewUniform(color.RGBA{R: 40, G: 120, B: 200, A: 255}), image.Point{}, draw.Src)
+	var pic bytes.Buffer
+	if err := png.Encode(&pic, img); err != nil {
+		return err
+	}
+	summary := "סיכום קצר של שבוע ההשקה"
+	shared, err := create(EmbedSharedTitle, []pages.Block{{Type: pages.BlockMarkdown, Text: "![](data:image/png;base64," + base64.StdEncoding.EncodeToString(pic.Bytes()) + ")"}}, pages.WithSummary(&summary))
+	if err != nil {
+		return err
+	}
+	private, err := create(EmbedPrivateTitle, []pages.Block{{Type: pages.BlockMarkdown, Text: "Quokka."}})
+	if err != nil {
+		return err
+	}
+	link := func(words string, id int64) string {
+		return "[" + words + "](/pages/" + strconv.FormatInt(id, 10) + "/view)"
+	}
+	page, err := create(EmbedsTitle, []pages.Block{
+		{Type: pages.BlockMarkdown, Text: "Read " + link("the plan", shared) + " before " + link("the budget", private) + ".\n\n" +
+			link("the plan", shared) + "\n\n" + link("the budget", private)},
+		{Type: pages.BlockPage, Page: private, Size: pages.EmbedSmall},
+	})
+	if err != nil {
+		return err
+	}
+	l, _, err := st.ShareLink(ctx, page, "you", false)
+	if err != nil {
+		return err
+	}
+	sl, _, err := st.ShareLink(ctx, shared, "you", false)
+	if err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(map[string]any{"page": page, "token": l.Token, "shared": shared, "sharedToken": sl.Token, "private": private})
 }
 
 // DisplayTitle is the display blocks' page's title

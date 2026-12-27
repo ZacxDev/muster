@@ -676,6 +676,11 @@ var (
 		// FRESH read says they are the officer's owner or a manager of its
 		// team. Never a team (refused), never an id the caller typed.
 		"internal/api.(*Server).chatPersonPrincipal",
+		// An embed of a page through that page's own live share link
+		// (page_embeds.go): the owner requirePageLink admits a holder of the
+		// link as, through the same door. Never an id a caller chose: the
+		// link row LinksByTokens found by the token the page's author wrote.
+		"internal/api.(*Server).linkedPageContext",
 		// A pairing's hand-out (internal/plugins pairing.go): the token is
 		// minted acting AS the request's owner, whose id the request row
 		// names (read under System above) — the owner who approved it. Never
@@ -715,7 +720,8 @@ var (
 	// withTeamReadLedger: every function that lets a principal's team
 	// memberships reach the database on a door outside teamVias. The one
 	// exception (operator decision): a person's chief reading its owner's
-	// pages (page_list, page_get), never a write.
+	// pages (page_list, page_get, and which of them it may embed in a page of
+	// its own), never a write.
 	withTeamReadLedger = []string{
 		"internal/api.chiefPageReadContext",
 	}

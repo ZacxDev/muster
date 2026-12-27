@@ -220,12 +220,24 @@ type Store interface {
 	// asset this version does not use, a missing one alike.
 	VersionAsset(ctx context.Context, id int64, v int, publicID string) (Asset, error)
 	// VersionAssets is every asset version v (0: the current one) of page id
-	// refers to.
+	// refers to, its cover included.
 	VersionAssets(ctx context.Context, id int64, v int) ([]Asset, error)
 	// DeleteAsset deletes asset publicID of c's page id and returns it (its
 	// bytes are the caller's to delete): ErrAssetInUse while any version
 	// refers to it.
 	DeleteAsset(ctx context.Context, c Creator, id int64, publicID string) (Asset, error)
+
+	// What an embed of a page shows (embed.go, store_embeds.go).
+
+	// EmbedTargets is each of pages ids the caller reads, by id, in one
+	// query; any other id is absent.
+	EmbedTargets(ctx context.Context, ids []int64) (map[int64]EmbedTarget, error)
+	// EmbedSources is the current version of each of pages ids the caller
+	// reads, with its image assets, in one query.
+	EmbedSources(ctx context.Context, ids []int64) ([]EmbedSource, error)
+	// LinksByTokens is LinkByToken for each of tokens, in one query, by
+	// token; a token that names no live link is absent.
+	LinksByTokens(ctx context.Context, tokens []string) (map[string]Link, error)
 }
 
 // PGStore is Store on Postgres.
@@ -256,7 +268,8 @@ func (s *PGStore) LinksReusable() bool { return s.seal != nil }
 // sys is this package's ONE authz.System call (ledgered in
 // internal/authz/ledger_test.go): LinkByToken's read of one live link by the
 // sha256 of the presented token, which is how a viewer's request learns the
-// owner it then acts as. Only the link row is handed on.
+// owner it then acts as (and LinksByTokens', the same read of the few tokens a
+// page's author linked). Only the link row is handed on.
 func sys(ctx context.Context) context.Context { return authz.System(ctx) }
 
 const pageCols = `p.id, p.owner_id, p.title, p.current_version, coalesce(p.agent_id, 0), p.mirror_host, coalesce(p.mirror_session, ''), coalesce(p.mirror_tmux_session, ''), coalesce(p.mirror_window, ''), p.creator_label, coalesce(p.created_by_user, 0),
@@ -302,23 +315,29 @@ func (s *PGStore) inTx(ctx context.Context, fn func(pgx.Tx) error) error {
 	return tx.Commit(ctx)
 }
 
-// insertVersion writes version v of page. A nil summary keeps the one of the
-// version that is current now: every caller holds the page row's lock (or has
-// just made the page, which has none) and moves current_version only after.
-func insertVersion(ctx context.Context, tx pgx.Tx, page int64, v int, title string, summary *string, blocks []Block, size int, by string) (Version, error) {
+// insertVersion writes version v of page, as c. A nil summary or cover keeps
+// the one of the version that is current now: every caller holds the page
+// row's lock (or has just made the page, which has none) and moves
+// current_version only after.
+func insertVersion(ctx context.Context, tx pgx.Tx, c Creator, page int64, v int, title string, x versionExtras, blocks []Block, size int, by string) (Version, error) {
+	if err := checkPageBlocks(ctx, tx, c, page, x.embeds, blocks); err != nil {
+		return Version{}, err
+	}
 	enc, err := json.Marshal(blocks)
 	if err != nil {
 		return Version{}, err
 	}
 	out := Version{PageID: page, Version: v, Title: title, Blocks: blocks, SizeBytes: size, CreatedBy: by}
-	err = tx.QueryRow(ctx, `INSERT INTO page_versions (page_id, version, title, blocks, size_bytes, created_by, summary)
+	err = tx.QueryRow(ctx, `INSERT INTO page_versions (page_id, version, title, blocks, size_bytes, created_by, summary, cover)
 		VALUES ($1, $2, $3, $4, $5, $6, coalesce($7::text,
-			(SELECT v.summary FROM page_versions v JOIN pages p ON p.id = v.page_id WHERE v.page_id = $1 AND v.version = p.current_version), ''))
-		RETURNING id, created_at, summary`, page, v, title, enc, size, by, summary).Scan(&out.ID, &out.CreatedAt, &out.Summary)
+			(SELECT v.summary FROM page_versions v JOIN pages p ON p.id = v.page_id WHERE v.page_id = $1 AND v.version = p.current_version), ''),
+			coalesce($8::text,
+			(SELECT v.cover FROM page_versions v JOIN pages p ON p.id = v.page_id WHERE v.page_id = $1 AND v.version = p.current_version), ''))
+		RETURNING id, created_at, summary, cover`, page, v, title, enc, size, by, x.summary, x.cover).Scan(&out.ID, &out.CreatedAt, &out.Summary, &out.Cover)
 	if err != nil {
 		return out, err
 	}
-	return out, insertVersionAssets(ctx, tx, page, v, blocks)
+	return out, insertVersionAssets(ctx, tx, page, v, blocks, out.Cover)
 }
 
 // insertVersionAssets records the assets version v of page refers to
@@ -330,10 +349,14 @@ func insertVersion(ctx context.Context, tx pgx.Tx, page int64, v int, title stri
 // naming it. 0164's foreign key holds the same if this check ever went.
 //
 // A gallery's item must be an IMAGE (the gallery draws it as an <img>): a
-// video named there refuses the version too.
-func insertVersionAssets(ctx context.Context, tx pgx.Tx, page int64, v int, blocks []Block) error {
-	gallery := GalleryAssets(blocks)
-	for _, ref := range AssetRefs(blocks) {
+// video named there refuses the version too. So must the version's cover,
+// which is recorded with the rest: the version keeps it.
+func insertVersionAssets(ctx context.Context, tx pgx.Tx, page int64, v int, blocks []Block, cover string) error {
+	gallery, refs := GalleryAssets(blocks), AssetRefs(blocks)
+	if cover != "" && !contains(refs, cover) {
+		refs = append(refs, cover)
+	}
+	for _, ref := range refs {
 		var ct string
 		err := tx.QueryRow(ctx, `SELECT content_type FROM page_assets WHERE page_id = $1 AND public_id = $2`, page, ref).Scan(&ct)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -341,6 +364,9 @@ func insertVersionAssets(ctx context.Context, tx pgx.Tx, page int64, v int, bloc
 		}
 		if err != nil {
 			return err
+		}
+		if ref == cover && !IsImage(ct) {
+			return fmt.Errorf("%w: the cover %s%s is not an image", ErrInvalid, AssetScheme, ref)
 		}
 		if gallery[ref] && !IsImage(ct) {
 			what := "a " + string(AssetKindOf(ct))
@@ -408,7 +434,7 @@ func (s *PGStore) Create(ctx context.Context, c Creator, title string, blocks []
 		if p, err = scanPage(row); err != nil {
 			return err
 		}
-		v, err = insertVersion(ctx, tx, p.ID, 1, title, summaryOf(opts), blocks, size, truncate(c.Label, 200))
+		v, err = insertVersion(ctx, tx, c, p.ID, 1, title, extrasOf(opts), blocks, size, truncate(c.Label, 200))
 		return err
 	})
 	if err != nil {
@@ -443,7 +469,7 @@ func (s *PGStore) AddVersion(ctx context.Context, c Creator, id int64, title str
 		} else if last >= MaxVersionsPerPage {
 			return fmt.Errorf("%w: page %d has %d versions, the most a page may", ErrTooMany, id, last)
 		}
-		if v, err = insertVersion(ctx, tx, id, last+1, title, summaryOf(opts), blocks, size, truncate(c.Label, 200)); err != nil {
+		if v, err = insertVersion(ctx, tx, c, id, last+1, title, extrasOf(opts), blocks, size, truncate(c.Label, 200)); err != nil {
 			return err
 		}
 		p, err = scanPage(tx.QueryRow(ctx, `UPDATE pages p SET current_version = $2, title = $3, updated_at = now() WHERE p.id = $1 RETURNING `+pageCols,
@@ -488,7 +514,7 @@ func (s *PGStore) AddVersionAsOwner(ctx context.Context, id int64, title string,
 		if title == "" {
 			title = p.Title
 		}
-		if v, err = insertVersion(ctx, tx, id, last+1, title, o.Summary, blocks, size, truncate(o.By, 200)); err != nil {
+		if v, err = insertVersion(ctx, tx, Creator{AsOwner: p.OwnerID}, id, last+1, title, versionExtras{summary: o.Summary, cover: o.Cover}, blocks, size, truncate(o.By, 200)); err != nil {
 			return err
 		}
 		p, err = scanPage(tx.QueryRow(ctx, `UPDATE pages p SET current_version = $2, title = $3, updated_at = now(),
@@ -552,7 +578,8 @@ const summaryCols = pageCols + `,
 	(SELECT count(*) FROM page_versions v WHERE v.page_id = p.id),
 	(SELECT count(*) FROM page_links l WHERE l.page_id = p.id AND l.state = 'live'),
 	(SELECT count(*) FROM page_links l WHERE l.page_id = p.id AND l.state = 'pending'),
-	(SELECT count(*) FROM page_responses r WHERE r.page_id = p.id)`
+	(SELECT count(*) FROM page_responses r WHERE r.page_id = p.id),
+	coalesce((SELECT v.summary FROM page_versions v WHERE v.page_id = p.id AND v.version = p.current_version), '')`
 
 func (s *PGStore) summaries(ctx context.Context, where string, args ...any) ([]Summary, error) {
 	return s.summariesOrdered(ctx, where, `p.updated_at DESC, p.id DESC`, args...)
@@ -569,7 +596,7 @@ func (s *PGStore) summariesOrdered(ctx context.Context, where, order string, arg
 	var out []Summary
 	for rows.Next() {
 		var x Summary
-		p, err := scanPage(rows, &x.Versions, &x.LiveLinks, &x.Pending, &x.Responses)
+		p, err := scanPage(rows, &x.Versions, &x.LiveLinks, &x.Pending, &x.Responses, &x.Line)
 		if err != nil {
 			return nil, wrap("list", err)
 		}
@@ -726,7 +753,7 @@ func (s *PGStore) SessionPages(ctx context.Context, x SessionRef) ([]Summary, er
 
 // Versions lists a page's versions without their blocks.
 func (s *PGStore) Versions(ctx context.Context, id int64) ([]Version, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, page_id, version, title, summary, size_bytes, created_by, created_at
+	rows, err := s.pool.Query(ctx, `SELECT id, page_id, version, title, summary, cover, size_bytes, created_by, created_at
 		FROM page_versions WHERE page_id = $1 ORDER BY version DESC`, id)
 	if err != nil {
 		return nil, wrap("versions", err)
@@ -735,7 +762,7 @@ func (s *PGStore) Versions(ctx context.Context, id int64) ([]Version, error) {
 	var out []Version
 	for rows.Next() {
 		var v Version
-		if err := rows.Scan(&v.ID, &v.PageID, &v.Version, &v.Title, &v.Summary, &v.SizeBytes, &v.CreatedBy, &v.CreatedAt); err != nil {
+		if err := rows.Scan(&v.ID, &v.PageID, &v.Version, &v.Title, &v.Summary, &v.Cover, &v.SizeBytes, &v.CreatedBy, &v.CreatedAt); err != nil {
 			return nil, wrap("versions", err)
 		}
 		out = append(out, v)
@@ -747,10 +774,10 @@ func (s *PGStore) Versions(ctx context.Context, id int64) ([]Version, error) {
 func (s *PGStore) Version(ctx context.Context, id int64, v int) (Version, error) {
 	var out Version
 	var raw []byte
-	err := s.pool.QueryRow(ctx, `SELECT v.id, v.page_id, v.version, v.title, v.summary, v.blocks, v.size_bytes, v.created_by, v.created_at
+	err := s.pool.QueryRow(ctx, `SELECT v.id, v.page_id, v.version, v.title, v.summary, v.cover, v.blocks, v.size_bytes, v.created_by, v.created_at
 		FROM page_versions v JOIN pages p ON p.id = v.page_id AND p.owner_id = v.owner_id
 		WHERE v.page_id = $1 AND v.version = CASE WHEN $2::int = 0 THEN p.current_version ELSE $2::int END`, id, v).
-		Scan(&out.ID, &out.PageID, &out.Version, &out.Title, &out.Summary, &raw, &out.SizeBytes, &out.CreatedBy, &out.CreatedAt)
+		Scan(&out.ID, &out.PageID, &out.Version, &out.Title, &out.Summary, &out.Cover, &raw, &out.SizeBytes, &out.CreatedBy, &out.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Version{}, ErrNotFound
 	}

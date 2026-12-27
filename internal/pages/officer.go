@@ -87,7 +87,7 @@ func (s *PGStore) publishOfficerPage(ctx context.Context, c Creator, officer, ti
 				VALUES ($1, $2, $3, $4, true, $5) RETURNING `+pageCols, title, c.AgentID, label, byUser, officer)); err != nil {
 				return err
 			}
-			v, err = insertVersion(ctx, tx, p.ID, 1, title, nil, blocks, size, label)
+			v, err = insertVersion(ctx, tx, c, p.ID, 1, title, versionExtras{}, blocks, size, label)
 			return err
 		}
 		if err != nil {
@@ -101,7 +101,7 @@ func (s *PGStore) publishOfficerPage(ctx context.Context, c Creator, officer, ti
 		if err := rollingDrop(ctx, tx, p.ID, held); err != nil {
 			return err
 		}
-		if v, err = insertVersion(ctx, tx, p.ID, last+1, title, nil, blocks, size, label); err != nil {
+		if v, err = insertVersion(ctx, tx, c, p.ID, last+1, title, versionExtras{}, blocks, size, label); err != nil {
 			return err
 		}
 		p, err = scanPage(tx.QueryRow(ctx, `UPDATE pages p SET current_version = $2, title = $3, updated_at = now(), rolling_versions = true,
