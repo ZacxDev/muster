@@ -250,7 +250,6 @@ const NOT_A_PAGE: Record<string, string> = {
   'GET /pages': 'measured in pages.spec.ts (the Pages screen)',
   'GET /pages/{id}': 'measured in pages.spec.ts (one page)',
   'GET /pages/{id}/view': 'measured in pages.spec.ts (the owner\'s own view: its shell)',
-  'GET /ui/nav/frame': 'the sidebar\'s own document, which a page\'s view opens in a frame over itself (page-menu.spec.ts): a transparent layer with no content to shift',
   'GET /pages/{id}/preview': 'a redirect to /pages/{id}/view, the view\'s former address (no document of its own)',
   'GET /pages/{id}/versions/{v}/content': 'the sandboxed content document the owner\'s view frames',
   'GET /pages/{id}/versions/{v}/assets/{asset}': 'a file download (an author\'s image or video the owner\'s view hands its frame)',
