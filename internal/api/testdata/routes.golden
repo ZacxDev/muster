@@ -205,6 +205,7 @@ GET /page-media/{cap}
 GET /pages
 GET /pages/{id}
 GET /pages/{id}/card
+GET /pages/{id}/live
 GET /pages/{id}/preview
 GET /pages/{id}/responses/{rid}/raw
 GET /pages/{id}/switcher
@@ -229,6 +230,7 @@ GET /s/{token}
 GET /s/{token}/assets/{asset}
 GET /s/{token}/assets/{asset}/stream
 GET /s/{token}/content
+GET /s/{token}/live
 GET /send-queue
 GET /session-shares
 GET /sessions/tags
@@ -652,5 +654,6 @@ PUT /api/officers/defs/{officer}/ask-contract
 PUT /api/officers/defs/{officer}/contacts/{venue}/{handle}/flags
 PUT /api/officers/defs/{officer}/schedules/{name}
 PUT /api/officers/types/{key}
+PUT /api/pages/{id}/data/{key}
 PUT /api/plugins/{id}/deliver-to
 PUT /plugin/v1/chief/instructions

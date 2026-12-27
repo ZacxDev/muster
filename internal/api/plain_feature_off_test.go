@@ -113,6 +113,8 @@ var featureOffSites = []featureOffSite{
 	// The page screen's capability toggles and decision (page_caps.go), both
 	// through pageCapsTarget.
 	{fn: "pageCapsTarget", feature: features.Pages, call: func(s *Server, w http.ResponseWriter, r *http.Request) { s.handlePageCaps(w, r) }},
+	// The owner's live stream (page_live.go).
+	{fn: "handlePageOwnerLive", feature: features.Pages, call: func(s *Server, w http.ResponseWriter, r *http.Request) { s.handlePageOwnerLive(w, r) }},
 	{fn: "requirePluginsOn", feature: features.Plugins, call: func(s *Server, w http.ResponseWriter, r *http.Request) {
 		s.requirePluginsOn(func(http.ResponseWriter, *http.Request) { panic("reached past the gate") })(w, r)
 	}},

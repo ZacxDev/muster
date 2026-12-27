@@ -66,6 +66,7 @@ var musterToolLabels = map[string]string{
 	"page_share_request":        "Asked to share a page",
 	"page_link_revoke":          "Turned off a page link",
 	"page_capabilities_request": "Asked to let a page do more",
+	"page_data_put":             "Updated a page's live data",
 	"page_asset_upload":         "Added an image or video to a page",
 	"page_asset_delete":         "Removed an image or video from a page",
 

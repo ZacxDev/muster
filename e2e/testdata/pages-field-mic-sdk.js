@@ -13,6 +13,18 @@ var R=Reflect.apply,W=window,D=document,PARENT=W.parent,gd=function(p,k){var x=p
 // onBack is what the shell's "back" closes (a gallery's open viewer), null
 // when nothing is open: the shell pops the history entry viewer(true) pushed.
 var onBack=null;
+// LIVE DATA (live.go): the page's keyed data, as the shell's live stream
+// delivers it ("data" on the port), and the page's subscriptions to it.
+// scrollY: where the shell asks the page to be once it is shown (a reload
+// for a new version keeps the reader's place). dirty: the reader has typed
+// into the page, so a new version waits for their Reload.
+var DATA=Object.create(null),SUBS=Object.create(null),scrollY=-1,dirty=false;
+function dataIn(k,v){
+ if(v===null||v===undefined)delete DATA[k];else DATA[k]=v;
+ var l=(SUBS[k]||[]).concat(SUBS["*"]||[]);
+ for(var i=0;i<l.length;i++){try{l[i](DATA[k]===undefined?null:DATA[k],k);}catch(e){(function(x){R(ST,W,[function(){throw x;},0]);})(e);}}
+}
+function scrollToY(){if(scrollY>=0&&shown){try{SE.scrollTop=scrollY;}catch(e){}scrollY=-1;}}
 // swKey: the shell has a page switcher, so Ctrl+K (⌘K) is handed on to it.
 var swKey=false;
 function later(){R(ST,W,[show,0]);}
@@ -127,6 +139,7 @@ function show(){
  gal();rev();chat();toc();keyHints();mics();
  R(DE,D,[new EV("DOMContentLoaded",{bubbles:true})]);
  if(R(gRS,D,[])==="complete")R(DE,W,[new EV("load")]);
+ scrollToY();
 }
 function report(){queued=false;if(port)R(PM,port,[{muster:1,op:"scroll",y:R(gTop,SE,[])}]);}
 function answer(ev){
@@ -134,6 +147,8 @@ function answer(ev){
  if(d.op==="back"&&d.id===undefined){var b=onBack;onBack=null;if(b)b();return;}
  if(d.op==="keys"&&d.id===undefined){swKey=d.switcher===true;return;}
  if(d.op==="dictate"&&d.id===undefined){dictate(d);return;}
+ if(d.op==="data"&&d.id===undefined&&typeof d.key==="string"){dataIn(d.key,d.value);return;}
+ if(d.op==="scrollTo"&&d.id===undefined&&typeof d.y==="number"&&isFinite(d.y)&&d.y>=0){scrollY=d.y;scrollToY();return;}
  if(typeof d.id!=="string")return;
  var cb=waiting[d.id];if(!cb)return;delete waiting[d.id];
  if(d.ok===true)cb(true,d.result);else cb(false,typeof d.error==="string"?d.error:"Not sent.");
@@ -165,6 +180,9 @@ function linkOpen(ev){
  ev.preventDefault();R(PM,port,[{muster:1,op:"open",href:h}]);
 }
 R(AEL,W,["click",linkOpen]);R(AEL,W,["auxclick",linkOpen]);
+// The reader typed into the page: told once, so a new version waits for
+// their Reload rather than taking what they typed (the shell's live stream).
+R(AEL,D,["input",function(ev){if(ev.isTrusted===true&&!dirty&&port){dirty=true;R(PM,port,[{muster:1,op:"dirty"}]);}},true]);
 // send posts one message, an object literal with its own op, and calls
 // done(ok, x) with the shell's answer.
 function send(op,component,value,done){
@@ -203,7 +221,21 @@ W.muster=Object.freeze({
    if(blobs[id])return R(PT,R(BAB,blobs[id],[]),[res,rej]);
    send("asset",id,false,function(ok,x){if(ok&&x instanceof BL){blobs[id]=x;R(PT,R(BAB,x,[]),[res,rej]);}else rej(new Error("the asset could not be loaded"));});
   });
- });}
+ });},
+ // The page's live data (docs/pages.md "Live updates"): get, keys, and
+ // subscribe(key or "*", fn(value, key)) → unsubscribe. A subscriber is
+ // called at once (in a task) with each value there is, then on each change;
+ // a deleted key arrives as null.
+ data:Object.freeze({
+  get:function(k){var v=DATA[String(k)];return v===undefined?null:v;},
+  keys:function(){return Object.keys(DATA).sort();},
+  subscribe:function(k,fn){
+   if(typeof fn!=="function")throw new TypeError("muster.data.subscribe takes a key and a function");
+   k=String(k);(SUBS[k]=SUBS[k]||[]).push(fn);
+   (k==="*"?Object.keys(DATA):(DATA[k]!==undefined?[k]:[])).forEach(function(x){var v=DATA[x];R(ST,W,[function(){fn(v,x);},0]);});
+   return function(){var l=SUBS[k]||[],j=l.indexOf(fn);if(j>=0)l.splice(j,1);};
+  }
+ })
 });
 function collect(kind,form,submitter){
  if(kind==="question")return {answer:form.elements.answer.value};

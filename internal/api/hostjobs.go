@@ -498,6 +498,7 @@ func (s *Server) writeHostJobPage(ctx context.Context, j hostjobs.Job, stdout []
 		if err != nil {
 			return target, 0, hostjobs.StatusFailed, "its page could not be updated: " + pageStoreWords(err)
 		}
+		s.pageLiveWake(target)
 		return target, v.Version, hostjobs.StatusOK, "wrote version " + strconv.Itoa(v.Version)
 	}
 	p, v, err := s.ext.Pages.Create(ctx, creator, title, blocks, size)

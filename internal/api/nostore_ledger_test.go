@@ -151,6 +151,8 @@ var noStoreLiterals = map[string]string{
 	"handleAgentHeader":           "an agent page's status strip, ⋯ menu and notices, live",
 	"handleSessionTagsList":       "a session's tags: the viewer's own, private, and changed by any tab",
 	"refusePageLink":              "a refused share link: one answer for unknown, revoked and expired alike",
+	"servePageLive":               "an open page's live stream: a new version and its live data, as they happen",
+	"pageLiveBusy":                "a live stream refused for its share: told to come back, never cached",
 	"refuseSessionLink":           "a refused session share link: one answer for unknown, revoked, expired and ended alike",
 	"requireSessionLink":          "a session share link's throttle: an address past its failed-lookup limit, now",
 	"mintSharePreview":            "a session share's preview hand-off: its code, spent once",

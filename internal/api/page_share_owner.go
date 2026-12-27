@@ -157,6 +157,7 @@ func (s *Server) handlePageShareRotate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	metrics.PageShareDecisions.WithLabelValues("minted").Inc()
+	s.pageLiveRecheck(id)
 	for range old {
 		metrics.PageShareDecisions.WithLabelValues("revoked").Inc()
 	}
@@ -189,6 +190,7 @@ func (s *Server) handlePageShareRevoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if revoked {
+		s.pageLiveRecheck(id)
 		metrics.PageShareDecisions.WithLabelValues("revoked").Inc()
 		s.logger.Printf("pages: page %d: link %d revoked by its owner", id, l.ID)
 	}

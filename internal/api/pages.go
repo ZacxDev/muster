@@ -108,6 +108,12 @@ type pageState struct {
 	assetBytes boundedWindow
 	pushes     boundedWindow
 	waits      pageWaits
+	// live is the open live streams and their wakes (page_live.go);
+	// liveConnects counts their connects per link (the owner's per page),
+	// dataPuts the live data's writes per writer.
+	live         pageLive
+	liveConnects boundedWindow
+	dataPuts     boundedWindow
 	// uploadSlots is the page uploads' in-flight slots, keyed by LINK — never
 	// the composer's (Server.uploadLimits, keyed by user).
 	uploadSlots pageSlots
@@ -123,10 +129,14 @@ func (s *Server) registerPageRoutes(mux Mux) {
 	mux.HandleFunc("GET "+pages.SharePrefix+"{token}/content", s.requirePageLink(s.handlePageContent))
 	mux.HandleFunc("POST "+pages.SharePrefix+"{token}/submit", s.requirePageLink(s.handlePageSubmit))
 	mux.HandleFunc("POST "+pages.SharePrefix+"{token}/upload", s.requirePageLink(s.handlePageUpload))
+	// The shell's live stream: a new version, the page's live data
+	// (page_live.go).
+	mux.HandleFunc("GET "+pages.SharePrefix+"{token}/live", s.requirePageLink(s.handlePageLinkLive))
 	// The owner's: a signed-in session; writes same-origin too.
 	mux.HandleFunc("GET "+pagesPath, s.requireSession(s.handlePagesList))
 	mux.HandleFunc("GET "+pagesPath+"/{id}", s.requireSession(s.handlePageDetail))
 	mux.HandleFunc("GET "+pagesPath+"/{id}/view", s.requireSession(s.handlePageView))
+	mux.HandleFunc("GET "+pagesPath+"/{id}/live", s.requireSession(s.handlePageOwnerLive))
 	// The view's page switcher (page_switcher.go): the Pages list's cards,
 	// fetched when the switcher is opened.
 	mux.HandleFunc("GET "+pagesPath+"/{id}/switcher", s.requireSession(s.handlePageSwitcher))
@@ -141,6 +151,8 @@ func (s *Server) registerPageRoutes(mux Mux) {
 	// A script of the owner's publishes the next version (page_publish_api.go):
 	// the same door.
 	mux.HandleFunc("POST "+pagePublishAPIPath, s.requirePersonalTokenToPublish(s.handlePagePublishAPI))
+	// And writes one key of its live data (page_live.go): the same door.
+	mux.HandleFunc("PUT "+pageDataAPIPath, s.requirePersonalTokenToPublish(s.handlePageDataAPI))
 	// The owner's own responses from their view: their session and muster's
 	// own Origin (requireOperatorWrite), never a link's token.
 	mux.HandleFunc("POST "+pagesPath+"/{id}/versions/{v}/submit", s.requireOperatorWrite(s.handleOwnerPageSubmit))
@@ -195,6 +207,8 @@ func pageRouteLabel(r *http.Request) string {
 		return "submit"
 	case strings.HasSuffix(r.URL.Path, "/upload"):
 		return "upload"
+	case strings.HasSuffix(r.URL.Path, "/live"):
+		return "live"
 	case strings.Contains(r.URL.Path, "/assets/"):
 		return "asset"
 	}
@@ -359,7 +373,10 @@ func (s *Server) handlePageShell(w http.ResponseWriter, r *http.Request) {
 	metrics.PageLinkRequests.WithLabelValues("shell", "served").Inc()
 	pol := s.pagePolicy(r.Context(), l.PageID, false)
 	serveShell(w, s.shellBrand(r.Context(), pages.ShellView{Title: v.Title, FrameSrc: base + "/content", Base: base, Nonce: pages.NewNonce(), Keeps: pages.KeepKeys(v),
-		Policy: pol, MediaStream: s.pageMediaStream(pol)}))
+		Policy: pol, MediaStream: s.pageMediaStream(pol),
+		// A new version, and the page's live data, through the link
+		// (page_live.go).
+		Live: &pages.LiveChrome{Src: pages.LiveSrc(base+"/live", v.Version)}}))
 }
 
 // handlePageContent is GET /s/{token}/content: the current version, sandboxed.
@@ -1999,6 +2016,10 @@ func (s *Server) handlePageView(w http.ResponseWriter, r *http.Request) {
 	pol := s.pagePolicy(ctx, id, pageOwnerView(ctx, p))
 	serveShell(w, s.shellBrand(ctx, pages.ShellView{Title: v.Title, FrameSrc: vb + "/content", Base: vb, Nonce: pages.NewNonce(), Embed: embed, Keeps: pages.KeepKeys(v),
 		Policy: pol, MediaStream: s.pageMediaStream(pol),
+		// A new version moves the view to it, unless the owner asked for this
+		// one (?v=N); the data arrives either way (page_live.go). None in a
+		// session's panel (ownerLive).
+		Live:      ownerLive(id, v.Version, n > 0, embed),
 		Dictation: s.pageDictationChrome(ctx, p),
 		Owner: &pages.OwnerChrome{PageID: id, Crumbs: crumbs, Updated: ui.PlainWhen(p.UpdatedAt, now), UpdatedMS: p.UpdatedAt.UnixMilli(),
 			Version: v.Version, Versions: list, DetailHref: pagePath(id),
@@ -2074,6 +2095,8 @@ func (s *Server) handlePageRevokeLink(w http.ResponseWriter, r *http.Request) {
 	l, err := s.ext.Pages.RevokeLink(r.Context(), id, lid)
 	switch {
 	case err == nil:
+		// Its open live streams end before they send anything more.
+		s.pageLiveRecheck(id)
 		metrics.PageShareDecisions.WithLabelValues("revoked").Inc()
 		s.withdrawLinkCard(r.Context(), l)
 		http.Redirect(w, r, pagePath(id), http.StatusSeeOther)
@@ -2106,6 +2129,7 @@ func (s *Server) handlePageRollback(w http.ResponseWriter, r *http.Request) {
 		s.renderPageDetail(w, r, id, http.StatusInternalServerError, "The version could not be changed.", "", "")
 		return
 	}
+	s.pageLiveWake(id)
 	http.Redirect(w, r, pagePath(id), http.StatusSeeOther)
 }
 
@@ -2145,6 +2169,7 @@ func (s *Server) handlePageDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	closed, err := s.ext.Pages.CloseLinks(ctx, id)
+	s.pageLiveRecheck(id)
 	if errors.Is(err, pages.ErrNotFound) {
 		s.renderPagesList(w, r, http.StatusNotFound, "No such page.")
 		return

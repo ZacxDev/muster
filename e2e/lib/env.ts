@@ -669,6 +669,10 @@ export const officerChatUiSttPort = port + 950;
 export const taskStartAgentPort = port + 951;
 export const taskStartAgentConnectPort = port + 952;
 export const taskStartAgentFakePort = port + 953;
+// tests/pages-live.spec.ts: an open page follows a new version and its live
+// data — its own password-mode server (+954, its link key's listener +955).
+export const pagesLivePort = port + 954;
+export const pagesLiveConnectPort = port + 955;
 // tests/pages-theme-width.spec.ts: a page drawn in the server's theme, full
 // width — its own password-mode server (+498, its link key's listener +499:
 // clear of the blocks above), so no other server caches the theme it saves.
