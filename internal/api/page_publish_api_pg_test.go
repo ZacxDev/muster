@@ -444,7 +444,7 @@ func TestAPublishSharesPageUpdatesRefusals(t *testing.T) {
 		{"a field the block does not take", nil, `[{"type":"markdown","text":"x","colour":"red"}]`},
 		{"a title too long", &long, `[{"type":"markdown","text":"x"}]`},
 	} {
-		_, _, _, want := pageVersionInput(c.title, false, json.RawMessage(c.raw))
+		_, _, _, want := pageVersionInput(c.title, false, json.RawMessage(c.raw), &pageExtrasInput{})
 		if want == "" {
 			t.Fatalf("%s: CONTROL: the shared check takes it", c.name)
 		}

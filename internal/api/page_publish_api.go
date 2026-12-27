@@ -61,9 +61,8 @@ const pagePublishMaxBody = mirror.MaxMCPRequestBytes
 
 // pagePublishBody is the request.
 type pagePublishBody struct {
-	Title     *string         `json:"title"`
-	Summary   *string         `json:"summary"`
-	Cover     *string         `json:"cover"`
+	Title *string `json:"title"`
+	pageExtrasInput
 	Blocks    json.RawMessage `json:"blocks"`
 	Notify    bool            `json:"notify"`
 	IfVersion *int            `json:"if_version"`
@@ -73,7 +72,9 @@ type pagePublishBody struct {
 }
 
 // handlePagePublishAPI answers 201 {page_id, version, title, size,
-// summary?, cover?, theme_notes?, phone_notes?, layout_notes?} (withPageNotes).
+// summary?, cover?, preview?, preview_video?, preview_shows, preview_notes?,
+// theme_notes?, phone_notes?, layout_notes?} (withPageExtras, withPagePreview,
+// withPageNotes). A request with no blocks publishes the current ones again.
 func (s *Server) handlePagePublishAPI(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	p, ok := personalTokenPrincipal(ctx)
@@ -101,23 +102,20 @@ func (s *Server) handlePagePublishAPI(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, code, map[string]any{"error": bad})
 		return
 	}
-	if !hasBlocks(in.Blocks) {
-		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": "blocks is required: a list of blocks"})
-		return
-	}
-	title, blocks, size, refusal := pageVersionInput(in.Title, false, in.Blocks)
+	title, blocks, size, refusal := pageVersionInput(in.Title, false, in.Blocks, &in.pageExtrasInput)
 	if refusal != "" {
 		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": refusal})
 		return
 	}
-	summary, refusal := pageSummaryInput(in.Summary)
-	if refusal != "" {
-		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": refusal})
-		return
-	}
-	cover, refusal := pageCoverInput(in.Cover)
-	if refusal != "" {
-		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": refusal})
+	video, notes, err := s.pagePreviewVideo(ctx, pages.Creator{AsOwner: p.UserID}, id, in.PreviewVideo)
+	if err != nil {
+		code := http.StatusBadRequest
+		if errors.Is(err, errPreviewVideoUnread) {
+			code = http.StatusBadGateway
+		} else if errors.Is(err, errPreviewVideoBusy) {
+			code = http.StatusServiceUnavailable
+		}
+		s.writeJSON(w, code, map[string]any{"error": err.Error()})
 		return
 	}
 	// A capability request is checked BEFORE anything is published, so a bad
@@ -130,7 +128,8 @@ func (s *Server) handlePagePublishAPI(w http.ResponseWriter, r *http.Request) {
 	}
 	tok, _ := apiTokenFromContext(ctx)
 	pg, v, err := s.ext.Pages.AddVersionAsOwner(ctx, id, title, blocks, size, pages.OwnerPublish{
-		By: pagePublishLabel(tok.Name), IfVersion: in.IfVersion, Summary: summary, Cover: cover})
+		By: pagePublishLabel(tok.Name), IfVersion: in.IfVersion, Summary: in.Summary, Cover: in.Cover, Preview: in.Preview, PreviewVideo: video,
+		CurrentBlocks: blocks == nil})
 	if err != nil {
 		var stale *pages.StaleVersionError
 		switch {
@@ -156,8 +155,8 @@ func (s *Server) handlePagePublishAPI(w http.ResponseWriter, r *http.Request) {
 		s.pageUpdated(pagePublishSender(p.UserID, tok.ID), pageUpdatedRef{id: pg.ID, owner: pg.OwnerID, version: v.Version, title: pg.Title,
 			creator: pg.Creator, from: pagePublishFrom(tok.Name)})
 	}
-	out := withPageSummary(withPageNotes(map[string]any{"page_id": pg.ID, "version": v.Version, "title": pg.Title,
-		"size": pageSizeLine(size)}, blocks), v)
+	out := s.withPagePreview(ctx, withPageExtras(withPageNotes(map[string]any{"page_id": pg.ID, "version": v.Version, "title": pg.Title,
+		"size": pageSizeLine(v.SizeBytes)}, blocks), v), v, notes)
 	if in.Capabilities != nil {
 		// The owner is ASKED (a card, or the page's screen); the answer's
 		// "capabilities" says what is pending and what the page has.
@@ -190,7 +189,7 @@ func readPagePublishBody(w http.ResponseWriter, r *http.Request) (pagePublishBod
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&in); err != nil {
-		return in, "the body is one JSON object {title?, summary?, cover?, blocks, notify?, if_version?, capabilities?}: " + err.Error(), http.StatusBadRequest
+		return in, "the body is one JSON object {title?, summary?, cover?, preview?, preview_video?, blocks?, notify?, if_version?, capabilities?}: " + err.Error(), http.StatusBadRequest
 	}
 	if dec.More() {
 		return in, "the body is one JSON object, and something follows it", http.StatusBadRequest

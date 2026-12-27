@@ -291,7 +291,7 @@ func (s *Server) tokenPageWrite(w http.ResponseWriter, r *http.Request, id int64
 		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": "blocks is required: a list of blocks"})
 		return
 	}
-	title, blocks, size, refusal := pageVersionInput(in.Title, id == 0, in.Blocks)
+	title, blocks, size, refusal := pageVersionInput(in.Title, id == 0, in.Blocks, &pageExtrasInput{})
 	if refusal != "" {
 		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": refusal})
 		return
@@ -303,19 +303,9 @@ func (s *Server) tokenPageWrite(w http.ResponseWriter, r *http.Request, id int64
 	if id == 0 {
 		pg, v, err = s.ext.Pages.Create(r.Context(), c, title, blocks, size)
 	} else {
-		if in.Title == nil {
-			// No new title: keep the page's (AddVersion writes the one it is given).
-			cur, gerr := s.ext.Pages.PageFor(r.Context(), c, id)
-			if gerr != nil {
-				err = gerr
-			}
-			title = cur.Title
-		}
-		if err == nil {
-			pg, v, err = s.ext.Pages.AddVersion(r.Context(), c, id, title, blocks, size)
-			if err == nil {
-				s.pageLiveWake(id)
-			}
+		// With no new title ("") the store keeps the current version's.
+		if pg, v, err = s.ext.Pages.AddVersion(r.Context(), c, id, title, blocks, size); err == nil {
+			s.pageLiveWake(id)
 		}
 	}
 	switch {

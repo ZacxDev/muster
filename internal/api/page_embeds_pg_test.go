@@ -589,7 +589,7 @@ func TestAPagesCover(t *testing.T) {
 			t.Errorf("%s: %v, want %q", name, out, c.want)
 		}
 	}
-	if out := f.tool(t, f.agent, pageCreateTool, map[string]any{"title": "New", "cover": blue, "blocks": json.RawMessage(`[{"type":"markdown","text":"x"}]`)}); out["error"] != pageCoverOnCreate {
+	if out := f.tool(t, f.agent, pageCreateTool, map[string]any{"title": "New", "cover": blue, "blocks": json.RawMessage(`[{"type":"markdown","text":"x"}]`)}); out["error"] != pageAssetsOnCreate {
 		t.Errorf("on a new page: %v", out)
 	}
 
@@ -632,7 +632,7 @@ func TestAPagesCover(t *testing.T) {
 }
 
 // TestAnEmbedWithNoSummaryUsesTheFirstWords, in embeds alone: the link's own
-// preview still says nothing of the page's content. And page_list gives the
+// preview still says none of the page's words. And page_list gives the
 // summary a page has.
 func TestAnEmbedWithNoSummaryUsesTheFirstWords(t *testing.T) {
 	f := newPageFixture(t).keyed(t)

@@ -164,6 +164,7 @@ GET /page-media/{cap}	csp1	pp2
 GET /pages	csp1	pp2
 GET /pages/{id}	csp1	pp2
 GET /pages/{id}/card	csp1	pp2
+GET /pages/{id}/link-picture	csp1	pp2
 GET /pages/{id}/live	csp1	pp2
 GET /pages/{id}/preview	csp1	pp2
 GET /pages/{id}/responses/{rid}/raw	csp1	pp2
@@ -188,9 +189,11 @@ GET /rules	csp1	pp2
 GET /s/{token}	csp1	pp2
 GET /s/{token}/assets/{asset}	csp1	pp2
 GET /s/{token}/assets/{asset}/stream	csp1	pp2
+GET /s/{token}/card.jpg	csp1	pp2
 GET /s/{token}/card.png	csp1	pp2
 GET /s/{token}/content	csp1	pp2
 GET /s/{token}/live	csp1	pp2
+GET /s/{token}/preview.mp4	csp1	pp2
 GET /send-queue	csp1	pp2
 GET /session-shares	csp1	pp2
 GET /sessions/tags	csp1	pp2

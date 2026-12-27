@@ -30,7 +30,10 @@ func TestPagePublishSendsTheBlocksAndFlags(t *testing.T) {
 			map[string]any{"title": "Sign-ups today", "notify": true, "if_version": float64(7)}},
 		{"a summary and a cover", []string{"--summary", "Where we are", "--cover", "asset:AAAAAAAAAAAAAAAAAAAAAA"},
 			map[string]any{"summary": "Where we are", "cover": "asset:AAAAAAAAAAAAAAAAAAAAAA"}},
-		{"an empty one is sent, to remove it", []string{"--summary", "", "--cover", ""}, map[string]any{"summary": "", "cover": ""}},
+		{"a preview", []string{"--preview", "title", "--preview-video", "asset:BBBBBBBBBBBBBBBBBBBBBB"},
+			map[string]any{"preview": "title", "preview_video": "asset:BBBBBBBBBBBBBBBBBBBBBB"}},
+		{"an empty one is sent, to remove it", []string{"--summary", "", "--cover", "", "--preview", "", "--preview-video", ""},
+			map[string]any{"summary": "", "cover": "", "preview": "", "preview_video": ""}},
 		{"if-version 0 is still sent", []string{"--if-version", "0"}, map[string]any{"if_version": float64(0)}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -64,6 +67,24 @@ func TestPagePublishSendsTheBlocksAndFlags(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestPagePublishChangesThePreviewWithoutBlocks: with no --blocks, only what
+// the flags name is sent; with nothing to change, --blocks is required.
+func TestPagePublishChangesThePreviewWithoutBlocks(t *testing.T) {
+	h := newHarness(t)
+	h.json("POST /api/pages/412/versions", http.StatusCreated, `{"page_id":412,"version":8}`)
+	got := h.runCLI("page", "publish", "412", "--cover", "asset:AAAAAAAAAAAAAAAAAAAAAA", "--preview-video", "asset:BBBBBBBBBBBBBBBBBBBBBB")
+	rs := h.nonHealthRequests()
+	if got.code != exitOK || len(rs) != 1 || rs[0].body != `{"cover":"asset:AAAAAAAAAAAAAAAAAAAAAA","preview_video":"asset:BBBBBBBBBBBBBBBBBBBBBB"}` {
+		t.Fatalf("exit %d, stderr %q, sent %+v", got.code, got.stderr, rs)
+	}
+	for _, args := range [][]string{{"--notify"}, {"--title", "New"}, {"--if-version", "3"}, {"--blocks", "", "--cover", ""}} {
+		h := newHarness(t)
+		if got := h.runCLI(append([]string{"page", "publish", "412"}, args...)...); got.code != exitUsage || len(h.nonHealthRequests()) != 0 || !strings.Contains(got.stderr, "--blocks is required") {
+			t.Errorf("%v: exit %d, %q", args, got.code, got.stderr)
+		}
 	}
 }
 

@@ -4,7 +4,7 @@
 --   page_versions.cover   the public id of the image asset an EMBED of the
 --       page shows (another page that links it draws a card). '' — every
 --       existing version — is none: the embed then uses the first image the
---       page shows. Never in a link preview.
+--       page shows. (0265 puts it in the page's link preview too.)
 --
 -- Beside the summary, on the version, for the same reason: a rollback brings
 -- it back. That it is one of the page's OWN assets is

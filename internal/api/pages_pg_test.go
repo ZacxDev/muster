@@ -899,7 +899,7 @@ func TestThePageToolsAreOnBothDoorsOnlyWithTheStore(t *testing.T) {
 // prefix and [redacted], decoded or not.
 func TestAShareLinkIsNeverLogged(t *testing.T) {
 	tok := strings.Repeat("T", 43)
-	for _, p := range []string{"/s/" + tok, "/s/" + tok + "/content", "/s/" + tok + "/submit", "/s/" + tok + "/card.png", "/%73/" + tok} {
+	for _, p := range []string{"/s/" + tok, "/s/" + tok + "/content", "/s/" + tok + "/submit", "/s/" + tok + "/card.png", "/s/" + tok + "/card.jpg", "/s/" + tok + "/preview.mp4", "/%73/" + tok} {
 		u, _ := url.Parse(p)
 		if got := accessLogPath(u); got != "/s/[redacted]" {
 			t.Errorf("accessLogPath(%s) = %s", p, got)

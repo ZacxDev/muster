@@ -50,11 +50,11 @@ With the chief turned off, it reads only its own pages, like any agent.
 
 | tool | what it does |
 |---|---|
-| `page_create{title, summary?, blocks}` | Publishes a page (version 1). `summary` is the line its [link preview](#link-previews) and an [embed](#linking-another-page) of it show. Returns `page_id` and `url`, [your own view](#the-owners-view) of it, which only you can open, signed in. (`preview_url` is the same address, kept for older callers.) Its `size` is the version's size against the cap (*78 KiB of 512 KiB*). A mirrored session may give `blocks_path` instead of `blocks` ([below](#blocks-from-a-file)). You are notified: *Page ready: <title>*, under the `page_published` toggle. |
-| `page_update{page_id, title?, summary?, cover?, blocks}` | Publishes the next version and makes it current (a `title`, `summary` or [`cover`](#a-pages-cover) left out stays as it is; `""` removes a summary or a cover), with its `size` as `page_create`'s (and `blocks_path` the same). Links keep working and show it, and every open view swaps to it ([Live updates](#live-updates)). **No notification**: you heard of the page once, from `page_create`, and opening it shows its current version ([push.md](push.md#what-is-not-pushed)). |
-| `page_get{page_id}` | Title, `summary` and `cover` (the current version's, `""` for none), versions (the newest 50 and the current one, with `versions_total` and a `versions_note` when there are more), links (each one's state and label, never its address), the response count, and the page's [assets](#assets) (`asset_id`, `ref`, name, type, size) with their total. |
+| `page_create{title, summary?, preview?, blocks}` | Publishes a page (version 1). `summary` is the line its [link preview](#link-previews) and an [embed](#linking-another-page) of it show. Returns `page_id` and `url`, [your own view](#the-owners-view) of it, which only you can open, signed in. (`preview_url` is the same address, kept for older callers.) Its `size` is the version's size against the cap (*78 KiB of 512 KiB*). A mirrored session may give `blocks_path` instead of `blocks` ([below](#blocks-from-a-file)). You are notified: *Page ready: <title>*, under the `page_published` toggle. |
+| `page_update{page_id, title?, summary?, cover?, preview?, preview_video?, blocks?}` | Publishes the next version and makes it current. Each field left out stays as it is, the blocks included (without them, at least one of `summary`, `cover`, `preview` and `preview_video` is needed); `""` removes a summary, a [`cover`](#a-pages-cover), a [`preview`](#link-previews) or a `preview_video`. With its `size` as `page_create`'s (and `blocks_path` the same), and `preview_shows` says what a chat will show of its link, with `preview_notes` when something stands in the way. Links keep working and show it, and every open view swaps to it ([Live updates](#live-updates)). **No notification**: you heard of the page once, from `page_create`, and opening it shows its current version ([push.md](push.md#what-is-not-pushed)). |
+| `page_get{page_id}` | Title, `summary`, `cover`, `preview` and `preview_video` (the current version's, and `preview` the page's; `""` for none), `preview_shows` (what its [link preview](#link-previews) will use: `card` is `picture` or `title`, with the `picture`, the `video` and one sentence), versions (the newest 50 and the current one, with `versions_total` and a `versions_note` when there are more), links (each one's state and label, never its address), the response count, and the page's [assets](#assets) (`asset_id`, `ref`, name, type, size) with their total. |
 | `page_list{}` | The caller's pages, each with its title and `summary`, which tell an agent what to [link](#linking-another-page) (for your chief: every page you can read, your teams' included, each with `made_by` and `yours`, [above](#the-agents-tools)). |
-| `page_share_request{page_id, reason?}` | Shares the page ([below](#when-an-agent-shares)). For an owner who turned **Let my agents share pages without asking** off: asks you, and returns a pending link's `url` — **once** — with `link_id` and `ask_id` (`status: "pending"`). For an owner who left it on (the default): the page's link is live at once; returns `status: "live"` and its `url` (the same one on every request when the page has a reusable link). |
+| `page_share_request{page_id, reason?}` | Shares the page ([below](#when-an-agent-shares)). For an owner who turned **Let my agents share pages without asking** off: asks you, and returns a pending link's `url` — **once** — with `link_id` and `ask_id` (`status: "pending"`). For an owner who left it on (the default): the page's link is live at once; returns `status: "live"` and its `url` (the same one on every request when the page has a reusable link). Either way `preview_shows` tells the agent what a chat will show, and a card that asks you says it too. |
 | `page_capabilities_request{page_id, capabilities, origins?, reason?}` | Asks you to let the page do more than the sandbox allows ([Capabilities](#capabilities)): network to named https origins, WebAssembly, eval, workers, fullscreen, pointer lock, downloads, and in your own view the camera, the microphone and trusted sends. **Always asks you**, whatever your sharing setting: returns `status: "pending"` and `ask_id` (a team's page: no card; its creator decides on the page's screen), or `status: "granted"` when the page already has all of it. `page_get` shows `capabilities` (and `capabilities_requested` while one waits). |
 | `page_data_put{page_id, key, value}` | Publishes **live data** to the page without a new version ([Live updates](#live-updates)): `value` (any JSON; `null` deletes the key) under `key`, delivered at once to every open view of the page and to any opened later. Returns the page's `keys` and `bytes`. |
 | `page_responses{page_id, after_id?, wait_seconds?}` | What viewers sent — and what you sent from your own view — oldest first, after `after_id`, as one fenced block of JSON lines. `wait_seconds` (≤ 600) blocks until something arrives. At most 2 waits per caller at once. One read hands over at most 100 responses and 2 MiB of them (ending at a response; at least one): past that it says `more: true` and how to go on from `next_after_id`. |
@@ -127,16 +127,24 @@ curl -sS -X POST "$MUSTER_API_URL/api/pages/412/versions" \
   page`.
 - The body is one JSON object; any other field is refused (**400**), so a
   misspelt `if_version` never publishes unguarded:
-  - `blocks` (required): the version, checked exactly as `page_update` checks
+  - `blocks`: the version, checked exactly as `page_update` checks
     it — the same [blocks](#blocks), the same caps (100 blocks, 512 KiB) and
     the same sentence when one is broken (**400**). An image may be one of
     the page's own [assets](#assets) (`asset:<id>`) or an inline
-    `data:` image; nothing is uploaded here.
+    `data:` image; nothing is uploaded here. Left out, the version has the
+    current one's blocks again, and at least one of `summary`, `cover`,
+    `preview` and `preview_video` is needed: `{"cover": "asset:<id>", "preview_video": "asset:<id>"}` is a whole
+    request.
   - `title` (optional): a new title; without it the page keeps its own.
   - `summary` (optional): the line its [link preview](#link-previews) shows;
     without it the page keeps the current version's, and `""` removes it.
   - `cover` (optional): the page's [cover](#a-pages-cover), one of its own
     image assets (`asset:<id>`), kept and removed as `summary` is.
+  - `preview` (optional): `"title"` makes its [link preview](#link-previews) a
+    plain card with nothing from the page; `""` shows a picture again.
+  - `preview_video` (optional): the [video](#a-video-in-the-preview) that
+    preview may play, one of its own MP4 assets, kept and removed as
+    `summary` is.
   - `notify` (optional, default **false**): a publish is **quiet** — a
     scheduled refresh does not buzz you. `true` sends the *Page updated*
     push, under its `page_updated` toggle and a rate cap of this token's own
@@ -1041,9 +1049,10 @@ no longer available* (on a page with an `html` block, *Open page* still:
 [below](#who-sees-what)).
 
 A page with no summary is described by its own first words — the first
-paragraph, list item or callout, never one that links another page — in an embed only: a
-[link preview](#link-previews) never says anything from the page itself. Chat
-messages, tasks and asks draw a link to a page as a link, as before.
+paragraph, list item or callout, never one that links another page — in an
+embed only: a [link preview](#link-previews) shows a picture from the page and
+never its words. Chat messages, tasks and asks draw a link to a page as a link,
+as before.
 
 #### Who sees what
 
@@ -1092,15 +1101,17 @@ markup — is the author's text, and is shown as it was written.
 #### A page's cover
 
 `cover` in `page_update`, the [publish API](#publishing-a-version-over-the-api)
-or `muster page publish --cover` names the picture embeds of the page show: one
-of the page's own image [assets](#assets), by its `ref`. Left out, it stays;
+or `muster page publish --cover` names the picture that stands for the page, in
+embeds of it and in its [link preview](#link-previews): one of the page's own
+image [assets](#assets), by its `ref`. Left out, it stays;
 `""` removes it. A new page has no assets yet, so `page_create` takes none.
-Without a cover, it is the first picture the page shows: in markdown, a
+Without a cover, it is the first picture the page shows ([one it hides](#link-previews)
+is not): in markdown, a
 callout, a section, a gallery or an `html` block's `<img>`, an inline `data:`
 image included, never one on another site. A page with neither has no picture,
 and no gap where one would be.
 
-Pictures are cropped to their middle and drawn small (at most 320 by 240
+In an embed, pictures are cropped to their middle and drawn small (at most 320 by 240
 pixels), inside the page itself, so a page of many embeds stays light. A
 picture is left out when its file is over 10 MiB, or decoding it would take more
 than 64 MiB of memory: an ordinary photo of 12 megapixels and a screenshot of
@@ -1294,21 +1305,61 @@ that draws link previews, and it shows a card:
   [publish API](#publishing-a-version-over-the-api)). Without one, as on every
   page made before summaries existed, it says *Shared from <your server's
   name>*, or *A shared page* when the server has no name;
-- **a picture muster draws**, 1200 by 630: your server's
-  [logo and name](branding.md), its theme's colours and the title. A title
-  with a character the picture's font lacks (Chinese, Japanese, Korean,
-  Arabic, Hebrew, an emoji) is left off the picture; the app still shows it as
-  text.
+- **a picture from the page**: its [cover](#a-pages-cover), or without one the
+  first image the page shows, filling a card 1200 by 630 with the title and your
+  server's [logo or name](branding.md) along the bottom;
+- or, for a page with no image, **a title card**: the logo and name, the
+  theme's colours and the title;
+- **a short video**, only when the page's author
+  [picks one](#a-video-in-the-preview).
 
-**Nothing from the page itself is ever in a preview**: no text, no image, no
-screenshot. The title and the summary are public to anyone the link is posted
-to, so put nothing private in either.
+🔴 **The picture goes out by itself.** Once a page has a live link, anyone who
+sees that link in a chat sees the picture, whether or not they open the page,
+and the app keeps its copy, **even after you revoke the link**. The page's
+own words are never in a preview, only its title and its summary; put nothing
+private in those two, and set `preview` when the page's images are not for
+everyone who may see the link:
 
+```json
+page_update{"page_id": 12, "preview": "title"}
+```
+
+`"title"` is the title card whatever images the page holds, and no video;
+`""` is the picture again. It is the **page's** setting, not a version's: it
+holds for every version, later ones and any you make current again, until it is
+changed. Over the API it is `preview` in the
+[publish API](#publishing-a-version-over-the-api), and in a terminal `muster
+page publish 12 --preview title`.
+
+**You are told first.** The page's own screen shows that picture as **In
+a chat**, with one sentence behind its ⓘ saying what a chat will show. The
+page's card in the chat, the tooltip of **Share** in the page's view and the
+card that asks you to approve a link say it too.
+An agent gets the same as `preview_shows`.
+
+- **Which pictures.** A JPEG, PNG, WebP or GIF (the first frame), within the
+  same size limits as [an embed's](#a-pages-cover). An SVG or AVIF, a
+  damaged or larger file, or one under 64 pixels on a side gives the title card,
+  never an error; `preview_shows` says so of the last three once the card has
+  been asked for. A picture on another site is never fetched, and neither is
+  anything of a page this one embeds.
+- **An image nobody sees is not picked**: in an `html` block, one in a comment,
+  a `<template>`, a script or a `<noscript>`, or one that is `hidden` or
+  `display:none` by its own attributes, or inside something that is. **One
+  hidden by a stylesheet's class, or by a script, can still be picked**, since
+  muster does not run the page: name a `cover`, or set `preview` to `"title"`.
+- **How it is cut.** An ordinary shape fills the card, cut at its edges. A
+  portrait, a banner or a small picture is shown whole over a blur of itself;
+  one more than 4 times as wide as it is high is first cut to its middle, and
+  one more than 2½ times as high as it is wide to its top.
+- **The title on it.** A title with a character the font lacks (Chinese,
+  Japanese, Korean, Arabic, Hebrew, an emoji) is left off the picture; the app
+  still shows it as text.
 - **Chat apps keep their own copy.** They fetch the preview once and store it.
   [Revoking](#sharing) the link stops muster serving the page and the picture
   at once, but a card already in a conversation stays there until that app
-  drops it: delete the message to remove it. A new version, a new logo or a
-  new theme gives the picture a new address, so a link posted again shows the
+  drops it: delete the message to remove it. A new version, cover, logo or
+  theme gives the picture a new address, so a link posted again shows the
   new one; an app may still show its old copy for a while.
 - **The app must reach the link.** Its server, not your phone, usually fetches
   the preview, so a link only your own network can open gets none. Turn on
@@ -1317,9 +1368,42 @@ to, so put nothing private in either.
   `MUSTER_PUBLIC_URL`. With neither, a preview has the title and the summary
   and no picture.
 - **Only a live link has one.** A link that is waiting, declined, revoked or
-  unknown is the same 404 as ever, for the page and the picture
-  (`/s/<token>/card.png`) alike, and your own view of a page has no preview.
-  Search engines are still told not to index a shared page.
+  unknown is the same 404 as ever, for the page, the picture
+  (`/s/<token>/card.jpg`, or `card.png` for a title card; either address serves
+  the page's current card) and the video alike, and your own view of a page has
+  no preview. Search engines are still told not to index a shared page.
+
+#### A video in the preview
+
+`preview_video` names one of the page's own MP4 [assets](#assets) for an app that
+plays video in a chat. It is never chosen for you, not even from a page that
+shows one, and the page itself need not show it:
+
+```sh
+muster page asset add 12 teaser.mp4            # prints its ref, asset:<id>
+muster page publish 12 --cover asset:<image id> --preview-video asset:<video id>
+```
+
+(or `page_update{page_id, cover, preview_video}`; the blocks may be left out.)
+It must be **H.264** in an MP4 of at most **8 MiB**, and is refused otherwise,
+as is a file cut short. muster reads its size and codec from the file and does not convert it. Two
+things are taken with a note in `preview_notes`: a file whose index is at its
+end, which starts slowly (`ffmpeg -i in.mp4 -c copy -movflags +faststart
+out.mp4`), and colour few devices decode (`-pix_fmt yuv420p`).
+
+The link's page then carries `og:video` tags beside the picture, which is what
+an app shows until the video plays. By
+[Discord's documentation](https://docs.discord.com/developers/link-previews/overview)
+it plays such a file, shows no description beside it, and keeps a preview about
+30 minutes. **What other apps do with it is up to them**: many show the picture
+only.
+
+The file is served at `/s/<token>/preview.mp4`, in ranges, while it is the one
+picked on the page's current version. Another video, none, `"title"`, or
+revoking the link ends that address at the next request, in the middle of a play
+too; an app that made its own copy keeps it. No other file of the page can be
+read there. It counts toward the link's [limits](#limits): 2 GiB a minute at the
+least, 256 whole plays of the largest video.
 
 ### Sharing with people outside your network
 
@@ -1339,7 +1423,7 @@ Tailscale Funnel pointed at it. muster only opens the port. Keep everything
 else as it is: the rest of muster stays on your network.
 
 - **What it serves**: a link's page (`/s/<token>`), its content and its
-  images and video, the picture of its [preview](#link-previews), a viewer's submit and upload, and the shell's logo and
+  images and video, the picture and video of its [preview](#link-previews), a viewer's submit and upload, and the shell's logo and
   icon. That list is one list in the code (`api.PagesPublicRoutes`). Every
   other path is a 404 there, including `/`, `/api/`, sign-in, `/plugin/`,
   MCP, `/health` and `/metrics`.
@@ -2024,7 +2108,7 @@ muster's screens ([links](#links-in-a-markdown-block)). It reaches muster only b
 posting a message to the frame's parent; the parent (muster's own script)
 checks the message came from its own frame and calls `POST /s/<token>/submit`
 or `/upload` with no credentials. Those routes, and the three `GET`s (the
-shell, the content and an [asset](#assets)) and the [preview's](#link-previews) picture, read no
+shell, the content and an [asset](#assets)) and the [preview's](#link-previews) picture and video, read no
 cookie: the token is their only credential. (In [your own
 view](#the-owners-view) the parent posts to `/pages/{id}/versions/{v}/submit`
 or `/upload` instead, with your session, same-origin, as every write of
@@ -2117,7 +2201,8 @@ means a push service accepted it, not that the device showed it.
 | asset reads per link and viewer (client address) | 600 a minute (a repeat view reads from the browser's cache) |
 | asset bytes per link, all viewers | 2 GiB a minute, or 4 × `MUSTER_PAGES_ASSETS_MAX_BYTES`, or one asset at its cap, whichever is most |
 | a page's summary | 200 characters, one line |
-| preview pictures | counted as asset reads and asset bytes (above); drawn 2 at a time on the server, the 64 newest kept in memory (at most 8 MiB) |
+| preview pictures | counted as asset reads and asset bytes (above); drawn 2 at a time on the server, one image decoded at a time, the 64 newest kept in memory (at most 16 MiB); a card with a picture is kept under 300 KiB |
+| a preview's video | an H.264 MP4 of at most 8 MiB, counted as asset reads and asset bytes (above); when one is named, 2 are read at a time on the server, others wait up to 15 s |
 | failed link lookups per client address | 60 a minute, then 429 |
 | one MCP request (`page_create` / `page_update`) | 1088 KiB: the blocks as sent, up to 1 MiB (twice the stored 512 KiB, for an encoder that escapes more than muster's), plus 64 KiB for the rest |
 | a `blocks_path` file | 1024 KiB |
@@ -2158,7 +2243,7 @@ blocks to test a large page.
 ## Telemetry
 
 `muster_page_link_requests_total{route,outcome}` (`route` is `shell`,
-`content`, `submit`, `upload`, `asset`, `live` or `card`; `served`, `not_found`,
+`content`, `submit`, `upload`, `asset`, `live`, `card` or `video`; `served`, `not_found`,
 `throttled`), `muster_page_responses_total{kind,outcome}` (`kind` is `submit` or
 `upload`; `recorded`,
 `invalid`, `throttled`, `full`, `not_found`, `error`) and

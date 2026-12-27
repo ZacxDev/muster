@@ -165,15 +165,20 @@ func (s *Server) serveLinkAsset(w http.ResponseWriter, r *http.Request, l pages.
 	// size otherwise — so a link cannot draw more than pageAssetByteBudget a
 	// minute however many addresses read it, and a played video spends what
 	// it plays, not its whole size at every seek.
-	spend := func(n int64) bool {
+	if s.servePageAsset(w, r, a, stream, pageAssetCacheControl, s.spendAsset(w, l, "asset")) {
+		countPageLink("asset")
+	}
+}
+
+// spendAsset is servePageAsset's spend for link l: its byte budget, answering
+// the refusal itself, counted as route's.
+func (s *Server) spendAsset(w http.ResponseWriter, l pages.Link, route string) func(int64) bool {
+	return func(n int64) bool {
 		if s.spendLinkBytes(l, n) {
 			return true
 		}
-		throttlePageLink(w, "asset", pageAssetOverBudget)
+		throttlePageLink(w, route, pageAssetOverBudget)
 		return false
-	}
-	if s.servePageAsset(w, r, a, stream, spend) {
-		metrics.PageLinkRequests.WithLabelValues("asset", "served").Inc()
 	}
 }
 
@@ -184,7 +189,7 @@ func (s *Server) handleOwnerPageAsset(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	s.servePageAsset(w, r, a, false, nil)
+	s.servePageAsset(w, r, a, false, pageAssetCacheControl, nil)
 }
 
 // ownerVersionAsset reads the asset /pages/{id}/versions/{v}/assets/{asset}
@@ -214,14 +219,15 @@ const pageAssetBytesPerSecond = 128 << 10
 
 // servePageAsset streams asset a (or the Range the request names) from the
 // upload store, inert (pages.SetAssetHeaders). spend, when set, is asked for
-// the bytes first and answers the refusal itself when it says no.
+// the bytes first and answers the refusal itself when it says no. cache is its
+// Cache-Control.
 //
 // 🔴 ONLY THE SHELL'S FETCH (or, on the stream route, the frame's media
 // element) MAY READ IT: a request the browser says is a script, a style, a
 // frame or a navigation is refused before anything is read
 // (pages.AssetFetchDestOK), so a page's JavaScript asset can never run as a
 // script of muster's origin, nor any asset render as a page there.
-func (s *Server) servePageAsset(w http.ResponseWriter, r *http.Request, a pages.Asset, stream bool, spend func(int64) bool) bool {
+func (s *Server) servePageAsset(w http.ResponseWriter, r *http.Request, a pages.Asset, stream bool, cache string, spend func(int64) bool) bool {
 	h := w.Header()
 	// 🔴 THE ANSWER VARIES BY HOW THE BROWSER FETCHES IT. The shell's fetch
 	// is served and kept a year (pageAssetCacheControl); without Vary the
@@ -249,7 +255,7 @@ func (s *Server) servePageAsset(w http.ResponseWriter, r *http.Request, a pages.
 	}
 	setHeaders := func() int {
 		pages.SetAssetHeaders(h, a, uploads.Disposition(uploads.Serving{ContentType: a.ContentType}, a.Filename), stream)
-		h.Set("Cache-Control", pageAssetCacheControl)
+		h.Set("Cache-Control", cache)
 		h.Set("Content-Length", strconv.FormatInt(n, 10))
 		if ranged {
 			h.Set("Content-Range", "bytes "+strconv.FormatInt(off, 10)+"-"+strconv.FormatInt(off+n-1, 10)+"/"+strconv.FormatInt(a.Size, 10))

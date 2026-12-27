@@ -1,7 +1,10 @@
 // Package linkcard draws the picture a chat app shows for a page's share link
-// (docs/pages.md "Link previews"): a 1200x630 PNG of the instance's logo and
-// name, its theme's colours and the page's title. Nothing else is ever on it:
-// it takes no page content.
+// (docs/pages.md "Link previews"), 1200x630. There are two:
+//
+//   - the TITLE CARD (Draw), a PNG of the instance's logo and name, its
+//     theme's colours and the page's title, with nothing from the page;
+//   - the PICTURE CARD (DrawPicture, picture.go), a JPEG of a picture its
+//     caller chose from the page, with the title and the brand over it.
 //
 // 🔴 A TITLE IS DRAWN WHOLE OR NOT AT ALL. The fonts are the Go fonts, which
 // golang.org/x/image ships (no font file is in this repository). They cover
@@ -12,7 +15,9 @@
 //
 // 🔴 IT RUNS FOR A STRANGER'S REQUEST, so its cost is fixed: one canvas of
 // one size, a title and a name cut to MaxTitleRunes and MaxNameRunes, and a
-// logo refused past MaxLogoSide before its pixels are decoded.
+// logo refused past MaxLogoSide before its pixels are decoded. It decodes no
+// page's picture: DrawPicture is handed one already decoded and made small
+// (internal/pagethumb Picture, which bounds that).
 package linkcard
 
 import (
@@ -25,6 +30,7 @@ import (
 	"image/color"
 	"image/draw"
 	"image/png"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -75,15 +81,25 @@ type Card struct {
 	// drawn beside it.
 	LogoShowsName bool
 	Colours       Colours
+	// PictureID names the picture DrawPicture is to be handed, "" for the
+	// title card. It is only read by Key.
+	PictureID string `json:"-"`
 }
 
 // Key names the drawing: two cards that draw alike have one, and it changes
 // with anything drawn.
 func (c Card) Key() string {
+	pic := ""
+	if c.PictureID != "" {
+		pic = strconv.Itoa(pictureRev) + "|" + c.PictureID
+	}
+	// The title card's key is what it was before there was another card
+	// (Picture is left out), so its address did not change either.
 	b, _ := json.Marshal(struct {
 		Rev int
 		Card
-	}{layoutRev, c})
+		PictureID string `json:"Picture,omitempty"`
+	}{layoutRev, c, pic})
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:])[:32]
 }
@@ -97,23 +113,31 @@ var fonts = sync.OnceValues(func() (f struct{ bold, regular *sfnt.Font }, err er
 	return f, err
 })
 
-// Draw is the card as a PNG. A logo that cannot be read is left out.
+// words is what of c is drawn: its title and name as one line each, "" for
+// one the font does not cover, and its logo. A logo that cannot be read is
+// left out, and a name the logo already spells.
+func words(bold, regular *sfnt.Font, c Card) (title, name string, logo image.Image) {
+	title, name = line(c.Title, MaxTitleRunes), line(c.Name, MaxNameRunes)
+	if !covers(bold, title) {
+		title = ""
+	}
+	if !covers(regular, name) || !covers(bold, name) {
+		name = ""
+	}
+	logo = decodeLogo(c.Logo)
+	if logo != nil && c.LogoShowsName {
+		name = ""
+	}
+	return title, name, logo
+}
+
+// Draw is the title card, as a PNG.
 func Draw(c Card) ([]byte, error) {
 	f, err := fonts()
 	if err != nil {
 		return nil, fmt.Errorf("linkcard: fonts: %w", err)
 	}
-	title, name := line(c.Title, MaxTitleRunes), line(c.Name, MaxNameRunes)
-	if !covers(f.bold, title) {
-		title = ""
-	}
-	if !covers(f.regular, name) || !covers(f.bold, name) {
-		name = ""
-	}
-	logo := decodeLogo(c.Logo)
-	if logo != nil && c.LogoShowsName {
-		name = ""
-	}
+	title, name, logo := words(f.bold, f.regular, c)
 
 	dst := image.NewRGBA(image.Rect(0, 0, Width, Height))
 	draw.Draw(dst, dst.Bounds(), image.NewUniform(c.Colours.Ground), image.Point{}, draw.Src)
@@ -298,19 +322,24 @@ func decodeLogo(b []byte) image.Image {
 	return img
 }
 
-// drawLogo draws logo as large as fits box, keeping its shape: centred in it,
-// or at its left. It returns the width drawn.
-func drawLogo(dst draw.Image, logo image.Image, box image.Rectangle, centred bool) int {
+// logoSize is logo's size as large as fits box, keeping its shape.
+func logoSize(logo image.Image, box image.Rectangle) (w, h int) {
 	b := logo.Bounds()
-	w, h := box.Dx(), box.Dx()*b.Dy()/b.Dx()
+	w, h = box.Dx(), box.Dx()*b.Dy()/b.Dx()
 	if h > box.Dy() {
 		w, h = box.Dy()*b.Dx()/b.Dy(), box.Dy()
 	}
-	w, h = max(w, 1), max(h, 1)
+	return max(w, 1), max(h, 1)
+}
+
+// drawLogo draws logo as large as fits box, keeping its shape: centred in it,
+// or at its left. It returns the width drawn.
+func drawLogo(dst draw.Image, logo image.Image, box image.Rectangle, centred bool) int {
+	w, h := logoSize(logo, box)
 	x, y := box.Min.X, box.Min.Y+(box.Dy()-h)/2
 	if centred {
 		x += (box.Dx() - w) / 2
 	}
-	xdraw.CatmullRom.Scale(dst, image.Rect(x, y, x+w, y+h), logo, b, xdraw.Over, nil)
+	xdraw.CatmullRom.Scale(dst, image.Rect(x, y, x+w, y+h), logo, logo.Bounds(), xdraw.Over, nil)
 	return w
 }

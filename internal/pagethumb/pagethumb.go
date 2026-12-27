@@ -107,9 +107,15 @@ func Make(src []byte, contentType string) (Thumb, error) {
 	return Thumb{Card: c, Icon: i}, err
 }
 
-// decodeCard is src's card. It is a function of its own so the decoded image
-// is out of reach, and its memory given back, when it returns.
-func decodeCard(src []byte) (card *image.NRGBA, err error) {
+// decodeCard is src's card.
+func decodeCard(src []byte) (*image.NRGBA, error) {
+	return decoded(src, func(img image.Image) *image.NRGBA { return scale(img, CardWidth, CardHeight) })
+}
+
+// decoded is what small makes of src's image, within the budget. It is a
+// function of its own so the decoded image is out of reach, and its memory
+// given back, when it returns.
+func decoded(src []byte, small func(image.Image) *image.NRGBA) (made *image.NRGBA, err error) {
 	c, err := imagecost.Of(src)
 	if err != nil {
 		return nil, err
@@ -123,14 +129,14 @@ func decodeCard(src []byte) (card *image.NRGBA, err error) {
 	// A decoder that panics on a damaged file refuses it, as an error does.
 	defer func() {
 		if recover() != nil {
-			card, err = nil, ErrNoThumb
+			made, err = nil, ErrNoThumb
 		}
 	}()
 	img, err := decode(src, c.Kind)
 	if err != nil {
 		return nil, err
 	}
-	return scale(img, CardWidth, CardHeight), nil
+	return small(img), nil
 }
 
 func decode(src []byte, kind imagecost.Kind) (image.Image, error) {

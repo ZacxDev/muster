@@ -78,7 +78,7 @@ func (s *Server) officerPagePublish(ctx context.Context, a agents.Agent, o offic
 	if !hasBlocks(in.Blocks) {
 		return toolErr("blocks is required: a list of blocks, as page_create takes")
 	}
-	title, blocks, size, refusal := pageVersionInput(in.Title, true, in.Blocks)
+	title, blocks, size, refusal := pageVersionInput(in.Title, true, in.Blocks, &pageExtrasInput{})
 	if refusal != "" {
 		return toolErr("%s", refusal)
 	}

@@ -100,15 +100,22 @@ page's room, is refused (exit 2).`,
 }
 
 func newPagePublishCmd(a *app) *cobra.Command {
-	var blocksFile, title, summary, cover string
+	var blocksFile, title, summary, cover, preview, previewVideo string
 	var notify bool
 	var ifVersion int
 	cmd := &cobra.Command{
-		Use:   "publish <page-id> --blocks <file.json|->",
+		Use:   "publish <page-id> [--blocks <file.json|->]",
 		Short: "POST " + pageVersionsRoute + " — publish the next version of your page and make it current",
 		Long: `Publish the next version of one of your pages: the blocks are a JSON list,
 checked as page_update checks them, and the new version is current at once —
-every link of the page shows it.
+every link of the page shows it. Without --blocks the page keeps its current
+blocks, and only what the other flags name changes: at least one of --summary,
+--cover, --preview and --preview-video, and --title beside them.
+
+Posted in a chat, a shared page's link shows a picture from the page: its
+cover, or the first image it shows. --preview title keeps every image out of
+it; --preview-video names a short MP4 (H.264) an app may play there. Chat apps
+keep their copy, even after you revoke the link.
 
 Quiet by default: --notify sends "Page updated" to your devices (under its
 toggle and this token's own rate cap). Always rolling: a page at the version
@@ -124,26 +131,26 @@ token is refused (exit 3). Another person's page, or a team's, is not found
 			if err != nil || id <= 0 {
 				return failf(exitUsage, "page id %q is not a positive whole number", args[0])
 			}
-			if blocksFile == "" {
-				return failf(exitUsage, "--blocks is required: a JSON file of the page's blocks (- reads stdin)")
+			body, extras := map[string]any{}, false
+			for flag, value := range map[string]string{"title": title, "summary": summary, "cover": cover, "preview": preview, "preview-video": previewVideo} {
+				if cmd.Flags().Changed(flag) {
+					body[strings.ReplaceAll(flag, "-", "_")] = value
+					extras = extras || flag != "title"
+				}
 			}
-			data, err := readBodyFile(blocksFile, cmd.InOrStdin())
-			if err != nil {
-				return err
+			if blocksFile == "" && (cmd.Flags().Changed("blocks") || !extras) {
+				return failf(exitUsage, "--blocks is required: a JSON file of the page's blocks (- reads stdin), unless --summary, --cover, --preview or --preview-video says what to change")
 			}
-			raw := json.RawMessage(strings.TrimSpace(data))
-			if !json.Valid(raw) {
-				return failf(exitUsage, "--blocks %s is not JSON: give a JSON list of blocks", blocksFile)
-			}
-			body := map[string]any{"blocks": raw}
-			if cmd.Flags().Changed("title") {
-				body["title"] = title
-			}
-			if cmd.Flags().Changed("summary") {
-				body["summary"] = summary
-			}
-			if cmd.Flags().Changed("cover") {
-				body["cover"] = cover
+			if blocksFile != "" {
+				data, err := readBodyFile(blocksFile, cmd.InOrStdin())
+				if err != nil {
+					return err
+				}
+				raw := json.RawMessage(strings.TrimSpace(data))
+				if !json.Valid(raw) {
+					return failf(exitUsage, "--blocks %s is not JSON: give a JSON list of blocks", blocksFile)
+				}
+				body["blocks"] = raw
 			}
 			if notify {
 				body["notify"] = true
@@ -167,10 +174,12 @@ token is refused (exit 3). Another person's page, or a team's, is not found
 			return a.emit(out)
 		},
 	}
-	cmd.Flags().StringVar(&blocksFile, "blocks", "", "the version's blocks, a JSON list (- reads stdin)")
+	cmd.Flags().StringVar(&blocksFile, "blocks", "", "the version's blocks, a JSON list (- reads stdin; default: the page's current ones)")
 	cmd.Flags().StringVar(&title, "title", "", "a new title (default: the page's own)")
 	cmd.Flags().StringVar(&summary, "summary", "", "one plain line saying what the page is, shown wherever it is linked (default: the page's own; \"\" removes it)")
-	cmd.Flags().StringVar(&cover, "cover", "", "the picture shown where another page links this one: one of its image assets, asset:<id> (default: the page's own; \"\" removes it)")
+	cmd.Flags().StringVar(&cover, "cover", "", "the picture that stands for the page, in a chat's preview of its link and where another page links it: one of its image assets, asset:<id> (default: the page's own; \"\" removes it)")
+	cmd.Flags().StringVar(&preview, "preview", "", "\"title\": the link's preview is a plain card with the title and nothing from the page (default: as it is; \"\" shows a picture from the page)")
+	cmd.Flags().StringVar(&previewVideo, "preview-video", "", "a short video the link's preview may play: one of the page's MP4 assets, asset:<id> (default: the page's own; \"\" removes it)")
 	cmd.Flags().BoolVar(&notify, "notify", false, "push \"Page updated\" to your devices (default: quiet)")
 	cmd.Flags().IntVar(&ifVersion, "if-version", 0, "publish only if this version is current (else exit 5)")
 	return cmd

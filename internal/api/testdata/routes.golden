@@ -205,6 +205,7 @@ GET /page-media/{cap}
 GET /pages
 GET /pages/{id}
 GET /pages/{id}/card
+GET /pages/{id}/link-picture
 GET /pages/{id}/live
 GET /pages/{id}/preview
 GET /pages/{id}/responses/{rid}/raw
@@ -229,9 +230,11 @@ GET /rules
 GET /s/{token}
 GET /s/{token}/assets/{asset}
 GET /s/{token}/assets/{asset}/stream
+GET /s/{token}/card.jpg
 GET /s/{token}/card.png
 GET /s/{token}/content
 GET /s/{token}/live
+GET /s/{token}/preview.mp4
 GET /send-queue
 GET /session-shares
 GET /sessions/tags

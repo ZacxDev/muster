@@ -111,6 +111,10 @@ type PageCardView struct {
 	// read by a member who may not: pages.MayRevoke), so the card's ⋯ menu
 	// has no Revoke link and no New link. Share stays: any member shares.
 	NoRevoke bool
+	// ChatShows is what someone sees of the page when its link is posted in a
+	// chat, in plain words ("" draws no line): it goes out as soon as the page
+	// is shared, so it is said beside Share.
+	ChatShows string
 }
 
 // pageToolBase is a tool name's page tool — MUSTER's own only: bare (a
@@ -230,8 +234,15 @@ func PageShareQuietButton(id int64, title, shareURL string, reusable bool) g.Nod
 // owner's page view's header (internal/pages Shell, whose stylesheet draws it:
 // it loads none of the app's). Its name is every Share button's, and its
 // tooltip says Share; what a Share did is pageShareJS's toast, as everywhere.
-func PageShareIconButton(id int64, title, shareURL string, reusable bool) g.Node {
-	return pageShareForm(id, pageCardTitle(title), shareURL, reusable, "", g.Attr("title", "Share"), g.Raw(pageShareIcon))
+// chatShows (PageCardView.ChatShows, "" for none) is in both: this header has
+// no room for a line of its own.
+func PageShareIconButton(id int64, title, shareURL string, reusable bool, chatShows string) g.Node {
+	tip := "Share"
+	if chatShows != "" {
+		tip += ". " + chatShows
+	}
+	return pageShareForm(id, pageCardTitle(title), shareURL, reusable, "", g.Attr("title", tip),
+		g.If(chatShows != "", g.Attr("data-share-shows", chatShows)), g.Raw(pageShareIcon))
 }
 
 // pageShareIcon is an arrow out of a box, drawn as the header's other icon is
@@ -346,6 +357,7 @@ func PageCard(v PageCardView, id string) g.Node {
 			Span(Class("shrink-0"), g.Attr("aria-hidden", "true"), g.Text("📄")),
 			Span(g.Attr("data-page-card-title", ""), Class("min-w-0 truncate text-sm font-semibold text-fg"), g.Text(t))),
 		P(g.Attr("data-page-card-note", ""), g.If(live != "", g.Attr("data-note-live", live)), Class("break-words text-xs text-muted"), g.Text(note)),
+		g.If(v.ChatShows != "", P(g.Attr("data-page-card-chat", ""), Class("break-words text-xs text-muted"), g.Text(v.ChatShows))),
 		Div(Class("flex flex-wrap items-center gap-2"),
 			A(Href(PageViewPath(v.ID)), hx("hx-boost", "false"), g.Attr("data-page-open", ""), g.Attr("aria-label", "Open “"+t+"”"),
 				Class(pageButtonQuiet), g.Text("Open")),
@@ -471,8 +483,14 @@ const pageShareJS = `
       }
       return btn._ensure;
     };
+    // copied says so, and what a chat will show of the link (data-share-shows)
+    // where the button's own screen has no line for it.
+    var copiedToast = function (btn) {
+      var shows = btn.getAttribute('data-share-shows');
+      pageToast('Link copied' + (shows ? '. ' + shows : ''));
+    };
     var copyShare = function (btn, url) {
-      return window.cgCopyText(url).then(function () { pageToast('Link copied'); }, function () {
+      return window.cgCopyText(url).then(function () { copiedToast(btn); }, function () {
         btn.setAttribute('data-share-url', url);
         pageToast('Copy this link: ' + url);
       });
@@ -518,7 +536,7 @@ const pageShareJS = `
       }
       var copiedOr = function (url) {
         if (!copied) return copyShare(btn, url);
-        return copied.then(function () { pageToast('Link copied'); }, function () { return copyShare(btn, url); });
+        return copied.then(function () { copiedToast(btn); }, function () { return copyShare(btn, url); });
       };
       got.then(function (url) {
         var data = { title: title, url: url };
