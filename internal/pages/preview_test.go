@@ -52,7 +52,7 @@ func previewKeys(tags map[string][]string) (keys []string) {
 
 func testPreview() *LinkPreview {
 	return &LinkPreview{Title: "Launch plan", Description: "Pick a date.", SiteName: "Example Studio",
-		URL: "https://pages.example.com/s/tok", Image: "https://pages.example.com/s/tok/card.png?v=1", ImageWidth: 1200, ImageHeight: 630}
+		URL: "https://pages.example.com/s/tok", Image: "https://pages.example.com/s/tok/card.png?v=1", ImageType: "image/png", ImageWidth: 1200, ImageHeight: 630}
 }
 
 // TestALinksShellCarriesItsPreview: every tag, once, with its value; and the
@@ -79,6 +79,26 @@ func TestALinksShellCarriesItsPreview(t *testing.T) {
 	}
 }
 
+// TestAPreviewsVideoIsTagged: with a video, its tags and a video type; the
+// image stays, and so does the large card, which is no player. Under http
+// there is no secure address.
+func TestAPreviewsVideoIsTagged(t *testing.T) {
+	p := testPreview()
+	p.Video, p.VideoWidth, p.VideoHeight = "https://pages.example.com/s/tok/preview.mp4?v=2", 1080, 1920
+	got := metaTags(t, Shell(ShellView{Title: "Launch plan", Nonce: "n", Preview: p}))
+	for k, v := range map[string]string{"og:type": "video.other", "og:video": p.Video, "og:video:secure_url": p.Video, "og:video:type": "video/mp4", "og:video:width": "1080",
+		"og:video:height": "1920", "og:image": p.Image, "twitter:card": "summary_large_image"} {
+		if len(got[k]) != 1 || got[k][0] != v {
+			t.Errorf("%s = %q, want one %q", k, got[k], v)
+		}
+	}
+	p.Video = "http://pages.example.com/s/tok/preview.mp4?v=2"
+	got = metaTags(t, Shell(ShellView{Title: "Launch plan", Nonce: "n", Preview: p}))
+	if len(got["og:video:secure_url"]) != 0 || got["og:video"][0] != p.Video || len(got["twitter:player"]) != 0 {
+		t.Errorf("under http: %v", got)
+	}
+}
+
 // TestTheOwnersViewHasNoPreview: the owner's shell draws no preview tag even
 // handed one; so does a shell handed none. The link's shell is the control.
 func TestTheOwnersViewHasNoPreview(t *testing.T) {
@@ -100,10 +120,10 @@ func TestTheOwnersViewHasNoPreview(t *testing.T) {
 func TestAPreviewsWordsCannotLeaveTheirAttribute(t *testing.T) {
 	const evil = `"><script>alert(1)</script><meta property="og:evil" content='x' & "`
 	p := testPreview()
-	p.Title, p.Description, p.SiteName, p.URL, p.Image = evil, evil, evil, evil, evil
+	p.Title, p.Description, p.SiteName, p.URL, p.Image, p.ImageType, p.Video = evil, evil, evil, evil, evil, evil, evil
 	doc := Shell(ShellView{Title: "Launch plan", Nonce: "n", Preview: p})
 	got := metaTags(t, doc)
-	for _, k := range []string{"og:title", "og:description", "og:site_name", "og:url", "og:image", "og:image:alt", "twitter:title", "twitter:description", "twitter:image"} {
+	for _, k := range []string{"og:title", "og:description", "og:site_name", "og:url", "og:image", "og:image:type", "og:image:alt", "og:video", "twitter:title", "twitter:description", "twitter:image"} {
 		if len(got[k]) != 1 || got[k][0] != evil {
 			t.Errorf("%s = %q, want the words as written", k, got[k])
 		}
@@ -127,6 +147,42 @@ func TestAPreviewWithNoAddressLeavesItOut(t *testing.T) {
 	}
 	if got["twitter:card"][0] != "summary" || got["og:title"][0] != "Launch plan" || got["og:description"][0] != "Pick a date." {
 		t.Errorf("the rest: %v", got)
+	}
+}
+
+// TestAPreviewsPictureIsThePagesOwn: the cover, else the first image shown;
+// nothing with the title card, which offers no video either. A page it embeds
+// and a picture on another host are neither.
+func TestAPreviewsPictureIsThePagesOwn(t *testing.T) {
+	types := map[string]string{assetID(1): "image/png", assetID(2): "image/jpeg", assetID(3): "video/mp4"}
+	b, _ := blocksOf(t, `[{"type":"page","page":7},{"type":"markdown","text":"![a](https://example.com/a.png) ![v](asset:`+assetID(3)+`) ![b](asset:`+assetID(1)+`)"}]`)
+	v := Version{Blocks: b, PreviewVideo: PreviewVideo{ID: assetID(3), Width: 1, Height: 1}}
+	check := func(step, want string, video bool) {
+		t.Helper()
+		if id, data := v.PreviewImage(types); id != want || data != "" || (v.ShownVideo().ID != "") != video {
+			t.Errorf("%s: %q %q, video %v", step, id, data, v.ShownVideo())
+		}
+	}
+	check("the first image", assetID(1), true)
+	v.Cover = assetID(2)
+	check("the cover", assetID(2), true)
+	v.Preview = PreviewTitle
+	check("the title card", "", false)
+	v = Version{Blocks: b[:1]}
+	check("an embed alone", "", false)
+}
+
+// TestCleanPreview: "title" or nothing.
+func TestCleanPreview(t *testing.T) {
+	for in, want := range map[string]string{"": "", " Title ": "title", "title": "title"} {
+		if got, err := CleanPreview(in); err != nil || got != want {
+			t.Errorf("CleanPreview(%q) = %q, %v", in, got, err)
+		}
+	}
+	for _, bad := range []string{"none", "off", "false"} {
+		if _, err := CleanPreview(bad); !errors.Is(err, ErrInvalid) {
+			t.Errorf("CleanPreview(%q) = %v, want refused", bad, err)
+		}
 	}
 }
 

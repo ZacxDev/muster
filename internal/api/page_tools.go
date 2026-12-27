@@ -325,6 +325,19 @@ func pageToolDefs() []agents.ToolDef { return pageToolDefsFor(false) }
 // the file), as page_asset_upload takes path.
 func mirrorPageToolDefs() []agents.ToolDef { return pageToolDefsFor(true) }
 
+// pagePreviewDescription, pagePreviewVideoDescription and pagePreviewPublic tell
+// an agent what a chat app shows of its page's link, and that it goes out by
+// itself.
+var (
+	pagePreviewDescription = "What the page's link preview shows in a chat. Left alone it is a picture FROM THE PAGE: its cover, or without one the first image it shows. " +
+		"\"title\" makes it a plain card with only the title, whatever images the page holds, and no video: use it when the page's images are not for everyone who may see the link. "
+	pagePreviewVideoDescription = "A short video a chat app may play in the preview: one of this page's own MP4 assets, by its ref (asset:<id>), H.264, at most " +
+		pages.CapWords(pages.MaxPreviewVideoBytes) + ". Never chosen for you. Whoever sees the link can play it, though the page itself need not show it. The current one when omitted; \"\" removes it."
+)
+
+const pagePreviewPublic = " Once the page has a live link, the link's preview in any chat (Slack, Discord, iMessage, …) shows a picture from the page (its cover, or the first image it shows) " +
+	"with the title, and chat apps keep their copy even after the link is revoked. preview: \"title\" keeps every image out of it. The result's preview_shows says what will be seen."
+
 // pageSummaryDescription tells an agent what a page's summary is for, and
 // that it is public.
 const pageSummaryDescription = "One plain line, up to 200 characters, saying what the page is. It is shown in the link preview a chat app " +
@@ -336,22 +349,25 @@ func pageToolDefsFor(mirror bool) []agents.ToolDef {
 	createProps := map[string]any{
 		"title":   strProp("The page's title (up to 200 characters)."),
 		"summary": strProp("Optional. " + pageSummaryDescription + " Without one the preview says only which server shared the page."),
+		"preview": strProp("Optional. " + pagePreviewDescription),
 		"blocks":  pageBlocksSchema(),
 	}
 	updateProps := map[string]any{
 		"page_id": id,
 		"title":   strProp("The new title (the current one when omitted)."),
 		"summary": strProp("The new summary (the current one when omitted; \"\" removes it). " + pageSummaryDescription),
-		"cover": strProp("The picture another page shows when it links this one: one of this page's own image assets, by its ref (asset:<id>). " +
+		"cover": strProp("The picture that stands for the page, in a chat's preview of its link and where another page links it: one of this page's own image assets, by its ref (asset:<id>). " +
 			"The current one when omitted; \"\" removes it. Without one, the first image the page shows is used."),
-		"blocks": pageBlocksSchema(),
+		"preview":       strProp(pagePreviewDescription + "The current setting when omitted; \"\" is the picture again."),
+		"preview_video": strProp(pagePreviewVideoDescription),
+		"blocks":        pageBlocksSchema(),
 	}
-	createReq, updateReq := []string{"title", "blocks"}, []string{"page_id", "blocks"}
+	createReq, updateReq := []string{"title", "blocks"}, []string{"page_id"}
 	fromFile, chiefRead := "", ""
 	if mirror {
 		chiefRead = pageChiefReadMirror
 		createProps["blocks_path"], updateProps["blocks_path"] = pageBlocksPathProp(), pageBlocksPathProp()
-		createReq, updateReq = []string{"title"}, []string{"page_id"}
+		createReq = []string{"title"}
 		fromFile = " For a large page, write the blocks array to a JSON file in your working directory and pass blocks_path instead of blocks."
 	}
 	return []agents.ToolDef{
@@ -361,15 +377,16 @@ func pageToolDefsFor(mirror bool) []agents.ToolDef {
 				"your owner is shown it at once (a card in your chat and a notification) and opens it at preview_url, the owner's view, signed in. Every send from there — your page's own script's included — " +
 				"first shows them muster's \"Send as you?\" bar with what will be sent, and is recorded as theirs (by_owner in " +
 				"page_responses) only if they tap Send; Cancel answers your page \"Not sent\". " +
-				"Returns its id. Revise it with page_update; share it with page_share_request. " + pageCapsLine() + fromFile,
+				"Returns its id. Revise it with page_update; share it with page_share_request. " + pageCapsLine() + fromFile + pagePreviewPublic,
 			Parameters: objSchema(createProps, createReq...)},
 		{Type: "function", Name: pageUpdateTool,
 			Description: "Publish a new version of one of your pages. Its links keep working and show the new version; earlier versions are " +
 				"kept, and your owner can switch back to one. Your owner is not notified of a new version: they see the current one whenever they open the page. " +
-				pageCapsLine() + fromFile,
+				"To change only the summary, cover, preview or preview_video (and the title beside them), leave blocks out: the page keeps its current ones. " +
+				pageCapsLine() + fromFile + pagePreviewPublic,
 			Parameters: objSchema(updateProps, updateReq...)},
 		{Type: "function", Name: pageGetTool,
-			Description: "Read one of your pages: its title, summary, cover, versions, links (each one's state and label — never its address, which page_share_request showed once) and how many responses it has." +
+			Description: "Read one of your pages: its title, summary, cover, preview and preview_video, what a chat shows of its link (preview_shows), versions, links (each one's state and label — never its address, which page_share_request showed once) and how many responses it has." +
 				chiefRead,
 			Parameters: objSchema(map[string]any{"page_id": id}, "page_id")},
 		{Type: "function", Name: pageListTool,
@@ -381,7 +398,7 @@ func pageToolDefsFor(mirror bool) []agents.ToolDef {
 				"revoke it. status \"pending\": your owner is asked (muster's Attention view and their phone), looks at the page and approves " +
 				"or declines, and the link is NOT live until they approve; the result has the ask's id — a dispatched agent is told the answer " +
 				"as a new message, a mirrored Claude Code session waits for it with attention_wait{id: ask_id}. Keep url: a pending link's is " +
-				"shown only this once (muster keeps only its hash).",
+				"shown only this once (muster keeps only its hash). preview_shows says what anyone who sees the link in a chat will see: tell your owner.",
 			Parameters: objSchema(map[string]any{
 				"page_id": id,
 				"reason":  strProp("Why, in one sentence your owner reads (e.g. \"to collect the client's launch-date preference\")."),
@@ -561,19 +578,29 @@ func pageToolRefusal(what string, id int64, err error) string {
 	return toolErr("the page could not be %s", what)
 }
 
-// pageInput reads a create or update's title, summary and cover (each nil
-// when none is given) and blocks.
-func pageInput(arguments string, needTitle bool) (id int64, title string, summary, cover *string, blocks []pages.Block, size int, bad string) {
+// pageVersionArgs is a create or update's arguments, checked. blocks is nil
+// for an update that gives none: the page's current ones, again.
+type pageVersionArgs struct {
+	id     int64
+	title  string // "" for none given
+	extras pageExtrasInput
+	blocks []pages.Block
+	size   int
+}
+
+// pageInput reads a create's (create) or an update's arguments; bad is the
+// tool's answer when they are refused.
+func pageInput(arguments string, create bool) (x pageVersionArgs, bad string) {
 	var in struct {
-		PageID     int64           `json:"page_id"`
-		Title      *string         `json:"title"`
-		Summary    *string         `json:"summary"`
-		Cover      *string         `json:"cover"`
+		PageID int64   `json:"page_id"`
+		Title  *string `json:"title"`
+		pageExtrasInput
 		Blocks     json.RawMessage `json:"blocks"`
 		BlocksPath *string         `json:"blocks_path"`
 	}
+	refuse := func(format string, a ...any) (pageVersionArgs, string) { return pageVersionArgs{}, toolErr(format, a...) }
 	if err := json.Unmarshal([]byte(orEmptyJSON(arguments)), &in); err != nil {
-		return 0, "", nil, nil, nil, 0, toolErr("arguments are {title, summary?, blocks} (page_update: {page_id, title?, summary?, cover?, blocks})")
+		return refuse("arguments are {title, summary?, preview?, blocks} (page_update: {page_id, title?, summary?, cover?, preview?, preview_video?, blocks?})")
 	}
 	// blocks_path is read on a mirrored session's HOST, which sends the
 	// file's contents as blocks in its place (internal/mirrorhost
@@ -582,60 +609,53 @@ func pageInput(arguments string, needTitle bool) (id int64, title string, summar
 	// muster-mirror is older than blocks_path.
 	if in.BlocksPath != nil {
 		if hasBlocks(in.Blocks) {
-			return 0, "", nil, nil, nil, 0, toolErr("give blocks or blocks_path, not both")
+			return refuse("give blocks or blocks_path, not both")
 		}
-		return 0, "", nil, nil, nil, 0, toolErr("blocks_path is read by muster-mirror on a mirrored session's machine, and this call's was not: " +
+		return refuse("blocks_path is read by muster-mirror on a mirrored session's machine, and this call's was not: " +
 			"from a dispatched agent, send blocks; from a mirrored session, update muster-mirror on its machine")
 	}
-	if !hasBlocks(in.Blocks) {
-		return 0, "", nil, nil, nil, 0, toolErr("blocks is required: a list of blocks (a mirrored session may give blocks_path instead, a JSON file of them)")
+	if create && !hasBlocks(in.Blocks) {
+		return refuse("blocks is required: a list of blocks (a mirrored session may give blocks_path instead, a JSON file of them)")
 	}
-	title, blocks, size, refusal := pageVersionInput(in.Title, needTitle, in.Blocks)
-	if refusal == "" {
-		summary, refusal = pageSummaryInput(in.Summary)
-	}
-	if refusal == "" {
-		cover, refusal = pageCoverInput(in.Cover)
-	}
+	title, blocks, size, refusal := pageVersionInput(in.Title, create, in.Blocks, &in.pageExtrasInput)
 	if refusal != "" {
-		return 0, "", nil, nil, nil, 0, toolErr("%s", refusal)
+		return refuse("%s", refusal)
 	}
-	return in.PageID, title, summary, cover, blocks, size, ""
+	return pageVersionArgs{id: in.PageID, title: title, extras: in.pageExtrasInput, blocks: blocks, size: size}, ""
 }
 
-// pageSummaryInput is THE check of a version's summary, shared by page_create,
-// page_update and the publish API: nil (none given) stays nil, which keeps the
-// page's; "" removes it.
-func pageSummaryInput(raw *string) (*string, string) {
-	if raw == nil {
-		return nil, ""
-	}
-	clean, err := pages.CleanSummary(*raw)
-	if err != nil {
-		return nil, strings.TrimPrefix(err.Error(), pages.ErrInvalid.Error()+": ")
-	}
-	return &clean, ""
-}
-
-// withPageSummary adds a published version's summary and cover to a result,
-// each when it has one: a version that gave none may have kept the last.
-func withPageSummary(out map[string]any, v pages.Version) map[string]any {
-	if v.Summary != "" {
-		out["summary"] = v.Summary
-	}
-	if v.Cover != "" {
-		out["cover"] = pages.AssetScheme + v.Cover
+// withPageExtras adds a published version's summary, cover, preview and
+// preview video to a result, each when it has one: a version that gave none
+// may have kept the last.
+func withPageExtras(out map[string]any, v pages.Version) map[string]any {
+	for k, x := range pageExtrasView(v) {
+		if x != "" {
+			out[k] = x
+		}
 	}
 	return out
 }
 
-// pageVersionInput is THE check of a new version's title and blocks, shared
-// by page_create, page_update and the publish API (page_publish_api.go), so
-// the three refuse alike: the title cleaned (required when needTitle; ""
-// when none is given and none is needed), the blocks parsed and validated
-// with every cap (pages.Parse). refusal is the sentence a caller is told, ""
-// when both are good.
-func pageVersionInput(title *string, needTitle bool, raw json.RawMessage) (clean string, blocks []pages.Block, size int, refusal string) {
+// pageExtrasView is those four as their author writes them, "" for none.
+func pageExtrasView(v pages.Version) map[string]string {
+	ref := func(id string) string {
+		if id == "" {
+			return ""
+		}
+		return pages.AssetScheme + id
+	}
+	return map[string]string{"summary": v.Summary, "cover": ref(v.Cover), "preview": v.Preview, "preview_video": ref(v.PreviewVideo.ID)}
+}
+
+// pageVersionInput is THE check of a new version's title, blocks and extras,
+// shared by page_create, page_update and the publish API
+// (page_publish_api.go), so the three refuse alike: the title cleaned
+// (required when needTitle; "" when none is given and none is needed), the
+// extras cleaned in place, the blocks parsed and validated with every cap
+// (pages.Parse). blocks is nil when none are given beside an extra: the
+// current ones stay. refusal is the sentence a caller is told, ""
+// when all are good.
+func pageVersionInput(title *string, needTitle bool, raw json.RawMessage, extras *pageExtrasInput) (clean string, blocks []pages.Block, size int, refusal string) {
 	if title != nil || needTitle {
 		t := ""
 		if title != nil {
@@ -646,11 +666,15 @@ func pageVersionInput(title *string, needTitle bool, raw json.RawMessage) (clean
 			return "", nil, 0, strings.TrimPrefix(err.Error(), pages.ErrInvalid.Error()+": ")
 		}
 	}
-	blocks, size, err := pages.Parse(raw)
-	if err != nil {
-		return "", nil, 0, strings.ReplaceAll(err.Error(), pages.ErrInvalid.Error()+": ", "")
+	if hasBlocks(raw) {
+		var err error
+		if blocks, size, err = pages.Parse(raw); err != nil {
+			return "", nil, 0, strings.ReplaceAll(err.Error(), pages.ErrInvalid.Error()+": ", "")
+		}
+	} else if !extras.any() {
+		return "", nil, 0, pageBlocksRequired
 	}
-	return clean, blocks, size, ""
+	return clean, blocks, size, extras.check()
 }
 
 // hasBlocks reports whether a call carried blocks (null is none).
@@ -702,14 +726,16 @@ func (s *Server) pagePublished(p pages.Page, byOfficer bool) {
 }
 
 func (s *Server) toolPageCreate(ctx context.Context, caller toolCaller, c pages.Creator, arguments string) string {
-	_, title, summary, cover, blocks, size, bad := pageInput(arguments, true)
+	in, bad := pageInput(arguments, true)
 	if bad != "" {
 		return bad
 	}
-	if cover != nil && *cover != "" {
-		return toolErr("%s", pageCoverOnCreate)
+	for _, ref := range []*string{in.extras.Cover, in.extras.PreviewVideo} {
+		if ref != nil && *ref != "" {
+			return toolErr("%s", pageAssetsOnCreate)
+		}
 	}
-	p, v, err := s.ext.Pages.Create(ctx, c, title, blocks, size, s.pageVersionOptions(ctx, caller, summary, nil, blocks)...)
+	p, v, err := s.ext.Pages.Create(ctx, c, in.title, in.blocks, in.size, s.pageVersionOptions(ctx, caller, in.extras, nil, in.blocks)...)
 	if err != nil {
 		if !errors.Is(err, pages.ErrTooMany) && !errors.Is(err, pages.ErrInvalid) {
 			s.logger.Printf("pages: create by %s: %v", c.Label, err)
@@ -717,8 +743,8 @@ func (s *Server) toolPageCreate(ctx context.Context, caller toolCaller, c pages.
 		return pageToolRefusal("created", 0, err)
 	}
 	s.pagePublished(p, s.agentIsOfficer(ctx, c.AgentID, p.OwnerID))
-	return toolJSON(withPageSummary(withPageNotes(map[string]any{"page_id": p.ID, "version": v.Version, "title": p.Title, "preview_url": s.pageViewURL(p.ID),
-		"size": pageSizeLine(size), "next": s.pageNext(ctx, caller, p)}, blocks), v))
+	return toolJSON(s.withPagePreview(ctx, withPageExtras(withPageNotes(map[string]any{"page_id": p.ID, "version": v.Version, "title": p.Title, "preview_url": s.pageViewURL(p.ID),
+		"size": pageSizeLine(v.SizeBytes), "next": s.pageNext(ctx, caller, p)}, in.blocks), v), v, nil))
 }
 
 // withPageNotes adds a published version's checks to a create or update's
@@ -740,21 +766,28 @@ func withPageNotes(out map[string]any, blocks []pages.Block) map[string]any {
 }
 
 func (s *Server) toolPageUpdate(ctx context.Context, caller toolCaller, c pages.Creator, arguments string) string {
-	id, title, summary, cover, blocks, size, bad := pageInput(arguments, false)
+	in, bad := pageInput(arguments, false)
 	if bad != "" {
 		return bad
 	}
+	id, title := in.id, in.title
 	if id <= 0 {
 		return toolErr("page_id is required: the id page_create returned")
 	}
-	if title == "" {
+	if title == "" || in.extras.PreviewVideo != nil {
 		p, err := s.ext.Pages.PageFor(ctx, c, id)
 		if err != nil {
 			return pageToolRefusal("read", id, err)
 		}
-		title = p.Title
+		if title == "" {
+			title = p.Title
+		}
 	}
-	p, v, err := s.ext.Pages.AddVersion(ctx, c, id, title, blocks, size, s.pageVersionOptions(ctx, caller, summary, cover, blocks)...)
+	video, notes, err := s.pagePreviewVideo(ctx, c, id, in.extras.PreviewVideo)
+	if err != nil {
+		return toolErr("%s", err)
+	}
+	p, v, err := s.ext.Pages.AddVersion(ctx, c, id, title, in.blocks, in.size, s.pageVersionOptions(ctx, caller, in.extras, video, in.blocks)...)
 	if err != nil {
 		if !errors.Is(err, pages.ErrNotFound) && !errors.Is(err, pages.ErrTooMany) {
 			s.logger.Printf("pages: update %d by %s: %v", id, c.Label, err)
@@ -767,8 +800,8 @@ func (s *Server) toolPageUpdate(ctx context.Context, caller toolCaller, c pages.
 	// (pagePublished), and opening it shows the current version. Only the
 	// owner's own script asks for a version's push (the publish API's
 	// notify, pageUpdated).
-	return toolJSON(withPageSummary(withPageNotes(map[string]any{"page_id": p.ID, "version": v.Version, "title": p.Title, "preview_url": s.pageViewURL(p.ID),
-		"size": pageSizeLine(size), "note": "Every link of this page now shows version " + strconv.Itoa(v.Version) + ".", "next": s.pageNext(ctx, caller, p)}, blocks), v))
+	return toolJSON(s.withPagePreview(ctx, withPageExtras(withPageNotes(map[string]any{"page_id": p.ID, "version": v.Version, "title": p.Title, "preview_url": s.pageViewURL(p.ID),
+		"size": pageSizeLine(v.SizeBytes), "note": "Every link of this page now shows version " + strconv.Itoa(v.Version) + ".", "next": s.pageNext(ctx, caller, p)}, in.blocks), v), v, notes))
 }
 
 // pageIDArg reads {page_id}.
@@ -864,23 +897,28 @@ func (s *Server) toolPageGet(ctx context.Context, c pages.Creator, owners bool, 
 	for _, v := range listed {
 		vs = append(vs, map[string]any{"version": v.Version, "title": v.Title, "size_bytes": v.SizeBytes, "created_at": v.CreatedAt.UTC().Format(time.RFC3339)})
 	}
-	summary, cover := "", ""
+	var current pages.Version
 	for _, v := range versions {
 		if v.Version == p.CurrentVersion {
-			summary = v.Summary
-			if v.Cover != "" {
-				cover = pages.AssetScheme + v.Cover
-			}
+			current = v
 		}
 	}
+	extras := pageExtrasView(current)
 	ls := make([]map[string]any, 0, len(links))
 	for _, l := range links {
 		ls = append(ls, s.pageLinkView(l))
 	}
 	av, abytes := pageAssetsView(assets)
-	out := map[string]any{"page_id": p.ID, "title": p.Title, "summary": summary, "cover": cover, "current_version": p.CurrentVersion, "versions": vs, "versions_total": len(versions), "links": ls,
+	out := map[string]any{"page_id": p.ID, "title": p.Title, "summary": extras["summary"], "cover": extras["cover"],
+		"preview": extras["preview"], "preview_video": extras["preview_video"], "current_version": p.CurrentVersion, "versions": vs, "versions_total": len(versions), "links": ls,
 		"responses": len(resps), "assets": av, "asset_bytes": abytes, "preview_url": s.pageViewURL(p.ID),
 		"note": "A link's url is never shown here: page_share_request gave it (a pending link's only once; where links go live at once, page_share_request returns the page's reusable link again). A hash-only link you no longer have the url of cannot be recovered — ask for a new one and revoke the old. preview_url is the owner's view: your owner's own view of the page, signed in."}
+	// What a chat shows of its link: the version again, with its blocks.
+	if shows, err := s.pagePreviewAt(rctx, id, p.CurrentVersion); err != nil {
+		s.logger.Printf("pages: get %d: what its preview shows: %v", id, err)
+	} else {
+		out["preview_shows"] = shows.view()
+	}
 	if len(versions) > len(vs) {
 		out["versions_note"] = pageVersionsCutNote(len(vs), len(versions))
 	}
@@ -994,7 +1032,7 @@ func (s *Server) toolPageShareRequest(ctx context.Context, c toolCaller, creator
 	if c.agent != nil {
 		asked = s.chiefAskedSession(ctx, c.agent.ID)
 	}
-	a, err := s.ext.Attention.Create(ctx, attention.New{Asker: c.asker, Question: pageShareQuestion(creator.Label, p, in.Reason),
+	a, err := s.ext.Attention.Create(ctx, attention.New{Asker: c.asker, Question: pageShareQuestion(creator.Label, p, in.Reason, s.pagePreviewWords(ctx, p)),
 		Options: []string{pageShareApproveLabel, pageShareDenyLabel}, Timeout: attention.MaxTimeout, OwnerCard: true, AskedSession: asked})
 	if err == nil {
 		err = s.ext.Pages.SetLinkAsk(ctx, l.ID, a.ID)
@@ -1018,10 +1056,20 @@ func (s *Server) toolPageShareRequest(ctx context.Context, c toolCaller, creator
 	metrics.PageShareDecisions.WithLabelValues("requested").Inc()
 	// 🔴 THE ONE TIME THE ADDRESS IS SHOWN: only its hash is stored. It
 	// serves nothing until the owner approves it.
-	return toolJSON(map[string]any{"page_id": p.ID, "title": p.Title, "link_id": l.ID, "ask_id": a.ID, "status": "pending", "url": s.pageLinkURL(l),
+	return toolJSON(s.withShareShows(ctx, p, map[string]any{"page_id": p.ID, "title": p.Title, "link_id": l.ID, "ask_id": a.ID, "status": "pending", "url": s.pageLinkURL(l),
 		"note": "Keep url: it is shown only this once (muster stores only its hash). It opens nothing until your owner approves it, and then opens the page for anyone who has it.",
 		"next": "Your owner decides on the Attention view or their phone. " + askNext(c, a) +
-			" When the answer is \"" + pageShareApproveLabel + "\", url is live; page_get{page_id: " + strconv.FormatInt(p.ID, 10) + "} shows its state."})
+			" When the answer is \"" + pageShareApproveLabel + "\", url is live; page_get{page_id: " + strconv.FormatInt(p.ID, 10) + "} shows its state."}))
+}
+
+// withShareShows adds what a chat shows of page p's link to a share's result.
+func (s *Server) withShareShows(ctx context.Context, p pages.Page, out map[string]any) map[string]any {
+	if shows, err := s.pagePreviewAt(ctx, p.ID, p.CurrentVersion); err != nil {
+		s.logger.Printf("pages: page %d: what its preview shows: %v", p.ID, err)
+	} else {
+		out["preview_shows"] = shows.view()
+	}
+	return out
 }
 
 // pageShareGoesLive reports whether caller c's page_share_request for a page
@@ -1176,9 +1224,9 @@ func (s *Server) pageShareAuto(ctx context.Context, creator pages.Creator, p pag
 	} else {
 		note += " Keep url: it is shown only this once (muster stores only its hash)."
 	}
-	return toolJSON(map[string]any{"page_id": p.ID, "title": p.Title, "link_id": l.ID, "status": "live", "url": s.pageLinkURL(l),
+	return toolJSON(s.withShareShows(ctx, p, map[string]any{"page_id": p.ID, "title": p.Title, "link_id": l.ID, "status": "live", "url": s.pageLinkURL(l),
 		"reusable": l.Reusable, "shared_by": sharedBy, "note": note,
-		"next": "Give url to whoever should open the page. Read what they send with page_responses{page_id: " + strconv.FormatInt(p.ID, 10) + ", wait_seconds}."})
+		"next": "Give url to whoever should open the page. Read what they send with page_responses{page_id: " + strconv.FormatInt(p.ID, 10) + ", wait_seconds}."}))
 }
 
 func (s *Server) toolPageLinkRevoke(ctx context.Context, c pages.Creator, arguments string) string {

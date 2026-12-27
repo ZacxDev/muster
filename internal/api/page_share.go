@@ -169,13 +169,19 @@ func teamMemberCardDoor(ctx context.Context, team int64) bool {
 // 🔴 NO ADDRESS AND NO ID (the operator rule: none in the top layer). The
 // page is one tap away on the card itself — its "Open the page" button
 // (pageAskOpenHTML), found from the card's link — never a URL in the text.
-func pageShareQuestion(asker string, p pages.Page, reason string) string {
+//
+// chat is what the link shows when it is posted in a chat (pagePreview.words,
+// "" when it could not be read): the owner approves that too.
+func pageShareQuestion(asker string, p pages.Page, reason, chat string) string {
 	// 🔴 THE APPROVAL IS FOR THE PAGE, NOT FOR ONE VERSION (operator
 	// decision, round 1): a live link shows whatever is published last, and a
 	// republish needs no new approval — so the card must not say otherwise.
 	q := "Share the page “" + truncate(textplain.Title(p.Title), 120) + "”? " + pageMakerName(asker, p.Creator.MirrorHost) + " asks to let anyone who has its link open it."
 	if reason = strings.TrimSpace(reason); reason != "" {
 		q += " Its reason: " + truncate(reason, 300)
+	}
+	if chat != "" {
+		q += " " + chat
 	}
 	return q + " The link always shows the page's latest version, including changes the agent makes after you approve. " +
 		"Approving makes the link live; you can revoke it on the page at any time."

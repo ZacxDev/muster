@@ -265,6 +265,9 @@ const NOT_A_PAGE: Record<string, string> = {
   'GET /s/{token}/assets/{asset}': 'a file download (an author\'s image or video the shell hands its frame)',
   'GET /s/{token}/assets/{asset}/stream': 'a JSON cap for a video\'s stream, which the link\'s shell fetches (no document of its own)',
   'GET /s/{token}/card.png': 'an image (the picture a chat app draws of a share link; no document of its own)',
+  'GET /s/{token}/card.jpg': 'an image (the same, when it is a picture from the page; no document of its own)',
+  'GET /s/{token}/preview.mp4': 'a video (the one a chat app may play of a share link; no document of its own)',
+  'GET /pages/{id}/link-picture': 'an image (the share link\'s picture, on the page\'s own screen; no document of its own)',
   'GET /s/{token}/live': 'event stream (an open shared page\'s live updates)',
   'GET /page-media/{cap}': 'a media stream (a page\'s video or audio, in ranges, to its frame\'s player; no document of its own)',
 };

@@ -291,7 +291,7 @@ func (s *Server) tokenPageWrite(w http.ResponseWriter, r *http.Request, id int64
 		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": "blocks is required: a list of blocks"})
 		return
 	}
-	title, blocks, size, refusal := pageVersionInput(in.Title, id == 0, in.Blocks)
+	title, blocks, size, refusal := pageVersionInput(in.Title, id == 0, in.Blocks, &pageExtrasInput{})
 	if refusal != "" {
 		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": refusal})
 		return

@@ -101,6 +101,10 @@ func (m *quietPages) AddVersion(_ context.Context, c pages.Creator, id int64, ti
 	return pages.Page{ID: id, OwnerID: 1, Title: title, Creator: c}, pages.Version{Version: m.version}, nil
 }
 
+func (m *quietPages) VersionAssets(context.Context, int64, int) ([]pages.Asset, error) {
+	return nil, nil
+}
+
 // TestAPagesNewVersionPushesNothing: an agent's page_update publishes the
 // version and sends no notification, however many it publishes; the owner
 // heard of the page once, from page_create ("Page ready", the CONTROL). RED

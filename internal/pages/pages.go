@@ -195,6 +195,13 @@ type OwnerPublish struct {
 	Summary *string
 	// Cover is the version's, as WithCover: nil keeps the current one.
 	Cover *string
+	// Preview and PreviewVideo are the version's, as WithPreview and
+	// WithPreviewVideo: nil keeps the current one.
+	Preview      *string
+	PreviewVideo *PreviewVideo
+	// CurrentBlocks publishes the current version's blocks again, as
+	// WithCurrentBlocks.
+	CurrentBlocks bool
 }
 
 // VersionOption is an optional part of a new version (Store.Create,
@@ -202,8 +209,10 @@ type OwnerPublish struct {
 type VersionOption func(*versionExtras)
 
 type versionExtras struct {
-	summary, cover *string
-	embeds         map[int64]bool
+	summary, cover, preview *string
+	video                   *PreviewVideo
+	currentBlocks           bool
+	embeds                  map[int64]bool
 }
 
 // WithSummary sets the version's summary (CleanSummary's output); "" is none.
@@ -213,10 +222,31 @@ func WithSummary(s *string) VersionOption {
 }
 
 // WithCover sets the version's cover: the id of one of the page's own image
-// assets, which an embed of the page shows (embed.go); "" is none. nil, like
-// no option at all, keeps the page's current version's.
+// assets, which an embed of the page and its link preview show; "" is none.
+// nil, like no option at all, keeps the page's current version's.
 func WithCover(id *string) VersionOption {
 	return func(x *versionExtras) { x.cover = id }
+}
+
+// WithPreview sets what the version's link preview is made of (CleanPreview's
+// output). nil, like no option at all, keeps the page's current version's.
+func WithPreview(p *string) VersionOption {
+	return func(x *versionExtras) { x.preview = p }
+}
+
+// WithPreviewVideo sets the version's preview video: one of the page's own MP4
+// assets, with the size the caller read from the file; a zero one is none.
+// nil, like no option at all, keeps the page's current version's.
+func WithPreviewVideo(v *PreviewVideo) VersionOption {
+	return func(x *versionExtras) { x.video = v }
+}
+
+// WithCurrentBlocks makes the version of the blocks that are current when it
+// is written, read under the page row's lock: the blocks and size given beside
+// it are ignored. They were checked when they were published, and are not
+// again: a page block vouched for then (WithEmbeddable) stays.
+func WithCurrentBlocks() VersionOption {
+	return func(x *versionExtras) { x.currentBlocks = true }
 }
 
 // WithEmbeddable lets the version's page blocks name pages ids beside the
@@ -243,13 +273,17 @@ func extrasOf(opts []VersionOption) versionExtras {
 // CleanCover reads a cover as its author writes one — asset:<id>, the ref
 // page_asset_upload returned, or the bare id — and returns the id, "" for
 // none. That it is an image of the page's own is the store's check.
-func CleanCover(s string) (string, error) {
+func CleanCover(s string) (string, error) { return cleanAssetRef("cover", "images", s) }
+
+// cleanAssetRef is field's asset as its author names it, for a field that
+// takes one of the page's own kind.
+func cleanAssetRef(field, kind, s string) (string, error) {
 	if s = strings.TrimSpace(s); s == "" {
 		return "", nil
 	}
 	id := strings.TrimPrefix(s, AssetScheme)
 	if !galleryAssetPattern.MatchString(AssetScheme + id) {
-		return "", invalid("cover %q is not an asset reference (asset:<id>, one of the page's own images)", cutRunes(s, 40))
+		return "", invalid("%s %q is not an asset reference (asset:<id>, one of the page's own %s)", field, cutRunes(s, 40), kind)
 	}
 	return id, nil
 }
@@ -440,13 +474,19 @@ type Version struct {
 	// Summary is the one line its author wrote for a share link's preview
 	// (preview.go), "" for none. 🔴 It is PUBLIC: chat apps copy it.
 	Summary string
-	// Cover is the id of the page's own image asset an embed of the page
-	// shows (embed.go), "" for none.
-	Cover     string
-	Blocks    []Block
-	SizeBytes int
-	CreatedBy string
-	CreatedAt time.Time
+	// Cover is the id of the page's own image asset that stands for it, in an
+	// embed (embed.go) and in a share link's preview (preview.go), "" for
+	// none. 🔴 PUBLIC while the page has a live link.
+	Cover string
+	// Preview is what its share link's preview is made of: "" a picture from
+	// the page, PreviewTitle nothing from it.
+	Preview string
+	// PreviewVideo is the video its author picked for that preview.
+	PreviewVideo PreviewVideo
+	Blocks       []Block
+	SizeBytes    int
+	CreatedBy    string
+	CreatedAt    time.Time
 }
 
 // LinkState is a share link's state.

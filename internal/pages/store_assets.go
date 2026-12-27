@@ -152,6 +152,14 @@ func (s *PGStore) VersionAsset(ctx context.Context, id int64, v int, publicID st
 	return scanAsset(s.pool.QueryRow(ctx, `SELECT `+assetCols+versionAssetsFrom+` AND a.public_id = $3`, id, v, publicID))
 }
 
+// PreviewVideo reads the video the current version's preview offers.
+func (s *PGStore) PreviewVideo(ctx context.Context, id int64) (Asset, error) {
+	return scanAsset(s.pool.QueryRow(ctx, `SELECT `+assetCols+` FROM page_assets a
+		JOIN pages p ON p.id = a.page_id AND p.owner_id = a.owner_id
+		JOIN page_versions v ON v.page_id = p.id AND v.owner_id = p.owner_id AND v.version = p.current_version
+		WHERE a.page_id = $1 AND a.public_id = v.preview_video AND v.preview <> $2`, id, PreviewTitle))
+}
+
 // VersionAssets lists the assets a version refers to.
 func (s *PGStore) VersionAssets(ctx context.Context, id int64, v int) ([]Asset, error) {
 	rows, err := s.pool.Query(ctx, `SELECT `+assetCols+versionAssetsFrom+` ORDER BY a.id`, id, v)

@@ -24,7 +24,7 @@ func TestACardIsDrawnOnceAndAFailureIsNotKept(t *testing.T) {
 	fail := errors.New("no ink")
 	var err error
 	draw := func(k linkcard.Card) ([]byte, error) { draws++; return []byte(k.Title), err }
-	ask := func(n int) ([]byte, error) { return c.png(context.Background(), cardNamed(n), draw) }
+	ask := func(n int) ([]byte, error) { return c.draw(context.Background(), cardNamed(n), draw) }
 
 	err = fail
 	if _, got := ask(1); !errors.Is(got, fail) {
@@ -79,7 +79,7 @@ func TestOnlySoManyCardsAreDrawnAtOnce(t *testing.T) {
 
 	var c pageCards
 	quick := func(linkcard.Card) ([]byte, error) { return []byte("q"), nil }
-	if _, err := c.png(context.Background(), cardNamed(0), quick); err != nil {
+	if _, err := c.draw(context.Background(), cardNamed(0), quick); err != nil {
 		t.Fatal(err)
 	}
 	release, started := make(chan struct{}), make(chan struct{})
@@ -88,7 +88,7 @@ func TestOnlySoManyCardsAreDrawnAtOnce(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, _ = c.png(context.Background(), cardNamed(i+1), func(linkcard.Card) ([]byte, error) {
+			_, _ = c.draw(context.Background(), cardNamed(i+1), func(linkcard.Card) ([]byte, error) {
 				started <- struct{}{}
 				<-release
 				return []byte("s"), nil
@@ -98,21 +98,21 @@ func TestOnlySoManyCardsAreDrawnAtOnce(t *testing.T) {
 	for range pageCardRenders {
 		<-started
 	}
-	if _, err := c.png(context.Background(), cardNamed(99), quick); !errors.Is(err, errPageCardBusy) {
+	if _, err := c.draw(context.Background(), cardNamed(99), quick); !errors.Is(err, errPageCardBusy) {
 		t.Errorf("one past the turns: %v, want busy", err)
 	}
-	if b, err := c.png(context.Background(), cardNamed(0), quick); err != nil || string(b) != "q" {
+	if b, err := c.draw(context.Background(), cardNamed(0), quick); err != nil || string(b) != "q" {
 		t.Errorf("a kept card while every turn is taken: %q %v", b, err)
 	}
 	pageCardWait = time.Hour
 	gone, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := c.png(gone, cardNamed(99), quick); !errors.Is(err, context.Canceled) {
+	if _, err := c.draw(gone, cardNamed(99), quick); !errors.Is(err, context.Canceled) {
 		t.Errorf("a request that has gone: %v", err)
 	}
 	close(release)
 	wg.Wait()
-	if _, err := c.png(context.Background(), cardNamed(99), quick); err != nil {
+	if _, err := c.draw(context.Background(), cardNamed(99), quick); err != nil {
 		t.Errorf("control: with the turns free: %v", err)
 	}
 }

@@ -119,6 +119,10 @@ type pageState struct {
 	uploadSlots pageSlots
 	// cards is the link previews' pictures (page_link_card.go).
 	cards pageCards
+	// previews is what each version's preview shows of its page, and
+	// noPictures the pictures none can be drawn from (page_preview.go).
+	previews   keptCache[pagePreview]
+	noPictures keptCache[bool]
 	// embeds is what embeds of pages show of them (page_embeds.go).
 	embeds pageEmbedArts
 }
@@ -136,8 +140,11 @@ func (s *Server) registerPageRoutes(mux Mux) {
 	// The shell's live stream: a new version, the page's live data
 	// (page_live.go).
 	mux.HandleFunc("GET "+pages.SharePrefix+"{token}/live", s.requirePageLink(s.handlePageLinkLive))
-	// The picture a chat app draws of the link (page_link_card.go).
+	// The picture a chat app draws of the link, at both its addresses
+	// (page_link_card.go), and the video it plays (page_preview.go).
 	mux.HandleFunc("GET "+pages.SharePrefix+"{token}"+pages.LinkCardPath, s.requirePageLink(s.handlePageLinkCard))
+	mux.HandleFunc("GET "+pages.SharePrefix+"{token}"+pages.LinkPicturePath, s.requirePageLink(s.handlePageLinkCard))
+	mux.HandleFunc("GET "+pages.SharePrefix+"{token}"+pages.LinkVideoPath, s.requirePageLink(s.handlePageLinkVideo))
 	// The owner's: a signed-in session; writes same-origin too.
 	mux.HandleFunc("GET "+pagesPath, s.requireSession(s.handlePagesList))
 	mux.HandleFunc("GET "+pagesPath+"/{id}", s.requireSession(s.handlePageDetail))
@@ -170,6 +177,8 @@ func (s *Server) registerPageRoutes(mux Mux) {
 	mux.HandleFunc("POST "+pagesPath+"/{id}/share/rotate", s.requireOperatorWrite(s.handlePageShareRotate))
 	mux.HandleFunc("POST "+pagesPath+"/{id}/share/revoke", s.requireOperatorWrite(s.handlePageShareRevoke))
 	mux.HandleFunc("GET "+pagesPath+"/{id}/card", s.requireSession(s.handlePageCard))
+	// That picture, for the page's own screen.
+	mux.HandleFunc("GET "+pagesPath+"/{id}/link-picture", s.requireSession(s.handleOwnerPageCard))
 	// The owner's own opt-in to their agents sharing without asking
 	// (page_share_pref.go).
 	mux.HandleFunc("POST "+accountPagesAgentSharePath, s.requireOperatorWrite(s.handleAccountPagesAgentShare))
@@ -215,8 +224,10 @@ func pageRouteLabel(r *http.Request) string {
 		return "upload"
 	case strings.HasSuffix(r.URL.Path, "/live"):
 		return "live"
-	case strings.HasSuffix(r.URL.Path, pages.LinkCardPath):
+	case strings.HasSuffix(r.URL.Path, pages.LinkCardPath), strings.HasSuffix(r.URL.Path, pages.LinkPicturePath):
 		return "card"
+	case strings.HasSuffix(r.URL.Path, pages.LinkVideoPath):
+		return "video"
 	case strings.Contains(r.URL.Path, "/assets/"):
 		return "asset"
 	}
@@ -1345,7 +1356,7 @@ func (s *Server) renderPageDetail(w http.ResponseWriter, r *http.Request, id int
 		b.WriteString(ui.InfoSheetHTML(pageShareSetupSheet(admin)))
 	}
 	b.WriteString(`</div>
-</div>
+` + s.pageChatShowsHTML(ctx, p) + `</div>
 `)
 	b.WriteString(problemNode(problem))
 	if notice != "" {
@@ -1547,6 +1558,24 @@ func (s *Server) renderPageDetail(w http.ResponseWriter, r *http.Request, id int
 	// secret: its Share and its Links carry the page's live link, a bearer
 	// capability, so it loads no telemetry (ui.NavDocumentView.Secret).
 	s.writeNavDocument(w, r, code, textplain.Title(p.Title), ui.NavPages, true, b.String())
+}
+
+// pageChatShowsHTML is what a chat shows of page p's link, under its Share:
+// the picture itself (handleOwnerPageCard, fetched after the screen is drawn)
+// and one plain sentence. "" when it cannot be read.
+func (s *Server) pageChatShowsHTML(ctx context.Context, p pages.Page) string {
+	words := s.pagePreviewWords(ctx, p)
+	if words == "" {
+		return ""
+	}
+	return `<div class="flex items-start gap-3 pt-1" data-page-chat-shows>
+<img src="` + pagePath(p.ID) + `/link-picture" alt="" width="1200" height="630" loading="lazy" class="h-auto w-48 shrink-0 rounded-lg ring-1 ring-line" data-page-chat-picture>
+<div class="min-w-0 flex-1"><p class="text-sm text-fg2" data-page-chat-words>` + html.EscapeString(words) + `</p>` +
+		ui.InfoSheetHTML(ui.InfoSheet{ID: "page-chat-about", Label: "About what a chat shows", Heading: "What a chat shows",
+			Lead: "When someone posts the page's link in a chat, the app draws this picture. Apps keep their own copy, so it stays in the chat even after you revoke the link. " +
+				"To change it, ask the page's agent for another cover, or for a plain card with only the title."}) + `</div>
+</div>
+`
 }
 
 // pageVersionsFold splits versions (newest first) into the newest
@@ -2013,7 +2042,7 @@ func (s *Server) handlePageView(w http.ResponseWriter, r *http.Request) {
 		} else if l := shared[id]; l.Token != "" {
 			shareURL = s.pageLinkURL(l)
 		}
-		_ = ui.PageShareIconButton(id, p.Title, shareURL, s.ext.Pages.LinksReusable()).Render(&share)
+		_ = ui.PageShareIconButton(id, p.Title, shareURL, s.ext.Pages.LinksReusable(), s.pagePreviewWords(ctx, p)).Render(&share)
 	}
 	// The breadcrumbs: Pages, and on a team's page its team (no screen of
 	// a team's own pages exists, so that crumb is words, not a link).

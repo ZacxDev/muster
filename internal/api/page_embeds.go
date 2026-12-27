@@ -461,11 +461,15 @@ func (s *Server) readPageAsset(ctx context.Context, page int64, id string, size 
 
 // --- writing a version ---------------------------------------------------------
 
-// pageVersionOptions is what a tool's new version carries beside its blocks.
+// pageVersionOptions is what a tool's new version carries beside its blocks;
+// with none, it is the current version's blocks again.
 // A page block may name a page its writer made (the store's check); the
 // owner's chief may name any it can read, as page_get reads it.
-func (s *Server) pageVersionOptions(ctx context.Context, c toolCaller, summary, cover *string, blocks []pages.Block) []pages.VersionOption {
-	opts := []pages.VersionOption{pages.WithSummary(summary), pages.WithCover(cover)}
+func (s *Server) pageVersionOptions(ctx context.Context, c toolCaller, x pageExtrasInput, video *pages.PreviewVideo, blocks []pages.Block) []pages.VersionOption {
+	opts := []pages.VersionOption{pages.WithSummary(x.Summary), pages.WithCover(x.Cover), pages.WithPreview(x.Preview), pages.WithPreviewVideo(video)}
+	if blocks == nil {
+		opts = append(opts, pages.WithCurrentBlocks())
+	}
 	if refs := pages.PageRefs(blocks); len(refs) > 0 && s.pageReadsOwners(ctx, c) {
 		opts = append(opts, pages.WithEmbeddable(s.chiefEmbeddable(ctx, refs)))
 	}
@@ -486,20 +490,7 @@ func (s *Server) chiefEmbeddable(ctx context.Context, ids []int64) []int64 {
 	return out
 }
 
-// pageCoverInput is THE check of a version's cover, as pageSummaryInput is of
-// its summary: nil keeps the page's, "" removes it.
-func pageCoverInput(raw *string) (*string, string) {
-	if raw == nil {
-		return nil, ""
-	}
-	id, err := pages.CleanCover(*raw)
-	if err != nil {
-		return nil, strings.TrimPrefix(err.Error(), pages.ErrInvalid.Error()+": ")
-	}
-	return &id, ""
-}
-
-// pageCoverOnCreate is the refusal of a cover on a page not made yet: it has
-// no assets to name.
-const pageCoverOnCreate = "a new page has no assets yet, so it cannot have a cover: create it, attach the image with page_asset_upload, " +
-	"then name it with page_update{page_id, cover, blocks}"
+// pageAssetsOnCreate is the refusal of a cover or a preview video on a page
+// not made yet: it has no assets to name.
+const pageAssetsOnCreate = "a new page has no assets yet, so it cannot have a cover or a preview video: create it, attach the file with page_asset_upload, " +
+	"then name it with page_update{page_id, cover, preview_video}"

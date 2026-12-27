@@ -485,7 +485,7 @@ var (
 
 // EmbedLine is what an embed says of a page with no summary: the first plain
 // words of its markdown and callouts — not a heading, a table, a picture or
-// code — as one line, "" for none. An embed's only: a link preview never
+// code — as one line, "" for none. An embed's only: a link preview shows a picture and never
 // shows a page's own words (LinkPreview).
 //
 // 🔴 WORDS THAT LINK ANOTHER PAGE ARE SKIPPED (isPage: the address names a

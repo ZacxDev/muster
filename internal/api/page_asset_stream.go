@@ -262,5 +262,5 @@ func (s *Server) handlePageMedia(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	s.servePageAsset(w, r, a, true, nil)
+	s.servePageAsset(w, r, a, true, pageAssetCacheControl, nil)
 }

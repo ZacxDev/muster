@@ -286,6 +286,7 @@ var routeVias = map[authz.Via][]string{
 		"POST /pages/{id}/share/rotate",
 		"POST /pages/{id}/share/revoke",
 		"GET /pages/{id}/card",
+		"GET /pages/{id}/link-picture",
 		"POST /pages/{id}/rollback",
 		"POST /pages/{id}/capabilities",
 		"POST /pages/{id}/capabilities/request",
@@ -982,8 +983,11 @@ var routeVias = map[authz.Via][]string{
 		"GET /s/{token}/content",
 		// The shell's live stream (page_live.go).
 		"GET /s/{token}/live",
-		// The picture of the link's preview (page_link_card.go).
+		// The picture of the link's preview, at both its addresses
+		// (page_link_card.go), and its video (page_preview.go).
 		"GET /s/{token}/card.png",
+		"GET /s/{token}/card.jpg",
+		"GET /s/{token}/preview.mp4",
 		"POST /s/{token}/submit",
 		"POST /s/{token}/upload",
 		// An author's asset the page's current version uses (page_assets.go).

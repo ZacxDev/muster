@@ -46,7 +46,7 @@ const summaryBlocks = `[{"type":"markdown","text":"# Marigold\n\nThe budget is z
 // TestALiveLinkIsPreviewedOnThePublicListener: a stranger with no cookie gets
 // the tags in the link's shell and, at the address they name, a 1200x630 PNG
 // — on the public listener — under the configured pages address whatever Host
-// they send. Nothing of the page's content is in the tags.
+// they send. None of the page's words are in the tags.
 func TestALiveLinkIsPreviewedOnThePublicListener(t *testing.T) {
 	f := newPublicPageFixture(t)
 	f.brand(branding.Branding{Name: "Example Studio"})
@@ -66,7 +66,7 @@ func TestALiveLinkIsPreviewedOnThePublicListener(t *testing.T) {
 		}
 	}
 	if s := strings.ToLower(strings.Join(previewTagRe.FindAllString(w.Body.String(), -1), "")); strings.Contains(s, "marigold") || strings.Contains(s, "zanzibar") || strings.Contains(s, "elsewhere") {
-		t.Errorf("the preview holds the page's content or the request's host: %s", s)
+		t.Errorf("the preview holds the page's words or the request's host: %s", s)
 	}
 	if !strings.HasPrefix(got["og:image"], link+"/card.png?v=") {
 		t.Fatalf("og:image = %q", got["og:image"])
