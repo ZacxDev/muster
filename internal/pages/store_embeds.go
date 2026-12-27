@@ -93,9 +93,9 @@ func (s *PGStore) EmbedTargets(ctx context.Context, ids []int64) (map[int64]Embe
 }
 
 // EmbedSources reads pages ids' current versions.
-func (s *PGStore) EmbedSources(ctx context.Context, ids []int64) ([]EmbedSource, error) {
+func (s *PGStore) EmbedSources(ctx context.Context, ids []int64, each func(EmbedSource)) error {
 	if len(ids) == 0 {
-		return nil, nil
+		return nil
 	}
 	rows, err := s.pool.Query(ctx, `SELECT v.page_id, v.version, v.cover, v.blocks,
 		coalesce((SELECT jsonb_agg(jsonb_build_object('PublicID', a.public_id, 'ContentType', a.content_type, 'Size', a.size_bytes, 'PageID', a.page_id))
@@ -105,22 +105,21 @@ func (s *PGStore) EmbedSources(ctx context.Context, ids []int64) ([]EmbedSource,
 		JOIN page_versions v ON v.page_id = p.id AND v.owner_id = p.owner_id AND v.version = p.current_version
 		WHERE p.id = ANY($1::bigint[])`, ids)
 	if err != nil {
-		return nil, wrap("embed sources", err)
+		return wrap("embed sources", err)
 	}
 	defer rows.Close()
-	var out []EmbedSource
 	for rows.Next() {
 		var x EmbedSource
 		var blocks, images []byte
 		if err := rows.Scan(&x.PageID, &x.Version, &x.Cover, &blocks, &images); err != nil {
-			return nil, wrap("embed sources", err)
+			return wrap("embed sources", err)
 		}
 		if err := errors.Join(json.Unmarshal(blocks, &x.Blocks), json.Unmarshal(images, &x.Images)); err != nil {
-			return nil, wrap("embed sources", err)
+			return wrap("embed sources", err)
 		}
-		out = append(out, x)
+		each(x)
 	}
-	return out, wrap("embed sources", rows.Err())
+	return wrap("embed sources", rows.Err())
 }
 
 // LinksByTokens reads the live links tokens name, by their hashes, as

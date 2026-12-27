@@ -275,19 +275,21 @@ func TestAnEmbedsLine(t *testing.T) {
 		return strings.HasPrefix(a, "/pages/") || strings.HasPrefix(a, "https://muster.example.test/pages/")
 	}
 	for name, c := range map[string]struct{ in, want string }{
-		"after its heading":        {"# Launch\n\nWe ship **Monday**.\n\nMore.", "We ship Monday."},
-		"a wrapped paragraph":      {"We ship\nMonday.\n# x", "We ship Monday."},
-		"not a table":              {"| a | b |\n|---|---|\n| c | d |\n\nwords", "words"},
-		"not code or a picture":    {"```\ncode\n```\n![x](asset:AAAAAAAAAAAAAAAAAAAAAA)\n\nwords", "words"},
-		"a list's first item":      {"- one\n- two", "one"},
-		"not one linking a page":   {"See [Q3 layoffs](/pages/9/view).\n\nwords", "words"},
-		"nor by its whole address": {"See [Q3\nlayoffs](https://muster.example.test/pages/9/view)\n\nwords", "words"},
-		"nor a bare one":           {"at https://muster.example.test/pages/9/view.\n\nwords", "words"},
-		"another site's link":      {"See [docs](https://example.com/x).", "See docs."},
-		"only a heading":           {"# Launch", ""},
-		"cut":                      {strings.Repeat("word ", 60), strings.TrimSpace(strings.Repeat("word ", 32)[:159]) + "…"},
+		"after its heading":            {"# Launch\n\nWe ship **Monday**.\n\nMore.", "We ship Monday."},
+		"a wrapped paragraph":          {"We ship\nMonday.\n# x", "We ship Monday."},
+		"not a table":                  {"| a | b |\n|---|---|\n| c | d |\n\nwords", "words"},
+		"not code or a picture":        {"```\ncode\n```\n![x](asset:AAAAAAAAAAAAAAAAAAAAAA)\n\nwords", "words"},
+		"a list's first item":          {"- one\n- two", "one"},
+		"not one linking a page":       {"See [Q3 layoffs](/pages/9/view).\n\nwords", "words"},
+		"nor by its whole address":     {"See [Q3\nlayoffs](https://muster.example.test/pages/9/view)\n\nwords", "words"},
+		"nor a bare one":               {"at https://muster.example.test/pages/9/view.\n\nwords", "words"},
+		"nor across lines like a list": {"see [SECRET\n-plan](/pages/7/view)\n\nwords", "words"},
+		"nor across lines like a rule": {"see [SECRET\n**plan](/pages/7/view)\n\nwords", "words"},
+		"another site's link":          {"See [docs](https://example.com/x).", "See docs."},
+		"only a heading":               {"# Launch", ""},
+		"cut":                          {strings.Repeat("word ", 60), strings.TrimSpace(strings.Repeat("word ", 32)[:159]) + "…"},
 	} {
-		if got := pages.EmbedLine([]pages.Block{{Type: pages.BlockHTML, HTML: "<p>no</p>"}, md(c.in)}, isPage); got != c.want {
+		if got := pages.EmbedLine([]pages.Block{{Type: pages.BlockHTML, HTML: "<p>no</p>"}, md(c.in)}, ui.MarkdownHTML, isPage); got != c.want {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
 	}

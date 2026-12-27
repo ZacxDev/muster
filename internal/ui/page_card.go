@@ -237,7 +237,11 @@ func PageShareQuietButton(id int64, title, shareURL string, reusable bool) g.Nod
 // chatShows (PageCardView.ChatShows, "" for none) is in both: this header has
 // no room for a line of its own.
 func PageShareIconButton(id int64, title, shareURL string, reusable bool, chatShows string) g.Node {
-	return pageShareForm(id, pageCardTitle(title), shareURL, reusable, "", g.Attr("title", strings.TrimSpace("Share. "+chatShows)),
+	tip := "Share"
+	if chatShows != "" {
+		tip += ". " + chatShows
+	}
+	return pageShareForm(id, pageCardTitle(title), shareURL, reusable, "", g.Attr("title", tip),
 		g.If(chatShows != "", g.Attr("data-share-shows", chatShows)), g.Raw(pageShareIcon))
 }
 

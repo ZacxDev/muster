@@ -5,15 +5,19 @@ import (
 	"encoding/base64"
 	"errors"
 	"io"
-	"net/url"
+	"path"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
+	"golang.org/x/net/idna"
+
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/imagecost"
 	"github.com/ZacxDev/muster/internal/pages"
 	"github.com/ZacxDev/muster/internal/pagethumb"
+	"github.com/ZacxDev/muster/internal/ui"
 	"github.com/ZacxDev/muster/internal/uploads"
 )
 
@@ -68,9 +72,8 @@ func (w embedView) mayRead(t pages.EmbedTarget, own bool) bool {
 	if pages.SameCreator(w.parent, t.Page) {
 		return true
 	}
-	// The chief reads what its OWNER can. A team member's own pages, which
-	// they see beside the team's, are not that.
-	return w.chief && (!w.member || t.OwnerID == w.parent.OwnerID)
+	// The chief reads what its OWNER can, who is the reader (pageMadeByChief).
+	return w.chief
 }
 
 // linkTo is where a stranger opens t from the page's share link, "" when they
@@ -95,7 +98,12 @@ func (w embedView) decide(ref pages.PageRef, t *pages.EmbedTarget, own bool) pag
 		return pages.Embed{Kind: pages.EmbedPrivate}
 	case t == nil && ref.Token != "":
 		return pages.Embed{}
-	case t == nil && w.member && !w.script:
+	case t == nil && w.script:
+		// 🔴 AS FOR A PAGE THE AUTHOR MAY NOT READ, below: a script told "no
+		// longer available" from "Open page" would learn that a page it may
+		// not read was deleted.
+		return pages.Embed{}
+	case t == nil && w.member:
 		return pages.Embed{Kind: pages.EmbedPrivate}
 	case t == nil:
 		return pages.Embed{Kind: pages.EmbedGone} // a link stays as written
@@ -143,52 +151,152 @@ func (s *Server) pageEmbeds(ctx context.Context, v pages.Version, shared bool) *
 }
 
 var (
-	pageAddress  = regexp.MustCompile(`^/pages/([1-9][0-9]{0,17})(?:/view|/preview)?/?$`)
-	shareAddress = regexp.MustCompile(`^` + pages.SharePrefix + `([A-Za-z0-9_-]{43})/?$`)
+	pageAddress  = regexp.MustCompile(`^/pages/[1-9][0-9]{0,17}(?:/view|/preview)?$`)
+	shareAddress = regexp.MustCompile(`^` + pages.SharePrefix + `[A-Za-z0-9_-]{43}$`)
+	pageNumber   = regexp.MustCompile(`^(\+?[0-9]+)(?:$|[/>"'])`)
+	shareToken   = regexp.MustCompile(`^([A-Za-z0-9_-]{43})(?:$|[^A-Za-z0-9_-])`)
 )
+
+// noPage is the reference of an address that is a page's and names none that
+// can be told: nothing answers for it, so a stranger gets the private box.
+var noPage = pages.PageRef{ID: -1}
 
 // pageRef is the page a link's address names on THIS server: /pages/12/view
 // (or /pages/12), a share link's /s/<token>, or either under one of the
 // server's own configured addresses — never the request's Host, which a
-// stranger chooses. exact: it has no query and no fragment.
+// stranger chooses.
+//
+// 🔴 IT READS AN ADDRESS AS A BROWSER WOULD, NOT AS ONE IS WELL WRITTEN: ok is
+// true for ANY address of this server under /pages/ or /s/, however spelled
+// (/pages/007, /pages//7/view, a user name before the host, what follows the
+// page, a > the renderer took for part of a bare address), since a share
+// link's viewer must not be served one (Embeds.Shared). exact is the plain
+// form alone, with nothing before, after or beside it: what is an embed to a
+// signed-in reader. A host muster was never told is its own cannot be known
+// here (docs/pages.md says so).
 func (s *Server) pageRef(addr string) (ref pages.PageRef, exact, ok bool) {
-	u, err := url.Parse(addr)
-	if err != nil || u.User != nil || u.Opaque != "" {
-		return ref, false, false
-	}
-	path := u.Path
-	if u.Host != "" || u.Scheme != "" {
-		if path, ok = s.ownPath(u); !ok {
+	host, path, more := readAddress(addr)
+	if host != "" {
+		if path, ok = s.ownPath(host, path); !ok {
 			return ref, false, false
 		}
 	}
-	exact = u.RawQuery == "" && !u.ForceQuery && u.Fragment == ""
-	if m := pageAddress.FindStringSubmatch(path); m != nil {
-		id, err := strconv.ParseInt(m[1], 10, 64)
-		return pages.PageRef{ID: id}, exact, err == nil
+	exact = !more && (pageAddress.MatchString(path) || shareAddress.MatchString(path))
+	path = cleanPath(path)
+	if rest, ok := cutPrefixFold(path, "/pages/"); ok {
+		if m := pageNumber.FindStringSubmatch(rest); m != nil {
+			if id, err := strconv.ParseInt(m[1], 10, 64); err == nil && id > 0 {
+				return pages.PageRef{ID: id}, exact, true
+			}
+		}
+		return noPage, false, true
 	}
-	if m := shareAddress.FindStringSubmatch(path); m != nil {
-		return pages.PageRef{Token: m[1]}, exact, true
+	if rest, ok := cutPrefixFold(path, pages.SharePrefix); ok {
+		if m := shareToken.FindStringSubmatch(rest); m != nil {
+			return pages.PageRef{Token: m[1]}, exact, true
+		}
+		return noPage, false, true
 	}
 	return ref, false, false
 }
 
-// ownPath is u's path under one of the server's configured addresses.
-func (s *Server) ownPath(u *url.URL) (string, bool) {
-	host := func(u *url.URL) string {
-		h := strings.ToLower(u.Host)
-		return strings.TrimSuffix(strings.TrimSuffix(h, ":443"), ":80")
+func cutPrefixFold(s, prefix string) (string, bool) {
+	if len(s) < len(prefix) || !strings.EqualFold(s[:len(prefix)], prefix) {
+		return s, false
 	}
-	if u.Scheme != "https" && u.Scheme != "http" {
-		return "", false
+	return s[len(prefix):], true
+}
+
+// cleanPath is path as the server would come to route it: decoded, with no
+// empty, "." or ".." segment.
+func cleanPath(p string) string { return path.Clean("/" + unescaped(p)) }
+
+// unescaped is s with its %XX decoded, one that is not hexadecimal left as it
+// is: url.PathUnescape refuses the whole of it.
+func unescaped(s string) string {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] == '%' && i+2 < len(s) {
+			if c, err := strconv.ParseUint(s[i+1:i+3], 16, 8); err == nil {
+				b.WriteByte(byte(c))
+				i += 2
+				continue
+			}
+		}
+		b.WriteByte(s[i])
 	}
+	return b.String()
+}
+
+// readAddress splits a link's address as a browser does: its host ("" for a
+// path on this server), as a browser would look it up, and its path as
+// written. more: it holds anything else (a query, a fragment, a user name) or
+// was not written plainly.
+func readAddress(addr string) (host, path string, more bool) {
+	a := strings.Map(func(r rune) rune {
+		switch {
+		case r <= ' ' || r == 0x7f:
+			return -1
+		case r == '\\':
+			return '/'
+		}
+		return r
+	}, addr)
+	more = a != addr
+	if i := strings.IndexAny(a, "?#"); i >= 0 {
+		a, more = a[:i], true
+	}
+	scheme := strings.ToLower(a[:min(len(a), 6)])
+	switch {
+	case strings.HasPrefix(a, "/") && !strings.HasPrefix(a, "//"):
+		return "", a, more
+	case strings.HasPrefix(scheme, "https:"):
+		a = a[6:]
+	case strings.HasPrefix(scheme, "http:"):
+		a = a[5:]
+	default:
+		return "", "", more
+	}
+	more = more || !strings.HasPrefix(a, "//") || strings.HasPrefix(a, "///")
+	a = strings.TrimLeft(a, "/")
+	host, path, _ = strings.Cut(a, "/")
+	path = "/" + path
+	if i := strings.LastIndexByte(host, '@'); i >= 0 {
+		host, more = host[i+1:], true
+	}
+	return browserHost(host), path, more
+}
+
+// browserHost is a host and port as a browser compares it: decoded, in lower
+// case, without a trailing dot or the scheme's own port, and what is drawn
+// from what follows a bare address in text (">", a quote) left off.
+func browserHost(h string) string {
+	h = strings.TrimRight(unescaped(h), `>"'`)
+	name, port, _ := strings.Cut(h, ":")
+	if ascii, err := idna.Lookup.ToASCII(strings.TrimRight(name, ".")); err == nil {
+		name = ascii
+	}
+	name = strings.ToLower(strings.TrimRight(name, "."))
+	if port = strings.TrimLeft(port, "0"); port != "" && port != "443" && port != "80" {
+		return name + ":" + port
+	}
+	return name
+}
+
+// ownPath is path under one of the server's configured addresses, when host
+// is that address's.
+func (s *Server) ownPath(host, path string) (string, bool) {
 	for _, base := range []string{s.ext.PublicURL, s.ext.PagesPublicURL} {
-		b, err := url.Parse(base)
-		if err != nil || b.Host == "" || host(b) != host(u) {
+		h, under, _ := readAddress(base)
+		if h == "" || h != host {
 			continue
 		}
-		if p, ok := strings.CutPrefix(u.Path, strings.TrimRight(b.Path, "/")); ok {
+		under = strings.TrimRight(under, "/")
+		if p, ok := strings.CutPrefix(path, under); ok {
 			return p, true
+		}
+		if p, ok := strings.CutPrefix(cleanPath(path), under+"/"); ok {
+			return "/" + p, true
 		}
 	}
 	return "", false
@@ -223,7 +331,7 @@ func (s *Server) resolveEmbeds(ctx context.Context, v pages.Version, shared bool
 	for _, a := range asks {
 		if a.Ref.Token != "" {
 			tokens = append(tokens, a.Ref.Token)
-		} else {
+		} else if a.Ref.ID > 0 {
 			ids = append(ids, a.Ref.ID)
 		}
 	}
@@ -338,9 +446,11 @@ func (s *Server) linkedPageContext(ctx context.Context, owner int64) (_ context.
 
 // pageMadeByChief reports whether p was made by its owner's chief, acting now
 // (chiefActing): page_get's own test (pageReadsOwners), of the agent the page
-// records.
+// records. Only for that owner's own request, or their share link's: a member
+// reading a team's page can read neither whether the team's chief is on nor
+// all that it can, so the page is any agent's to them.
 func (s *Server) pageMadeByChief(ctx context.Context, p pages.Page) bool {
-	if p.Creator.AgentID <= 0 || s.ext.Agents == nil {
+	if p.Creator.AgentID <= 0 || s.ext.Agents == nil || p.OwnerID != requestOwner(ctx) {
 		return false
 	}
 	a, err := s.ext.Agents.Get(ctx, p.Creator.AgentID)
@@ -350,16 +460,21 @@ func (s *Server) pageMadeByChief(ctx context.Context, p pages.Page) bool {
 // --- the words and the picture -------------------------------------------------
 
 const (
-	// pageEmbedDraws is how many pictures are made at once.
-	pageEmbedDraws = 2
 	// pageEmbedsKept and pageEmbedsKeptBytes bound what is kept in memory.
-	pageEmbedsKept      = 512
+	pageEmbedsKept = 512
+	// pageEmbedTurns is how many documents read other pages' content at once.
+	pageEmbedTurns      = 1
 	pageEmbedsKeptBytes = 24 << 20
+	// pageEmbedRetry is how long a picture that could not be read is taken for
+	// none before it is tried again.
+	pageEmbedRetry = time.Minute
 )
 
 // pageEmbedWait is how long one document waits for its embeds' pictures, all
-// of them together; one not made by then is left out, and is there the next
-// time. A var so a test can shorten it.
+// of them together, its turn to make them included; one not made by then is
+// left out, and is there the next time. A picture begun before then is
+// finished, and what one may cost is pagethumb's to say; no other is begun. A
+// var so a test can shorten it.
 var pageEmbedWait = 4 * time.Second
 
 // pageEmbedArt is what an embed takes from a version's blocks: its picture,
@@ -367,10 +482,19 @@ var pageEmbedWait = 4 * time.Second
 type pageEmbedArt struct {
 	thumb pagethumb.Thumb
 	line  string
+	// until, when set, is when a picture that could not be read is tried
+	// again.
+	until time.Time
 }
 
 // pageEmbedArts keeps them by page and version: a version never changes. It
 // is only ever read for a page already decided to be drawn.
+//
+// 🔴 ONE DOCUMENT AT A TIME MAKES THEM (turns), and that is what bounds a
+// stranger's request: a version's blocks are read, and its picture decoded,
+// only by whoever has the turn, who looks here again first. So a crowd at one
+// link reads each page once, and holds one page's blocks in memory, not one
+// each.
 type pageEmbedArts struct {
 	keptCache[pageEmbedArt]
 	turns drawTurns
@@ -380,69 +504,110 @@ func embedArtKey(page int64, version int) string {
 	return strconv.FormatInt(page, 10) + "." + strconv.Itoa(version)
 }
 
-// embedArt puts the art of each of targets, which ctx may read, in art.
-func (s *Server) embedArt(ctx context.Context, targets []pages.EmbedTarget, art map[int64]pageEmbedArt) {
-	var need []int64
+// keptArt puts the art kept of each of targets in art, and returns the rest.
+func (s *Server) keptArt(targets []pages.EmbedTarget, art map[int64]pageEmbedArt) (need []pages.EmbedTarget) {
 	for _, t := range targets {
-		if x, ok := s.pageState.embeds.get(embedArtKey(t.ID, t.CurrentVersion)); ok {
+		key := embedArtKey(t.ID, t.CurrentVersion)
+		x, ok := s.pageState.embeds.get(key)
+		if ok && !x.until.IsZero() && !s.now().Before(x.until) {
+			s.pageState.embeds.drop(key)
+			ok = false
+		}
+		if ok {
 			art[t.ID] = x
 		} else {
-			need = append(need, t.ID)
+			need = append(need, t)
 		}
 	}
+	return need
+}
+
+// embedArt puts the art of each of targets, which ctx may read, in art.
+func (s *Server) embedArt(ctx context.Context, targets []pages.EmbedTarget, art map[int64]pageEmbedArt) {
+	need := s.keptArt(targets, art)
 	if len(need) == 0 {
-		return
-	}
-	sources, err := s.ext.Pages.EmbedSources(ctx, need)
-	if err != nil {
-		s.logger.Printf("pages: embeds: read what they show: %v", err)
 		return
 	}
 	ctx, cancel := context.WithTimeout(ctx, pageEmbedWait)
 	defer cancel()
-	for _, x := range sources {
-		a := pageEmbedArt{line: pages.EmbedLine(x.Blocks, func(addr string) bool { _, _, ok := s.pageRef(addr); return ok })}
-		var err error
-		a.thumb, err = s.embedThumb(ctx, x)
-		art[x.PageID] = a
-		if err != nil {
-			s.logger.Printf("pages: page %d: its picture for an embed: %v", x.PageID, err)
-			continue // not kept: the next view tries again
+	leave, ok := s.pageState.embeds.turns.take(ctx, pageEmbedTurns, pageEmbedWait)
+	if !ok {
+		return
+	}
+	defer leave()
+	var ids []int64
+	for _, t := range s.keptArt(need, art) {
+		ids = append(ids, t.ID)
+	}
+	if len(ids) == 0 {
+		return
+	}
+	type picture struct {
+		page        int64
+		version     int
+		asset, data string // one of them, or neither: no picture
+		contentType string
+		size        int64
+		line        string
+	}
+	var made []picture
+	err := s.ext.Pages.EmbedSources(ctx, ids, func(x pages.EmbedSource) {
+		p := picture{page: x.PageID, version: x.Version, asset: x.Cover,
+			line: pages.EmbedLine(x.Blocks, ui.MarkdownHTML, func(addr string) bool { _, _, ok := s.pageRef(addr); return ok })}
+		types := map[string]string{}
+		for _, a := range x.Images {
+			types[a.PublicID] = a.ContentType
 		}
-		s.pageState.embeds.put(embedArtKey(x.PageID, x.Version), a, len(a.thumb.Card)+len(a.thumb.Icon)+len(a.line), pageEmbedsKept, pageEmbedsKeptBytes)
+		if p.asset == "" {
+			p.asset, p.data = pages.EmbedImage(x.Blocks, types)
+			p.data = strings.Clone(p.data) // not the whole block with it
+		}
+		for _, a := range x.Images {
+			if a.PublicID == p.asset {
+				p.contentType, p.size = a.ContentType, a.Size
+			}
+		}
+		made = append(made, p)
+	})
+	if err != nil {
+		s.logger.Printf("pages: embeds: read what they show: %v", err)
+	}
+	for _, p := range made {
+		a := pageEmbedArt{line: p.line}
+		if ctx.Err() == nil {
+			var err error
+			if a.thumb, err = s.embedThumb(ctx, p.page, p.asset, p.contentType, p.size, p.data); err != nil {
+				s.logger.Printf("pages: page %d: its picture for an embed: %v", p.page, err)
+				a.until = s.now().Add(pageEmbedRetry)
+			}
+			s.pageState.embeds.put(embedArtKey(p.page, p.version), a, len(a.thumb.Card)+len(a.thumb.Icon)+len(a.line), pageEmbedsKept, pageEmbedsKeptBytes)
+		}
+		art[p.page] = a
 	}
 }
 
-// embedThumb is x's picture: its cover, or the first image it shows. None,
-// and no error, when it has none or none can be made of it.
-func (s *Server) embedThumb(ctx context.Context, x pages.EmbedSource) (pagethumb.Thumb, error) {
-	types, sizes := map[string]string{}, map[string]int64{}
-	for _, a := range x.Images {
-		types[a.PublicID], sizes[a.PublicID] = a.ContentType, a.Size
-	}
-	id, data := x.Cover, ""
-	if id == "" {
-		id, data = pages.EmbedImage(x.Blocks, types)
-	}
-	if (id == "" && data == "") || (id != "" && (s.ext.Uploads == nil || sizes[id] <= 0 || sizes[id] > pagethumb.MaxSource)) {
-		return pagethumb.Thumb{}, nil
-	}
-	leave, ok := s.pageState.embeds.turns.take(ctx, pageEmbedDraws, pageEmbedWait)
-	if !ok {
-		return pagethumb.Thumb{}, errors.New("too many are being made")
-	}
-	defer leave()
+// embedThumb is a page's picture: its image asset id, size bytes of
+// contentType, or the base64 data. None, and no error, when it has neither or
+// none can be made of it.
+func (s *Server) embedThumb(ctx context.Context, page int64, id, contentType string, size int64, data string) (pagethumb.Thumb, error) {
 	var src []byte
 	var err error
-	if data != "" {
+	switch {
+	case data != "":
 		src, err = base64.StdEncoding.DecodeString(data)
-	} else {
-		src, err = s.readPageAsset(ctx, x.PageID, id, sizes[id])
+	case id == "" || s.ext.Uploads == nil || size <= 0 || size > pagethumb.MaxSource:
+		return pagethumb.Thumb{}, nil
+	default:
+		src, err = s.readPageAsset(ctx, page, id, size)
 	}
 	if err != nil {
 		return pagethumb.Thumb{}, err
 	}
-	t, err := pagethumb.Make(src, types[id])
+	if !imagecost.Turn.LockWithin(ctx, pageEmbedWait) {
+		return pagethumb.Thumb{}, errors.New("another image is being decoded")
+	}
+	defer imagecost.Turn.Unlock()
+	t, err := pagethumb.Make(src, contentType)
 	if errors.Is(err, pagethumb.ErrNoThumb) {
 		return pagethumb.Thumb{}, nil
 	}
@@ -456,7 +621,9 @@ func (s *Server) readPageAsset(ctx context.Context, page int64, id string, size 
 		return nil, err
 	}
 	defer body.Close()
-	return io.ReadAll(io.LimitReader(body, size))
+	b := make([]byte, size)
+	_, err = io.ReadFull(body, b)
+	return b, err
 }
 
 // --- writing a version ---------------------------------------------------------

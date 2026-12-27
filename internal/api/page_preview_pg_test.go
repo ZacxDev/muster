@@ -142,8 +142,11 @@ func TestASharedPagesPreviewIsItsOwnPicture(t *testing.T) {
 	}{
 		{"the first image it shows", map[string]any{"blocks": imageBlocks(first)}, green},
 		{"its cover", map[string]any{"cover": cover}, blue},
-		{"a new title", map[string]any{"title": "Launch day"}, blue},
+		{"a new title", map[string]any{"title": "Launch day", "summary": "Pick a date."}, blue},
 		{"the cover removed", map[string]any{"cover": ""}, green},
+		// Of two uploads of one name, the one the current version shows, not
+		// the older one an earlier version did.
+		{"another upload shown", map[string]any{"blocks": imageBlocks(cover)}, blue},
 	} {
 		taken(t, w.update(t, id, step.in))
 		tags, card := w.seen(t, l)

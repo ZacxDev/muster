@@ -6,10 +6,31 @@
 // so what is drawn is a few KiB whatever the author attached, and carries
 // nothing else the file held (a photo's location, say).
 //
-// 🔴 IT DECODES A FILE AN AGENT SENT, ON A VIEWER'S REQUEST. The bounds are
-// here: MaxSource bytes, MaxPixels read from the file's header before a pixel
-// is decoded, and the first frame of an animation. How many are made at once,
-// and that each is made once, is the caller's (internal/api page_embeds.go).
+// 🔴 IT DECODES A FILE AN AGENT SENT, ON A VIEWER'S REQUEST. What that may
+// cost is decided from the file's header, before a pixel is decoded: at most
+// MaxDecode bytes (imagecost.Of, which counts what the format and its header
+// make of each pixel), MaxPixels of them, and MaxSource bytes of file. One is
+// decoded at a time on the server, the admin's logo included
+// (imagecost.Turn), and a large one's memory is handed back at once.
+//
+// An ordinary photo of 12 megapixels and a screenshot of 3840 by 2160 fit; a
+// progressive photo does up to about 8 megapixels.
+//
+// MEASURED: peak RSS of a fresh process (3 MB bare, default GOGC) making one
+// thumbnail of the costliest file of each kind that is accepted, itself and
+// padded to MaxSource; none, nor a flat progressive JPEG of 31 scans, took a
+// second:
+//
+//	JPEG, 12-megapixel photo          22 MB    32 MB
+//	JPEG, 4:4:4, 4088x4088            54 MB    63 MB
+//	JPEG, progressive, 2103x2103      70 MB    80 MB
+//	JPEG, CMYK, 2883x2883             69 MB    78 MB
+//	JPEG, progressive CMYK, 1662x1662 69 MB    79 MB
+//	PNG, 16-bit, 2883x2883            68 MB    78 MB
+//	PNG, 16-bit interlaced, 2040x2040 69 MB    79 MB
+//	GIF, interlaced, 4088x4088        37 MB    48 MB
+//	WebP, lossy, 4096x4096            29 MB    39 MB
+//	WebP, lossless, largest tables    65 MB    76 MB
 package pagethumb
 
 import (
@@ -23,18 +44,23 @@ import (
 	"image/gif"
 	"image/jpeg"
 	"image/png"
-	"net/http"
+	"runtime/debug"
 
-	xdraw "golang.org/x/image/draw"
 	"golang.org/x/image/webp"
+
+	"github.com/ZacxDev/muster/internal/imagecost"
 )
 
 const (
 	// MaxSource is the largest file read.
-	MaxSource = 20 << 20
-	// MaxPixels is the most pixels decoded: a 12-megapixel photo and a 4K
-	// screenshot fit.
+	MaxSource = 10 << 20
+	// MaxPixels is the most pixels decoded, which bounds the time it takes.
 	MaxPixels = 16 << 20
+	// MaxDecode is the most memory decoding may allocate.
+	MaxDecode = 64 << 20
+	// freeAbove is the decode whose memory is handed back to the system at
+	// once, rather than at the collector's next turn.
+	freeAbove = 8 << 20
 	// CardWidth and CardHeight are a card's picture, drawn at half that; an
 	// icon is IconSide square.
 	CardWidth, CardHeight = 320, 240
@@ -68,11 +94,10 @@ func Make(src []byte, contentType string) (Thumb, error) {
 		u := dataURI(contentType, src)
 		return Thumb{Card: u, Icon: u}, nil
 	}
-	img, err := decode(src)
+	card, err := decodeCard(src)
 	if err != nil {
 		return Thumb{}, ErrNoThumb
 	}
-	card := scale(img, CardWidth, CardHeight)
 	icon := scale(card, IconSide, IconSide)
 	c, err := encode(card)
 	if err != nil {
@@ -82,43 +107,61 @@ func Make(src []byte, contentType string) (Thumb, error) {
 	return Thumb{Card: c, Icon: i}, err
 }
 
-func decode(src []byte) (image.Image, error) {
-	var config func() (image.Config, error)
-	var whole func() (image.Image, error)
-	r := func() *bytes.Reader { return bytes.NewReader(src) }
-	kind := http.DetectContentType(src)
-	switch kind {
-	case "image/png":
-		config, whole = func() (image.Config, error) { return png.DecodeConfig(r()) }, func() (image.Image, error) { return png.Decode(r()) }
-	case "image/jpeg":
-		config, whole = func() (image.Config, error) { return jpeg.DecodeConfig(r()) }, func() (image.Image, error) { return jpeg.Decode(r()) }
-	case "image/gif":
-		config, whole = func() (image.Config, error) { return gif.DecodeConfig(r()) }, func() (image.Image, error) { return gif.Decode(r()) }
-	case "image/webp":
-		config, whole = func() (image.Config, error) { return webp.DecodeConfig(r()) }, func() (image.Image, error) { return webp.Decode(r()) }
-	default:
-		return nil, ErrNoThumb
-	}
-	c, err := config()
+// decodeCard is src's card.
+func decodeCard(src []byte) (*image.NRGBA, error) {
+	return decoded(src, func(img image.Image) *image.NRGBA { return scale(img, CardWidth, CardHeight) })
+}
+
+// decoded is what small makes of src's image, within the budget. It is a
+// function of its own so the decoded image is out of reach, and its memory
+// given back, when it returns.
+func decoded(src []byte, small func(image.Image) *image.NRGBA) (made *image.NRGBA, err error) {
+	c, err := imagecost.Of(src)
 	if err != nil {
 		return nil, err
 	}
-	if c.Width <= 0 || c.Height <= 0 || c.Width > MaxPixels/c.Height {
+	if c.Bytes > MaxDecode || int64(c.Width)*int64(c.Height) > MaxPixels {
 		return nil, ErrNoThumb
 	}
-	img, err := whole()
-	if err != nil {
-		return nil, err
+	if c.Bytes > freeAbove {
+		defer debug.FreeOSMemory()
 	}
-	if kind == "image/jpeg" {
-		if o := orientation(src); o > 1 {
-			return turned{img, o}, nil
+	// A decoder that panics on a damaged file refuses it, as an error does.
+	defer func() {
+		if recover() != nil {
+			made, err = nil, ErrNoThumb
 		}
+	}()
+	img, err := decode(src, c.Kind)
+	if err != nil {
+		return nil, err
+	}
+	return small(img), nil
+}
+
+func decode(src []byte, kind imagecost.Kind) (image.Image, error) {
+	r := bytes.NewReader(src)
+	switch kind {
+	case imagecost.PNG:
+		return png.Decode(r)
+	case imagecost.GIF:
+		return gif.Decode(r)
+	case imagecost.WebP:
+		return webp.Decode(r)
+	}
+	img, err := jpeg.Decode(r)
+	if err != nil {
+		return nil, err
+	}
+	if o := orientation(src); o > 1 {
+		return turned{img, o, pixelAt(img)}, nil
 	}
 	return img, nil
 }
 
-// scale is the middle of img in w:h, at most w by h pixels, never enlarged.
+// scale is the middle of img in w:h, at most w by h pixels, never enlarged:
+// each pixel the mean of the ones it covers. It keeps no copy of the picture,
+// and a library scaler's working memory is a multiple of a row for every row.
 func scale(img image.Image, w, h int) *image.NRGBA {
 	b := img.Bounds()
 	cw, ch := b.Dx(), b.Dy()
@@ -127,10 +170,32 @@ func scale(img image.Image, w, h int) *image.NRGBA {
 	} else {
 		ch = max(1, cw*h/w)
 	}
-	x, y := b.Min.X+(b.Dx()-cw)/2, b.Min.Y+(b.Dy()-ch)/2
-	dst := image.NewNRGBA(image.Rect(0, 0, min(w, cw), min(h, ch)))
-	xdraw.BiLinear.Scale(dst, dst.Bounds(), img, image.Rect(x, y, x+cw, y+ch), xdraw.Src, nil)
+	x0, y0 := b.Min.X+(b.Dx()-cw)/2, b.Min.Y+(b.Dy()-ch)/2
+	w, h = min(w, cw), min(h, ch)
+	at := pixelAt(img)
+	dst := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for dy := range h {
+		for dx := range w {
+			var r, g, bl, a, n uint64
+			for y := y0 + dy*ch/h; y < y0+(dy+1)*ch/h; y++ {
+				for x := x0 + dx*cw/w; x < x0+(dx+1)*cw/w; x++ {
+					c := at(x, y)
+					r, g, bl, a, n = r+uint64(c.R), g+uint64(c.G), bl+uint64(c.B), a+uint64(c.A), n+1
+				}
+			}
+			dst.Set(dx, dy, color.RGBA64{R: uint16(r / n), G: uint16(g / n), B: uint16(bl / n), A: uint16(a / n)})
+		}
+	}
 	return dst
+}
+
+// pixelAt reads img's pixels, without an allocation for each where the image
+// can.
+func pixelAt(img image.Image) func(x, y int) color.RGBA64 {
+	if m, ok := img.(image.RGBA64Image); ok {
+		return m.RGBA64At
+	}
+	return func(x, y int) color.RGBA64 { return color.RGBA64Model.Convert(img.At(x, y)).(color.RGBA64) }
 }
 
 func encode(img *image.NRGBA) (string, error) {
@@ -163,7 +228,8 @@ func dataURI(contentType string, b []byte) string {
 // photo would lie on its side.
 type turned struct {
 	image.Image
-	o int
+	o  int
+	at func(x, y int) color.RGBA64
 }
 
 func (t turned) Bounds() image.Rectangle {
@@ -174,7 +240,9 @@ func (t turned) Bounds() image.Rectangle {
 	return image.Rect(0, 0, b.Dx(), b.Dy())
 }
 
-func (t turned) At(x, y int) color.Color {
+func (t turned) At(x, y int) color.Color { return t.RGBA64At(x, y) }
+
+func (t turned) RGBA64At(x, y int) color.RGBA64 {
 	b := t.Image.Bounds()
 	r, d := b.Dx()-1, b.Dy()-1
 	switch t.o {
@@ -193,7 +261,7 @@ func (t turned) At(x, y int) color.Color {
 	case 8:
 		x, y = r-y, x
 	}
-	return t.Image.At(b.Min.X+x, b.Min.Y+y)
+	return t.at(b.Min.X+x, b.Min.Y+y)
 }
 
 // orientation is a JPEG's EXIF orientation, 1 for none or one not understood.

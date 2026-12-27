@@ -2024,6 +2024,9 @@ for (const vp of ROUND_VIEWPORTS) {
 }
 
 // --- LINKS IN A PAGE (docs/pages.md#links-in-a-markdown-block) ---
+// (A link to another page is drawn as that page's title:
+// tests/pages-embeds.spec.ts. One to a page that is not there stays the words
+// its author wrote. Both are links, and open as any other.)
 // A markdown block's links are drawn inside the sandboxed frame, which may
 // open no window of its own. A plain click on each — a path naming a muster
 // route and an https address — is sent to the shell, which checks it and opens
@@ -2035,10 +2038,11 @@ test('a plain click on a link in a page opens it in a new tab through the shell,
   const target = await call('page_create', { title: 'Link target ' + stamp, blocks: [{ type: 'markdown', text: 'the target' }] });
   expect(target.isError, JSON.stringify(target.body)).toBe(false);
   const tid = target.body.page_id as number;
+  const none = 1099511627776; // no page has this number
   const ext = 'https://example.com/e2e-page-link-' + stamp;
   const made = await call('page_create', {
     title: 'Links ' + stamp,
-    blocks: [{ type: 'markdown', text: `[to the target](/pages/${tid}/view) · [outside](${ext})` }],
+    blocks: [{ type: 'markdown', text: `[to the target](/pages/${tid}/view) · [to nothing](/pages/${none}/view) · [outside](${ext})` }],
   });
   expect(made.isError, JSON.stringify(made.body)).toBe(false);
   const id = made.body.page_id as number;
@@ -2048,9 +2052,11 @@ test('a plain click on a link in a page opens it in a new tab through the shell,
     const view = origin + `/pages/${id}/view`;
     await page.goto(view);
     const frame = page.frameLocator('iframe#page');
-    const internal = frame.locator('a', { hasText: 'to the target' });
+    const internal = frame.getByRole('link', { name: 'Link target ' + stamp, exact: true });
     await expect(internal).toHaveAttribute('href', `/pages/${tid}/view`);
-    for (const [link, want] of [[internal, origin + `/pages/${tid}/view`], [frame.locator('a', { hasText: 'outside' }), ext]] as const) {
+    const missing = frame.getByRole('link', { name: 'to nothing', exact: true });
+    await expect(missing).toHaveAttribute('href', `/pages/${none}/view`);
+    for (const [link, want] of [[internal, origin + `/pages/${tid}/view`], [missing, origin + `/pages/${none}/view`], [frame.locator('a', { hasText: 'outside' }), ext]] as const) {
       const opened = ctx.waitForEvent('page');
       await link.click();
       const tab = await opened;

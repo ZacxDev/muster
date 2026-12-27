@@ -12,11 +12,15 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/imagecost"
 	"github.com/ZacxDev/muster/internal/pages"
+	"github.com/ZacxDev/muster/internal/uploads"
 )
 
 // EMBEDS OF OTHER PAGES, END TO END (page_embeds.go; docs/pages.md "Linking
@@ -178,6 +182,19 @@ func TestAShareLinkDrawsOnlyPagesThatAreSharedToo(t *testing.T) {
 		}
 	}
 
+	// Every other way to spell a private page's address that the renderer
+	// links: none is served, the page's id included.
+	id := strconv.FormatInt(hashOnly, 10)
+	abs := pagesPublicURL + "/pages/"
+	for _, text := range []string{"<" + abs + id + "/view>", `"` + abs + id + `/view"`, "[Kumquat](/pages/00" + id + "/view)", "[Kumquat](/pages/+" + id + "/view)", "[Kumquat](/pages//" + id + "/view)",
+		"[Kumquat](/pages/./" + id + "/view)", "[Kumquat](" + strings.Replace(abs, "/pages/", "./pages/", 1) + id + "/view)", "[Kumquat](" + strings.Replace(abs, "://", "://a@", 1) + id + "/view)",
+		"[Kumquat](/pages/" + id + "/view#%zz)", "[Kumquat](/pages/" + id + "/versions/1/content)", "[Kumquat](/pages/x" + id + ")"} {
+		f.write(t, f.agent, parent, "see "+text+" now", "")
+		if got := pageContentBlocks(t, f.sharedDoc(t, link.Token)); !strings.Contains(got, "Private page") || holdsAny(got, "Kumquat", "href=", "pages/") != "" {
+			t.Errorf("%s: %s", text, got)
+		}
+	}
+
 	// The page block: the same rule, the same one box.
 	f.write(t, f.agent, parent, "x", pageBlock(live))
 	if got := f.sharedDoc(t, link.Token); !holdsAll(got, secrets...) || strings.Contains(got, "/pages/") {
@@ -304,8 +321,8 @@ func TestAScriptedPageHoldsNothingOfAPageItsAuthorMayNotRead(t *testing.T) {
 	}
 
 	// A block naming it can only come from the owner's own publish or a chief
-	// (the store refuses the agent's): "Open page", then the quiet line once
-	// it is deleted.
+	// (the store refuses the agent's): "Open page", before that page is
+	// deleted and after.
 	withPersonalTokens(f)
 	tok := pageBearer(mintPersonalToken(t, f.connFixture, f.owner))
 	if w, _ := f.publish(t, parent, `{"blocks":[{"type":"html","html":"<b>x</b>"}`+pageBlock(colleague)+`]}`, tok); w.Code != http.StatusCreated {
@@ -317,7 +334,17 @@ func TestAScriptedPageHoldsNothingOfAPageItsAuthorMayNotRead(t *testing.T) {
 	if got := f.sharedDoc(t, link.Token); holdsAny(got, append([]string{pageViewPath(colleague), tl.Token}, secrets...)...) != "" || !strings.Contains(got, "Private page") {
 		t.Errorf("the block, through the share link: %s", pageContentBlocks(t, got))
 	}
+	before := f.ownerDoc(t, parent)
 	if _, err := f.pages.Delete(f.as(f.owner, authz.ViaSession), colleague); err != nil {
+		t.Fatal(err)
+	}
+	if after := f.ownerDoc(t, parent); after != before {
+		t.Errorf("a script can tell that a page it may not read was deleted:\n%s\n%s", pageContentBlocks(t, before), pageContentBlocks(t, after))
+	}
+	// Beside no script, the block of a deleted page says so.
+	gone := f.secretPage(t, f.agent)
+	f.write(t, f.agent, parent, "x", pageBlock(gone))
+	if _, err := f.pages.Delete(f.as(f.owner, authz.ViaSession), gone); err != nil {
 		t.Fatal(err)
 	}
 	if got := f.ownerDoc(t, parent); !strings.Contains(got, "This page is no longer available") {
@@ -577,19 +604,31 @@ func TestAnEmbedWithNoSummaryUsesTheFirstWords(t *testing.T) {
 // countingPages counts the reads a document's embeds make.
 type countingPages struct {
 	pages.Store
-	n map[string]int
+	mu sync.Mutex
+	n  map[string]int
+	// waiting, when set, hears of each read of the pages.
+	waiting chan struct{}
+}
+
+func (c *countingPages) count(what string, by int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.n[what] += by
 }
 
 func (c *countingPages) EmbedTargets(ctx context.Context, ids []int64) (map[int64]pages.EmbedTarget, error) {
-	c.n["targets"]++
+	c.count("targets", 1)
+	if c.waiting != nil {
+		defer func() { c.waiting <- struct{}{} }()
+	}
 	return c.Store.EmbedTargets(ctx, ids)
 }
-func (c *countingPages) EmbedSources(ctx context.Context, ids []int64) ([]pages.EmbedSource, error) {
-	c.n["sources"] += len(ids)
-	return c.Store.EmbedSources(ctx, ids)
+func (c *countingPages) EmbedSources(ctx context.Context, ids []int64, each func(pages.EmbedSource)) error {
+	c.count("sources", len(ids))
+	return c.Store.EmbedSources(ctx, ids, each)
 }
 func (c *countingPages) LinksByTokens(ctx context.Context, tokens []string) (map[string]pages.Link, error) {
-	c.n["links"]++
+	c.count("links", 1)
 	return c.Store.LinksByTokens(ctx, tokens)
 }
 
@@ -622,5 +661,104 @@ func TestAPageOfManyLinksReadsOnce(t *testing.T) {
 		if n := count.n; n["targets"] != view+1 || n["links"] != view+1 || n["sources"] != sources {
 			t.Errorf("view %d: %v, want one read of the links and the pages a view, and the 5 pages' content once in all", view+1, n)
 		}
+	}
+}
+
+// TestAPictureThatCannotBeReadIsNotTriedAtEveryView: the page's content is read
+// once, and again only when pageEmbedRetry has passed, when the picture is back.
+func TestAPictureThatCannotBeReadIsNotTriedAtEveryView(t *testing.T) {
+	f := newPageFixture(t).keyed(t)
+	withPersonalTokens(f)
+	tok := pageBearer(mintPersonalToken(t, f.connFixture, f.owner))
+	target := f.create(t, f.agent, "Zanzibar plan", `[{"type":"markdown","text":"soon"}]`)
+	pic := embedPNG(t, color.RGBA{1, 200, 30, 255})
+	_, out := f.attachOverAPI(t, target, "image/png", pic, tok)
+	id := strings.TrimPrefix(out["ref"].(string), "asset:")
+	f.write(t, f.agent, target, "![x](asset:"+id+")", "")
+	parent := f.create(t, f.agent, "Index", `[{"type":"markdown","text":"soon"}]`)
+	f.write(t, f.agent, parent, "[a]("+pageViewPath(target)+")", "")
+	key := uploads.PageObjectKeyFor(target, id)
+	if err := f.objects.Delete(context.Background(), key); err != nil {
+		t.Fatal(err)
+	}
+	count := &countingPages{Store: f.pages, n: map[string]int{}}
+	f.srv.ext.Pages = count
+	now := time.Now()
+	f.srv.now = func() time.Time { return now }
+	for range 3 {
+		if got := f.ownerDoc(t, parent); !strings.Contains(got, "Zanzibar") || strings.Contains(got, "data:image/jpeg") {
+			t.Fatalf("CONTROL: the embed without its picture: %s", pageContentBlocks(t, got))
+		}
+	}
+	if count.n["sources"] != 1 {
+		t.Errorf("3 views read the page's content %d times, want once", count.n["sources"])
+	}
+	f.objects.Seed(key, pic)
+	now = now.Add(pageEmbedRetry)
+	if got := f.ownerDoc(t, parent); !strings.Contains(got, "data:image/jpeg") || count.n["sources"] != 2 {
+		t.Errorf("a minute later: %d reads: %s", count.n["sources"], pageContentBlocks(t, got))
+	}
+}
+
+// TestACrowdAtOneLinkReadsAPageOnce: requests that come while one of them has
+// the turn read no page's content; those that then get it look at what was
+// kept first, and one whose wait ends before that draws without.
+func TestACrowdAtOneLinkReadsAPageOnce(t *testing.T) {
+	f := newPageFixture(t).keyed(t)
+	target := f.secretPage(t, f.agent)
+	parent := f.create(t, f.agent, "Index", `[{"type":"markdown","text":"soon"}]`)
+	f.write(t, f.agent, parent, "[a]("+pageViewPath(target)+")", "")
+	count := &countingPages{Store: f.pages, n: map[string]int{}, waiting: make(chan struct{}, 8)}
+	f.srv.ext.Pages = count
+	leave, ok := f.srv.pageState.embeds.turns.take(context.Background(), pageEmbedTurns, time.Minute)
+	if !ok {
+		t.Fatal("no turn")
+	}
+	defer func(d time.Duration) { pageEmbedWait = d }(pageEmbedWait)
+	pageEmbedWait = time.Millisecond
+	if got := f.ownerDoc(t, parent); !strings.Contains(got, "Zanzibar") || strings.Contains(got, "data:image/jpeg") || count.n["sources"] != 0 {
+		t.Errorf("while another has the turn: %d reads: %s", count.n["sources"], pageContentBlocks(t, got))
+	}
+	<-count.waiting
+	pageEmbedWait = time.Minute
+	docs := make(chan string, 4)
+	for range 4 {
+		go func() { docs <- f.ownerDoc(t, parent) }()
+	}
+	for range 4 {
+		<-count.waiting // each has asked which pages it draws, and has none kept
+	}
+	leave()
+	for range 4 {
+		if got := <-docs; !strings.Contains(got, "data:image/jpeg") {
+			t.Errorf("one of the crowd: %s", pageContentBlocks(t, got))
+		}
+	}
+	if count.n["sources"] != 1 {
+		t.Errorf("4 requests at once read the page's content %d times, want once", count.n["sources"])
+	}
+}
+
+// TestAThumbnailTakesTheServersOneDecode: while another image is decoded (an
+// admin's logo, say), an embed's is not: the page is drawn without it.
+func TestAThumbnailTakesTheServersOneDecode(t *testing.T) {
+	f := newPageFixture(t).keyed(t)
+	target := f.secretPage(t, f.agent)
+	parent := f.create(t, f.agent, "Index", `[{"type":"markdown","text":"soon"}]`)
+	f.write(t, f.agent, parent, "[a]("+pageViewPath(target)+")", "")
+	now := time.Now()
+	f.srv.now = func() time.Time { return now }
+	defer func(d time.Duration) { pageEmbedWait = d }(pageEmbedWait)
+	pageEmbedWait = 200 * time.Millisecond
+	imagecost.Turn.Lock()
+	got := f.ownerDoc(t, parent)
+	imagecost.Turn.Unlock()
+	if !strings.Contains(got, "Zanzibar") || strings.Contains(got, "data:image/jpeg") {
+		t.Errorf("while another image is decoded: %s", pageContentBlocks(t, got))
+	}
+	pageEmbedWait = time.Minute
+	now = now.Add(pageEmbedRetry)
+	if got := f.ownerDoc(t, parent); !strings.Contains(got, "data:image/jpeg") {
+		t.Errorf("CONTROL: once it is done: %s", pageContentBlocks(t, got))
 	}
 }

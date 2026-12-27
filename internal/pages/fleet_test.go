@@ -143,7 +143,7 @@ func TestTheFleetBlocksValidate(t *testing.T) {
 		{"a markdown block with sessions", `[{"type":"markdown","text":"x","sessions":[` + one + `]}]`, "block 1 (markdown): a markdown block does not take sessions"},
 		{"a stats block with officers", `[{"type":"stats","items":[{"value":"1","label":"L"}],"officers":[` + officer + `]}]`, "block 1 (stats): a stats block does not take officers"},
 		{"an unknown type names the new ones", `[{"type":"marquee"}]`,
-			`block 1 (marquee): unknown block type "marquee" (want markdown, callout, stats, sections, session, fleet, officers, question, choice, form, upload, approval, html, gallery, review or chat)`},
+			`block 1 (marquee): unknown block type "marquee" (want markdown, callout, stats, sections, session, fleet, officers, page, question, choice, form, upload, approval, html, gallery, review or chat)`},
 	}
 	for _, c := range cases {
 		if got := parseErr(c.raw); got != c.want {

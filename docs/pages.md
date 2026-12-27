@@ -1045,12 +1045,14 @@ page it made, your chief any page it can read, and you, [over the
 API](#publishing-a-version-over-the-api), any page of yours. Any other page is
 refused in one sentence, the same whether that page exists or not, and so is
 the page itself. When the page is deleted later, the block says *This page is
-no longer available*.
+no longer available* (on a page with an `html` block, *Open page* still:
+[below](#who-sees-what)).
 
 A page with no summary is described by its own first words — the first
-paragraph or callout, never one that links another page — in an embed only: a
-[link preview](#link-previews) shows a picture from the page and never its
-words. Chat messages, tasks and asks draw a link to a page as a link, as before.
+paragraph, list item or callout, never one that links another page — in an
+embed only: a [link preview](#link-previews) shows a picture from the page and
+never its words. Chat messages, tasks and asks draw a link to a page as a link,
+as before.
 
 #### Who sees what
 
@@ -1061,7 +1063,9 @@ its share link shows can differ:
   link of its own, and it opens through that link. Any other is a box that says
   *Private page*, the same for one that is private, deleted, revoked or was
   never there; the link's own words and address are left out too, since the
-  words are usually the page's title. Revoking a page's link takes it out of
+  words are usually the page's title. That holds for every address of this
+  server that is a page's, however it is spelled and whatever follows it, past
+  the 20 too. Revoking a page's link takes it out of
   every page that embeds it from the next time one is opened. A page shared
   only by an [older link](#sharing), whose address muster does not keep, counts
   as private: press **Share** on it once.
@@ -1079,11 +1083,20 @@ Two more rules are about the **agent** that made the page:
   pages through it. To put another agent's shared page on a page, link its
   **share link**.
 - **On a page with an `html` block, a page its agent did not make stays the
-  plain link it wrote** (a `page` block says *Open page*), in your own view
+  plain link it wrote** (a `page` block says *Open page*, whether that page
+  still exists or not), in your own view
   too: the block's script could read an embed and send it to the agent. Your
   chief's pages are the exception, since it may read any page of yours. A chief
   that runs in a window of one of your machines is not: its pages belong to the
   machine, where any other session could write that script.
+
+⚠ **What muster cannot take out of a shared page.** It knows only the
+addresses it was told are its own (`MUSTER_PUBLIC_URL` and
+`MUSTER_PAGES_PUBLIC_URL`): a link by any other name for the server, such as
+its IP address, stays the link its author wrote, for everyone. And an address
+or a title written where markdown makes no link — in a code span or block, a
+bare `/pages/12/view`, a link broken by a blank line, an `html` block's own
+markup — is the author's text, and is shown as it was written.
 
 #### A page's cover
 
@@ -1099,8 +1112,11 @@ and no gap where one would be.
 
 In an embed, pictures are cropped to their middle and drawn small (at most 320 by 240
 pixels), inside the page itself, so a page of many embeds stays light. A
-picture over 20 MiB or 16 megapixels is left out, and so is an SVG or AVIF over
-48 KiB, which muster cannot scale.
+picture is left out when its file is over 10 MiB, or decoding it would take more
+than 64 MiB of memory: an ordinary photo of 12 megapixels and a screenshot of
+3840 by 2160 fit, a progressive JPEG up to about 8 megapixels, a CMYK one up to
+about 2.7, and a lossless WebP up to about 5 (less for a large file). So is an
+SVG or AVIF over 48 KiB, which muster cannot scale.
 
 ### Written for a phone
 
