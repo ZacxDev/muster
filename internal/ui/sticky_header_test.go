@@ -17,7 +17,7 @@ import (
 // RED at origin/main fcb27a6b: five hand-written copies, each translucent.
 func TestEveryStickyHeaderIsOneOpaqueClass(t *testing.T) {
 	var b strings.Builder
-	if err := header(false, Brand{}).Render(&b); err != nil {
+	if err := header(false, Brand{}, contentWidth()).Render(&b); err != nil {
 		t.Fatal(err)
 	}
 	cls := regexp.MustCompile(`^<header class="([^"]*)"`).FindStringSubmatch(b.String())
