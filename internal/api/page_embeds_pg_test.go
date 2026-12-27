@@ -737,6 +737,7 @@ func TestAPictureThatCannotBeReadIsNotTriedAtEveryView(t *testing.T) {
 	}
 	count := &countingPages{Store: f.pages, n: map[string]int{}}
 	f.srv.ext.Pages = count
+	f.srv.pushInFlight.Wait() // the creates' notifications read the clock
 	now := time.Now()
 	f.srv.now = func() time.Time { return now }
 	for range 3 {
@@ -800,6 +801,7 @@ func TestAThumbnailTakesTheServersOneDecode(t *testing.T) {
 	target := f.secretPage(t, f.agent)
 	parent := f.create(t, f.agent, "Index", `[{"type":"markdown","text":"soon"}]`)
 	f.write(t, f.agent, parent, "[a]("+pageViewPath(target)+")", "")
+	f.srv.pushInFlight.Wait() // the creates' notifications read the clock
 	now := time.Now()
 	f.srv.now = func() time.Time { return now }
 	defer func(d time.Duration) { pageEmbedWait = d }(pageEmbedWait)
