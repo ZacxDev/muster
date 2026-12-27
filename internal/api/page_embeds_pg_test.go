@@ -386,6 +386,60 @@ func TestTheOwnersViewSaysWhatTheLinkHides(t *testing.T) {
 	}
 }
 
+// TestTheChiefsExceptionIsItsOwnersAlone: a scripted page of a chief may show
+// another agent's page to the chief's owner, and not to a member reading a
+// page the TEAM's chief made: there, that page is the link as it was written,
+// though the member can read it and the team's chief could too.
+func TestTheChiefsExceptionIsItsOwnersAlone(t *testing.T) {
+	f := newTeamPageFixture(t)
+	scripted := func(ctx context.Context, chief agents.Agent, target int64) int64 {
+		t.Helper()
+		out := f.toolAs(t, ctx, callerOfAgent(chief), pageCreateTool, map[string]any{"title": "Digest",
+			"blocks": json.RawMessage(`[{"type":"markdown","text":"[Kumquat](` + pageViewPath(target) + `)"}` + htmlBlock + `]`)})
+		id := pnum(out["page_id"])
+		if id <= 0 {
+			t.Fatalf("page_create: %v", out)
+		}
+		return id
+	}
+
+	// The team's chief, and a page another of the team's agents made.
+	team := f.asTeam(f.teamA)
+	chief, err := agents.NewPG(f.pool).Create(team, agents.Agent{Name: agents.ChiefNameFor(f.teamA), DisplayName: ChiefDisplayName,
+		Namespace: "devpod-chief-" + strconv.FormatInt(f.teamA, 10), Status: agents.StatusRunning})
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := f.teamPage(t, "Offsite plan")
+	digest := scripted(team, chief, target)
+	p, err := f.pages.Page(team, digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !f.srv.pageMadeByChief(team, p) {
+		t.Fatal("CONTROL: the team's own reading of the page is not its acting chief's, so nothing below is about the exception")
+	}
+	for name, uid := range map[string]int64{"a viewer": f.viewer, "an operator": f.creator} {
+		f.session = uid
+		if got := pageContentBlocks(t, f.ownerDoc(t, target)); !strings.Contains(got, "Which day, really?") {
+			t.Fatalf("CONTROL: %s cannot read the page it names: %s", name, got)
+		}
+		got := pageContentBlocks(t, f.ownerDoc(t, digest))
+		if holdsAny(got, "Offsite plan", "mp-embed") != "" || !strings.Contains(got, `<a href="`+pageViewPath(target)+`"`) || !strings.Contains(got, ">Kumquat</a>") {
+			t.Errorf("%s has the chief's exception on a team's page: %s", name, got)
+		}
+	}
+
+	// The owner case: a person's own chief, on their own page.
+	mine := f.newPageChief(t, f.viewer, "")
+	worker := f.newAgent(t, f.viewer, "tew-"+lettersSuffix())
+	own := scripted(f.as(f.viewer, authz.ViaAgent), mine, f.secretPage(t, worker))
+	f.session = f.viewer
+	if got := pageContentBlocks(t, f.ownerDoc(t, own)); !holdsAll(got, secrets...) || strings.Contains(got, "Kumquat") {
+		t.Errorf("the chief's own owner has lost the exception: %s", got)
+	}
+}
+
 // TestATeamPageDrawsEachReaderWhatTheyMayRead: a member of the team sees the
 // team's own page and a page of their own drawn, and the private box for a
 // page of someone who is not them — the same one as for no page at all.
