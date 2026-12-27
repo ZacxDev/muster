@@ -6,6 +6,7 @@ csp1 = default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; styl
 csp3 = default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://*:*/brand/icon-192.png http://localhost:*/brand/icon-192.png http://127.0.0.1:*/brand/icon-192.png; connect-src 'self'; frame-ancestors 'none'; frame-src https://w.viewer.example.net; base-uri 'self'; form-action 'self'
 csp5 = default-src 'none'
 csp6 = default-src 'none'; style-src 'unsafe-inline'
+csp7 = default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://*:*/brand/icon-192.png http://localhost:*/brand/icon-192.png http://127.0.0.1:*/brand/icon-192.png; connect-src 'self'; frame-ancestors 'self'; base-uri 'self'; form-action 'self'
 pp2 = microphone=(self)
 pp4 = microphone=(self "https://w.viewer.example.net"), camera=(self "https://w.viewer.example.net"), display-capture=(self "https://w.viewer.example.net"), fullscreen=(self "https://w.viewer.example.net"), autoplay=(self "https://w.viewer.example.net"), clipboard-write=(self "https://w.viewer.example.net")
 
@@ -240,6 +241,7 @@ GET /ui/mirror/session-asks	csp1	pp2
 GET /ui/mirror/session-pages	csp1	pp2
 GET /ui/nav/agents	csp1	pp2
 GET /ui/nav/asks	csp1	pp2
+GET /ui/nav/frame	csp7	pp2
 GET /ui/nav/waiting	csp1	pp2
 GET /ui/notifications	csp1	pp2
 GET /ui/palette/find	csp1	pp2

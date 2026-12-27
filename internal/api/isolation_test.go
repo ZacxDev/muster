@@ -367,6 +367,9 @@ var isolationClasses = map[string]routeClass{
 	// The ☰ button's waiting badge: a count over the caller's own entries
 	// (agentsListEntries, as the list above).
 	"GET /ui/nav/waiting": classList,
+	// The sidebar as its own document (handleNavFrame): the caller's own nav,
+	// its rows loaded by the partials above; it names no object.
+	"GET /ui/nav/frame": classList,
 	// The sidebar's Asks tab: the caller's own open asks, the Asks page's
 	// read and visibility (asksCounted, nav_asks.go), naming no object.
 	"GET /ui/nav/asks": classList,

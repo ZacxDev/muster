@@ -745,7 +745,7 @@ func TestOneHeaderPopoverIsOpenAtATime(t *testing.T) {
 			t.Errorf("the owner script lacks %q", want)
 		}
 	}
-	if want := `function popOpen(){return !!document.querySelector('header [aria-haspopup="dialog"][aria-expanded="true"]');}`; !strings.Contains(ShellScript("/b", true, true), want) {
+	if want := `function popOpen(){return !!document.querySelector('header [aria-expanded="true"]');}`; !strings.Contains(ShellScript("/b", true, true), want) {
 		t.Errorf("the shell's popOpen does not read every header popover: lacks %q", want)
 	}
 }

@@ -1354,6 +1354,10 @@ type OwnerChrome struct {
 	// 🔴 ITS ZERO VALUE KEEPS THE BAR, and nothing the frame says sets it:
 	// only the route that knows the version's blocks may.
 	ScriptFree bool
+	// MenuSrc is the route of the sidebar's own document (ui.NavFramePath):
+	// the header then starts with the menu button that opens it over the page
+	// (shell_menu.go). "" draws none, and nor does ShellView.Embed.
+	MenuSrc string
 	// Switcher draws the page switcher: the first crumb ("Pages" and its
 	// chevron) as the one button that opens its dropdown (a bottom sheet on a
 	// phone), whose "All pages" goes where the crumb would have, and its
@@ -1534,8 +1538,14 @@ func Shell(v ShellView) string {
 	if v.Live != nil {
 		css += "\n" + liveCSS
 	}
+	if menuDrawn(v) {
+		css += "\n" + menuCSS
+	}
 	b.WriteString(`<style>` + contentThemeCSS + "\n" + themeBlock(v.ThemeCSS) + css + `</style></head>
 <body><header data-page-brand>`)
+	if menuDrawn(v) {
+		b.WriteString(menuButton(v.Owner.MenuSrc))
+	}
 	if v.BrandLogo != "" {
 		b.WriteString(`<img src="` + esc(v.BrandLogo) + `" alt="` + esc(v.BrandLogoAlt) + `" data-brand-logo>`)
 	}
@@ -1712,6 +1722,9 @@ func Shell(v ShellView) string {
 		if o.Switcher != nil {
 			script += "\n" + o.Switcher.Script
 		}
+		if menuDrawn(v) {
+			script += "\n" + menuScript
+		}
 	}
 	b.WriteString(`<script nonce="` + esc(v.Nonce) + `">` + script + `</script>
 </body></html>
@@ -1769,8 +1782,8 @@ func Shell(v ShellView) string {
 //   - only a report below the last one, past the header's height AND more
 //     than the header's height below where it last came back, hides it;
 //   - keyboard focus inside it (CSS :focus-within) and an open popover of
-//     its own (the version chip's, the title's) show it whatever the
-//     reports say;
+//     its own (the version chip's, the title's) or the open menu
+//     (shell_menu.go) show it whatever the reports say;
 //   - 🔴 and, needing nothing of the page: it comes back once no report
 //     FURTHER DOWN has arrived for revealMs, and in any case hideCapMs after
 //     it hid, whatever the reports say. So it is never hidden for longer
@@ -1835,7 +1848,7 @@ function reveal(){setHidden(false);}
 window.__musterHeader=function(show){setHidden(!show);};
 // The page's last reported scroll (liveJS keeps it across a reload).
 window.__musterY=function(){return lastY;};
-function popOpen(){return !!document.querySelector('header [aria-haspopup="dialog"][aria-expanded="true"]');}
+function popOpen(){return !!document.querySelector('header [aria-expanded="true"]');}
 function onY(y){
  if(typeof y!=="number"||!isFinite(y)||y<0)return;
  var prev=lastY,down=y>prev;lastY=y;
@@ -1877,6 +1890,8 @@ var box=document.querySelector("[data-send-confirm]"),asking=null,openAt=0,armed
 // past it; Send then needs a press that STARTS on it after a quiet window.
 function guard(){openAt=Date.now();armed=false;}
 function settled(){return Date.now()-openAt>=` + confirmGuardMs + `;}
+// The menu that covered the bar closing starts it too (shell_menu.go).
+window.__musterGuard=guard;
 function ask(what,summary,cb){
  if(asking)return false;
  asking=cb;
@@ -2146,6 +2161,8 @@ function wire(btn,pop,scrim,onOpen){
  scrim.addEventListener("click",function(){set(p,false,false);});
  return p;
 }
+// Every popover shut, for the menu that opens over them (shell_menu.go).
+window.__musterPopsClose=function(){pairs.forEach(function(p){if(!p.pop.hidden)set(p,false,false);});};
 wire(document.querySelector("[data-version-chip]"),document.getElementById("page-versions"),document.querySelector("[data-versions-scrim]"));
 wire(document.querySelector("button[data-page-title]"),document.getElementById("page-about"),document.querySelector("[data-about-scrim]"));
 document.addEventListener("keydown",function(e){if(e.key!=="Escape")return;pairs.forEach(function(p){if(!p.pop.hidden){e.preventDefault();set(p,false,true);}});});
@@ -2223,6 +2240,7 @@ function toast(msg){
  var t=document.createElement("div");t.setAttribute("role","status");t.setAttribute("data-page-toast","");t.textContent=msg;host.appendChild(t);
  setTimeout(function(){t.remove();},5000);
 }
+window.__musterToast=toast;
 var copy=document.querySelector("[data-copy-page-id]");
 if(copy)copy.addEventListener("click",function(){
  var id=copy.getAttribute("data-copy-page-id");

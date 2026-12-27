@@ -402,6 +402,20 @@ called `document.open()` from a `setTimeout` received the port, at both
 sizes; with this order it cannot. The shell takes only the first hello and
 ignores every other window message.
 
+**As built (the menu):** the owner's header starts with the app's menu
+button. The shell's policy stays as it is (one nonce'd script, no stylesheet,
+no htmx), so it does not draw the sidebar: the first tap loads the sidebar's
+own document (`GET /ui/nav/frame`, a signed-in session; `frame-ancestors
+'self'`) in a transparent frame over the window. Both are muster's origin, so
+the shell reads the frame's `data-open` directly and no message passes between
+them: there is nothing for the page's script to forge, and its own frame
+(an opaque origin) can neither read that document nor frame it. While the menu
+is open the rest of the shell, the page's frame included, is inert. Closing it
+restarts the quiet window of a "Send as you?" bar that was under it. A frame
+that does not load is removed, with a notice. A link's shell and the view in a
+session's panel carry neither the button, its script nor the route's address
+(`internal/pages/shell_menu.go`, `internal/ui/nav_frame.go`).
+
 **As built (the gallery):** a `gallery` block's full-size viewer is the
 SDK's, in the frame, but Back belongs to the top window, and an entry a
 sandboxed subframe pushes is not seen by an Android WebView's own back

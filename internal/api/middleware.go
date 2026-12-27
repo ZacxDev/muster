@@ -394,7 +394,8 @@ func contentSecurityPolicy(frameAncestors, frameSrc string) string {
 
 // allowSameOriginFrame lets THIS ORIGIN, and only it, frame the response: the
 // four pages of a Rendered | Terminal switch, whose other view is opened in a
-// frame over the one on screen (ui/view_swap.go) — frame-ancestors 'self' and
+// frame over the one on screen (ui/view_swap.go), and the sidebar's own
+// document, which a page's view opens over itself (handleNavFrame) — frame-ancestors 'self' and
 // X-Frame-Options SAMEORIGIN in place of the 'none' / DENY every other
 // response keeps. An uploaded file is served with a sandbox CSP, so its origin
 // is opaque, not 'self': it cannot frame these either.

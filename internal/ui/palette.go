@@ -652,7 +652,7 @@ const paletteJS = `
     var href = shown[i] && shown[i].href;
     if (!href) return;
     hide(byId(PAL));
-    window.location.assign(href);
+    ` + navTopJS + `.location.assign(href);
   }
   function expanded(on) {
     var bs = document.querySelectorAll(OPEN);

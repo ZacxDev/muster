@@ -1916,7 +1916,7 @@ for (const vp of ROUND_VIEWPORTS) {
       // The tap targets of the header's 30px buttons (their ::after) are 44px
       // tall, and stay INSIDE the 40px header: the whole header's height at
       // their middle is the button, and the page just below it is the page.
-      for (const sel of ['[data-page-session]', '[data-version-chip]', '[data-page-share]']) {
+      for (const sel of ['[data-page-menu]', '[data-page-session]', '[data-version-chip]', '[data-page-share]']) {
         const b = (await page.locator('header ' + sel).boundingBox())!;
         const at = (y: number) => page.evaluate(([px, py, s]) => !!document.elementFromPoint(px as number, py as number)?.closest(s as string), [b.x + b.width / 2, y, sel]);
         for (const y of [1, 20, 39]) expect(await at(y), `${sel}'s target at y=${y}`).toBe(true);
