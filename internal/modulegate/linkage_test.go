@@ -83,6 +83,8 @@ var notLinkedLedger = map[string]string{
 	"internal/imagecost/imagecosttest": "plain images in the shapes Go's encoders do not write (a progressive " +
 		"JPEG, an interlaced PNG, a lossless WebP), for the tests of what decoding an image costs. Imported " +
 		"only by _test.go files.",
+	"internal/pages/mp4test": "small MP4 files whose frames are filler, for the tests of a link preview's " +
+		"video. Imported only by _test.go files.",
 	"internal/uploads/uploadstest": "in-memory fakes of the upload row store and object store, for the " +
 		"route tests. Imported only by _test.go files: a row store with no row-level security linked " +
 		"into the server would be a way round the uploads table's owner isolation.",
