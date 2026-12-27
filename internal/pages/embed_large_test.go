@@ -41,8 +41,8 @@ const (
 		`<h2 class="mp-read-title"><a href="/pages/12/view" target="_blank" rel="noopener" dir="auto">Plan</a></h2>` +
 		`<p class="mp-embed-meta">Updated 5 min ago</p></div><div class="mp-read-body" data-muster-large-body>`
 	largeFoot = `</div><div class="mp-read-foot"><button type="button" class="mp-secondary" data-muster-large-more aria-expanded="false" hidden>` +
-		`<span>Show more</span><span class="mp-embed-sr">: Plan</span></button>` +
-		`<a class="mp-read-open" href="/pages/12/view" target="_blank" rel="noopener">Open page<span class="mp-embed-sr">: Plan</span></a></div></section>` + "\n"
+		`<span>Show more</span><span class="mp-embed-sr"> Plan</span></button>` +
+		`<a class="mp-read-open" href="/pages/12/view" target="_blank" rel="noopener">Open page<span class="mp-embed-sr"> Plan</span></a></div></section>` + "\n"
 )
 
 // TestALargeEmbedIsTheOtherPageToRead pins one whole: a named region, a
@@ -232,13 +232,14 @@ func TestALongPageIsCutAtAWholeElement(t *testing.T) {
 	items.WriteString(strings.Repeat("<li>Some words here", 8000))
 	msgs.WriteString(strings.Repeat("quite long ", 5000))
 	for name, blocks := range map[string][]pages.Block{
-		"links":            {md(links.String()), md(links.String()), md(links.String())},
-		"a table":          {md(table.String()), md(table.String()), md(table.String())},
-		"sections":         {sections},
-		"a fleet":          {fleet},
-		"an html block":    {{Type: pages.BlockHTML, HTML: "<ul>" + items.String()}},
-		"many paragraphs":  {md(msgs.String()), md(msgs.String()), md(msgs.String())},
-		"nested quotation": {md("words"), md(strings.Repeat(strings.Repeat("> ", 40)+"q\n\n", 600))},
+		"links":             {md(links.String()), md(links.String()), md(links.String())},
+		"a table":           {md(table.String()), md(table.String()), md(table.String())},
+		"sections":          {sections},
+		"a fleet":           {fleet},
+		"an html block":     {{Type: pages.BlockHTML, HTML: "<ul>" + items.String()}},
+		"one of many lines": {md(strings.Repeat("some **words** & more\n", 2900)), md(strings.Repeat("some **words** & more\n", 2900))},
+		"many paragraphs":   {md(msgs.String()), md(msgs.String()), md(msgs.String())},
+		"nested quotation":  {md("words"), md(strings.Repeat(strings.Repeat("> ", 40)+"q\n\n", 600))},
 	} {
 		r := reading(nil, blocks...)
 		if !r.Cut || len(r.HTML) > 131072 || len(r.HTML) < 1000 {

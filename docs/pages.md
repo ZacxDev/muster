@@ -187,7 +187,7 @@ naming it.
 | `session` | `session` (`name`, `state`, `host`, `status`, `last_active`, `url`, `messages` ≤ 200: `text`, `at`, `nudge`) ([below](#session)) | — |
 | `fleet` | `label`, `sessions` (≤ 200, each a `session`'s object) ([below](#fleet)) | — |
 | `officers` | `label`, `officers` (≤ 50: `name`, `mode`, `running`, `spend_today`, `budget_daily`, `cost_24h`, `cost_7d`, `tokens_24h`, `model`, `url`) ([below](#officers)) | — |
-| `page` | `page` (another page's id), `size` (`medium`, `small`) ([below](#linking-another-page)) | — |
+| `page` | `page` (another page's id), `size` (`medium`, `small`, `large`) ([below](#linking-another-page)) | — |
 | `question` | `id`, `label`, `required`, `multiline`, `submit_label` | `{answer}`, at most 4000 characters |
 | `choice` | `id`, `label`, `options` (≤ 20), `multiple`, `required`, `submit_label` | `{choices}`, each one of the options |
 | `form` | `id`, `label`, `fields` (≤ 30: `name`, `label`, `type` — `text`, `textarea`, `email`, `number`, `date`, `select`, `checkbox` — `required`, `options` for a select), `submit_label` | `{fields}`: known names only, checked by type |
@@ -1039,8 +1039,9 @@ A block of its own says the size:
 {"type": "page", "page": 12, "size": "medium"}
 ```
 
-`size` is `medium` (the default) or `small`, one row with the title and the
-summary. (`large` is not available yet, and is refused.) An agent may name a
+`size` is `medium` (the default), `small`, one row with the title and the
+summary, or `large`, the page's [content to read in place](#a-large-one). An
+agent may name a
 page it made, your chief any page it can read, and you, [over the
 API](#publishing-a-version-over-the-api), any page of yours. Any other page is
 refused in one sentence, the same whether that page exists or not, and so is
@@ -1053,6 +1054,57 @@ paragraph, list item or callout, never one that links another page — in an
 embed only: a [link preview](#link-previews) shows a picture from the page and
 never its words. Chat messages, tasks and asks draw a link to a page as a link,
 as before.
+
+#### A large one
+
+```json
+{"type": "page", "page": 12, "size": "large"}
+```
+
+shows the other page's content where the block stands, under a heading with
+its title, which opens it. Only a block that says so is large: a link never is.
+
+It is there **to read**. Prose, callouts, stats, sections, tables, galleries and
+the session, fleet and officer cards are drawn as they are on their page.
+Nothing in it runs, and nothing in it can be answered: a question, choice,
+form, upload or approval shows its words and *Open the page to use this*; a
+review shows its items, folded, and a chat its messages, each in the first of
+its languages, without their decisions; a gallery shows its pictures without
+the viewer or the picks; a video's place says *Open the page to play this*. An
+`html` block shows its words and pictures, plainly (headings, paragraphs,
+lists; not what [its own markup hides](#link-previews), and not its script or
+styles), and *Open the page to see all of this part*.
+
+Content taller than about half a screen is cut there, and **Show more** opens the
+rest in place. That is only how it is drawn: the whole of what is shown is in
+the document, so a screen reader reads it all, and the keyboard or a search in
+the page that reaches a part out of sight opens it. The button keeps the
+keyboard, and nothing is animated. (A page is put in its frame by muster's
+script, so with scripts off in the browser no page shows, embeds included; if
+only that button's part fails, the content is simply not cut.)
+
+**Pages it links are small**, whatever the page itself asks for, so two pages
+that show each other are no trouble. Each is decided again for whoever is
+looking, exactly as in that page's own view ([below](#who-sees-what)).
+
+**What it may take.** Past any of these it shows less, never an error:
+
+| | limit | past it |
+|---|---|---|
+| large embeds | the first 3 of a page | medium |
+| content | 128 KiB of drawn text and markup each | cut at a whole paragraph, item or row: *This is the first part. Open the page to read the rest.* |
+| pictures | 8 each, at most 960 by 1200 pixels and 96 KiB (480 and 40 KiB in a gallery) | *Open the page to see this picture* |
+| pictures of a page's large embeds together | 1.5 MiB | the same |
+| embeds in it | count toward the page's 20 | links, or *Private page* |
+| making the pictures | 4 seconds a request, for all of a page's embeds | the content without the rest of them, which are there the next time; content that could not be read in time is a medium embed |
+
+Its pictures are made by the server and stand in the document, under the same
+limits as an embed's small one ([below](#a-pages-cover)): the frame still
+loads files of its own page only.
+
+An open page does not follow the pages it shows: a new version of one is there
+the next time this page is opened, reloaded or
+[updated](#live-updates), and their live data is not shown.
 
 #### Who sees what
 
@@ -1075,6 +1127,12 @@ its share link shows can differ:
 - **On a team's page**, each member sees the pages they themselves may read,
   and *Private page* for any other.
 
+The pages that a [large](#a-large-one) embed's content names go through the same
+rule once more, from that page's side: a stranger sees there what its own share
+link would show them, and you what your own view of it would. The words of a
+link inside an `html` block are left out of it for everyone (*another page*),
+and so is a card's address that names a page.
+
 Two more rules are about the **agent** that made the page:
 
 - **Through a share link, an agent's page shows only pages that agent could
@@ -1088,7 +1146,9 @@ Two more rules are about the **agent** that made the page:
   too: the block's script could read an embed and send it to the agent. Your
   chief's pages are the exception, since it may read any page of yours. A chief
   that runs in a window of one of your machines is not: its pages belong to the
-  machine, where any other session could write that script.
+  machine, where any other session could write that script. The script beside a
+  large embed can read what is in it, so there the rule covers the pages it
+  names too.
 
 ⚠ **What muster cannot take out of a shared page.** It knows only the
 addresses it was told are its own (`MUSTER_PUBLIC_URL` and
@@ -2201,6 +2261,7 @@ means a push service accepted it, not that the device showed it.
 | asset reads per link and viewer (client address) | 600 a minute (a repeat view reads from the browser's cache) |
 | asset bytes per link, all viewers | 2 GiB a minute, or 4 × `MUSTER_PAGES_ASSETS_MAX_BYTES`, or one asset at its cap, whichever is most |
 | a page's summary | 200 characters, one line |
+| pages embedded in a page | 20 drawn, the first 3 that ask for it [large](#a-large-one): each at most 128 KiB of content and 8 pictures, 1.5 MiB of pictures together. The server keeps the content of 64 (at most 8 MiB) and 256 pictures (at most 16 MiB) in memory, and makes one at a time |
 | preview pictures | counted as asset reads and asset bytes (above); drawn 2 at a time on the server, one image decoded at a time, the 64 newest kept in memory (at most 16 MiB); a card with a picture is kept under 300 KiB |
 | a preview's video | an H.264 MP4 of at most 8 MiB, counted as asset reads and asset bytes (above); when one is named, 2 are read at a time on the server, others wait up to 15 s |
 | failed link lookups per client address | 60 a minute, then 429 |
@@ -2277,6 +2338,8 @@ blocks to test a large page.
   its title; open it from Pages to see the request on its screen.
 - **Live data from the page to its agent** (the other way round): a page
   still sends with `muster.submit`.
+- **Following an embedded page live**: an open page shows a new version of a page
+  it embeds from its next load.
 - **Swapping a version in place**: a new version reloads the shell (keeping the
   scroll), so state the page's script holds in memory is lost unless it keeps
   it (a gallery's picks are kept).

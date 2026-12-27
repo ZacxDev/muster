@@ -517,7 +517,7 @@ var cutAfter = map[string]bool{"p": true, "li": true, "ul": true, "ol": true, "t
 	"h1": true, "h2": true, "h3": true, "h4": true, "h5": true, "h6": true, "pre": true, "blockquote": true, "article": true, "dl": true, "mp-page": true}
 
 // cutHTML is s, muster's own markup, cut to at most limit bytes after a whole
-// element, what is open there closed; and whether it was cut.
+// element or line, what is open there closed; and whether it was cut.
 func cutHTML(s string, limit int) (string, bool) {
 	if len(s) <= limit {
 		return s, false
@@ -542,6 +542,9 @@ func cutHTML(s string, limit int) (string, bool) {
 		i += end + 1
 		name, _, _ := strings.Cut(t, " ")
 		if !strings.HasPrefix(t, "/") {
+			if name == "br" && len(open) > 0 && i+open[len(open)-1].up <= limit {
+				at, left = i-len("<br>"), append(left[:0], open...) // between two lines
+			}
 			if !strings.HasSuffix(t, "/") && !htmlVoid[name] {
 				up := len(name) + 3
 				if len(open) > 0 {

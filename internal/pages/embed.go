@@ -451,7 +451,7 @@ func (p *embedPass) drawLarge(a Embed, level int) string {
 	if a.Large.Reading.Cut {
 		b.WriteString(readNote(readRest))
 	}
-	of := `<span class="mp-embed-sr">: ` + esc(a.Title) + `</span>`
+	of := `<span class="mp-embed-sr"> ` + esc(a.Title) + `</span>`
 	b.WriteString(`</div><div class="mp-read-foot"><button type="button" class="mp-secondary" data-muster-large-more aria-expanded="false" hidden><span>Show more</span>` + of +
 		`</button><a class="mp-read-open" ` + open + `>Open page` + of + `</a></div></section>`)
 	return b.String()
@@ -477,22 +477,28 @@ func (p *embedPass) drawReading(l *LargeEmbed, h int) string {
 	p.count = in.count
 
 	out = readingTimes(headingsUnder(out, h), p.when)
-	out = readImageAt.ReplaceAllStringFunc(out, func(m string) string {
-		s := readImageAt.FindStringSubmatch(m)
-		pic, ok := l.Pictures[s[1]]
-		if !ok || pic.URI == "" || len(pic.URI) > p.room {
-			return readPlace(s[2], readImage)
-		}
-		p.room -= len(pic.URI)
-		size := ""
-		if pic.Width > 0 && pic.Height > 0 {
-			size = ` width="` + strconv.Itoa(pic.Width) + `" height="` + strconv.Itoa(pic.Height) + `"`
-		}
-		return `<img src="` + html.EscapeString(pic.URI) + `" alt="` + s[2] + `"` + size + `>`
-	})
 	// The SDK puts THIS page's assets where its markup names them: the words
 	// of another page never do.
-	return strings.ReplaceAll(out, AssetScheme, "asset&#58;")
+	words := func(s string) string { return strings.ReplaceAll(s, AssetScheme, "asset&#58;") }
+	b.Reset()
+	at = 0
+	for _, m := range readImageAt.FindAllStringSubmatchIndex(out, -1) {
+		b.WriteString(words(out[at:m[0]]))
+		at = m[1]
+		pic, alt := l.Pictures[out[m[2]:m[3]]], out[m[4]:m[5]]
+		if pic.URI == "" || len(pic.URI) > p.room {
+			b.WriteString(readPlace(words(alt), readImage))
+			continue
+		}
+		p.room -= len(pic.URI)
+		b.WriteString(`<img src="` + html.EscapeString(pic.URI) + `" alt="` + words(alt) + `"`)
+		if pic.Width > 0 && pic.Height > 0 {
+			b.WriteString(` width="` + strconv.Itoa(pic.Width) + `" height="` + strconv.Itoa(pic.Height) + `"`)
+		}
+		b.WriteString(`>`)
+	}
+	b.WriteString(words(out[at:]))
+	return b.String()
 }
 
 const notSharedNote = `<p class="mp-embed-meta mp-embed-note">` + embedLock + `<span>` + embedNoteWords + `</span></p>`
@@ -608,7 +614,7 @@ const readCSS = `.mp-read{min-width:0;border:1px solid var(--line);border-radius
 .mp-read-title a{display:inline-flex;align-items:center;min-height:32px;color:var(--fg);text-decoration:none}.mp-read-title a:hover{text-decoration:underline}
 .mp-read-body{position:relative;min-width:0;padding:16px 16px 0}.mp-read-body>:last-child{margin-bottom:0}
 .mp-read-cut{max-height:28rem;overflow:hidden;-webkit-mask-image:linear-gradient(#000 calc(100% - 4rem),transparent);mask-image:linear-gradient(#000 calc(100% - 4rem),transparent)}
-.mp-read-body img{border-radius:8px}
+.mp-read-body img{border-radius:8px}.mp-read-body .mp-markdown :is(h3,h4,h5,h6){font-size:1.08em;color:var(--fg)}
 .mp-read-foot{display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;padding:12px 16px}
 .mp-read-foot button{align-self:auto}.mp-read-foot [hidden]{display:none}
 .mp-read-open{display:inline-flex;align-items:center;min-height:44px;font-weight:600}

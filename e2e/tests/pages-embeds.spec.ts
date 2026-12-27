@@ -19,6 +19,11 @@ import { signIn } from '../lib/signin';
 //     ring, big enough for a finger; nothing is wider than the screen, and
 //     nothing moves once it is drawn.
 //
+// And a page that shows others LARGE (docs/pages.md "A large one"): a long one,
+// cut with a button that shows the rest and keeps the keyboard, a short one
+// with none, and a private one, to a stranger the one box. Nothing in them
+// runs or can be answered.
+//
 // ⚠ WHAT THIS CANNOT SHOW: a real screen reader's speech.
 
 const origin = `http://localhost:${pagesEmbedsPort}`;
@@ -27,7 +32,7 @@ const TITLE = 'Launch week: every announcement, every channel and who has said y
 const SECRET = 'Zanzibar budget';
 const NOTE = 'People with the link can’t see this';
 let server: Running | undefined;
-let made: { page: number; token: string; shared: number; sharedToken: string; private: number };
+let made: { page: number; token: string; shared: number; sharedToken: string; private: number; large: number; largeToken: string; guideToken: string };
 
 const fix = (cmd: 'embeds' | 'embeds-clear') =>
   execFileSync('go', ['run', './e2e/pagesfix', cmd, '1'], {
@@ -144,4 +149,87 @@ test('the owner sees both, and which one the link hides; each takes the keyboard
   const card = await focused(page, frame, 'a.mp-embed-link', '::after');
   expect(card.style, 'a card has a visible ring, around the whole of it').toBe('solid');
   expect(card.width).toBeGreaterThanOrEqual(2);
+});
+
+test.describe('a page to read in place', () => {
+  const GUIDE = 'Field guide';
+  const more = (frame: FrameLocator) => frame.getByRole('button', { name: `Show more ${GUIDE}` });
+  const less = (frame: FrameLocator) => frame.getByRole('button', { name: `Show less ${GUIDE}` });
+  const cut = (frame: FrameLocator) =>
+    frame.locator('.mp-read-body').first().evaluate((b) => ({ hidden: b.scrollHeight - b.clientHeight, top: b.scrollTop }));
+
+  test.describe('through the share link, on a phone', () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+    test('is cut, opened and folded by its button; nothing in it runs or answers', async ({ page, context }) => {
+      await page.goto(`${origin}/s/${made.largeToken}`);
+      const frame = page.frameLocator('iframe#page');
+      const guide = frame.getByRole('region', { name: GUIDE, exact: true });
+      await expect(guide).toBeVisible();
+      await expect(more(frame)).toHaveAttribute('aria-expanded', 'false');
+      expect((await cut(frame)).hidden, 'the long page is not cut').toBeGreaterThan(200);
+      await fits(frame);
+
+      // Its headings stand under "This week"; its picture is drawn.
+      await expect(guide.getByRole('heading', { name: GUIDE, level: 3 })).toBeVisible();
+      await expect(guide.getByRole('heading', { name: 'Before you go', level: 4 })).toBeVisible();
+      const img = guide.getByRole('img', { name: 'The ridge at noon' });
+      expect(await img.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth), 'the picture is drawn').toBe(960);
+
+      // To read, not to use.
+      for (const words of ['Which day suits you?', 'Coast', 'High water at six.']) await expect(guide).toContainText(words);
+      await expect(guide.locator('form, input, textarea, select, script')).toHaveCount(0);
+      await expect(guide.getByRole('button')).toHaveCount(1);
+      expect(await frame.locator('html').evaluate(() => (window as unknown as { INNER_RAN?: number }).INNER_RAN), "the other page's script ran").toBeUndefined();
+
+      // The private page: named in it twice and shown large once.
+      await expect(frame.getByText('Private page', { exact: true })).toHaveCount(3);
+      const html = await frame.locator('html').innerHTML();
+      for (const s of [SECRET, 'Quokka', 'the budget', '/pages/']) expect(html, `the document holds ${s}`).not.toContain(s);
+
+      // The short one has no button.
+      const short = frame.getByRole('region', { name: 'Short note', exact: true });
+      await expect(short).toContainText('One line is all there is.');
+      await expect(short.getByRole('button')).toHaveCount(0);
+
+      await more(frame).tap();
+      await expect(less(frame)).toHaveAttribute('aria-expanded', 'true');
+      expect((await cut(frame)).hidden).toBeLessThanOrEqual(0);
+      await fits(frame);
+      await less(frame).tap();
+      await expect(more(frame)).toBeInViewport();
+      expect((await cut(frame)).hidden).toBeGreaterThan(200);
+
+      const [opened] = await Promise.all([context.waitForEvent('page'), guide.getByRole('link', { name: `Open page ${GUIDE}` }).tap()]);
+      await expect(opened).toHaveURL(`${origin}/s/${made.guideToken}`);
+    });
+  });
+
+  test('takes the keyboard: the button keeps it, and what is out of sight opens when it is reached', async ({ page }) => {
+    await signIn(page, origin);
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await page.goto(`${origin}/pages/${made.large}/view`);
+    const frame = page.frameLocator('iframe#page');
+    await expect(more(frame)).toBeVisible();
+    await expect(frame.getByRole('region', { name: SECRET, exact: true })).toContainText('Quokka.');
+    await fits(frame);
+
+    await more(frame).focus();
+    await page.keyboard.press('Enter');
+    await expect(less(frame)).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(more(frame)).toBeFocused();
+    await expect(more(frame)).toBeInViewport();
+
+    await page.reload();
+    await expect(more(frame)).toBeVisible();
+    // Back from the button: the last link of the page, far below the cut.
+    await more(frame).focus();
+    await page.keyboard.press('Shift+Tab');
+    const last = frame.getByRole('link', { name: 'more on tides' });
+    await expect(last).toBeFocused();
+    await expect(less(frame)).toHaveAttribute('aria-expanded', 'true');
+    await expect(last).toBeInViewport();
+    expect(await cut(frame)).toEqual({ hidden: 0, top: 0 });
+  });
 });
