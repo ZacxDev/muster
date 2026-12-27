@@ -319,7 +319,7 @@ func shell(activeTab string, feat Features, extra g.Node, data ShellData) g.Node
 					Div(
 						// The global switcher bar's room (switcher_global.go).
 						roomed("lg:pl-72", feat),
-						header(feat.Push, feat.Brand),
+						header(feat.Push, feat.Brand, contentWidth()),
 						pushStatusMessage(),
 						// The skip link's target (skip_link.go).
 						mainTargetBefore(),
@@ -755,14 +755,17 @@ const StickyHeaderClass = "sticky top-0 z-20 border-b border-line bg-bg"
 // push affordances follow the same rule: with no VAPID keys (push false) the
 // Enable button is not drawn, because tapping it would ask for the OS
 // permission and then fail on a 503.
-func header(push bool, brand Brand) g.Node {
+//
+// width is the row's box: the class of the column under it, so their edges
+// line up (contentWidth, or on a full-width page navHeaderFullClass).
+func header(push bool, brand Brand, width string) g.Node {
 	return Header(
 		Class(StickyHeaderClass),
 		Div(
-			// Same contentWidth() as the tab content column below — see the helper.
-			// The two MUST move together: widening only the content leaves the brand
-			// and the content edges misaligned, which reads as a broken layout.
-			Class(contentWidth()+" flex items-center gap-3 py-3"),
+			// The same box as the content column below. The two MUST move together:
+			// widening only the content leaves the brand and the content edges
+			// misaligned, which reads as a broken layout.
+			Class(width+" flex items-center gap-3 py-3"),
 			// Hamburger: opens the slide-out sidebar (top-left). Hidden on desktop
 			// where the sidebar is always visible. Shared with agentDetailHeader so
 			// appScript's initPage binds the same #sidebar-open on every page.

@@ -300,7 +300,7 @@ func navColumnBody(v NavDocumentView) g.Node {
 			roomed("lg:pl-72", v.Feat),
 			// The shell's own header (hamburger + wordmark), without the push
 			// affordances: their script is the shell's, not this page's.
-			header(false, v.Feat.Brand),
+			header(false, v.Feat.Brand, navHeaderWidth(v)),
 			// The skip link's target (skip_link.go).
 			mainTargetBefore(),
 			Main(
@@ -332,6 +332,19 @@ func navColumnClass(v NavDocumentView) string {
 		return NavDocumentAgentClass
 	}
 	return NavDocumentColumnClass
+}
+
+// navHeaderFullClass is the header row's box on a full-width page: its
+// column's (NavDocumentFullClass), without the padding above and below.
+const navHeaderFullClass = "w-full min-w-0 px-4"
+
+// navHeaderWidth is the header row's box: the page's own column's on a
+// full-width page, and the shell's on every other.
+func navHeaderWidth(v NavDocumentView) string {
+	if v.Full && !v.Narrow {
+		return navHeaderFullClass
+	}
+	return contentWidth()
 }
 
 // RenderNavDocument writes NavDocument.
