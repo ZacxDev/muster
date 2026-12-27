@@ -403,6 +403,9 @@ test('an agent publishes a page, the owner approves its link, a stranger answers
   // 8. Republish: the SAME link shows version 2.
   const up = await call('page_update', { page_id: pageID, blocks: [{ type: 'markdown', text: 'Thanks — this is version two.' }] });
   expect(up.body.version).toBe(2);
+  // The stranger typed into the page (step 3), so their open copy asks rather
+  // than reloads; the answer to a fresh visit is version 2.
+  await expect(sp.locator('[data-live-note]')).toContainText('This page was updated.', { timeout: 15_000 });
   await sp.goto(url);
   await expect(frame.locator('main')).toContainText('this is version two');
 
@@ -411,8 +414,9 @@ test('an agent publishes a page, the owner approves its link, a stranger answers
   // (An older version's ⋯ holds "Make current".)
   await page.getByRole('button', { name: 'More for version 1' }).click();
   await Promise.all([page.waitForURL(origin + `/pages/${pageID}`), page.locator('[data-version="1"] [data-version-current]').click()]);
-  await sp.goto(url);
-  await expect(frame.locator('h1')).toHaveText('Pick your launch date');
+  // The stranger's open page follows it by itself. (A goto here would race that
+  // reload, and be aborted by it.)
+  await expect(frame.locator('h1'), 'the open page followed the rollback').toHaveText('Pick your launch date', { timeout: 15_000 });
 
   // 10. Revoke: the link 404s at once.
   await Promise.all([page.waitForURL(origin + `/pages/${pageID}`), page.locator('[data-link-state="live"] [data-link-revoke]').click()]);
