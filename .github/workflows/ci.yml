@@ -1817,13 +1817,28 @@ jobs:
       - name: kubeconform (strict), every rendered value set, and a negative control
         run: |
           set -euo pipefail
-          kc() { kubeconform -strict -summary -kubernetes-version 1.31.0 -schema-location default \
-            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' "$@"; }
-          kc "$RUNNER_TEMP"/rendered/*.yaml | tee "$RUNNER_TEMP/kc.log"
+          mkdir -p "$RUNNER_TEMP/kc-schemas"
+          # kc LOG FILE...: the schemas come from GitHub, which now and then
+          # refuses some of them; those are asked for again, and only those
+          # (-cache). What it says of the files themselves is never retried.
+          kc() {
+            local log=$1 rc try; shift
+            for try in 1 2 3 4 5; do
+              rc=0
+              kubeconform -strict -summary -cache "$RUNNER_TEMP/kc-schemas" -kubernetes-version 1.31.0 -schema-location default \
+                -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/main/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json' "$@" > "$log" 2>&1 || rc=$?
+              cat "$log"
+              grep -q 'failed downloading schema' "$log" || return "$rc"
+              if [ "$try" -lt 5 ]; then echo "schema downloads failed (try $try of 5)"; sleep $((try * ${KC_WAIT:-10})); fi
+            done
+            return "$rc"
+          }
+          kc "$RUNNER_TEMP/kc.log" "$RUNNER_TEMP"/rendered/*.yaml
           grep -Eq 'Invalid: 0, Errors: 0, Skipped: 0' "$RUNNER_TEMP/kc.log"
           # A field Kubernetes does not have must be refused (the instrument can go red).
           sed 's/containerPort:/containerPortz:/' "$RUNNER_TEMP/rendered/minimal.yaml" > "$RUNNER_TEMP/bad.yaml"
-          if kc "$RUNNER_TEMP/bad.yaml"; then echo "NEGATIVE CONTROL FAILED: kubeconform accepted an unknown field"; exit 1; fi
+          if kc "$RUNNER_TEMP/bad.log" "$RUNNER_TEMP/bad.yaml"; then echo "NEGATIVE CONTROL FAILED: kubeconform accepted an unknown field"; exit 1; fi
+          grep -Eq 'Invalid: [1-9][0-9]*, Errors: 0,' "$RUNNER_TEMP/bad.log" || { echo "NEGATIVE CONTROL FAILED: refused, but not for the unknown field"; exit 1; }
 
       - name: the chart's env and RBAC ledgers (go test -tags chart)
         run: |
