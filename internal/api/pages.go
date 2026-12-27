@@ -2006,7 +2006,7 @@ func (s *Server) handlePageView(w http.ResponseWriter, r *http.Request) {
 		} else if l := shared[id]; l.Token != "" {
 			shareURL = s.pageLinkURL(l)
 		}
-		_ = ui.PageShareButton(id, p.Title, shareURL, s.ext.Pages.LinksReusable()).Render(&share)
+		_ = ui.PageShareIconButton(id, p.Title, shareURL, s.ext.Pages.LinksReusable()).Render(&share)
 	}
 	// The breadcrumbs: Pages, and on a team's page its team (no screen of
 	// a team's own pages exists, so that crumb is words, not a link).

@@ -600,6 +600,10 @@ func TestTheShellDrawsBrandingAndTheSandboxedFrame(t *testing.T) {
 	}
 }
 
+// chevronMarkup is the small chevron of the header's two list openers, written
+// out.
+const chevronMarkup = `<svg class="cv" viewBox="0 0 12 12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg>`
+
 // TestTheOwnersShellDrawsTheVersionChipAndItsPopover: the owner's chrome —
 // the chip, a real button, names the version shown; the popover lists every
 // version (literal values), marks the one shown and the page's current one,
@@ -613,7 +617,7 @@ func TestTheOwnersShellDrawsTheVersionChipAndItsPopover(t *testing.T) {
 				{Version: 1, Made: "2000-01-01 08:00", Href: "/pages/7/view?v=1"},
 			}}})
 	for _, want := range []string{
-		`<button type="button" class="chip" data-version-chip aria-haspopup="dialog" aria-expanded="false" aria-controls="page-versions" aria-label="Version 2: show versions">v2 <span aria-hidden="true">▾</span></button>` +
+		`<button type="button" class="chip" data-version-chip aria-haspopup="dialog" aria-expanded="false" aria-controls="page-versions" aria-label="Version 2: show versions">v2` + chevronMarkup + `</button>` +
 			`<form class="contents"><button data-page-share>Share</button></form></header>`,
 		`<div class="pop" id="page-versions" role="dialog" aria-label="Versions of this page" data-versions hidden>`,
 		`<li><a href="/pages/7/view?v=3" data-version-link="3">Version 3<span class="w">current · 2000-01-03 10:00</span></a></li>` +
@@ -684,7 +688,7 @@ func TestTheOwnersHeaderDrawsCrumbsTheTitlePopoverAndShare(t *testing.T) {
 		"personal": {personal, []string{
 			`<header data-page-brand><nav class="crumbs" aria-label="Breadcrumb" data-page-crumbs><a class="cr" href="/pages" data-page-crumb>Pages</a>` +
 				`<span class="sep" aria-hidden="true">›</span></nav>` + titleBtn,
-			`aria-label="Version 2: show versions">v2 <span aria-hidden="true">▾</span></button>` + share + `</header>`,
+			`aria-label="Version 2: show versions">v2` + chevronMarkup + `</button>` + share + `</header>`,
 			`<div class="scrim" data-about-scrim hidden></div>`,
 			`<div class="pop about" id="page-about" role="dialog" aria-label="About this page" data-page-about hidden>` + "\n" +
 				`<p class="ft" data-page-about-title>` + etitle + `</p>` +
@@ -694,7 +698,7 @@ func TestTheOwnersHeaderDrawsCrumbsTheTitlePopoverAndShare(t *testing.T) {
 		"team": {team, []string{
 			`<a class="cr" href="/pages" data-page-crumb>Pages</a><span class="sep" aria-hidden="true">›</span>` +
 				`<span class="cr team" title="Alpha &lt;t&gt;" data-page-crumb>Alpha &lt;t&gt;</span><span class="sep" aria-hidden="true">›</span></nav>` + titleBtn,
-			`aria-label="Version 2: show versions">v2 <span aria-hidden="true">▾</span></button></header>`,
+			`aria-label="Version 2: show versions">v2` + chevronMarkup + `</button></header>`,
 		}},
 		"embedded": {embedded, []string{
 			`<a class="cr" href="/pages" target="_blank" rel="noopener" data-page-crumb>Pages</a>`,
@@ -747,28 +751,33 @@ func TestOneHeaderPopoverIsOpenAtATime(t *testing.T) {
 }
 
 // TestTheOwnersHeaderDrawsThePageSwitcher: given a switcher, the owner's
-// header draws its ▾ right after the "Pages" crumb (Pages stays the link to
-// the list) and its dropdown — the search box over the cards' listbox and an
-// empty list, filled by the route only when it is opened — with the route and
+// header draws the "Pages" crumb, word and chevron, as the ONE button that
+// opens it (no link beside it), and its dropdown — the search box over the
+// cards' listbox, "All pages" (the link the crumb was, a new tab in a
+// session's panel) and an empty list, filled by the route only when it is
+// opened, so "All pages" is there before the cards and when they fail — with
+// the route and
 // the debounce it was given, and its script. An owner's view given none, and a
-// link's viewer (no Owner at all), draw neither the ▾ nor the dropdown, nor
+// link's viewer (no Owner at all), draw neither the button nor the dropdown, nor
 // say the shortcut. Literal values throughout.
 func TestTheOwnersHeaderDrawsThePageSwitcher(t *testing.T) {
 	sw := &SwitcherChrome{Src: "/pages/37/switcher?embed=1", DebounceMS: 300, Script: "/*switcher-times*/"}
-	owner := func(sw *SwitcherChrome) string {
-		return Shell(ShellView{Title: "Plan", FrameSrc: "/c", Base: "/pages/37/versions/2", Nonce: "N",
+	view := func(sw *SwitcherChrome, embed bool) string {
+		return Shell(ShellView{Title: "Plan", FrameSrc: "/c", Base: "/pages/37/versions/2", Nonce: "N", Embed: embed,
 			Owner: &OwnerChrome{PageID: 37, Crumbs: []Crumb{{Label: "Pages", Href: "/pages"}, {Label: "Alpha"}}, Version: 2, DetailHref: "/pages/37", Switcher: sw}})
 	}
+	owner := func(sw *SwitcherChrome) string { return view(sw, false) }
 	with := owner(sw)
 	for _, want := range []string{
-		`<nav class="crumbs" aria-label="Breadcrumb" data-page-crumbs><a class="cr" href="/pages" data-page-crumb>Pages</a>` +
-			`<button type="button" class="psw-btn" data-page-switcher-open aria-haspopup="dialog" aria-expanded="false" aria-controls="page-switcher" ` +
-			`aria-label="Switch to another page" title="Switch page" aria-keyshortcuts="Control+K Meta+K"><span aria-hidden="true">▾</span></button>` +
+		`<nav class="crumbs" aria-label="Breadcrumb" data-page-crumbs>` +
+			`<button type="button" class="cr psw-btn" data-page-crumb data-page-switcher-open aria-haspopup="dialog" aria-expanded="false" aria-controls="page-switcher" ` +
+			`aria-label="Pages: switch to another page" title="Switch page" aria-keyshortcuts="Control+K Meta+K">Pages` + chevronMarkup + `</button>` +
 			`<span class="sep" aria-hidden="true">›</span><span class="cr team"`,
 		`<div class="scrim" data-page-switcher-scrim hidden></div>` + "\n" +
 			`<div class="pop psw" id="page-switcher" role="dialog" aria-label="Switch to another page" data-page-switcher data-src="/pages/37/switcher?embed=1" data-debounce="300" hidden>` + "\n" +
 			`<input type="search" class="psw-q" role="combobox" aria-expanded="true" aria-controls="page-switcher-options" aria-autocomplete="list" aria-label="Search pages" ` +
 			`placeholder="Search pages" autocomplete="off" spellcheck="false" enterkeyhint="go" data-page-switcher-search>` +
+			`<a class="psw-all" href="/pages" data-page-switcher-all>All pages</a>` +
 			`<div class="psw-list" data-page-switcher-list></div></div>`,
 		"/*switcher-times*/",
 	} {
@@ -778,8 +787,18 @@ func TestTheOwnersHeaderDrawsThePageSwitcher(t *testing.T) {
 	}
 	// body is a shell's markup: past its styles, before its script.
 	body := func(doc string) string { return doc[strings.Index(doc, "<body>"):strings.Index(doc, "<script nonce=")] }
-	if !strings.Contains(body(with), `class="psw-btn" data-page-switcher-open`) {
-		t.Fatal("CONTROL: body() does not see the owner's ▾")
+	if !strings.Contains(body(with), `data-page-switcher-open`) {
+		t.Fatal("CONTROL: body() does not see the owner's switcher button")
+	}
+	if strings.Contains(body(with), `<a class="cr"`) {
+		t.Error("a link is still drawn beside the switcher's button")
+	}
+	if want := `<a class="psw-all" href="/pages" target="_blank" rel="noopener" data-page-switcher-all>All pages</a>`; !strings.Contains(view(sw, true), want) {
+		t.Errorf("a session's panel's All pages does not open a new tab: lacks %q", want)
+	}
+	// No switcher: the crumb is the link to the list, as ever.
+	if want := `data-page-crumbs><a class="cr" href="/pages" data-page-crumb>Pages</a><span class="sep"`; !strings.Contains(owner(nil), want) {
+		t.Errorf("a view with no switcher lost its Pages link: lacks %q", want)
 	}
 	// Opened, never rendered: no card is in the document.
 	if b := body(with); strings.Contains(b, `role="option"`) || strings.Contains(b, "data-page-switcher-page") {

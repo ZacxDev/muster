@@ -1332,7 +1332,7 @@ type OwnerChrome struct {
 	// then no session button and no "Made by" link are drawn — never a guess.
 	SessionHref  string
 	SessionLabel string
-	// ShareButton is the page's Share button (ui.PageShareButton), drawn at
+	// ShareButton is the page's Share button (ui.PageShareIconButton), drawn at
 	// the header's end, and ShareScript its behaviour (ui.PageShareScript):
 	// the ONE share flow, the chat's and the Pages screens' own. "" draws no
 	// Share: the caller sets it only for a reader who may manage the page
@@ -1354,10 +1354,11 @@ type OwnerChrome struct {
 	// 🔴 ITS ZERO VALUE KEEPS THE BAR, and nothing the frame says sets it:
 	// only the route that knows the version's blocks may.
 	ScriptFree bool
-	// Switcher draws the page switcher: the ▾ right after the "Pages" crumb,
-	// its dropdown (a bottom sheet on a phone) and its shortcut. nil draws
-	// none. Only the owner's view has an OwnerChrome, so a link's viewer is
-	// never drawn one.
+	// Switcher draws the page switcher: the first crumb ("Pages" and its
+	// chevron) as the one button that opens its dropdown (a bottom sheet on a
+	// phone), whose "All pages" goes where the crumb would have, and its
+	// shortcut. nil draws none, and leaves the crumb a link. Only the owner's
+	// view has an OwnerChrome, so a link's viewer is never drawn one.
 	Switcher *SwitcherChrome
 }
 
@@ -1415,13 +1416,20 @@ type ShellVersion struct {
 const sessionIcon = `<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">` +
 	`<rect x="1.5" y="2.5" width="13" height="11" rx="2"/><path d="M4.5 6.5 6.5 8.5 4.5 10.5M8.5 10.5h3"/></svg>`
 
+// chevronIcon is the small chevron after a header button's words that says it
+// opens a list: the "Pages" crumb's and the version selector's.
+const chevronIcon = `<svg class="cv" viewBox="0 0 12 12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg>`
+
 // shellCSS is the shell's styles. The popover is a bottom sheet on a phone
 // and anchored under the chip from 640px, every target in it at least 44px.
-// The header's own two buttons are 30px boxes at y 5 to 35 (border-box, top
-// aligned, so both sit exactly there); each takes taps over 44px, its ::after
-// from y -4 (past the screen's top edge) to 40, the header's bottom (an
-// ::after is placed against the padding box, inside the 1px border, so
-// bottom -6px is the box's bottom edge plus 5): never over the page below.
+// The session button, the version selector and Share are 30px boxes at y 5 to
+// 35 (border-box, top aligned, so all sit exactly there); each takes taps over
+// 44px, its ::after from y -4 (past the screen's top edge) to 40, the header's
+// bottom: never over the page below. (An ::after is placed against the padding
+// box, so the session button's, inside its 1px border, is bottom -6px where
+// the two borderless ones' is -5px.) Those two are drawn as text and as an
+// icon, and are still at least 40px wide to a finger. The "Pages" crumb's
+// button is the header's whole height, its padding reaching to the "›".
 //
 // Its colours are the app's palette, the same contentThemeCSS the frame
 // carries (Shell writes it first), named by role as the app names them: the
@@ -1442,18 +1450,20 @@ header a.cr:hover,header a.cr:focus-visible{color:var(--fg);text-decoration:unde
 header .cr.team{flex:0 1 auto;min-width:1.5em;max-width:30%}
 header .sep{flex:none;color:var(--muted)}
 header form{display:contents}
-header form>button{position:relative;box-sizing:border-box;align-self:flex-start;margin-top:5px;flex:none;display:flex;align-items:center;gap:4px;height:30px;padding:0 10px;
-border-radius:999px;border:1px solid var(--accent);background:var(--accent);color:var(--on-accent);font:inherit;font-size:13px;font-weight:600;cursor:pointer}
-header form>button::after{content:"";position:absolute;left:-4px;right:-4px;bottom:-6px;height:44px}
-header form>button[aria-busy=true]{opacity:.6}
+header form>button{position:relative;box-sizing:border-box;align-self:flex-start;margin-top:5px;flex:none;display:flex;align-items:center;justify-content:center;width:36px;height:30px;padding:0;
+border:0;border-radius:8px;background:transparent;color:var(--muted);cursor:pointer}header form>button svg{width:18px;height:18px}
+header form>button::after{content:"";position:absolute;left:-2px;right:-2px;bottom:-5px;height:44px}
+header form>button:hover,header form>button:focus-visible{color:var(--fg);background:var(--s2)}
+header form>button[aria-busy=true]{opacity:.5}
 iframe{position:fixed;top:0;left:0;width:100%;height:100%;border:0}
 .sess{position:relative;box-sizing:border-box;align-self:flex-start;margin-top:5px;flex:none;display:flex;align-items:center;gap:4px;height:30px;max-width:9rem;padding:0 8px;border-radius:999px;
 border:1px solid var(--edge);color:inherit;text-decoration:none;font-size:13px}
 .sess::after{content:"";position:absolute;left:-2px;right:-2px;bottom:-6px;height:44px}.sess svg{flex:none;width:14px;height:14px}
 .sess .sl{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-@media (max-width:480px){.sess{max-width:5.5rem}header .n{max-width:22%}header{gap:6px}header form>button{padding:0 9px}header form>button span+span{display:none}}
-.chip{position:relative;box-sizing:border-box;align-self:flex-start;margin-top:5px;flex:none;height:30px;padding:0 10px;border-radius:999px;border:1px solid var(--edge);
-background:transparent;color:inherit;font:inherit;font-weight:600;cursor:pointer}.chip::after{content:"";position:absolute;left:-4px;right:-4px;bottom:-6px;height:44px}
+@media (max-width:480px){.sess{max-width:5.5rem}header .n{max-width:22%}header{gap:6px}}
+.chip{position:relative;box-sizing:border-box;align-self:flex-start;margin-top:5px;flex:none;display:flex;align-items:center;justify-content:center;gap:3px;min-width:36px;height:30px;padding:0 4px;
+border:0;background:transparent;color:var(--muted);font:inherit;font-size:13px;cursor:pointer}.chip::after{content:"";position:absolute;left:-2px;right:-2px;bottom:-5px;height:44px}
+.chip:hover,.chip:focus-visible,.chip[aria-expanded=true]{color:var(--fg)}.cv{flex:none;width:10px;height:10px}
 .scrim{position:fixed;inset:0;z-index:3;background:rgb(0 0 0/.35)}
 .pop{position:fixed;z-index:4;left:0;right:0;bottom:0;box-sizing:border-box;max-height:75vh;overflow:auto;background:var(--s1);
 padding:8px 8px calc(8px + env(safe-area-inset-bottom));border-radius:14px 14px 0 0;box-shadow:0 -4px 24px rgb(0 0 0/.25)}
@@ -1470,12 +1480,13 @@ background:transparent;color:inherit;font:inherit;text-align:left;text-decoratio
 .pop summary{display:flex;align-items:center;min-height:44px;padding:0 12px;border-radius:8px;cursor:pointer;list-style:none;font-size:13px;color:var(--muted)}
 .pop summary::-webkit-details-marker{display:none}.pop summary:hover,.pop summary:focus-visible{background:var(--s2)}
 @media (min-width:640px){.pop.about{right:auto;left:8px}}
-header .psw-btn{position:relative;flex:none;box-sizing:border-box;height:` + shellHeaderPx + `px;min-width:32px;margin:0 -4px 0 0;padding:0 6px;border:0;background:transparent;color:var(--muted);font:inherit;cursor:pointer}
-header .psw-btn::after{content:"";position:absolute;left:0;right:-12px;top:0;bottom:-4px}
+header .psw-btn{display:flex;align-items:center;gap:4px;box-sizing:border-box;margin:0 -6px;padding:0 6px;border:0;background:transparent;font:inherit;cursor:pointer}
 header .psw-btn:hover,header .psw-btn:focus-visible,header .psw-btn[aria-expanded=true]{color:var(--fg)}
+header .psw-btn:focus-visible,header .chip:focus-visible,header form>button:focus-visible{outline:2px solid var(--accent);outline-offset:-2px;border-radius:8px}
 .pop.psw:not([hidden]){display:flex;flex-direction:column;overflow:hidden;padding:0 0 env(safe-area-inset-bottom)}
 @media (min-width:640px){.pop.psw{right:auto;left:8px;width:26rem;max-height:min(70vh,36rem)}}
 .psw-q{flex:none;box-sizing:border-box;margin:8px;width:calc(100% - 16px);min-height:44px;padding:0 12px;border:1px solid var(--edge);border-radius:10px;background:var(--bg);color:var(--fg);font:inherit;font-size:16px}
+.pop a.psw-all{flex:none;margin:0 8px 4px;width:calc(100% - 16px);font-size:14px;color:var(--fg2)}
 .psw-list{position:relative;flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;padding:0 8px 8px}
 .pop a.psw-opt{flex-direction:column;align-items:stretch;justify-content:center;gap:2px;padding:8px 12px;white-space:normal;font-weight:400}
 .pop a.psw-opt[aria-selected=true]{background:var(--s2)}.pop a.psw-opt[aria-current]{box-shadow:inset 3px 0 0 var(--accent);font-weight:400}
@@ -1542,16 +1553,15 @@ func Shell(v ShellView) string {
 			if i > 0 {
 				cls += " team"
 			}
-			if c.Href != "" {
+			if i == 0 && o.Switcher != nil {
+				// The whole crumb, its word and its chevron, opens the page
+				// switcher, whose "All pages" is the link it takes the place of.
+				b.WriteString(`<button type="button" class="cr psw-btn" data-page-crumb data-page-switcher-open aria-haspopup="dialog" aria-expanded="false" aria-controls="page-switcher" ` +
+					`aria-label="` + esc(c.Label) + `: switch to another page" title="Switch page" aria-keyshortcuts="` + SwitcherShortcut + `">` + esc(c.Label) + chevronIcon + `</button>`)
+			} else if c.Href != "" {
 				b.WriteString(`<a class="` + cls + `" href="` + esc(c.Href) + `"` + top + ` data-page-crumb>` + esc(c.Label) + `</a>`)
 			} else {
 				b.WriteString(`<span class="` + cls + `" title="` + esc(c.Label) + `" data-page-crumb>` + esc(c.Label) + `</span>`)
-			}
-			// The page switcher's ▾, right after "Pages" (which stays the
-			// link to the list).
-			if i == 0 && o.Switcher != nil {
-				b.WriteString(`<button type="button" class="psw-btn" data-page-switcher-open aria-haspopup="dialog" aria-expanded="false" aria-controls="page-switcher" ` +
-					`aria-label="Switch to another page" title="Switch page" aria-keyshortcuts="` + SwitcherShortcut + `"><span aria-hidden="true">▾</span></button>`)
 			}
 			b.WriteString(`<span class="sep" aria-hidden="true">›</span>`)
 		}
@@ -1572,7 +1582,7 @@ func Shell(v ShellView) string {
 	if o != nil {
 		vn := strconv.Itoa(o.Version)
 		b.WriteString(`<button type="button" class="chip" data-version-chip aria-haspopup="dialog" aria-expanded="false" aria-controls="page-versions" ` +
-			`aria-label="Version ` + vn + `: show versions">v` + vn + ` <span aria-hidden="true">▾</span></button>` + o.ShareButton)
+			`aria-label="Version ` + vn + `: show versions">v` + vn + chevronIcon + `</button>` + o.ShareButton)
 	}
 	pol := v.Policy
 	if pol.Sandbox == "" {
@@ -1607,12 +1617,20 @@ func Shell(v ShellView) string {
 	if o != nil {
 		if o.Switcher != nil {
 			// The page switcher's dropdown: a search box (a combobox over the
-			// listbox the route answers) and the cards, fetched on open.
+			// listbox the route answers), the link to the whole list, and the
+			// cards, fetched on open. "All pages" is the shell's own markup,
+			// outside what a fetch replaces: there before the cards are, and
+			// when they fail to load. It is no option of the listbox: Tab
+			// from the search box reaches it.
+			all := ""
+			if len(o.Crumbs) > 0 && o.Crumbs[0].Href != "" {
+				all = `<a class="psw-all" href="` + esc(o.Crumbs[0].Href) + `"` + top + ` data-page-switcher-all>All pages</a>`
+			}
 			b.WriteString(`<div class="scrim" data-page-switcher-scrim hidden></div>
 <div class="pop psw" id="page-switcher" role="dialog" aria-label="Switch to another page" data-page-switcher data-src="` + esc(o.Switcher.Src) +
 				`" data-debounce="` + strconv.Itoa(o.Switcher.DebounceMS) + `" hidden>
 <input type="search" class="psw-q" role="combobox" aria-expanded="true" aria-controls="` + SwitcherListID + `" aria-autocomplete="list" aria-label="Search pages" ` +
-				`placeholder="Search pages" autocomplete="off" spellcheck="false" enterkeyhint="go" data-page-switcher-search>` +
+				`placeholder="Search pages" autocomplete="off" spellcheck="false" enterkeyhint="go" data-page-switcher-search>` + all +
 				`<div class="psw-list" data-page-switcher-list></div></div>
 `)
 		}
@@ -2103,15 +2121,16 @@ window.__musterPageHref=pageHref;`
 // ShareScript) and says so in a toast.
 //
 // THE PAGE SWITCHER (OwnerChrome.Switcher), the third popover, opens the same
-// way — its ▾, or its shortcut (SwitcherShortcut: here, or handed on from
+// way — the "Pages" crumb, or its shortcut (SwitcherShortcut: here, or handed on from
 // the frame through the shell's port, window.__musterSwitcher) — and on open
 // fetches its cards (the route's one answer: the whole Pages list), scrolls
 // the current page to the middle of the list and puts
 // focus in its search box: a combobox whose ↑/↓ move the highlighted card
 // (aria-activedescendant), Enter opens it, and Escape closes the switcher
-// and returns focus to the ▾. A search is the route's own (?q=, the Pages
+// and returns focus to the crumb. A search is the route's own (?q=, the Pages
 // list's), asked for after the list form's debounce; only the newest answer
-// is drawn; Enter before the first answer is drawn does nothing.
+// is drawn; Enter before the first answer is drawn does nothing. "All pages"
+// is a plain link after the search box, none of the combobox's.
 const ownerScript = `(function(){"use strict";
 var pairs=[];
 function set(p,open,back){
@@ -2185,8 +2204,9 @@ if(sw)(function(){
   }
  });
  box.addEventListener("mousemove",function(e){var o=e.target.closest&&e.target.closest('[role="option"]');if(o&&o!==act)pick(o,false);});
- // A card that opens a new tab (the panel's frame) leaves the switcher shut.
- box.addEventListener("click",function(e){var o=e.target.closest&&e.target.closest('[role="option"]');if(o&&o.target==="_blank")set(p,false,false);});
+ // A card, or All pages, that opens a new tab (the panel's frame) leaves the
+ // switcher shut.
+ sw.addEventListener("click",function(e){var o=e.target.closest&&e.target.closest('[role="option"],[data-page-switcher-all]');if(o&&o.target==="_blank")set(p,false,false);});
  function openSw(){if(document.querySelector("[data-send-confirm]:not([hidden])"))return;if(sw.hidden)set(p,true,false);else q.focus();}
  window.__musterSwitcher=openSw;
  document.addEventListener("keydown",function(e){

@@ -425,7 +425,7 @@ func TestNothingTheOwnerSeesSaysPreview(t *testing.T) {
 }
 
 // TestTheOwnersHeaderHasCrumbsTheTitlePopoverAndShare: the owner's view of
-// their own page draws "Pages ›" (a link to /pages) before the title, the
+// their own page draws "Pages ›" (the page switcher's button) before the title, the
 // title as its popover's button — the whole title, "Page #<id> · v<n> ·
 // updated …" and Copy ID — and Share at the header's end; a link's viewer
 // gets the brand and the title, none of them.
@@ -436,13 +436,15 @@ func TestTheOwnersHeaderHasCrumbsTheTitlePopoverAndShare(t *testing.T) {
 	sid := strconv.FormatInt(id, 10)
 	view := f.get(t, "/pages/"+sid+"/view", f.ownerHdr()).Body.String()
 	for _, want := range []string{
-		`<nav class="crumbs" aria-label="Breadcrumb" data-page-crumbs><a class="cr" href="/pages" data-page-crumb>Pages</a>` +
-			`<button type="button" class="psw-btn" data-page-switcher-open aria-haspopup="dialog" aria-expanded="false" aria-controls="page-switcher" aria-label="Switch to another page" title="Switch page" aria-keyshortcuts="Control+K Meta+K"><span aria-hidden="true">▾</span></button>` +
+		`<nav class="crumbs" aria-label="Breadcrumb" data-page-crumbs>` +
+			`<button type="button" class="cr psw-btn" data-page-crumb data-page-switcher-open aria-haspopup="dialog" aria-expanded="false" aria-controls="page-switcher" aria-label="Pages: switch to another page" title="Switch page" aria-keyshortcuts="Control+K Meta+K">Pages<svg class="cv" viewBox="0 0 12 12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button>` +
 			`<span class="sep" aria-hidden="true">›</span></nav>` +
 			`<button type="button" class="t" data-page-title title="` + title + `" aria-haspopup="dialog" aria-expanded="false" aria-controls="page-about">` + title + `</button>`,
 		`<p class="ft" data-page-about-title>` + title + `</p><p class="meta" data-page-about-meta>Page #` + sid + ` · v1 · updated <time data-plain-when="`,
 		`<button type="button" data-copy-page-id="` + sid + `">Copy ID</button>`,
 		`<form method="POST" action="/pages/` + sid + `/share" class="contents"><button type="submit" data-page-share="" data-page-id="` + sid + `"`,
+		`aria-label="Share “` + title + `”" title="Share"><svg `,
+		`<a class="psw-all" href="/pages" data-page-switcher-all>All pages</a>`,
 	} {
 		if !strings.Contains(view, want) {
 			t.Errorf("the owner's view lacks %q", want)
@@ -487,7 +489,7 @@ func TestTheChipIsTheOwnersAndListsTheVersions(t *testing.T) {
 		t.Errorf("the version popover spells a UTC clock")
 	}
 	for _, want := range []string{
-		`aria-label="Version 2: show versions">v2 <span aria-hidden="true">▾</span></button>`,
+		`aria-label="Version 2: show versions">v2<svg class="cv" viewBox="0 0 12 12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button>`,
 		`<li><a href="/pages/` + sid + `/view?v=2" data-version-link="2" aria-current="page">Version 2<span class="w">current · ` + made[2] + `</span></a></li>` +
 			`<li><a href="/pages/` + sid + `/view?v=1" data-version-link="1">Version 1<span class="w">` + made[1] + `</span></a></li></ul>`,
 		`<a href="/pages/` + sid + `" data-page-details>Page details</a>`,
@@ -500,7 +502,7 @@ func TestTheChipIsTheOwnersAndListsTheVersions(t *testing.T) {
 	}
 	old := f.get(t, "/pages/"+sid+"/view?v=1", f.ownerHdr()).Body.String()
 	for _, want := range []string{
-		`aria-label="Version 1: show versions">v1 <span`,
+		`aria-label="Version 1: show versions">v1<svg `,
 		`<li><a href="/pages/` + sid + `/view?v=2" data-version-link="2">Version 2<span class="w">current · `,
 		`<li><a href="/pages/` + sid + `/view?v=1" data-version-link="1" aria-current="page">Version 1<span`,
 		`src="/pages/` + sid + `/versions/1/content"`, `base="/pages/` + sid + `/versions/1"`,
