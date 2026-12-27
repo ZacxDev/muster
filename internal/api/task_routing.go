@@ -858,6 +858,13 @@ func (s *Server) handTaskToChief(r *http.Request, p plugins.Plugin, n notes.Note
 		return err // ErrTaskEventIDTaken included: the caller answers it 409
 	}
 	if created {
+		// The owner's chief is off (or there is none): nothing would ever take
+		// the event, so muster places it itself (owner_start_card.go).
+		if s.chiefOffFor(ctx, n.OwnerID) {
+			s.taskWithoutChief(context.WithoutCancel(ctx), p, n, m, on, event, notice)
+			s.attentionChanged(n.OwnerID, unroutedTaskKey(m.ID))
+			return nil
+		}
 		// An assignment muster can place itself (task_triage.go): no chief turn.
 		if event == noticeAssigned && s.triageAssignedTask(context.WithoutCancel(ctx), p, n, m) {
 			s.attentionChanged(n.OwnerID, unroutedTaskKey(m.ID))

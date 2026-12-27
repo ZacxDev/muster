@@ -68,6 +68,7 @@ const (
 	taskStartNoTarget    = "Pick where the agent runs."
 	taskStartBusy        = "Muster is busy starting another agent. Try again in a moment."
 	taskStartFailed      = "The agent couldn't be started."
+	taskStartTaskChanged = "The task changed since this card was raised."
 	taskStartNotAllowed  = "Starting agents from the task page isn't turned on for your account. Ask your muster admin."
 	taskStartUnlinked    = "The agent started, but muster couldn't link it to this task. Find it under your agents."
 )
@@ -202,13 +203,18 @@ func (s *Server) handleTaskStartAgent(w http.ResponseWriter, r *http.Request) {
 // It answers the started agent's name, or the problem in plain words with the
 // path's own sentence as its detail.
 func (s *Server) startTaskAgent(ctx context.Context, owner int64, n notes.Note, in dispatchRequestIn) (problem, detail, agent string) {
+	return s.startTaskAgentThrough(ctx, browserDispatchDoor(), owner, n, in)
+}
+
+// startTaskAgentThrough is startTaskAgent through door (the browser's button,
+// or the owner's tap on an owner start card).
+func (s *Server) startTaskAgentThrough(ctx context.Context, door dispatchDoor, owner int64, n notes.Note, in dispatchRequestIn) (problem, detail, agent string) {
 	if in.Target == "" {
 		return taskStartNoTarget, "", ""
 	}
 	if s.ext.ChiefDispatch == nil {
 		return taskStartNoServer, "", ""
 	}
-	door := browserDispatchDoor()
 	held := s.requestHold(ctx, door, owner, in)
 	var h struct {
 		HoldID string `json:"hold_id"`
@@ -258,6 +264,9 @@ func (s *Server) taskStartProblem(ctx context.Context, in dispatchRequestIn, sen
 	}
 	if in.Repo != "" && s.connectedRepo(ctx, in.Repo) != "" {
 		return taskStartRepoMissing
+	}
+	if strings.Contains(sentence, heldTaskChangedSentence) {
+		return taskStartTaskChanged
 	}
 	if holdID != "" && sentence == fmt.Sprintf(dispatchApproveBusy, holdID) {
 		return taskStartBusy

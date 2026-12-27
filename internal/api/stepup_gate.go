@@ -294,6 +294,10 @@ func (s *Server) cardStepUpWhy(ctx context.Context, a attention.Ask) string {
 	if why := s.saySoStepUpWhy(ctx, a); why != "" {
 		return why
 	}
+	// An owner start card's Start agent (owner_start_card.go).
+	if why := s.ownerStartStepUpWhy(ctx, a); why != "" {
+		return why
+	}
 	return s.approvalCardStepUpWhy(ctx, a)
 }
 

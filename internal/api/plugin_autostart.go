@@ -346,7 +346,16 @@ func (s *Server) autostartSkipped(ctx context.Context, store autostartStore, p p
 	}
 	chief, err := s.chiefAgent(ctx)
 	if err != nil || chief.ID == 0 || agentOwnerID(chief) != n.OwnerID || !s.chiefActing(ctx, chief) {
-		return // no chief to file the ask: the task is on the board, with its push
+		// No chief on to file the ask: muster files the owner's start card
+		// itself (owner_start_card.go). A switch it cannot read: the task is on
+		// the board, with its push, as before.
+		if s.chiefOffFor(ctx, n.OwnerID) {
+			if _, err := s.raiseOwnerStartCard(ctx, n, plugins.OwnerStartCard{Source: "autostart:" + itoa64s(p.ID)},
+				ownerStartAddendum(autostartFallbackNote(why))); err != nil {
+				s.logger.Printf("auto-start: task %d: the owner's start card: %v", n.ID, err)
+			}
+		}
+		return
 	}
 	if out := s.toolTaskRouteAttention(ctx, chief, n.ID, autostartFallbackNote(why), ""); toolRefused(out) {
 		s.logger.Printf("auto-start: task %d: the fallback ask was refused: %s", n.ID, out)

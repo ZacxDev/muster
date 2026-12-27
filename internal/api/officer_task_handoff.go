@@ -132,6 +132,11 @@ func (s *Server) officerTaskHandoff(ctx context.Context, a agents.Agent, o offic
 	}
 	octx := s.officerPrincipal(ctx, o.Owner)
 	chief, err := s.chiefAgent(octx)
+	// The owner's chief is off (or there is none): the hand-off goes to the
+	// owner directly, as a card muster raises itself (owner_start_card.go).
+	if (errors.Is(err, ErrNoChief) || errors.Is(err, ErrChiefOff)) && s.ownerStartCards() != nil && s.chiefOffFor(octx, o.Owner) {
+		return s.handoffWithoutChief(octx, a, o, in.TaskID, in.Why, in.Target, in.Repo)
+	}
 	if err != nil {
 		if !errors.Is(err, ErrNoChief) && !errors.Is(err, ErrChiefOff) {
 			s.logger.Printf("officers: %s %s: resolve the chief: %v", a.Name, officers.ToolTaskHandoff, err)

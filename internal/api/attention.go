@@ -2863,6 +2863,12 @@ func (s *Server) answerAskFrom(ctx context.Context, id int64, answer string, src
 	if err := s.autostartStopForAnswer(ctx, id, answer); err != nil {
 		return a, err
 	}
+	// An owner start card's Start agent (owner_start_card.go): the agent is
+	// started before the answer is recorded; a start that did not happen
+	// leaves the card open.
+	if err := s.ownerStartForAnswer(ctx, id, answer, src); err != nil {
+		return a, err
+	}
 	// A chief proposal's card (chief_proposal.go): the owner's tap DOES what
 	// was proposed here, before the answer is recorded; an accept refused
 	// before it did anything leaves the card open, with its sentence.
