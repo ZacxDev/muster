@@ -18,7 +18,7 @@ const (
 	LinkVideoPath   = "/preview.mp4"
 )
 
-// PreviewTitle, as a version's Preview, is the plain title card: nothing from
+// PreviewTitle, as a page's Preview, is the plain title card: nothing from
 // the page is in its link's preview, whatever images it holds, and no video.
 const PreviewTitle = "title"
 
@@ -60,7 +60,7 @@ func (v Version) PreviewImage(types map[string]string) (asset, data string) {
 	return EmbedImage(v.Blocks, types)
 }
 
-// CleanPreview reads a version's preview as its author writes it: "title" for
+// CleanPreview reads a page's preview as its author writes it: "title" for
 // the plain title card, "" for the automatic one.
 func CleanPreview(s string) (string, error) {
 	switch s = strings.ToLower(strings.TrimSpace(s)); s {

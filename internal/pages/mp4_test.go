@@ -3,6 +3,7 @@ package pages
 import (
 	"bytes"
 	"encoding/binary"
+	"strings"
 	"testing"
 
 	"github.com/ZacxDev/muster/internal/pages/mp4test"
@@ -30,6 +31,25 @@ func TestAnMP4IsReadForWhatAPreviewSaysOfIt(t *testing.T) {
 	}
 	if !(MP4{Codec: "avc1", Profile: 100}).CommonProfile() || (MP4{Codec: "avc1", Profile: 244}).CommonProfile() || (MP4{Codec: "hvc1"}).H264() {
 		t.Error("the codec or profile is judged wrongly")
+	}
+}
+
+// TestAnMP4CutShortIsRefused, wherever it ends, its index whole or not; a few
+// stray bytes after its last box are not damage. (REGRESSION: red while the
+// reader stopped at the index.)
+func TestAnMP4CutShortIsRefused(t *testing.T) {
+	for name, v := range map[string]mp4test.Video{"index first": {Frames: 200}, "index last": {Frames: 200, IndexLast: true}, "64-bit": {Frames: 200, Long: true}} {
+		whole := v.File()
+		for n := range whole {
+			if m, err := ReadMP4(whole[:n]); err == nil {
+				t.Fatalf("%s: cut at %d of %d: %+v", name, n, len(whole), m)
+			}
+		}
+		for _, tail := range []string{"\n", "\x00\x00\x00", "\x00\x00\x00\x00\x00\x00\x00", strings.Repeat("\x00", 32)} {
+			if _, err := ReadMP4(append(bytes.Clone(whole), tail...)); err != nil {
+				t.Errorf("%s: with %d stray bytes: %v", name, len(tail), err)
+			}
+		}
 	}
 }
 

@@ -62,12 +62,11 @@ var (
 	errMP4NoVideo = errors.New("pages: the MP4 has no video in it")
 )
 
-// mp4Boxes calls each with every box of b, in order, until it says stop.
+// mp4Boxes calls each with every box of b, in order, until it says stop. A
+// box that runs past b's end is an error; a last few bytes too short to begin
+// one are not: some writers leave them.
 func mp4Boxes(b []byte, each func(kind string, body []byte) (more bool)) error {
-	for len(b) > 0 {
-		if len(b) < 8 {
-			return errNotMP4
-		}
+	for len(b) >= 8 {
 		size, head := uint64(binary.BigEndian.Uint32(b)), uint64(8)
 		switch size {
 		case 0: // to the end
@@ -107,7 +106,8 @@ func mp4Box(b []byte, kinds ...string) []byte {
 	return b
 }
 
-// ReadMP4 reads b, a whole MP4 file.
+// ReadMP4 reads b, a whole MP4 file. One cut short is refused, wherever its
+// index is: every box of the file is walked, and there must be frames.
 func ReadMP4(b []byte) (MP4, error) {
 	var out MP4
 	var moov []byte
@@ -117,11 +117,13 @@ func ReadMP4(b []byte) (MP4, error) {
 		case "mdat":
 			frames = true
 		case "moov":
-			moov, out.IndexLast = body, frames
+			if moov == nil {
+				moov, out.IndexLast = body, frames
+			}
 		}
-		return kind != "moov"
+		return true
 	})
-	if err != nil || moov == nil {
+	if err != nil || moov == nil || !frames {
 		return MP4{}, errNotMP4
 	}
 	found := false

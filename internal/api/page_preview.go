@@ -35,7 +35,7 @@ import (
 
 const (
 	// pagePreviewsKept is how many versions' choices are kept in memory: a few
-	// hundred bytes each, and they never change.
+	// hundred bytes each, and they never change under their key (previewKey).
 	pagePreviewsKept = 1024
 	// noPicturesKept is how many pictures none can be drawn from are
 	// remembered, so each is decoded once.
@@ -130,9 +130,16 @@ func (p pagePreview) view() map[string]any {
 	return out
 }
 
+// previewKey is what a version's preview is kept under: the version, which
+// never changes, and the page's own setting, which does (Page.Preview). So a
+// choice made while the picture was on is never found once it is off.
+func previewKey(page int64, version int, setting string) string {
+	return embedArtKey(page, version) + "|" + setting
+}
+
 // pagePreviewOf is what v's preview shows. v has its blocks.
 func (s *Server) pagePreviewOf(ctx context.Context, v pages.Version) (pagePreview, error) {
-	key := embedArtKey(v.PageID, v.Version)
+	key := previewKey(v.PageID, v.Version, v.Preview)
 	p, ok := s.pageState.previews.get(key)
 	if !ok {
 		p = pagePreview{video: v.ShownVideo(), asked: v.Preview == pages.PreviewTitle}
@@ -166,13 +173,13 @@ func (s *Server) pagePreviewOf(ctx context.Context, v pages.Version) (pagePrevie
 	return p, nil
 }
 
-// pagePreviewAt is version n of page id's preview, reading the version only
-// when its choice is not kept.
-func (s *Server) pagePreviewAt(ctx context.Context, id int64, n int) (pagePreview, error) {
-	v := pages.Version{PageID: id, Version: n}
-	if _, ok := s.pageState.previews.get(embedArtKey(id, n)); !ok {
+// pagePreviewNow is the preview of p, a page just read: its current version's,
+// reading that only when its choice is not kept.
+func (s *Server) pagePreviewNow(ctx context.Context, p pages.Page) (pagePreview, error) {
+	v := pages.Version{PageID: p.ID, Version: p.CurrentVersion, Preview: p.Preview}
+	if _, ok := s.pageState.previews.get(previewKey(v.PageID, v.Version, v.Preview)); !ok {
 		var err error
-		if v, err = s.ext.Pages.Version(ctx, id, n); err != nil {
+		if v, err = s.ext.Pages.Version(ctx, p.ID, p.CurrentVersion); err != nil {
 			return pagePreview{}, err
 		}
 	}
@@ -182,7 +189,7 @@ func (s *Server) pagePreviewAt(ctx context.Context, id int64, n int) (pagePrevie
 // pagePreviewWords is what a chat will show of page p's link, for a screen or
 // a card that offers to share it; "" when it cannot be read (logged).
 func (s *Server) pagePreviewWords(ctx context.Context, p pages.Page) string {
-	x, err := s.pagePreviewAt(ctx, p.ID, p.CurrentVersion)
+	x, err := s.pagePreviewNow(ctx, p)
 	if err != nil {
 		s.logger.Printf("pages: page %d: what its preview shows: %v", p.ID, err)
 		return ""
@@ -242,13 +249,7 @@ func (s *Server) previewPicture(ctx context.Context, v pages.Version, p pagePrev
 	if errors.Is(err, pagethumb.ErrNoThumb) {
 		return nil, errNoPicture
 	}
-	if err != nil {
-		return nil, err
-	}
-	if b := img.Bounds(); min(b.Dx(), b.Dy()) < linkcard.MinPictureSide {
-		return nil, errNoPicture
-	}
-	return img, nil
+	return img, err
 }
 
 // --- the video ------------------------------------------------------------------
@@ -335,8 +336,37 @@ func (in *pageExtrasInput) check() (refusal string) {
 // pageBlocksRequired is the refusal of a version with nothing in it.
 const pageBlocksRequired = "blocks is required: a list of blocks (summary, cover, preview and preview_video can be changed without them)"
 
-// errPreviewVideoUnread is a video whose file could not be read now.
-var errPreviewVideoUnread = errors.New("the video could not be read; try again")
+// errPreviewVideoUnread is a video whose file could not be read now, and
+// errPreviewVideoBusy one whose turn to be read did not come.
+var (
+	errPreviewVideoUnread = errors.New("the video could not be read; try again")
+	errPreviewVideoBusy   = errors.New("other videos are being read; try again in a moment")
+)
+
+// previewVideoReads is how many videos are read at once on the server: each
+// one's whole file, up to pages.MaxPreviewVideoBytes, is in memory while it
+// is. previewVideoWait is how long a writer waits for its turn.
+const (
+	previewVideoReads = 2
+	previewVideoWait  = 15 * time.Second
+)
+
+// readPreviewVideo reads what is in a, a page's MP4 asset; ok false for a file
+// that is no MP4 with a video in it. err is one of the two above.
+func (s *Server) readPreviewVideo(ctx context.Context, a pages.Asset) (m pages.MP4, ok bool, err error) {
+	leave, turn := s.pageState.videoReads.take(ctx, previewVideoReads, previewVideoWait)
+	if !turn {
+		return pages.MP4{}, false, errPreviewVideoBusy
+	}
+	defer leave()
+	b, err := s.readPageAsset(ctx, a.PageID, a.PublicID, a.Size)
+	if err != nil {
+		s.logger.Printf("pages: page %d: read asset %s for its preview: %v", a.PageID, loggedID(a.PublicID), err)
+		return pages.MP4{}, false, errPreviewVideoUnread
+	}
+	m, err = pages.ReadMP4(b)
+	return m, err == nil, nil
+}
 
 // pagePreviewVideo is the video id (CleanPreviewVideo's) names, checked: an
 // asset of c's page, an MP4 of at most pages.MaxPreviewVideoBytes, H.264, and
@@ -364,15 +394,12 @@ func (s *Server) pagePreviewVideo(ctx context.Context, c pages.Creator, page int
 	if err := pages.CheckPreviewVideo(a); err != nil {
 		return refuse(err)
 	}
-	b, err := s.readPageAsset(ctx, page, a.PublicID, a.Size)
-	if err != nil {
-		s.logger.Printf("pages: page %d: read asset %s for its preview: %v", page, loggedID(*id), err)
-		return nil, nil, errPreviewVideoUnread
-	}
-	m, err := pages.ReadMP4(b)
+	m, ok, err := s.readPreviewVideo(ctx, a)
 	switch {
 	case err != nil:
-		return nil, nil, errors.New("the preview video " + a.Ref() + " cannot be read as an MP4 with a video in it: export it again as an MP4 (H.264)")
+		return nil, nil, err
+	case !ok:
+		return nil, nil, errors.New("the preview video " + a.Ref() + " cannot be read as an MP4 with a video in it, or was cut short: attach it again, or export it again as an MP4 (H.264)")
 	case !m.H264():
 		return nil, nil, errors.New("the preview video is " + m.CodecName() + ", and must be H.264, which chat apps play: export it as an MP4 with H.264 video")
 	}

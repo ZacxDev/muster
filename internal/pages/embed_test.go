@@ -295,6 +295,57 @@ func TestAnEmbedsLine(t *testing.T) {
 	}
 }
 
+// TestAPictureThePageNeverShowsIsNotItsPicture: an <img> in an html block that
+// no reader sees is passed over for the next one that they do: commented out,
+// in a template or a script, hidden, or inside something hidden, however its
+// tags are nested or left open. A shape that hides nothing is the control.
+func TestAPictureThePageNeverShowsIsNotItsPicture(t *testing.T) {
+	a, b := strings.Repeat("a", 22), strings.Repeat("b", 22)
+	types := map[string]string{a: "image/png", b: "image/png"}
+	img := `<img src="asset:` + a + `">`
+	for name, c := range map[string]struct {
+		html string
+		seen bool
+	}{
+		"a comment":                     {`<!-- ` + img + ` -->`, false},
+		"a template":                    {`<template><p>` + img + `</p></template>`, false},
+		"a script":                      {`<script>var s = '` + img + `';</script>`, false},
+		"a style":                       {`<style>/* ` + img + ` */</style>`, false},
+		"a noscript":                    {`<noscript>` + img + `</noscript>`, false},
+		"a text box":                    {`<textarea>` + img + `</textarea>`, false},
+		"hidden":                        {`<img hidden src="asset:` + a + `">`, false},
+		"display:none":                  {`<img style="width:1px; Display : NONE !important" src="asset:` + a + `">`, false},
+		"inside hidden":                 {`<div hidden><p><b>` + img + `</b></p></div>`, false},
+		"inside display:none":           {`<section style="display:none"><div><br><img src="x"></div>` + img + `</section>`, false},
+		"inside, the same tag nested":   {`<div hidden><div></div>` + img + `</div>`, false},
+		"inside, a stray end tag":       {`<div hidden></span></p>` + img + `</div>`, false},
+		"inside a span a div is in":     {`<span hidden><div></span>` + img + `</div></span>`, false},
+		"inside, an open paragraph":     {`<div hidden><p>a<p>b` + img + `</div>`, false},
+		"inside a drawing":              {`<div hidden><svg><path d="M0 0"/><title>t</title></svg>` + img + `</div>`, false},
+		"never closed":                  {`<div hidden>` + img, false},
+		"after a comment":               {`<!-- x -->` + img, true},
+		"after a hidden one":            {`<div hidden><p>x</div>` + img, true},
+		"after a hidden button's icon":  {`<button hidden><svg><path d="M0 0"/></svg></button>` + img, true},
+		"after a hidden paragraph":      {`<p hidden>x<p>` + img, true},
+		"after a hidden field":          {`<input type="text" hidden>` + img, true},
+		"after a template":              {`<template><li>x</template>` + img, true},
+		"display:block":                 {`<div style="display:block">` + img + `</div>`, true},
+		"no quotes":                     {`<IMG SRC=asset:` + a + `>`, true},
+		"a > in an attribute":           {`<img alt="x > y" src="asset:` + a + `">`, true},
+		"a word that says hidden":       {`<div class="hidden-xs" data-hidden="1">` + img + `</div>`, true},
+		"an address in another element": {`<a href="asset:` + a + `">x</a>`, false},
+	} {
+		want := b
+		if c.seen {
+			want = a
+		}
+		blocks := []pages.Block{{Type: pages.BlockHTML, HTML: c.html}, {Type: pages.BlockHTML, HTML: `<p><img src="asset:` + b + `"></p>`}}
+		if got, data := pages.EmbedImage(blocks, types); got != want || data != "" {
+			t.Errorf("%s: %q, want %q\n%s", name, got, want, c.html)
+		}
+	}
+}
+
 // TestAnEmbedsImage: the first picture a page shows, never one on another
 // host, a video, or one written as code.
 func TestAnEmbedsImage(t *testing.T) {

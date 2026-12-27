@@ -21,9 +21,6 @@ const (
 	// is worth handing: enough to fill the card from any shape it is filled
 	// from.
 	PictureMaxWidth, PictureMaxHeight = 1600, 1260
-	// MinPictureSide is the shortest side a picture may have: a smaller one is
-	// an icon or a spacer, and the title card says more.
-	MinPictureSide = 64
 	// MaxPictureBytes is what a card is kept under, by lowering its quality.
 	MaxPictureBytes = 300 << 10
 

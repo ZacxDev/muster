@@ -112,6 +112,8 @@ func (s *Server) handlePagePublishAPI(w http.ResponseWriter, r *http.Request) {
 		code := http.StatusBadRequest
 		if errors.Is(err, errPreviewVideoUnread) {
 			code = http.StatusBadGateway
+		} else if errors.Is(err, errPreviewVideoBusy) {
+			code = http.StatusServiceUnavailable
 		}
 		s.writeJSON(w, code, map[string]any{"error": err.Error()})
 		return

@@ -123,6 +123,8 @@ type pageState struct {
 	// noPictures the pictures none can be drawn from (page_preview.go).
 	previews   keptCache[pagePreview]
 	noPictures keptCache[bool]
+	// videoReads is the turns to read a preview's video when it is named.
+	videoReads drawTurns
 	// embeds is what embeds of pages show of them (page_embeds.go).
 	embeds pageEmbedArts
 }

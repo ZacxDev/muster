@@ -38,14 +38,15 @@ type Store interface {
 	// Create makes a page with version 1. ErrTooMany past MaxPagesPerOwner.
 	Create(ctx context.Context, c Creator, title string, blocks []Block, size int, opts ...VersionOption) (Page, Version, error)
 	// AddVersion adds the next version of c's page id and makes it current.
-	// ErrTooMany past MaxVersionsPerPage. Without WithSummary it keeps the
-	// summary of the version that was current (as every publish does).
+	// ErrTooMany past MaxVersionsPerPage. A title of "", and each option not
+	// given, keep the ones of the version that was current (as every publish
+	// does), read under the page row's lock.
 	AddVersion(ctx context.Context, c Creator, id int64, title string, blocks []Block, size int, opts ...VersionOption) (Page, Version, error)
 	// AddVersionAsOwner adds the next version of page id, which the CALLER
 	// OWNS (owner_id is the principal's user: a team's page, or another
 	// person's, is ErrNotFound), and makes it current — a script of the
 	// owner's holding their personal token, which is no creator. A title of
-	// "" keeps the page's. Under the page row's lock it checks
+	// "" keeps the current version's. Under the page row's lock it checks
 	// o.IfVersion (*StaleVersionError); then, ALWAYS, it makes the page
 	// rolling for good and drops its oldest unreferenced version at
 	// MaxRollingVersions (rollingDrop) — ErrTooMany only when every older
@@ -84,7 +85,8 @@ type Store interface {
 	// first (by when each was made). Nothing, and no query, for an s that
 	// names no session (SessionRef.Valid).
 	SessionPages(ctx context.Context, s SessionRef) ([]Summary, error)
-	// Versions is page id's versions, newest first, without their blocks:
+	// Versions is page id's versions, newest first, without their blocks (or
+	// the page's Preview):
 	// every one (up to MaxRollingVersions) — a caller that draws them cuts
 	// the list (VersionListLimit).
 	Versions(ctx context.Context, id int64) ([]Version, error)
@@ -279,12 +281,12 @@ func (s *PGStore) LinksReusable() bool { return s.seal != nil }
 func sys(ctx context.Context) context.Context { return authz.System(ctx) }
 
 const pageCols = `p.id, p.owner_id, p.title, p.current_version, coalesce(p.agent_id, 0), p.mirror_host, coalesce(p.mirror_session, ''), coalesce(p.mirror_tmux_session, ''), coalesce(p.mirror_window, ''), p.creator_label, coalesce(p.created_by_user, 0),
-	(p.created_by_user IS NOT NULL AND public.muster_is_team_member(p.owner_id, p.created_by_user)), p.created_at, p.updated_at, coalesce(p.api_token_id, 0)`
+	(p.created_by_user IS NOT NULL AND public.muster_is_team_member(p.owner_id, p.created_by_user)), p.created_at, p.updated_at, coalesce(p.api_token_id, 0), p.preview`
 
 func scanPage(row pgx.Row, extra ...any) (Page, error) {
 	var p Page
 	dest := append([]any{&p.ID, &p.OwnerID, &p.Title, &p.CurrentVersion, &p.Creator.AgentID, &p.Creator.MirrorHost, &p.Creator.MirrorSession, &p.Creator.MirrorTmuxSession, &p.Creator.MirrorWindow, &p.Creator.Label,
-		&p.Creator.ByUser, &p.CreatorInTeam, &p.CreatedAt, &p.UpdatedAt, &p.Creator.APITokenID}, extra...)
+		&p.Creator.ByUser, &p.CreatorInTeam, &p.CreatedAt, &p.UpdatedAt, &p.Creator.APITokenID, &p.Preview}, extra...)
 	err := row.Scan(dest...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Page{}, ErrNotFound
@@ -321,19 +323,21 @@ func (s *PGStore) inTx(ctx context.Context, fn func(pgx.Tx) error) error {
 	return tx.Commit(ctx)
 }
 
-// insertVersion writes version v of page, as c. What x leaves nil is kept from
-// the version that is current now: every caller holds the page row's lock (or
-// has just made the page, which has none) and moves current_version only
-// after.
+// insertVersion writes version v of page, as c. A title of "", and what x
+// leaves nil, are kept from the version that is current now: every caller
+// holds the page row's lock (or has just made the page, which has none) and
+// moves current_version only after. So the title kept is the one the page's
+// readers see, never pages.title, which after a rollback is still the last
+// one published; the caller writes the version's there.
 func insertVersion(ctx context.Context, tx pgx.Tx, c Creator, page int64, v int, title string, x versionExtras, blocks []Block, size int, by string) (Version, error) {
-	out := Version{PageID: page, Version: v, Title: title, CreatedBy: by}
+	out := Version{PageID: page, Version: v, CreatedBy: by}
 	var kept []byte
 	var keptSize int
-	err := tx.QueryRow(ctx, `SELECT v.summary, v.cover, v.preview, v.preview_video, v.preview_video_width, v.preview_video_height,
+	err := tx.QueryRow(ctx, `SELECT v.title, v.summary, v.cover, p.preview, v.preview_video, v.preview_video_width, v.preview_video_height,
 			CASE WHEN $2 THEN v.blocks END, v.size_bytes
 		FROM page_versions v JOIN pages p ON p.id = v.page_id AND p.owner_id = v.owner_id
 		WHERE v.page_id = $1 AND v.version = p.current_version`, page, x.currentBlocks).
-		Scan(&out.Summary, &out.Cover, &out.Preview, &out.PreviewVideo.ID, &out.PreviewVideo.Width, &out.PreviewVideo.Height, &kept, &keptSize)
+		Scan(&out.Title, &out.Summary, &out.Cover, &out.Preview, &out.PreviewVideo.ID, &out.PreviewVideo.Width, &out.PreviewVideo.Height, &kept, &keptSize)
 	if err != nil && (x.currentBlocks || !errors.Is(err, pgx.ErrNoRows)) {
 		return Version{}, err
 	}
@@ -342,8 +346,16 @@ func insertVersion(ctx context.Context, tx pgx.Tx, c Creator, page int64, v int,
 			*f.to = *f.given
 		}
 	}
+	if title != "" {
+		out.Title = title
+	}
 	if x.video != nil {
 		out.PreviewVideo = *x.video
+	}
+	if x.preview != nil {
+		if _, err := tx.Exec(ctx, `UPDATE pages SET preview = $2 WHERE id = $1`, page, out.Preview); err != nil {
+			return Version{}, err
+		}
 	}
 	enc := kept
 	if x.currentBlocks {
@@ -357,9 +369,9 @@ func insertVersion(ctx context.Context, tx pgx.Tx, c Creator, page int64, v int,
 	}
 	out.Blocks, out.SizeBytes = blocks, size
 	err = tx.QueryRow(ctx, `INSERT INTO page_versions (page_id, version, title, blocks, size_bytes, created_by, summary, cover,
-			preview, preview_video, preview_video_width, preview_video_height)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) RETURNING id, created_at`, page, v, title, enc, size, by, out.Summary, out.Cover,
-		out.Preview, out.PreviewVideo.ID, out.PreviewVideo.Width, out.PreviewVideo.Height).Scan(&out.ID, &out.CreatedAt)
+			preview_video, preview_video_width, preview_video_height)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id, created_at`, page, v, out.Title, enc, size, by, out.Summary, out.Cover,
+		out.PreviewVideo.ID, out.PreviewVideo.Width, out.PreviewVideo.Height).Scan(&out.ID, &out.CreatedAt)
 	if err != nil {
 		return out, err
 	}
@@ -508,7 +520,7 @@ func (s *PGStore) AddVersion(ctx context.Context, c Creator, id int64, title str
 			return err
 		}
 		p, err = scanPage(tx.QueryRow(ctx, `UPDATE pages p SET current_version = $2, title = $3, updated_at = now() WHERE p.id = $1 RETURNING `+pageCols,
-			id, last+1, title))
+			id, last+1, v.Title))
 		return err
 	})
 	if err != nil {
@@ -546,14 +558,11 @@ func (s *PGStore) AddVersionAsOwner(ctx context.Context, id int64, title string,
 		if err := rollingDrop(ctx, tx, id, held); err != nil {
 			return err
 		}
-		if title == "" {
-			title = p.Title
-		}
 		if v, err = insertVersion(ctx, tx, Creator{AsOwner: p.OwnerID}, id, last+1, title, versionExtras{summary: o.Summary, cover: o.Cover, preview: o.Preview, video: o.PreviewVideo, currentBlocks: o.CurrentBlocks}, blocks, size, truncate(o.By, 200)); err != nil {
 			return err
 		}
 		p, err = scanPage(tx.QueryRow(ctx, `UPDATE pages p SET current_version = $2, title = $3, updated_at = now(),
-			rolling_versions = true WHERE p.id = $1 RETURNING `+pageCols, id, last+1, title))
+			rolling_versions = true WHERE p.id = $1 RETURNING `+pageCols, id, last+1, v.Title))
 		return err
 	})
 	if err != nil {
@@ -788,7 +797,7 @@ func (s *PGStore) SessionPages(ctx context.Context, x SessionRef) ([]Summary, er
 
 // Versions lists a page's versions without their blocks.
 func (s *PGStore) Versions(ctx context.Context, id int64) ([]Version, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, page_id, version, title, summary, cover, preview, preview_video, preview_video_width, preview_video_height,
+	rows, err := s.pool.Query(ctx, `SELECT id, page_id, version, title, summary, cover, preview_video, preview_video_width, preview_video_height,
 			size_bytes, created_by, created_at
 		FROM page_versions WHERE page_id = $1 ORDER BY version DESC`, id)
 	if err != nil {
@@ -798,7 +807,7 @@ func (s *PGStore) Versions(ctx context.Context, id int64) ([]Version, error) {
 	var out []Version
 	for rows.Next() {
 		var v Version
-		if err := rows.Scan(&v.ID, &v.PageID, &v.Version, &v.Title, &v.Summary, &v.Cover, &v.Preview, &v.PreviewVideo.ID, &v.PreviewVideo.Width, &v.PreviewVideo.Height,
+		if err := rows.Scan(&v.ID, &v.PageID, &v.Version, &v.Title, &v.Summary, &v.Cover, &v.PreviewVideo.ID, &v.PreviewVideo.Width, &v.PreviewVideo.Height,
 			&v.SizeBytes, &v.CreatedBy, &v.CreatedAt); err != nil {
 			return nil, wrap("versions", err)
 		}
@@ -811,7 +820,7 @@ func (s *PGStore) Versions(ctx context.Context, id int64) ([]Version, error) {
 func (s *PGStore) Version(ctx context.Context, id int64, v int) (Version, error) {
 	var out Version
 	var raw []byte
-	err := s.pool.QueryRow(ctx, `SELECT v.id, v.page_id, v.version, v.title, v.summary, v.cover, v.preview, v.preview_video, v.preview_video_width, v.preview_video_height,
+	err := s.pool.QueryRow(ctx, `SELECT v.id, v.page_id, v.version, v.title, v.summary, v.cover, p.preview, v.preview_video, v.preview_video_width, v.preview_video_height,
 			v.blocks, v.size_bytes, v.created_by, v.created_at
 		FROM page_versions v JOIN pages p ON p.id = v.page_id AND p.owner_id = v.owner_id
 		WHERE v.page_id = $1 AND v.version = CASE WHEN $2::int = 0 THEN p.current_version ELSE $2::int END`, id, v).

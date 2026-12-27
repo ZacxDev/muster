@@ -336,7 +336,7 @@ var (
 )
 
 const pagePreviewPublic = " Once the page has a live link, the link's preview in any chat (Slack, Discord, iMessage, …) shows a picture from the page (its cover, or the first image it shows) " +
-	"with the title, and chat apps keep their copy even after the link is revoked. preview: \"title\" keeps every image out of it. The result's preview_shows says what will be seen."
+	"with the title, and chat apps keep their copy even after the link is revoked. preview: \"title\" keeps every image out of it, for every version of the page, one your owner switches back to included. The result's preview_shows says what will be seen."
 
 // pageSummaryDescription tells an agent what a page's summary is for, and
 // that it is public.
@@ -770,24 +770,24 @@ func (s *Server) toolPageUpdate(ctx context.Context, caller toolCaller, c pages.
 	if bad != "" {
 		return bad
 	}
-	id, title := in.id, in.title
+	id := in.id
 	if id <= 0 {
 		return toolErr("page_id is required: the id page_create returned")
 	}
-	if title == "" || in.extras.PreviewVideo != nil {
-		p, err := s.ext.Pages.PageFor(ctx, c, id)
-		if err != nil {
+	if in.extras.PreviewVideo != nil {
+		// A page that is not c's is said to be so before its asset is.
+		if _, err := s.ext.Pages.PageFor(ctx, c, id); err != nil {
 			return pageToolRefusal("read", id, err)
-		}
-		if title == "" {
-			title = p.Title
 		}
 	}
 	video, notes, err := s.pagePreviewVideo(ctx, c, id, in.extras.PreviewVideo)
 	if err != nil {
 		return toolErr("%s", err)
 	}
-	p, v, err := s.ext.Pages.AddVersion(ctx, c, id, title, in.blocks, in.size, s.pageVersionOptions(ctx, caller, in.extras, video, in.blocks)...)
+	// 🔴 NO TITLE GIVEN IS PASSED ON AS NONE: the store keeps the current
+	// version's, read under the page's lock. One read here could be another
+	// publish's by the time it is written.
+	p, v, err := s.ext.Pages.AddVersion(ctx, c, id, in.title, in.blocks, in.size, s.pageVersionOptions(ctx, caller, in.extras, video, in.blocks)...)
 	if err != nil {
 		if !errors.Is(err, pages.ErrNotFound) && !errors.Is(err, pages.ErrTooMany) {
 			s.logger.Printf("pages: update %d by %s: %v", id, c.Label, err)
@@ -903,6 +903,7 @@ func (s *Server) toolPageGet(ctx context.Context, c pages.Creator, owners bool, 
 			current = v
 		}
 	}
+	current.Preview = p.Preview // the page's, not in the list
 	extras := pageExtrasView(current)
 	ls := make([]map[string]any, 0, len(links))
 	for _, l := range links {
@@ -914,7 +915,7 @@ func (s *Server) toolPageGet(ctx context.Context, c pages.Creator, owners bool, 
 		"responses": len(resps), "assets": av, "asset_bytes": abytes, "preview_url": s.pageViewURL(p.ID),
 		"note": "A link's url is never shown here: page_share_request gave it (a pending link's only once; where links go live at once, page_share_request returns the page's reusable link again). A hash-only link you no longer have the url of cannot be recovered — ask for a new one and revoke the old. preview_url is the owner's view: your owner's own view of the page, signed in."}
 	// What a chat shows of its link: the version again, with its blocks.
-	if shows, err := s.pagePreviewAt(rctx, id, p.CurrentVersion); err != nil {
+	if shows, err := s.pagePreviewNow(rctx, p); err != nil {
 		s.logger.Printf("pages: get %d: what its preview shows: %v", id, err)
 	} else {
 		out["preview_shows"] = shows.view()
@@ -1064,7 +1065,7 @@ func (s *Server) toolPageShareRequest(ctx context.Context, c toolCaller, creator
 
 // withShareShows adds what a chat shows of page p's link to a share's result.
 func (s *Server) withShareShows(ctx context.Context, p pages.Page, out map[string]any) map[string]any {
-	if shows, err := s.pagePreviewAt(ctx, p.ID, p.CurrentVersion); err != nil {
+	if shows, err := s.pagePreviewNow(ctx, p); err != nil {
 		s.logger.Printf("pages: page %d: what its preview shows: %v", p.ID, err)
 	} else {
 		out["preview_shows"] = shows.view()

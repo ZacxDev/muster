@@ -195,8 +195,8 @@ type OwnerPublish struct {
 	Summary *string
 	// Cover is the version's, as WithCover: nil keeps the current one.
 	Cover *string
-	// Preview and PreviewVideo are the version's, as WithPreview and
-	// WithPreviewVideo: nil keeps the current one.
+	// Preview is the page's, as WithPreview, and PreviewVideo the version's,
+	// as WithPreviewVideo: nil keeps the current one.
 	Preview      *string
 	PreviewVideo *PreviewVideo
 	// CurrentBlocks publishes the current version's blocks again, as
@@ -228,8 +228,9 @@ func WithCover(id *string) VersionOption {
 	return func(x *versionExtras) { x.cover = id }
 }
 
-// WithPreview sets what the version's link preview is made of (CleanPreview's
-// output). nil, like no option at all, keeps the page's current version's.
+// WithPreview sets, with the version, what the PAGE's link preview is made of
+// (CleanPreview's output), for this version and every other. nil, like no
+// option at all, leaves it.
 func WithPreview(p *string) VersionOption {
 	return func(x *versionExtras) { x.preview = p }
 }
@@ -411,6 +412,11 @@ type Page struct {
 	CreatorInTeam bool
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
+	// Preview is what its share link's preview is made of: "" a picture from
+	// the page, PreviewTitle nothing from it. 🔴 THE PAGE'S, NOT A VERSION'S:
+	// whoever turned the picture off meant every version, so a rollback to one
+	// from before must not show it.
+	Preview string
 }
 
 // MayManage reports whether p may MANAGE page pg: delete it, change its
@@ -478,8 +484,9 @@ type Version struct {
 	// embed (embed.go) and in a share link's preview (preview.go), "" for
 	// none. 🔴 PUBLIC while the page has a live link.
 	Cover string
-	// Preview is what its share link's preview is made of: "" a picture from
-	// the page, PreviewTitle nothing from it.
+	// Preview is the PAGE's (Page.Preview) as it was when this was read: one
+	// read gives both, so a preview is never made of a version and another
+	// moment's choice.
 	Preview string
 	// PreviewVideo is the video its author picked for that preview.
 	PreviewVideo PreviewVideo

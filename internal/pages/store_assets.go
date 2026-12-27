@@ -157,7 +157,7 @@ func (s *PGStore) PreviewVideo(ctx context.Context, id int64) (Asset, error) {
 	return scanAsset(s.pool.QueryRow(ctx, `SELECT `+assetCols+` FROM page_assets a
 		JOIN pages p ON p.id = a.page_id AND p.owner_id = a.owner_id
 		JOIN page_versions v ON v.page_id = p.id AND v.owner_id = p.owner_id AND v.version = p.current_version
-		WHERE a.page_id = $1 AND a.public_id = v.preview_video AND v.preview <> $2`, id, PreviewTitle))
+		WHERE a.page_id = $1 AND a.public_id = v.preview_video AND p.preview <> $2`, id, PreviewTitle))
 }
 
 // VersionAssets lists the assets a version refers to.

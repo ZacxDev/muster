@@ -472,8 +472,7 @@ a.mp-embed-chip:hover{border-color:var(--edge);text-decoration:underline}
 const MaxEmbedLineRunes = 160
 
 var (
-	mdCode         = regexp.MustCompile("(?s)```.*?(?:```|$)|`[^`\n]+`")
-	htmlImageShown = regexp.MustCompile(`(?i)<img\b[^>]*?\ssrc\s*=\s*["']?(?:asset:([A-Za-z0-9_-]{22})|data:image/(?:png|jpeg|webp|gif);base64,([A-Za-z0-9+/]+={0,2}))["'\s>]`)
+	mdCode = regexp.MustCompile("(?s)```.*?(?:```|$)|`[^`\n]+`")
 	// renderedWords are the renderer's paragraphs and list items, whole.
 	renderedWords = regexp.MustCompile(`(?s)<p class="my-1">(.*?)</p>|<li>(.*?)</li>`)
 	renderedTag   = regexp.MustCompile(`<[^>]*>`)
@@ -538,8 +537,10 @@ func embedCut(s string) string {
 }
 
 // EmbedImage is the first picture a page shows — in markdown, a callout, a
-// section, a gallery or an html block's <img> — as one of its assets (types
-// is each one's type; a video is no picture) or as the base64 of one inline.
+// section, a gallery or an <img> an html block does not hide (shownImages) —
+// as one of its assets (types is each one's type; a video is no picture) or as
+// the base64 of one inline. An embed's picture and a link preview's are both
+// this.
 // Both "" for none: a picture on another host is never fetched.
 func EmbedImage(blocks []Block, types map[string]string) (asset, data string) {
 	inText := func(s string) bool {
@@ -581,10 +582,16 @@ func EmbedImage(blocks []Block, types map[string]string) (asset, data string) {
 				}
 			}
 		case BlockHTML:
-			for _, m := range htmlImageShown.FindAllStringSubmatch(b.HTML, -1) {
-				if IsImage(types[m[1]]) || (m[2] != "" && dataImageDecodes(m[2])) {
-					return m[1], m[2]
+			shownImages(b.HTML, func(src string) bool {
+				if galleryAssetPattern.MatchString(src) && IsImage(types[strings.TrimPrefix(src, AssetScheme)]) {
+					asset = strings.TrimPrefix(src, AssetScheme)
+				} else if m := htmlInlineImage.FindStringSubmatch(src); m != nil && dataImageDecodes(m[1]) {
+					data = m[1]
 				}
+				return asset == "" && data == ""
+			})
+			if asset != "" || data != "" {
+				return asset, data
 			}
 		}
 	}
