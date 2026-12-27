@@ -67,6 +67,9 @@ async function open(browser: Browser, s: Size): Promise<[BrowserContext, Page, s
   const ctx = await browser.newContext({ viewport: s.viewport, baseURL: origin, hasTouch: s.touch, isMobile: s.touch });
   const page = await ctx.newPage();
   await signIn(page, origin);
+  // Off the screen sign-in lands on: it has an event stream of its own,
+  // which on a slow machine opens only now, and is not the menu's.
+  await page.goto('about:blank');
   const asked: string[] = [];
   page.on('request', (r) => asked.push(new URL(r.url()).pathname));
   await page.goto(`/pages/${seeded.long}/view`);
