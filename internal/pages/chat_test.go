@@ -352,7 +352,7 @@ func TestAChatsSDKAndKeys(t *testing.T) {
 	doc := Content(v, RenderOptions{})
 	for _, want := range []string{
 		"function chatShow(x,keep){", "function chatSent(sec,sub){", ".mp-chat-draft .mp-chat-bubble{background:transparent;color:var(--fg);border:2px dashed var(--accent)}",
-		` gal();rev();chat();toc();keyHints();`,
+		` gal();rev();chat();large();toc();keyHints();`,
 		`if(kind==="chat"){var cd={decision:submitter&&submitter.value||""};if(cd.decision==="feedback")cd.feedback=form.elements.feedback?form.elements.feedback.value:"";return cd;}`,
 		`if(!sub&&kind==="chat"&&t.getAttribute("name")==="feedback")sub=form.querySelector('button[name="decision"][value="feedback"]');`,
 		`if(ok){say("Sent. Thank you.");form.reset();if(decides(kind))decided(sec,sub,kind);next(sec);}`,

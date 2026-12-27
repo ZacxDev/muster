@@ -136,7 +136,7 @@ function show(){
  ASSETS.forEach(function(a){BLOCKS=BLOCKS.split("asset:"+a).join(datas[a]||ph(a));});
  shown=true;var r=D.createRange();r.selectNodeContents(m);var fr=r.createContextualFragment(BLOCKS);inline(fr);m.appendChild(fr);
  ASSETS.forEach(function(a){if(kind(a)==="script"||kind(a)==="style"||datas[a])return;if(urls[a])fill(a);else if(settled[a])mark(a,"failed");else mark(a,"loading");});
- gal();rev();chat();toc();keyHints();mics();
+ gal();rev();chat();large();toc();keyHints();mics();
  R(DE,D,[new EV("DOMContentLoaded",{bubbles:true})]);
  if(R(gRS,D,[])==="complete")R(DE,W,[new EV("load")]);
  scrollToY();
@@ -456,6 +456,7 @@ function chatSent(sec,sub){
  var fb=sec.querySelector("[data-muster-chat-feedback]");
  if(fb&&sub&&sub.value==="feedback")chatNote(fb,false);
 }
+function large(){}
 
 // FIELD DICTATION (field_dictate.go): the owner's microphone on each text box.
 var dOn=false,dCur=null,MICS="\u003csvg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" data-mic-idle\u003e\u003crect x=\"9\" y=\"2\" width=\"6\" height=\"12\" rx=\"3\"/\u003e\u003cpath d=\"M5 10v1a7 7 0 0 0 14 0v-1\"/\u003e\u003cpath d=\"M12 18v4\"/\u003e\u003c/svg\u003e\u003csvg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\" data-mic-check\u003e\u003cpath d=\"M5 12.5l4.5 4.5L19 7.5\"/\u003e\u003c/svg\u003e",SENDL="Transcribe \u0026 send";

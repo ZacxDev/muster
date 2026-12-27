@@ -188,6 +188,11 @@ func Content(v Version, o RenderOptions) string {
 		blocks.WriteString("\n")
 	}
 	drawn := o.embeds.finish(blocks.String())
+	// The blocks' styles its large embeds use, beside its own.
+	large, fleet, chat := len(o.embeds.drew) > 0, HasFleet(v.Blocks), HasChat(v.Blocks)
+	for _, r := range o.embeds.drew {
+		fleet, chat = fleet || r.Fleet, chat || r.Chat
+	}
 	var b strings.Builder
 	b.WriteString("<!doctype html>\n<html lang=\"en\" class=\"" + contentThemeClass + "\"><head><meta charset=\"utf-8\">" +
 		"<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
@@ -198,18 +203,21 @@ func Content(v Version, o RenderOptions) string {
 	if HasReview(v.Blocks) {
 		b.WriteString("\n" + reviewCSS)
 	}
-	if HasChat(v.Blocks) {
+	if chat {
 		b.WriteString("\n" + chatCSS)
 	}
-	if HasDisplay(v.Blocks) || HasFleet(v.Blocks) {
+	if HasDisplay(v.Blocks) || fleet || large {
 		// The fleet blocks use its .mp-sr too.
 		b.WriteString("\n" + displayCSS)
 	}
-	if HasFleet(v.Blocks) {
+	if fleet {
 		b.WriteString("\n" + fleetCSS)
 	}
 	if len(o.embeds.held) > 0 {
 		b.WriteString("\n" + embedCSS)
+	}
+	if large {
+		b.WriteString("\n" + readCSS)
 	}
 	if !HasHTML(v.Blocks) {
 		// The owner's field microphones (field_dictate.go): never on a
@@ -814,7 +822,7 @@ function show(){
  ASSETS.forEach(function(a){BLOCKS=BLOCKS.split("asset:"+a).join(datas[a]||ph(a));});
  shown=true;var r=D.createRange();r.selectNodeContents(m);var fr=r.createContextualFragment(BLOCKS);inline(fr);m.appendChild(fr);
  ASSETS.forEach(function(a){if(kind(a)==="script"||kind(a)==="style"||datas[a])return;if(urls[a])fill(a);else if(settled[a])mark(a,"failed");else mark(a,"loading");});
- gal();rev();chat();toc();keyHints();mics();
+ gal();rev();chat();large();toc();keyHints();mics();
  R(DE,D,[new EV("DOMContentLoaded",{bubbles:true})]);
  if(R(gRS,D,[])==="complete")R(DE,W,[new EV("load")]);
  scrollToY();
@@ -1099,6 +1107,7 @@ R(AEL,W,["submit",function(ev){if(landing(ev.submitter)||landing(R(gFocus,D,[]))
 ` + galleryJS(v) + `
 ` + reviewJS(v) + `
 ` + chatJS(v) + `
+` + largeJS(blocks) + `
 ` + fieldMicJS(v) + `
 // THE JUMP LIST (docs/pages.md "On this page"). A page with three or more
 // headings — a markdown block's ## (never one inside a review's body) and a

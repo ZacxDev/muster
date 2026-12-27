@@ -93,7 +93,7 @@ func TestTheContentCarriesTheFrameMicOnlyWithoutAnHTMLBlock(t *testing.T) {
 	}}, RenderOptions{})
 	for _, want := range []string{
 		`if(d.op==="dictate"&&d.id===undefined){dictate(d);return;}`,
-		`gal();rev();chat();toc();keyHints();mics();`,
+		`gal();rev();chat();large();toc();keyHints();mics();`,
 		`D.querySelectorAll("section[data-muster-component] textarea")`,
 		`R(PM,port,[{muster:1,op:"dictate",toggle:true}]);`,
 		`if(ev.isTrusted!==true||!port||!dOn||b.disabled)return;`,

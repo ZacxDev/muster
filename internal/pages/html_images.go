@@ -14,26 +14,46 @@ import (
 var htmlInlineImage = regexp.MustCompile(`(?i)^data:image/(?:png|jpeg|webp|gif);base64,([A-Za-z0-9+/]+={0,2})$`)
 
 // shownImages calls each with the address of every <img> of an html block that
-// the block itself does not hide, in order, until it says stop. Hidden is: in a
-// comment, a script, a style, a noscript, a text box or a template; marked
-// hidden or display:none by its own attributes, or inside something that is.
-// What a stylesheet's rule or a script hides cannot be known without running
-// the page (docs/pages.md says so).
+// the block itself does not hide (walkShown), in order, until it says stop.
+func shownImages(block string, each func(src string) (more bool)) {
+	walkShown(block, nil, func(t shownPart) bool {
+		return t.name != "img" || each(t.src)
+	})
+}
+
+// shownPart is a piece of an html block it does not hide: words, or a tag.
+type shownPart struct {
+	text string // words, when name is ""
+	name string
+	end  bool
+	// src, alt and href are a start tag's own.
+	src, alt, href string
+}
+
+// walkShown calls each with every piece of an html block that the block itself
+// does not hide, in order, until it says stop. Hidden is: in a comment, a
+// script, a style, a noscript, a text box or a template; marked hidden or
+// display:none by its own attributes, or inside something that is; or in an
+// element of silent. What a stylesheet's rule or a script hides cannot be
+// known without running the page (docs/pages.md says so).
 //
-// 🔴 IT ERRS TOWARDS HIDDEN. The one harm is showing a picture nobody was
-// shown, so where tags are misnested, and a browser might or might not have
-// closed the hidden element, it is still open here.
+// 🔴 IT ERRS TOWARDS HIDDEN. The one harm is showing what nobody was shown, so
+// where tags are misnested, and a browser might or might not have closed the
+// hidden element, it is still open here.
 //
 // It reads tags, and builds no tree: a browser's tree of 512 KiB someone wrote
 // can be made thousands of times larger than its text, and this may run for a
 // stranger's request.
-func shownImages(block string, each func(src string) (more bool)) {
+func walkShown(block string, silent map[string]bool, each func(shownPart) (more bool)) {
 	z := html.NewTokenizer(strings.NewReader(block))
 	var in hiddenPart
 	drawing := 0 // open <svg> and <math>, where <x/> closes itself
 	for {
 		kind := z.Next()
 		if kind == html.ErrorToken {
+			return
+		}
+		if kind == html.TextToken && len(in.open) == 0 && !each(shownPart{text: string(z.Text())}) {
 			return
 		}
 		if kind != html.StartTagToken && kind != html.SelfClosingTagToken && kind != html.EndTagToken {
@@ -46,22 +66,30 @@ func shownImages(block string, each func(src string) (more bool)) {
 			if foreign {
 				drawing = max(0, drawing-1)
 			}
+			hidden := len(in.open) > 0
 			in.end(name)
+			if !hidden && !each(shownPart{name: name, end: true}) {
+				return
+			}
 			continue
 		}
-		var src []byte
-		hides, seen := name == "template" || name == "noscript", map[string]bool{}
+		t := shownPart{name: name}
+		hides, seen := silent[name] || name == "template" || name == "noscript", map[string]bool{}
 		for more {
 			var k, v []byte
 			k, v, more = z.TagAttr()
 			key := string(k)
-			if key != "src" && key != "hidden" && key != "style" || seen[key] {
+			if key != "src" && key != "alt" && key != "href" && key != "hidden" && key != "style" || seen[key] {
 				continue // the first of a name counts, as in a browser
 			}
 			seen[key] = true
 			switch key {
 			case "src":
-				src = v
+				t.src = strings.TrimSpace(string(v))
+			case "alt":
+				t.alt = string(v)
+			case "href":
+				t.href = string(v)
 			case "hidden":
 				hides = true
 			case "style":
@@ -73,7 +101,7 @@ func shownImages(block string, each func(src string) (more bool)) {
 		if foreign && !closes {
 			drawing++
 		}
-		if name == "img" && !hides && len(in.open) == 0 && !each(strings.TrimSpace(string(src))) {
+		if !hides && len(in.open) == 0 && !each(t) {
 			return
 		}
 	}

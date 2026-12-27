@@ -127,6 +127,10 @@ type pageState struct {
 	videoReads drawTurns
 	// embeds is what embeds of pages show of them (page_embeds.go).
 	embeds pageEmbedArts
+	// readings is the content of pages that others show large, and
+	// readPictures its pictures (page_embeds.go).
+	readings     keptCache[*pages.Reading]
+	readPictures keptCache[readPicture]
 }
 
 // pagesOn reports whether pages are served here: a store, and the registry

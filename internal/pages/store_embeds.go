@@ -36,8 +36,8 @@ type EmbedSource struct {
 	Version int
 	Cover   string
 	Blocks  []Block
-	// Images are the version's image assets.
-	Images []Asset
+	// Media are the version's image, video and audio assets.
+	Media []Asset
 }
 
 // SameCreator reports whether whoever made page a may read page b with the
@@ -100,7 +100,7 @@ func (s *PGStore) EmbedSources(ctx context.Context, ids []int64, each func(Embed
 	rows, err := s.pool.Query(ctx, `SELECT v.page_id, v.version, v.cover, v.blocks,
 		coalesce((SELECT jsonb_agg(jsonb_build_object('PublicID', a.public_id, 'ContentType', a.content_type, 'Size', a.size_bytes, 'PageID', a.page_id))
 			FROM page_version_assets r JOIN page_assets a ON a.page_id = r.page_id AND a.public_id = r.asset_id AND a.owner_id = r.owner_id
-			WHERE r.page_id = v.page_id AND r.version = v.version AND a.content_type LIKE 'image/%'), '[]'::jsonb)
+			WHERE r.page_id = v.page_id AND r.version = v.version AND a.content_type ~ '^(image|video|audio)/'), '[]'::jsonb)
 		FROM pages p
 		JOIN page_versions v ON v.page_id = p.id AND v.owner_id = p.owner_id AND v.version = p.current_version
 		WHERE p.id = ANY($1::bigint[])`, ids)
@@ -110,11 +110,11 @@ func (s *PGStore) EmbedSources(ctx context.Context, ids []int64, each func(Embed
 	defer rows.Close()
 	for rows.Next() {
 		var x EmbedSource
-		var blocks, images []byte
-		if err := rows.Scan(&x.PageID, &x.Version, &x.Cover, &blocks, &images); err != nil {
+		var blocks, media []byte
+		if err := rows.Scan(&x.PageID, &x.Version, &x.Cover, &blocks, &media); err != nil {
 			return wrap("embed sources", err)
 		}
-		if err := errors.Join(json.Unmarshal(blocks, &x.Blocks), json.Unmarshal(images, &x.Images)); err != nil {
+		if err := errors.Join(json.Unmarshal(blocks, &x.Blocks), json.Unmarshal(media, &x.Media)); err != nil {
 			return wrap("embed sources", err)
 		}
 		each(x)

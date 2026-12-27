@@ -145,7 +145,7 @@ func pageBlocksSchema() map[string]any {
 			"(one left out shows text), and the page draws ONE language switch for every chat (its chats and reviews together name at most " + strconv.Itoa(pages.MaxReviewVariants) + " different variants). decisions is a subset of approve, feedback and dont_reply (default all three), " +
 			"decision_labels their button words ({\"approve\":\"Approve & send\",\"feedback\":\"Feedback / question\",\"dont_reply\":\"Don't reply\"}); Approve and Don't reply send on ONE press, " +
 			"Feedback opens a note with its own Send (submit_label); page_responses then has {decision, feedback?}, one response per press (a later press adds another: take the newest per component). " +
-			"{type:\"page\", page, size?} — another of your pages, embedded: page its page_id; size medium (the default: a card with its picture, title, summary and when it was updated) or small (one row with its title and summary); " +
+			"{type:\"page\", page, size?} — another of your pages, embedded: page its page_id; size medium (the default: a card with its picture, title, summary and when it was updated), small (one row with its title and summary) or large (its content, to read in place: nothing in it can be answered there; at most " + strconv.Itoa(pages.MaxLargeEmbeds) + " a page, the rest are medium); " +
 			"{type:\"html\", html} — your own HTML and <script>, run in a locked-down frame (no network requests, and it is shown only inside muster's share page); it saves data with " +
 			"muster.submit(data) and files with muster.upload(file) (each returns a Promise), and reads muster.page {title, version}. " +
 			"The page is drawn full width in the server's dark theme; style html with its CSS variables, never colour literals for backgrounds or text: " +
@@ -183,7 +183,7 @@ func pageBlocksSchema() map[string]any {
 				"submit_label": strProp("The component's button text."),
 				"comment":      map[string]any{"type": "boolean"},
 				"page":         intProp("A page block's: the page_id of the page to embed, one you made.", 1, 1<<53),
-				"size":         map[string]any{"type": "string", "enum": []string{pages.EmbedSmall, pages.EmbedMedium}, "description": "A page block's size (medium when omitted)."},
+				"size":         map[string]any{"type": "string", "enum": []string{pages.EmbedSmall, pages.EmbedMedium, pages.EmbedLarge}, "description": "A page block's size (medium when omitted; large shows the page's content)."},
 				"items": map[string]any{"type": "array", "maxItems": pages.MaxReviewItems, "description": "A gallery's images (asset, caption?, group?; at most " +
 					strconv.Itoa(pages.MaxGalleryItems) + "), a review's items (id, title, body, group?, meta?; at most " + strconv.Itoa(pages.MaxReviewItems) + "), " +
 					"a stats block's tiles (value, label, change?, tone?; at most " + strconv.Itoa(pages.MaxStatsItems) + ") or a sections block's sections (title, text, open?; at most " +

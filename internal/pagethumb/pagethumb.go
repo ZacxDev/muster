@@ -199,13 +199,23 @@ func pixelAt(img image.Image) func(x, y int) color.RGBA64 {
 }
 
 func encode(img *image.NRGBA) (string, error) {
+	kind, b, err := encoded(img, 80)
+	if err != nil {
+		return "", err
+	}
+	return dataURI(kind, b), nil
+}
+
+// encoded is img as a PNG when it is transparent and small enough, else as a
+// JPEG at quality.
+func encoded(img *image.NRGBA, quality int) (contentType string, _ []byte, err error) {
 	var b bytes.Buffer
 	if !img.Opaque() {
 		if err := (&png.Encoder{CompressionLevel: png.BestCompression}).Encode(&b, img); err != nil {
-			return "", err
+			return "", nil, err
 		}
 		if b.Len() <= maxPNG {
-			return dataURI("image/png", b.Bytes()), nil
+			return "image/png", b.Bytes(), nil
 		}
 		b.Reset()
 		flat := image.NewNRGBA(img.Bounds())
@@ -213,10 +223,8 @@ func encode(img *image.NRGBA) (string, error) {
 		draw.Draw(flat, flat.Bounds(), img, image.Point{}, draw.Over)
 		img = flat
 	}
-	if err := jpeg.Encode(&b, img, &jpeg.Options{Quality: 80}); err != nil {
-		return "", err
-	}
-	return dataURI("image/jpeg", b.Bytes()), nil
+	err = jpeg.Encode(&b, img, &jpeg.Options{Quality: quality})
+	return "image/jpeg", b.Bytes(), err
 }
 
 func dataURI(contentType string, b []byte) string {
