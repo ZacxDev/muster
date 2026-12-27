@@ -37,7 +37,7 @@ var featureLinkLedger = map[string]string{
 	"ui/attach.go attachOffControl features.Attachments":                     features.Attachments,
 	"ui/dictate.go dictateOffControl features.Dictation":                     features.Dictation,
 	"ui/components.go featureOffNavLink feature":                             "", // its callers are ledgered below
-	"ui/components.go sidebarIn featureOffNavLink features.Connectors":       features.Connectors,
+	"ui/components.go sidebarRoot featureOffNavLink features.Connectors":     features.Connectors,
 	"api/suggest_account.go accountSuggestSection features.SuggestedReplies": features.SuggestedReplies,
 	"api/credentials.go renderCredentials features.Connectors":               features.Connectors,
 }

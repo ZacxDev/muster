@@ -423,7 +423,7 @@ for (const [size, viewport] of sizes) {
       // 1. One row; the title cut short but there; nothing past the edge.
       const fit = await header.evaluate((h) => {
         const t = h.querySelector('[data-page-title]') as HTMLElement;
-        const items = Array.from(h.querySelectorAll('img, .cr, .sep, [data-page-title], .sess, .chip, form>button')).map((e) => e.getBoundingClientRect());
+        const items = Array.from(h.querySelectorAll('.mn, img, .cr, .sep, [data-page-title], .sess, .chip, form>button')).map((e) => e.getBoundingClientRect());
         return {
           doc: document.documentElement.scrollWidth - window.innerWidth,
           past: items.filter((r) => r.width > 0 && (r.left < 0 || r.right > window.innerWidth + 0.5)).length,

@@ -100,10 +100,11 @@ func TestTheAsksPageFillsTheWidth(t *testing.T) {
 }
 
 // fullWidthPages is every function that writes a nav page with no column cap
-// (navFull), and why. A page joining or leaving without a line here fails
+// (navFull), and why. Each one's cards or rows flow into columns. A page joining or leaving without a line here fails
 // TestTheFullWidthPagesAreEnumerated.
 var fullWidthPages = map[string]string{
 	"renderAsksPage":    "the Asks feed: cards in an auto-fill grid, as many columns as fit (operator decision)",
+	"renderPagesList":   "the Pages list: its rows flow into one to four columns (ui.PagesRowsClass) (operator decision)",
 	"renderAsksHistory": "the Asks History page: its Done feed is the same auto-fill grid of cards",
 }
 

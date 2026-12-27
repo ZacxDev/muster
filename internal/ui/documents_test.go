@@ -237,6 +237,11 @@ var standaloneDocuments = []documentRenderer{
 			return RenderNavDocument(w, NavDocumentView{Title: "Plugins", Feat: Features{}, Main: `<section><h1>Plugins</h1></section>`})
 		},
 	},
+	{
+		fn: "NavFramePage", label: "the sidebar's own document (/ui/nav/frame, framed by a page's view)",
+		render:      func(w io.Writer) error { return RenderNavFrame(w, featuresAllOn, NavPages) },
+		renderEmpty: func(w io.Writer) error { return RenderNavFrame(w, Features{}, "") },
+	},
 }
 
 // taskNotFoundFixtureID is the 404 page's whole input.

@@ -131,6 +131,28 @@ func (s *Server) handleNavWaiting(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// handleNavFrame serves GET ui.NavFramePath: the sidebar as a document of its
+// own (internal/ui nav_frame.go), which a page's own view opens in a frame over
+// itself (internal/pages shell_menu.go), with Pages marked.
+//
+// 🔴 FRAMED BY MUSTER'S OWN ORIGIN ONLY (allowSameOriginFrame). A page's
+// content is sandboxed, so its origin is opaque and not 'self': it can frame
+// this neither directly nor around the view. A browser opening it on its own
+// (Sec-Fetch-Dest) is sent to the Pages screen: alone it is a menu over nothing.
+func (s *Server) handleNavFrame(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "private, no-store")
+	w.Header().Add("Vary", "Sec-Fetch-Dest")
+	if d := r.Header.Get("Sec-Fetch-Dest"); d != "" && d != "iframe" {
+		http.Redirect(w, r, ui.PagesPath, http.StatusFound)
+		return
+	}
+	allowSameOriginFrame(w, "")
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := ui.RenderNavFrame(w, s.shellFeatures(r.Context()), ui.NavPages); err != nil {
+		s.logger.Printf("nav frame: render: %v", err)
+	}
+}
+
 // homeTarget is where home — `/`, and GET /agents — sends the viewer, "" for
 // nowhere (the onboarding page, handleAgentsHome):
 //

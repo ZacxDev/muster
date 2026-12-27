@@ -1654,7 +1654,16 @@ muster's own components can be answered without the mouse, on any page:
   Enter ranks it; the badge then ignores a press of itself for the same
   half second, and Ctrl+Enter still saves at once.
 
-Your header starts with **breadcrumbs** where the instance's name would be:
+Your header starts with the **menu button** (☰) every other screen has. It
+opens the same sidebar over the page, at every width; the ✕, a tap beside it
+or Escape closes it. The sidebar is loaded on the first tap, in a frame of
+muster's own (`/ui/nav/frame`), never while you only read, and the page cannot
+read, open or move it. A link's viewer has no menu button, nor has the page
+opened in a session's panel, which already sits beside the sidebar. On a phone
+the instance's logo makes room for the title (the sidebar shows it), and the
+session button below is its icon alone.
+
+After it come **breadcrumbs** where the instance's name would be:
 **Pages ▾ ›**, one button that opens the [page switcher](#switching-pages)
 (its **All pages** goes to the Pages screen), and on a team's page the team's
 name after it (as words: there is no screen of one team's pages). On a narrow
@@ -1760,6 +1769,9 @@ approval) and **3 replies** (responses). Tapping a row opens [your own
 view](#the-owners-view) of the page; its **⋯** holds **Share**, **Details**
 (the page's screen) and, when the page has its Share link, **Revoke link** and
 **New link**. What the screen is for is behind the **ⓘ** beside its heading.
+The list takes the whole width beside the sidebar, as the Asks page does: its
+rows flow into one column on a phone or tablet and up to four on a very wide
+screen, read left to right.
 
 ### Finding a page
 

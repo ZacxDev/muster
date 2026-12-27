@@ -1012,13 +1012,19 @@ func sidebar(activeTab, currentTab string, hasPanels bool, feat Features) g.Node
 // NavAccount, NavAdmin): the tab links then match nothing and that entry is
 // the one marked.
 func sidebarIn(activeTab, currentTab string, hasPanels bool, feat Features, overlay bool) g.Node {
+	return sidebarRoot(activeTab, currentTab, hasPanels, feat, overlay, skipLink())
+}
+
+// sidebarRoot is sidebarIn with what comes first in it: the document's skip
+// link, or nil in the one document with no content to skip to (nav_frame.go).
+func sidebarRoot(activeTab, currentTab string, hasPanels bool, feat Features, overlay bool, first g.Node) g.Node {
 	pages := navPages(feat)
 	return Div(
 		ID("sidebar-root"),
 		g.Attr("data-open", "false"),
 		g.If(overlay, g.Attr("data-overlay", "")),
 		// The document's first focusable thing (skip_link.go).
-		skipLink(),
+		first,
 		// Backdrop: fades in when open, click closes.
 		Div(
 			ID("sidebar-backdrop"),

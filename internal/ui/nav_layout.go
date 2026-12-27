@@ -118,8 +118,9 @@ type NavDocumentView struct {
 	Narrow bool
 	// Full drops the column's cap (NavDocumentFullClass): the content takes
 	// the whole width beside the side nav, on every screen. ONLY for a page
-	// whose cards flow into as many columns as fit (the Asks page: its feed
-	// is an auto-fill grid, ui.AsksFeedGridClass), never for a page of
+	// whose cards or rows flow into more columns as it widens (the Asks page:
+	// its feed is an auto-fill grid, ui.AsksFeedGridClass; the Pages list: its
+	// rows are one to four columns, ui.PagesRowsClass), never for a page of
 	// sentences. Its ledger is internal/api's TestTheFullWidthPagesAreEnumerated.
 	Full bool
 	// AgentColumn lays the page out in THE AGENT PAGE'S COLUMN

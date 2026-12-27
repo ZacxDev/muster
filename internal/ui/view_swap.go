@@ -33,7 +33,8 @@ import (
 //     the window (a switch adds no history entry). The tab title follows too.
 //   - A link in the framed view that leaves the window navigates the TOP window;
 //     one back to the view underneath just shows it.
-//   - Framing is allowed for these four routes only, and only by this origin
+//   - Framing is allowed for these four routes and the sidebar's own document
+//     (nav_frame.go) only, and only by this origin
 //     (api's allowSameOriginFrame); every other page keeps frame-ancestors
 //     'none'.
 //   - Anything that goes wrong opening the frame (it lands on another page — a

@@ -930,7 +930,10 @@ func (s *Server) renderPagesList(w http.ResponseWriter, r *http.Request, code in
 	b.WriteString(`</section>` + ui.FloatingMenuScriptHTML())
 	// secret: each row's Share carries its page's live link, a bearer
 	// capability, so the screen loads no telemetry (ui.NavDocumentView.Secret).
-	s.writeNavDocument(w, r, code, "Pages", ui.NavPages, true, b.String())
+	//
+	// navFull: its rows flow into columns (ui.PagesRowsClass), so the list
+	// takes the whole width beside the sidebar, as the Asks page's cards do.
+	s.writeNavDocument(w, r, code, "Pages", ui.NavPages, true, b.String(), navFull)
 }
 
 // pagesPanel is the Pages list's mode in a session's Open panel (its Pages
@@ -2054,7 +2057,10 @@ func (s *Server) handlePageView(w http.ResponseWriter, r *http.Request) {
 		crumbs = append(crumbs, pages.Crumb{Label: s.teamNames(ctx, []int64{p.OwnerID})[p.OwnerID]})
 	}
 	sessHref, sessLabel := s.pageSessionLink(ctx, p)
+	menuSrc := ui.NavFramePath
 	if embed {
+		// Nor a menu button: the panel already sits beside the sidebar.
+		menuSrc = ""
 		// Framed in the session's own panel: no button back to the session
 		// it is already in.
 		sessHref, sessLabel = "", ""
@@ -2074,6 +2080,7 @@ func (s *Server) handlePageView(w http.ResponseWriter, r *http.Request) {
 			ShareButton: share.String(), ShareScript: ui.PageShareScript(),
 			// The version shown, by its own blocks: no html block, no bar.
 			ScriptFree: !pages.HasHTML(v.Blocks),
+			MenuSrc: menuSrc,
 			// The page switcher (page_switcher.go): its cards are fetched
 			// when it is opened, never here.
 			Switcher: pageSwitcherChrome(id, embed)}}))

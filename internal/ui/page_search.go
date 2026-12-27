@@ -57,6 +57,10 @@ const (
 	// PagesSearchBoxClass holds the field and its icon, taking the rest of
 	// the row (all of it on a phone).
 	PagesSearchBoxClass = "relative flex min-w-0 flex-[1_1_14rem] items-center"
+	// PagesSearchBoxCapClass caps the field on the Pages screen, whose column
+	// is the whole width: the filters after it stay beside it, never at the
+	// far edge of a wide screen.
+	PagesSearchBoxCapClass = "max-w-2xl"
 	// PagesWaitingClass is the toggle: a chip (the Asks filter's look) whose
 	// whole face is its checkbox, so the target is the chip, 44px tall.
 	PagesWaitingClass = "press relative inline-flex min-h-[44px] shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-full bg-s1 px-3 text-[13px] font-medium text-fg ring-1 ring-inset ring-line transition hover:bg-s2 " +
@@ -164,7 +168,11 @@ func PagesFilterFormHTML(action string, v PagesFilterView) string {
 	for _, f := range v.ScopeFields {
 		out += `<input type="hidden" name="` + esc(f[0]) + `" value="` + esc(f[1]) + `">`
 	}
-	out += `<div class="` + PagesSearchBoxClass + `">` +
+	box := PagesSearchBoxClass
+	if !v.Panel {
+		box += " " + PagesSearchBoxCapClass
+	}
+	out += `<div class="` + box + `">` +
 		`<label for="` + PagesSearchInputID + `" class="sr-only">Search pages</label>` +
 		`<span id="pages-search-busy" class="` + AsksSearchIconClass + `" aria-hidden="true">` + asksSearchIcons + `</span>` +
 		`<input type="search" id="` + PagesSearchInputID + `" name="q" value="` + esc(v.Q) + `" placeholder="` + PagesSearchPlaceholder + `" maxlength="200" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"` +
@@ -212,7 +220,8 @@ func PagesFilterFormHTML(action string, v PagesFilterView) string {
 
 // PagesRowsClass is the Pages list's rows: they flow into columns as the page
 // widens (the card grid's steps, NavCardGridClass), each with its own rule
-// under it. Here, not in internal/api, because the stylesheet scans only
+// under it, which is what lets the Pages screen take the whole width
+// (NavDocumentView.Full) with a row's ⋯ never far from its title. Here, not in internal/api, because the stylesheet scans only
 // internal/ui.
 const PagesRowsClass = "grid min-w-0 gap-x-8 lg:grid-cols-2 2xl:grid-cols-3 min-[2560px]:grid-cols-4 [&>li]:border-b [&>li]:border-line"
 

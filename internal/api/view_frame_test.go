@@ -29,6 +29,8 @@ func TestOnlyTheSwitchsPagesMayBeFramedAndOnlyByThisOrigin(t *testing.T) {
 	}
 	check(ref("scratch2", "@7").ViewPath(), "'self'", "SAMEORIGIN")
 	check(ref("scratch2", "@7").TerminalPath(), "'self'", "SAMEORIGIN")
+	// The sidebar's own document, which a page's view frames (nav_frame.go).
+	check("/ui/nav/frame", "'self'", "SAMEORIGIN")
 	// A page that is not a view of a switch.
 	check("/tasks", "'none'", "DENY")
 }

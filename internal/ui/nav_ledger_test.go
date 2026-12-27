@@ -36,7 +36,7 @@ var navBare = map[string]string{
 // navLedgerNav is every document that draws the nav.
 var navLedgerNav = []string{
 	"PageWith", "ComposePage", "AgentDetailPage", "TaskDetailPage", "TaskNotFoundPage",
-	"AgentTerminalPage", "MirrorViewPage", "NavDocument", "AppPage",
+	"AgentTerminalPage", "MirrorViewPage", "NavDocument", "AppPage", "NavFramePage",
 }
 
 // TestEveryDocumentIsNavOrNamedBare is the ledger's two claims: the ledger names
@@ -137,6 +137,7 @@ var documentStreams = map[string]int{
 	"SendQueueRetryConfirmPage": 0,
 	"SendAgainPage":             0,
 	"NavDocument":               0,
+	"NavFramePage":              0,
 	"SessionLinkPage":           0,
 	"PreviewChatPage":           0,
 }
