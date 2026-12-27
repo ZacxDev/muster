@@ -1331,8 +1331,8 @@ changed. Over the API it is `preview` in the
 [publish API](#publishing-a-version-over-the-api), and in a terminal `muster
 page publish 12 --preview title`.
 
-**You are told first.** The page's own screen shows that picture as **Chat
-preview**, with one sentence behind its ⓘ saying what a chat will show. The
+**You are told first.** The page's own screen shows that picture as **In
+a chat**, with one sentence behind its ⓘ saying what a chat will show. The
 page's card in the chat, the tooltip of **Share** in the page's view and the
 card that asks you to approve a link say it too.
 An agent gets the same as `preview_shows`.
