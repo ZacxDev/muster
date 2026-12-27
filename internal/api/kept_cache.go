@@ -55,6 +55,16 @@ func (c *keptCache[V]) put(key string, v V, size, count, maxBytes int) {
 	}
 }
 
+// drop forgets key.
+func (c *keptCache[V]) drop(key string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e, ok := c.items[key]; ok {
+		delete(c.items, key)
+		c.bytes -= c.order.Remove(e).(keptItem[V]).size
+	}
+}
+
 // drawTurns lets n pictures be drawn at once. The zero value is ready.
 type drawTurns struct {
 	once  sync.Once

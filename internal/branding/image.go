@@ -35,10 +35,11 @@ import (
 	"image/png"
 	"net/http"
 	"runtime/debug"
-	"sync"
 
 	xdraw "golang.org/x/image/draw"
 	"golang.org/x/image/webp"
+
+	"github.com/ZacxDev/muster/internal/imagecost"
 )
 
 // The limits Process enforces.
@@ -47,8 +48,8 @@ import (
 // scaling cost memory per pixel, whatever the file's size: at the old cap of
 // 16,000,000 pixels a progressive CMYK JPEG of a few hundred KB peaked at
 // 560-580 MB RSS, past the server's 512 MiB limit. At 2048×2048 (4,194,304)
-// the worst accepted input measured ~119 MB peak RSS (the figures are on
-// processMu). A logo is stored at most LogoMaxSide (1024) on a side, so this
+// the worst accepted input measured ~119 MB peak RSS (the figures are above
+// Process). A logo is stored at most LogoMaxSide (1024) on a side, so this
 // still takes a 2× source.
 //
 // ⚠ MaxSide STAYS ABOVE √MaxPixels SO THE PIXEL GUARD IS REACHABLE. Were the
@@ -114,8 +115,9 @@ const (
 	formatWebP
 )
 
-// processMu serialises Process: one upload at a time, so the figures below
-// are the whole cost, not one of several. Uploads are an admin's rare action.
+// imagecost.Turn serialises Process, with every other decode of an image
+// someone sent (the thumbnails of page embeds): one at a time on the server, so
+// the figures below are the whole cost, not one of several.
 //
 // Peak RSS of a fresh process running Process once on a 2048×2048 image
 // (MaxPixels), default GOGC, no GOMEMLIMIT: progressive CMYK JPEG ~119 MB;
@@ -138,7 +140,6 @@ const (
 // larger phase, not their sum. The icons are scaled from the stored logo (at
 // most LogoMaxSide), not the full-size copy, which halves their scratch
 // buffers for a 2048² upload.
-var processMu sync.Mutex
 
 // Process validates data and returns the images to store, or one of the
 // errors above. The checks run in this order, each before any work the next
@@ -192,8 +193,8 @@ func ProcessIcon(data []byte) (AppIcon, error) {
 }
 
 // accept runs every check before the decode, in order and without the lock
-// (a refusal waits for no other upload), then takes processMu and decodes
-// data onto a fresh canvas. On success the caller holds processMu until it
+// (a refusal waits for no other upload), then takes imagecost.Turn and decodes
+// data onto a fresh canvas. On success the caller holds imagecost.Turn until it
 // calls unlock, so its scaling is inside the one-at-a-time bound too.
 func accept(data []byte) (rgba *image.RGBA, unlock func(), err error) {
 	if len(data) == 0 {
@@ -216,15 +217,15 @@ func accept(data []byte) (rgba *image.RGBA, unlock func(), err error) {
 	if int64(cfg.Width)*int64(cfg.Height) > MaxPixels {
 		return nil, nil, ErrPixels
 	}
-	processMu.Lock()
+	imagecost.Turn.Lock()
 	if rgba, err = decodeRGBA(f, data, cfg); err != nil {
-		processMu.Unlock()
+		imagecost.Turn.Unlock()
 		return nil, nil, err
 	}
 	// The decoder's image and state are unreachable now; return their memory
-	// before the scaler asks for its own (processMu's comment has the figures).
+	// before the scaler asks for its own (the figures are above Process).
 	debug.FreeOSMemory()
-	return rgba, processMu.Unlock, nil
+	return rgba, imagecost.Turn.Unlock, nil
 }
 
 // icons is the two square icons drawn from src.

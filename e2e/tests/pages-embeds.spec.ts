@@ -104,8 +104,12 @@ test.describe('through the share link, on a phone', () => {
     // The Hebrew summary reads from the right.
     expect(await card.locator('.mp-embed-sum').evaluate((p) => getComputedStyle(p).direction)).toBe('rtl');
 
-    // A tap anywhere on the card opens the page through its own share link.
-    const [opened] = await Promise.all([context.waitForEvent('page'), img.click()]);
+    // A tap anywhere on the card, its picture included, opens the page through
+    // its own share link: a real tap at that point of the screen, which lands
+    // on the card's one link (stretched over the card), not on the picture.
+    await img.scrollIntoViewIfNeeded();
+    const at = (await img.boundingBox())!;
+    const [opened] = await Promise.all([context.waitForEvent('page'), page.touchscreen.tap(at.x + at.width / 2, at.y + at.height / 2)]);
     await expect(opened).toHaveURL(`${origin}/s/${made.sharedToken}`);
   });
 

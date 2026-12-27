@@ -125,7 +125,8 @@ func TestASiteRelativeLinkInChatAndInAnAsk(t *testing.T) {
 
 // TestALinkToAPageAloneOnItsLineIsOnlyALinkHere: a page draws such a link as
 // a card (internal/pages embed.go), and nothing else does: a chat message, a
-// task's body, an ask and the renderer itself draw the one anchor.
+// task's body, an ask and the renderer itself draw the one anchor. An INVARIANT
+// GUARD: it held before embeds, whose code is not in this package.
 func TestALinkToAPageAloneOnItsLineIsOnlyALinkHere(t *testing.T) {
 	const src = "[the plan](/pages/71/view)"
 	want := `<p class="my-1">` + relAnchor("/pages/71/view", "the plan") + `</p>`

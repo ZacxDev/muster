@@ -7,8 +7,11 @@ import (
 	"image/color"
 	"image/jpeg"
 	"image/png"
+	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/ZacxDev/muster/internal/imagecost/imagecosttest"
 )
 
 func pngOf(t *testing.T, img image.Image) []byte {
@@ -128,8 +131,26 @@ func TestWhatIsNotDecoded(t *testing.T) {
 			t.Errorf("%s: %+v", name, th)
 		}
 	}
-	if _, err := decode(pngOf(t, image.NewGray(image.Rect(0, 0, 4097, 4097)))); err != ErrNoThumb {
+	if _, err := decodeCard(pngOf(t, image.NewGray(image.Rect(0, 0, 4097, 4097)))); err != ErrNoThumb {
 		t.Errorf("4097x4097, past the pixel bound: %v", err)
+	}
+	// Within the pixel bound, and past what decoding may take: refused before
+	// it is decoded, so the refusal itself takes next to nothing.
+	for name, src := range map[string][]byte{"a progressive CMYK JPEG": imagecosttest.JPEG(2000, 2000, 4, true, false),
+		"an interlaced 16-bit PNG": imagecosttest.PNG(2100, 2100, 6, 16, true)} {
+		var before, after runtime.MemStats
+		runtime.ReadMemStats(&before)
+		_, err := Make(src, "")
+		runtime.ReadMemStats(&after)
+		if took := after.TotalAlloc - before.TotalAlloc; err != ErrNoThumb || took > 1<<20 {
+			t.Errorf("%s: %v, having taken %d bytes", name, err, took)
+		}
+	}
+	// An ordinary phone photo and a large screenshot are not.
+	for name, src := range map[string][]byte{"a 12-megapixel photo": imagecosttest.JPEG(4032, 3024, 3, false, true), "a 3840x2160 screenshot": imagecosttest.PNG(3840, 2160, 2, 8, false)} {
+		if _, err := Make(src, ""); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 	svg := []byte(`<svg xmlns="http://www.w3.org/2000/svg"/>`)
 	if th, err := Make(svg, "image/svg+xml"); err != nil || !strings.HasPrefix(th.Card, "data:image/svg+xml;base64,") {

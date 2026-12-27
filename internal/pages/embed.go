@@ -8,8 +8,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/ZacxDev/muster/internal/textplain"
 )
 
 // ---------------------------------------------------------------------------
@@ -241,7 +239,7 @@ func (p *embedPass) linkOnly(a Embed) Embed {
 }
 
 // pageAnchor is a link as the markdown renderer writes one (ui.mdAnchor,
-// every author character of it escaped; TestALinkIsFoundInTheRealRenderersHTML
+// every author character of it escaped; TestALinkIsSmallInASentenceAndMediumOnItsOwnLine
 // holds the two together).
 var pageAnchor = regexp.MustCompile(`(?s)<a href="([^"]*)" target="_blank" rel="noopener" class="[^"]*">(.*?)</a>`)
 
@@ -474,25 +472,25 @@ a.mp-embed-chip:hover{border-color:var(--edge);text-decoration:underline}
 const MaxEmbedLineRunes = 160
 
 var (
-	mdFenceLine    = regexp.MustCompile("^\\s*```")
-	mdNotProse     = regexp.MustCompile(`^\s*(#{1,6}\s|\||!\[|(-{3,}|\*{3,}|_{3,})\s*$)`)
-	mdListOrQuote  = regexp.MustCompile(`^\s*([-*]|\d+\.|>)\s?`)
-	mdLinkAddress  = regexp.MustCompile(`\]\(([^)\s]+)\)`)
-	mdBareAddress  = regexp.MustCompile(`(?i)https?://[^\s<]+`)
 	mdCode         = regexp.MustCompile("(?s)```.*?(?:```|$)|`[^`\n]+`")
 	htmlImageShown = regexp.MustCompile(`(?i)<img\b[^>]*?\ssrc\s*=\s*["']?(?:asset:([A-Za-z0-9_-]{22})|data:image/(?:png|jpeg|webp|gif);base64,([A-Za-z0-9+/]+={0,2}))["'\s>]`)
+	// renderedWords are the renderer's paragraphs and list items, whole.
+	renderedWords = regexp.MustCompile(`(?s)<p class="my-1">(.*?)</p>|<li>(.*?)</li>`)
+	renderedTag   = regexp.MustCompile(`<[^>]*>`)
 )
 
-// EmbedLine is what an embed says of a page with no summary: the first plain
-// words of its markdown and callouts — not a heading, a table, a picture or
-// code — as one line, "" for none. An embed's only: a link preview never
+// EmbedLine is what an embed says of a page with no summary: the first
+// paragraph or list item of its markdown and callouts — not a heading, a
+// table, a quote, a picture or code — as one line, "" for none. An embed's only: a link preview never
 // shows a page's own words (LinkPreview).
 //
 // 🔴 WORDS THAT LINK ANOTHER PAGE ARE SKIPPED (isPage: the address names a
 // page of this server). Through a share link that link is itself drawn by the
 // sharing rule, its words withheld when that page is private; an embed of
-// this page must not say them instead.
-func EmbedLine(blocks []Block, isPage func(addr string) bool) string {
+// this page must not say them instead. What is a paragraph, and what is a
+// link in it, is read off the RENDERER's own HTML (render: ui.MarkdownHTML),
+// so words are here only where that page itself shows them unlinked.
+func EmbedLine(blocks []Block, render func(string) string, isPage func(addr string) bool) string {
 	for _, b := range blocks {
 		switch b.Type {
 		case BlockCallout:
@@ -503,49 +501,31 @@ func EmbedLine(blocks []Block, isPage func(addr string) bool) string {
 		default:
 			continue
 		}
-		if s := firstWords(b.Text, isPage); s != "" {
+		if s := firstWords(b.Text, render, isPage); s != "" {
 			return s
 		}
 	}
 	return ""
 }
 
-func firstWords(text string, isPage func(string) bool) string {
-	var para []string
-	done := func() string {
-		s := strings.Join(para, " ")
-		para = nil
-		for _, m := range mdLinkAddress.FindAllStringSubmatch(s, -1) {
-			if isPage(m[1]) {
-				return ""
+func firstWords(text string, render func(string) string, isPage func(string) bool) string {
+	// The images a page draws are not words (markdownWithAssets).
+	text = markdownAssetImage.ReplaceAllString(text, "")
+	text = markdownDataImage.ReplaceAllString(text, "")
+next:
+	for _, m := range renderedWords.FindAllStringSubmatch(render(text), -1) {
+		words := m[1] + m[2]
+		for _, a := range pageAnchor.FindAllStringSubmatch(words, -1) {
+			if isPage(html.UnescapeString(a[1])) {
+				continue next
 			}
 		}
-		for _, u := range mdBareAddress.FindAllString(s, -1) {
-			if isPage(strings.TrimRight(u, ".,)]!?:;\"'")) {
-				return ""
-			}
+		words = renderedTag.ReplaceAllString(strings.ReplaceAll(words, "<br>", " "), "")
+		if words = embedCut(html.UnescapeString(words)); words != "" && !strings.HasPrefix(words, "![") {
+			return words
 		}
-		return embedCut(textplain.Title(s))
 	}
-	fence := false
-	for _, line := range strings.Split(strings.ReplaceAll(text, "\r", "\n"), "\n") {
-		isFence := mdFenceLine.MatchString(line)
-		item := mdListOrQuote.MatchString(line)
-		if fence || isFence || strings.TrimSpace(line) == "" || mdNotProse.MatchString(line) || item {
-			if s := done(); s != "" {
-				return s
-			}
-			if isFence {
-				fence = !fence
-			}
-			if !item || fence || isFence {
-				continue
-			}
-			line = mdListOrQuote.ReplaceAllString(line, "")
-		}
-		para = append(para, line)
-	}
-	return done()
+	return ""
 }
 
 func embedCut(s string) string {

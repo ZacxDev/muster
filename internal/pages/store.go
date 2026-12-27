@@ -232,9 +232,10 @@ type Store interface {
 	// EmbedTargets is each of pages ids the caller reads, by id, in one
 	// query; any other id is absent.
 	EmbedTargets(ctx context.Context, ids []int64) (map[int64]EmbedTarget, error)
-	// EmbedSources is the current version of each of pages ids the caller
-	// reads, with its image assets, in one query.
-	EmbedSources(ctx context.Context, ids []int64) ([]EmbedSource, error)
+	// EmbedSources hands each the current version of each of pages ids the
+	// caller reads, with its image assets, in one query and one at a time:
+	// a version's blocks may be half a megabyte.
+	EmbedSources(ctx context.Context, ids []int64, each func(EmbedSource)) error
 	// LinksByTokens is LinkByToken for each of tokens, in one query, by
 	// token; a token that names no live link is absent.
 	LinksByTokens(ctx context.Context, tokens []string) (map[string]Link, error)
