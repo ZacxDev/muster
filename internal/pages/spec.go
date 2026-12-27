@@ -300,6 +300,20 @@ func CleanTitle(s string) (string, error) {
 	return s, nil
 }
 
+// CleanSummary trims a summary and checks it as CleanTitle does a title: one
+// line of at most MaxSummaryRunes characters. Unlike a title it may be empty,
+// which is no summary.
+func CleanSummary(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	switch {
+	case utf8.RuneCountInString(s) > MaxSummaryRunes:
+		return "", invalid("the summary is longer than %d characters", MaxSummaryRunes)
+	case !plainLine(s):
+		return "", invalid("the summary is one line, and holds a line break, control or text-direction character")
+	}
+	return s, nil
+}
+
 // plainLine reports whether s holds no control, format (bidi) or line-break
 // character.
 func plainLine(s string) bool {

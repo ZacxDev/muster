@@ -187,6 +187,7 @@ GET /rules	csp1	pp2
 GET /s/{token}	csp1	pp2
 GET /s/{token}/assets/{asset}	csp1	pp2
 GET /s/{token}/assets/{asset}/stream	csp1	pp2
+GET /s/{token}/card.png	csp1	pp2
 GET /s/{token}/content	csp1	pp2
 GET /s/{token}/live	csp1	pp2
 GET /send-queue	csp1	pp2

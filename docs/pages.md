@@ -50,9 +50,9 @@ With the chief turned off, it reads only its own pages, like any agent.
 
 | tool | what it does |
 |---|---|
-| `page_create{title, blocks}` | Publishes a page (version 1). Returns `page_id` and `url`, [your own view](#the-owners-view) of it, which only you can open, signed in. (`preview_url` is the same address, kept for older callers.) Its `size` is the version's size against the cap (*78 KiB of 512 KiB*). A mirrored session may give `blocks_path` instead of `blocks` ([below](#blocks-from-a-file)). You are notified: *Page ready: <title>*, under the `page_published` toggle. |
-| `page_update{page_id, title?, blocks}` | Publishes the next version and makes it current, with its `size` as `page_create`'s (and `blocks_path` the same). Links keep working and show it, and every open view swaps to it ([Live updates](#live-updates)). **No notification**: you heard of the page once, from `page_create`, and opening it shows its current version ([push.md](push.md#what-is-not-pushed)). |
-| `page_get{page_id}` | Title, versions (the newest 50 and the current one, with `versions_total` and a `versions_note` when there are more), links (each one's state and label, never its address), the response count, and the page's [assets](#assets) (`asset_id`, `ref`, name, type, size) with their total. |
+| `page_create{title, summary?, blocks}` | Publishes a page (version 1). `summary` is the line its [link preview](#link-previews) shows. Returns `page_id` and `url`, [your own view](#the-owners-view) of it, which only you can open, signed in. (`preview_url` is the same address, kept for older callers.) Its `size` is the version's size against the cap (*78 KiB of 512 KiB*). A mirrored session may give `blocks_path` instead of `blocks` ([below](#blocks-from-a-file)). You are notified: *Page ready: <title>*, under the `page_published` toggle. |
+| `page_update{page_id, title?, summary?, blocks}` | Publishes the next version and makes it current (a `title` or `summary` left out stays as it is; `summary: ""` removes it), with its `size` as `page_create`'s (and `blocks_path` the same). Links keep working and show it, and every open view swaps to it ([Live updates](#live-updates)). **No notification**: you heard of the page once, from `page_create`, and opening it shows its current version ([push.md](push.md#what-is-not-pushed)). |
+| `page_get{page_id}` | Title, `summary` (the current version's, `""` for none), versions (the newest 50 and the current one, with `versions_total` and a `versions_note` when there are more), links (each one's state and label, never its address), the response count, and the page's [assets](#assets) (`asset_id`, `ref`, name, type, size) with their total. |
 | `page_list{}` | The caller's pages (for your chief: every page you can read, your teams' included, each with `made_by` and `yours`, [above](#the-agents-tools)). |
 | `page_share_request{page_id, reason?}` | Shares the page ([below](#when-an-agent-shares)). For an owner who turned **Let my agents share pages without asking** off: asks you, and returns a pending link's `url` — **once** — with `link_id` and `ask_id` (`status: "pending"`). For an owner who left it on (the default): the page's link is live at once; returns `status: "live"` and its `url` (the same one on every request when the page has a reusable link). |
 | `page_capabilities_request{page_id, capabilities, origins?, reason?}` | Asks you to let the page do more than the sandbox allows ([Capabilities](#capabilities)): network to named https origins, WebAssembly, eval, workers, fullscreen, pointer lock, downloads, and in your own view the camera, the microphone and trusted sends. **Always asks you**, whatever your sharing setting: returns `status: "pending"` and `ask_id` (a team's page: no card; its creator decides on the page's screen), or `status: "granted"` when the page already has all of it. `page_get` shows `capabilities` (and `capabilities_requested` while one waits). |
@@ -133,6 +133,8 @@ curl -sS -X POST "$MUSTER_API_URL/api/pages/412/versions" \
     the page's own [assets](#assets) (`asset:<id>`) or an inline
     `data:` image; nothing is uploaded here.
   - `title` (optional): a new title; without it the page keeps its own.
+  - `summary` (optional): the line its [link preview](#link-previews) shows;
+    without it the page keeps the current version's, and `""` removes it.
   - `notify` (optional, default **false**): a publish is **quiet** — a
     scheduled refresh does not buzz you. `true` sends the *Page updated*
     push, under its `page_updated` toggle and a rate cap of this token's own
@@ -156,7 +158,7 @@ curl -sS -X POST "$MUSTER_API_URL/api/pages/412/versions" \
   `{"error", "error_code": "page_full"}`, which a retry does not cure.
 - The body is at most 1088 KiB, as `page_update`'s request (**413** past
   it).
-- The answer is **201** `{"page_id", "version", "title", "size",
+- The answer is **201** `{"page_id", "version", "title", "size", "summary"?,
   "theme_notes"?, "phone_notes"?, "layout_notes"?, "capabilities"?}`, `page_update`'s own fields. The version
   is labelled `API (token <name>)` in the page's versions.
 
@@ -1174,6 +1176,44 @@ transcript, and so with its model provider: `page_share_request`'s result
 carries it. Treat a link an agent shared as shared with whatever sees that
 session.
 
+### Link previews
+
+Post a live share link in Slack, Discord, iMessage, WhatsApp, X or any app
+that draws link previews, and it shows a card:
+
+- **the page's title**;
+- **its summary**: one line, at most 200 characters, that the page's author
+  may write for this (`summary` in `page_create`, `page_update` and the
+  [publish API](#publishing-a-version-over-the-api)). Without one, as on every
+  page made before summaries existed, it says *Shared from <your server's
+  name>*, or *A shared page* when the server has no name;
+- **a picture muster draws**, 1200 by 630: your server's
+  [logo and name](branding.md), its theme's colours and the title. A title
+  with a character the picture's font lacks (Chinese, Japanese, Korean,
+  Arabic, Hebrew, an emoji) is left off the picture; the app still shows it as
+  text.
+
+**Nothing from the page itself is ever in a preview**: no text, no image, no
+screenshot. The title and the summary are public to anyone the link is posted
+to, so put nothing private in either.
+
+- **Chat apps keep their own copy.** They fetch the preview once and store it.
+  [Revoking](#sharing) the link stops muster serving the page and the picture
+  at once, but a card already in a conversation stays there until that app
+  drops it: delete the message to remove it. A new version, a new logo or a
+  new theme gives the picture a new address, so a link posted again shows the
+  new one; an app may still show its old copy for a while.
+- **The app must reach the link.** Its server, not your phone, usually fetches
+  the preview, so a link only your own network can open gets none. Turn on
+  [the public pages listener](#sharing-with-people-outside-your-network).
+- **muster must know its own address**: `MUSTER_PAGES_PUBLIC_URL`, or
+  `MUSTER_PUBLIC_URL`. With neither, a preview has the title and the summary
+  and no picture.
+- **Only a live link has one.** A link that is waiting, declined, revoked or
+  unknown is the same 404 as ever, for the page and the picture
+  (`/s/<token>/card.png`) alike, and your own view of a page has no preview.
+  Search engines are still told not to index a shared page.
+
 ### Sharing with people outside your network
 
 A default install is reachable only over your own network (your tailnet), so
@@ -1192,7 +1232,7 @@ Tailscale Funnel pointed at it. muster only opens the port. Keep everything
 else as it is: the rest of muster stays on your network.
 
 - **What it serves**: a link's page (`/s/<token>`), its content and its
-  images and video, a viewer's submit and upload, and the shell's logo and
+  images and video, the picture of its [preview](#link-previews), a viewer's submit and upload, and the shell's logo and
   icon. That list is one list in the code (`api.PagesPublicRoutes`). Every
   other path is a 404 there, including `/`, `/api/`, sign-in, `/plugin/`,
   MCP, `/health` and `/metrics`.
@@ -1861,7 +1901,7 @@ muster's screens ([links](#links-in-a-markdown-block)). It reaches muster only b
 posting a message to the frame's parent; the parent (muster's own script)
 checks the message came from its own frame and calls `POST /s/<token>/submit`
 or `/upload` with no credentials. Those routes, and the three `GET`s (the
-shell, the content and an [asset](#assets)), read no
+shell, the content and an [asset](#assets)) and the [preview's](#link-previews) picture, read no
 cookie: the token is their only credential. (In [your own
 view](#the-owners-view) the parent posts to `/pages/{id}/versions/{v}/submit`
 or `/upload` instead, with your session, same-origin, as every write of
@@ -1953,6 +1993,8 @@ means a push service accepted it, not that the device showed it.
 | uploads per link | 100 a minute (yours: per page) |
 | asset reads per link and viewer (client address) | 600 a minute (a repeat view reads from the browser's cache) |
 | asset bytes per link, all viewers | 2 GiB a minute, or 4 × `MUSTER_PAGES_ASSETS_MAX_BYTES`, or one asset at its cap, whichever is most |
+| a page's summary | 200 characters, one line |
+| preview pictures | counted as asset reads and asset bytes (above); drawn 2 at a time on the server, the 64 newest kept in memory (at most 8 MiB) |
 | failed link lookups per client address | 60 a minute, then 429 |
 | one MCP request (`page_create` / `page_update`) | 1088 KiB: the blocks as sent, up to 1 MiB (twice the stored 512 KiB, for an encoder that escapes more than muster's), plus 64 KiB for the rest |
 | a `blocks_path` file | 1024 KiB |
@@ -1993,7 +2035,7 @@ blocks to test a large page.
 ## Telemetry
 
 `muster_page_link_requests_total{route,outcome}` (`route` is `shell`,
-`content`, `submit`, `upload`, `asset` or `live`; `served`, `not_found`,
+`content`, `submit`, `upload`, `asset`, `live` or `card`; `served`, `not_found`,
 `throttled`), `muster_page_responses_total{kind,outcome}` (`kind` is `submit` or
 `upload`; `recorded`,
 `invalid`, `throttled`, `full`, `not_found`, `error`) and

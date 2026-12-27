@@ -240,6 +240,7 @@ pass shot several of these as if they were views.
 | `GET /pages/{id}/card` | A page card fragment the chat's live stream fetches and inserts. |
 | `GET /pages/{id}/switcher` | The page view's switcher cards, a fragment its shell fetches. |
 | `GET /pages/{id}/versions/{v}/content`, `GET /s/{token}/content` | The sandboxed content documents the owner's and a stranger's page shells frame. |
+| `GET /s/{token}/card.png` | An image: the picture a chat app draws of a share link. |
 | `GET /mirror/view/complete`, `/suggest`, `/proposal`, `/successor` | JSON for the view's composer, proposals and succession. |
 | `GET /mirror/view/send`, `/mirror/terminal/send`, `/agents/{name}/send` | Redirects back to the view. |
 | `GET /mirror/connect`, `GET /events`, `.../ws`, `.../logs/stream` | The host tunnel, the event stream, websockets. |

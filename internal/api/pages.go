@@ -117,6 +117,8 @@ type pageState struct {
 	// uploadSlots is the page uploads' in-flight slots, keyed by LINK — never
 	// the composer's (Server.uploadLimits, keyed by user).
 	uploadSlots pageSlots
+	// cards is the link previews' pictures (page_link_card.go).
+	cards pageCards
 }
 
 // pagesOn reports whether pages are served here: a store, and the registry
@@ -132,6 +134,8 @@ func (s *Server) registerPageRoutes(mux Mux) {
 	// The shell's live stream: a new version, the page's live data
 	// (page_live.go).
 	mux.HandleFunc("GET "+pages.SharePrefix+"{token}/live", s.requirePageLink(s.handlePageLinkLive))
+	// The picture a chat app draws of the link (page_link_card.go).
+	mux.HandleFunc("GET "+pages.SharePrefix+"{token}"+pages.LinkCardPath, s.requirePageLink(s.handlePageLinkCard))
 	// The owner's: a signed-in session; writes same-origin too.
 	mux.HandleFunc("GET "+pagesPath, s.requireSession(s.handlePagesList))
 	mux.HandleFunc("GET "+pagesPath+"/{id}", s.requireSession(s.handlePageDetail))
@@ -209,6 +213,8 @@ func pageRouteLabel(r *http.Request) string {
 		return "upload"
 	case strings.HasSuffix(r.URL.Path, "/live"):
 		return "live"
+	case strings.HasSuffix(r.URL.Path, pages.LinkCardPath):
+		return "card"
 	case strings.Contains(r.URL.Path, "/assets/"):
 		return "asset"
 	}
@@ -374,6 +380,8 @@ func (s *Server) handlePageShell(w http.ResponseWriter, r *http.Request) {
 	pol := s.pagePolicy(r.Context(), l.PageID, false)
 	serveShell(w, s.shellBrand(r.Context(), pages.ShellView{Title: v.Title, FrameSrc: base + "/content", Base: base, Nonce: pages.NewNonce(), Keeps: pages.KeepKeys(v),
 		Policy: pol, MediaStream: s.pageMediaStream(pol),
+		// What a chat app draws of this link (page_link_card.go).
+		Preview: s.pageLinkPreview(r.Context(), l, v),
 		// A new version, and the page's live data, through the link
 		// (page_live.go).
 		Live: &pages.LiveChrome{Src: pages.LiveSrc(base+"/live", v.Version)}}))

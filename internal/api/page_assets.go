@@ -114,6 +114,26 @@ func pageAssetBudget() int {
 // pageAssetOverBudget is the answer to a link past its byte budget.
 const pageAssetOverBudget = "This page's files have been downloaded a lot through this link in the last minute. Try again in a minute."
 
+// takeLinkRead counts one read of link l's files (an asset, or its preview's
+// picture) by r's address; false past pageAssetLimit.
+func (s *Server) takeLinkRead(l pages.Link, r *http.Request) bool {
+	return s.pageState.assets.take(strconv.FormatInt(l.ID, 10)+"|"+clientIP(r), s.now(), pageLimitWindow, pageAssetLimit)
+}
+
+// spendLinkBytes counts n bytes of link l's files about to be served, every
+// viewer's together; false past pageAssetBudget.
+func (s *Server) spendLinkBytes(l pages.Link, n int64) bool {
+	return s.pageState.assetBytes.spend(strconv.FormatInt(l.ID, 10), s.now(), pageLimitWindow, int(n), pageAssetBudget())
+}
+
+// throttlePageLink is the answer to a read past one of those two limits.
+func throttlePageLink(w http.ResponseWriter, route, msg string) {
+	metrics.PageLinkRequests.WithLabelValues(route, "throttled").Inc()
+	w.Header().Set("Retry-After", "60")
+	w.Header().Set("Cache-Control", "no-store")
+	http.Error(w, msg, http.StatusTooManyRequests)
+}
+
 // handlePageLinkAsset is GET /s/{token}/assets/{asset}: an asset the link's
 // page's CURRENT version refers to (a Range of it too).
 func (s *Server) handlePageLinkAsset(w http.ResponseWriter, r *http.Request) {
@@ -125,18 +145,11 @@ func (s *Server) handlePageLinkAsset(w http.ResponseWriter, r *http.Request) {
 // under the link's two limits: the fetch route's, and (stream) the media
 // stream's (page_asset_stream.go).
 func (s *Server) serveLinkAsset(w http.ResponseWriter, r *http.Request, l pages.Link, publicID string, stream bool) {
-	link := strconv.FormatInt(l.ID, 10)
-	throttle := func(msg string) {
-		metrics.PageLinkRequests.WithLabelValues("asset", "throttled").Inc()
-		w.Header().Set("Retry-After", "60")
-		w.Header().Set("Cache-Control", "no-store")
-		http.Error(w, msg, http.StatusTooManyRequests)
-	}
 	// Guard one, the reads: per link AND client address, so one viewer's
 	// reads never throttle another's (a cold view of a page reads each of its
 	// assets once; a played video reads one AssetRangeChunk at a time).
-	if !s.pageState.assets.take(link+"|"+clientIP(r), s.now(), pageLimitWindow, pageAssetLimit) {
-		throttle(pageAssetThrottled)
+	if !s.takeLinkRead(l, r) {
+		throttlePageLink(w, "asset", pageAssetThrottled)
 		return
 	}
 	a, err := s.ext.Pages.VersionAsset(r.Context(), l.PageID, 0, publicID)
@@ -153,10 +166,10 @@ func (s *Server) serveLinkAsset(w http.ResponseWriter, r *http.Request, l pages.
 	// minute however many addresses read it, and a played video spends what
 	// it plays, not its whole size at every seek.
 	spend := func(n int64) bool {
-		if s.pageState.assetBytes.spend(link, s.now(), pageLimitWindow, int(n), pageAssetBudget()) {
+		if s.spendLinkBytes(l, n) {
 			return true
 		}
-		throttle(pageAssetOverBudget)
+		throttlePageLink(w, "asset", pageAssetOverBudget)
 		return false
 	}
 	if s.servePageAsset(w, r, a, stream, spend) {
