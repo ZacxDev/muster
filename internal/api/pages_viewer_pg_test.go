@@ -443,7 +443,7 @@ func TestTheOwnersHeaderHasCrumbsTheTitlePopoverAndShare(t *testing.T) {
 		`<p class="ft" data-page-about-title>` + title + `</p><p class="meta" data-page-about-meta>Page #` + sid + ` · v1 · updated <time data-plain-when="`,
 		`<button type="button" data-copy-page-id="` + sid + `">Copy ID</button>`,
 		`<form method="POST" action="/pages/` + sid + `/share" class="contents"><button type="submit" data-page-share="" data-page-id="` + sid + `"`,
-		`aria-label="Share “` + title + `”" title="Share"><svg `,
+		`aria-label="Share “` + title + `”" title="Share. Posted in a chat, the link shows the page&#39;s title on a plain card." data-share-shows="Posted in a chat, the link shows the page&#39;s title on a plain card."><svg `,
 		`<a class="psw-all" href="/pages" data-page-switcher-all>All pages</a>`,
 	} {
 		if !strings.Contains(view, want) {

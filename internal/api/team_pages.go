@@ -69,8 +69,10 @@ const (
 // or loses one that is not here, so a new page route is a decision, not a
 // default.
 var teamPageRoutes = map[string]teamPageRule{
-	"GET /pages/{id}":                      teamPageRead,
-	"GET /pages/{id}/card":                 teamPageRead,
+	"GET /pages/{id}":      teamPageRead,
+	"GET /pages/{id}/card": teamPageRead,
+	// What a chat shows of the page's link: a picture of what they may read.
+	"GET /pages/{id}/link-picture":         teamPageRead,
 	"GET /pages/{id}/preview":              teamPageRead,
 	"GET /pages/{id}/responses/{rid}/raw":  teamPageRead,
 	"GET /pages/{id}/versions/{v}/content": teamPageRead,
