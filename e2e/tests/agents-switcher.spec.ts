@@ -607,4 +607,30 @@ test.describe('the Terminal view at 390×844', () => {
     const bb = (await bar(page).boundingBox())!;
     expect(Math.round(bb.y + bb.height), 'back at the bottom of the screen').toBe(844);
   });
+
+  // The operator's report: "the chat is cut off and I can't fully scroll down".
+  // The bar is in the composer's PADDING, so its leaving and coming back change
+  // no content box; with no resize beside them (the box loses focus) the page
+  // kept the room it had measured without the bar, and the conversation's last
+  // 45px stayed behind the composer.
+  test('the conversation ends above the composer when the bar comes back without a resize', async ({ page }) => {
+    test.setTimeout(60_000);
+    await ready(page);
+    await page.goto(MANGO);
+    await expect(bar(page)).toBeVisible();
+    await revealBox(page);
+    // hidden: how much of the page's column is behind the composer.
+    const hidden = () =>
+      page.evaluate(() => {
+        const c = document.getElementById('mv-compose')!.getBoundingClientRect();
+        const b = document.body.getBoundingClientRect();
+        return Math.round(b.bottom - parseFloat(getComputedStyle(document.body).paddingBottom) - c.top);
+      });
+    await page.setViewportSize({ width: 390, height: 500 });
+    await expect(bar(page)).toBeHidden();
+    await expect.poll(hidden, { message: 'the keyboard up' }).toBe(0);
+    await page.locator('#mv-input').blur();
+    await expect(bar(page)).toBeVisible();
+    await expect.poll(hidden, { message: 'the bar back, the screen the same size' }).toBe(0);
+  });
 });

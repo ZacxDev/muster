@@ -276,6 +276,11 @@ func TestAMixedFormKeepsEachQuestionsOwnAnswerBox(t *testing.T) {
 	if len(picks) != 1 || !reflect.DeepEqual(picks[0], want) {
 		t.Fatalf("relayed %+v; want %+v", picks, want)
 	}
+	// The same question skipped ("Other" left blank): relayed as skipped.
+	skip := answerForm(ocAskForm, "a0", "1", "a1", "__other__", "o1", " ")
+	if got, _, err := formPicks(f, skip); err != nil || !reflect.DeepEqual(got, []mirror.OpenCodePick{{Key: "q0", Picks: []int{1}}, {Key: "q1", Other: "Skipped (no answer)"}}) {
+		t.Fatalf("a blank answer of one's own: %+v, %v", got, err)
+	}
 	// An answer of one's own on the question that takes none: refused, saying so.
 	resp, body = answerReq(t, s, ts, answerForm(ocAskForm, "a0", "__other__", "o0", "main-ish", "a1", "__other__", "o1", "x"), "", "")
 	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "takes only its own options") {

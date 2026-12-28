@@ -131,11 +131,10 @@ func formPicks(f mirror.OpenCodeForm, v url.Values) ([]mirror.OpenCodePick, map[
 			shown = append(shown, q.Options[j].Label)
 		}
 		if other {
-			p.Other = strings.TrimSpace(v.Get("o" + idx))
-			if p.Other == "" {
-				return nil, nil, fmt.Errorf("question %d: type your own answer, or choose an option", i+1)
+			// Left blank, it skips the question (askq.OtherText).
+			if p.Other = askq.OtherText(v.Get("o"+idx), len(p.Picks)); p.Other != "" {
+				shown = append(shown, p.Other)
 			}
-			shown = append(shown, p.Other)
 		}
 		picks = append(picks, p)
 		answers[q.Question] = strings.Join(shown, askq.MultiJoin)
