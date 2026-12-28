@@ -386,25 +386,15 @@ func TestTheOwnersOwnResponses(t *testing.T) {
 	}
 }
 
-func TestTheOpenLinkAndPageCaps(t *testing.T) {
+func TestTheOpenLinkAndVersionCaps(t *testing.T) {
 	s, _ := pgStore(t)
 	two := asUser(2)
-	defer func(l, p, v int) { MaxOpenLinksPerPage, MaxPagesPerOwner, MaxVersionsPerPage = l, p, v }(MaxOpenLinksPerPage, MaxPagesPerOwner, MaxVersionsPerPage)
-	MaxOpenLinksPerPage, MaxPagesPerOwner, MaxVersionsPerPage = 2, 2, 2
+	defer func(l, v int) { MaxOpenLinksPerPage, MaxVersionsPerPage = l, v }(MaxOpenLinksPerPage, MaxVersionsPerPage)
+	MaxOpenLinksPerPage, MaxVersionsPerPage = 2, 2
 	b, n := blocksOf(t, qBlocks)
 	p, _, err := s.Create(two, agentA, "One", b, n)
 	if err != nil {
 		t.Fatal(err)
-	}
-	if _, _, err := s.Create(two, agentA, "Two", b, n); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, err := s.Create(two, agentB, "Three", b, n); !errors.Is(err, ErrTooMany) {
-		t.Errorf("a third page past MaxPagesPerOwner: %v", err)
-	}
-	// Another owner's count is its own.
-	if _, _, err := s.Create(asUser(3), agentB, "Theirs", b, n); err != nil {
-		t.Errorf("user 3's first page refused by user 2's count: %v", err)
 	}
 	if _, _, err := s.AddVersion(two, agentA, p.ID, "One", b, n); err != nil {
 		t.Fatal(err)

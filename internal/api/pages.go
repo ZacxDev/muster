@@ -1204,6 +1204,10 @@ func (s *Server) pagesRegion(ctx context.Context, l pagesListing, panel *pagesPa
 ` + rows.String() + `</ul>
 `
 	}
+	// Also when nothing matched: the page looked for may be past the cut.
+	if !l.flt.scope.on() && pages.ListCut(len(l.list)) {
+		region += ui.PagesCutNoteHTML(pages.ListLimit)
+	}
 	return region, len(keptPages)
 }
 

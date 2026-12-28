@@ -514,7 +514,7 @@ The version cap is 100 a page (`pages.MaxVersionsPerPage`); a ROLLING page
 (a scheduled job's, or any page published to over the API) keeps its newest
 1000 (`pages.MaxRollingVersions`) instead of refusing. Each version is at most
 512 KiB (`MaxVersionBytes`): at worst 50 MiB of blocks a normal page, 500 MiB
-a rolling one, and `MaxPagesPerOwner` (200) times that an owner. Because a
+a rolling one. An owner may have any number of pages. Because a
 rolling page can hold 1000, no screen draws a page's versions unbounded:
 `Store.Versions` returns every version, the owner's screens draw the newest
 `VersionListLimit` (50) and the current one, and fold the rest under "Show N

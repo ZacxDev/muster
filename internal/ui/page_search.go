@@ -242,6 +242,13 @@ func PagesFilterStatusHTML(n int, clear string) string {
 	return `<p class="` + AsksSearchStatusClass + `" role="status" data-pages-count="` + strconv.Itoa(n) + `"><span>` + plural(n, "page", "pages") + `</span> ` + link + `</p>`
 }
 
+// PagesCutNoteHTML is the line under a list that holds only the newest n
+// pages: older ones are found by their number.
+func PagesCutNoteHTML(n int) string {
+	return `<p class="` + AsksSearchStatusClass + `" data-pages-cut><span>Only your newest ` + strconv.Itoa(n) +
+		` pages are listed. To find an older one, search for its number (#12).</span></p>`
+}
+
 // pagesSearchJS: "/" focuses the search box when focus is not already in a
 // field (an input, a textarea, a select, an editable element). It listens in
 // the CAPTURE phase and takes the key (preventDefault), so the palette's own

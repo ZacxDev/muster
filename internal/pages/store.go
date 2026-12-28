@@ -35,7 +35,8 @@ import (
 // pages its caller made (Creator), and another creator's page — the same
 // owner's included — reads as missing.
 type Store interface {
-	// Create makes a page with version 1. ErrTooMany past MaxPagesPerOwner.
+	// Create makes a page with version 1. An owner may have any number of
+	// pages.
 	Create(ctx context.Context, c Creator, title string, blocks []Block, size int, opts ...VersionOption) (Page, Version, error)
 	// AddVersion adds the next version of c's page id and makes it current.
 	// ErrTooMany past MaxVersionsPerPage. A title of "", and each option not
@@ -437,19 +438,6 @@ func (s *PGStore) Create(ctx context.Context, c Creator, title string, blocks []
 	var p Page
 	var v Version
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
-		// The cap is the owner's: it counts the pages owned by muster.uid —
-		// the owner the INSERT below writes (the column's default). Not
-		// every page row-level security lets the caller read: since 0165 a
-		// member also reads each of their teams' pages, which are not theirs.
-		// Concurrent creates may pass it together by one or two: it bounds
-		// growth, it is not an accounting.
-		var n int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM pages WHERE owner_id = nullif(current_setting('muster.uid', true), '')::bigint`).Scan(&n); err != nil {
-			return err
-		}
-		if n >= MaxPagesPerOwner {
-			return fmt.Errorf("%w: you have %d pages, the most one owner may", ErrTooMany, n)
-		}
 		var agent any
 		if c.AgentID > 0 {
 			agent = c.AgentID
@@ -650,9 +638,14 @@ func (s *PGStore) summariesOrdered(ctx context.Context, where, order string, arg
 	return out, wrap("list", rows.Err())
 }
 
-// ListLimit bounds what one list (Pages, PagesFor, SessionPages) returns. A
-// var where a test lowers it.
+// ListLimit bounds what one list (Pages, PagesFor, SessionPages) returns:
+// the newest. An owner may have more pages than this, so a list this long says
+// it may have left older ones out (ListCut). A var where a test lowers it.
 var ListLimit = 500
+
+// ListCut reports whether a list of n rows is as long as one list may be, so
+// older pages may be missing from it.
+func ListCut(n int) bool { return n >= ListLimit }
 
 // Summary reads the caller's page id with its counts.
 func (s *PGStore) Summary(ctx context.Context, id int64) (Summary, error) {
