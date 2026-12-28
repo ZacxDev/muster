@@ -1846,7 +1846,7 @@ is a link you can bookmark, a reload keeps it, and it works with no script:
   or maker's name holds the digits (`12`), in the list's own order. So a
   number that is no page's number still finds the titles that spell it. The
   page with that number is found even when it is older than the pages the list
-  shows at once (the newest 500).
+  shows at once (the newest 500; past that the list says so).
   Anything else finds the pages whose title, or whose maker's name as the row
   shows it, holds the words (any case). (The Asks search is different: there a
   number finds that ask or draft only.)
@@ -2243,8 +2243,8 @@ means a push service accepted it, not that the device showed it.
 
 | | limit |
 |---|---|
-| pages per owner | 200 |
-| versions per page | 100, and the next is refused. A **rolling** page — one muster makes for a [scheduled host job](host-jobs.md#the-page), or any page [published to over the API](#publishing-a-version-over-the-api) — keeps its newest 1000 instead: the oldest version nothing references is dropped. The owner's screens show the newest 50 (and the current one) and fold the rest under *Show N older versions*; `page_get` lists the newest 50 and the current one, with the total. At worst a normal page's versions hold 100 × 512 KiB (50 MiB) of blocks and a rolling page's 1000 × 512 KiB (500 MiB); an owner's 200 pages at most 200 times that; a real version is a few KiB |
+| pages per owner | no limit; a list (the Pages screen, `page_list`) shows the newest 500 and says so |
+| versions per page | 100, and the next is refused. A **rolling** page — one muster makes for a [scheduled host job](host-jobs.md#the-page), or any page [published to over the API](#publishing-a-version-over-the-api) — keeps its newest 1000 instead: the oldest version nothing references is dropped. The owner's screens show the newest 50 (and the current one) and fold the rest under *Show N older versions*; `page_get` lists the newest 50 and the current one, with the total. At worst a normal page's versions hold 100 × 512 KiB (50 MiB) of blocks and a rolling page's 1000 × 512 KiB (500 MiB); a real version is a few KiB |
 | a version | 512 KiB, 100 blocks; an `html` block 256 KiB; a `markdown` block 64 KiB; a `gallery` 200 items, each caption 120 characters; a `review` 200 items, each title 200 characters and body 64 KiB, each note 2000 characters; a `chat` 200 messages, each text 4000 characters, its header 64 KiB, its feedback 2000 characters; a `callout` title 120 characters and text 8 KiB; a `stats` 6 items, its label 120 characters, each value 24, label 80 and change 24 characters; a `sections` 30 items, each title 120 characters and text 64 KiB; a `session` 200 messages, each 4000 characters; a `fleet` 200 sessions; an `officers` block 50 officers |
 | pending and live links per page | 10 |
 | a submit's data | 32 KiB; a review's 1216 KiB |

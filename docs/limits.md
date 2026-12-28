@@ -52,9 +52,10 @@ mirror being a shell on its host are under [Deployment](#deployment) and
   API, with no opt-out) keeps its newest **1000**, dropping its oldest
   unreferenced version instead of filling. Each version is at most 512 KiB of
   blocks, so a normal page's versions are at worst 100 × 512 KiB (50 MiB) and
-  a rolling page's 1000 × 512 KiB (500 MiB); an owner has at most 200 pages,
-  so 200 times the larger of those in all, apart from files and assets
-  ([pages.md](pages.md#limits)). A real version is a few KiB.
+  a rolling page's 1000 × 512 KiB (500 MiB), apart from files and
+  assets ([pages.md](pages.md#limits)). A real version is a few KiB.
+- **An owner may have any number of pages.** The Pages screen and `page_list`
+  show the newest 500 and say so; an older page is found by its number.
 - **A page's screens show its newest 50 versions** (and its current one,
   always) and fold the rest under
   *Show N older versions*, which opens in place; `page_get` lists the newest

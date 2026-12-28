@@ -996,7 +996,11 @@ func (s *Server) toolPageList(ctx context.Context, c pages.Creator, owners bool)
 		}
 		out = append(out, row)
 	}
-	return toolJSON(map[string]any{"pages": out})
+	res := map[string]any{"pages": out}
+	if pages.ListCut(len(list)) {
+		res["note"] = "These are the newest " + strconv.Itoa(pages.ListLimit) + " pages; older ones are not listed. page_get reads any page by its id."
+	}
+	return toolJSON(res)
 }
 
 func (s *Server) toolPageShareRequest(ctx context.Context, c toolCaller, creator pages.Creator, arguments string) string {

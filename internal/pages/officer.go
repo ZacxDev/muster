@@ -34,7 +34,7 @@ const MaxOfficerIDBytes = 200
 // MaxRollingVersions, dropping the oldest version nothing references: never
 // ErrTooMany unless every older one is referenced) and its creator moves to c
 // (agent_id and creator_label: the instance that published its newest
-// version). A new page counts toward MaxPagesPerOwner (ErrTooMany).
+// version).
 func (s *PGStore) PublishOfficerPage(ctx context.Context, c Creator, officer, title string, blocks []Block, size int) (Page, Version, bool, error) {
 	if c.AgentID <= 0 || c.MirrorHost != "" {
 		return Page{}, Version{}, false, fmt.Errorf("pages: officer page: published by an officer's instance (an agent) only")
@@ -72,13 +72,6 @@ func (s *PGStore) publishOfficerPage(ctx context.Context, c Creator, officer, ti
 			WHERE p.owner_id = nullif(current_setting('muster.uid', true), '')::bigint AND p.officer_id = $1 FOR UPDATE`, officer))
 		if errors.Is(err, ErrNotFound) {
 			created = true
-			var n int
-			if err := tx.QueryRow(ctx, `SELECT count(*) FROM pages WHERE owner_id = nullif(current_setting('muster.uid', true), '')::bigint`).Scan(&n); err != nil {
-				return err
-			}
-			if n >= MaxPagesPerOwner {
-				return fmt.Errorf("%w: your owner has %d pages, the most one owner may", ErrTooMany, n)
-			}
 			var byUser any
 			if c.ByUser > 0 {
 				byUser = c.ByUser

@@ -3,6 +3,7 @@ package api
 import (
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/ZacxDev/muster/internal/pages"
@@ -16,9 +17,8 @@ import (
 // is unanswered; done, a markdown page, cannot wait).
 //
 // At 084a8aa6b the id's page past the cut was never listed, but the ListLimit
-// seam did not exist there, so this file does not compile there: past the
-// real 500-row cut needs more pages than one owner may hold (MaxPagesPerOwner)
-// and a team's beside them. Its regression value is the mutation check
+// seam did not exist there, so this file does not compile there: it would
+// take more than the real 500 rows. Its regression value is the mutation check
 // recorded in the PR (drop the read by id: "lists [room]").
 func TestANumberFindsItsPagePastTheListsCut(t *testing.T) {
 	defer func(n int) { pages.ListLimit = n }(pages.ListLimit)
@@ -28,7 +28,16 @@ func TestANumberFindsItsPagePastTheListsCut(t *testing.T) {
 	old := f.create(t, f.agent, "Old survey", q)
 	room := f.create(t, f.agent, "Room "+strconv.FormatInt(old, 10)+" booking", q)
 	newest := f.create(t, f.agent, "Newest notes", `[{"type":"markdown","text":"# Notes"}]`)
+	// The list says older pages are left out only when they may be.
+	if body := f.get(t, "/pages", f.ownerHdr()).Body.String(); strings.Contains(body, "data-pages-cut") {
+		t.Error("a list that holds every page says some are left out")
+	}
 	pages.ListLimit = 2
+	for _, u := range []string{"/pages", "/pages?q=nothing+matches"} {
+		if body := f.get(t, u, f.ownerHdr()).Body.String(); !strings.Contains(body, "Only your newest 2 pages are listed.") {
+			t.Errorf("%s under a cut of 2 does not say older pages are left out", u)
+		}
+	}
 
 	all := pagesListIDs(t, f.get(t, "/pages", f.ownerHdr()).Body.String())
 	if !slices.Equal(sortedIDs(all...), sortedIDs(room, newest)) {

@@ -98,8 +98,8 @@ var (
 	// or any page an owner published to over the API: Store
 	// .AddVersionAsOwner): its newest 1000, dropping the oldest version
 	// nothing references instead of refusing the next (rollingDrop). At worst
-	// 1000 × MaxVersionBytes (500 MiB of blocks) a page; MaxPagesPerOwner
-	// bounds an owner's pages of either kind. A real version is a few KiB.
+	// 1000 × MaxVersionBytes (500 MiB of blocks) a page. A
+	// real version is a few KiB.
 	// No screen draws them all at once: VersionListLimit.
 	MaxRollingVersions = 1000
 	// VersionListLimit is how many of a page's versions a list shows before
@@ -109,8 +109,6 @@ var (
 	// VersionListLimit and the current one, with the page's total. Store
 	// .Versions itself returns every version.
 	VersionListLimit = 50
-	// MaxPagesPerOwner bounds an owner's pages.
-	MaxPagesPerOwner = 200
 	// MaxOpenLinksPerPage bounds a page's pending and live links together.
 	MaxOpenLinksPerPage = 10
 	// MaxResponsesPerLink bounds what one link may record, uploads included.
@@ -147,7 +145,7 @@ var (
 	// answer for all of them.
 	ErrLinkNotFound = errors.New("pages: no such link")
 	ErrInvalid      = errors.New("pages: invalid")
-	// ErrTooMany is a cap reached (pages, versions, links, responses).
+	// ErrTooMany is a cap reached (versions, links, responses).
 	ErrTooMany = errors.New("pages: too many")
 	// ErrNotPending is a decision on a link that is no longer pending.
 	ErrNotPending = errors.New("pages: that link is no longer waiting for a decision")
