@@ -582,7 +582,7 @@ func (s *Server) retryQueuedForOwner(parent context.Context, owner int64) {
 	safeGoDone(s.logger, "plugin retry", &s.pluginInFlight, func() {
 		defer cancel()
 		defer s.pluginRetrying.Delete(owner)
-		msgs, err := s.ext.Plugins.QueuedForOwner(ctx, owner, pluginRetryBatch)
+		msgs, err := s.retryablePluginMessages(ctx, owner)
 		if err != nil {
 			s.logger.Printf("plugins: owner %d: list queued messages: %v", owner, err)
 			return

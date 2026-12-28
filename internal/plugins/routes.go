@@ -441,6 +441,11 @@ type RouteOrigin struct {
 	Rule                                    int64
 	Redraft, Refusal                        string
 	HeadsUp                                 bool
+	// ByChief marks a RouteViaPR route the CHIEF made: a review muster could
+	// not hand over itself, routed by the chief to the session that wrote the
+	// pull request (internal/api's chiefReviewOrigin). It is the same review
+	// route, but its message is already the chief's.
+	ByChief bool
 }
 
 // RouteViaRedraft is RouteOrigin.Via for a route muster makes to hand a
@@ -457,7 +462,7 @@ const RouteViaRule = "rule"
 // the chief in its own transaction (CreateRouteFrom), and a route that cannot
 // be injected owes the chief its hand-back.
 func (o RouteOrigin) ByMuster() bool {
-	return o.Via == RouteViaThread || o.Via == RouteViaPR || o.Via == RouteViaRule
+	return !o.ByChief && (o.Via == RouteViaThread || o.Via == RouteViaPR || o.Via == RouteViaRule)
 }
 
 // String is the origin as the audit row's routed_via spells it:

@@ -455,7 +455,10 @@ func (s *Server) handlePluginMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := pluginFromContext(r.Context())
-	m, created, err := s.ext.Plugins.Submit(r.Context(), p.ID, in)
+	m, created, err := s.storePluginMessage(r.Context(), p.ID, in)
+	if created {
+		defer s.pluginPlacing.Delete(m.ID)
+	}
 	switch {
 	case err == nil:
 	case errors.Is(err, plugins.ErrInvalid):
@@ -500,6 +503,41 @@ func (s *Server) handlePluginMessage(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusAccepted, map[string]any{"id": m.ID, "status": string(m.Status)})
 }
 
+// storePluginMessage is Submit, a message it created marked as being placed
+// (pluginPlacing) before any retry can list it. The caller unmarks it.
+//
+// 🔴 WHY. A new message is `queued` while dispatchPluginMessage decides who
+// takes it, which can wait on GitHub (settleClosedPRReview), and every plugin
+// draft claim retries the owner's queued messages meanwhile. That retry gave
+// the message to the chief, and muster's own route to the session that wrote
+// the pull request was then refused as "not a plugin message delivered to
+// you": the chief was told the open session could not be reached, and asked
+// the owner to resume it (measured: every such refusal in a week).
+func (s *Server) storePluginMessage(ctx context.Context, pluginID int64, in plugins.MessageIn) (plugins.Message, bool, error) {
+	s.pluginPlacingMu.RLock()
+	defer s.pluginPlacingMu.RUnlock()
+	m, created, err := s.ext.Plugins.Submit(ctx, pluginID, in)
+	if err == nil && created {
+		s.pluginPlacing.Store(m.ID, true)
+	}
+	return m, created && err == nil, err
+}
+
+// retryablePluginMessages is owner's queued messages to retry: QueuedForOwner
+// less those being placed now (pluginPlacing).
+func (s *Server) retryablePluginMessages(ctx context.Context, owner int64) ([]plugins.Message, error) {
+	s.pluginPlacingMu.Lock()
+	defer s.pluginPlacingMu.Unlock()
+	msgs, err := s.ext.Plugins.QueuedForOwner(ctx, owner, pluginRetryBatch)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(msgs, func(m plugins.Message) bool {
+		_, placing := s.pluginPlacing.Load(m.ID)
+		return placing
+	}), nil
+}
+
 // dispatchPluginMessage hands a NEW message m on: answered by muster itself
 // when it is a fleet-report request from a listed, verified sender
 // (answerFleetReport), else to the session that started its thread
@@ -519,6 +557,8 @@ func (s *Server) handlePluginMessage(w http.ResponseWriter, r *http.Request) {
 // name, the rule, or the chief — with the rule that matched and could not act.
 func (s *Server) dispatchPluginMessage(r *http.Request, p plugins.Plugin, m plugins.Message) {
 	ctx := context.WithoutCancel(r.Context())
+	s.pluginPlacing.Store(m.ID, true)
+	defer s.pluginPlacing.Delete(m.ID)
 	for _, path := range []struct {
 		handler string
 		take    func(context.Context, plugins.Plugin, plugins.Message) bool

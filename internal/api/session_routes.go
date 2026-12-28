@@ -528,6 +528,7 @@ func (s *Server) toolRouteToSession(ctx context.Context, chief agents.Agent, arg
 		return routeRefusal(RefusedNoReply, "message_id "+strconv.FormatInt(it.msg.ID, 10)+
 			" is a task event: route its task instead, with task_id "+strconv.FormatInt(*it.msg.TaskID, 10))
 	}
+	origin, review := plugins.RouteOrigin{HeadsUp: in.HeadsUp}, false
 	if !it.isRequest() {
 		// 🔴 ALREADY HANDLED FIRST: a message or task with an open route, or a
 		// message whose reply is on its way, is refused for that before any
@@ -543,8 +544,12 @@ func (s *Server) toolRouteToSession(ctx context.Context, chief agents.Agent, arg
 		}
 		// 🔴 BY AN EXACT IDENTIFIER ONLY (route_exact_target.go): never the
 		// session the chief judged closest by words.
+		// A review's exact target is the session recorded as writing its pull
+		// request (chiefReviewOrigin): no name is looked for in its text.
 		var refused string
-		if sub, refused = s.exactRouteSubject(ctx, chief, it, in.Subject); refused != "" {
+		if o, author, ok := s.chiefReviewOrigin(ctx, it); ok && (in.Subject == "" || sub == author) {
+			origin, review, sub = o, true, author
+		} else if sub, refused = s.exactRouteSubject(ctx, chief, it, in.Subject); refused != "" {
 			s.logger.Printf("routes: agent %d: a %s route REFUSED: %s", chief.ID, routeItemNoun(it), refused)
 			return refused
 		}
@@ -557,7 +562,7 @@ func (s *Server) toolRouteToSession(ctx context.Context, chief agents.Agent, arg
 			return out
 		}
 	}
-	r, t, refused := s.routeItem(ctx, chief.ID, agentOwnerID(chief), it, sub, plugins.RouteOrigin{HeadsUp: in.HeadsUp})
+	r, t, refused := s.routeItem(ctx, chief.ID, agentOwnerID(chief), it, sub, origin)
 	if refused != "" {
 		return refused
 	}
@@ -579,6 +584,12 @@ func (s *Server) toolRouteToSession(ctx context.Context, chief agents.Agent, arg
 			"session": t.label, "timeout_at": r.TimeoutAt.UTC().Format(time.RFC3339),
 			"next": "The task is on its way into the session. Its answer is added to the task as a comment; nothing more to do " +
 				"unless it comes back to you."})
+	}
+	if review {
+		return toolJSON(map[string]any{"route_id": r.RouteID, "state": string(r.State), "subject": sub.String(), "session": t.label,
+			"one_way": true, "timeout_at": r.TimeoutAt.UTC().Format(time.RFC3339),
+			"next": "The review is on its way into the session that wrote the pull request, which is told to act on it. It is " +
+				"handled: do not ask your owner to resume the session, or anything else about it."})
 	}
 	if r.HeadsUp {
 		next := "The message is on its way into the session as a one-way heads-up: the session's answer comes back to you " +
@@ -723,7 +734,7 @@ func (s *Server) routeItem(ctx context.Context, chiefID, ownerID int64, it route
 	}
 	by := "agent " + strconv.FormatInt(chiefID, 10)
 	switch {
-	case origin.Via == "":
+	case origin.Via == "", origin.ByChief:
 	case origin.ByMuster(), origin.Via == plugins.RouteViaRedraft:
 		by = "muster via " + origin.String()
 	default:
