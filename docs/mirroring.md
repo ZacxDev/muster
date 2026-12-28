@@ -1248,7 +1248,9 @@ How it works:
   It has one section per question: the question's header, its
   options with their descriptions (radio buttons, or checkboxes for a
   multi-select question), and an **Other** box for your own answer, with
-  the [microphone](dictation.md) when dictation is on. One
+  the [microphone](dictation.md) when dictation is on. Choose **Other** and
+  leave its box blank to skip a question: the agent is told "Skipped (no
+  answer)". One
   **Submit** sends every answer. The question is also one item in the
   attention queue.
 - **Answering in muster types your answer into the terminal's picker.** The

@@ -118,6 +118,34 @@ func TestFromFormBuildsTheAnswersTheCLITakes(t *testing.T) {
 	}
 }
 
+// TestABlankOtherSkipsTheQuestion: "Other" chosen with nothing (or only
+// spaces) in its box is an answer that says the question was skipped; beside
+// options of a multi-select question it adds nothing to them. A question with
+// nothing chosen is still refused (…RefusesWhatTheQuestionsDoNotAllow).
+//
+// REGRESSION TEST: before, the whole form was refused.
+func TestABlankOtherSkipsTheQuestion(t *testing.T) {
+	const skipped = "Skipped (no answer)"
+	color, pets := "Which color do you prefer?", "Which pets do you have?"
+	for name, c := range map[string]struct {
+		form    url.Values
+		choices []Choice
+		answers map[string]string
+	}{
+		"both skipped, one box absent": {form("a0", OtherValue, "a1", OtherValue, "o1", "  "),
+			[]Choice{{Other: skipped}, {Other: skipped}}, map[string]string{color: skipped, pets: skipped}},
+		"one skipped": {form("a0", OtherValue, "o0", "", "a1", "Cat"),
+			[]Choice{{Other: skipped}, {Picks: []int{0}}}, map[string]string{color: skipped, pets: "Cat"}},
+		"blank beside an option": {form("a0", "Red", "a1", "Cat", "a1", OtherValue, "o1", ""),
+			[]Choice{{Picks: []int{0}}, {Picks: []int{0}}}, map[string]string{color: "Red", pets: "Cat"}},
+	} {
+		cs, got, err := FromForm(gateQuestions(t), c.form)
+		if err != nil || !reflect.DeepEqual(cs, c.choices) || !reflect.DeepEqual(got, c.answers) {
+			t.Errorf("%s: %+v, %q, %v; want %+v, %q", name, cs, got, err, c.choices, c.answers)
+		}
+	}
+}
+
 func TestFromFormRefusesWhatTheQuestionsDoNotAllow(t *testing.T) {
 	qs := gateQuestions(t)
 	cases := map[string]url.Values{
@@ -128,7 +156,6 @@ func TestFromFormRefusesWhatTheQuestionsDoNotAllow(t *testing.T) {
 		"two answers to one":        form("a0", "Red", "a0", "Blue", "a1", "Cat"),
 		"label and other to one":    form("a0", "Red", "a0", OtherValue, "o0", "x", "a1", "Cat"),
 		"chosen twice":              form("a0", "Red", "a1", "Cat", "a1", "Cat"),
-		"other with no text":        form("a0", OtherValue, "a1", "Cat"),
 		"other text too long":       form("a0", OtherValue, "o0", strings.Repeat("x", MaxFreeText+1), "a1", "Cat"),
 		"other text with a control": form("a0", OtherValue, "o0", "a\x1bb", "a1", "Cat"),
 		// Typed into the picker's one-line text row: no line break, no tab.

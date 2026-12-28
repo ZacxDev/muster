@@ -1015,7 +1015,9 @@ var previewPanelScriptSrc = staticJS("preview-panel", `
     // viewport followed again (a frame's pagehide let go of it) and measured.
     window.addEventListener('pageshow', function () { var p = panel(); if (p && !p.hidden) watchViewport(); relayout(); });
     var c = compose();
-    if (c && typeof ResizeObserver !== 'undefined') new ResizeObserver(relayout).observe(c);
+    // Its border box, as composerPinScript follows it: the switcher's bar is in
+    // its padding.
+    if (c && typeof ResizeObserver !== 'undefined') new ResizeObserver(relayout).observe(c, { box: 'border-box' });
   }
   // watchViewport follows the keyboard's viewport. Inside the view switch's
   // frame that is the top window's, let go of on the frame's pagehide (a

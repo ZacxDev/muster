@@ -439,7 +439,7 @@ func askForm(v MirrorAskLiveView) g.Node {
 					Textarea(ID(textID), Name("o"+idx), Rows("2"), MaxLength(strconv.Itoa(askq.MaxFreeText)),
 						g.Attr("data-ask-other-text", ""), g.Attr("data-ask-other-for", otherID),
 						g.Attr("aria-label", "Your own answer: "+q.Question),
-						g.Attr("placeholder", "Type your own answer"),
+						g.Attr("placeholder", "Type your own answer, or leave blank to skip"),
 						Class("w-full min-w-0 flex-1 resize-y rounded-lg bg-s2 px-3 py-2 text-sm text-fg ring-1 ring-inset ring-line"+focusRing)),
 					mic.wave, mic.mic),
 				mic.note,
@@ -696,7 +696,14 @@ func askScript() g.Node {
     var card = form.closest('[data-ask-live]');
     var err = form.querySelector('[data-ask-error]');
     var btn = form.querySelector('[data-ask-submit]');
-    function say(msg) { if (!err) return; err.textContent = msg || ''; err.hidden = !msg; }
+    // The note is at the form's top and Submit at its end: on a phone it was
+    // off the screen, and a refused answer looked like nothing happened.
+    function say(msg) {
+      if (!err) return;
+      err.textContent = msg || '';
+      err.hidden = !msg;
+      if (msg) err.scrollIntoView({ block: 'nearest' });
+    }
     say('');
     if (btn) btn.disabled = true;
     var body = new URLSearchParams(new FormData(form));

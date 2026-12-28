@@ -317,6 +317,35 @@ test.describe('phone 412×915 touch', () => {
     await expectShownOnce(page, toolID, rowID!);
   });
 
+  // "OTHER" LEFT BLANK SKIPS A QUESTION, and a refused submit says so where
+  // the person is: the note is at the form's top, Submit at its end, further
+  // apart than a phone's screen is tall.
+  test('a blank Other skips its question, and a refusal is seen from the Submit button', async ({ page }) => {
+    await openView(page);
+    const toolID = 'toolu_e2e_skip_' + stamp;
+    await registered(toolID);
+    const c = card(page, toolID);
+    await expect(c).toHaveAttribute('data-ask-state', 'pending', { timeout: 10_000 });
+    const [q1, q2, q3] = [0, 1, 2].map((i) => c.locator('fieldset').nth(i));
+    await q1.getByRole('radio', { name: 'Other' }).tap();
+    await q2.getByText('Cat', { exact: true }).tap();
+    // Question 3 has nothing chosen: refused, and the refusal is on screen.
+    const submit = c.getByRole('button', { name: 'Submit answers' });
+    await submit.tap();
+    await expect(c.locator('[data-ask-form] > [data-ask-error]')).toBeInViewport();
+    await expect(c.locator('[data-ask-form] > [data-ask-error]')).toContainText('question 3 is not answered');
+    await q3.getByText('Beta', { exact: true }).tap();
+    await submit.tap();
+    await expect(c).toHaveAttribute('data-ask-state', 'answered', { timeout: 10_000 });
+    const lines = fs.readFileSync(tr, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const result = lines.find((l) => l.toolUseResult && l.message?.content?.[0]?.tool_use_id === toolID);
+    expect(result?.toolUseResult?.answers).toEqual({
+      'Which color do you prefer?': 'Skipped (no answer)',
+      'Which pets do you have?': 'Cat',
+      'What should the project be called?': 'Beta',
+    });
+  });
+
   // 🔴 THE CALL WITHOUT ITS ANSWER IS NOT THE ANSWERED CALL: a conversation
   // holding the call alone (a transcript cut between the two) draws it
   // "asking…", and the live card — the only place to answer it from — stays.

@@ -680,7 +680,11 @@ func composerPinScript() g.Node {
   measure();
   // The suggested replies' row says when it took or gave back its room.
   window.musterPinMeasure = measure;
-  if (typeof ResizeObserver !== 'undefined') { new ResizeObserver(schedule).observe(box); }
+  // The BORDER box: the switcher's bar is in the composer's padding, so when it
+  // steps aside for the keyboard or comes back only the padding changes, which
+  // the default (content) box never reports. Missed, the conversation's end
+  // stayed behind the composer by the bar's height.
+  if (typeof ResizeObserver !== 'undefined') { new ResizeObserver(schedule).observe(box, { box: 'border-box' }); }
   pageOn(window, 'resize', schedule);
   pageOn(window, 'pageshow', schedule);
   if (vw.visualViewport) {
