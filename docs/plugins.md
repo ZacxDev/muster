@@ -4940,8 +4940,12 @@ routing is on, and only through a plugin with
 4. **No online window for that session.** The message goes to your chief as
    any other, and its turn ends with a block headed "Session that authored
    this pull request": the session's id, title, host, what its host's hook reported it did
-   and when, and that no window shows it — so the chief can raise an ask with
-   a resume pointer instead of guessing.
+   and when, and whether a window shows it. You are not asked to resume a
+   session that is open: the chief routes the review to it, and the session is
+   told to act on it, as when muster routes it. For a closed one, turn on
+   [resuming](#resuming-an-ended-session) and muster reopens it by itself;
+   where it cannot, the chief asks you only about a finding that should be
+   fixed before the pull request merges, and leaves minor notes alone.
 5. **No author recorded**, or not a review muster reads: the ordinary
    delivery, unchanged.
 

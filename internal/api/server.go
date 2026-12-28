@@ -297,6 +297,12 @@ type Server struct {
 	// draftWake wakes waiting claims when this process approves a draft.
 	pluginRetrying sync.Map
 	draftWake      draftSignal
+	// pluginPlacing holds the ids of the new plugin messages
+	// dispatchPluginMessage is placing now, which the retry of queued messages
+	// leaves alone; pluginPlacingMu closes the gap between a message's insert
+	// and its mark (storePluginMessage).
+	pluginPlacing   sync.Map
+	pluginPlacingMu sync.RWMutex
 	// pairLimit is POST /plugin/v1/pair's per-address allowance (plugin_pairing.go).
 	pairLimit pairLimiter
 	// refWriteWake wakes waiting task-write claims when this process queues a

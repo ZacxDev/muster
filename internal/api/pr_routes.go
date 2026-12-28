@@ -116,6 +116,28 @@ func (s *Server) prRoute(ctx context.Context, p plugins.Plugin, m plugins.Messag
 		target: "the session that authored pull request " + prName(ref), what: "a review of pull request " + prName(ref)}, true
 }
 
+// chiefReviewOrigin is the origin of the CHIEF's route of it, and the session
+// recorded as writing the pull request, when it is a review whose reviewer
+// takes no mail: the route is then the review route muster would have made, so
+// the session is told to act on the review. Without it the paste was the
+// general one-way heads-up, which says not to change its work because of the
+// message, and the chief went on to ask the owner to resume the session.
+func (s *Server) chiefReviewOrigin(ctx context.Context, it routedItem) (plugins.RouteOrigin, focus.Subject, bool) {
+	if it.isRequest() || it.isTask() || !it.msg.NoReply || !s.prRouteOn() {
+		return plugins.RouteOrigin{}, focus.Subject{}, false
+	}
+	p, err := s.ext.Plugins.Plugin(ctx, it.msg.PluginID)
+	if err != nil {
+		return plugins.RouteOrigin{}, focus.Subject{}, false
+	}
+	mr, ok := s.prRoute(ctx, p, it.msg)
+	if !ok {
+		return plugins.RouteOrigin{}, focus.Subject{}, false
+	}
+	mr.origin.ByChief = true
+	return mr.origin, focus.MirrorSubject(mr.origin.Session), true
+}
+
 // prAuthorHint is the author block for message m, delivered to the chief —
 // which happens when routeByPR could not route it: the session that authored
 // its pull request, with what muster saw it do and whether a window shows it
