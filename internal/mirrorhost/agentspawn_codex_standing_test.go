@@ -28,7 +28,7 @@ func serversCodex(t *testing.T, stuck string, named ...string) (*Client, string)
 	t.Helper()
 	home := t.TempDir()
 	bin, args := filepath.Join(home, "codex"), filepath.Join(home, "args")
-	s := "#!/bin/sh\nprintf '%s ' \"CODEX_HOME=$CODEX_HOME\" \"$@\" >> " + args + "; echo >> " + args + "\nall=\"$*\"\n" +
+	s := "#!/bin/sh\nprintf '%s ' \"CODEX_HOME=$CODEX_HOME$MUSTER_MIRROR_TOKEN\" \"$@\" >> " + args + "; echo >> " + args + "\nall=\"$*\"\n" +
 		"on() { case \"$all\" in *\"$1={enabled=false}\"*) echo false;; *) echo true;; esac; }\nprintf '[{\"name\":\"muster\",\"enabled\":true}'\n"
 	for _, n := range named {
 		s += "printf ',{\"name\":\"" + n + "\",\"enabled\":%s}' \"$(on '" + n + "')\"\n"
@@ -41,6 +41,7 @@ func serversCodex(t *testing.T, stuck string, named ...string) (*Client, string)
 }
 
 func TestMustersServerIsTheOnlyOneAChiefsCodexLoads(t *testing.T) {
+	t.Setenv("MUSTER_MIRROR_TOKEN", "the mirror's own")
 	mcp := []string{"-c", "mcp_servers.muster={enabled=true}"}
 	extras := []string{"--disable", "plugins", "--disable", "apps", "--disable", "skill_mcp_dependency_install"}
 	c, bin := serversCodex(t, "", "browser", "work_db")

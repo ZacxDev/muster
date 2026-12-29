@@ -255,13 +255,27 @@ func (c *Client) codexMusterAlone(ctx context.Context, bin string, mcp []string)
 	return words, nil
 }
 
+// codexAskEnv is what a Codex this host only asks something runs with: where its files
+// are, and the PATH a window has, since an npm install's codex is a script. Nothing of
+// muster-mirror's own settings, which hold its token.
+func (c *Client) codexAskEnv(ctx context.Context) []string {
+	path := "/usr/bin:/bin"
+	if t, ok := tmuxOf(c.cfg.Backend); ok {
+		if p, err := c.tmuxServerPath(ctx, t); err == nil && p != "" {
+			path = p
+		}
+	}
+	home, _ := os.UserHomeDir()
+	return []string{"HOME=" + home, "CODEX_HOME=" + c.codexHome(), "PATH=" + path}
+}
+
 // codexServers is the MCP servers beside muster's that a Codex run with words would
 // load, by Codex's own word. An answer without muster's is an error.
 func (c *Client) codexServers(ctx context.Context, bin string, words []string) ([]string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, append(slices.Clone(words), "mcp", "list", "--json")...)
-	cmd.Dir, cmd.Env = c.codexHome(), append(os.Environ(), "CODEX_HOME="+c.codexHome())
+	cmd.Dir, cmd.Env = c.codexHome(), c.codexAskEnv(ctx)
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	if err != nil {
@@ -298,7 +312,7 @@ func (c *Client) codexLogin(ctx context.Context, bin string) string {
 	ctx, cancel := context.WithTimeout(ctx, claudeAuthTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "login", "status")
-	cmd.Dir, cmd.Env = c.codexHome(), append(os.Environ(), "CODEX_HOME="+c.codexHome())
+	cmd.Dir, cmd.Env = c.codexHome(), c.codexAskEnv(ctx)
 	cmd.WaitDelay = time.Second
 	out, err := cmd.CombinedOutput()
 	if err == nil {
