@@ -14,7 +14,7 @@ import (
 func TestAToolsDetailsAreCappedAndSized(t *testing.T) {
 	long := strings.Repeat("a", 9000)
 	ks := Render(msg(t, `{"id":"m","type":"assistant","finish":"stop","time":{"created":1,"completed":2},"content":[
-		{"type":"tool","id":"c1","name":"write","state":{"status":"completed","input":{"path":"/srv/fixture/a.txt","content":"`+long+`"},"content":[{"type":"text","text":"`+long+`"}]}}]}`))
+		{"type":"tool","id":"c1","name":"write","state":{"status":"completed","input":{"path":"/srv/fixture/a.txt","content":"`+long+`"},"content":[{"type":"text","text":"`+long+`"}]}}]}`), cctranscript.Shortener{})
 	if len(ks) != 2 {
 		t.Fatalf("%d events, want a call and a result", len(ks))
 	}
@@ -38,7 +38,7 @@ func TestAToolsFilesAreNamedNeverSent(t *testing.T) {
 		{"type":"tool","id":"c1","name":"read","state":{"status":"completed","input":{"path":"a.png"},"content":[
 			{"type":"text","text":"read it"},
 			{"type":"file","uri":"data:image/png;base64,RklMRS1EQVRB","mime":"image/png","name":"FILE-NAME"},
-			{"type":"file","uri":"file:///srv/fixture/b.pdf","mime":"application/pdf"}]}}]}`))
+			{"type":"file","uri":"file:///srv/fixture/b.pdf","mime":"application/pdf"}]}}]}`), cctranscript.Shortener{})
 	res := ks[1].Event
 	if res.Output != "read it\n[image]\n[file]" {
 		t.Errorf("the output is %q", res.Output)

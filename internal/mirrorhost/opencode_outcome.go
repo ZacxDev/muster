@@ -7,6 +7,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/opencodehost"
+	"github.com/ZacxDev/muster/internal/redact"
 )
 
 // AN opencode DISPATCH'S FINAL REPLY (docs/design/chief-dispatch.md 3.7, "An
@@ -139,7 +140,7 @@ func (s *OpenCodeSource) replyOf(id string) (mirror.WindowOutcome, bool) {
 	if err != nil {
 		m.failed = s.now()
 	} else if mark, text, ok := finalReply(msgs); ok && mirror.ValidAgentSession(mark) {
-		m.out, m.ok = mirror.WindowOutcome{Mark: mark, Lines: mirror.OutcomeLines(text)}, true
+		m.out, m.ok = mirror.WindowOutcome{Mark: mark, Lines: mirror.OutcomeLines(redact.Secrets(text))}, true
 	}
 	s.mu.Lock()
 	if s.replies == nil {

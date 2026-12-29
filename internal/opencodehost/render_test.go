@@ -68,7 +68,7 @@ func TestRenderMapsEachMessageType(t *testing.T) {
 		{"unknown", `{"id":"msg_11","type":"brand-new-kind","text":"never a bubble","time":{"created":1}}`, "n=notice:brand-new-kind@opencode"},
 	}
 	for _, c := range cases {
-		got := kinds(Render(msg(t, c.in)))
+		got := kinds(Render(msg(t, c.in), cctranscript.Shortener{}))
 		if got != c.want {
 			t.Errorf("%s:\n got %s\nwant %s", c.name, got, c.want)
 		}
@@ -78,7 +78,7 @@ func TestRenderMapsEachMessageType(t *testing.T) {
 			}
 		}
 	}
-	if e := Render(msg(t, `{"id":"m","type":"user","text":"x","time":{"created":1700000000123}}`))[0].Event; e.Line != 1700000000123 {
+	if e := Render(msg(t, `{"id":"m","type":"user","text":"x","time":{"created":1700000000123}}`), cctranscript.Shortener{})[0].Event; e.Line != 1700000000123 {
 		t.Errorf("a prompt's Line is %d, want its time.created", e.Line)
 	}
 }
@@ -100,7 +100,7 @@ func TestRenderEmitsOnlyWhatIsFinal(t *testing.T) {
 	wantKeys := []string{"", "t0", "t0 c:c1", "t0 c:c1 r:c1", "t0 c:c1 r:c1 t2"}
 	seen := map[string]cctranscript.Event{}
 	for i, v := range versions {
-		ks := Render(msg(t, v))
+		ks := Render(msg(t, v), cctranscript.Shortener{})
 		var keys []string
 		for _, k := range ks {
 			keys = append(keys, k.Key)

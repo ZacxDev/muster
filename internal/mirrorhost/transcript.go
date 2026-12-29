@@ -344,8 +344,8 @@ func (h *hostSide) tail(ctx context.Context, pane func(context.Context) (ClaudeP
 		}
 		return send([]mirror.Msg{{Offset: off, Busy: busy, StatusSince: since, SubagentList: true, Subagents: list}})
 	}
-	// observeQueue folds lines into the queue — BEFORE they are redacted:
-	// a queued message is matched by its text — and sendQueue sends the
+	// observeQueue folds lines into the queue — a queued message is matched by
+	// its text, which hostText redacted the same way in both — and sendQueue sends the
 	// queue's list when it changed since the last one sent (or none was): a
 	// message of its own, at the offset the view already has, redacted.
 	//
@@ -395,7 +395,7 @@ func (h *hostSide) tail(ctx context.Context, pane func(context.Context) (ClaudeP
 		// 🔴 THE WINDOW IS READ ON A RESUME TOO: the queue's list is sent on
 		// every start (ccqueue.go), so a page that drew one from an earlier
 		// socket is told the current one, and the queue is folded from here.
-		if lines, next, err = cctranscript.Backfill(f, st.Size(), mirror.BackfillWindow, mirror.MaxBackfillEvents); err != nil {
+		if lines, next, err = hostText.Backfill(f, st.Size(), mirror.BackfillWindow, mirror.MaxBackfillEvents); err != nil {
 			return err
 		}
 		o.mark("backfill", attribute.Int("mirror.lines", len(lines)), attribute.Int64("mirror.backfill_bytes", min(st.Size(), int64(mirror.BackfillWindow))))
@@ -461,7 +461,7 @@ func (h *hostSide) tail(ctx context.Context, pane func(context.Context) (ClaudeP
 		if o != nil && opening {
 			_, pspan = telemetry.Start(o.ctx, "host.prompt_index")
 		}
-		refs, err := cctranscript.Prompts(f, next)
+		refs, err := hostText.Prompts(f, next)
 		if pspan != nil {
 			pspan.SetAttributes(attribute.Int("mirror.prompts", len(refs)))
 			telemetry.End(pspan, hostReason(err))
@@ -485,7 +485,7 @@ func (h *hostSide) tail(ctx context.Context, pane func(context.Context) (ClaudeP
 			return start("", 0)
 		}
 		for off < st.Size() {
-			lines, next, err := cctranscript.ReadLines(f, off, st.Size(), readChunk)
+			lines, next, err := hostText.ReadLines(f, off, st.Size(), readChunk)
 			if err != nil {
 				return fmt.Errorf("read the transcript: %w", err)
 			}
