@@ -33,16 +33,16 @@ func codexBilledLine() g.Node {
 func codexModelSelect() g.Node {
 	opts := make([]g.Node, 0, len(openaiprice.Models))
 	for _, m := range openaiprice.Models {
-		opts = append(opts, Option(Value(m.ID), g.If(m.ID == openaiprice.DefaultModel, Selected()), g.Text(codexModelLabel(m))))
+		opts = append(opts, Option(Value(m.ID), g.If(m.ID == openaiprice.DefaultModel, Selected()), g.Text(CodexModelLabel(m))))
 	}
 	return Select(Name("model"), g.Attr("aria-label", "Codex model"),
 		Class("min-h-[40px] w-full min-w-0 rounded-lg border-0 bg-bg px-2 text-sm text-fg ring-1 ring-inset ring-edge focus:outline-none focus:ring-2 focus:ring-focus disabled:opacity-60"),
 		g.Group(opts))
 }
 
-// codexModelLabel is a model as the list names it, with how dear it is beside the others:
+// CodexModelLabel is a model as the list names it, with how dear it is beside the others:
 // the prices themselves are per token, which is a word for the docs.
-func codexModelLabel(m openaiprice.Model) string {
+func CodexModelLabel(m openaiprice.Model) string {
 	cost := "high cost"
 	switch out := m.Short.Output; {
 	case out < 2:

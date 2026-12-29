@@ -69,11 +69,23 @@ func (c *config) applyCodexContainers(getenv func(string) string) error {
 	return nil
 }
 
+// validateCodexOfficers refuses an officer that MUSTER_OFFICERS declares to run in Codex in
+// containers on a server where nothing can: it would fail at every start instead.
+func (c config) validateCodexOfficers() error {
+	for _, o := range c.Officers {
+		if o.CodexModel() != "" && !c.CodexContainers.On {
+			return fmt.Errorf("%s: officer %s runs in Codex (\"agent_cli\": \"codex\") in containers, which needs %s=1 and %s; "+
+				"or give it \"runtime\": \"host\", to run on a machine", envOfficers, o.ID, envCodexContainers, envCodexOpenAIKey)
+		}
+	}
+	return nil
+}
+
 // enableCodexContainers opens the doors (api.EnableCodexContainers).
-func enableCodexContainers(srv *api.Server, c codexContainersConfig, pool *pgxpool.Pool) error {
+func enableCodexContainers(srv *api.Server, c codexContainersConfig, taskAgents bool, pool *pgxpool.Pool) error {
 	err := errors.New("its spending is kept in the database, and this server has none")
 	if pool != nil {
-		err = srv.EnableCodexContainers(api.CodexContainers{Key: c.Key, Limits: c.Limits, Store: codexspend.New(pool)})
+		err = srv.EnableCodexContainers(api.CodexContainers{Key: c.Key, Limits: c.Limits, Store: codexspend.New(pool), TaskAgents: taskAgents})
 	}
 	if err != nil {
 		return fmt.Errorf("%s=1: %w", envCodexContainers, err)

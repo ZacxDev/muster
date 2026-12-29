@@ -343,7 +343,10 @@ func serve() error {
 	srv.checkout = co
 	if os.Getenv("CCD_SUPERVISE") == "1" {
 		bin := envOr("CCD_CLAUDE_BIN", "claude")
-		srv.supervisePrimary(newSupervisor(term, bin, configDir, workspace), term.PanePID)
+		srv.codexModel = os.Getenv(envCodexModel)
+		if srv.codexModel == "" {
+			srv.supervisePrimary(newSupervisor(term, bin, configDir, workspace), term.PanePID)
+		}
 		maxLanes, err := envCount(envMaxLanes, defaultMaxLanes)
 		if err != nil {
 			return err

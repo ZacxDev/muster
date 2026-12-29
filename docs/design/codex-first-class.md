@@ -1,7 +1,7 @@
 # Codex as a first-class runtime, and one feature set for all three
 
 **Status: phases 1 to 6 are built, and phase 7 on a person's machine; phase 7 in
-containers is built for a chat with the chief.** Each phase changes this line when it lands,
+containers too, but for the chief as a whole.** Each phase changes this line when it lands,
 and moves its as-built facts into [mirroring.md](../mirroring.md).
 
 **Goal:** a Codex CLI window gets what a Claude Code window gets, and the gaps
@@ -172,7 +172,7 @@ Each phase is its own pull request, with tests from synthetic session files
    [Closing the gaps](#closing-the-gaps).
 7. **The chief, officers and the update agent.** On a person's machine:
    [The chief, officers and the update agent](#the-chief-officers-and-the-update-agent).
-   In containers: [Containers](#containers), for a chat with the chief.
+   In containers: [Containers](#containers).
 8. **Setup.** Install steps and `muster doctor` checks for all three. Every
    earlier phase documents itself; this one makes the path whole.
 
@@ -385,11 +385,18 @@ machine's chief's, whichever it runs as.
 
 ## Containers
 
-**Built: a chat with the chief.** What a person needs, what it costs and how it works are in
+**Built: a chat with the chief, an officer on muster's servers, and an agent started for a
+task.** What a person needs, what it costs and how it works are in
 [codex-containers.md](../codex-containers.md); this section keeps the decisions. **Not built:**
-Codex as an officer without a machine, as an agent started for a task, and as the primary chat
-of a chief in a container. Until then an officer set to Codex runs on a machine, or its page
-says why it cannot.
+the whole of a chief in a container, its primary chat, and a worker pool's jobs.
+
+**What says that a container runs Codex.** For an agent, its model: a `claude-code` agent (the
+image and the supervisor) on a model muster has an OpenAI price for. For an officer's instance,
+its officer, because that can be changed back. Both doors go by that record and not by what a
+call says, so in such a container a call cannot leave its name out to skip the owner's tap.
+
+**`auto` never spends.** "Let muster choose" prefers a container for Claude Code. For Codex it
+means a machine or nothing: a container's Codex is billed, and a person says so by choosing it.
 
 **Whose money, and where the login is: the owner's decision.** An OpenAI API key, held by
 muster's LLM proxy, billed by use. A ChatGPT sign-in for each container, or a copy of a

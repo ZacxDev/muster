@@ -242,22 +242,28 @@ func TestACodexTurnThatIsLeftOrTooLongIsStopped(t *testing.T) {
 func TestCodexTurnsCountAgainstTheCap(t *testing.T) {
 	c := codexPod(t, &fakeCodex{turn: []string{completedItem("T", helloItem)}})
 	l := c.srv.lanes // max 2
-	a, f := l.startCodexTurn("a")
-	if f != nil {
+	a := &codexTurn{key: "a"}
+	if f := l.startCodexTurn(a); f != nil {
 		t.Fatal(f)
 	}
-	if _, f := l.startCodexTurn("a"); f == nil || f.Type != failBusy {
+	if f := l.startCodexTurn(&codexTurn{key: "a"}); f == nil || f.Type != failBusy {
 		t.Errorf("a second turn of one chat: %v", f)
 	}
 	if _, f := l.acquireIn(context.Background(), "a", "", "", laneMode{}); f == nil || f.Type != failBadRequest {
 		t.Errorf("a Claude Code CLI for a Codex chat: %v", f)
 	}
-	if _, f := l.startCodexTurn("b"); f != nil {
+	if f := l.startCodexTurn(&codexTurn{key: "b"}); f != nil {
 		t.Fatal(f)
 	}
 	if st, out := c.turn(context.Background(), "c", "hi"); st != http.StatusServiceUnavailable || !strings.Contains(out, failCapacity) {
 		t.Errorf("over the cap: %d %s", st, out)
 	}
+	// The container's own turn is never refused for the chats beside it.
+	own := &codexTurn{key: codexPrimaryKey, own: true}
+	if f := l.startCodexTurn(own); f != nil {
+		t.Errorf("the container's own turn: %v", f)
+	}
+	l.endCodexTurn(own)
 	if clis := c.srv.codexCLIs(t.TempDir()); len(clis) != 2 || clis[0].Status != cliStatusBusy || !clis[0].Known {
 		t.Errorf("listed as %+v", clis)
 	}
@@ -298,7 +304,7 @@ func TestWhetherCodexMayRunCommandsIsThePodsPermissionMode(t *testing.T) {
 		if cfg == nil || cfg.commands != want {
 			t.Fatalf("mode %q: %+v %s", mode, cfg, why)
 		}
-		s, err := codexSettings("http://muster", "k", "gpt-6.2-sol", "/w", cfg.commands)
+		s, err := codexSettings("http://muster", "/w", &codexTurn{key: "k", model: "gpt-6.2-sol"}, cfg.commands)
 		if err != nil || strings.Contains(s, "danger-full-access") != want || strings.Contains(s, "shell_tool = false") == want {
 			t.Errorf("mode %q: %v\n%s", mode, err, s)
 		}
@@ -319,8 +325,67 @@ func TestACcdWithoutCodexSaysWhy(t *testing.T) {
 		t.Errorf("%d %s", st, out)
 	}
 	for _, m := range []string{"gpt-6\"\nx = 1", "opus", "", "gpt-"} {
-		if _, err := codexSettings("http://muster", "k", m, "/w", true); err == nil {
+		if _, err := codexSettings("http://muster", "/w", &codexTurn{key: "k", model: m}, true); err == nil {
 			t.Errorf("model %q went into the config", m)
 		}
+	}
+}
+
+// A container started to run Codex: the ordinary turn is Codex's, no Claude Code is there
+// to fall back to, and what Codex cannot do is refused.
+func TestAContainerThatRunsCodexAlone(t *testing.T) {
+	f := &fakeCodex{turn: []string{completedItem("T", helloItem)}}
+	c := codexPod(t, f)
+	c.srv.codexModel, c.srv.auth = "gpt-6.1-terra", newAuthTracker()
+	turn := func(set map[string]string) (int, string, http.Header) {
+		h := http.Header{}
+		for k, v := range set {
+			h.Set(k, v)
+		}
+		req := httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(`{"input":"hi"}`))
+		req.Header = h
+		h.Set("Authorization", "Bearer check-bearer")
+		w := httptest.NewRecorder()
+		c.srv.gatewayHandler().ServeHTTP(w, req)
+		return w.Code, w.Body.String(), w.Header()
+	}
+	if st, out, h := turn(nil); st != 200 || !strings.Contains(out, "hello") || h.Get(headerCCNewConversationSession) != "" {
+		t.Fatalf("%d %s", st, out)
+	}
+	if p := f.param("thread/start"); !strings.Contains(p, "gpt-6.1-terra") || !strings.Contains(p, "an agent your owner runs") {
+		t.Errorf("started with %s", p)
+	}
+	f.asked()
+	st, _, _ := turn(nil)
+	if calls := f.asked(); st != 200 || !slices.Contains(calls, "thread/resume") {
+		t.Errorf("its next turn: %d %q", st, calls)
+	}
+	st, _, h := turn(map[string]string{headerCCNewConversation: "1"})
+	if calls := f.asked(); st != 200 || slices.Contains(calls, "thread/resume") || h.Get(headerCCNewConversationSession) != "T" {
+		t.Errorf("a new conversation: %d %q %v", st, calls, h)
+	}
+	if st, _, _ := turn(map[string]string{headerCCSession: "chat", headerCCMCPSession: "1", headerCCLaneSecret: "s3cret"}); st != 200 {
+		t.Errorf("an officer's chat: %d", st)
+	}
+	f.mu.Lock()
+	env := strings.Join(f.envs[len(f.envs)-1], "\n")
+	f.mu.Unlock()
+	cfg, _ := os.ReadFile(filepath.Join(c.root, "codex", laneID("chat"), "config.toml"))
+	if s := string(cfg); !strings.Contains(env, envCodexLaneSecret+"=s3cret") || strings.Contains(s, "s3cret") || !strings.Contains(s, `"X-Muster-CC-Session" = "chat"`) || !strings.Contains(s, `exclude = ["`+envCodexLaneSecret+`"]`) {
+		t.Errorf("the chat's config:\n%s", s)
+	}
+	for _, bad := range []map[string]string{{headerCCToolless: "1"}, {headerCCEphemeral: "1"}, {headerCCWorkdir: "/x"}, {headerCCSession: "chat", headerCCMCPSession: "1"}} {
+		if st, out, _ := turn(bad); st != http.StatusBadRequest {
+			t.Errorf("%v: %d %s", bad, st, out)
+		}
+	}
+	w := httptest.NewRecorder()
+	c.srv.handleHealthz(w, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"session":"started"`) {
+		t.Errorf("health: %d %s", w.Code, w.Body)
+	}
+	c.srv.lanes.cxCfg, c.srv.lanes.cxOff = nil, "no Codex binary"
+	if st, out, _ := turn(nil); st != http.StatusServiceUnavailable || !strings.Contains(out, "no Codex binary") {
+		t.Errorf("with no Codex: %d %s", st, out)
 	}
 }

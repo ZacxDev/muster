@@ -591,7 +591,7 @@ func (s *Server) requestHold(ctx context.Context, d dispatchDoor, owner int64, i
 	var mr modelResolution
 	switch {
 	case kindArg == agents.KindClaudeCode:
-		if why := claudeCodeModelRefusal(in.Model); why != "" {
+		if why := s.claudeCodeModelRefusal(ctx, in.Model); why != "" {
 			return refuse(why)
 		}
 		mr = modelResolution{Input: in.Model, Model: in.Model}

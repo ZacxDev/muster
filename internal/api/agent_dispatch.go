@@ -19,6 +19,7 @@ import (
 	"github.com/ZacxDev/muster/internal/fence"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/notes"
+	"github.com/ZacxDev/muster/internal/openaiprice"
 	"github.com/ZacxDev/muster/internal/plugins"
 )
 
@@ -321,7 +322,8 @@ func dispatchTargetWhen(target string) string {
 	case "pod/claude-code":
 		return "your owner said Claude, or named a Claude model; pass the Claude model they named as model (" +
 			strings.Join(append(slices.Clone(agents.ClaudeCodeModels), agents.ClaudePoolDispatchModel), ", ") +
-			"; " + agents.ClaudePoolDispatchModel + " is Claude Opus 5.5), or no model for the account's default"
+			"; " + agents.ClaudePoolDispatchModel + " is Claude Opus 5.5), or no model for the account's default. Or your owner said Codex: pass " +
+			openaiprice.DefaultModel + ", or the OpenAI model they named; it is billed by use, and muster says if it is off"
 	case "pod/gateway":
 		return "your owner named any other model; pass it as model: its OpenRouter model id or name; muster resolves it"
 	}
@@ -782,7 +784,7 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 	var model modelResolution
 	switch {
 	case kindArg == agents.KindClaudeCode:
-		if why := claudeCodeModelRefusal(in.Model); why != "" {
+		if why := s.claudeCodeModelRefusal(ctx, in.Model); why != "" {
 			return refuse(why)
 		}
 		model = modelResolution{Input: in.Model, Model: in.Model}

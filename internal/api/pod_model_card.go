@@ -7,6 +7,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/notes"
+	"github.com/ZacxDev/muster/internal/openaiprice"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -21,6 +22,7 @@ import (
 //   - each MUSTER_CHIEF_DISPATCH_MODELS model on pod/gateway (OpenRouter),
 //   - agents.ClaudePoolDispatchLabel: pod/claude-code pinned to
 //     agents.ClaudePoolDispatchModel, on the pool's accounts,
+//   - Codex: pod/claude-code pinned to openaiprice.DefaultModel, where it is offered,
 //   - the typed id: any other OpenRouter model, on pod/gateway,
 //
 // each only while its kind can start now. The owner's answer is bound as the
@@ -73,6 +75,11 @@ func (s *Server) podCardOptions(ctx context.Context) (labels []string, values ma
 	if can(agents.KindClaudeCode) {
 		l := agents.ClaudePoolDispatchLabel
 		labels, values[l] = append(labels, l), podChoiceValue("pod/claude-code", agents.ClaudePoolDispatchModel)
+		if s.codexTaskRefusal(callerID(ctx)) == "" {
+			m, _ := openaiprice.Lookup(openaiprice.DefaultModel)
+			l := "Codex, on " + m.Name + " (billed by use)"
+			labels, values[l] = append(labels, l), podChoiceValue("pod/claude-code", m.ID)
+		}
 	}
 	if can(agents.KindGateway) {
 		labels, values[cardTypedLabel] = append(labels, cardTypedLabel), podTypedModel
@@ -88,6 +95,7 @@ const podCardNext = "muster asked your owner which model to run this with, on a 
 	"deployment offers. When their answer arrives, call agent_dispatch again with the same request_key, the same " +
 	"arguments, and the target and model they chose: pod/gateway with model set to the OpenRouter id they chose or typed, " +
 	"or pod/claude-code with model " + agents.ClaudePoolDispatchModel + " for " + agents.ClaudePoolDispatchLabel +
+	", or pod/claude-code with model " + openaiprice.DefaultModel + " for Codex" +
 	". Do not choose one yourself, and do not offer other models."
 
 // toolPodModelCard is agent_dispatch with no target and a request_key, on a

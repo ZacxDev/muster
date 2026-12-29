@@ -64,6 +64,15 @@ func OnClaude(runtime string) bool {
 	return runtime != SessionRuntimeOpencode && runtime != SessionRuntimeCodex
 }
 
+// RunsCodex reports whether an agent of kind on model runs Codex in its container, and no
+// Claude Code: THE rule, for an agent's row. It is a claude-code agent (the same image and
+// supervisor) whose model is one muster has an OpenAI price for. An officer's instance
+// goes by its officer instead (officers.Officer.CodexModel).
+func RunsCodex(kind, model string) bool {
+	_, priced := openaiprice.Lookup(model)
+	return priced && ResolveKind(kind) == KindClaudeCode
+}
+
 // SessionModelLabel is how a session's stored model is shown on the session
 // strip and list: an OpenRouter model's catalogue id without the route
 // prefix ("deepseek/deepseek-v4.1-flash"), any other model as stored.

@@ -778,7 +778,12 @@ func (l *lanes) acquireIn(ctx context.Context, key, model, workdir string, mode 
 // but the pinned, of either kind (a Claude lane or an opencode one).
 // Caller holds l.mu.
 func (l *lanes) unpinnedLocked() int {
-	n := len(l.cx)
+	n := 0
+	for _, t := range l.cx {
+		if !t.own {
+			n++
+		}
+	}
 	for _, ln := range l.oc {
 		if !ln.pinned {
 			n++

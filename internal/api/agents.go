@@ -833,9 +833,14 @@ const claudeCodeNoModel = "a claude-code agent has no per-agent model (the CLI's
 // 🔴 ONLY THE ALLOWED IDS, NEVER "ANY CLAUDE-SHAPED STRING": the model is argv
 // to the CLI and spends the pool's accounts, so a guess the chief makes is
 // refused, naming what is allowed.
-func claudeCodeModelRefusal(model string) string {
+//
+// Or one of OpenAI's, which makes it run Codex (agents.RunsCodex), where that is offered.
+func (s *Server) claudeCodeModelRefusal(ctx context.Context, model string) string {
 	if model == "" || agents.DispatchClaudeModel(model) {
 		return ""
+	}
+	if agents.RunsCodex(agents.KindClaudeCode, model) {
+		return s.codexTaskRefusal(callerID(ctx))
 	}
 	return fmt.Sprintf("model %q is not one a claude-code agent may be pinned to: leave it unset for the account's default, "+
 		"or use one of %s", model, strings.Join(append(slices.Clone(agents.ClaudeCodeModels), agents.ClaudePoolDispatchModel), ", "))
@@ -908,8 +913,14 @@ func (s *Server) resolveAccount(ctx context.Context, kind, pin, model string) (s
 		}
 		return "", nil
 	}
-	if why := claudeCodeModelRefusal(model); why != "" {
+	if why := s.claudeCodeModelRefusal(ctx, model); why != "" {
 		return "", fmt.Errorf("%w: %s", ErrDispatchRefused, why)
+	}
+	if agents.RunsCodex(kind, model) {
+		if pin != "" {
+			return "", fmt.Errorf("%w: model %s runs in Codex, which uses no Claude account", ErrDispatchRefused, model)
+		}
+		return "", nil
 	}
 	// A repository IS taken: ccd checks it out before it starts
 	// the CLI and runs the CLI in the checkout (agentspec.podRepo,
@@ -998,6 +1009,9 @@ func (s *Server) createAndDispatchAgent(ctx context.Context, p dispatchParams) (
 	// (checkWorkerPool, the one rule).
 	if err := checkWorkerPool(kind, p.WorkerPool); err != nil {
 		return agents.Agent{}, err
+	}
+	if p.WorkerPool != "" && agents.RunsCodex(kind, p.Model) {
+		return agents.Agent{}, fmt.Errorf("%w: a worker pool's jobs run in Claude Code, and model %s runs in Codex", ErrDispatchRefused, p.Model)
 	}
 	// 🔴 A CLAUDE-CODE AGENT'S REPOSITORY MUST BE A CONNECTED ONE, from every
 	// door (the forms, the API, agent_dispatch): its session starts PRE-TRUSTED

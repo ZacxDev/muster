@@ -1,15 +1,15 @@
 # Codex in containers
 
-A chat with your chief can run in **Codex** instead of Claude Code, where the chief runs in
-a container.
+What muster runs in containers of its own can run in **Codex** instead of Claude Code: a chat
+with your chief, an officer, and an agent started for a task.
 
 > **It is billed by use.** Codex in a container spends on an **OpenAI API key**, not on a
 > ChatGPT plan. Being signed in to ChatGPT, or to Codex on one of your machines, pays for
 > none of it.
 
-On one of your own machines there is nothing to set up here: choose Codex for the chief under
-**Account → Chief**, and it uses that machine's own sign-in
-([chief.md](chief.md)).
+On one of your own machines there is nothing to set up here. Choose Codex for the chief under
+**Account → Chief**, or for an officer in its form, and it uses that machine's own sign-in
+([chief.md](chief.md), [officers-builtin.md](officers-builtin.md#running-one-as-codex)).
 
 ## Turning it on
 
@@ -27,26 +27,34 @@ It is off until you do all of this:
 
 3. Restart the chief (**Stop**, then **Start**) if its image is older than this feature. Until
    then a Codex chat says so and sends nothing.
+4. For agents started for a task, `MUSTER_AGENT_CC_BYPASS_TASKS=1` too: Codex has nobody to
+   ask in a container, so it runs only where agents run commands without asking.
 
 `muster doctor` and **Account → Features** say whether it is on, or what is missing. Only the
-admin's chief is offered it: the key is theirs.
+admin's chief, officers and agents are offered it: the key is theirs.
 
 ## Using it
 
-In the chat list, open the arrow beside **New chat**, pick a model under **Codex**, and tap
-**Start**. **Continue in a new session** offers it too. A chat keeps its model for its life.
+- **A chat with the chief.** In the chat list, open the arrow beside **New chat**, pick a
+  model under **Codex**, and tap **Start**. **Continue in a new session** offers it too. It
+  cannot be made the primary chat, since every message to your chief would then be billed.
+- **An officer.** In its form choose **On muster's servers**, and **It runs: Codex**. "Let
+  muster choose" never picks this for you. Its page then offers the models.
+- **An agent for a task.** Tell your chief to use Codex, or pick it on the card that asks which
+  model to run. In the API it is `POST /api/agents` with `"kind": "claude-code"` and
+  `"model": "gpt-6.2-sol"`, or another model from the table below.
 
-Claude Code stays the default everywhere. A Codex chat cannot be made the primary chat, since
-every message to your chief would then be billed.
+Each keeps its model. Claude Code stays the default everywhere.
 
 ## What it costs, and the limits
 
 | setting | default | |
 |---|---|---|
-| `MUSTER_CODEX_DAILY_USD` | `20` | the most all Codex chats together may spend in a day (UTC) |
-| `MUSTER_CODEX_CHAT_USD` | none | the most one chat may ever spend |
+| `MUSTER_CODEX_DAILY_USD` | `20` | the most all of it together may spend in a day (UTC) |
+| `MUSTER_CODEX_CHAT_USD` | none | the most one conversation may ever spend: a chat's, or an agent's own |
 
-At a limit the chat shows a card and nothing is sent.
+At a limit nothing is sent. A chat shows a card, an officer is not woken for new work, and an
+agent's turn ends saying so.
 
 OpenAI reports how many tokens a request used and not what it cost, so muster counts the
 money from [OpenAI's published prices](https://developers.openai.com/api/docs/pricing), in US
@@ -78,23 +86,24 @@ an ordinary chat stays under that.
   updated, or your key's project has regional processing (10% more). That is what the limit
   on the project is for.
 
-## What a Codex chat may do
+## What Codex may do there
 
 Like Codex on a machine, it **asks you before it acts for you**: a tool that sends, starts,
 restarts, renames or lends something waits for your confirmation on your phone, or with your
-passkey. Reading, and asking you a question, need none. Claude Code's chats are unchanged.
+passkey. Reading, and asking you a question, need none. An officer's own tools need none
+either: each that reaches further already waits for you. Claude Code is unchanged.
 
 In its container it may do what Claude Code there may do, and no more. Where Claude Code runs
-commands without asking (a chief on Kubernetes), so does Codex. Where it would have to ask
-(the Compose chief), Codex has nobody to ask, so it cannot run commands or change files at
-all, only use muster's tools.
+commands without asking (a chief on Kubernetes, an officer, an agent where you turned that
+on), so does Codex. Where it would have to ask (the Compose chief), Codex has nobody to ask,
+so it cannot run commands or change files at all, only use muster's tools.
 
 ### How it differs from Claude Code beside it
 
 | | Claude Code | Codex |
 |---|---|---|
-| the model's credential in the container | a Claude account's token, unless the chief is on a key of muster's | none |
-| muster's own token, and the files and network of the container | yes | the same; a command Codex runs is not given the token, but can read it where Claude Code's can |
+| the model's credential in the container | a Claude account's token, unless it is on a key of muster's | none of OpenAI's, ever. A container that runs Codex alone has no Claude token either |
+| muster's own token, and the files and network of the container | yes | the same. In the chief's container a command Codex runs is not given the token, but can read it where Claude Code's can; in one that runs Codex alone it is, for git and `gh` |
 | its own sandbox | none | none: it needs what a locked-down pod does not allow |
 | muster's tools that act for you | run at once | wait for your confirmation |
 | other MCP servers | those the image and the chief's setup register | muster's only |
@@ -104,10 +113,11 @@ all, only use muster's tools.
 | something left running after a turn | goes on | is ended with the turn |
 | a terminal in the browser | yes | no |
 
-⚠ Every chat of one chief shares a container and its token. A program in there that goes
+⚠ In the chief's container only: every chat of one chief shares a container and its token. A program in there that goes
 looking for the token can call muster's tools as the Claude Code chat beside it, and skip the
 confirmation above. The confirmation is for a Codex that follows its instructions; it is not a
-wall between two chats in one container.
+wall between two chats in one container. An officer or an agent that runs Codex has a
+container to itself, and muster asks you whatever its calls say.
 
 ## How it works
 
@@ -122,9 +132,9 @@ ccd ── starts, one turn ── Codex
 - **The key is in muster and nowhere else.** It is added to the request as it leaves, and
   taken out of anything that comes back. OpenAI's own words about a refused key quote part of
   it, so they are neither passed on nor written down.
-- **The model door** (`POST /llm/v1/responses`) serves a request only when it names a Codex
-  chat of the agent whose token it carries. The model is the chat's, whatever the request
-  says; the speed is always the standard one; and a request that would have OpenAI search the
+- **The model door** (`POST /llm/v1/responses`) serves an agent whose container runs Codex,
+  by muster's own record of it, or a request that names a Codex chat of the agent whose token
+  it carries. The model is the one recorded, whatever the request says; the speed is always the standard one; and a request that would have OpenAI search the
   web, run a program, or fetch a file or a picture is refused, since none of that is in the
   price.
 - **`ccd`** starts Codex's app-server for each turn and ends it with the turn. The
@@ -138,6 +148,7 @@ ccd ── starts, one turn ── Codex
 
 ## Left out
 
-The chief's primary chat, officers, and agents started for a task still run Claude Code in a
-container. On one of your machines each can run in Codex already. A Codex chat has no terminal
-page, and what it spends is not on the Usage page yet.
+A chief in a container, as a whole, and its primary chat run Claude Code; so do a worker
+pool's jobs. Codex has no terminal page here, and what it spends is not on the Usage page yet.
+An officer still needs a Claude account on the server, which its container does not get, so
+that it can be changed back.

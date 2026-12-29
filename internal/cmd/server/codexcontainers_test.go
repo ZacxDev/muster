@@ -7,6 +7,7 @@ import (
 	"github.com/ZacxDev/muster/internal/api"
 	"github.com/ZacxDev/muster/internal/codexspend"
 	"github.com/ZacxDev/muster/internal/features"
+	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/router"
 )
 
@@ -40,8 +41,21 @@ func TestTheCodexContainersSwitchAndItsRefusals(t *testing.T) {
 			t.Errorf("%s: the key is in the error: %v", c.name, err)
 		}
 	}
-	if err := enableCodexContainers(nil, codexContainersConfig{On: true, Key: key}, nil); err == nil || !strings.Contains(err.Error(), "database") {
+	if err := enableCodexContainers(nil, codexContainersConfig{On: true, Key: key}, false, nil); err == nil || !strings.Contains(err.Error(), "database") {
 		t.Errorf("without a database: %v", err)
+	}
+}
+
+func TestAnOfficerDeclaredInCodexNeedsItOn(t *testing.T) {
+	list, err := officers.Parse(`[{"id":"marketing:example","backend":"builtin","agent_cli":"codex"}]`, func(string) string { return "" }, "muster-agent-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := (config{Officers: list}).validateCodexOfficers(); err == nil || !strings.Contains(err.Error(), "marketing:example") || !strings.Contains(err.Error(), envCodexContainers+"=1") {
+		t.Errorf("off: %v", err)
+	}
+	if err := (config{Officers: list, CodexContainers: codexContainersConfig{On: true}}).validateCodexOfficers(); err != nil {
+		t.Errorf("on: %v", err)
 	}
 }
 

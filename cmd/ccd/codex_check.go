@@ -195,12 +195,18 @@ command = "touch %[3]s"
 
 // turn posts prompt as one turn of session key.
 func (c *codexCheck) turn(ctx context.Context, key, prompt string) (int, string) {
+	h := http.Header{}
+	h.Set(agents.HeaderCodexSession, key)
+	h.Set(agents.HeaderCodexModel, "gpt-6.2-sol")
+	return c.turnOn(ctx, agents.CodexResponsesPath, h, prompt)
+}
+
+func (c *codexCheck) turnOn(ctx context.Context, path string, h http.Header, prompt string) (int, string) {
 	body, _ := json.Marshal(map[string]any{"model": "x", "stream": true, "input": []any{
 		map[string]any{"type": "message", "role": "user", "content": []any{map[string]any{"type": "input_text", "text": prompt}}}}})
-	req := httptest.NewRequest(http.MethodPost, agents.CodexResponsesPath, bytes.NewReader(body)).WithContext(ctx)
+	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body)).WithContext(ctx)
+	req.Header = h
 	req.Header.Set("Authorization", "Bearer check-bearer")
-	req.Header.Set(agents.HeaderCodexSession, key)
-	req.Header.Set(agents.HeaderCodexModel, "gpt-6.2-sol")
 	rec := httptest.NewRecorder()
 	c.srv.gatewayHandler().ServeHTTP(rec, req)
 	return rec.Code, rec.Body.String()
@@ -299,6 +305,23 @@ func (c *codexCheck) run(logf func(string, ...any)) error {
 		}
 		_ = os.Remove(written)
 	}
+	// A container that runs Codex alone, on the ordinary path, and an officer's chat in it.
+	c.srv.codexModel, c.srv.lanes.cxCfg.commands = "gpt-6.2-sol", true
+	st, out := c.turnOn(ctx, "/v1/responses", http.Header{}, "OWN: the container's own turn")
+	if st != http.StatusOK || !strings.Contains(out, "answered") {
+		return fmt.Errorf("a Codex container's own turn: HTTP %d %s", st, trimOut(out))
+	}
+	h := http.Header{}
+	h.Set(headerCCSession, "chat-1")
+	h.Set(headerCCMCPSession, "1")
+	h.Set(headerCCLaneSecret, "check-lane-secret")
+	if st, out = c.turnOn(ctx, "/v1/responses", h, "CALLTOOL: from an officer's chat"); st != http.StatusOK {
+		return fmt.Errorf("an officer's chat: HTTP %d %s", st, trimOut(out))
+	}
+	if t := last(&c.tools); t.h.Get(headerCCSession) != "chat-1" || t.h.Get(headerCCLaneSecret) != "check-lane-secret" {
+		return fmt.Errorf("the chat's tool call does not name it: %v", t.h)
+	}
+	logf("ok: a container that runs Codex alone")
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, m := range c.model {

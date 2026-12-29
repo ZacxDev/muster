@@ -27,12 +27,17 @@ import (
 // POST /llm/v1/responses here, on an OpenAI key that only the server holds, billed by use
 // and kept to the owner's limits (internal/codexspend).
 //
-// 🔴 ONE RULE FOR WHO IS A CODEX SESSION, codexSession: both doors, the model's and the
-// tools', read the chat the call names (agents.HeaderCodexSession) and serve it only when
-// it is the calling agent's own, runs in Codex, and has a model with a price. A Claude
-// Code container's token opens neither.
+// Or the whole container does: an agent started for a task (agents.RunsCodex), or an
+// officer's instance on muster's servers (officers.Officer.CodexModel).
 //
-// ⚠ THE HEADER IS THE CONTAINER'S WORD. Every session of one agent shares a container and
+// 🔴 ONE RULE FOR WHO IS A CODEX SESSION, codexSession: both doors, the model's and the
+// tools', ask it. A container that runs Codex alone is one by muster's own record of it,
+// whatever a call says or leaves out. In any other, the call names its chat
+// (agents.HeaderCodexSession), which is served only when it is the calling agent's own,
+// runs in Codex, and has a model with a price. A Claude Code container's token opens
+// neither.
+//
+// ⚠ IN A CHIEF'S CONTAINER THE HEADER IS THE CONTAINER'S WORD. Its chats share it and
 // its token, so a program there can name another Codex chat of the same agent (which
 // spends within the same limits), or name none at the tool door and be taken for the
 // Claude Code session beside it, which needs no tap. ccd keeps the token out of the
@@ -55,6 +60,9 @@ type CodexContainers struct {
 	Key    string
 	Limits codexspend.Limits
 	Store  *codexspend.Store
+	// TaskAgents: an agent started for a task runs commands without asking
+	// (MUSTER_AGENT_CC_BYPASS_TASKS), without which Codex could run none there.
+	TaskAgents bool
 	// Upstream, HTTP and Now are the tests'.
 	Upstream string
 	HTTP     *http.Client
@@ -65,6 +73,7 @@ type codexContainers struct {
 	px     *llmproxy.Proxy
 	key    string
 	limits codexspend.Limits
+	tasks  bool
 	// spent and ledger are the book's (codexspend.Store); the tests replace them.
 	spent  func(ctx context.Context, session string, day time.Time) (codexspend.Spent, error)
 	ledger func(a agents.Agent, session string) llmproxy.ResponsesLedger
@@ -96,7 +105,7 @@ func (s *Server) EnableCodexContainers(c CodexContainers) error {
 	if err != nil {
 		return err
 	}
-	s.codex = &codexContainers{px: px, key: c.Key, limits: c.Limits, now: c.Now, spent: c.Store.Spent,
+	s.codex = &codexContainers{px: px, key: c.Key, limits: c.Limits, tasks: c.TaskAgents, now: c.Now, spent: c.Store.Spent,
 		ledger: func(a agents.Agent, session string) llmproxy.ResponsesLedger {
 			return codexspend.Ledger{Store: c.Store, Limits: c.Limits, AgentID: a.ID, Session: session}
 		}}
@@ -106,18 +115,54 @@ func (s *Server) EnableCodexContainers(c CodexContainers) error {
 // codexOffered reports whether a chat of agent a may run in Codex: it is switched on, and
 // a is the admin's, whose money the key is (ChiefLLMOwner).
 func (s *Server) codexOffered(a agents.Agent) bool {
-	return s.codex != nil && ChiefLLMOwner(agentOwnerID(a))
+	return s.codexRefusal(agentOwnerID(a)) == ""
+}
+
+// codexRefusal is why owner's agents may not run Codex in containers, "" when they may.
+func (s *Server) codexRefusal(owner int64) string {
+	switch {
+	case s.codex == nil:
+		return "Codex in containers is off on this server"
+	case !ChiefLLMOwner(owner):
+		return "Codex in containers is for this server's admin's agents only"
+	}
+	return ""
+}
+
+// codexTaskRefusal is codexRefusal for an agent started for a task.
+func (s *Server) codexTaskRefusal(owner int64) string {
+	if why := s.codexRefusal(owner); why != "" {
+		return why
+	}
+	if !s.codex.tasks {
+		return "Codex could run no command there: this server's agents ask before they run one (MUSTER_AGENT_CC_BYPASS_TASKS), and in a container Codex has nobody to ask"
+	}
+	return ""
+}
+
+// codexAgentModel is the model agent a's container runs Codex on, "" for one that runs
+// Claude Code (its chats in Codex included).
+func (s *Server) codexAgentModel(a agents.Agent) string {
+	if o, _, ok := s.officerOf(a); ok {
+		return o.CodexModel()
+	}
+	if agents.RunsCodex(a.Kind, a.Model) {
+		return a.Model
+	}
+	return ""
 }
 
 // codexSession is the Codex chat of agent a that key names and its model, or why there is
 // none (a metric's word, and the sentence the container is answered with).
 func (s *Server) codexSession(ctx context.Context, a agents.Agent, key string) (sess agents.ChatSession, m openaiprice.Model, reason, why string) {
 	st, ok := s.sessionRuntimeStore()
+	if why := s.codexRefusal(agentOwnerID(a)); why != "" {
+		return sess, m, "not_offered", why
+	}
+	if m, whole := openaiprice.Lookup(s.codexAgentModel(a)); whole {
+		return agents.ChatSession{AgentID: a.ID, SessionKey: clipKey(a.Name + "/" + key), Runtime: agents.SessionRuntimeCodex, Model: m.ID}, m, "", ""
+	}
 	switch {
-	case s.codex == nil:
-		return sess, m, "off", "Codex in containers is off on this server"
-	case !ChiefLLMOwner(agentOwnerID(a)):
-		return sess, m, "not_admin", "Codex in containers is for this server's admin's agents only"
 	case key == "" || len(key) > chiefSessionMaxKeyLen || !ok:
 		return sess, m, "bad_session", "the request names no Codex chat"
 	}
@@ -190,6 +235,14 @@ var containerNoTapTools = map[string]bool{
 	"browser_flow_request": true, "browser_flow_status": true,
 }
 
+// clipKey is key within what a session key may be.
+func clipKey(key string) string {
+	if len(key) > chiefSessionMaxKeyLen {
+		key = key[:chiefSessionMaxKeyLen]
+	}
+	return key
+}
+
 // containerTapAsks is what the card of a container's Codex says tool name asks to do, and
 // whether it needs one.
 func containerTapAsks(name string, chiefOnly bool) (string, bool) {
@@ -210,14 +263,20 @@ func (s *Server) codexToolCall(ctx context.Context, a agents.Agent, key, name, a
 	}
 	sm := users.SessionModel{SessionKey: sess.SessionKey, Model: sess.Model}
 	ctx = users.WithSessionModel(ctx, sm)
-	out := s.codexTool(ctx, a, name, args)
+	out := s.codexTool(ctx, a, key, name, args)
 	s.auditOpencodeToolCall(ctx, a, sm, name, out)
 	return out
 }
 
-func (s *Server) codexTool(ctx context.Context, a agents.Agent, name, args string) string {
+func (s *Server) codexTool(ctx context.Context, a agents.Agent, key, name, args string) string {
 	chiefOnly, _ := s.toolAxis(name)
 	what, tap := containerTapAsks(name, chiefOnly)
+	if _, _, officer := s.officerOf(a); officer {
+		// An officer's tools are its own: each that reaches further waits on its owner by
+		// itself, as on a machine (toolHostOfficerInstance). A write that an outside tracker
+		// would be sent needs a tap it has nobody to ask for, so it is refused.
+		tap, ctx = false, context.WithValue(ctx, localTaskOnlyKey{}, true)
+	}
 	if !tap {
 		return s.dispatchAgentTool(withOwnersCardOnly(ctx), a, name, args)
 	}
@@ -238,11 +297,10 @@ func (s *Server) codexTool(ctx context.Context, a agents.Agent, name, args strin
 	if why := s.containerTapNobodyCanGive(ctx, name); why != "" {
 		return toolErr("%s", why)
 	}
-	sm, _ := users.SessionModelFrom(ctx)
 	return s.fileStepUp(ctx, containerPlace, c, stepUpCall{name: name, args: args, what: what, say: stepUpDetailsWhy, log: "a container's Codex",
-		why: who + " runs in Codex in this chat, and muster asks you before it does this",
+		why: who + " runs in Codex here, and muster asks you before it does this",
 		confirm: func(ctx context.Context) string {
-			return s.codexToolConfirmed(ctx, a.ID, sm.SessionKey, name, args)
+			return s.codexToolConfirmed(ctx, a.ID, key, name, args)
 		}})
 }
 

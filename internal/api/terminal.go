@@ -120,6 +120,8 @@ func (s *Server) handleAgentTerminalPage(w http.ResponseWriter, r *http.Request)
 		v.Unavailable = "this build has no agent provisioner wired, so it cannot attach a terminal"
 	} else if s.ext.ComposeChief != nil {
 		v.Unavailable = ComposeChiefNoTerminal
+	} else if s.codexAgentModel(a) != "" {
+		v.Unavailable = "this agent runs in Codex, which has no terminal here; its chat shows what it does"
 	} else if _, err := agents.SessionTerminalLane(active); named && err != nil {
 		v.Unavailable = sessionNoTerminalWords(active)
 	} else if _, oc := s.ocTerminalGateway(); named && active.Runtime == agents.SessionRuntimeOpencode && !oc {
