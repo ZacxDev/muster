@@ -46,7 +46,9 @@ check the result, in this order:
    it counts against your agent limits and is written to the audit log
    (`chief.dispatch`, with `purpose: update`). The window opens in muster
    and the agent reports back there. A computer that refuses it says so in
-   plain words, and nothing is left running.
+   plain words, and nothing is left running. Where a computer can run it as
+   Codex you can choose that instead; Codex asks you before most steps of an
+   update, so keep muster open to allow them.
 2. **Your chief**, when no computer can: muster asks it to start an agent for
    the update; you approve that agent on the card it raises. It may only be
    able to hand you the steps back: an agent it starts on a computer needs a

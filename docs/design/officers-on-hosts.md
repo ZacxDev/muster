@@ -14,6 +14,10 @@ Operator decisions (2026-11-13):
 
 Symbols are named rather than line-numbered: the code moves weekly.
 
+An officer can run as Codex on a machine too (`agent_cli`), through this same path:
+[codex-first-class.md](codex-first-class.md#the-chief-officers-and-the-update-agent) says what
+differs. Where this page says Claude Code it describes the default.
+
 ## Why
 
 An officer instance today is a pod: `officerFleet` creates an agent row and
