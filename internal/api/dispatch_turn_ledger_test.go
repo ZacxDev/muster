@@ -70,6 +70,8 @@ func TestEveryAgentStartAsksForAFreshTypedTurn(t *testing.T) {
 			"end_session.go:toolEndSessionPropose",
 			"route_many.go:toolRouteMany",
 			"session_routes.go:toolRouteToSession",
+			// Refuses a route before its confirmation card is filed; starts nothing.
+			"session_tap.go:chiefHasNoTurnFor",
 		},
 	}
 	for name, w := range want {
