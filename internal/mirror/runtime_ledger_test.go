@@ -129,18 +129,18 @@ func TestEveryPlaceThatNamesARuntimeIsListed(t *testing.T) {
 		t.Fatalf("instrument check: parsed %d source files; is the test running in internal/mirror?", files)
 	}
 	want := []string{
-		// The chief's stall nudges judge opencode panes — and only those of the
-		// non-Claude runtimes — by the owner's choice (chief_nudge.go).
-		"internal/api/chief_nudge.go nudgeWindowKey ×1",
+		// The chief's stall nudges judge opencode's and Codex's panes — and only
+		// those of the non-Claude runtimes — by the owner's choice (chief_nudge.go).
+		"internal/api/chief_nudge.go nudgeWindowKey ×2",
 		// The queue's per-runtime words: Claude Code's, opencode's (the
 		// opencode API send, docs/design/opencode-first-class.md) and Codex's.
 		"internal/api/send_queue.go (declarations) ×3",
 		"internal/api/send_queue.go queueWordsOf ×1",
 		// Session state's "listed without its key" rule (session_state.go): a
-		// pane still running an agent — Claude Code, opencode, or a Claude pane
+		// pane still running an agent — Claude Code, opencode, Codex, or a Claude pane
 		// the host could not match to its transcript (AgentNote) — is present;
 		// one that runs none is gone. It is nudgeWindowKey's runtime set.
-		"internal/api/session_state.go listedUnkeyed ×1",
+		"internal/api/session_state.go listedUnkeyed ×2",
 		// A chief subject's runtime LABEL (view_chief.go): a Claude Code window
 		// has no RuntimeSpec (Spec is false for it), so it is named "claude"
 		// here; every other runtime's name comes from its spec. It decides
@@ -176,9 +176,11 @@ func TestEveryPlaceThatNamesARuntimeIsListed(t *testing.T) {
 		// Why a window that is not Claude Code's was closed at once, in its
 		// runtime's words (agentclose.go).
 		"internal/mirrorhost/agentclose.go hostSide.closeAgent ×1",
-		// A Codex pane claimed, and the runtime's name (codex.go).
-		"internal/mirrorhost/codex.go codexRuntime.LocatePanes ×1",
+		// A Codex pane claimed, and the runtime's name (codex.go); its view
+		// checking the window is Codex's NOW (codex_stream.go).
+		"internal/mirrorhost/codex.go CodexSource.resolve ×1",
 		"internal/mirrorhost/codex.go codexRuntime.Name ×1",
+		"internal/mirrorhost/codex_stream.go hostSide.codexWindow ×1",
 		// A tool call from opencode — to the preview tools or muster's — names
 		// its session in opencode's own _meta key, so only an opencode pane's
 		// session can match it (mcpproxy.go, "AN OPENCODE CALLER").

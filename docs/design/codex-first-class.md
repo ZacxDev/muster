@@ -1,6 +1,6 @@
 # Codex as a first-class runtime, and one feature set for all three
 
-**Status: phase 1 is being built.** Each phase changes this line when it lands,
+**Status: phase 1 is built; subagent cards are left for later.** Each phase changes this line when it lands,
 and moves its as-built facts into [mirroring.md](../mirroring.md).
 
 **Goal:** a Codex CLI window gets what a Claude Code window gets, and the gaps

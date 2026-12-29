@@ -13,7 +13,7 @@ import (
 //
 //   - DETECTION, SESSION RESOLUTION AND STATUS: LocatePanes (every runtime);
 //   - the RENDERED VIEW SOURCE: viewSource (Claude Code's transcript tail,
-//     opencode's server API), chosen by the window a watch names;
+//     opencode's server API, Codex's session file), chosen by the window a watch names;
 //   - the PROMPT CAPABILITY: answerer, for a runtime whose answers are its
 //     own (opencode's asks, by Msg.Runtime);
 //   - the PASTE GUARD: pasteGuard, a runtime whose panes the host's one

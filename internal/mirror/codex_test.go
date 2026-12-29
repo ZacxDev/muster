@@ -11,15 +11,18 @@ import (
 
 const cxThread = "01900000-0000-7000-8000-00000000000a"
 
-// TestCodexsRuntimeEntry pins what muster says of Codex today: named, keyed and
-// on the wire, with NO capability. The wiring that adds one changes this with
-// it.
+// TestCodexsRuntimeEntry pins what muster says of Codex today: viewed, and what
+// it waits on read, but never sent to, and no ask of it answered. The wiring
+// that adds one changes this with it.
 func TestCodexsRuntimeEntry(t *testing.T) {
 	r, ok := mirror.LookupRuntime("codex")
 	if !ok || r.Name != "codex" || r.Kind != "Codex" || !r.OnWire || r.KeyPrefix != "codex:" || !r.ViewNeedsSession {
 		t.Fatalf("Codex's entry: %+v", r)
 	}
-	if r.Caps != (mirror.Capabilities{}) || r.TurnErrors || r.GatedSend || r.PendingNamesAsk || r.Answers != nil || r.Sends != nil || r.ShownRefusal != nil {
+	if r.Caps != (mirror.Capabilities{View: true, Prompts: true}) || !r.TurnErrors || !r.LastMessage || r.NoSend == nil {
+		t.Fatalf("Codex's capabilities: %+v", r)
+	}
+	if r.GatedSend || r.PendingNamesAsk || r.Answers != nil || r.Sends != nil || r.ShownRefusal != nil {
 		t.Fatalf("Codex claims something muster cannot do yet: %+v", r)
 	}
 	for key, want := range map[string]bool{"codex:" + cxThread: true, "codex:": false, "codex:a b": false, "Codex:" + cxThread: false} {
@@ -32,46 +35,62 @@ func TestCodexsRuntimeEntry(t *testing.T) {
 	}
 }
 
-// TestACodexWindowIsNamedAndOpensInTheTerminal: a Codex window keeps its
-// runtime, session and note on the wire, drops what Codex does not report yet
-// (a status, a pending ask, a send), names no MCP caller, is listed as "Codex",
-// and has no rendered view — its terminal says why.
-func TestACodexWindowIsNamedAndOpensInTheTerminal(t *testing.T) {
+// TestACodexWindowOnTheList: a Codex window keeps its runtime, session, status,
+// turn error, last message and what it waits on, in words. A send is stripped. It
+// names no MCP caller, is listed as "Codex", and opens in its rendered view once its session
+// is known, else in the terminal, which says why.
+func TestACodexWindowOnTheList(t *testing.T) {
 	ws := mirror.NormalizeWindows([]mirror.Window{
 		{Session: "s", ID: "@1", Command: "codex", Runtime: "codex", AgentSession: cxThread, AgentSend: true, AgentBind: mirror.AgentBindVerified,
-			Claude: true, ClaudeSession: "abc", Pending: &mirror.Pending{Summary: "x"}},
+			Claude: true, ClaudeSession: "abc", Status: "waiting", StatusSince: 5, LastMessage: 1767225661, AgentNote: "beside its view",
+			Pending: &mirror.Pending{Summary: "Command: ls", Tool: "Command", Last: "Why."}},
 		{Session: "s", ID: "@2", Index: 1, Command: "codex", Runtime: "codex", AgentNote: "why not"},
 		{Session: "s", ID: "@3", Index: 2, Command: "codex"}, // an older host: a command, no runtime
+		{Session: "s", ID: "@4", Index: 3, Runtime: "codex", AgentSession: cxThread, Status: "idle", TurnError: &mirror.TurnError{Kind: "usage_limit", At: 9, ResetsAt: 10}},
+		{Session: "s", ID: "@5", Index: 4, Runtime: "opencode", AgentSession: "ses_1", LastMessage: 1767225661, Activity: 60},
 	}, 0)
-	if len(ws) != 3 {
+	if len(ws) != 5 {
 		t.Fatalf("%+v", ws)
 	}
-	if w := ws[0]; w.Claude || w.ClaudeSession != "" || w.AgentRuntime() != "codex" || w.SessionKey() != "codex:"+cxThread || w.AgentSend || w.AgentBind != "" || w.Pending != nil {
+	w := ws[0]
+	if w.Claude || w.ClaudeSession != "" || w.AgentRuntime() != "codex" || w.SessionKey() != "codex:"+cxThread || w.AgentSend || w.AgentBind != "" ||
+		w.Status != "waiting" || w.StatusSince != 5 || w.CardActivity() != 1767225660 {
 		t.Errorf("bound: %+v", w)
 	}
-	if keys := ws[0].MCPCallerKeys(); len(keys) != 0 {
+	if w.Pending == nil || *w.Pending != (mirror.Pending{Summary: "Command: ls", Tool: "Command", Last: "Why."}) {
+		t.Errorf("what it waits on: %+v", w.Pending)
+	}
+	if keys := w.MCPCallerKeys(); len(keys) != 0 {
 		t.Errorf("a Codex window runs the MCP callers %q; its calls are not bound yet", keys)
 	}
-	if w := ws[2]; w.AgentRuntime() != "" {
-		t.Errorf("a window whose command is codex is a runtime by its command alone: %+v", w)
+	if ws[2].AgentRuntime() != "" {
+		t.Errorf("a window whose command is codex is a runtime by its command alone: %+v", ws[2])
 	}
-	h := mirror.HostView{Host: "h", Online: true, Rendered: true, Windows: ws}
-	es := h.Entries()
-	for i, want := range []struct{ kind, why string }{
-		{"Codex", "This Codex window has no conversation muster can show yet."},
-		{"Codex", "why not"},
-		{"codex", "muster found no Claude Code conversation in this window."},
+	if e := ws[3].TurnError; e == nil || e.Kind != "usage_limit" || e.ResetsAt != 10 {
+		t.Errorf("a turn error: %+v", e)
+	}
+	if ws[4].LastMessage != 0 || ws[4].CardActivity() != 60 {
+		t.Errorf("a runtime whose host reads no last message keeps one: %+v", ws[4])
+	}
+	es := mirror.HostView{Host: "h", Online: true, Rendered: true, Windows: ws}.Entries()
+	for i, want := range []struct {
+		kind, key string
+		view      bool
+		why       string
+	}{
+		{"Codex", "codex:" + cxThread, true, ""},
+		{"Codex", "", false, "why not"},
+		{"codex", "", false, "muster found no Claude Code conversation in this window."},
 	} {
-		if e := es[i]; e.Kind() != want.kind || e.HasRenderedView() || e.AgentView() || e.TerminalOnlyReason() != want.why {
-			t.Errorf("entry %d: kind %q, view %v, %q; want %q, none, %q", i, e.Kind(), e.HasRenderedView(), e.TerminalOnlyReason(), want.kind, want.why)
+		if e := es[i]; e.Kind() != want.kind || e.SessionKey() != want.key || e.HasRenderedView() != want.view || e.TerminalOnlyReason() != want.why {
+			t.Errorf("entry %d: kind %q, key %q, view %v, %q; want %+v", i, e.Kind(), e.SessionKey(), e.HasRenderedView(), e.TerminalOnlyReason(), want)
 		}
 	}
 }
 
 // TestARenderedSendToCodexIsRefusedBeforeTheHost: the hub refuses a
 // rendered-view send to a Codex window in the Codex words, asking the host
-// nothing, while the Terminal view's paste reaches it. Its agent state is that
-// of a window with no Claude Code, so nothing queued waits for it.
+// nothing, while the Terminal view's paste reaches it.
 func TestARenderedSendToCodexIsRefusedBeforeTheHost(t *testing.T) {
 	r := newRig(t)
 	ctx, cancel := context.WithTimeout(asUser(1), 5*time.Second)
@@ -94,8 +113,5 @@ func TestARenderedSendToCodexIsRefusedBeforeTheHost(t *testing.T) {
 	}
 	if ms := h.got(); len(ms) != 1 || !ms[0].AnyPane || ms[0].Text != "yes" || ms[0].Window != "@1" {
 		t.Fatalf("the host was sent %+v", ms)
-	}
-	if st := r.svc.AgentState(ctx, "ws", "work", "@1"); st.Runtime != "codex" || !errors.Is(st.Unknown, mirror.ErrNotClaude) {
-		t.Fatalf("agent state %+v; want codex, ErrNotClaude", st)
 	}
 }

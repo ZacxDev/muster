@@ -880,7 +880,7 @@ func (s *Server) umMirrorMsgs(ctx context.Context, e mirror.SessionView, key str
 	// no PromptRef carries a Start. Its older prompts are counted, never
 	// read — a watch resumed at such a number would read something else.
 	if rt, ok := e.Spec(); ok && len(older) > 0 {
-		notes = append(notes, fmt.Sprintf("%d older prompt(s) not read: an %s session is read from its recent backfill only", len(older), rt.Name))
+		notes = append(notes, fmt.Sprintf("%d older prompt(s) not read: %s sessions are read from their recent backfill only", len(older), rt.Kind))
 		older = nil
 	}
 	if len(older) > umOlderPerSession {

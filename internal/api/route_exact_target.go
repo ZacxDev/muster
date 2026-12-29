@@ -11,6 +11,7 @@ import (
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/fence"
 	"github.com/ZacxDev/muster/internal/focus"
+	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/prroute"
@@ -156,6 +157,18 @@ type exactQuery struct {
 	// "<owner>/<repo>#N"), which rules the repository fallback out.
 	namesPR bool
 	limit   int
+	// anyRuntime lists the owner's sessions of every runtime, not only the
+	// Claude Code ones a message can be routed to: fleet_find's read, never a
+	// route's.
+	anyRuntime bool
+}
+
+// exactEntries is the online mirrored windows q may match, by session key.
+func (s *Server) exactEntries(ctx context.Context, q exactQuery) []mirror.SessionView {
+	if q.anyRuntime {
+		return s.mirrorFocusEntries(ctx)
+	}
+	return s.mirrorClaudeEntries(ctx)
 }
 
 // exactSessionTargets is THE exact lookup of the owner's online mirrored
@@ -170,7 +183,7 @@ type exactQuery struct {
 func (s *Server) exactSessionTargets(ctx context.Context, q exactQuery) exactTargets {
 	x := s.exactIDTargets(ctx, q)
 	if !x.failed && len(x.targets) == 0 && len(q.mentions) == 0 && !q.namesPR && len(q.repos) > 0 {
-		s.addRepoTargets(ctx, q.repos, &x)
+		s.addRepoTargets(ctx, q, &x)
 	}
 	return x
 }
@@ -209,8 +222,8 @@ func (s *Server) exactIDTargets(ctx context.Context, q exactQuery) exactTargets 
 		return x
 	}
 	online := map[string]bool{}
-	for _, e := range s.mirrorClaudeEntries(ctx) {
-		online[e.ClaudeSession] = true
+	for _, e := range s.exactEntries(ctx, q) {
+		online[e.SessionKey()] = true
 	}
 	n := task
 	n.Sessions = links

@@ -135,6 +135,8 @@ turned on). It considers:
   event stream, and its messages from the rendered view's backfill, as for
   Claude Code. It is **view only**: muster cannot type into it, so it is never
   nudged; a nudge for it becomes a notice ([Limits](#limits));
+- every mirrored **Codex** window that names its session, in the same way (keyed
+  `codex:<id>`, its status read from its session file), and as view only;
 - every **dispatched agent** of the owner's.
 
 It never considers an [officer](officers.md) (officers escalate through HQ),

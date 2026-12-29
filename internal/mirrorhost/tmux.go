@@ -33,6 +33,9 @@ type Tmux struct {
 	// and status are read from (opencode.go); nil detects opencode windows
 	// without resolving them.
 	OpenCode *OpenCodeSource
+	// Codex holds what was read of Codex's session files between listings
+	// (codex_state.go); nil reads no Codex window's status.
+	Codex *CodexSource
 	// LiveCopies, when set, finds each Claude window's live copy: another
 	// transcript of its conversation still running elsewhere (livecopy.go,
 	// mirror.Window.LiveCopy). nil looks for none.

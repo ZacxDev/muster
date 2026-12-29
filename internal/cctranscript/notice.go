@@ -56,6 +56,9 @@ const (
 	// person did not type (a synthetic or system message, a shell job, a
 	// compaction, …), named in Text (internal/opencodehost's Render).
 	NoticeOpenCode = "opencode"
+	// NoticeCodex: a line about a Codex session (a turn interrupted, its
+	// context compacted), internal/codexhost's.
+	NoticeCodex = "codex"
 )
 
 // noticeTags maps a leading tag to its source.

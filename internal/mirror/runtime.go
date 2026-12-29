@@ -56,8 +56,11 @@ type RuntimeSpec struct {
 	ViewNeedsSession bool
 	// TurnErrors: an idle window of it carries how its latest turn ended in
 	// an error (Window.TurnError, turnerror.go) — read from Claude Code's
-	// transcript, or opencode's session messages.
+	// transcript, opencode's session messages, or Codex's session file.
 	TurnErrors bool
+	// LastMessage: its host reports when the window's conversation last had a
+	// message (Window.LastMessage), read from the transcript.
+	LastMessage bool
 	// Answers reads, from a host's hello, whether it answers this runtime's
 	// asks itself. nil: it answers none.
 	Answers func(hello Msg) bool
@@ -112,10 +115,12 @@ const RuntimeOpenCode = "opencode"
 // RuntimeCodex: the Codex CLI (docs/design/codex-first-class.md). A host whose
 // pane runs the Codex TUI names the session whose file that process holds open
 // (Window.AgentSession; internal/mirrorhost's codex.go), or says in the
-// window's note why it cannot. That is all so far: no rendered view, no send,
-// no status and no asks (Caps is empty, and each is turned on with the code
-// that makes it true). The Terminal view types into it as into any program;
-// a rendered-view message is refused (NoSend, and the host's paste guard).
+// window's note why it cannot, and draws its rendered view, status and readouts
+// from that file. What it WAITS ON reaches muster (Caps.Prompts) as the window's
+// Pending, in words only: it names no ask (PendingNamesAsk is off) and nothing
+// answers one (Answers is nil), so it is answered in the terminal. No send yet:
+// the Terminal view types into it as into any program, and a rendered-view
+// message is refused (NoSend, and the host's paste guard).
 const RuntimeCodex = "codex"
 
 // runtimes is every runtime muster knows, Claude Code first.
@@ -123,7 +128,7 @@ var runtimes = []RuntimeSpec{
 	{
 		Name: RuntimeClaude, Kind: KindClaudeCode,
 		Caps:       Capabilities{View: true, Send: true, Prompts: true},
-		TurnErrors: true,
+		TurnErrors: true, LastMessage: true,
 		// Its session is Window.ClaudeSession; a message naming none (a
 		// person's Send, an older row) goes as before.
 		ShownRefusal: func(w Window, shown string) error { return claudeShownSessionCheck(shown, w.ClaudeSession) },
@@ -152,7 +157,8 @@ var runtimes = []RuntimeSpec{
 	},
 	{
 		Name: RuntimeCodex, Kind: KindCodex,
-		OnWire: true, KeyPrefix: RuntimeCodex + ":", ViewNeedsSession: true,
+		Caps:   Capabilities{View: true, Prompts: true},
+		OnWire: true, KeyPrefix: RuntimeCodex + ":", ViewNeedsSession: true, TurnErrors: true, LastMessage: true,
 		NoSend: func() error {
 			return &PasteRefusedError{Why: PasteRefusedCodexText, Refusal: PasteRefusalCodex, Cause: ErrCodexNoSend}
 		},

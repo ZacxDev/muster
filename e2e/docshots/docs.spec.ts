@@ -181,8 +181,8 @@ const NAMES: Record<string, { name: string; focus: string; description: string; 
     tail: ['Why is the nightly build red?', 'A flaky timeout in the upload test. I pinned the fake clock.'],
   },
 };
-// A window with no conversation (a shell, the Codex window, the opencode
-// window this harness runs no server for) has nothing muster can name: each
+// A window with no conversation (a shell, and the Codex and opencode windows,
+// for which this harness plays no session file and no server) has nothing muster can name: each
 // host gives its tmux sessions work-style LABELS instead (muster-mirror
 // -labels-file), drawn `<label>:<index>`, as an operator labels a real host.
 // The tasks session's label also titles its shell (tasks:2 is drawn

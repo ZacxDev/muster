@@ -526,6 +526,15 @@ type Msg struct {
 	QueuedList bool     `json:"queuedList,omitempty"`
 	Queued     []string `json:"queued,omitempty"`
 
+	// ---- the calls still running (running.go) ----
+
+	// RunningList (events) marks a message carrying the session's calls that
+	// have no answer yet: Running is the WHOLE list, oldest first (empty is a
+	// list too). Only from a runtime whose finished calls cannot be matched to
+	// a row drawn earlier (Codex). Backward-compatible both ways.
+	RunningList bool                 `json:"runningList,omitempty"`
+	Running     []cctranscript.Event `json:"running,omitempty"`
+
 	// ---- per-window registration ----
 
 	// Windows (hello, sessions) is EVERY WINDOW of every session on the host,
@@ -778,10 +787,11 @@ type Window struct {
 	// (and its pastes, which name no session, are refused by the host); an
 	// older host never sets it.
 	AgentBind string `json:"agentBind,omitempty"`
-	// LastMessage is when the Claude Code conversation in the window last had
+	// LastMessage is when the conversation in the window, of a runtime whose
+	// host reads it (RuntimeSpec.LastMessage: Claude Code, Codex), last had
 	// a MESSAGE — the newest timestamp of a user or assistant row in its
 	// transcript that is not meta (mirrorhost's lastMessageReader) — Unix
-	// seconds, floored to ActivityBucket; 0 when the window is not Claude or the
+	// seconds, floored to ActivityBucket; 0 when the window has none or the
 	// host did not say. While the session is WORKING (a turn running, waiting
 	// on the person, a background shell of its own) it is instead the host's
 	// now: Claude Code writes no row then, and a working window must not read
@@ -820,10 +830,10 @@ type Window struct {
 }
 
 // CardActivity is the window's activity as the sidebar and the switcher use
-// it — the order, the recency dot and the Idle section, one number: a Claude
-// window's LastMessage when the host reported one, else Activity.
+// it — the order, the recency dot and the Idle section, one number: its
+// LastMessage when the host reported one, else Activity.
 func (w Window) CardActivity() int64 {
-	if w.Claude && w.LastMessage > 0 {
+	if w.LastMessage > 0 {
 		return w.LastMessage
 	}
 	return w.Activity
@@ -1332,8 +1342,9 @@ func NormalizeWindows(in []Window, now int64) []Window {
 			w.Activity = now
 		}
 		w.Activity -= w.Activity % ActivityBucket
-		// The same bounds for the last message, which only a Claude window has.
-		if !w.Claude || w.LastMessage < 0 {
+		// The same bounds for the last message, which only a window of a
+		// runtime whose host reads it has.
+		if spec, ok := w.Spec(); !ok || !spec.LastMessage || w.LastMessage < 0 {
 			w.LastMessage = 0
 		}
 		if now > 0 && w.LastMessage > now {

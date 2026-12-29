@@ -300,7 +300,7 @@ func (s *Server) resolveCallInviteSession(ctx context.Context, chief agents.Agen
 		return focus.Subject{}, routeRefusal(RefusedBadArguments, callInviteArgsRefusal)
 	}
 	if q.named() {
-		rows, refused := s.fleetFind(ctx, chief, q)
+		rows, refused := s.fleetFind(ctx, chief, q, false)
 		switch {
 		case refused != "":
 			return focus.Subject{}, refused

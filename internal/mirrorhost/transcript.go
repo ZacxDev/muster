@@ -190,8 +190,9 @@ func (h *hostSide) watch(m mirror.Msg) {
 	}()
 }
 
-// THE RENDERED VIEW's LOOP, shared by both streams — Claude Code's
-// transcript file (tail) and opencode's server API (openCodeTail): ONE send, ONE
+// THE RENDERED VIEW's LOOP, shared by the streams — Claude Code's
+// transcript file (tail), opencode's server API (openCodeTail) and Codex's session
+// file (codexTail): ONE send, ONE
 // ticker, ONE re-resolve cadence, ONE busy marker. Each stream supplies what
 // differs: how it (re)starts, how it re-resolves its pane, and how it polls.
 type renderedView struct {

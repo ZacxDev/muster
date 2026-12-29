@@ -4,22 +4,22 @@ import (
 	"bufio"
 	"encoding/json"
 	"errors"
-	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 
+	"github.com/ZacxDev/muster/internal/codexhost"
 	"github.com/ZacxDev/muster/internal/mirror"
 )
 
 // CODEX WINDOWS (docs/design/codex-first-class.md): a pane whose process tree
 // holds a Codex TUI on the pane's terminal is a Codex window, and the session
-// it shows is read from the session files that very process holds open
-// (codexSession). What this file does NOT do yet: a rendered view, a status,
-// a send. A view source reads AgentPane.Transcript, the bound session's file,
-// and is a viewer method on codexRuntime beside mirror.Capabilities.View.
+// it shows is read from the session files that very process holds open (resolve).
+// What the session does now (its status, its latest turn) is read from the same
+// file (codex_state.go), and its rendered view follows it (codex_stream.go).
+// muster types into it from the Terminal view only.
 
 // SourceOpenFile: a Codex pane whose session is the one root session file its
 // process holds open.
@@ -35,20 +35,38 @@ const (
 	// NoteCodexUnread: the process's open files, or one session file among
 	// them, could not be read, so which conversation it shows is not known.
 	NoteCodexUnread = "muster could not read which conversation this Codex window is showing. Use the terminal view."
+	// NoteCodexNewer: the window has a view, of the one conversation whose file
+	// is open, but its title names another, or none: after /new Codex opens the
+	// new conversation's file only at its first message.
+	NoteCodexNewer = "This window may be showing a newer conversation than the one below. " +
+		"It appears here once its first message is sent."
 )
 
+// CodexPane is what the locator read of a Codex pane beside its session.
+type CodexPane struct {
+	// Waiting: the title says Codex waits on the person.
+	Waiting bool
+	// Started is when the process started, Unix ms; 0 when unknown. A turn the
+	// file leaves open from before it died with an earlier process.
+	Started int64
+}
+
 // codexRuntime is Codex behind the runtime interface: it DETECTS a Codex TUI on
-// a pane's terminal and binds it to its session, and its paste guard refuses
-// every door but the Terminal view's.
+// a pane's terminal and binds it to its session, its view is that session's
+// file (codex_stream.go), and its paste guard refuses every door but the
+// Terminal view's.
 type codexRuntime struct {
 	// proc is the proc filesystem root.
 	proc string
-	// title is a pane's title, read only when several root sessions are open.
+	// title is a pane's title.
 	title func(paneID string) (string, bool)
+	// src keeps what was read of the session files between listings; nil reads
+	// no status.
+	src *CodexSource
 }
 
 func (t Tmux) codexRuntime() codexRuntime {
-	return codexRuntime{proc: t.Claude.proc(), title: t.paneTitle}
+	return codexRuntime{proc: t.Claude.proc(), title: t.paneTitle, src: t.Codex}
 }
 
 func (codexRuntime) Name() string { return mirror.RuntimeCodex }
@@ -116,9 +134,9 @@ func codexTUI(p procInfo) bool {
 	return true
 }
 
-// LocatePanes claims each pane with a Codex TUI on its terminal, and binds it
-// to the session that process shows. It reads nothing when the table holds no
-// Codex TUI.
+// LocatePanes claims each pane with a Codex TUI on its terminal, binds it to
+// the session that process shows, and reads what that session does now. It
+// reads nothing when the table holds no Codex TUI.
 func (r codexRuntime) LocatePanes(panes []pane, procs map[int]procInfo, children map[int][]int) map[string]AgentPane {
 	out := map[string]AgentPane{}
 	running := false
@@ -127,66 +145,155 @@ func (r codexRuntime) LocatePanes(panes []pane, procs map[int]procInfo, children
 			break
 		}
 	}
-	if !running {
-		return out
-	}
 	for _, p := range panes {
+		if !running {
+			break
+		}
 		pid, ok := tuiOnTerminal(r.proc, p.PID, paneTerminal(r.proc, p), procs, children, codexTUI)
 		if !ok {
 			continue
 		}
-		ap := AgentPane{Runtime: mirror.RuntimeCodex, Pane: p.ID, PID: pid, Source: SourceProcess}
-		r.bind(&ap)
-		out[p.ID] = ap
+		title := ""
+		if r.title != nil {
+			title, _ = r.title(p.ID)
+		}
+		files, err := codexOpenFiles(r.proc, pid)
+		out[p.ID] = r.src.resolve(p.ID, pid, codexStarted(r.proc, procs[pid].start), title, files, err)
+	}
+	r.src.keep(out)
+	return out
+}
+
+// ResolveCodexPane is what the locator makes of a pane whose Codex process
+// (started at, Unix ms) holds files open under title: the browser suite's fake
+// host, which has no process to read, asks it.
+func ResolveCodexPane(src *CodexSource, paneID string, started int64, title string, files []string) AgentPane {
+	return src.resolve(paneID, 1, started, title, files, nil)
+}
+
+// resolve is the pane's AgentPane. Its session (Gen, Transcript, Source) comes
+// from the ROOT session files its process holds open, a subagent's never
+// counting:
+//
+//   - none: a TUI that has had no message yet. No session, nothing to explain;
+//   - one: that is the session. ⚠ After /new it is still the EARLIER
+//     conversation until the new one's first message, so Bind says whether the
+//     title agrees (titleSays), and the window's Note that it may not;
+//   - several (Codex keeps the earlier conversation's file open): the one the
+//     title names, when it names exactly one;
+//   - a file that cannot be read could be another root: no session.
+//
+// 🔴 Bind IS THE FACT A SEND MUST CHECK: only mirror.AgentBindVerified says the
+// title names this very session.
+func (s *CodexSource) resolve(paneID string, pid int, started int64, title string, files []string, err error) AgentPane {
+	ap := AgentPane{Runtime: mirror.RuntimeCodex, Pane: paneID, PID: pid, Source: SourceProcess,
+		Codex: &CodexPane{Waiting: strings.HasPrefix(title, codexActionRequired), Started: started}}
+	if ap.Codex.Waiting {
+		ap.Status = mirror.StatusWaiting // known from the title alone
+	}
+	roots := map[string]codexFile{}
+	for _, f := range files {
+		m, merr := s.meta(f)
+		switch {
+		case errors.Is(merr, codexhost.ErrIncomplete):
+			continue // being created: the next listing reads it
+		case merr != nil || !mirror.ValidAgentSession(m.ThreadID):
+			err = codexhost.ErrNotSession
+		case m.Root:
+			// A resumed thread can have a second file with the same id: the one
+			// that continues the other is where it goes on.
+			old, ok := roots[m.ThreadID]
+			if goesOn := (m.Base != nil) == (old.meta.Base != nil); !ok || (goesOn && f > old.path) || (!goesOn && m.Base != nil) {
+				roots[m.ThreadID] = codexFile{path: f, meta: m}
+			}
+		}
+	}
+	if err != nil {
+		ap.Note = NoteCodexUnread
+		return ap
+	}
+	if len(roots) == 0 {
+		return ap
+	}
+	says := s.titleSays(title, roots)
+	switch {
+	case len(roots) == 1:
+		for _, f := range roots {
+			ap.Gen, ap.Transcript, ap.Source = f.meta.ThreadID, f.path, SourceOpenFile
+		}
+		if ap.Bind = says.bind; says.bind == mirror.AgentBindTitleOther {
+			ap.Note = NoteCodexNewer
+		}
+	case says.id != "":
+		ap.Gen, ap.Transcript, ap.Source, ap.Bind = says.id, roots[says.id].path, SourceTitle, says.bind
+	default:
+		ap.Note = NoteCodexSeveral
+		return ap
+	}
+	s.attach(&ap)
+	return ap
+}
+
+// codexSays is what a pane's title says of the root sessions its process holds
+// open: id, the one it names, "" for none or several; and bind:
+// mirror.AgentBindVerified when it names that one and no other known thread has
+// the name (names repeat), AgentBindTitleOther when it names another known
+// thread, or none though this one has a name, else AgentBindTitleUnknown.
+type codexSays struct{ id, bind string }
+
+func (s *CodexSource) titleSays(title string, roots map[string]codexFile) codexSays {
+	shown := codexTitleName(title)
+	out := codexSays{bind: mirror.AgentBindTitleUnknown}
+	matches := 0
+	for id, f := range roots {
+		names := s.names(filepath.Join(codexSessionFile.FindStringSubmatch(f.path)[1], "session_index.jsonl"))
+		named := 0
+		for _, n := range names {
+			if n == shown {
+				named++
+			}
+		}
+		switch {
+		case shown != "" && names[id] == shown:
+			out.id, out.bind = id, mirror.AgentBindVerified
+			if matches++; named > 1 {
+				out.bind = mirror.AgentBindTitleUnknown
+			}
+		case names[id] != "" && title != "" && shown == "" && !strings.HasPrefix(title, codexActionRequired):
+			// (What waits on the person has had a message, so it is the
+			// conversation whose file is open.)
+			out.bind = mirror.AgentBindTitleOther
+		case shown != "" && named > 0 && matches == 0:
+			out.bind = mirror.AgentBindTitleOther
+		}
+	}
+	if matches != 1 {
+		out.id = ""
 	}
 	return out
 }
 
-// bind sets ap's session (Gen, Transcript, Source) from the session files its
-// process holds open, or its Note:
-//
-//   - no root session file: a TUI that has had no message yet. No session, and
-//     nothing to explain;
-//   - exactly one: that is the session;
-//   - several (Codex keeps the earlier conversation's file open after /new):
-//     the one the pane's title names, when it names exactly one;
-//   - a file whose kind cannot be read could be another root: no session.
-//
-// ⚠ Between /new and the new conversation's first message only the EARLIER
-// conversation's file is open, so the window is bound to that one.
-func (r codexRuntime) bind(ap *AgentPane) {
-	files, err := codexOpenFiles(r.proc, ap.PID)
+// codexStarted is when a process whose stat start time is ticks (clock ticks
+// since boot) started, Unix ms; 0 when it cannot be told.
+func codexStarted(proc, ticks string) int64 {
+	n, err := strconv.ParseInt(ticks, 10, 64)
 	if err != nil {
-		ap.Note = NoteCodexUnread
-		return
+		return 0
 	}
-	var roots []codexMeta
-	for _, f := range files {
-		m, err := readCodexMeta(f)
-		if err != nil {
-			ap.Note = NoteCodexUnread
-			return
+	b, err := os.ReadFile(filepath.Join(proc, "stat"))
+	if err != nil {
+		return 0
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		if v, ok := strings.CutPrefix(l, "btime "); ok {
+			boot, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			if err != nil {
+				return 0
+			}
+			return boot*1000 + n*10 // a tick is 1/100 s in every /proc
 		}
-		if m.root() {
-			roots = append(roots, m)
-		}
 	}
-	switch len(roots) {
-	case 0:
-		return
-	case 1:
-		ap.Gen, ap.Transcript, ap.Source = roots[0].ID, roots[0].path, SourceOpenFile
-		return
-	}
-	title := ""
-	if r.title != nil {
-		title, _ = r.title(ap.Pane)
-	}
-	if m, ok := codexTitled(roots, title); ok {
-		ap.Gen, ap.Transcript, ap.Source = m.ID, m.path, SourceTitle
-		return
-	}
-	ap.Note = NoteCodexSeveral
+	return 0
 }
 
 // codexSessionFile is a session file's path under a Codex home (CODEX_HOME,
@@ -212,76 +319,6 @@ func codexOpenFiles(proc string, pid int) ([]string, error) {
 		}
 	}
 	return out, nil
-}
-
-// codexMeta is what binding needs of a session file's first line. ⚠ PRIVATE
-// AND TEMPORARY: internal/codexhost reads session files, and replaces this and
-// readCodexMeta.
-type codexMeta struct {
-	ID           string `json:"id"`
-	CWD          string `json:"cwd"`
-	ThreadSource string `json:"thread_source"`
-	ParentThread string `json:"parent_thread_id"`
-
-	path string
-}
-
-// root reports whether the file is a conversation the person opened, not a
-// subagent's (or another thread Codex runs for itself).
-func (m codexMeta) root() bool { return m.ThreadSource == "user" && m.ParentThread == "" }
-
-// maxCodexMeta bounds a session file's first line as read here. It holds the
-// session's whole base instructions: about 22 KB on 0.180.0.
-const maxCodexMeta = 4 << 20
-
-var errCodexMeta = errors.New("not a Codex session file")
-
-// readCodexMeta reads path's session_meta, its first line, and nothing after
-// it. A file that says neither who opened its thread nor a parent (another
-// version's) is an error: what it is cannot be told.
-func readCodexMeta(path string) (codexMeta, error) {
-	f, err := os.Open(path)
-	if err != nil {
-		return codexMeta{}, err
-	}
-	defer f.Close()
-	var line struct {
-		Type    string    `json:"type"`
-		Payload codexMeta `json:"payload"`
-	}
-	if err := json.NewDecoder(io.LimitReader(f, maxCodexMeta)).Decode(&line); err != nil {
-		return codexMeta{}, err
-	}
-	m := line.Payload
-	if line.Type != "session_meta" || !mirror.ValidAgentSession(m.ID) || (m.ThreadSource == "" && m.ParentThread == "") {
-		return codexMeta{}, errCodexMeta
-	}
-	m.path = path
-	return m, nil
-}
-
-// codexTitled is the one of roots whose thread name is the one title shows,
-// false when none or more than one is.
-func codexTitled(roots []codexMeta, title string) (codexMeta, bool) {
-	shown := codexTitleName(title)
-	if shown == "" {
-		return codexMeta{}, false
-	}
-	names := map[string]map[string]string{} // by Codex home
-	var found []codexMeta
-	for _, m := range roots {
-		home := codexSessionFile.FindStringSubmatch(m.path)[1]
-		if names[home] == nil {
-			names[home] = readCodexNames(filepath.Join(home, "session_index.jsonl"))
-		}
-		if names[home][m.ID] == shown {
-			found = append(found, m)
-		}
-	}
-	if len(found) != 1 {
-		return codexMeta{}, false
-	}
-	return found[0], true
 }
 
 // codexActionRequired starts the title of a Codex TUI that waits on the person.

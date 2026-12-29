@@ -124,6 +124,9 @@ const (
 	noticeEditedAnswered = "edited-answered"
 )
 
+// CodexReadOnlyNote is what a Codex view's disabled message box says.
+const CodexReadOnlyNote = "muster shows this Codex session but cannot send to it from here yet. Type in the terminal."
+
 // pasteGuardNotices is the notice for each kind of paste-guard refusal a host
 // names. A kind not here (an older host's "hermes…") is a plain refusal in the
 // host's own words.

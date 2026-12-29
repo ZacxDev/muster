@@ -637,7 +637,9 @@ func windowStreakKey(st mirror.AgentState) string {
 //     time are on the window list like Claude Code's (the host's opencode event
 //     stream, internal/mirrorhost/opencode.go), and its transcript is the
 //     rendered view's backfill (nudgeTranscript) — but it is VIEW ONLY: muster
-//     cannot type into it, so a nudge for it becomes a notice (decideNudge).
+//     cannot type into it, so a nudge for it becomes a notice (decideNudge);
+//   - a CODEX window naming its session, the same way and as view only: the
+//     owner asked that a Codex window get what a Claude Code one does.
 //
 // Every other window — a plain shell, a runtime muster does not know — is not
 // judged.
@@ -645,9 +647,9 @@ func nudgeWindowKey(w mirror.Window) (key, runtime string) {
 	switch {
 	case w.Claude && w.ClaudeSession != "" && w.Runtime == "":
 		return w.ClaudeSession, ""
-	case !w.Claude && w.AgentRuntime() == mirror.RuntimeOpenCode && w.AgentSession != "":
+	case !w.Claude && (w.AgentRuntime() == mirror.RuntimeOpenCode || w.AgentRuntime() == mirror.RuntimeCodex) && w.AgentSession != "":
 		// 🔴 BY NAME, ON PURPOSE (runtime_ledger_test.go lists it): the owner
-		// chose opencode, not "every view-only runtime".
+		// chose these two, not "every view-only runtime".
 		return w.SessionKey(), w.AgentRuntime()
 	}
 	return "", ""
@@ -975,7 +977,7 @@ func (s *Server) decideNudge(octx context.Context, o chiefnudge.Owner, chief age
 }
 
 // viewOnly reports whether c is a session muster cannot type into (an
-// opencode pane: mirror.RuntimeSpec Caps, no Send).
+// opencode or Codex pane).
 func viewOnly(c nudgeCandidate) bool { return c.Kind == chiefnudge.KindMirror && c.Runtime != "" }
 
 // actViewOnly is a nudge to a view-only session: 🔴 NEVER NUDGED — a queued

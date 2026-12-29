@@ -18,9 +18,12 @@ mirror being a shell on its host are under [Deployment](#deployment) and
   A Claude Code permission prompt that does appear is answered in the Terminal
   view: the chat view refuses to type into a waiting prompt, and there is no
   one-tap approve ([sending-and-step-up.md](sending-and-step-up.md)).
-- **Codex and Gemini CLI get no waiting push** and no ask tool: they are
-  terminal views. The message box sends to opencode only on an opted-in host
-  ([mirroring.md](mirroring.md#sending-to-opencode)).
+- **muster shows a Codex session but does not send to it yet.** It has a
+  Rendered view, a waiting push and a place in Asks; its approvals and questions
+  are answered in the terminal, and it has no ask tool
+  ([mirroring.md](mirroring.md#codex-windows)). **Gemini CLI is a terminal view
+  only**, with no waiting push. The message box sends to opencode only on an
+  opted-in host ([mirroring.md](mirroring.md#sending-to-opencode)).
 - **It needs Docker on one machine and tmux on every machine**, and Tailscale
   for your phone and other machines; what each machine needs is checked by
   [INSTALL.md, "Preflight (every machine)"](../INSTALL.md#step-0-preflight-every-machine). muster sees

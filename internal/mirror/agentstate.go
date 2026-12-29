@@ -122,13 +122,6 @@ func (h *Hub) AgentState(owner int64, host, session, window string) AgentState {
 	case runtime == "":
 		return AgentState{Unknown: fmt.Errorf("%w (host %q, session %q)", ErrNotClaude, host, session)}
 	}
-	// A runtime muster only names yet (no capability at all: Codex) reports no
-	// status to wait for, so it answers what a window with no agent does: what
-	// was queued for a Claude Code that ran here has lost it, not "unknown,
-	// try later".
-	if r, ok := LookupRuntime(runtime); ok && r.Caps == (Capabilities{}) {
-		return AgentState{Runtime: runtime, Unknown: fmt.Errorf("%w (host %q, session %q)", ErrNotClaude, host, session)}
-	}
 	for _, w := range hc.windows {
 		if w.Session != session || w.ID != id {
 			continue

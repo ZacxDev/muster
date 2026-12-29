@@ -38,6 +38,11 @@ const (
 	// AgentBindStream: the opencode server's event stream is not open, so the
 	// session list the title was matched against may be stale.
 	AgentBindStream = "stream-down"
+	// AgentBindTitleOther: the pane's title names another conversation than the
+	// one bound, or none though that one has a name (Codex after /new).
+	AgentBindTitleOther = "title-other"
+	// AgentBindTitleUnknown: the title gives nothing to check the binding by.
+	AgentBindTitleUnknown = "title-unknown"
 )
 
 // agentBindPattern is an AgentBind code as the wire carries one: a code this

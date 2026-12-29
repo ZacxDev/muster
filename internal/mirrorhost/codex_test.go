@@ -77,12 +77,11 @@ func (f *fakeProc) open(pid, n int, path string) {
 }
 
 // locateCodex is what codexRuntime finds in the one pane %1 (root process 10
-// on pts 1) whose title is title; asked counts the title reads.
-func locateCodex(proc *fakeProc, title string) (got map[string]AgentPane, asked int) {
+// on pts 1) whose title is title.
+func locateCodex(proc *fakeProc, title string) map[string]AgentPane {
 	procs, children := (ClaudeLocator{Proc: proc.root}).table()
-	r := codexRuntime{proc: proc.root, title: func(string) (string, bool) { asked++; return title, true }}
-	got = r.LocatePanes([]pane{{Session: "s", ID: "%1", PID: 10, TTY: ptsOf(1)}}, procs, children)
-	return got, asked
+	r := codexRuntime{proc: proc.root, title: func(string) (string, bool) { return title, true }}
+	return r.LocatePanes([]pane{{Session: "s", ID: "%1", PID: 10, TTY: ptsOf(1)}}, procs, children)
 }
 
 // TestCodexTUIByItsCommandLine: the TUI is the codex binary with no
@@ -159,7 +158,7 @@ func TestCodexClaimsAPaneByTheProcessOnItsTerminal(t *testing.T) {
 			proc := newFakeProc(t)
 			proc.term(10, 1, "zsh", 1, ptsOf(1), "-zsh")
 			c.procs(proc)
-			got, _ := locateCodex(proc, "")
+			got := locateCodex(proc, "")
 			ap, ok := got["%1"]
 			switch {
 			case c.want == 0 && ok:
@@ -172,56 +171,86 @@ func TestCodexClaimsAPaneByTheProcessOnItsTerminal(t *testing.T) {
 }
 
 // TestCodexBindsAPaneToTheSessionItsProcessHoldsOpen: one case per binding
-// rule. Every case's process holds other files open too.
+// rule. Every case's process holds other files open too. bind is whether the
+// title confirms the binding: what a send must check.
 func TestCodexBindsAPaneToTheSessionItsProcessHoldsOpen(t *testing.T) {
+	const (
+		verified, other, unknown = "verified", "title-other", "title-unknown"
+		newer                    = "This window may be showing a newer conversation than the one below. It appears here once its first message is sent."
+	)
 	for _, c := range []struct {
 		name  string
 		open  func(h *fakeCodexHome) []string
 		title string
 
-		gen, source, note string
-		asked             int
+		gen, source, bind, note string
 	}{
-		{name: "no session file yet", open: func(h *fakeCodexHome) []string { return nil }, source: "process"},
+		{name: "no session file yet", open: func(h *fakeCodexHome) []string { return nil }, title: "a", source: "process"},
 		{name: "one root", open: func(h *fakeCodexHome) []string { return []string{h.file(1, rootLine(cxRoot))} },
-			gen: cxRoot, source: "open-file"},
-		{name: "one root among its subagents, whatever the title says", open: func(h *fakeCodexHome) []string {
-			h.index(named(cxSub, "Shown"))
+			gen: cxRoot, source: "open-file", bind: unknown},
+		{name: "one root among its subagents, its name in the title", open: func(h *fakeCodexHome) []string {
+			h.index(named(cxRoot, "Shown"))
 			return []string{h.file(1, subLine(cxSub, cxRoot)), h.file(2, rootLine(cxRoot)), h.file(3, subLine(cxSub2, cxRoot))}
-		}, title: "Shown | a", gen: cxRoot, source: "open-file"},
+		}, title: "\u280b Shown | a", gen: cxRoot, source: "open-file", bind: verified},
 		{name: "subagents alone", open: func(h *fakeCodexHome) []string { return []string{h.file(1, subLine(cxSub, cxRoot))} }, source: "process"},
 		{name: "a user thread with a parent is not a root", open: func(h *fakeCodexHome) []string {
 			return []string{h.file(1, `{"type":"session_meta","payload":{"id":"`+cxSub+`","thread_source":"user","parent_thread_id":"`+cxRoot+`"}}`)}
 		}, source: "process"},
-		{name: "another internal thread is not a root", open: func(h *fakeCodexHome) []string {
+		{name: "a thread of another source is not a root", open: func(h *fakeCodexHome) []string {
 			return []string{h.file(1, rootLine(cxRoot)), h.file(2, `{"type":"session_meta","payload":{"id":"`+cxSub+`","thread_source":"memory"}}`)}
-		}, gen: cxRoot, source: "open-file"},
+		}, gen: cxRoot, source: "open-file", bind: unknown},
+
+		// After /new, before the new conversation's first message.
+		{name: "one root, the title names no thread", open: func(h *fakeCodexHome) []string {
+			h.index(named(cxRoot, "Fix the build"))
+			return []string{h.file(1, rootLine(cxRoot))}
+		}, title: "a", gen: cxRoot, source: "open-file", bind: other, note: newer},
+		{name: "one root, the title names another known thread", open: func(h *fakeCodexHome) []string {
+			h.index(named(cxRoot, "Fix the build"), named(cxSecond, "Write docs"))
+			return []string{h.file(1, rootLine(cxRoot))}
+		}, title: "Write docs | a", gen: cxRoot, source: "open-file", bind: other, note: newer},
+		{name: "one root, the title names a thread nobody knows", open: func(h *fakeCodexHome) []string {
+			h.index(named(cxRoot, "Fix the build"))
+			return []string{h.file(1, rootLine(cxRoot))}
+		}, title: "Just renamed | a", gen: cxRoot, source: "open-file", bind: unknown},
+		{name: "one root whose name another known thread has too", open: func(h *fakeCodexHome) []string {
+			h.index(named(cxRoot, "Same"), named(cxSecond, "Same"))
+			return []string{h.file(1, rootLine(cxRoot))}
+		}, title: "Same | a", gen: cxRoot, source: "open-file", bind: unknown},
+		{name: "one root not named yet, nor does the title", open: func(h *fakeCodexHome) []string {
+			h.index(named(cxSecond, "Write docs"))
+			return []string{h.file(1, rootLine(cxRoot))}
+		}, title: "a", gen: cxRoot, source: "open-file", bind: unknown},
+
 		{name: "two roots, the title names the second", open: func(h *fakeCodexHome) []string {
 			h.index(named(cxRoot, "Fix the build"), named(cxSecond, "Old name"), named(cxSecond, "Write docs"))
 			return []string{h.file(1, rootLine(cxRoot)), h.file(2, rootLine(cxSecond))}
-		}, title: "\u280b Write docs | a", gen: cxSecond, source: "title", asked: 1},
+		}, title: "\u280b Write docs | a", gen: cxSecond, source: "title", bind: verified},
 		{name: "two roots, the title carries a name the thread no longer has", open: func(h *fakeCodexHome) []string {
 			h.index(named(cxRoot, "Fix the build"), named(cxSecond, "Old name"), named(cxSecond, "Write docs"))
 			return []string{h.file(1, rootLine(cxRoot)), h.file(2, rootLine(cxSecond))}
-		}, title: "Old name | a", source: "process", note: NoteCodexSeveral, asked: 1},
+		}, title: "Old name | a", source: "process", note: NoteCodexSeveral},
 		{name: "two roots with one name", open: func(h *fakeCodexHome) []string {
 			h.index(named(cxRoot, "Same"), named(cxSecond, "Same"))
 			return []string{h.file(1, rootLine(cxRoot)), h.file(2, rootLine(cxSecond))}
-		}, title: "Same | a", source: "process", note: NoteCodexSeveral, asked: 1},
+		}, title: "Same | a", source: "process", note: NoteCodexSeveral},
 		{name: "two roots, neither named, a title with no name", open: func(h *fakeCodexHome) []string {
 			return []string{h.file(1, rootLine(cxRoot)), h.file(2, rootLine(cxSecond))}
-		}, title: "a", source: "process", note: NoteCodexSeveral, asked: 1},
-		{name: "a file that could be another root", open: func(h *fakeCodexHome) []string {
-			return []string{h.file(1, rootLine(cxRoot)), h.file(2, `{"type":"session_meta","payload":{"id":"`+cxSecond+`"}}`)}
-		}, source: "process", note: NoteCodexUnread},
+		}, title: "a", source: "process", note: NoteCodexSeveral},
+
 		{name: "a file whose first line is not session_meta", open: func(h *fakeCodexHome) []string {
-			return []string{h.file(1, `{"type":"turn_context","payload":{"id":"`+cxRoot+`","thread_source":"user"}}`)}
+			return []string{h.file(1, rootLine(cxRoot)), h.file(2, `{"type":"turn_context","payload":{"id":"`+cxSecond+`","thread_source":"user"}}`)}
 		}, source: "process", note: NoteCodexUnread},
 		{name: "a file that is gone", open: func(h *fakeCodexHome) []string {
 			p := h.file(1, rootLine(cxRoot))
 			must(h.t, os.Remove(p))
 			return []string{p}
 		}, source: "process", note: NoteCodexUnread},
+		{name: "a file being created", open: func(h *fakeCodexHome) []string {
+			p := h.file(2, "")
+			must(h.t, os.WriteFile(p, []byte(`{"type":"session_meta","payl`), 0o644))
+			return []string{h.file(1, rootLine(cxRoot)), p}
+		}, gen: cxRoot, source: "open-file", bind: unknown},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			proc, home := newFakeProc(t), newFakeCodexHome(t)
@@ -235,31 +264,42 @@ func TestCodexBindsAPaneToTheSessionItsProcessHoldsOpen(t *testing.T) {
 				proc.open(11, 20+i, f)
 				proc.open(11, 40+i, f) // the same file on two descriptors is one file
 			}
-			got, asked := locateCodex(proc, c.title)
+			got := locateCodex(proc, c.title)
 			ap := got["%1"]
 			if len(got) != 1 || ap.Runtime != "codex" || ap.PID != 11 {
 				t.Fatalf("not detected: %+v", got)
 			}
-			if ap.Gen != c.gen || ap.Source != c.source || ap.Note != c.note || asked != c.asked {
-				t.Fatalf("session %q source %q note %q (title read %d times); want %q %q %q (%d)",
-					ap.Gen, ap.Source, ap.Note, asked, c.gen, c.source, c.note, c.asked)
+			if ap.Gen != c.gen || ap.Source != c.source || ap.Bind != c.bind || ap.Note != c.note {
+				t.Fatalf("session %q source %q bind %q note %q; want %q %q %q %q", ap.Gen, ap.Source, ap.Bind, ap.Note, c.gen, c.source, c.bind, c.note)
 			}
 			if (ap.Transcript != "") != (c.gen != "") || (c.gen != "" && !slices.Contains(files, ap.Transcript)) {
 				t.Fatalf("session file %q for session %q", ap.Transcript, ap.Gen)
 			}
-			if ap.Send || ap.Status != "" {
-				t.Fatalf("a Codex pane claims a send or a status: %+v", ap)
+			if ap.Send {
+				t.Fatal("a Codex pane claims a send")
 			}
 		})
+	}
+}
+
+// TestAResumedCodexThreadIsReadWhereItGoesOn: two open files of ONE thread are
+// one session, read from the file that continues the other, in either order.
+func TestAResumedCodexThreadIsReadWhereItGoesOn(t *testing.T) {
+	h := newFakeCodexHome(t)
+	first := h.file(9, rootLine(cxRoot))
+	next := h.file(1, `{"type":"session_meta","payload":{"id":"`+cxRoot+`","thread_source":"user","history_base":{"thread_id":"`+cxRoot+`","end_byte_offset":7}}}`)
+	for _, files := range [][]string{{first, next}, {next, first}} {
+		if ap := ResolveCodexPane(nil, "%1", 0, "", files); ap.Gen != cxRoot || ap.Transcript != next || ap.Note != "" {
+			t.Errorf("%+v", ap)
+		}
 	}
 }
 
 // TestCodexBindsWithNoReadableDescriptors: a process whose open files cannot be
 // listed is still a Codex window, saying its session could not be read.
 func TestCodexBindsWithNoReadableDescriptors(t *testing.T) {
-	ap := AgentPane{PID: 77}
-	codexRuntime{proc: t.TempDir()}.bind(&ap)
-	if ap.Gen != "" || ap.Note != NoteCodexUnread {
+	ap := (*CodexSource)(nil).resolve("%1", 77, 0, "", nil, os.ErrPermission)
+	if ap.Runtime != "codex" || ap.Gen != "" || ap.Note != NoteCodexUnread {
 		t.Fatalf("%+v", ap)
 	}
 }

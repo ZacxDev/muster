@@ -228,15 +228,16 @@ func appendRepo(out []string, repo string) []string {
 // of the sessions' pull requests fails x (failed, failedRepos): nothing is
 // known, never a partial answer that could read as exactly one. ctx acts as
 // the owner.
-func (s *Server) addRepoTargets(ctx context.Context, repos []string, x *exactTargets) {
+func (s *Server) addRepoTargets(ctx context.Context, q exactQuery, x *exactTargets) {
 	var keys []string
 	origin := map[string]string{}
-	for _, e := range s.mirrorClaudeEntries(ctx) {
-		if _, seen := origin[e.ClaudeSession]; seen {
+	for _, e := range s.exactEntries(ctx, q) {
+		key := e.SessionKey()
+		if _, seen := origin[key]; seen {
 			continue
 		}
-		origin[e.ClaudeSession] = strings.ToLower(e.GitHubRepo)
-		keys = append(keys, e.ClaudeSession)
+		origin[key] = strings.ToLower(e.GitHubRepo)
+		keys = append(keys, key)
 	}
 	if len(keys) == 0 {
 		return
@@ -250,7 +251,7 @@ func (s *Server) addRepoTargets(ctx context.Context, repos []string, x *exactTar
 			return
 		}
 	}
-	for _, repo := range repos {
+	for _, repo := range q.repos {
 		for _, sid := range keys {
 			sub := focus.MirrorSubject(sid).String()
 			if origin[sid] == repo {

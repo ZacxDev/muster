@@ -757,6 +757,12 @@ func (s *Server) waitingSessionsIn(ctx context.Context, hs []mirror.HostView) []
 				continue
 			}
 			if !w.Claude {
+				// Another runtime whose host says what it waits on, without an
+				// ask muster can answer (Codex): one waiting session, answered
+				// in its terminal.
+				if rt, ok := w.Spec(); ok && rt.Caps.Prompts && w.Status == mirror.StatusWaiting {
+					waiting[k] = wait{since: w.StatusSince, pending: w.Pending, offline: !h.Online}
+				}
 				continue
 			}
 			if e, ok := held[h.Host+"\x00"+w.ClaudeSession]; ok && w.ClaudeSession != "" {
@@ -780,6 +786,9 @@ func (s *Server) waitingSessionsIn(ctx context.Context, hs []mirror.HostView) []
 			claudeSession: e.ClaudeSession, Offline: wt.offline, Link: ref.ViewPath(), card: attentionCard{ref: ref}}
 		if e.ClaudeSession != "" {
 			it.subject = focus.MirrorSubject(e.ClaudeSession)
+		} else if key := e.SessionKey(); key != "" && !wt.openCode {
+			// Another runtime's session (Codex), by its key, as openCodeItem's.
+			it.claudeSession, it.subject = key, focus.MirrorSubject(key)
 		}
 		if wt.openCode {
 			s.openCodeItem(&it, e, wt.pending, wt.answers)

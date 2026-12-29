@@ -477,7 +477,11 @@ func WireWindows(windows []WindowInfo, codenames map[string]string, claude bool,
 		} else if claude && w.Agent != nil {
 			m.Runtime, m.AgentSession, m.Status, m.StatusSince, m.Pending = w.Agent.Runtime, w.Agent.Gen, w.Agent.Status, w.Agent.StatusSince, w.Agent.Pending
 			m.AgentNote, m.AgentSend, m.AgentBind = w.Agent.Note, w.Agent.Send, w.Agent.Bind
-			m.TurnError = w.Agent.TurnError
+			m.TurnError, m.LastMessage = w.Agent.TurnError, w.Agent.LastMessage
+			// Busy and waiting count as active, as for Claude Code above.
+			if m.LastMessage > 0 && (m.Status == mirror.StatusBusy || m.Status == mirror.StatusWaiting) {
+				m.LastMessage = now.Unix()
+			}
 		} else if claude {
 			// A Claude Code pane with no rendered view says why — in words,
 			// and as a code muster can branch on (noViewCode).

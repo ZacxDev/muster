@@ -233,6 +233,7 @@ routes; it does not:
   needs Kubernetes).
 - route to anything but a mirrored Claude Code window that can take a paste:
   not an offline or read-only host, not a Codex, opencode or shell window.
+  (`fleet_find` does find the Codex and opencode ones, and says which they are.)
 
 On any install, no chief answers your asks: only you do
 ([attention.md](attention.md#the-agent-tools)).

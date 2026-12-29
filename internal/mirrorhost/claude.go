@@ -120,7 +120,7 @@ type ClaudePane struct {
 	Pending *mirror.Pending
 	// LastMessage is the Unix time of the transcript's last message
 	// (lastmsg.go: read from its tail by the host's listing, not by the
-	// locator); 0 when unknown.
+	// locator; a Codex pane's by codex_state.go); 0 when unknown.
 	LastMessage int64
 	// TurnError is how the latest turn ended when it ended in an error the CLI
 	// wrote itself (turnend.go: read from the transcript's tail by the host's
@@ -142,6 +142,9 @@ type ClaudePane struct {
 	// has no rendered view): what -list -opencode prints. nil for the other
 	// runtimes, and for a host with no OpenCodeSource.
 	OpenCode *OpenCodePane
+	// Codex is what the locator read of a Codex pane beside its session
+	// (codex.go); nil for the other runtimes.
+	Codex *CodexPane
 	// Note is the line the person reads about the pane (mirror.Window.
 	// AgentNote): for opencode, why it has no view, or what its token needs;
 	// for Codex, why its session is not known.
@@ -153,7 +156,8 @@ type ClaudePane struct {
 	// Bind is how a TITLE-matched opencode pane's binding came out
 	// (mirror.Window.AgentBind, opencode_bind.go): mirror.AgentBindVerified —
 	// the host sends to it, to a paste naming its session — or why it does
-	// not. "" for every other pane.
+	// not. For a Codex pane, whether its title names the session bound: only
+	// AgentBindVerified says so (codex.go). "" for every other pane.
 	Bind string
 	// ConfigDir is the Claude Code config dir this pane's CLI writes under
 	// (ClaudeLocator.configDirOf); "" for another runtime's pane. Not on the

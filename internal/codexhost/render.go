@@ -11,7 +11,7 @@ import (
 )
 
 // Notice is the Event.Notice source of a notice this package writes.
-const Notice = "codex"
+const Notice = cctranscript.NoticeCodex
 
 // The tool names of the rows drawn from items. An item does not name the tool
 // the model called, so these are Codex's names for what the item records.
