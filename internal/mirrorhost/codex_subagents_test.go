@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ZacxDev/muster/internal/cctranscript"
 	"github.com/ZacxDev/muster/internal/mirror"
 )
 
@@ -106,6 +107,46 @@ func TestACodexSessionsSubagentsAreItsCards(t *testing.T) {
 	}
 	if _, err := os.Stat(foreign.path); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestACodexAgentsNameAndPathAreRedacted: the model wrote both.
+func TestACodexAgentsNameAndPathAreRedacted(t *testing.T) {
+	name, path := "gh"+"p_"+strings.Repeat("a1B2", 9), "gh"+"p_"+strings.Repeat("c3D4", 9)
+	l := newCodexLog(t, cxRoot).start("t1").spawned("call_1", cxSub, "one")
+	a := agentLog(t, l, cxSub, cxRoot, path)
+	b, err := os.ReadFile(a.path)
+	must(t, err)
+	must(t, os.WriteFile(a.path, []byte(strings.Replace(string(b), `"Ada"`, `"`+name+`"`, 1)), 0o644))
+	as := newCodexAgents(AgentPane{Gen: cxRoot, Transcript: l.path})
+	as.observe([]cctranscript.Line{{Events: []cctranscript.Event{{Kind: "tool_call", ToolID: "call_1", Tool: "spawn_agent"}, {Kind: "tool_result", ToolID: "call_1", Agent: cxSub}}}})
+	list, _ := as.changed()
+	if len(list) != 1 || list[0].Type != "«redacted»" || list[0].Description != "«redacted»" {
+		t.Errorf("the card: %+v", list)
+	}
+}
+
+// TestSixtyFourAgentsAreFoundInOneListing: a look lists each day once, however many
+// agents have no file yet, and the next look waits.
+func TestSixtyFourAgentsAreFoundInOneListing(t *testing.T) {
+	l := newCodexLog(t, cxRoot).start("t1")
+	as := newCodexAgents(AgentPane{Gen: cxRoot, Transcript: l.path})
+	var evs []cctranscript.Event
+	for i := range 64 {
+		id, call := fmt.Sprintf("01900000-0000-7000-8000-%012x", 0xd00+i), fmt.Sprintf("call_%d", i)
+		if i%2 == 0 {
+			agentLog(t, l, id, cxRoot, "one").start("a1")
+		}
+		evs = append(evs, cctranscript.Event{Kind: "tool_call", ToolID: call, Tool: "spawn_agent"}, cctranscript.Event{Kind: "tool_result", ToolID: call, Agent: id})
+	}
+	real, listed := listCodexDay, 0
+	t.Cleanup(func() { listCodexDay = real })
+	listCodexDay = func(d string) []string { listed++; return real(d) }
+	as.observe([]cctranscript.Line{{Events: evs}})
+	list, _ := as.changed()
+	as.changed()
+	if len(list) != 32 || listed != 2 { // the parent's day and the agents'
+		t.Errorf("%d agents found in %d listings, want 32 in 2", len(list), listed)
 	}
 }
 

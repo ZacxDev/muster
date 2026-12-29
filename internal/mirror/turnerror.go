@@ -63,6 +63,9 @@ type TurnError struct {
 	// record within QuickTurnMS of their prompt with no real reply between:
 	// the send queue's circuit breaker. 0 when this turn was not one.
 	Quick int `json:"quick,omitempty"`
+	// Lifted: Kind is TurnErrorLimit and the account has had an answer since, in this
+	// window or another, so it holds nothing any more. An older muster ignores it.
+	Lifted bool `json:"lifted,omitempty"`
 }
 
 // The turn error kinds muster names; any other is the CLI's own code.
@@ -117,6 +120,7 @@ func CleanTurnError(e *TurnError) *TurnError {
 	if out.Kind != TurnErrorLimit || out.ResetsAt < 0 {
 		out.ResetsAt = 0
 	}
+	out.Lifted = out.Lifted && out.Kind == TurnErrorLimit
 	out.Quick = min(max(out.Quick, 0), MaxTurnErrorQuick)
 	if !out.Rejected || !promptDigest.MatchString(out.Prompt) || out.PrevAt < 0 {
 		out.Rejected, out.Prompt, out.PrevAt = false, "", 0

@@ -313,13 +313,18 @@ func codexCall(ev cctranscript.Event) cctranscript.Event {
 
 // codexLimitScope is whose limit counts for a session: the account its Codex home is
 // signed in to, and which of that account's limits, since one model can have its own.
-// "" before Codex reported any.
+// 🔴 The id counts only from a report that has the limit's windows: one without them
+// (a session refused before its first answer) does not say which limit it means.
 func codexLimitScope(file string, st codexhost.State) string {
 	m := codexSessionFile.FindStringSubmatch(file)
-	if m == nil || st.Limits == nil || st.Limits.LimitID == "" {
+	if m == nil {
 		return ""
 	}
-	return m[1] + "\x00" + st.Limits.LimitID
+	which := ""
+	if l := st.Limits; l != nil && (l.Primary != nil || l.Secondary != nil) {
+		which = l.LimitID
+	}
+	return m[1] + "\x00" + which
 }
 
 // codexReplyAt is when the newest turn that got an answer ended, 0 for none known.

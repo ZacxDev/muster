@@ -112,7 +112,7 @@ func breakerBackoff(quick int) time.Duration {
 // its queue at now: a usage limit until it resets (plus LimitMargin), or until
 // a real answer when it names no reset; the breaker on BreakerAfter quick
 // failures in a row, until its back-off has run from st.Observed. false: no
-// hold — no error, a limit that has reset, a back-off that has run, or fewer
+// hold — no error, a limit that has reset or that an answer since has lifted, a back-off that has run, or fewer
 // quick failures. A limit that has reset is NOT then held by the breaker: the
 // quick turns it counted were the limit's.
 func holdFor(st AgentState, now time.Time) (Decision, bool) {
@@ -126,7 +126,7 @@ func holdFor(st AgentState, now time.Time) (Decision, bool) {
 		e = &mirror.TurnError{Kind: mirror.TurnErrorLimit, At: l.At, ResetsAt: l.ResetsAt}
 	}
 	switch {
-	case e == nil:
+	case e == nil || e.Lifted:
 		return Decision{}, false
 	case e.Kind == mirror.TurnErrorLimit && e.ResetsAt <= 0:
 		return Decision{Why: LimitHeldNoReset(cmp.Or(st.Agent, mirror.KindClaudeCode)), Held: true}, true

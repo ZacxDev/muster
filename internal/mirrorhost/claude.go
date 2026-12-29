@@ -129,7 +129,7 @@ type ClaudePane struct {
 	TurnError *mirror.TurnError
 	// ReplyAt is, for an idle window whose latest turn ended in a real answer,
 	// that answer's time (Unix ms, host clock; turnend.go); 0 otherwise. Not
-	// on the wire: the host's limit reads it (hostLimitOf, attachLimits).
+	// on the wire: the host's limit reads it (hostLimitOf, limitBook).
 	ReplyAt int64
 	// LimitScope is, for a pane of another runtime, whose usage limit counts for it
 	// (limits.go); "" when that is not known. Limit is the one that holds it

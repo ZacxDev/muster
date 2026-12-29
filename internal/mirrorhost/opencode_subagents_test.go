@@ -88,6 +88,17 @@ func TestAnOpenCodeSessionsSubagentsAreItsCards(t *testing.T) {
 	}
 }
 
+// TestAnOpenCodeAgentsTypeAndDescriptionAreRedacted: the model wrote both.
+func TestAnOpenCodeAgentsTypeAndDescriptionAreRedacted(t *testing.T) {
+	kind, about := "gh"+"p_"+strings.Repeat("a1B2", 9), "gh"+"p_"+strings.Repeat("c3D4", 9)
+	a := newOpenCodeAgents(nil, "ses_fixtureA")
+	a.observe(ocMsgs(t, `{"type":"assistant","content":[{"type":"tool","id":"call_1","name":"subagent","state":{"status":"completed","input":{"agent":"`+kind+
+		`","description":"`+about+`"},"metadata":{"sessionID":"ses_fixtureChild"}}}]}`))
+	if len(a.calls) != 1 || a.calls[0].kind != "«redacted»" || a.calls[0].description != "«redacted»" {
+		t.Errorf("the call: %+v", a.calls)
+	}
+}
+
 // TestAHostReadsSubagentsExactlyWhereTheServerDrawsThem: a runtime other than Claude Code
 // shows an agent's steps on the host exactly when the server's table names its tool.
 func TestAHostReadsSubagentsExactlyWhereTheServerDrawsThem(t *testing.T) {

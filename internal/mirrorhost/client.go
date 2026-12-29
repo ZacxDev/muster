@@ -260,6 +260,8 @@ type Client struct {
 	log *log.Logger
 	// catalog outlives each connection, so its cache does too.
 	catalog *CatalogScanner
+	// limits is the usage limits its accounts are under (limits.go).
+	limits limitBook
 	// codexSending is the Codex conversations a send is under way to.
 	codexSending codexSending
 	// codexHooks is the connections of Codex's hook being served (codex_hook.go).
@@ -1029,12 +1031,14 @@ func (h *hostSide) read() (listing, bool) {
 	if src, ok := h.openCodeSource(); ok {
 		src.attachTurnErrors(raw) // opencode_turnerror.go
 	}
-	limits := attachLimits(raw)
+	limits := h.c.limits.attach(raw, time.Now())
 	h.c.markStarted(raw)
+	hostLimit := hostLimitOf(raw)
+	liftOwnLimits(raw)
 	windows := WireWindows(raw, h.c.cfg.Codenames, h.version >= 2, time.Now())
 	l := listing{windows: windows, tmuxServer: tmuxServerOf(raw)}
 	if h.version >= 2 {
-		l.hostLimit, l.agentLimits = hostLimitOf(raw), limits
+		l.hostLimit, l.agentLimits = hostLimit, limits
 	}
 	if h.sendsRepos() {
 		l.repos = mirror.NormalizeRepos(h.c.repoNamer().windowRepos(raw), windows)
@@ -1172,6 +1176,10 @@ func (h *hostSide) send(m mirror.Msg) error {
 // upper bound; 0 for a connection that does not count, a test's).
 func (h *hostSide) sendSized(m mirror.Msg) (encoded int, wire int64, err error) {
 	b, err := json.Marshal(m)
+	if err == nil && len(b) > mirror.MaxFrame && len(m.Windows) > 0 {
+		h.c.log.Printf("muster-mirror: the window list is %d bytes, more than one message holds (%d): sent shortened", len(b), mirror.MaxFrame)
+		b, err = json.Marshal(mirror.FitWindows(m))
+	}
 	if err != nil {
 		return 0, 0, err
 	}

@@ -3,6 +3,7 @@ package mirrorhost
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -61,19 +62,29 @@ type turnErrorMemo struct {
 var openCodeLimits = map[string]bool{"provider.free-limit": true, "provider.go-limit": true, "provider.budget-limit": true, "provider.quota": true}
 
 // openCodeLimitScope is whose limit counts for the session of msgs: the provider and
-// model of its newest answer, and when that answer came. By model, because a free
-// allowance and a paid plan of one provider have limits of their own.
+// model of its newest answer or attempt, and when that model last answered. By model,
+// because a free allowance and a paid plan of one provider have limits of their own; so
+// another model's answer says nothing of this one's. "" when the newest turn names none.
 func openCodeLimitScope(msgs []opencodehost.Message) (scope string, replyAt int64) {
-	for i := len(msgs) - 1; i >= 0; i-- {
-		m := msgs[i]
-		if m.Type != "assistant" {
-			continue
-		}
-		if scope == "" && m.Model != nil && m.Model.ProviderID != "" && m.Model.ID != "" {
-			scope = m.Model.ProviderID + "\x00" + m.Model.ID
-		}
-		if m.Finish != "" && m.Finish != "error" && !hasErr(m.Error) {
-			return scope, int64(m.Time.Completed)
+	for _, m := range slices.Backward(msgs) {
+		switch m.Type {
+		case "user", "model-switched", "model-selected":
+			if scope == "" {
+				return "", 0
+			}
+		case "assistant":
+			of := ""
+			if m.Model != nil && m.Model.ProviderID != "" && m.Model.ID != "" {
+				of = m.Model.ProviderID + "\x00" + m.Model.ID
+			}
+			if scope == "" {
+				if scope = of; of == "" {
+					return "", 0
+				}
+			}
+			if of == scope && m.Finish != "" && m.Finish != "error" && !hasErr(m.Error) {
+				return scope, int64(m.Time.Completed)
+			}
 		}
 	}
 	return scope, 0
@@ -276,8 +287,10 @@ func (s *OpenCodeSource) turnErrorOf(id string) turnErrorMemo {
 	case seen && m.failed.IsZero() && m.changes == changes:
 		return m
 	case seen && !m.failed.IsZero() && s.now().Sub(m.failed) < outcomeRetry:
-		return turnErrorMemo{}
+		return m
 	}
+	// A failed read leaves whose limit counts as it was last known, and no turn error.
+	last := turnErrorMemo{changes: changes, scope: m.scope, replyAt: m.replyAt, lastMessage: m.lastMessage}
 	cl, err := s.client()
 	var msgs []opencodehost.Message
 	if err == nil {
@@ -285,7 +298,7 @@ func (s *OpenCodeSource) turnErrorOf(id string) turnErrorMemo {
 		msgs, err = cl.Messages(ctx, id, turnErrorMessages)
 		cancel()
 	}
-	m = turnErrorMemo{changes: changes}
+	m = last
 	if err != nil {
 		m.failed = s.now()
 	} else {

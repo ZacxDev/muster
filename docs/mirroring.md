@@ -937,8 +937,9 @@ conversation as its parent has one. A conversation Codex continued in a new file
 - **A turn that failed** is reported with Codex's own code. A usage limit names a
   reset time only when the file states one. It is the account's, so it holds the
   queues of the host's other Codex windows that use the same Codex home and the same one of
-  its limits, until one of them gets an answer. It never holds another account's or
-  another runtime's.
+  its limits, until one of them gets an answer, which frees the window that hit it too. A
+  session refused before its first answer does not say which limit it met, so that one
+  holds the whole home. It never holds another account's or another runtime's.
 - Its name, focus and search work as a Claude Code session's.
 
 Its session can use [muster's tools](#codex-and-musters-tools).
@@ -1009,7 +1010,8 @@ Queue, the pending bubble, attachments and dictation work as for Claude Code
 **Codex's skills.** Typing `/` or `$` lists the skills Codex finds for the session's
 directory (the repository's `.agents/skills`, your own, and the ones it brings), and
 picking one writes `$<name>`, which Codex reads anywhere in a message. Left out: a skill
-you turned off, one whose name another shares (Codex then runs neither), and a plugin's.
+you turned off in your own Codex configuration (a repository's decides nothing here), one
+linked in from outside those directories, one whose name another shares (Codex then runs neither), and a plugin's.
 Codex's own commands are not listed, because they run only from its terminal's box.
 
 #### Approving Codex's commands from muster

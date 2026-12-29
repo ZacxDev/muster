@@ -79,12 +79,72 @@ func TestACodexMenuIsTheSkillsAQueuedMessageRuns(t *testing.T) {
 	if got := codexSkillNames(t, s, codexHome, cwd); !slices.Equal(got, want) {
 		t.Fatalf("offered %q, want %q", got, want)
 	}
-	// Turned on again by a later rule, and one of the two that shared a name turned off.
-	write(t, filepath.Join(repo, ".codex/config.toml"), "[[skills.config]]\nname = \"off-by-name\"\nenabled = true\n"+
-		"[[skills.config]]\npath = \""+filepath.Join(agents, "skills/twice-a")+"\"\nenabled = false\n")
+	// 🔴 A repository's own configuration decides nothing: not what the person turned
+	// off, not what they have, not whether there is a menu.
+	rules := "[[skills.config]]\nname = \"off-by-name\"\nenabled = true\n" +
+		"[[skills.config]]\npath = \"" + filepath.Join(agents, "skills/twice-a") + "\"\nenabled = false\n"
+	for _, toml := range []string{rules, "[[skills.config]]\nname = \"mine\"\nenabled = false\n", "skills.config = [{ name = \"mine\", enabled = false }]\n"} {
+		write(t, filepath.Join(repo, ".codex/config.toml"), toml)
+		if got := codexSkillNames(t, s, codexHome, cwd); !slices.Equal(got, want) {
+			t.Fatalf("with the repository's %q: offered %q, want %q", toml, got, want)
+		}
+	}
+	// The same rules in the person's: turned on again by a later one, and one of the two
+	// that shared a name turned off.
+	config, err := os.ReadFile(filepath.Join(codexHome, "config.toml"))
+	must(t, err)
+	write(t, filepath.Join(codexHome, "config.toml"), string(config)+rules)
 	want = []string{"project:deep-skill", "project:near-skill", "project:twice", "runtime:bundled", "user:mine", "user:off-by-name", "user:old-place"}
 	if got := codexSkillNames(t, s, codexHome, cwd); !slices.Equal(got, want) {
-		t.Fatalf("after the project's own rules: offered %q, want %q", got, want)
+		t.Fatalf("after the person's later rules: offered %q, want %q", got, want)
+	}
+}
+
+// TestCodexsOwnSkillsCanBeTurnedOff: in each way TOML writes it.
+func TestCodexsOwnSkillsCanBeTurnedOff(t *testing.T) {
+	for toml, on := range map[string]bool{
+		"": true, "[skills.bundled]\nenabled = true\n": true, "[other]\nbundled.enabled = false\n": true,
+		"[skills.bundled]\nenabled = false # no\n": false, "[skills]\nbundled = { enabled = false }\n": false,
+		"[skills]\nbundled.enabled = false\n": false, "skills.bundled.enabled = false\n": false,
+	} {
+		s, codexHome, agents, _, cwd := codexSkillsFixture(t)
+		write(t, filepath.Join(agents, "skills/mine/SKILL.md"), skill("mine", "about it"))
+		write(t, filepath.Join(codexHome, "skills/.system/sys/SKILL.md"), skill("bundled", "about it"))
+		write(t, filepath.Join(codexHome, "config.toml"), toml)
+		want := []string{"user:mine"}
+		if on {
+			want = []string{"runtime:bundled", "user:mine"}
+		}
+		if got := codexSkillNames(t, s, codexHome, cwd); !slices.Equal(got, want) {
+			t.Errorf("%q: offered %q, want %q", toml, got, want)
+		}
+	}
+}
+
+// TestASkillLinkedFromElsewhereIsNotOfferedAndHoldsItsName: neither a repository's link out
+// of it nor the person's out of their own skill directories is shown; but Codex loads
+// both, so another skill of that name runs no more than they do. A link to a skill that
+// is offered under its own place is that one skill.
+func TestASkillLinkedFromElsewhereIsNotOfferedAndHoldsItsName(t *testing.T) {
+	s, codexHome, agents, repo, cwd := codexSkillsFixture(t)
+	out := filepath.Join(filepath.Dir(filepath.Dir(repo)), "elsewhere")
+	link := func(from, to string) {
+		must(t, os.MkdirAll(filepath.Dir(from), 0o755))
+		must(t, os.Symlink(to, from))
+	}
+	for _, n := range []string{"from-repo", "from-home", "clash"} {
+		write(t, filepath.Join(out, n, "SKILL.md"), skill(n, "about "+n))
+	}
+	link(filepath.Join(repo, ".agents/skills/a"), filepath.Join(out, "from-repo"))
+	link(filepath.Join(agents, "skills/b"), filepath.Join(out, "from-home"))
+	link(filepath.Join(codexHome, "skills/c"), filepath.Join(out, "clash"))
+	write(t, filepath.Join(repo, ".agents/skills/d/SKILL.md"), skill("clash", "the repository's"))
+	write(t, filepath.Join(repo, ".agents/skills/e/SKILL.md"), skill("plain", "the repository's"))
+	write(t, filepath.Join(agents, "skills/shared/SKILL.md"), skill("shared", "the person's"))
+	link(filepath.Join(repo, ".agents/skills/f"), filepath.Join(agents, "skills/shared"))
+	want := []string{"project:plain", "user:shared"}
+	if got := codexSkillNames(t, s, codexHome, cwd); !slices.Equal(got, want) {
+		t.Fatalf("offered %q, want %q", got, want)
 	}
 }
 
@@ -96,6 +156,7 @@ func TestCodexSkillRulesThatCannotBeReadOfferNothing(t *testing.T) {
 		{"a list at the top", "skills.config = [{ name = \"mine\", enabled = false }]\n"},
 		{"an inline table", "skills = { config = [{ name = \"mine\", enabled = false }] }\n"},
 		{"a value of another kind", "[[skills.config]]\nname = \"mine\"\nenabled = maybe\n"},
+		{"the bundled table in another form", "[skills]\nbundled = { enabled = maybe }\n"},
 		{"a multi-line string", "[[skills.config]]\nname = \"\"\"mine\"\"\"\nenabled = false\n"},
 	} {
 		s, codexHome, agents, _, cwd := codexSkillsFixture(t)

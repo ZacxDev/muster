@@ -58,50 +58,65 @@ func (codexRuntime) commands(_ context.Context, h *hostSide, ap AgentPane) ([]mi
 func (s *CatalogScanner) codexSkills(codexHome, cwd string) ([]mirror.CatalogEntry, error) {
 	type found struct {
 		path string
+		// foreign: its file is outside the places a skill of that directory may be read
+		// from. It is not offered, but Codex does load it, so it holds its name.
+		foreign bool
 		mirror.CatalogEntry
 	}
 	var all []found
-	seen := map[string]bool{}
+	seen := map[string]int{} // resolved path → its place in all, from 1
 	add := func(root, source string, depth int, allow []string) {
 		for _, p := range skillFiles(root, depth) {
-			real, ok := resolveAllowed(p, allow)
-			if !ok || seen[real] {
+			real, allowed := resolveAllowed(p, allow)
+			if !allowed {
+				var err error
+				if real, err = filepath.EvalSymlinks(p); err != nil {
+					continue
+				}
+			}
+			if n := seen[real]; n > 0 && (!allowed || !all[n-1].foreign) {
 				continue
 			}
-			h, ok := s.head(p, false, allow)
+			// A foreign file is read for its name alone, which goes nowhere.
+			h, ok := s.head(p, false, []string{string(filepath.Separator)})
 			if !ok || h.description == "" {
 				continue // Codex does not load a skill that has no description
 			}
-			seen[real] = true
 			name := h.name
 			if name == "" {
 				name = filepath.Base(filepath.Dir(p))
 			}
-			all = append(all, found{real, mirror.CatalogEntry{Name: name, Description: h.description, Source: source, Kind: mirror.KindSkill}})
+			f := found{real, !allowed, mirror.CatalogEntry{Name: name, Description: h.description, Source: source, Kind: mirror.KindSkill}}
+			if n := seen[real]; n > 0 {
+				all[n-1] = f // the same file, found where it may be read
+				continue
+			}
+			all = append(all, f)
+			seen[real] = len(all)
 		}
 	}
-	configs := []string{filepath.Join(codexHome, "config.toml")}
+	// 🔴 The person's own configuration alone: Codex takes no skill rule from a
+	// repository's (upstream, skill_config_rules_from_stack).
+	rules, bundled, err := codexSkillRules(filepath.Join(codexHome, "config.toml"))
+	if err != nil {
+		return nil, err
+	}
 	for _, d := range codexProjectDirs(cwd) {
 		add(filepath.Join(d, ".agents", "skills"), mirror.SourceProject, codexSkillDepth, allowedRoots(d))
-		configs = append(configs, filepath.Join(d, ".codex", "config.toml"))
 	}
 	agents := filepath.Join(s.homeDir(), ".agents")
 	own := append(allowedRoots(agents), allowedRoots(codexHome)...)
 	add(filepath.Join(codexHome, "skills"), mirror.SourceUser, codexSkillDepth, own)
 	add(filepath.Join(agents, "skills"), mirror.SourceUser, codexSkillDepth, own)
-	add(filepath.Join(codexHome, "skills", ".system"), mirror.SourceRuntime, 1, own)
+	if bundled {
+		add(filepath.Join(codexHome, "skills", ".system"), mirror.SourceRuntime, 1, own)
+	}
 
 	off := map[string]bool{} // by resolved path
-	for _, c := range configs {
-		rules, err := codexSkillRules(c)
-		if err != nil {
-			return nil, err
-		}
-		for _, r := range rules {
-			for _, f := range all {
-				if r.name != "" && r.name == f.Name || r.path != "" && r.path == f.path {
-					off[f.path] = !r.enabled
-				}
+	for _, r := range rules {
+		for _, f := range all {
+			if r.name != "" && r.name == f.Name || r.path != "" && r.path == f.path {
+				off[f.path] = !r.enabled
 			}
 		}
 	}
@@ -113,7 +128,7 @@ func (s *CatalogScanner) codexSkills(codexHome, cwd string) ([]mirror.CatalogEnt
 	}
 	var out []mirror.CatalogEntry
 	for _, f := range all {
-		if !off[f.path] && count[f.Name] == 1 && codexSkillName.MatchString(f.Name) && !codexEnvNames[strings.ToUpper(f.Name)] {
+		if !f.foreign && !off[f.path] && count[f.Name] == 1 && codexSkillName.MatchString(f.Name) && !codexEnvNames[strings.ToUpper(f.Name)] {
 			out = append(out, f.CatalogEntry)
 		}
 	}
@@ -171,21 +186,24 @@ type codexSkillRule struct {
 	enabled    bool
 }
 
-// codexSkillRules reads the [[skills.config]] tables of a config.toml, and nothing else
-// of it. 🔴 One written in a way this does not read is an error, not a skill offered
+// codexBundledTable is the value of skills.bundled as an inline table.
+var codexBundledTable = regexp.MustCompile(`^\{\s*enabled\s*=\s*(true|false)\s*,?\s*\}\s*(#.*)?$`)
+
+// codexSkillRules reads what a config.toml says of skills, and nothing else of it: the
+// [[skills.config]] tables, and whether Codex's own skills are on (skills.bundled.enabled). 🔴 One written in a way this does not read is an error, not a skill offered
 // that Codex does not run.
-func codexSkillRules(path string) ([]codexSkillRule, error) {
+func codexSkillRules(path string) (out []codexSkillRule, bundled bool, err error) {
 	b, err := readBounded(path, maxConfigFile)
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
+		return nil, true, nil
 	}
 	if err != nil {
 		if _, serr := os.Stat(path); errors.Is(serr, fs.ErrNotExist) {
-			return nil, nil
+			return nil, true, nil
 		}
-		return nil, errCodexSkillRules
+		return nil, false, errCodexSkillRules
 	}
-	var out []codexSkillRule
+	bundled = true
 	section := ""
 	sc := bufio.NewScanner(bytes.NewReader(b))
 	sc.Buffer(nil, maxConfigFile+1)
@@ -204,9 +222,24 @@ func codexSkillRules(path string) ([]codexSkillRule, error) {
 		key, val, _ := strings.Cut(l, "=")
 		key, val = strings.TrimSpace(key), strings.TrimSpace(val)
 		if section != "[[skills.config]]" {
-			// The same rules as a list: `config = [{…}]` under [skills], or at the top.
-			if section == "[skills]" && key == "config" || section == "" && (key == "skills" || key == "skills.config") {
-				return nil, errCodexSkillRules
+			word, _, _ := strings.Cut(val, "#")
+			word = strings.TrimSpace(word)
+			full := strings.ReplaceAll(strings.Trim(section, "[]")+"."+key, " ", "")
+			switch strings.TrimPrefix(full, ".") {
+			case "skills", "skills.config":
+				// The same rules as a list, or the whole table in one line.
+				return nil, false, errCodexSkillRules
+			case "skills.bundled.enabled":
+				if word != "true" && word != "false" {
+					return nil, false, errCodexSkillRules
+				}
+				bundled = word == "true"
+			case "skills.bundled":
+				t := codexBundledTable.FindStringSubmatch(val)
+				if t == nil {
+					return nil, false, errCodexSkillRules
+				}
+				bundled = t[1] == "true"
 			}
 			continue
 		}
@@ -220,12 +253,12 @@ func codexSkillRules(path string) ([]codexSkillRule, error) {
 			case "false":
 				r.enabled = false
 			default:
-				return nil, errCodexSkillRules
+				return nil, false, errCodexSkillRules
 			}
 		case "name", "path":
 			s := unquoteYAML(val) // the same two kinds of quotes
 			if val == "" || val[0] != '"' && val[0] != '\'' || s == "" || s[0] == '"' || s[0] == '\'' {
-				return nil, errCodexSkillRules
+				return nil, false, errCodexSkillRules
 			}
 			if key == "name" {
 				r.name = s
@@ -240,5 +273,5 @@ func codexSkillRules(path string) ([]codexSkillRule, error) {
 			r.path = s
 		}
 	}
-	return out, sc.Err()
+	return out, bundled, sc.Err()
 }

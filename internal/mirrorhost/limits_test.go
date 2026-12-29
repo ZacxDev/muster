@@ -7,6 +7,7 @@ import (
 	"log"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/ZacxDev/muster/internal/codexhost"
 	"github.com/ZacxDev/muster/internal/mirror"
@@ -27,15 +28,16 @@ func limitWindow(id, rt, scope string, hit, replied int64) WindowInfo {
 // limit's of the same account, another runtime's, a Claude Code window and one whose
 // account is not known do not.
 func TestALimitHoldsItsOwnAccountsWindowsAndNoOthers(t *testing.T) {
+	t0 := time.Now().UnixMilli() - 1000 // a limit whose reset has passed holds nothing
 	raw := []WindowInfo{
-		limitWindow("@1", "codex", "/h/one\x00codex", 500, 0),
-		limitWindow("@2", "codex", "/h/one\x00codex", 0, 400),
-		limitWindow("@3", "codex", "/h/one\x00codex", 300, 0),
-		limitWindow("@4", "codex", "/h/one\x00codex_other", 0, 400),
-		limitWindow("@5", "codex", "/h/two\x00codex", 0, 400),
+		limitWindow("@1", "codex", "/h/one\x00codex", t0+500, 0),
+		limitWindow("@2", "codex", "/h/one\x00codex", 0, t0+400),
+		limitWindow("@3", "codex", "/h/one\x00codex", t0+300, 0),
+		limitWindow("@4", "codex", "/h/one\x00codex_other", 0, t0+400),
+		limitWindow("@5", "codex", "/h/two\x00codex", 0, t0+400),
 		limitWindow("@6", "codex", "", 0, 0),
-		limitWindow("@7", "opencode", "/h/one\x00codex", 0, 400),
-		limitWindow("@8", "opencode", "acme\x00m", 700, 0),
+		limitWindow("@7", "opencode", "/h/one\x00codex", 0, t0+400),
+		limitWindow("@8", "opencode", "acme\x00m", t0+700, 0),
 		limitWindow("@9", "opencode", "acme\x00m", 0, 0),
 		{Session: "s", ID: "@10", Pane: "%1", PanePID: 1, Claude: &ClaudePane{Status: mirror.StatusIdle, StatusSince: 1, Gen: "c1"}},
 	}
@@ -54,7 +56,7 @@ func TestALimitHoldsItsOwnAccountsWindowsAndNoOthers(t *testing.T) {
 	if want := map[string]int{"@1": 1, "@2": 1, "@3": 1, "@8": 2, "@9": 2}; fmt.Sprint(named) != fmt.Sprint(want) {
 		t.Errorf("the windows held: %v, want %v", named, want)
 	}
-	want := []mirror.AgentLimit{{Runtime: "codex", HostLimit: mirror.HostLimit{At: 500, ResetsAt: 1500}}, {Runtime: "opencode", HostLimit: mirror.HostLimit{At: 700, ResetsAt: 1700}}}
+	want := []mirror.AgentLimit{{Runtime: "codex", HostLimit: mirror.HostLimit{At: t0 + 500, ResetsAt: t0 + 1500}}, {Runtime: "opencode", HostLimit: mirror.HostLimit{At: t0 + 700, ResetsAt: t0 + 1700}}}
 	if m := l.msg(mirror.TypeSessions); !slices.Equal(m.AgentLimits, want) || m.HostLimit != nil {
 		t.Errorf("the message carries %+v and Claude Code's %+v; want %+v and none", m.AgentLimits, m.HostLimit, want)
 	}
@@ -68,16 +70,16 @@ func TestALimitHoldsItsOwnAccountsWindowsAndNoOthers(t *testing.T) {
 	}
 
 	// Another window of the account answered after the limit: it has lifted.
-	if got := attachLimits(append(raw[:1:1], limitWindow("@2", "codex", "/h/one\x00codex", 0, 501))); got != nil {
+	if got := new(limitBook).attach(append(raw[:1:1], limitWindow("@2", "codex", "/h/one\x00codex", 0, t0+501)), time.Now()); got != nil {
 		t.Errorf("after a later answer: %+v", got)
 	}
 }
 
 // TestACodexSessionSaysWhoseLimitCounts: the account is its Codex home, and the limit the
-// one Codex named; before it named any, none.
+// one Codex reported the windows of; before that, the account alone.
 func TestACodexSessionSaysWhoseLimitCounts(t *testing.T) {
 	const file = "/h/one/sessions/2000/01/02/rollout-x.jsonl"
-	st := codexhost.State{Limits: &codexhost.RateLimits{LimitID: "codex"}, Turns: []codexhost.Turn{
+	st := codexhost.State{Limits: &codexhost.RateLimits{LimitID: "codex", Primary: &codexhost.LimitWindow{}}, Turns: []codexhost.Turn{
 		{Outcome: "complete", Replied: true, EndedAt: 7}, {Outcome: "failed", EndedAt: 9, Error: &codexhost.TurnError{Limit: true}}, {}}}
 	if got := codexLimitScope(file, st); got != "/h/one\x00codex" {
 		t.Errorf("scope %q", got)
@@ -85,8 +87,10 @@ func TestACodexSessionSaysWhoseLimitCounts(t *testing.T) {
 	if got := codexReplyAt(st); got != 7 {
 		t.Errorf("answered at %d, want 7", got)
 	}
-	if got := codexLimitScope(file, codexhost.State{}); got != "" {
-		t.Errorf("scope %q of a session Codex reported no limits for", got)
+	for _, st := range []codexhost.State{{}, {Limits: &codexhost.RateLimits{LimitID: "premium"}}} {
+		if got := codexLimitScope(file, st); got != "/h/one\x00" {
+			t.Errorf("scope %q of a session Codex reported no limit's windows for", got)
+		}
 	}
 }
 
@@ -114,7 +118,15 @@ func TestAnOpenCodeUsageLimitIsOneOfItsOwnTypes(t *testing.T) {
 
 	msgs := ocMsgs(t, teUser1, `{"type":"assistant","finish":"stop","model":{"id":"m1","providerID":"acme"},"time":{"completed":40}}`,
 		teUser2, `{"type":"assistant","finish":"error","error":{"type":"provider.quota"},"model":{"id":"m2","providerID":"acme"},"time":{"completed":90}}`)
-	if scope, replied := openCodeLimitScope(msgs); scope != "acme\x00m2" || replied != 40 {
-		t.Errorf("scope %q answered at %d, want acme's m2 at 40", scope, replied)
+	// 🔴 Another model's answer is not the limited one's.
+	if scope, replied := openCodeLimitScope(msgs); scope != "acme\x00m2" || replied != 0 {
+		t.Errorf("scope %q answered at %d, want acme's m2 and no answer", scope, replied)
+	}
+	msgs = append(ocMsgs(t, `{"type":"assistant","finish":"stop","model":{"id":"m2","providerID":"acme"},"time":{"completed":20}}`), msgs...)
+	if scope, replied := openCodeLimitScope(msgs); scope != "acme\x00m2" || replied != 20 {
+		t.Errorf("scope %q answered at %d, want acme's m2 at 20", scope, replied)
+	}
+	if scope, _ := openCodeLimitScope(append(msgs, ocMsgs(t, teUser2)...)); scope != "" {
+		t.Errorf("scope %q of a turn that names no model", scope)
 	}
 }

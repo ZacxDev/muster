@@ -339,7 +339,8 @@ does. They are offered where muster sends (`mirror.SendBlocked`).
 (`Window.AgentLimit`, `Msg.AgentLimits`; `internal/mirrorhost/limits.go`). A Codex
 account is its home directory, with the limit's own id beside it, because one model can
 have a limit of its own; an opencode one is the provider and model. A window whose
-account is not known is held by its own failed turn alone. A reset time is only what the
+account is not known is held by its own failed turn alone. The host remembers a limit
+while the window that hit it says nothing of it, until its reset or a later answer. A reset time is only what the
 session file states or, for opencode, the wait the provider named.
 
 **Subagent cards** read each agent's own record: for Codex the session file whose first

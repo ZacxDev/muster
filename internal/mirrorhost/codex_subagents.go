@@ -40,18 +40,21 @@ type codexAgents struct {
 	calls     []codexAgentCall // oldest first
 	spawns    map[string]bool  // the spawn rows seen with no result yet
 	files     map[string]*codexAgentFile
-	sent      []mirror.Subagent
-	once      bool
-	now       func() time.Time
+	// looked is when the session files were last listed for the agents not found yet;
+	// fresh, that an agent was started since.
+	looked time.Time
+	fresh  bool
+	sent   []mirror.Subagent
+	once   bool
+	now    func() time.Time
 }
 
 // codexAgentCall is a spawn's row and the agent it started.
 type codexAgentCall struct{ tool, agent string }
 
 type codexAgentFile struct {
-	path   string // "" while it was not found
-	meta   codexhost.Meta
-	looked time.Time
+	path string
+	meta codexhost.Meta
 	codexFollowed
 }
 
@@ -77,7 +80,7 @@ func (a *codexAgents) observe(lines []cctranscript.Line) {
 			if !codexThreadID.MatchString(ev.Agent) {
 				continue
 			}
-			a.calls = append(a.calls, codexAgentCall{ev.ToolID, ev.Agent})
+			a.calls, a.fresh = append(a.calls, codexAgentCall{ev.ToolID, ev.Agent}), true
 			if over := len(a.calls) - mirror.MaxSubagents; over > 0 {
 				for _, c := range a.calls[:over] {
 					delete(a.files, c.agent)
@@ -90,24 +93,11 @@ func (a *codexAgents) observe(lines []cctranscript.Line) {
 
 // changed is the list to send now, when it differs from the last one sent.
 func (a *codexAgents) changed() ([]mirror.Subagent, bool) {
+	a.find()
 	list := make([]mirror.Subagent, 0, len(a.calls))
 	for _, c := range a.calls {
 		f := a.files[c.agent]
-		if f == nil {
-			f = &codexAgentFile{}
-			a.files[c.agent] = f
-		}
-		if f.path == "" {
-			if a.now().Sub(f.looked) < codexAgentLookAgain {
-				continue
-			}
-			f.looked = a.now()
-			var err error
-			if f.path, f.meta, err = codexAgentPath(a.codexHome, a.parent, c.agent); err != nil {
-				continue
-			}
-		}
-		if f.read(f.path, f.meta) != nil {
+		if f == nil || f.read(f.path, f.meta) != nil {
 			continue
 		}
 		list = append(list, codexSubagent(c.tool, f, a.pane))
@@ -118,6 +108,25 @@ func (a *codexAgents) changed() ([]mirror.Subagent, bool) {
 	}
 	a.sent, a.once = list, true
 	return list, true
+}
+
+// find looks for the files of the agents that have none yet, all in one listing.
+func (a *codexAgents) find() {
+	missing := map[string]bool{}
+	for _, c := range a.calls {
+		if a.files[c.agent] == nil {
+			missing[c.agent] = true
+		}
+	}
+	if len(missing) == 0 || !a.fresh && a.now().Sub(a.looked) < codexAgentLookAgain {
+		return
+	}
+	a.looked, a.fresh = a.now(), false
+	for id, paths := range codexAgentPaths(a.codexHome, missing) {
+		if p, m, ok := codexAgentOf(paths, a.parent, id); ok {
+			a.files[id] = &codexAgentFile{path: p, meta: m}
+		}
+	}
 }
 
 // codexSubagent is one agent's card.
@@ -142,21 +151,52 @@ func codexSubagent(tool string, f *codexAgentFile, pane CodexPane) mirror.Subage
 	return out
 }
 
-// codexAgentPath is the session file of thread agent, which session parent spawned.
-func codexAgentPath(home, parent, agent string) (string, codexhost.Meta, error) {
-	none := fmt.Errorf("this session has no subagent %s", agent)
-	if home == "" || !codexThreadID.MatchString(agent) {
-		return "", codexhost.Meta{}, none
+// codexThreadIDLen is the length of a thread id, which a session file's name ends with.
+const codexThreadIDLen = 36
+
+// listCodexDay lists the names in one day's directory of session files (a var so that a
+// test can count).
+var listCodexDay = func(dir string) []string {
+	f, err := os.Open(dir)
+	if err != nil {
+		return nil
 	}
-	// The thread id is letters, digits and dashes, so nothing in it is a pattern.
-	found, _ := filepath.Glob(filepath.Join(home, "sessions", "*", "*", "*", "rollout-*"+agent+".jsonl"))
-	for _, p := range found {
-		m, err := (*CodexSource)(nil).meta(p)
-		if err == nil && m.Subagent && m.ThreadID == agent && m.ParentID == parent {
-			return p, m, nil
+	defer f.Close()
+	names, _ := f.Readdirnames(-1)
+	return names
+}
+
+// codexAgentPaths is the session files of a Codex home whose names end with the id of
+// one of threads. Each day's directory is listed once.
+func codexAgentPaths(home string, threads map[string]bool) map[string][]string {
+	out := map[string][]string{}
+	if home == "" {
+		return out
+	}
+	days, _ := filepath.Glob(filepath.Join(home, "sessions", "*", "*", "*"))
+	for _, d := range days {
+		for _, name := range listCodexDay(d) {
+			base, ok := strings.CutSuffix(name, ".jsonl")
+			if !ok || len(base) <= codexThreadIDLen || !strings.HasPrefix(base, "rollout-") {
+				continue
+			}
+			if id := base[len(base)-codexThreadIDLen:]; threads[id] {
+				out[id] = append(out[id], filepath.Join(d, name))
+			}
 		}
 	}
-	return "", codexhost.Meta{}, none
+	return out
+}
+
+// codexAgentOf is the file among paths that is thread agent's, spawned by session parent.
+func codexAgentOf(paths []string, parent, agent string) (string, codexhost.Meta, bool) {
+	for _, p := range paths {
+		m, err := (*CodexSource)(nil).meta(p)
+		if err == nil && m.Subagent && m.ThreadID == agent && m.ParentID == parent {
+			return p, m, true
+		}
+	}
+	return "", codexhost.Meta{}, false
 }
 
 // subagentReader is a Runtime whose windows' subagents have steps to show.
@@ -169,9 +209,9 @@ func (codexRuntime) subagentSteps(_ context.Context, _ *hostSide, ap AgentPane, 
 	if m == nil || ap.Gen == "" {
 		return mirror.SubagentTail{}, errNoCodexViewNow
 	}
-	path, meta, err := codexAgentPath(m[1], ap.Gen, agent)
-	if err != nil {
-		return mirror.SubagentTail{}, err
+	path, meta, ok := codexAgentOf(codexAgentPaths(m[1], map[string]bool{agent: true})[agent], ap.Gen, agent)
+	if !ok {
+		return mirror.SubagentTail{}, fmt.Errorf("this session has no subagent %s", agent)
 	}
 	f, err := os.Open(path)
 	if err != nil {
