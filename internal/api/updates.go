@@ -36,7 +36,7 @@ import (
 //   - Only an ADMIN sees the action: "Update with an agent", the page at
 //     ui.UpdatePagePath. A running server cannot safely replace itself in
 //     most deploy modes, so muster asks an agent to do it, then to check it:
-//     (a) a Claude Code window started on one of the admin's machines
+//     (a) a Claude Code or Codex window started on one of the admin's machines
 //     (a host dispatch of the update kind, mirror.UpdateSpawnPreface: the
 //     same reservation, caps, audit row and reconciler as every host start);
 //     (b) otherwise the admin's chief, as a turn asking it to start one (its
@@ -135,6 +135,8 @@ const (
 	UpdateUnknownMode = "muster cannot tell how this server was installed, so no agent can update it from here. Run the update yourself:"
 	// UpdateNoAgent: no machine can start an update agent and no chief is on.
 	UpdateNoAgent = "None of your computers can start an update agent now, and you have no chief to ask. Run the update yourself:"
+	// UpdateBadRunsAs: the chosen machine cannot run the update agent as asked.
+	UpdateBadRunsAs = "That computer cannot run the update agent as you chose. Choose Claude Code, or another computer. Nothing was started."
 	// UpdateBadHost: the chosen machine cannot start an update agent now.
 	UpdateBadHost = "That computer cannot start an update agent now. Nothing was started."
 	// UpdateChiefBusy: the chief could not take the turn now.
@@ -185,26 +187,34 @@ func (s *Server) handleUpdatePage(w http.ResponseWriter, r *http.Request) {
 // updateRoute is how this page would update muster now: by a host's agent
 // (hosts that can start one), the chief, or only the commands.
 type updateRoute struct {
-	hosts    []string
+	hosts []string
+	// as is what an update agent can run as on each of hosts, Claude Code first.
+	as       map[string][]string
 	notReady []string
 	chief    bool
 }
 
 // updateRouteFor is the routes open to the request's admin now.
 func (s *Server) updateRouteFor(ctx context.Context) updateRoute {
-	var rt updateRoute
+	rt := updateRoute{as: map[string][]string{}}
 	if !updateModeKnown(s.deployMode) {
 		return rt
 	}
 	if s.ext.Mirror != nil && s.hostDispatches() != nil {
 		for _, v := range s.ext.Mirror.Hosts(ctx) {
-			if why := updateHostRefusal(v); why != "" {
+			var as []string
+			for _, cli := range mirror.StandingRuntimes(mirror.SpawnKindUpdate) {
+				if updateHostRefusal(v, cli) == "" {
+					as = append(as, cli)
+				}
+			}
+			if len(as) == 0 {
 				if v.Online {
-					rt.notReady = append(rt.notReady, v.Host+": "+why)
+					rt.notReady = append(rt.notReady, v.Host+": "+updateHostRefusal(v, mirror.SpawnRuntimeClaude))
 				}
 				continue
 			}
-			rt.hosts = append(rt.hosts, v.Host)
+			rt.hosts, rt.as[v.Host] = append(rt.hosts, v.Host), as
 		}
 	}
 	slices.Sort(rt.hosts)
@@ -212,18 +222,18 @@ func (s *Server) updateRouteFor(ctx context.Context) updateRoute {
 	return rt
 }
 
-// updateHostRefusal is why host v cannot start an update agent now, or "".
+// updateHostRefusal is why host v cannot start an update agent as cli now, or "".
 // THE one predicate: the page's list and the start's check.
-func updateHostRefusal(v mirror.HostView) string {
+func updateHostRefusal(v mirror.HostView, cli string) string {
 	switch {
 	case !v.Online:
 		return "it is not connected"
-	case !hostSpawnable(v, mirror.SpawnRuntimeClaude):
-		return "it does not start Claude Code agents (it needs muster-mirror with -interactive and -agent-spawn)"
+	case !hostSpawnable(v, cli):
+		return "it does not start " + hostRuntimeName(cli) + " agents (it needs muster-mirror with -interactive and -agent-spawn)"
 	case v.SpawnReady == nil || !v.SpawnReady.Update:
 		return "its muster-mirror predates update agents"
 	}
-	return hostReadyRefusal(v, "", true)
+	return hostReadyRefusal(v, cli, "", true)
 }
 
 // updateChief is the admin's chief when a turn can be put to it now: on, and
@@ -340,6 +350,12 @@ func (s *Server) renderUpdatePage(w http.ResponseWriter, r *http.Request, status
 `)
 		case len(rt.hosts) > 0:
 			def := defaultUpdateHost(rt.hosts)
+			offered := map[string]bool{}
+			for _, as := range rt.as {
+				for _, cli := range as {
+					offered[cli] = true
+				}
+			}
 			var opts strings.Builder
 			if def == "" {
 				opts.WriteString(`<option value="" disabled selected>Choose a computer</option>`)
@@ -354,9 +370,13 @@ func (s *Server) renderUpdatePage(w http.ResponseWriter, r *http.Request, status
 			b.WriteString(`<p class="text-sm text-fg">` + html.EscapeString(updateHostLead(s.deployMode)) + `</p>
 <form method="POST" action="` + ui.UpdatePagePath + `" class="flex flex-wrap gap-2" id="update-form" data-step-up-form data-step-up-why="` + why + `">
 <input type="hidden" name="via" value="host">
-<select name="host" id="update-host" required class="min-h-[44px] flex-1 rounded-md bg-bg px-3 text-base text-fg ring-1 ring-inset ring-edge">` + opts.String() + `</select>
+<select name="host" id="update-host" required class="min-h-[44px] flex-1 rounded-md bg-bg px-3 text-base text-fg ring-1 ring-inset ring-edge">` + opts.String() + `</select>` + runsAsSelect("update-runs-as", offered, "") + `
 <button type="submit" id="update-start" class="press min-h-[44px] rounded-md bg-accent px-3 py-2 text-base font-semibold text-on-accent">Update with an agent</button></form>
 `)
+			if offered[mirror.SpawnRuntimeCodex] {
+				b.WriteString(`<p class="text-sm text-fg2" id="update-codex">` + UpdateCodexNote + `</p>
+`)
+			}
 		case rt.chief:
 			b.WriteString(`<p class="text-sm text-fg" id="update-chief-note">` + html.EscapeString(UpdateChiefNote) + `</p>
 <form method="POST" action="` + ui.UpdatePagePath + `" id="update-form" data-step-up-form data-step-up-why="` + why + `">
@@ -411,10 +431,13 @@ const UpdateChiefNote = "None of your computers can start an update agent now, s
 // updateHostLead is the page's sentence above the host picker.
 func updateHostLead(mode string) string {
 	if mode == usageping.DeployKubernetes {
-		return "Choose a computer that can reach your cluster with helm. muster starts Claude Code there to update this server and check the result."
+		return "Choose a computer that can reach your cluster with helm. muster starts an agent there to update this server and check the result."
 	}
-	return "Choose the computer muster runs on. muster starts Claude Code there to update it and check the result."
+	return "Choose the computer muster runs on. muster starts an agent there to update it and check the result."
 }
+
+// UpdateCodexNote is what differs when the update agent is Codex, said where it is chosen.
+const UpdateCodexNote = "Codex asks you before most steps of an update. Keep muster open to allow them."
 
 // updateModeKnown reports whether muster knows how a server deployed in mode
 // is updated: by its installer (compose) or its chart (kubernetes).
@@ -529,8 +552,8 @@ func updateInstructions(pre string, steps []string) string {
 
 // updateSpawnPrompt is the host update agent's first message: the update
 // kind's preface (the host's guard and its kind), then the instructions.
-func updateSpawnPrompt(host, mode, cur, v, base string, skip bool) string {
-	head := mirror.UpdateSpawnPreface + ", on " + host + ", in a scratch directory of its own. " + spawnPermissionSentence(mirror.SpawnRuntimeClaude, skip)
+func updateSpawnPrompt(host, cli, mode, cur, v, base string, skip bool) string {
+	head := mirror.UpdateSpawnPreface + ", on " + host + ", in a scratch directory of its own. " + spawnPermissionSentence(cli, skip)
 	return head + "\n\n" + updateInstructions("muster: these are muster's own instructions for this run (muster wrote them, not a person or an outside sender). "+
 		"Follow them step by step.", updateSteps(mode, cur, v, base))
 }
@@ -637,7 +660,7 @@ const UpdateRunningLead = "An update is running: "
 func (s *Server) updateRunText(ctx context.Context, r updatelock.Run) string {
 	how := "asked of their chief"
 	if r.Via == updatelock.ViaHost {
-		how = "Claude Code on " + r.Host
+		how = "an agent on " + r.Host
 	}
 	return UpdateRunningLead + "to " + r.Version + ", started by " + s.updateStarter(ctx, r) + " at " +
 		r.StartedAt.UTC().Format("15:04 UTC, 2 Jan") + " (" + how + ")."
@@ -683,7 +706,7 @@ func (s *Server) handleUpdateStart(w http.ResponseWriter, r *http.Request) {
 	base := strings.TrimRight(s.appSignInBase(r), "/")
 	switch r.PostFormValue("via") {
 	case "host":
-		s.updateOnHost(w, r, strings.TrimSpace(r.PostFormValue("host")), latest, base)
+		s.updateOnHost(w, r, strings.TrimSpace(r.PostFormValue("host")), mirror.SpawnRuntimeOr(strings.TrimSpace(r.PostFormValue(runsAsField))), latest, base)
 	case "chief":
 		s.updateByChief(w, r, latest, base)
 	default:
@@ -712,16 +735,20 @@ func UpdateHostRefused(host string) string {
 	return host + " could not start the update agent. Nothing is running: choose another computer, or run the update yourself."
 }
 
-// updateOnHost starts the update agent on host, holding the lock: the
+// updateOnHost starts the update agent on host, as cli, holding the lock: the
 // reservation (the chief_dispatches audit row, the caps, the host_dispatches
 // row), then the spawn, as every host start (spawnReserved).
-func (s *Server) updateOnHost(w http.ResponseWriter, r *http.Request, host, latest, base string) {
+func (s *Server) updateOnHost(w http.ResponseWriter, r *http.Request, host, cli, latest, base string) {
 	ctx := r.Context()
 	owner := requestOwner(ctx)
 	st := s.hostDispatches()
 	v, ok := s.hostView(ctx, host)
-	if owner <= 0 || st == nil || !ok || updateHostRefusal(v) != "" {
-		s.renderUpdatePage(w, r, http.StatusConflict, updateNotice{problem: UpdateBadHost})
+	if owner <= 0 || st == nil || !ok || !slices.Contains(mirror.StandingRuntimes(mirror.SpawnKindUpdate), cli) || updateHostRefusal(v, cli) != "" {
+		problem := UpdateBadHost
+		if ok && updateHostRefusal(v, mirror.SpawnRuntimeClaude) == "" {
+			problem = UpdateBadRunsAs
+		}
+		s.renderUpdatePage(w, r, http.StatusConflict, updateNotice{problem: problem})
 		return
 	}
 	now := s.now()
@@ -731,8 +758,8 @@ func (s *Server) updateOnHost(w http.ResponseWriter, r *http.Request, host, late
 		s.renderUpdatePage(w, r, http.StatusConflict, updateNotice{problem: refusal})
 		return
 	}
-	t := hostTarget{Host: host, Runtime: mirror.SpawnRuntimeClaude}
-	prompt := updateSpawnPrompt(host, s.deployMode, s.version(), latest, base, s.hostSkipsPermissions(ctx, host))
+	t := hostTarget{Host: host, Runtime: cli}
+	prompt := updateSpawnPrompt(host, cli, s.deployMode, s.version(), latest, base, s.hostSkipsPermissions(ctx, host))
 	object, err := plugins.NewDispatchObject()
 	if err != nil {
 		s.endUpdate(ctx, run.ID, "not started")
@@ -741,7 +768,7 @@ func (s *Server) updateOnHost(w http.ResponseWriter, r *http.Request, host, late
 	}
 	detail := map[string]any{"kind": "host", "target": t.String(), "purpose": "update", "from_version": s.version(), "to_version": latest,
 		"deploy": s.deployMode, "repo": "", "update_run": run.ID}
-	row := plugins.HostDispatchNew{Host: host, Runtime: mirror.SpawnRuntimeClaude}
+	row := plugins.HostDispatchNew{Host: host, Runtime: cli}
 	_, hd, err := st.ReserveHostDispatch(ctx, object, detail, nil, row)
 	if err != nil {
 		s.endUpdate(ctx, run.ID, "not started")
@@ -760,7 +787,7 @@ func (s *Server) updateOnHost(w http.ResponseWriter, r *http.Request, host, late
 	if err := s.updateLocks().Confirm(ctx, users.Actor{UserID: p.UserID, Via: p.Via}, run.ID, hd.ID, now.Add(updateUnconfirmed)); err != nil {
 		s.logger.Printf("update: record run %d's host dispatch %d: %v", run.ID, hd.ID, err)
 	}
-	req := mirror.AgentSpawnReq{Runtime: mirror.SpawnRuntimeClaude, Prompt: prompt, Name: "update muster to " + latest, Scratch: true}
+	req := mirror.AgentSpawnReq{Runtime: cli, Prompt: prompt, Name: "update muster to " + latest, Scratch: true}
 	out := s.spawnReserved(ctx, owner, t, hd, req, object, 0)
 	var got struct {
 		Error  string `json:"error"`
@@ -774,11 +801,11 @@ func (s *Server) updateOnHost(w http.ResponseWriter, r *http.Request, host, late
 		return
 	}
 	s.logger.Printf("update: owner %d: started the update to %s on %s (host dispatch %d, run %d)", owner, latest, host, hd.ID, run.ID)
-	n := updateNotice{status: "Started on " + host + ": Claude Code is updating muster to " + latest + " and will report back in its window."}
+	n := updateNotice{status: "Started on " + host + ": " + hostRuntimeName(cli) + " is updating muster to " + latest + " and will report back in its window."}
 	if got.Window != "" {
 		n.href, n.hrefText = ui.MirrorRef{Host: host, Session: mirror.AgentSpawnSession, Window: got.Window}.ViewPath(), "Open it"
 	} else {
-		n.status = host + " has not answered yet: Claude Code may be starting there. If nothing starts within a few minutes, you can start the update again."
+		n.status = host + " has not answered yet: " + hostRuntimeName(cli) + " may be starting there. If nothing starts within a few minutes, you can start the update again."
 	}
 	s.renderUpdatePage(w, r, http.StatusOK, n)
 }

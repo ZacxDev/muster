@@ -101,7 +101,7 @@ import (
 // (X-Muster-Agent-Session, "opencode:<id>", "codex:<id>") and NO Claude session,
 // and marks all its requests X-Muster-Client: <runtime>. The call is believed only
 // when that host lists exactly ONE window running that session (mirror.Window.
-// RunsMCPCaller). It is then offered every tool of this door but claudeCodeOnly's,
+// RunsMCPCaller). It is then offered every tool of this door but runtimeToolOff's,
 // each of which could never work for it, and every gate is the Claude Code
 // caller's: the step-up cards, a session muster started, a team host, the audit
 // rows, which name the key. The Claude header names a Claude session id only,
@@ -119,16 +119,15 @@ const (
 	mirrorClientHeader       = mirror.MCPClientHeader
 )
 
-// claudeCodeOnly is why tool name of the mirror door is not offered to a session
-// of another runtime, "" when it is. Only a tool that could never work there is
-// here; everything else is every runtime's (TestEveryMirrorToolIsConsideredForEveryRuntime
+// runtimeToolOff is why tool name of the mirror door is not offered to a session of
+// runtime rt, which is not Claude Code's; "" when it is. Only a tool that could never
+// work there is here: an officer's own, while no officer on a machine runs as rt.
+// Everything else is every runtime's (TestEveryMirrorToolIsConsideredForEveryRuntime
 // pins the whole door). The host chief's own tools are listed separately
-// (hostChiefToolDefs), for the same reason as an officer's: muster starts that
-// window, as Claude Code.
-func claudeCodeOnly(name string) string {
-	switch {
-	case isOfficerTool(name), isAgentConnectorTool(name):
-		return "it is an officer's own, and an officer on a host is a Claude Code window muster started"
+// (hostChiefToolDefs), to the runtime the chief runs as.
+func (s *Server) runtimeToolOff(rt mirror.RuntimeSpec, name string) string {
+	if (isOfficerTool(name) || isAgentConnectorTool(name)) && !s.hostOfficersRunAs(rt) {
+		return "it is an officer's own, and none of your officers runs as " + rt.Kind + " on a machine"
 	}
 	return ""
 }
@@ -239,9 +238,9 @@ func remoteToolRefusal(name string) string {
 }
 
 // runtimeToolRefusal is the door's answer — a sentence, for a tool error — to a
-// session of runtime rt naming a tool it is not offered (claudeCodeOnly).
-func runtimeToolRefusal(rt mirror.RuntimeSpec, name string) string {
-	return name + " is not offered to a mirrored " + rt.Kind + " session: " + claudeCodeOnly(name)
+// session of runtime rt naming a tool it is not offered: why (runtimeToolOff).
+func runtimeToolRefusal(rt mirror.RuntimeSpec, name, why string) string {
+	return name + " is not offered to a mirrored " + rt.Kind + " session: " + why
 }
 
 // mirrorHostCtxKey carries the authenticated host token through the request.
@@ -536,7 +535,7 @@ func (s *Server) handleMirrorMCP(w http.ResponseWriter, r *http.Request) {
 	// its kickoff says, not with AskUserQuestion, and not asked to track a
 	// task. 🔴 WORDING ONLY: any local process can send the header, so it
 	// decides no tool and no binding (a call still binds by its session).
-	officerSession := !remote && !named && strings.TrimSpace(r.Header.Get(mirror.MCPSpawnKindHeader)) == mirror.SpawnKindOfficer
+	officerSession := !remote && strings.TrimSpace(r.Header.Get(mirror.MCPSpawnKindHeader)) == mirror.SpawnKindOfficer
 	// 🔴 A TEAM TOKEN IS NEVER SERVED REMOTELY (TeamHostRemoteRefusal): the
 	// remote set keeps the task tools, unbound to any listed session.
 	if team && remote {
@@ -570,19 +569,23 @@ func (s *Server) handleMirrorMCP(w http.ResponseWriter, r *http.Request) {
 		listMeta = map[string]any{remoteListMetaKey: mirrorClientRemote}
 		instructions = "muster's admin tools for a session mirrored to another muster instance."
 	case named:
+		rctx := r.Context()
 		tools = func() []agents.ToolDef {
 			var out []agents.ToolDef
 			for _, d := range s.mirrorTools() {
-				if claudeCodeOnly(d.Name) == "" {
+				if s.runtimeToolOff(rt, d.Name) == "" {
 					out = append(out, forRuntime(rt, d))
 				}
+			}
+			if !team {
+				out = append(out, s.hostChiefToolDefs(rctx, t.Host, rt)...)
 			}
 			return out
 		}
 		all := disabled
 		disabled = func(name string) string {
-			if claudeCodeOnly(name) != "" && slices.ContainsFunc(s.mirrorTools(), func(d agents.ToolDef) bool { return d.Name == name }) {
-				return runtimeToolRefusal(rt, name)
+			if why := s.runtimeToolOff(rt, name); why != "" && slices.ContainsFunc(s.mirrorTools(), func(d agents.ToolDef) bool { return d.Name == name }) {
+				return runtimeToolRefusal(rt, name, why)
 			}
 			if all == nil {
 				return ""
@@ -593,12 +596,13 @@ func (s *Server) handleMirrorMCP(w http.ResponseWriter, r *http.Request) {
 	default:
 		// THE CHIEF ON A HOST (chief_host.go): on the owner's chosen host,
 		// the chief-only tools are listed too — for every session, since
-		// tools/list carries none; the call binds (hostChiefMirrorTool). Never
-		// for a remote caller or another runtime's (the cases above), nor a team host.
+		// tools/list carries none; the call binds (hostChiefMirrorTool). Another
+		// runtime's sessions get them when the chief runs as theirs (the case above);
+		// never a remote caller, nor a team host.
 		if !team {
 			rctx := r.Context()
 			tools = func() []agents.ToolDef {
-				return append(s.mirrorTools(), s.hostChiefToolDefs(rctx, t.Host)...)
+				return append(s.mirrorTools(), s.hostChiefToolDefs(rctx, t.Host, toolCaller{}.runtime())...)
 			}
 		}
 	}
@@ -697,8 +701,10 @@ func (s *Server) handleMirrorMCP(w http.ResponseWriter, r *http.Request) {
 			}
 			// 🔴 BY THE RESOLVED CALLER, NOT THE HEADER THAT CARRIED IT, and
 			// again here though the list already left it out (serveMCP).
-			if rt, _, ok := mirror.AgentMCPCaller(c.asker.MirrorSession); ok && !c.remote && claudeCodeOnly(name) != "" {
-				return toolErr("%s", runtimeToolRefusal(rt, name))
+			if rt, _, ok := mirror.AgentMCPCaller(c.asker.MirrorSession); ok && !c.remote {
+				if why := s.runtimeToolOff(rt, name); why != "" {
+					return toolErr("%s", runtimeToolRefusal(rt, name, why))
+				}
 			}
 			// 🔴 THE STEP-UP GATE (host_stepup.go): on a machine that runs a host
 			// officer, an owner-authority tool is a request to the owner's phone,

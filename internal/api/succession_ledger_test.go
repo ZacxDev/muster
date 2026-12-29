@@ -43,7 +43,11 @@ func TestTheSuccessionWritersAreALedger(t *testing.T) {
 		"chief_host_turns.go:closeReplacedChiefWindow",
 		// …and the chief's window on a machine once its row is removed by the
 		// owner's confirmed replacement with a pod chief (three components PR 5c).
-		"chief_host_move.go:retireHostChiefRow"})
+		"chief_host_move.go:retireHostChiefRow",
+		// …and the chief's own window, when its owner chooses on the Runs on form that
+		// it runs as something else there.
+		"chief_host.go:closeHostChiefFor"})
+	assertCallers(t, ".", "closeHostChiefFor", []string{"chief_host.go:handleAccountChiefHost"})
 	assertCallers(t, ".", "retireHostChiefRow", []string{"chief_replace.go:replaceChief"})
 	assertCallers(t, ".", "closeEndedWindow", []string{"end_session.go:acceptEndSession"})
 	assertCallers(t, ".", "acceptEndSession", []string{"chief_proposal.go:acceptProposal"})

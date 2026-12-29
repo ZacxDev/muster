@@ -30,12 +30,16 @@ import (
 
 // asksBeforeActing reports whether c's calls of a tool that acts for the owner need
 // the owner's tap on every machine.
-func (c toolCaller) asksBeforeActing() bool {
+func (c toolCaller) asksBeforeActing() bool { return c.unproven || !c.runtime().ActsUnasked }
+
+// runtime is the runtime of the session c names: Claude Code's unless it is keyed as
+// another's.
+func (c toolCaller) runtime() mirror.RuntimeSpec {
 	rt, _, named := mirror.AgentMCPCaller(c.asker.MirrorSession)
 	if !named {
 		rt, _ = mirror.LookupRuntime(mirror.RuntimeClaude)
 	}
-	return c.unproven || !rt.ActsUnasked
+	return rt
 }
 
 // noTapTools is every mirror door tool such a session runs without a tap: its own
@@ -133,7 +137,7 @@ func (s *Server) tapOnTaskWrite(ctx context.Context, c toolCaller, name, args st
 func (s *Server) tapNobodyCanGive(ctx context.Context, c toolCaller, name string) string {
 	who := aRuntimesSession(c.asker.MirrorSession)
 	if c.unproven {
-		who = "a caller muster could not match to the Claude Code session it names"
+		who = "a caller muster could not match to the " + sessionRuntimeWord(c.asker.MirrorSession) + " session it names"
 	}
 	if p, _ := authz.From(ctx); p.Team {
 		return name + " from " + who + " needs a person's confirmation, and a team's machine has nobody to give it: do it in muster's web UI"
@@ -158,3 +162,79 @@ func aRuntimesSession(key string) string {
 	}
 	return "a " + word + " session"
 }
+
+// ---------------------------------------------------------------------------
+// THE CHIEF AS SUCH A SESSION (chief_host.go; docs/design/codex-first-class.md, "The
+// chief, officers and the update agent"). Claude Code's chief runs its tools with no
+// card, since its owner chose the machine (hostChiefStepUpExempt). A Codex one asks
+// before each tool that acts for its owner, by the same strict rule as above.
+// ---------------------------------------------------------------------------
+
+// chiefNoTapTools is every chief-only tool such a chief runs without a tap: reads, what
+// waits on the owner by itself, and the answer to a session that asked the chief. 🔴 A
+// CHIEF TOOL NOT HERE NEEDS ONE. TestEveryChiefToolsTapIsDecided pins the set.
+var chiefNoTapTools = map[string]bool{
+	// Reads.
+	"fleet_list": true, "focus_search": true, "fleet_find": true, "sessions_overview": true, "session_context": true, "session_arc": true,
+	"session_cairn_search": true, "user_messages": true, "fleet_report": true, "repos_list": true, attentionListTool: true,
+	"chief_officers_list": true, "chief_officer_read": true,
+	// Each puts something in front of the owner, and does nothing without their answer.
+	askOwnerTool: true, "task_create_gated": true, "reply_draft": true, "routing_rule_propose": true, "task_route_attention": true,
+	chiefSlotsCardTool: true, "succession_propose": true, "end_session_propose": true, "chief_officer_confirm_card": true,
+	// The start's own approval card is the tap: for such a chief it is always raised
+	// (ownersCardOnly).
+	agentDispatchTool: true,
+	// The chief's own work: a message it was given needs nothing, and the answer to a
+	// session's question to it, which only that session reads.
+	"plugin_message_settle": true, "answer_session_question": true,
+}
+
+// chiefTapTools is what a card says of each other one.
+var chiefTapTools = map[string]string{
+	"officer_spawn_share":    "lend one of your officers' windows to a team, or take it back",
+	"session_rename":         "rename one of your sessions",
+	"route_to_session":       "send a request to one of your sessions",
+	"route_many":             "send a request to several of your sessions",
+	"call_invite":            "invite one of your sessions to a call",
+	"task_forward":           "send a task to the agent working on it",
+	"chief_officer_message":  "send a message to one of your officers",
+	"chief_officer_control":  "pause, resume or start one of your officers",
+	"chief_officer_schedule": "change when one of your officers works",
+}
+
+// chiefStepUpAsks is what a card says a chief tool asks to do, and whether a chief that
+// asks before it acts needs one.
+func chiefStepUpAsks(name string) (string, bool) {
+	if chiefNoTapTools[name] {
+		return "", false
+	}
+	if what, ok := chiefTapTools[name]; ok {
+		return what, true
+	}
+	return "run " + name + " as your chief", true
+}
+
+// chiefStepUp files the confirmation card for the chief's call of name.
+func (s *Server) chiefStepUp(ctx context.Context, host string, c toolCaller, name, args, what string) string {
+	if why := s.tapNobodyCanGive(ctx, c, name); why != "" {
+		return toolErr("%s", why)
+	}
+	c.asker.Label = ChiefDisplayName // who asks, as its owner knows it
+	return s.fileStepUp(ctx, host, c, stepUpCall{name: name, args: args, what: what, say: stepUpDetailsWhy, log: "the chief's own",
+		why: "Your chief runs as " + c.runtime().Kind + ", and muster asks you before it does this"})
+}
+
+// stepUpConfirmedKey marks a call its owner confirmed on its card (runStepUpTool).
+type stepUpConfirmedKey struct{}
+
+func stepUpConfirmed(ctx context.Context) bool { return ctx.Value(stepUpConfirmedKey{}) != nil }
+
+// ownersCardOnlyKey marks a chief's call under which nothing but the owner's answer on
+// a card starts an agent: not a turn they typed, nor their own task.
+type ownersCardOnlyKey struct{}
+
+func withOwnersCardOnly(ctx context.Context) context.Context {
+	return context.WithValue(ctx, ownersCardOnlyKey{}, true)
+}
+
+func ownersCardOnly(ctx context.Context) bool { return ctx.Value(ownersCardOnlyKey{}) != nil }

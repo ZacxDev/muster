@@ -155,6 +155,8 @@ func TestEveryMirrorToolIsClassifiedForTheStepUp(t *testing.T) {
 func TestTheStepUpGateIsALedger(t *testing.T) {
 	assertCallers(t, ".", "hostStepUpGate", []string{"mirror_mcp.go:handleMirrorMCP"})
 	assertCallers(t, ".", "runStepUpTool", []string{"host_stepup.go:hostDecisionForAnswer"})
+	assertCallers(t, ".", "fileStepUp", []string{"host_stepup.go:hostStepUpGate", "session_tap.go:chiefStepUp"})
+	assertCallers(t, ".", "chiefStepUp", []string{"chief_host.go:hostChiefMirrorTool"})
 	assertCallers(t, ".", "hostDecisionForAnswer", []string{"attention.go:answerAskFrom"})
 	assertCallers(t, ".", "destroyHostRow", nil)
 	assertCallers(t, ".", "RecordHostSpawnSession", []string{"officer_host.go:followHostSpawnSession"})
@@ -241,7 +243,7 @@ func TestTheBindingChecksOwnerOfficerAndHost(t *testing.T) {
 	t.Run("owner", func(t *testing.T) {
 		r := newHostOfficerRig(t, false)
 		row, _ := r.s.ensureHostInstanceRow(ctx, r.host, 1)
-		h, _ := r.spawns.InsertHostSpawn(ctx, offB, officers.InstanceName(offB, 1), hostOffHost)
+		h, _ := r.spawns.InsertHostSpawn(ctx, offB, officers.InstanceName(offB, 1), hostOffHost, "claude")
 		_, _ = r.spawns.RecordHostSpawnWindow(ctx, h.ID, hostOffHost, "@91", hostOffSess)
 		if out := call(r, hostOffHost, hostOffSess, "@91"); isToolErr(out) {
 			t.Fatalf("control: %s", out)
@@ -260,7 +262,7 @@ func TestTheBindingChecksOwnerOfficerAndHost(t *testing.T) {
 	t.Run("officer id", func(t *testing.T) {
 		r := newHostOfficerRig(t, false)
 		_, _ = r.s.ensureHostInstanceRow(ctx, r.host, 1)
-		h, _ := r.spawns.InsertHostSpawn(ctx, "other:example", officers.InstanceName(offB, 1), hostOffHost)
+		h, _ := r.spawns.InsertHostSpawn(ctx, "other:example", officers.InstanceName(offB, 1), hostOffHost, "claude")
 		_, _ = r.spawns.RecordHostSpawnWindow(ctx, h.ID, hostOffHost, "@91", hostOffSess)
 		if out := call(r, hostOffHost, hostOffSess, "@91"); !strings.Contains(out, binding) {
 			t.Fatalf("a spawn recorded for another officer: %s, want the binding refusal", out)
@@ -269,7 +271,7 @@ func TestTheBindingChecksOwnerOfficerAndHost(t *testing.T) {
 	t.Run("host", func(t *testing.T) {
 		r := newHostOfficerRig(t, false)
 		r.store.rows = append(r.store.rows, agents.Agent{ID: 88, Name: officers.InstanceName(offB, 1), OwnerID: hostOffOwner, RunsOnHost: hostOffOther})
-		h, _ := r.spawns.InsertHostSpawn(ctx, offB, officers.InstanceName(offB, 1), hostOffOther)
+		h, _ := r.spawns.InsertHostSpawn(ctx, offB, officers.InstanceName(offB, 1), hostOffOther, "claude")
 		_, _ = r.spawns.RecordHostSpawnWindow(ctx, h.ID, hostOffOther, "@94", hostOffSess)
 		if out := call(r, hostOffOther, hostOffSess, "@94"); !strings.Contains(out, binding) {
 			t.Fatalf("a moved officer's old host row, from its old host: %s, want the binding refusal", out)
@@ -284,7 +286,7 @@ func TestTheBindingChecksOwnerOfficerAndHost(t *testing.T) {
 func TestAClearedWindowIsFollowed(t *testing.T) {
 	r := newHostOfficerRig(t, false)
 	ctx := context.Background()
-	h, _ := r.spawns.InsertHostSpawn(ctx, offB, officers.InstanceName(offB, 1), hostOffHost)
+	h, _ := r.spawns.InsertHostSpawn(ctx, offB, officers.InstanceName(offB, 1), hostOffHost, "claude")
 	_, _ = r.spawns.RecordHostSpawnWindow(ctx, h.ID, hostOffHost, "@91", hostOffSess)
 	const cleared = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"
 	r.m.list(hostOffHost, mirror.Window{ID: "@91", Session: mirror.AgentSpawnSession, Dispatch: h.ID})
@@ -324,7 +326,7 @@ func TestAClearedWindowIsFollowed(t *testing.T) {
 func TestAnInstanceIsClosedOnlyWhenIdle(t *testing.T) {
 	r := newHostOfficerRig(t, false)
 	ctx := context.Background()
-	h, _ := r.spawns.InsertHostSpawn(ctx, offB, officers.InstanceName(offB, 1), hostOffHost)
+	h, _ := r.spawns.InsertHostSpawn(ctx, offB, officers.InstanceName(offB, 1), hostOffHost, "claude")
 	_, _ = r.spawns.RecordHostSpawnWindow(ctx, h.ID, hostOffHost, "@91", hostOffSess)
 	f := officerFleet{s: r.s}
 	for _, st := range []string{mirror.StatusBusy, mirror.StatusWaiting} {

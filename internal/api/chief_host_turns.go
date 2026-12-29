@@ -14,7 +14,6 @@ import (
 	"github.com/ZacxDev/muster/internal/chiefpref"
 	"github.com/ZacxDev/muster/internal/fence"
 	"github.com/ZacxDev/muster/internal/mirror"
-	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/stepup"
 	"github.com/ZacxDev/muster/internal/ui"
@@ -174,8 +173,8 @@ func (s *Server) hostChiefTurn(ctx context.Context, chief agents.Agent, text str
 		return fmt.Errorf("%w: %v", errHostChiefTurnRefused, err)
 	}
 	err = s.ext.Mirror.PasteWindow(stepup.WithAuthTime(pctx, s.stepUpNow()), rec.Host, mirror.AgentSpawnSession, rec.Window, text,
-		mirror.PasteClaude, mirror.ForDispatch(rec.SpawnID))
-	if errors.Is(err, mirror.ErrBadPaste) {
+		mirror.PasteClaude, standingPaste(rec.SpawnID, rec.Runtime, rec.Session)...)
+	if errors.Is(err, mirror.ErrBadPaste) || mirror.GatedRefusedForGood(err) {
 		return fmt.Errorf("%w: %v", errHostChiefTurnRefused, err)
 	}
 	if err != nil && !errors.Is(err, mirror.ErrPasteUnconfirmed) && !mirror.ClaudePastedRefusal(err) {
@@ -195,14 +194,15 @@ var errHostChiefTurnRefused = fmt.Errorf("%w (refused for good)", plugins.ErrTur
 // host reports rec's window idle in rec's conversation with no paste of
 // muster's still waiting for its turn; otherwise why, as a NotSent.
 func hostChiefIdleRefusal(rec chiefpref.HostChief, as mirror.AgentState) error {
+	since, idle := as.IdleSince()
 	switch {
 	case as.Unknown != nil:
 		return hostChiefNotSent(agentgateway.UnsentNotReady, "the chief's window %s on %s cannot be seen: %v", rec.Window, rec.Host, as.Unknown)
-	case as.Status != mirror.StatusIdle:
+	case !idle:
 		return hostChiefNotSent(agentgateway.UnsentBusy, "the chief is %s in its window %s on %s", as.Status, rec.Window, rec.Host)
-	case as.Session != rec.Session:
+	case !as.Shows(rec.Session):
 		return hostChiefNotSent(agentgateway.UnsentBusy, "the chief's window %s on %s runs another conversation than the one recorded", rec.Window, rec.Host)
-	case as.Pasted != 0 && as.Pasted >= as.Since:
+	case as.Pasted != 0 && as.Pasted >= since:
 		// 🔴 A PASTE THE HOST HAS NOT REPORTED A TURN FOR YET: the window
 		// still reads idle at the status it held when the last paste was made,
 		// so a second paste now would land in the first one's turn.
@@ -408,8 +408,7 @@ func (s *Server) reconcileHostChief(ctx context.Context, owner int64) string {
 	}
 	now := s.now()
 	o := s.hostChiefOwner(owner)
-	if hostSpawnUp(officers.HostSpawn{ID: rec.SpawnID, Host: rec.Host, Window: rec.Window, AgentSession: rec.Session,
-		Refusal: rec.Refusal, CreatedAt: rec.SpawnedAt}, v.Windows, now) {
+	if hostSpawnUp(hostChiefSpawnRow(rec), v.Windows, now) {
 		s.hostChief.mu.Lock()
 		o.goneSince = time.Time{}
 		if rec.Window != "" && now.Sub(rec.SpawnedAt) >= hostChiefStable {
@@ -431,28 +430,28 @@ func (s *Server) reconcileHostChief(ctx context.Context, owner int64) string {
 	return s.restartHostChief(ctx, owner, rec, false)
 }
 
-// followHostChiefSession re-records the chief's Claude session when its
-// RECORDED window now runs another conversation (a /clear in it, or Claude
-// Code restarted there), reporting whether it moved: the window is muster's
+// followHostChiefSession re-records the chief's conversation when its
+// RECORDED window now runs another one (a /clear in it, or its CLI
+// restarted there; or the first, of a runtime that names it late), reporting whether it moved: the window is muster's
 // record, and whatever conversation runs in it IS the chief, as a host
 // officer instance's (followHostSpawnSession). Without it a /clear would
 // leave the chief's tools bound to a conversation that is gone, and every
 // turn refused as "another conversation".
 func (s *Server) followHostChiefSession(ctx context.Context, owner int64, rec chiefpref.HostChief, windows []mirror.Window) bool {
-	if rec.Window == "" || rec.Session == "" || rec.Refusal != "" {
+	if rec.Refusal != "" {
 		return false
 	}
-	w, ok := hostSpawnWindow(officers.HostSpawn{ID: rec.SpawnID, Host: rec.Host, Window: rec.Window, AgentSession: rec.Session}, windows)
-	if !ok || w.ID != rec.Window || !w.Claude || w.ClaudeSession == rec.Session || !mirror.ValidClaudeSession(w.ClaudeSession) {
+	now := movedSession(hostChiefSpawnRow(rec), windows)
+	if now == "" {
 		return false
 	}
-	moved, err := s.ext.ChiefHost.RecordChiefSpawnSession(ctx, owner, rec.SpawnID, rec.Host, rec.Window, w.ClaudeSession)
+	moved, err := s.ext.ChiefHost.RecordChiefSpawnSession(ctx, owner, rec.SpawnID, rec.Host, rec.Window, now)
 	if err != nil {
 		s.logger.Printf("chief: owner %d: re-record the chief's conversation: %v", owner, err)
 		return false
 	}
 	if moved {
-		s.logger.Printf("chief: owner %d: the chief's window %s on %s now runs another conversation (%s); following it", owner, rec.Window, rec.Host, w.ClaudeSession)
+		s.logger.Printf("chief: owner %d: the chief's window %s on %s now runs another conversation (%s); following it", owner, rec.Window, rec.Host, now)
 	}
 	return moved
 }
@@ -497,7 +496,7 @@ func (s *Server) restartHostChief(ctx context.Context, owner int64, rec chiefpre
 		return hostChiefNotStarted + ": its row does not run on " + cur.Host
 	}
 	v, online := s.officerHostView(pctx, cur.Host)
-	if why := hostChiefReadyRefusal(v, online); why != "" {
+	if why := hostChiefReadyRefusal(v, mirror.SpawnRuntimeOr(cur.Runtime), online); why != "" {
 		return hostChiefNotStarted + ": " + cur.Host + ": " + why
 	}
 	o := s.hostChiefOwner(owner)
@@ -514,12 +513,11 @@ func (s *Server) restartHostChief(ctx context.Context, owner int64, rec chiefpre
 		}
 		// The spawn about to be replaced must be not up NOW, by the same rule
 		// (a reply or a listing may have arrived since).
-		if hostSpawnUp(officers.HostSpawn{ID: cur.SpawnID, Host: cur.Host, Window: cur.Window, AgentSession: cur.Session,
-			Refusal: cur.Refusal, CreatedAt: cur.SpawnedAt}, v.Windows, now) {
+		if hostSpawnUp(hostChiefSpawnRow(cur), v.Windows, now) {
 			return hostChiefUp
 		}
 	}
-	next, err := s.startHostChief(pctx, owner, cur.Host)
+	next, err := s.startHostChief(pctx, owner, cur.Host, mirror.SpawnRuntimeOr(cur.Runtime))
 	if err != nil {
 		s.logger.Printf("chief: owner %d: restart on %s: %v", owner, cur.Host, err)
 		return hostChiefNotStarted + ": " + err.Error()
@@ -617,7 +615,16 @@ func (s *Server) closeReplacedChiefWindow(ctx context.Context, owner int64, host
 		s.logger.Printf("chief: owner %d: spawn %d (replaced) started window %s on %s, and this muster cannot close it", owner, m.Dispatch, w.Window, host)
 		return
 	}
-	req := mirror.AgentCloseReq{Session: mirror.AgentSpawnSession, Window: w.Window, Key: w.AgentSession}
+	// The replaced spawn's runtime is not recorded any more: its conversation is
+	// Claude Code's unless its window is another runtime's.
+	key := w.AgentSession
+	v, _ := s.officerHostView(ctx, host)
+	for _, x := range v.Windows {
+		if x.ID == w.Window && !x.Claude && x.AgentSession == w.AgentSession {
+			key = x.SessionKey()
+		}
+	}
+	req := mirror.AgentCloseReq{Session: mirror.AgentSpawnSession, Window: w.Window, Key: key}
 	cctx, end := s.streamContext(context.WithoutCancel(ctx))
 	safeGo(s.logger, "host chief close replaced", func() {
 		defer end()
@@ -661,13 +668,14 @@ func (s *Server) toolChiefRestartOnHost(ctx context.Context, owner int64, chief 
 			"or pass force:true", chief.Name, rec.Host, rec.SpawnID)
 	}
 	out := map[string]any{"agent_id": chief.ID, "agent": chief.Name, "host": rec.Host, "before": map[string]any{"spawn": rec.SpawnID, "window": rec.Window}}
-	if w, listed := hostSpawnWindow(officers.HostSpawn{ID: rec.SpawnID, Host: rec.Host, Window: rec.Window, AgentSession: rec.Session}, v.Windows); listed && rec.Refusal == "" && rec.Window != "" {
+	if w, listed := hostSpawnWindow(hostChiefSpawnRow(rec), v.Windows); listed && rec.Refusal == "" && rec.Window != "" {
 		closer, ok := s.ext.Mirror.(agentCloser)
 		if !ok || !v.AgentClose {
 			return toolErr("%s's muster-mirror does not close windows (update muster there); nothing was restarted", rec.Host)
 		}
 		as := s.ext.Mirror.AgentState(pctx, rec.Host, mirror.AgentSpawnSession, rec.Window)
-		if !force && as.Unknown == nil && as.Status != mirror.StatusIdle {
+		_, idle := as.IdleSince()
+		if !force && as.Unknown == nil && !idle {
 			return toolErr("the chief %s is mid-turn in its window %s on %s (%s); nothing was restarted — retry when it is idle, or pass "+
 				"force:true to close its window anyway", chief.Name, rec.Window, rec.Host, as.Status)
 		}
@@ -677,7 +685,7 @@ func (s *Server) toolChiefRestartOnHost(ctx context.Context, owner int64, chief 
 			return toolErr("the chief's window %s on %s could not be closed (%v); nothing was restarted", rec.Window, rec.Host, err)
 		}
 		out["closed"] = map[string]any{"window": w.ID, "graceful": res.Graceful}
-		if force && as.Status != mirror.StatusIdle && as.Unknown == nil {
+		if force && !idle && as.Unknown == nil {
 			out["forced"] = true
 		}
 	}

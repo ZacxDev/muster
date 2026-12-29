@@ -166,11 +166,11 @@ func TestATurnIsPastedIntoTheChiefsWindowOnlyWhileIdle(t *testing.T) {
 	// The record: a refused spawn, a spawn not answered yet, a record on
 	// another host than the row's.
 	saved := rec
-	next, _ := r.host.BeginChiefSpawn(ctx, chiefHostOwner, hostOffHost)
+	next, _ := r.host.BeginChiefSpawn(ctx, chiefHostOwner, hostOffHost, "claude")
 	refused("a spawn not answered yet", agentgateway.UnsentNotReady, "has not started yet")
 	_, _ = r.host.RecordChiefSpawnRefusal(ctx, chiefHostOwner, next.SpawnID, hostOffHost, "failed: no tmux server")
 	refused("a refused spawn", agentgateway.UnsentNotReady, "refused to start the chief")
-	other, _ := r.host.BeginChiefSpawn(ctx, chiefHostOwner, hostOffOther)
+	other, _ := r.host.BeginChiefSpawn(ctx, chiefHostOwner, hostOffOther, "claude")
 	_, _ = r.host.RecordChiefSpawnWindow(ctx, chiefHostOwner, other.SpawnID, hostOffOther, saved.Window, saved.Session)
 	refused("a record on another host", agentgateway.UnsentNotReady, "but its spawn is recorded on")
 	// The opt-in off: nothing, whatever the record.
@@ -439,7 +439,7 @@ func TestTheChiefsChatIsItsWindowsRenderedView(t *testing.T) {
 	// Another owner with a chief window of their own on a host of the same
 	// name: owner 1's chief row never opens owner 2's window.
 	ctx2 := chiefHostAs(chiefHostOther)
-	rec2, _ := r.host.BeginChiefSpawn(ctx2, chiefHostOther, hostOffHost)
+	rec2, _ := r.host.BeginChiefSpawn(ctx2, chiefHostOther, hostOffHost, "claude")
 	_, _ = r.host.RecordChiefSpawnWindow(ctx2, chiefHostOther, rec2.SpawnID, hostOffHost, "@94", chiefHostSess2)
 	if to := r.s.hostChiefChatHref(as(chiefHostOther, "/").Context(), a); to != "" {
 		t.Fatalf("another owner's chat href for owner 1's chief = %q, want none", to)
@@ -458,7 +458,7 @@ func TestTheChiefsChatIsItsWindowsRenderedView(t *testing.T) {
 	r.m.setHost(hostOffHost, func(v *mirror.HostView) { v.Online = true })
 	// No window recorded: home is not the chief's (the 5a rule).
 	ctx := chiefHostAs(chiefHostOwner)
-	_, _ = r.host.BeginChiefSpawn(ctx, chiefHostOwner, hostOffHost)
+	_, _ = r.host.BeginChiefSpawn(ctx, chiefHostOwner, hostOffHost, "claude")
 	if to := home(homeExcept{}); to == view || strings.Contains(to, "/agents/"+a.Name) {
 		t.Fatalf("home with no window recorded = %q: the old window, or the host chief's (empty) agent chat", to)
 	}

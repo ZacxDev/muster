@@ -26,7 +26,7 @@ const (
 // window yet, and only to a different session; another user cannot move it.
 func TestTheHostChiefsConversationFollowsOnlyItsOwnRecordedWindow(t *testing.T) {
 	p := pgStore(t)
-	rec, err := p.BeginChiefSpawn(asUser(3), 3, pgFollowHost)
+	rec, err := p.BeginChiefSpawn(asUser(3), 3, pgFollowHost, "claude")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestTheHostChiefsConversationFollowsOnlyItsOwnRecordedWindow(t *testing.T) 
 		t.Fatalf("after following: %+v", got)
 	}
 	// A refused spawn has no window to follow.
-	refused, _ := p.BeginChiefSpawn(asUser(3), 3, pgFollowHost)
+	refused, _ := p.BeginChiefSpawn(asUser(3), 3, pgFollowHost, "claude")
 	_, _ = p.RecordChiefSpawnRefusal(asUser(3), 3, refused.SpawnID, pgFollowHost, "failed: no tmux server")
 	if ok, _ := p.RecordChiefSpawnSession(asUser(3), 3, refused.SpawnID, pgFollowHost, "", pgFollowSess1); ok {
 		t.Fatal("a refused spawn moved")
@@ -80,7 +80,7 @@ func TestTheHostChiefsConversationFollowsOnlyItsOwnRecordedWindow(t *testing.T) 
 // each owner with a host chosen, and only to a context that sees every row.
 func TestTheHostChiefSweepListsEveryChosenHostToTheSystemOnly(t *testing.T) {
 	p := pgStore(t)
-	if _, err := p.BeginChiefSpawn(asUser(2), 2, pgFollowOther); err != nil {
+	if _, err := p.BeginChiefSpawn(asUser(2), 2, pgFollowOther, "claude"); err != nil {
 		t.Fatal(err)
 	}
 	// User 9 has a row (the switch) and no machine chosen.
@@ -105,5 +105,38 @@ func TestTheHostChiefSweepListsEveryChosenHostToTheSystemOnly(t *testing.T) {
 	}
 	if _, err := p.HostChiefs(asUser(2)); !errors.Is(err, ErrNotOwnerHost) {
 		t.Fatalf("a user's context listed every host chief: %v", err)
+	}
+}
+
+// TestWhatTheHostChiefRunsAsIsRecorded: beside the machine, replaced with it and gone with
+// it; the session column holds any runtime's key, and takes a first one after the window.
+func TestWhatTheHostChiefRunsAsIsRecorded(t *testing.T) {
+	const key = "codex:" + pgFollowSess1
+	p := pgStore(t)
+	rec, err := p.BeginChiefSpawn(asUser(3), 3, pgFollowHost, "codex")
+	if err != nil || rec.Runtime != "codex" {
+		t.Fatalf("%+v, %v", rec, err)
+	}
+	if ok, err := p.RecordChiefSpawnWindow(asUser(3), 3, rec.SpawnID, pgFollowHost, pgFollowWindow, ""); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if ok, err := p.RecordChiefSpawnSession(asUser(3), 3, rec.SpawnID, pgFollowHost, pgFollowWindow, key); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if h, err := p.HostChief(asUser(3), 3); err != nil || h.Runtime != "codex" || h.Session != key {
+		t.Fatalf("%+v, %v", h, err)
+	}
+	if _, err := p.BeginChiefSpawn(asUser(3), 3, pgFollowHost, "opencode"); err == nil {
+		t.Error("the chief was recorded as a runtime it cannot run as")
+	}
+	next, err := p.BeginChiefSpawn(asUser(3), 3, pgFollowHost, "claude")
+	if h, _ := p.HostChief(asUser(3), 3); err != nil || h.Runtime != "claude" || h.Session != "" {
+		t.Fatalf("%+v, %v", h, err)
+	}
+	if ok, err := p.ClearHostChief(asUser(3), 3, next.SpawnID); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if h, err := p.HostChief(asUser(3), 3); err != nil || h != (HostChief{}) {
+		t.Fatalf("cleared: %+v, %v", h, err)
 	}
 }

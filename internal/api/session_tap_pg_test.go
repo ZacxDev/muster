@@ -53,7 +53,7 @@ var (
 // the lists above, and the rule says what they say. A new tool fails here until
 // somebody decides; until then it asks.
 func TestEveryMirrorToolsTapIsDecided(t *testing.T) {
-	want := slices.Concat(tapNever, tapAlways, tapOthersOnly, tapOnOutsideTask, claudeCodeOnlyTools)
+	want := slices.Concat(tapNever, tapAlways, tapOthersOnly, tapOnOutsideTask, officerInstanceTools)
 	slices.Sort(want)
 	var door []string
 	for _, defs := range mirrorToolDefFuncs {
@@ -69,7 +69,7 @@ func TestEveryMirrorToolsTapIsDecided(t *testing.T) {
 		t.Fatalf("the door's tools are\n%v\ndecided\n%v", door, want)
 	}
 	for _, n := range door {
-		if slices.Contains(claudeCodeOnlyTools, n) {
+		if slices.Contains(officerInstanceTools, n) {
 			continue
 		}
 		what, asks := stepUpAsks(n, true)

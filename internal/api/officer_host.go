@@ -21,8 +21,8 @@ import (
 // ---------------------------------------------------------------------------
 // OFFICER INSTANCES AS HOST-SPAWNED SESSIONS (docs/design/officers-on-hosts.md)
 //
-// A `"runtime": "host"` officer's instances are Claude Code windows in the
-// `agents` tmux session of ONE mirror host (Officer.Host), started through that
+// A `"runtime": "host"` officer's instances are windows running Claude Code, or Codex
+// where the officer says so (Officer.CLI), in the `agents` tmux session of ONE mirror host (Officer.Host), started through that
 // host's agent-spawn, closed through its agent-close, and prompted through a
 // paste stamped with the spawn's id. This file is officerFleet's host half and
 // the mirror door's officer binding.
@@ -65,7 +65,7 @@ import (
 // The host fleet's sentences.
 const (
 	officerHostOffline   = "officers: %s: host %s is not connected, so its instances cannot be seen; changing nothing"
-	officerHostNoSpawn   = "officers: %s: host %s does not start Claude Code agents (it needs a current muster-mirror with -interactive and -agent-spawn)"
+	officerHostNoSpawn   = "officers: %s: host %s does not start %s agents (it needs a current muster-mirror with -interactive and -agent-spawn)"
 	officerHostNoClose   = "officers: %s: host %s does not close windows (an older muster-mirror), so muster could never scale this officer to zero; not starting it"
 	officerHostNoStore   = "officers: %s runs on a host, and this server keeps no host spawns (it needs the database)"
 	officerHostNoMirror  = "officers: %s run on hosts (\"runtime\": \"host\"), and this server has no mirror hub to reach a host through"
@@ -108,10 +108,52 @@ func (s *Server) officerHostView(ctx context.Context, host string) (mirror.HostV
 	return mirror.HostView{}, false
 }
 
-// hostSpawnRow is spawn r as the chief's window rule reads a row: a claude
-// spawn with r's id, recorded window and session.
+// hostSpawnRow is spawn r as the chief's window rule reads a row: a spawn of r's
+// runtime with r's id, recorded window and session (a row's is the bare id).
 func hostSpawnRow(r officers.HostSpawn) plugins.HostDispatch {
-	return plugins.HostDispatch{ID: r.ID, Host: r.Host, Runtime: mirror.SpawnRuntimeClaude, Window: r.Window, AgentSession: r.AgentSession}
+	return plugins.HostDispatch{ID: r.ID, Host: r.Host, Runtime: mirror.SpawnRuntimeOr(r.Runtime), Window: r.Window, AgentSession: mirror.SessionIDOf(r.AgentSession)}
+}
+
+// lateSpawnWindow is mirror.SpawnReplyResult for a spawn of runtime: a reply that only
+// says its window is not listed yet still names it, which is all a runtime that names
+// its conversation late needs to be followed from (movedSession).
+func lateSpawnWindow(runtime string, m mirror.Msg) (mirror.AgentSpawned, error) {
+	w, err := mirror.SpawnReplyResult(m)
+	spec, _ := mirror.SpawnSpecOf(mirror.SpawnRuntimeOr(runtime))
+	if err != nil && m.Refusal == mirror.SpawnNotListed && spec.NamesSessionLate && m.Spawned != nil && mirror.ValidWindowID(m.Spawned.Window) == nil {
+		return *m.Spawned, nil
+	}
+	return w, err
+}
+
+// movedSession is the session key that spawn r's RECORDED window runs now, when it is
+// not the one recorded: another conversation (a /clear in it), or the first one of a
+// runtime that names it late. "" for nothing to record.
+func movedSession(r officers.HostSpawn, windows []mirror.Window) string {
+	runtime := mirror.SpawnRuntimeOr(r.Runtime)
+	spec, _ := mirror.SpawnSpecOf(runtime)
+	if r.Window == "" || (r.AgentSession == "" && !spec.NamesSessionLate) {
+		return ""
+	}
+	w, ok := hostSpawnWindow(r, windows)
+	if !ok || w.ID != r.Window || !spawnRuntimeRuns(runtime, w) {
+		return ""
+	}
+	if key := w.SessionKey(); key != r.AgentSession && mirror.ValidSessionKey(key) {
+		return key
+	}
+	return ""
+}
+
+// standingPaste is the options of a turn muster types into the window of its own spawn
+// dispatch, of runtime, in the conversation keyed key: the host types it only into the
+// window whose tag is dispatch, and a gated send names the conversation too.
+func standingPaste(dispatch int64, runtime, key string) []mirror.PasteOption {
+	opts := []mirror.PasteOption{mirror.ForDispatch(dispatch)}
+	if rt, _ := mirror.LookupRuntime(mirror.SpawnRuntimeOr(runtime)); rt.GatedSend {
+		opts = append(opts, mirror.ShownSession(mirror.SessionIDOf(key)))
+	}
+	return opts
 }
 
 // hostSpawnWindow is the listed window that keeps spawn r alive, and whether
@@ -175,9 +217,9 @@ func (f officerFleet) hostInstances(ctx context.Context, o officers.Officer) ([]
 	return out, nil
 }
 
-// followHostSpawnSession re-records spawn r's Claude session when its
+// followHostSpawnSession re-records spawn r's conversation when its
 // RECORDED window (the id from the host's spawn reply, carrying r's tag) now
-// runs ANOTHER Claude conversation — a /clear in it, or Claude Code restarted
+// runs ANOTHER one (movedSession) — a /clear in it, or its CLI restarted
 // there. Without it the instance stayed up but wedged: never re-prompted
 // (its idle check names the old conversation) and never closed (agent-close
 // names it too). The window is muster's record; whatever conversation runs in
@@ -185,17 +227,14 @@ func (f officerFleet) hostInstances(ctx context.Context, o officers.Officer) ([]
 // still that pod. A window that has not started Claude yet, or runs none, is
 // left alone.
 func (s *Server) followHostSpawnSession(ctx context.Context, st officers.HostSpawnStore, r officers.HostSpawn, windows []mirror.Window) {
-	if r.Window == "" || r.AgentSession == "" {
+	now := movedSession(r, windows)
+	if now == "" {
 		return
 	}
-	w, ok := hostSpawnWindow(r, windows)
-	if !ok || w.ID != r.Window || !w.Claude || w.ClaudeSession == "" || w.ClaudeSession == r.AgentSession {
-		return
-	}
-	if moved, err := st.RecordHostSpawnSession(ctx, r.ID, r.Host, r.Window, w.ClaudeSession); err != nil {
+	if moved, err := st.RecordHostSpawnSession(ctx, r.ID, r.Host, r.Window, now); err != nil {
 		s.logger.Printf("officers: %s: re-record spawn %d's conversation: %v", r.Instance, r.ID, err)
 	} else if moved {
-		s.logger.Printf("officers: %s: its window %s on %s now runs another conversation (%s); following it", r.Instance, r.Window, r.Host, w.ClaudeSession)
+		s.logger.Printf("officers: %s: its window %s on %s now runs another conversation (%s); following it", r.Instance, r.Window, r.Host, now)
 	}
 }
 
@@ -221,22 +260,23 @@ func (f officerFleet) hostStart(ctx context.Context, o officers.Officer, n int, 
 	}
 	octx := s.officerPrincipal(ctx, o.Owner)
 	v, online := s.officerHostView(octx, o.Host)
+	cli := o.CLI()
 	switch {
 	case !online:
 		return fmt.Errorf(officerHostOffline, o.ID, o.Host)
-	case !hostSpawnable(v, mirror.SpawnRuntimeClaude) && hostReadyRefusal(v, o.Repo, false) != "":
+	case !hostSpawnable(v, cli) && hostReadyRefusal(v, cli, o.Repo, false) != "":
 		// Why the host does not offer claude, in its own words (its
 		// readiness: no claude on the tmux server's PATH, spawn off …).
-		return fmt.Errorf("officers: %s: host %s cannot start it: %s", o.ID, o.Host, hostReadyRefusal(v, o.Repo, false))
-	case !hostSpawnable(v, mirror.SpawnRuntimeClaude):
-		return fmt.Errorf(officerHostNoSpawn, o.ID, o.Host)
+		return fmt.Errorf("officers: %s: host %s cannot start it: %s", o.ID, o.Host, hostReadyRefusal(v, cli, o.Repo, false))
+	case !hostSpawnable(v, cli):
+		return fmt.Errorf(officerHostNoSpawn, o.ID, o.Host, hostRuntimeName(cli))
 	case !v.AgentClose:
 		return fmt.Errorf(officerHostNoClose, o.ID, o.Host)
 	}
 	// What the host's readiness says it would refuse (a repository off its
 	// allow-list, no scratch spawns, no claude): refused here, before the
 	// spawn spends any of the host's rate.
-	if why := hostReadyRefusal(v, o.Repo, false); why != "" {
+	if why := hostReadyRefusal(v, cli, o.Repo, false); why != "" {
 		return fmt.Errorf("officers: %s: host %s cannot start it: %s", o.ID, o.Host, why)
 	}
 	if err := f.hostSpawnBudget(octx, o); err != nil {
@@ -250,7 +290,7 @@ func (f officerFleet) hostStart(ctx context.Context, o officers.Officer, n int, 
 	if _, err := s.ensureHostInstanceRow(octx, o, n); err != nil {
 		return err
 	}
-	row, err := st.InsertHostSpawn(octx, o.ID, name, o.Host)
+	row, err := st.InsertHostSpawn(octx, o.ID, name, o.Host, cli)
 	if err != nil {
 		return fmt.Errorf("officers: record %s's spawn: %w", name, err)
 	}
@@ -261,7 +301,7 @@ func (f officerFleet) hostStart(ctx context.Context, o officers.Officer, n int, 
 		return fmt.Errorf("officers: %s was deleted while %s started; not sending its spawn", o.ID, name)
 	}
 	// No repo: a SCRATCH spawn (the host makes a private directory for it).
-	req := mirror.AgentSpawnReq{Runtime: mirror.SpawnRuntimeClaude, Repo: o.Repo, Prompt: prompt, Name: name, Scratch: o.Repo == "",
+	req := mirror.AgentSpawnReq{Runtime: cli, Repo: o.Repo, Prompt: prompt, Name: name, Scratch: o.Repo == "",
 		FullContext: s.officerHostFullContext(octx, o)}
 	owner, host := o.Owner, o.Host
 	// Ends with the server's streams (shutdown): the request was written or
@@ -364,11 +404,11 @@ func (s *Server) applyOfficerSpawnReply(ctx context.Context, owner int64, host s
 		s.logger.Printf("officers: a reply for spawn %d arrived on host %s, but it was sent to %s: dropped", r.ID, host, r.Host)
 		return true
 	}
-	w, rerr := mirror.SpawnReplyResult(m)
+	w, rerr := lateSpawnWindow(r.Runtime, m)
 	var refused *mirror.SpawnRefusedError
 	switch {
 	case rerr == nil:
-		if _, err := st.RecordHostSpawnWindow(pctx, r.ID, host, w.Window, w.AgentSession); err != nil {
+		if _, err := st.RecordHostSpawnWindow(pctx, r.ID, host, w.Window, mirror.SpawnSessionKey(r.Runtime, w.AgentSession)); err != nil {
 			s.logger.Printf("officers: %s: record spawn %d's window: %v", r.Instance, r.ID, err)
 			return true
 		}
@@ -406,11 +446,11 @@ func (f officerFleet) hostReprompt(ctx context.Context, o officers.Officer, n in
 		return officers.ErrInstanceBusy
 	}
 	as := s.ext.Mirror.AgentState(octx, o.Host, mirror.AgentSpawnSession, r.Window)
-	if as.Unknown != nil || as.Status != mirror.StatusIdle || as.Session != r.AgentSession {
+	if _, idle := as.IdleSince(); !idle || !as.Shows(r.AgentSession) {
 		return officers.ErrInstanceBusy
 	}
 	return s.ext.Mirror.PasteWindow(stepup.WithAuthTime(octx, s.stepUpNow()), o.Host, mirror.AgentSpawnSession, r.Window, text,
-		mirror.PasteClaude, mirror.ForDispatch(r.ID))
+		mirror.PasteClaude, standingPaste(r.ID, r.Runtime, r.AgentSession)...)
 }
 
 // hostStop is officerFleet.Stop for a host officer: agent-close on the
@@ -448,8 +488,8 @@ func (f officerFleet) hostStop(ctx context.Context, o officers.Officer, n int) e
 	// only while the host reports the window idle in the recorded
 	// conversation; otherwise the next idle pass asks again. A host that
 	// reports no status (an older muster-mirror) cannot say, and is asked.
-	if as := s.ext.Mirror.AgentState(octx, o.Host, mirror.AgentSpawnSession, r.Window); as.Unknown == nil &&
-		(as.Status != mirror.StatusIdle || as.Session != r.AgentSession) {
+	as := s.ext.Mirror.AgentState(octx, o.Host, mirror.AgentSpawnSession, r.Window)
+	if _, idle := as.IdleSince(); as.Unknown == nil && (!idle || !as.Shows(r.AgentSession)) {
 		return nil
 	}
 	hs := &s.officerRT.host
@@ -560,19 +600,12 @@ func (s *Server) hostOfficerMirrorTool(ctx context.Context, host string, c toolC
 		return "", false
 	}
 	instanceOnly := isOfficerTool(name) || isAgentConnectorTool(name)
-	if rt, _, ok := mirror.AgentMCPCaller(c.asker.MirrorSession); ok {
-		// No instance is another runtime's window (claudeCodeOnly).
-		if instanceOnly {
-			return toolErr("%s", runtimeToolRefusal(rt, name)), true
-		}
-		return "", false
-	}
 	a, bound := s.officerHostCaller(ctx, host, c.asker.MirrorSession, c.mirrorWindow)
 	switch {
 	case bound && c.unproven:
-		// 🔴 NOT THE INSTANCE'S OWN CLAUDE CODE (toolCaller.unproven): nothing is
+		// 🔴 NOT THE INSTANCE'S OWN PROCESS (toolCaller.unproven): nothing is
 		// served as the instance, and nothing falls through as its owner's session.
-		return toolErr("this call names host officer instance %s, but muster could not confirm that its Claude Code made it, so %s is refused", a.Name, name), true
+		return toolErr("this call names host officer instance %s, but muster could not confirm that its "+c.runtime().Kind+" made it, so %s is refused", a.Name, name), true
 	case !bound && instanceOnly:
 		return toolErr(officerHostToolRefusal, name), true
 	case !bound:
@@ -681,6 +714,12 @@ func (s *Server) hostOfficersOn() bool {
 	return slices.ContainsFunc(s.officerRT.reg.All(), officers.Officer.OnHost)
 }
 
+// hostOfficersRunAs reports whether a declared host officer runs as rt: a session of
+// another runtime than Claude Code is then listed the host officer tools.
+func (s *Server) hostOfficersRunAs(rt mirror.RuntimeSpec) bool {
+	return s.officerRT != nil && slices.ContainsFunc(s.officerRT.reg.All(), func(o officers.Officer) bool { return o.OnHost() && o.CLI() == rt.Name })
+}
+
 // hostOfficerToolDefs is the officer tools the mirror door lists: those
 // officers.ToolOffered gives a host officer (the one rule).
 func hostOfficerToolDefs() []agents.ToolDef {
@@ -726,9 +765,13 @@ func officerHostLine(o officers.Officer) string {
 	if o.Repo == "" {
 		where, needs = "a private scratch directory (it has no repository)", ""
 	}
-	return fmt.Sprintf("officers: %s on: runtime host on %s — instances %s..%s, each a window in its agents session in %s; idle scale-to-zero after %s, poll %s. "+
+	as := ""
+	if cli := o.CLI(); cli != mirror.SpawnRuntimeClaude {
+		as = " as " + hostRuntimeName(cli)
+	}
+	return fmt.Sprintf("officers: %s on: runtime host on %s%s — instances %s..%s, each a window in its agents session in %s; idle scale-to-zero after %s, poll %s. "+
 		"The host must run -interactive -agent-spawn%s, and a muster-mirror that closes windows. %s",
-		o.ID, o.Host, o.InstanceName(1), o.InstanceName(o.MaxInstances), where, o.IdleAfter, o.PollInterval, needs,
+		o.ID, o.Host, as, o.InstanceName(1), o.InstanceName(o.MaxInstances), where, o.IdleAfter, o.PollInterval, needs,
 		strings.TrimSpace(officerHostSecurityLine))
 }
 

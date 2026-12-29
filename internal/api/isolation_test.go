@@ -1733,7 +1733,7 @@ func newIsoWorld(t *testing.T) *isoWorld {
 	w.officerStore = ost
 	// A's host officer spawn (0125): its host carries the canary, so the
 	// spawns page shows it to A and to nobody else.
-	aSpawn, err := officers.NewPGHostSpawnStore(pool).InsertHostSpawn(ua, aOffType+":a", "officer-iso-1", w.canary)
+	aSpawn, err := officers.NewPGHostSpawnStore(pool).InsertHostSpawn(ua, aOffType+":a", "officer-iso-1", w.canary, "claude")
 	must(err, "a host spawn")
 
 	w.aIdentities = []string{w.a.agent.Name, agents.ChiefNameFor(w.a.uid), w.aSessionLink, w.aTag, w.aProject}

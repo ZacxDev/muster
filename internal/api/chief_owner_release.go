@@ -480,6 +480,9 @@ func onlyTheOwnersLaneWorks(act agents.CLIActivity, lane string) string {
 // and the only thing working in its pod — or the refusal saying which condition
 // failed (see the header).
 func (s *Server) ownerTurnFor(ctx context.Context, chief agents.Agent) (agents.ChatMessage, string) {
+	if ownersCardOnly(ctx) {
+		return agents.ChatMessage{}, chiefReleaseCardOnly
+	}
 	if isInProcessToolCall(ctx) {
 		return agents.ChatMessage{}, chiefReleaseNotOverMCP
 	}

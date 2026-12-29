@@ -119,6 +119,10 @@ const (
 	approvalCardsPerHour = 6
 )
 
+// chiefReleaseCardOnly refuses a chief that asks before it acts (session_tap.go) the
+// say-so of a typed turn: only the owner's answer on a card starts an agent for it.
+const chiefReleaseCardOnly = "your owner answers each start of yours on a card: call agent_dispatch with a request_key and without owner_asked, and muster asks them"
+
 // agentDispatchOfficerTaskKey refuses a dispatch on an officer's task with no
 // request_key: it starts only from the owner's approval card.
 const agentDispatchOfficerTaskKey = "task %d was filed by an officer: it starts only from your owner's approval card, even in a message your owner typed. " +
@@ -140,6 +144,15 @@ func (s *Server) officerTaskCard(ctx context.Context, a agents.Agent, id int64) 
 	}
 	n, ok := s.ownersTask(ctx, a, id)
 	return ok && isOfficerTask(n)
+}
+
+// startCardKeyRefusal is the refusal of a start that needs the owner's card and has no
+// request_key to file it under: an officer's task, or such a chief's start.
+func startCardKeyRefusal(officerTask bool, id int64) string {
+	if officerTask {
+		return fmt.Sprintf(agentDispatchOfficerTaskKey, id)
+	}
+	return chiefReleaseCardOnly
 }
 
 // officerStartRule is the officer rule under a start's reservation lock, on

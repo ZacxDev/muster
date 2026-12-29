@@ -43,8 +43,13 @@ type HostChief struct {
 	// SpawnID is the latest spawn's id (its `dispatch` on the wire), 0 for
 	// none.
 	SpawnID int64
+	// Runtime is what the chief was started as, and is started as again
+	// (mirror.SpawnRuntime…, migration 0268); "" with no host.
+	Runtime string
 	// Window and Session are what the host's reply named: the tmux window id
-	// and the Claude session id. "" until the reply.
+	// and the conversation's session key (mirror.SpawnSessionKey: for Claude Code
+	// its session id). "" until the reply; Session also while a runtime that names
+	// its conversation late has not.
 	Window, Session string
 	// Refusal is the host's refusal ("code: detail"), "" for none.
 	Refusal string
@@ -60,17 +65,17 @@ const MaxRefusal = 500
 type HostStore interface {
 	// HostChief is owner's host chief (the zero value: none chosen).
 	HostChief(ctx context.Context, owner int64) (HostChief, error)
-	// BeginChiefSpawn chooses host for owner's chief and records a new spawn
-	// about to be sent there, with a fresh id from the host-dispatch
+	// BeginChiefSpawn chooses host for owner's chief, and what it runs as, and
+	// records a new spawn about to be sent there, with a fresh id from the host-dispatch
 	// sequence and no outcome yet. It replaces any earlier record.
-	BeginChiefSpawn(ctx context.Context, owner int64, host string) (HostChief, error)
+	BeginChiefSpawn(ctx context.Context, owner int64, host, runtime string) (HostChief, error)
 	// RecordChiefSpawnWindow records the host's reply on owner's spawn id,
 	// ONLY when that spawn is still the record, was sent to host, and has no
 	// outcome yet: reporting whether it wrote.
 	RecordChiefSpawnWindow(ctx context.Context, owner, id int64, host, window, session string) (bool, error)
 	// RecordChiefSpawnRefusal records the host's refusal under the same rule.
 	RecordChiefSpawnRefusal(ctx context.Context, owner, id int64, host, refusal string) (bool, error)
-	// RecordChiefSpawnSession moves owner's recorded Claude session to session
+	// RecordChiefSpawnSession moves owner's recorded conversation to session
 	// (PR 5b: a /clear in the chief's window, or Claude Code restarted there),
 	// ONLY when spawn id is still the record, on host, its reply named window
 	// (not ""), it was not refused, and the session differs: reporting whether
@@ -112,8 +117,8 @@ func (p *PG) HostChief(ctx context.Context, owner int64) (HostChief, error) {
 	}
 	var h HostChief
 	var at *time.Time
-	err := p.pool.QueryRow(ctx, `SELECT host, coalesce(spawn_id, 0), spawn_window, spawn_session, spawn_refusal, spawned_at
-		FROM chief_preferences WHERE owner_id = $1`, owner).Scan(&h.Host, &h.SpawnID, &h.Window, &h.Session, &h.Refusal, &at)
+	err := p.pool.QueryRow(ctx, `SELECT host, coalesce(spawn_id, 0), spawn_window, spawn_session, spawn_refusal, spawned_at, CASE WHEN host = '' THEN '' ELSE spawn_runtime END
+		FROM chief_preferences WHERE owner_id = $1`, owner).Scan(&h.Host, &h.SpawnID, &h.Window, &h.Session, &h.Refusal, &at, &h.Runtime)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return HostChief{}, nil
 	}
@@ -128,13 +133,13 @@ func (p *PG) HostChief(ctx context.Context, owner int64) (HostChief, error) {
 
 // BeginChiefSpawn implements HostStore. A user with no row yet gets one that
 // is on: choosing a machine is turning the chief on.
-func (p *PG) BeginChiefSpawn(ctx context.Context, owner int64, host string) (HostChief, error) {
-	h := HostChief{Host: host}
-	err := p.pool.QueryRow(ctx, `INSERT INTO chief_preferences (owner_id, enabled, host, spawn_id, spawn_window, spawn_session, spawn_refusal, spawned_at)
-		VALUES ($1, true, $2, nextval('public.host_dispatches_id_seq'), '', '', '', now())
-		ON CONFLICT (owner_id) DO UPDATE SET host = EXCLUDED.host, spawn_id = EXCLUDED.spawn_id, spawn_window = '',
+func (p *PG) BeginChiefSpawn(ctx context.Context, owner int64, host, runtime string) (HostChief, error) {
+	h := HostChief{Host: host, Runtime: runtime}
+	err := p.pool.QueryRow(ctx, `INSERT INTO chief_preferences (owner_id, enabled, host, spawn_runtime, spawn_id, spawn_window, spawn_session, spawn_refusal, spawned_at)
+		VALUES ($1, true, $2, $3, nextval('public.host_dispatches_id_seq'), '', '', '', now())
+		ON CONFLICT (owner_id) DO UPDATE SET host = EXCLUDED.host, spawn_runtime = EXCLUDED.spawn_runtime, spawn_id = EXCLUDED.spawn_id, spawn_window = '',
 			spawn_session = '', spawn_refusal = '', spawned_at = EXCLUDED.spawned_at, updated_at = now()
-		RETURNING spawn_id, spawned_at`, owner, host).Scan(&h.SpawnID, &h.SpawnedAt)
+		RETURNING spawn_id, spawned_at`, owner, host, runtime).Scan(&h.SpawnID, &h.SpawnedAt)
 	if err != nil {
 		return HostChief{}, err
 	}
@@ -196,7 +201,7 @@ func (p *PG) HostChiefs(ctx context.Context) (map[int64]string, error) {
 
 // ClearHostChief implements HostStore.
 func (p *PG) ClearHostChief(ctx context.Context, owner, id int64) (bool, error) {
-	tag, err := p.pool.Exec(ctx, `UPDATE chief_preferences SET host = '', spawn_id = NULL, spawn_window = '', spawn_session = '',
+	tag, err := p.pool.Exec(ctx, `UPDATE chief_preferences SET host = '', spawn_runtime = 'claude', spawn_id = NULL, spawn_window = '', spawn_session = '',
 			spawn_refusal = '', spawned_at = NULL, updated_at = now()
 		WHERE owner_id = $1 AND spawn_id = $2`, owner, id)
 	if err != nil {
@@ -230,7 +235,7 @@ func (m *MemHost) HostChief(ctx context.Context, owner int64) (HostChief, error)
 }
 
 // BeginChiefSpawn implements HostStore.
-func (m *MemHost) BeginChiefSpawn(_ context.Context, owner int64, host string) (HostChief, error) {
+func (m *MemHost) BeginChiefSpawn(_ context.Context, owner int64, host, runtime string) (HostChief, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.NextID++
@@ -238,7 +243,7 @@ func (m *MemHost) BeginChiefSpawn(_ context.Context, owner int64, host string) (
 	if m.Now != nil {
 		now = m.Now()
 	}
-	h := HostChief{Host: host, SpawnID: m.NextID, SpawnedAt: now}
+	h := HostChief{Host: host, Runtime: runtime, SpawnID: m.NextID, SpawnedAt: now}
 	m.rows[owner] = h
 	return h, nil
 }

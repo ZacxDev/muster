@@ -18,7 +18,7 @@ import (
 
 // ONE TOOL SET FOR EVERY RUNTIME AT THE MIRROR DOOR (mirror_mcp.go).
 
-// everyRuntimeTools and claudeCodeOnlyTools are every tool the mirror door can
+// everyRuntimeTools and officerInstanceTools are every tool the mirror door can
 // list, each considered for every runtime.
 var everyRuntimeTools = []string{
 	"attention_ask", "attention_wait", "attention_cancel", "attention_answer",
@@ -37,8 +37,8 @@ var everyRuntimeTools = []string{
 	"route_reply",
 }
 
-var claudeCodeOnlyTools = []string{
-	// An officer's instance on a host is a Claude Code window muster started.
+var officerInstanceTools = []string{
+	// Listed to a runtime's sessions only while an officer on a machine runs as it.
 	"officer_ask_person", "officer_brief", "officer_claim", "officer_complete", "officer_contact_get", "officer_contact_note",
 	"officer_contacts_list", "officer_content_due", "officer_engagement_by_post", "officer_heartbeat", "officer_items",
 	"officer_page_publish", "officer_post_draft", "officer_post_metrics", "officer_post_readback", "officer_release",
@@ -57,18 +57,20 @@ func TestEveryMirrorToolIsConsideredForEveryRuntime(t *testing.T) {
 		}
 	}
 	slices.Sort(door)
-	want := slices.Sorted(slices.Values(append(slices.Clone(everyRuntimeTools), claudeCodeOnlyTools...)))
+	want := slices.Sorted(slices.Values(append(slices.Clone(everyRuntimeTools), officerInstanceTools...)))
 	if !slices.Equal(door, want) {
 		for _, n := range door {
 			if !slices.Contains(want, n) {
-				t.Errorf("%s: decide whether opencode and Codex sessions get it, and add it to everyRuntimeTools or claudeCodeOnlyTools", n)
+				t.Errorf("%s: decide whether opencode and Codex sessions get it, and add it to everyRuntimeTools or officerInstanceTools", n)
 			}
 		}
 		t.Fatalf("the door's tools are\n%v\nconsidered\n%v", door, want)
 	}
 	for _, n := range door {
-		if why := claudeCodeOnly(n); (why != "") != slices.Contains(claudeCodeOnlyTools, n) {
-			t.Errorf("%s: the door's reason to keep it from other runtimes is %q", n, why)
+		for _, rt := range mirror.Runtimes() {
+			if why := (&Server{}).runtimeToolOff(rt, n); (why != "") != slices.Contains(officerInstanceTools, n) {
+				t.Errorf("%s: the door's reason to keep it from %s, which no officer runs as, is %q", n, rt.Name, why)
+			}
 		}
 	}
 }

@@ -975,7 +975,8 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 	// 🔴 AN OFFICER'S TASK STARTS ONLY FROM THE CARD (operator decision B):
 	// owner_asked never counts on it — decided from the task just loaded
 	// above (a failed load already refused), never from a second read.
-	officerCard := onTask && isOfficerTask(task)
+	officerTask := onTask && isOfficerTask(task)
+	officerCard := officerTask || ownersCardOnly(ctx)
 	if in.OwnerAsked && !officerCard {
 		var so saySo
 		so, typedWhy = s.dispatchTurnFor(ctx, a)
@@ -1067,7 +1068,7 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 	needCard := false
 	if !byTap && !typed && autoPolicy == 0 {
 		if in.RequestKey == "" && officerCard {
-			return refuse(fmt.Sprintf(agentDispatchOfficerTaskKey, in.TaskID))
+			return refuse(startCardKeyRefusal(officerTask, in.TaskID))
 		}
 		if in.RequestKey == "" {
 			return refuse(agentDispatchApproveKey)

@@ -90,7 +90,7 @@ func newOfficerDeclaredCmds(a *app) []*cobra.Command {
 			return a.officerCall(cmd, http.MethodGet, officerDeclaredRoute, nil, nil, nil)
 		},
 	}
-	var name, charterFile, runtime, host, repo, idle, poll, model string
+	var name, charterFile, runtime, host, agentCLI, repo, idle, poll, model string
 	var connectors, readRepos, starters []string
 	var maxInstances int
 	var paused bool
@@ -109,6 +109,9 @@ scratch directory); an older muster-mirror needs --repo.`,
 			body := map[string]any{"id": args[0], "name": name, "runtime": runtime, "host": host, "repo": repo,
 				"connectors": connectors, "read_repos": readRepos, "max_instances": maxInstances,
 				"idle_scale_to_zero_after": idle, "poll_interval": poll, "model": model, "paused": paused}
+			if agentCLI != "" { // sent only when asked for: an older server refuses the field
+				body["agent_cli"] = agentCLI
+			}
 			if charterFile != "" {
 				data, err := readBodyFile(charterFile, cmd.InOrStdin())
 				if err != nil {
@@ -127,6 +130,7 @@ scratch directory); an older muster-mirror needs --repo.`,
 	f.StringVar(&charterFile, "charter-file", "", "read the charter from this file, or - for stdin (never from argv)")
 	f.StringVar(&runtime, "runtime", "auto", "pod, host or auto")
 	f.StringVar(&host, "host", "", "the mirror host of a --runtime host officer")
+	f.StringVar(&agentCLI, "agent-cli", "", "what it runs as on a machine: claude (the default) or codex")
 	f.StringVar(&repo, "repo", "", "its repository, owner/name (optional for a host officer on a current muster-mirror)")
 	f.StringSliceVar(&connectors, "connector", nil, "a connector its instances may request (repeatable)")
 	f.StringSliceVar(&readRepos, "read-repo", nil, "a public repository it reads with no approval (repeatable; pods only)")

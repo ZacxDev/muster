@@ -176,7 +176,7 @@ func TestAComputersReasonIsSaidInWords(t *testing.T) {
 		{"no claude", mirror.HostView{Host: "atlas", SpawnReady: &mirror.SpawnReadiness{Scratch: true, Claude: mirror.ClaudeMissing, ClaudeDetail: "not on PATH"}}, "can't find Claude Code"},
 		{"not logged in", mirror.HostView{Host: "atlas", SpawnReady: &mirror.SpawnReadiness{Scratch: true, Claude: mirror.ClaudeFound, Login: mirror.LoginNo}}, "needs Claude Code signed in"},
 	} {
-		why := hostReadyRefusal(c.v, "", true)
+		why := hostReadyRefusal(c.v, "claude", "", true)
 		if why == "" {
 			t.Fatalf("%s: CONTROL: the fixture is not refused", c.name)
 		}

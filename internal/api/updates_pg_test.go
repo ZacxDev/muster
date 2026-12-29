@@ -149,7 +149,7 @@ func TestOneUpdateRunsAtATime(t *testing.T) {
 	for _, form := range []url.Values{{"via": {"host"}, "host": {"host-bravo"}}, {"via": {"host"}, "host": {"host-charlie"}}, {"via": {"chief"}}} {
 		w := f.startUpdate(t, form)
 		body := w.Body.String()
-		if w.Code != http.StatusConflict || !says(body, UpdateRunningLead+"to 0.414.0, started by ") || !says(body, "(Claude Code on host-bravo)") {
+		if w.Code != http.StatusConflict || !says(body, UpdateRunningLead+"to 0.414.0, started by ") || !says(body, "(an agent on host-bravo)") {
 			t.Errorf("%v while one runs: %d, want 409 naming the running update:\n%s", form, w.Code, body)
 		}
 	}
