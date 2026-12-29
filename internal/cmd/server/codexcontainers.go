@@ -31,14 +31,16 @@ type codexContainersConfig struct {
 }
 
 func (c *config) applyCodexContainers(getenv func(string) string) error {
-	get := func(name string) string { return strings.TrimSpace(getenv(name)) }
-	sw := get(envCodexContainers)
+	sw := strings.TrimSpace(getenv(envCodexContainers))
+	key := strings.TrimSpace(getenv(envCodexOpenAIKey))
+	daily := strings.TrimSpace(getenv(envCodexDailyUSD))
+	chat := strings.TrimSpace(getenv(envCodexChatUSD))
 	switch sw {
 	case "", "0":
-		for _, name := range []string{envCodexOpenAIKey, envCodexDailyUSD, envCodexChatUSD} {
-			if get(name) != "" {
+		for _, v := range []struct{ name, val string }{{envCodexOpenAIKey, key}, {envCodexDailyUSD, daily}, {envCodexChatUSD, chat}} {
+			if v.val != "" {
 				return fmt.Errorf("%s is set but %s is not 1, so nothing reads it: set %s=1 to let chats run in Codex, or unset it",
-					name, envCodexContainers, envCodexContainers)
+					v.name, envCodexContainers, envCodexContainers)
 			}
 		}
 		return nil
@@ -46,19 +48,19 @@ func (c *config) applyCodexContainers(getenv func(string) string) error {
 	default:
 		return fmt.Errorf("invalid %s %q: 1 (on) or unset", envCodexContainers, sw)
 	}
-	cc := codexContainersConfig{On: true, Key: get(envCodexOpenAIKey), Limits: codexspend.Limits{DailyUSD: api.DefaultCodexDailyUSD}}
+	cc := codexContainersConfig{On: true, Key: key, Limits: codexspend.Limits{DailyUSD: api.DefaultCodexDailyUSD}}
 	if cc.Key == "" {
 		return fmt.Errorf("%s=1 runs Codex on an OpenAI API key, billed by use, and %s is unset: set it, or unset %s",
 			envCodexContainers, envCodexOpenAIKey, envCodexContainers)
 	}
 	for _, l := range []struct {
-		name string
-		to   *float64
-	}{{envCodexDailyUSD, &cc.Limits.DailyUSD}, {envCodexChatUSD, &cc.Limits.SessionUSD}} {
-		if v := get(l.name); v != "" {
-			usd, err := positiveUSD(v)
+		name, val string
+		to        *float64
+	}{{envCodexDailyUSD, daily, &cc.Limits.DailyUSD}, {envCodexChatUSD, chat, &cc.Limits.SessionUSD}} {
+		if l.val != "" {
+			usd, err := positiveUSD(l.val)
 			if err != nil {
-				return fmt.Errorf("invalid %s %q: %v", l.name, v, err)
+				return fmt.Errorf("invalid %s %q: %v", l.name, l.val, err)
 			}
 			*l.to = usd
 		}

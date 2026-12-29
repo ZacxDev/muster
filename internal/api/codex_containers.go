@@ -253,16 +253,29 @@ const containerPlace = "muster's own server"
 // run: read again, so an agent or a chat that is gone, or a chief turned off, runs nothing.
 func (s *Server) codexToolConfirmed(ctx context.Context, agentID int64, key, name, args string) string {
 	a, err := s.ext.Agents.Get(ctx, agentID)
-	if err != nil {
+	ok := err == nil
+	if ok {
+		ctx, ok = s.codexCallContext(ctx, a)
+	}
+	if !ok {
 		return toolErr("the agent that asked is gone; nothing was done")
 	}
-	ctx = context.WithValue(authz.WithPrincipal(context.WithoutCancel(ctx), s.principalFor(ctx, agentOwnerID(a), authz.ViaConnect)), agentCtxKey{}, a)
 	sess, _, reason, why := s.codexSession(ctx, a, key)
 	if reason != "" {
 		return toolErr("%s; nothing was done", why)
 	}
 	ctx = users.WithSessionModel(ctx, users.SessionModel{SessionKey: sess.SessionKey, Model: sess.Model})
 	return s.dispatchAgentTool(withOwnersCardOnly(context.WithValue(ctx, stepUpConfirmedKey{}, true)), a, name, args)
+}
+
+// codexCallContext is ctx as a call of a's container carries it (requireConnectorAgent);
+// false for an agent whose owner has no Codex containers, a team's among them.
+func (s *Server) codexCallContext(ctx context.Context, a agents.Agent) (context.Context, bool) {
+	owner := agentOwnerID(a)
+	if !ChiefLLMOwner(owner) {
+		return nil, false
+	}
+	return context.WithValue(authz.WithPrincipal(context.WithoutCancel(ctx), s.principalFor(ctx, owner, authz.ViaConnect)), agentCtxKey{}, a), true
 }
 
 // containerTapNobodyCanGive is tapNobodyCanGive for a container's Codex.

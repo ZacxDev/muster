@@ -650,6 +650,10 @@ var (
 		// new user id: the chief row's own owner, which hostChiefOf checked
 		// is the mirror token's owner; a team is refused.
 		"internal/api.(*Server).hostChiefCallContext",
+		// A container's Codex's tool call, run once its owner confirmed it
+		// (codex_containers.go): the calling agent's own owner, as
+		// requireConnectorAgent admits it, and only the admin's; a team is refused.
+		"internal/api.(*Server).codexCallContext",
 		// A TEAM MANAGER's lifecycle door (team sharing slice 4.5,
 		// team_admin.go): after a FRESH read of the person's role says manager
 		// of the team, the manager's start, stop, delete, credential rotation

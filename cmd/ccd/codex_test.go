@@ -194,7 +194,8 @@ func TestACodexConversationGoesOnOrSaysThatItCouldNot(t *testing.T) {
 	if calls := f.asked(); !slices.Contains(calls, "thread/resume") || slices.Contains(calls, "thread/start") || strings.Contains(out, codexLostNote) {
 		t.Errorf("the second turn: %q %s", calls, out)
 	}
-	if p := f.param("thread/resume"); !strings.Contains(p, `"threadId":"T"`) || !strings.Contains(p, "CHECK-INSTRUCTIONS") {
+	if p := f.param("thread/resume"); !strings.Contains(p, `"threadId":"T"`) || !strings.Contains(p, "CHECK-INSTRUCTIONS") ||
+		!strings.Contains(p, `"sandbox":"danger-full-access"`) || !strings.Contains(p, `"approvalPolicy":"never"`) || !strings.Contains(p, `"modelProvider":"muster"`) {
 		t.Errorf("resumed with %s", p)
 	}
 	// Another chat has a conversation of its own.
@@ -276,15 +277,36 @@ func TestCodexIsHandedNoCredentialButTheAgentsToken(t *testing.T) {
 		t.Fatalf("%d %s", st, out)
 	}
 	env := strings.Join(f.envs[0], "\n")
-	if strings.Contains(env, "sk-") || !strings.Contains(env, envAgentToken+"="+codexCheckToken) || !strings.Contains(env, "CODEX_HOME="+c.home) {
+	if strings.Contains(env, "sk-") || !strings.Contains(env, envAgentToken+"="+codexCheckToken) || !strings.Contains(env, "CODEX_HOME="+c.root) {
 		t.Errorf("Codex's environment:\n%s", env)
 	}
-	cfg, err := os.ReadFile(filepath.Join(c.home, "codex", laneID("agent:chief:x"), "config.toml"))
+	cfg, err := os.ReadFile(filepath.Join(c.root, "codex", laneID("agent:chief:x"), "config.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if s := string(cfg); strings.Contains(s, codexCheckToken) || !strings.Contains(s, `base_url = "`+c.fake.URL+`/llm/v1"`) || !strings.Contains(s, `url = "`+c.fake.URL+`/mcp"`) {
 		t.Errorf("config.toml:\n%s", s)
+	}
+}
+
+// Codex may run commands only where the pod's Claude Code does without asking.
+func TestWhetherCodexMayRunCommandsIsThePodsPermissionMode(t *testing.T) {
+	for mode, want := range map[string]bool{"": false, "bypassPermissions": true} {
+		cfg, why := newCodexConfig(func(k string) string {
+			return map[string]string{envCodexBin: "sh", envConnectURL: "http://muster", envAgentToken: "t", "CCD_PERMISSION_MODE": mode}[k]
+		}, t.TempDir(), time.Minute)
+		if cfg == nil || cfg.commands != want {
+			t.Fatalf("mode %q: %+v %s", mode, cfg, why)
+		}
+		s, err := codexSettings("http://muster", "k", "gpt-6.2-sol", "/w", cfg.commands)
+		if err != nil || strings.Contains(s, "danger-full-access") != want || strings.Contains(s, "shell_tool = false") == want {
+			t.Errorf("mode %q: %v\n%s", mode, err, s)
+		}
+	}
+	if cfg, why := newCodexConfig(func(k string) string {
+		return map[string]string{envCodexBin: "sh", envConnectURL: "http://muster", envAgentToken: "t", "CCD_PERMISSION_MODE": "acceptEdits"}[k]
+	}, t.TempDir(), time.Minute); cfg != nil || why == "" {
+		t.Error("a mode ccd does not know was taken for one it does")
 	}
 }
 
@@ -297,7 +319,7 @@ func TestACcdWithoutCodexSaysWhy(t *testing.T) {
 		t.Errorf("%d %s", st, out)
 	}
 	for _, m := range []string{"gpt-6\"\nx = 1", "opus", "", "gpt-"} {
-		if _, err := codexSettings("http://muster", "k", m, "/w"); err == nil {
+		if _, err := codexSettings("http://muster", "k", m, "/w", true); err == nil {
 			t.Errorf("model %q went into the config", m)
 		}
 	}

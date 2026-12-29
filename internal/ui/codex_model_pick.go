@@ -1,8 +1,6 @@
 package ui
 
 import (
-	"strconv"
-
 	g "maragu.dev/gomponents"
 	. "maragu.dev/gomponents/html"
 
@@ -10,7 +8,7 @@ import (
 )
 
 // THE CODEX MODEL PICK (docs/codex-containers.md): a chat in Codex runs on an OpenAI model
-// muster has a price for, so it is a list and not a search, each with what it costs.
+// muster has a price for, so it is a list and not a search, each with how much it costs beside the others.
 //
 // 🔴 IT SAYS THAT IT IS BILLED BY USE, beside the button that starts it: a person who pays
 // for ChatGPT expects Codex to be covered by that, and here it is not.
@@ -31,7 +29,7 @@ func codexBilledLine() g.Node {
 	return P(g.Attr(codexBilledAttr, ""), Class("px-1 text-[11px] text-muted"), g.Text(CodexBilledWords))
 }
 
-// codexModelSelect is the model field: each model with its price.
+// codexModelSelect is the model field.
 func codexModelSelect() g.Node {
 	opts := make([]g.Node, 0, len(openaiprice.Models))
 	for _, m := range openaiprice.Models {
@@ -42,11 +40,19 @@ func codexModelSelect() g.Node {
 		g.Group(opts))
 }
 
-// codexModelLabel is a model as the list names it, with what it costs: "GPT-6.2 Sol ($2
-// in, $10 out per 1M tokens)".
+// codexModelLabel is a model as the list names it, with how dear it is beside the others:
+// the prices themselves are per token, which is a word for the docs.
 func codexModelLabel(m openaiprice.Model) string {
-	price := func(v float64) string { return "$" + strconv.FormatFloat(v, 'f', -1, 64) }
-	return m.Name + " (" + price(m.Short.Input) + " in, " + price(m.Short.Output) + " out per 1M tokens)"
+	cost := "high cost"
+	switch out := m.Short.Output; {
+	case out < 2:
+		cost = "lowest cost"
+	case out <= 5:
+		cost = "low cost"
+	case out <= 10:
+		cost = "medium cost"
+	}
+	return m.Name + " (" + cost + ")"
 }
 
 // codexNewChatForm is the "+" menu's: a model, what it costs, and Start.

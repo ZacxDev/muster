@@ -34,9 +34,11 @@ import (
 // turn's process goes on with it: nothing idles between turns, nothing has to be stopped to
 // make room, and a pod restart loses nothing.
 //
-// 🔴 THE CONTAINER IS THE SANDBOX. Codex's own needs user namespaces, which a locked-down
-// pod has not, so it runs without one and never asks: what it may read and reach is what
-// Claude Code beside it may.
+// 🔴 THE CONTAINER IS THE SANDBOX, AND CODEX MAY DO THERE WHAT CLAUDE CODE MAY. Its own
+// sandbox needs user namespaces, which a locked-down pod has not, and here it has nobody to
+// ask. So it runs commands and changes files only in a pod whose Claude Code does so
+// without asking (CCD_PERMISSION_MODE, podagent.EnvPermissionMode). In any other pod (the
+// Compose chief's) it has muster's tools and nothing else: no shell, and a patch is refused.
 //
 // 🔴 WHAT CODEX IS TOLD IS CCD'S ALONE (codexConfig), written before every turn. Its one
 // model provider is muster's LLM proxy and its one MCP server is muster. The directory it
@@ -77,6 +79,8 @@ type codexProc struct {
 type codexConfig struct {
 	bin, connectURL, token string
 	dataDir                string
+	// commands: it may run commands and change files (the header's rule).
+	commands bool
 	// instructions is the agent's instructions file, as Claude Code reads it.
 	instructions              string
 	readyTimeout, turnTimeout time.Duration
@@ -94,7 +98,11 @@ func newCodexConfig(getenv func(string) string, configDir string, turnTimeout ti
 	if base == "" || tok == "" {
 		return nil, "the pod is not offered muster's connector store (" + envConnectURL + "), which a Codex session reaches its model and tools through"
 	}
-	return &codexConfig{bin: path, connectURL: base, token: tok, dataDir: filepath.Join(filepath.Dir(configDir), "codex"),
+	commands, err := podagent.ParsePermissionMode(getenv(podagent.EnvPermissionMode))
+	if err != nil {
+		return nil, err.Error()
+	}
+	return &codexConfig{bin: path, commands: commands, connectURL: base, token: tok, dataDir: filepath.Join(filepath.Dir(configDir), "codex"),
 		instructions: managedInstructionsPath, readyTimeout: laneStartTimeout, turnTimeout: turnTimeout,
 		launch: func(dir string, env []string, log io.Writer) (*codexProc, error) {
 			return launchCodex(path, dir, env, log)
@@ -150,19 +158,23 @@ type codexTurn struct {
 //
 // The token is not in it, only the name of the variable that holds it, and Codex keeps
 // that variable from the commands it runs.
-func codexSettings(connectURL, key, model, workspace string) (string, error) {
+func codexSettings(connectURL, key, model, workspace string, commands bool) (string, error) {
 	if !codexModelPattern.MatchString(model) {
 		return "", fmt.Errorf("%q is not a model ccd will configure", model)
 	}
 	q := func(s string) string { b, _ := json.Marshal(s); return string(b) } // a TOML basic string
 	headers := "http_headers = { " + q(agents.HeaderCodexSession) + " = " + q(key) + " }\n" +
 		"env_http_headers = { \"X-Muster-Token\" = " + q(envAgentToken) + " }\n"
+	tools := ""
+	if !commands {
+		tools = "shell_tool = false\nunified_exec = false\nview_image = false\n"
+	}
 	var b strings.Builder
 	b.WriteString("# Written by ccd before every turn; a change here is lost.\n" +
 		"model = " + q(model) + "\n" +
 		"model_provider = \"muster\"\n" +
 		"approval_policy = \"never\"\n" +
-		"sandbox_mode = \"danger-full-access\"\n" +
+		"sandbox_mode = " + q(codexSandbox(commands)) + "\n" +
 		"web_search = \"disabled\"\n" +
 		"check_for_update_on_startup = false\n" +
 		"model_auto_compact_token_limit = " + strconv.Itoa(codexCompactTokens) + "\n" +
@@ -171,7 +183,7 @@ func codexSettings(connectURL, key, model, workspace string) (string, error) {
 		"enable_request_compression = false\n" +
 		// Each of these would bring in tools, servers or model calls that are not muster's.
 		"apps = false\nplugins = false\nremote_plugin = false\nskill_mcp_dependency_install = false\n" +
-		"image_generation = false\nbrowser_use = false\ncomputer_use = false\nmemories = false\ngoals = false\nfast_mode = false\n" +
+		"image_generation = false\nbrowser_use = false\ncomputer_use = false\nmemories = false\ngoals = false\nfast_mode = false\n" + tools +
 		"\n[analytics]\nenabled = false\n" +
 		"\n[feedback]\nenabled = false\n" +
 		"\n[shell_environment_policy]\nexclude = [" + q(envAgentToken) + "]\n" +
@@ -185,15 +197,28 @@ func codexSettings(connectURL, key, model, workspace string) (string, error) {
 	return b.String(), nil
 }
 
+// codexSandbox is Codex's word for what it may do. Read-only, with nobody to ask, is what
+// refuses a patch: no sandbox is needed for that, since Codex writes one itself.
+func codexSandbox(commands bool) string {
+	if commands {
+		return "danger-full-access"
+	}
+	return "read-only"
+}
+
 // codexInstructions are the session's: who it is, then the agent's own text.
-func codexInstructions(claudeText string) string {
+func codexInstructions(claudeText string, commands bool) string {
+	may := "read and investigate freely"
+	if !commands {
+		may = "you cannot run commands or change files here, only call muster's tools"
+	}
 	return "# This session\n\n" +
 		"You are one of your owner's chief side sessions, running in Codex (not Claude Code). muster's tools are your `muster` MCP " +
 		"server's; the instructions below call them `mcp__muster__<tool>`. Claude Code features they mention (subagents, its todo " +
 		"list, slash commands) may not exist here. If the directory you work in has an AGENTS.md or a CLAUDE.md, read it before you " +
 		"change anything there. A tool that acts for your owner answers `awaiting_owner_confirmation`: it runs when they confirm it, " +
 		"so say that it waits and do not call it again.\n\n" +
-		"This is a recon session: read and investigate freely; for a write (a task change, a route, a dispatch), propose it and hand " +
+		"This is a recon session: " + may + "; for a write (a task change, a route, a dispatch), propose it and hand " +
 		"over to your owner rather than doing it unasked.\n\n---\n\n" + claudeText
 }
 
@@ -409,7 +434,7 @@ func (l *lanes) runCodexTurn(ctx context.Context, t *codexTurn, model, prompt st
 	if err := os.MkdirAll(filepath.Join(home, "tmp"), 0o700); err != nil {
 		return internal(failNotReady, err)
 	}
-	cfg, err := codexSettings(c.connectURL, t.key, model, l.workspace)
+	cfg, err := codexSettings(c.connectURL, t.key, model, l.workspace, c.commands)
 	if err != nil {
 		return internal(failMCPConfig, err)
 	}
@@ -459,7 +484,8 @@ func (l *lanes) runCodexTurn(ctx context.Context, t *codexTurn, model, prompt st
 		return starting(err)
 	}
 	var res ocTurnResult
-	thread, lost, err := openCodexThread(sctx, rpc, home, l.workspace, codexInstructions(string(instr)))
+	thread, lost, err := openCodexThread(sctx, rpc, home, map[string]any{"cwd": l.workspace, "model": model, "modelProvider": "muster",
+		"approvalPolicy": "never", "sandbox": codexSandbox(c.commands), "developerInstructions": codexInstructions(string(instr), c.commands)})
 	if err != nil {
 		return starting(err)
 	}
@@ -521,8 +547,10 @@ func codexStopped(ctx, tctx context.Context, rpc *codexRPC, rd *codexReader, err
 
 // openCodexThread opens the session's conversation, or starts it. lost: it had one that
 // Codex could not open.
-func openCodexThread(ctx context.Context, rpc *codexRPC, home, cwd, instructions string) (id string, lost bool, err error) {
-	params := map[string]any{"cwd": cwd, "developerInstructions": instructions}
+//
+// 🔴 params SAY WHAT THE CONFIG SAYS ALREADY, because a conversation that is opened again
+// keeps what it was started with, whatever the config says by then.
+func openCodexThread(ctx context.Context, rpc *codexRPC, home string, params map[string]any) (id string, lost bool, err error) {
 	var out struct {
 		Thread struct {
 			ID string `json:"id"`

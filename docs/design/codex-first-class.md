@@ -1,7 +1,7 @@
 # Codex as a first-class runtime, and one feature set for all three
 
 **Status: phases 1 to 6 are built, and phase 7 on a person's machine; phase 7 in
-containers is designed, not built.** Each phase changes this line when it lands,
+containers is built for a chat with the chief.** Each phase changes this line when it lands,
 and moves its as-built facts into [mirroring.md](../mirroring.md).
 
 **Goal:** a Codex CLI window gets what a Claude Code window gets, and the gaps
@@ -172,7 +172,7 @@ Each phase is its own pull request, with tests from synthetic session files
    [Closing the gaps](#closing-the-gaps).
 7. **The chief, officers and the update agent.** On a person's machine:
    [The chief, officers and the update agent](#the-chief-officers-and-the-update-agent).
-   In containers: [Containers](#containers-not-built), not built.
+   In containers: [Containers](#containers), for a chat with the chief.
 8. **Setup.** Install steps and `muster doctor` checks for all three. Every
    earlier phase documents itself; this one makes the path whole.
 
@@ -383,34 +383,42 @@ still reads the owner's own `AGENTS.md`: `project_doc_max_bytes=0` does not leav
 (measured on 0.180.0). The usage limits, rollover and model of a chief in a container are not a
 machine's chief's, whichever it runs as.
 
-## Containers (not built)
+## Containers
 
-**What is there.** The image `claude-code-agent` holds Claude Code, and opencode for a
-chief's extra chats. `ccd` starts Claude Code in tmux, types the turns, reads its transcript,
-answers its dialogs and watches its login. `internal/ccpool` picks a Claude account for each
-container and moves it when one is used up. None of that carries over to Codex.
+**Built: a chat with the chief.** What a person needs, what it costs and how it works are in
+[codex-containers.md](../codex-containers.md); this section keeps the decisions. **Not built:**
+Codex as an officer without a machine, as an agent started for a task, and as the primary chat
+of a chief in a container. Until then an officer set to Codex runs on a machine, or its page
+says why it cannot.
 
-**What would be built.** A Codex session as `ccd` already runs opencode's, beside the Claude
-Code ones: one `codex app-server` a session on standard input and output, no tmux and no
-screen to read. Turns, interrupts, items and approvals are its protocol; muster's tools are
-its one MCP server, with the container's own token. Then the binary in the image (pinned, with
-checksums, as opencode is), `codex` as a runtime of a chat, of an officer (`agent_cli`
-without a machine) and of a dispatched agent, a chart and Compose setting that turns it on, and the
-opencode lanes' bounds. The container is the sandbox: Codex's own needs user namespaces, which
-a locked-down pod does not have, so it would run without it, as Claude Code does there.
+**Whose money, and where the login is: the owner's decision.** An OpenAI API key, held by
+muster's LLM proxy, billed by use. A ChatGPT sign-in for each container, or a copy of a
+machine's login in a Secret, would have used the plan, but each puts a login where the agent
+can read it. So no container has one, and the image has no command that could make one.
 
-**The decision that is the owner's: whose money, and where the login is.** It shapes
-everything above.
+**A process a turn, not one a session.** opencode's server idles between turns and has to be
+stopped to make room. Codex's app-server starts in well under a second and opens a
+conversation from the volume, so ccd starts it for a turn and ends it after. Nothing idles,
+nothing is evicted, and a crash costs one turn. The cost: what a turn left running ends with it.
 
-| option | what it takes | what it costs |
-|---|---|---|
-| **1. An OpenAI API key, held by muster (recommended).** The container's Codex talks to muster's LLM proxy with the container's own token; muster adds the key. | the proxy learns the Responses API, its prices and budgets | billed by use, not the ChatGPT plan. No login in any container or volume; taken back in one place |
-| **2. A ChatGPT sign-in for each container.** The owner opens the agent's page and signs in with a code; it stays on that agent's volume. | a sign-in card, and one when it ends | uses the plan. Each agent can read its own login; an officer that scales to several copies needs one each |
-| **3. A copy of a machine's login in a Secret.** | a setting that names the Secret | uses the plan. ⚠ To be measured first: Codex renews the login by replacing it, so two holders of one copy may sign each other out. A leaked container is a leaked account |
+**Measured on 0.180.0, and held by `ccd codex-check` on whatever the image pins:**
 
-Only option 1 keeps a provider's key out of every container, as the LLM proxy does today.
-Until it is decided a container runs Claude Code, and an officer set to Codex runs on a
-machine, or its page says why it cannot.
+- a directory marked untrusted keeps a repository's `.codex` out whole: provider, servers,
+  hooks, notifier, approvals. It drops the repository's `AGENTS.md` too, so Codex is told to
+  read it. Skills still load, as Claude Code's do;
+- a refusal of muster's (400) ends the turn at once, with its words;
+- a conversation that is opened again keeps the permissions it was started with, whatever the
+  config says by then. So ccd states them each time it opens one;
+- in read-only mode with nobody to ask, a patch is refused by Codex itself, with no sandbox.
+  That is how a pod whose Claude Code would ask gets a Codex that can only call muster's tools;
+- newer models send their tools as an item of the input, so the proxy reads both places;
+- the newer models' tools run in a second program, `codex-code-mode-host`. The image takes
+  OpenAI's app-server package, which has both.
+
+**Not measured, because it takes a key and money:** that OpenAI's API serves an ordinary API
+key the request in the shape Codex sends it for the newer models (the
+`x-openai-internal-codex-responses-lite` header, which muster passes on). The first person to
+turn it on finds out with their first message, which either works or says what OpenAI said.
 
 ## Closing the gaps
 

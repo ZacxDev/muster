@@ -66,6 +66,7 @@ it off. The full list of features, with every `.env` line, is
 - [branding.md](branding.md) — the server's own logo and name: set by an admin on the Account page, drawn in the header, on the sign-in page, as the app and notification icon, and published at `GET /api/instance` for the apps
 - [provisioner.md](provisioner.md) — dispatching agents, agent kinds, the chief, the provisioner seam
 - [chief.md](chief.md) — the chief on each agent kind, and replacing it (runbook)
+- [codex-containers.md](codex-containers.md) — a chat with the chief in Codex, in its container: billed by use to an OpenAI key, its limits, and how it differs from Claude Code there
 - [chief-cookbook.md](chief-cookbook.md) — what to ask the chief: fleet summaries, who is on what, what needs you, routing a request or a task to a session, with real example replies
 - [chief-nudges.md](chief-nudges.md) — the chief's stall nudges: finding stalled sessions (Claude Code and opencode), nudging them with your own words or pointing you at them with a notice, shadow mode first
 - [browser-flows.md](browser-flows.md) — the browser-job queue and its runner protocol

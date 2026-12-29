@@ -138,6 +138,9 @@ const (
 	// refusedHostChiefNoTeam: hostChiefCallContext answers false — a team's
 	// chief never runs on a host.
 	refusedHostChiefNoTeam = "false: a team's chief never runs on a host"
+	// refusedCodexNoTeam: codexCallContext answers false — Codex in containers
+	// is the admin's agents' alone.
+	refusedCodexNoTeam = "false: a team's agent runs no Codex container"
 	// refusedShareNoTeam: sessionShareOwnerCtx answers false — a team's
 	// session is never shared, so a team has no links to check.
 	refusedShareNoTeam = "false: a team's session is never shared; a team has no links"
@@ -237,6 +240,14 @@ var perOwnerSites = map[string]perOwnerSite{
 	"hostChiefCallContext": {refusal: refusedHostChiefNoTeam,
 		mint: func(s *Server, ctx context.Context, _ int64, a agents.Agent) context.Context {
 			out, ok := s.hostChiefCallContext(ctx, a)
+			if ok {
+				return out
+			}
+			return nil
+		}},
+	"codexCallContext": {refusal: refusedCodexNoTeam,
+		mint: func(s *Server, ctx context.Context, _ int64, a agents.Agent) context.Context {
+			out, ok := s.codexCallContext(ctx, a)
 			if ok {
 				return out
 			}
@@ -453,7 +464,7 @@ func TestEveryPerOwnerPrincipalSiteIsTeamSafe(t *testing.T) {
 					if msg != "step-up: a team has no phone, and a team host files no step-up card (teamHostTools refuses every owner-authority tool)" {
 						t.Fatalf("%s with a team owner: panic %q, ctx %v; want the step-up runner's own refusal", name, msg, ctx)
 					}
-				case refusedToolless, refusedChatNoTeam, refusedHostJobNoTeam, refusedHostChiefNoTeam, refusedShareNoTeam, refusedPageLinkNoTeam:
+				case refusedToolless, refusedChatNoTeam, refusedHostJobNoTeam, refusedHostChiefNoTeam, refusedCodexNoTeam, refusedShareNoTeam, refusedPageLinkNoTeam:
 					if msg != "" || ctx != nil {
 						t.Fatalf("%s with a team-owned agent: panic %q, ok %v; want false, no panic", name, msg, ctx != nil)
 					}
@@ -481,8 +492,8 @@ func TestEveryPerOwnerPrincipalSiteIsTeamSafe(t *testing.T) {
 			}
 		})
 	}
-	if acting != 12 || refusing != 8 {
-		t.Fatalf("%d sites acted as the team and %d refused; the ledger names 12 and 8", acting, refusing)
+	if acting != 12 || refusing != 9 {
+		t.Fatalf("%d sites acted as the team and %d refused; the ledger names 12 and 9", acting, refusing)
 	}
 
 	// A door OUTSIDE authz's teamActingVias still refuses the team, through

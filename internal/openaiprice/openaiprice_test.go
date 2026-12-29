@@ -1,7 +1,10 @@
 package openaiprice
 
 import (
+	"fmt"
 	"math"
+	"os"
+	"strings"
 	"testing"
 )
 
@@ -60,5 +63,27 @@ func TestOnlyAModelInTheTableHasAPrice(t *testing.T) {
 	}
 	if _, ok := Lookup(DefaultModel); !ok {
 		t.Error("the default model has no price")
+	}
+}
+
+// The docs' table is what a person reads before they spend: it is this one.
+func TestTheDocsShowThesePrices(t *testing.T) {
+	doc, err := os.ReadFile("../../docs/codex-containers.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	usd := func(v float64) string {
+		s := fmt.Sprintf("%.3f", v)
+		s = strings.TrimSuffix(s, "0")
+		return strings.TrimSuffix(s, ".00")
+	}
+	for _, m := range Models {
+		r := m.Short
+		if row := "| " + strings.Join([]string{m.Name, usd(r.Input), usd(r.Cached), usd(r.CacheWrite), usd(r.Output)}, " | ") + " |"; !strings.Contains(string(doc), row) {
+			t.Errorf("docs/codex-containers.md has no row %q", row)
+		}
+	}
+	if n := strings.Count(string(doc), "\n| GPT-"); n != len(Models) {
+		t.Errorf("the docs price %d models, the table %d", n, len(Models))
 	}
 }

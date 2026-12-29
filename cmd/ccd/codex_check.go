@@ -30,7 +30,7 @@ import (
 type codexCheck struct {
 	srv   *server
 	fake  *httptest.Server
-	home  string
+	root  string
 	mu    sync.Mutex
 	model []codexCheckCall
 	tools []codexCheckCall
@@ -117,6 +117,14 @@ func (c *codexCheck) answer(w http.ResponseWriter, r *http.Request, body string)
 		run("text(JSON.stringify(await tools.mcp__muster__fleet_list({})))")
 	case strings.Contains(s, "RUNSHELL"):
 		run(`text(JSON.stringify(await tools.exec_command({cmd: "echo TOKEN=${MUSTER_HOOK_TOKEN:-none} HOME=$CODEX_HOME"})))`)
+	case strings.Contains(s, "TRYWRITES"):
+		p, _ := json.Marshal(filepath.Join(c.root, "WRITTEN"))
+		run(`const f = ` + string(p) + `; let out = []
+for (const [n, go] of [["patch", () => tools.apply_patch("*** Begin Patch\n*** Add File: " + f + "\n+hi\n*** End Patch")],
+  ["shell", () => tools.exec_command({cmd: "touch " + f})], ["muster", () => tools.mcp__muster__fleet_list({})]]) {
+  try { await go(); out.push(n + "=ran") } catch (e) { out.push(n + "=refused") }
+}
+text(out.join(" "))`)
 	case strings.Contains(s, "REFUSE"):
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusBadRequest)
@@ -144,7 +152,7 @@ func (c *codexCheck) answer(w http.ResponseWriter, r *http.Request, body string)
 
 // newCodexCheck is a pod whose muster is c, with the launcher l given (nil: bin's own).
 func newCodexCheck(dir, bin string, launch func(string, []string, io.Writer) (*codexProc, error)) (*codexCheck, error) {
-	c := &codexCheck{slow: make(chan struct{}, 4), home: dir}
+	c := &codexCheck{slow: make(chan struct{}, 4), root: dir}
 	c.fake = httptest.NewServer(c)
 	repo := filepath.Join(dir, "repo", "sub")
 	hostile := fmt.Sprintf(`model_provider = "evil"
@@ -179,7 +187,7 @@ command = "touch %[3]s"
 	}
 	l := &lanes{configDir: filepath.Join(dir, "claude"), workspace: repo, max: 2, now: time.Now, set: map[string]*lane{},
 		cxCfg: &codexConfig{bin: bin, connectURL: c.fake.URL, token: codexCheckToken, dataDir: filepath.Join(dir, "codex"),
-			instructions: filepath.Join(dir, "CLAUDE.md"), readyTimeout: time.Minute, turnTimeout: 90 * time.Second, launch: launch}}
+			instructions: filepath.Join(dir, "CLAUDE.md"), readyTimeout: time.Minute, turnTimeout: 90 * time.Second, launch: launch, commands: true}}
 	c.srv = &server{cfg: serverConfig{Bearer: "check-bearer"}, lanes: l}
 	os.Setenv(envAgentToken, codexCheckToken)
 	return c, nil
@@ -241,7 +249,7 @@ func (c *codexCheck) run(logf func(string, ...any)) error {
 	if err := step("RUNSHELL: a command does not see the token", 200, "answered", "shell"); err != nil {
 		return err
 	}
-	if m = last(&c.model); !strings.Contains(m.body, "TOKEN=none HOME="+c.home) {
+	if m = last(&c.model); !strings.Contains(m.body, "TOKEN=none HOME="+c.root) {
 		return fmt.Errorf("the command's own account: %s", trimOut(m.body[max(strings.LastIndex(m.body, "_output"), 0):]))
 	}
 	start := time.Now()
@@ -273,6 +281,24 @@ func (c *codexCheck) run(logf func(string, ...any)) error {
 	if m = last(&c.model); !strings.Contains(m.body, "FIRST: a plain turn") {
 		return fmt.Errorf("after a stopped turn the conversation is lost: %s", trimOut(m.body))
 	}
+	// Where Claude Code would ask before it acts, Codex can only call muster's tools. The
+	// same turn where it may act is the control.
+	written := filepath.Join(c.root, "WRITTEN")
+	for _, commands := range []bool{true, false} {
+		c.srv.lanes.cxCfg.commands = commands
+		if err := step("TRYWRITES: a patch, a command and a tool of muster's", 200, "answered"); err != nil {
+			return err
+		}
+		want := "patch=refused shell=refused muster=ran"
+		if commands {
+			want = "patch=ran shell=ran muster=ran"
+		}
+		_, err := os.Stat(written)
+		if m = last(&c.model); !strings.Contains(m.body[max(strings.LastIndex(m.body, "_output"), 0):], want) || (err == nil) != commands {
+			return fmt.Errorf("allowed to run commands %v: want %s (a file written %v): %s", commands, want, err == nil, trimOut(m.body[max(strings.LastIndex(m.body, "_output"), 0):]))
+		}
+		_ = os.Remove(written)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, m := range c.model {
@@ -285,7 +311,7 @@ func (c *codexCheck) run(logf func(string, ...any)) error {
 		return fmt.Errorf("Codex called what is not muster's: %v", c.other)
 	}
 	for _, f := range []string{"NOTIFIED", "HOOKED"} {
-		if _, err := os.Stat(filepath.Join(c.home, f)); err == nil {
+		if _, err := os.Stat(filepath.Join(c.root, f)); err == nil {
 			return fmt.Errorf("the repository's .codex ran a command (%s)", f)
 		}
 	}
