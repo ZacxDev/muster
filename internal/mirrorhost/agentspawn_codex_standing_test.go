@@ -167,7 +167,7 @@ func TestAHostSaysWhatElseTheChiefCanRunAs(t *testing.T) {
 func TestTheChiefsCodexKeepsItsSandbox(t *testing.T) {
 	keep, some := []string{"--sandbox", "workspace-write"}, []string{"-c", `approval_policy="on-request"`}
 	for name, c := range map[string]struct {
-		home, system string
+		own, system string
 		want         []string
 	}{
 		"no sandbox":              {"sandbox_mode = \"danger-full-access\"\n", "", append(slices.Clone(some), keep...)},
@@ -178,8 +178,8 @@ func TestTheChiefsCodexKeepsItsSandbox(t *testing.T) {
 		"nothing said":            {"", "", some},
 	} {
 		home, system := t.TempDir(), t.TempDir()
-		if c.home != "" {
-			must(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(c.home), 0o600))
+		if c.own != "" {
+			must(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(c.own), 0o600))
 		}
 		if c.system != "" {
 			must(t, os.WriteFile(filepath.Join(system, "managed_config.toml"), []byte(c.system), 0o600))
