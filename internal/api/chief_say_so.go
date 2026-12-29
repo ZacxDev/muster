@@ -92,6 +92,9 @@ type saySo struct {
 // fresh sign-in), or — when no typed turn is in flight — the delivery of
 // their answer to a question chained from one (answerSaySo).
 func (s *Server) ownerSaySo(ctx context.Context, chief agents.Agent) (saySo, string) {
+	if ownersCardOnly(ctx) {
+		return saySo{}, chiefReleaseCardOnly
+	}
 	msg, why := s.ownerTurnFor(ctx, chief)
 	switch {
 	case why == "":

@@ -107,6 +107,7 @@ func TestAPersonChoosesWhatTheChiefRunsAs(t *testing.T) {
 			codexReadyHost(v)
 			v.SpawnReady.Chief, v.SpawnReady.ChiefNoMCP = false, true
 		}},
+		{"codex", "hostbadcli", func(v *mirror.HostView) { codexReadyHost(v); v.SpawnReady.Standing["codex"] = mirror.LoginNo }},
 		{"opencode", "hostbadcli", func(v *mirror.HostView) { codexReadyHost(v); v.AgentSpawn = append(v.AgentSpawn, "opencode") }},
 		{"sh", "hostbadcli", codexReadyHost},
 	} {
@@ -299,6 +300,20 @@ func TestACodexChiefAsksBeforeItActs(t *testing.T) {
 	r.s.ext.Devices = phoneStore{}
 	if out := call(); !isToolErr(out) || !strings.Contains(out, "they have no way to give it yet") || mem.created() != 0 {
 		t.Errorf("nobody to confirm: %s, %d cards", out, mem.created())
+	}
+
+	// A request it says its owner typed, when they typed none, is refused at once: a
+	// card for it could only be confirmed into the same refusal.
+	r, rec, mem, _ = setup(t)
+	r.s.ext.SendQueue, r.s.ext.Routes, r.s.ext.Focus = nil, nil, nil
+	a, _ := r.s.hostChiefCaller(chiefHostAs(chiefHostOwner), hostOffHost, chiefCaller(hostOffHost, cxChiefKey, rec.Window))
+	for args, refused := range map[string]bool{`{"owner_asked":true,"text":"x"}`: true, `{"message_id":7}`: false, `[]`: false} {
+		if got := r.s.chiefHasNoTurnFor(context.Background(), a, "route_to_session", args); got != refused {
+			t.Errorf("%s: refused at once %v", args, got)
+		}
+	}
+	if r.s.chiefHasNoTurnFor(context.Background(), a, "chief_officer_message", `{"owner_asked":true}`) || mem.created() != 0 {
+		t.Error("a tool that rests on no typed turn was refused for want of one")
 	}
 
 	// Claude Code's chief, unchanged.

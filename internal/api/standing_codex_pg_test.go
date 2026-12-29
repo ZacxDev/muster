@@ -4,11 +4,13 @@ import (
 	"context"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/mirror"
+	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/officers"
 )
 
@@ -134,5 +136,36 @@ func TestAnOfficerIsDeclaredToRunAsCodex(t *testing.T) {
 	r.m.mu.Unlock()
 	if form := r.page(t, 1, http.MethodGet, "/officers/"+declID+"/edit", nil).Body.String(); strings.Contains(form, `name="agent_cli"`) || !strings.Contains(form, `id="officer-host"`) {
 		t.Error("the form offers a choice of one")
+	}
+}
+
+// upstreamNotes reads every task as one an outside tracker owns.
+type upstreamNotes struct{ notes.Store }
+
+func (u upstreamNotes) Get(ctx context.Context, id int64) (notes.Note, error) {
+	n, err := u.Store.Get(ctx, id)
+	n.Ref = &notes.Reference{}
+	return n, err
+}
+
+// TestACodexOfficerWritesNothingToAnOutsideTracker: on its own task, once an outside
+// tracker owns it. Such a write needs the owner's tap, which an officer cannot ask for.
+// On a task of muster's own it writes, and Claude Code's officer writes as before.
+func TestACodexOfficerWritesNothingToAnOutsideTracker(t *testing.T) {
+	w := officerTaskWorld(t, true)
+	id := w.fileTask(w.workItem("codex-upstream"), "officer-task-fixture codex", "Run it on a machine.").TaskID
+	args := `{"id":` + strconv.FormatInt(id, 10) + `,"body":"looked at it"}`
+	comment := func(key string) string {
+		return w.srv.toolHostOfficerInstance(w.mirrorCtx(), w.agent, chiefCaller(hostOffHost, key, w.spawn.Window), "task_comment", args)
+	}
+	if out := comment(cxChiefKey); isToolErr(out) {
+		t.Fatalf("on muster's own task: %s", out)
+	}
+	w.srv.ext.Notes = upstreamNotes{w.srv.ext.Notes}
+	if out := comment(cxChiefKey); !isToolErr(out) {
+		t.Errorf("on an outside tracker's: %s", out)
+	}
+	if out := comment(hostOffSess); isToolErr(out) {
+		t.Errorf("Claude Code's officer: %s", out)
 	}
 }

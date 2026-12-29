@@ -150,7 +150,7 @@ func TestACodexCallFromAnotherProgramIsUnproven(t *testing.T) {
 	}{
 		"the window's Codex":                {os.Getpid(), ""},
 		"another program naming its thread": {other.Process.Pid, "1"},
-		"a process this host did not read":  {0, ""},
+		"a process this host did not read":  {0, "1"},
 	} {
 		up, srv := newUpstream(t, jsonAnswer(`{"jsonrpc":"2.0","id":7,"result":{"content":[]}}`))
 		p := proxyFor(srv.URL)

@@ -256,7 +256,7 @@ var spawnConstantWords = []string{claudeWrapper, claudeMCPWrapper, contentTokenP
 	officerLeanEnvPrefix + contentTokenPrefix + claudeWrapper, officerLeanEnvPrefix + contentTokenPrefix + claudeMCPWrapper,
 	spawnMCPConfigFlag, spawnMCPStrictFlag, loginScript, "-l", "-c", "--session-id", "--", "opencode", "--opencode-bin", "-s",
 	claudeSkipPermissions[0], claudeSkipPermissions[1], claudeBypassAccepted[0], claudeBypassAccepted[1], openCodeSkipPermissions, codexBypass,
-	codexNoUpdateScreen[0], codexNoUpdateScreen[1], codexNoDaemon, codexEnvCommand, codexNoExtras[0], codexNoExtras[1], codexNoExtras[3], codexNoExtras[5],
+	codexNoUpdateScreen[0], codexNoUpdateScreen[1], codexNoDaemon, codexEnvCommand, codexKeepSandbox[0], codexKeepSandbox[1], codexNoExtras[0], codexNoExtras[1], codexNoExtras[3], codexNoExtras[5],
 	"new-window", "new-session", "-d", "-P", "-F", "#{window_id} #{pane_id}", "-n", "-t", "-s", mirror.AgentSpawnSession,
 	"set-option", "-w", "automatic-rename", "off", mirror.DispatchOption, spawnNoConfig[0], spawnNoConfig[1]}
 
@@ -1839,7 +1839,11 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 			trust = codexTrust("untrusted", dirs...)
 			warning = strings.TrimPrefix(warning+"; "+codexAsksFirst, "; ")
 		}
-		argv = codexSpawnArgv(shell, promptFile, codexCmd, trust, codexTools, codexLimits(c.codexHome(), codexSystemDir, !own), sc.CodexNoSandbox)
+		limits := codexLimits(c.codexHome(), codexSystemDir, !own)
+		if kind != mirror.SpawnKindAgent {
+			limits = codexStandingLimits(limits, c.codexHome(), codexSystemDir)
+		}
+		argv = codexSpawnArgv(shell, promptFile, codexCmd, trust, codexTools, limits, sc.CodexNoSandbox)
 	}
 	if tokenFile != "" {
 		if argv, err = withContentTokenFile(argv, tokenFile); err != nil {

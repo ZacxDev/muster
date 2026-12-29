@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/mirror"
 )
@@ -212,6 +213,23 @@ func chiefStepUpAsks(name string) (string, bool) {
 		return what, true
 	}
 	return "run " + name + " as your chief", true
+}
+
+// chiefHasNoTurnFor reports whether the chief's call says that its owner asked for it in a
+// turn they typed (owner_asked), and there is none: the tool then refuses it, confirmed
+// or not. A chief on a machine has no such turn, since its owner types in its window.
+func (s *Server) chiefHasNoTurnFor(ctx context.Context, chief agents.Agent, name, args string) bool {
+	if name != routeToSessionToolName && name != routeManyToolName {
+		return false
+	}
+	var in struct {
+		OwnerAsked bool `json:"owner_asked"`
+	}
+	if json.Unmarshal([]byte(orEmptyJSON(args)), &in) != nil || !in.OwnerAsked {
+		return false
+	}
+	_, why := s.ownerTurnFor(ctx, chief)
+	return why != ""
 }
 
 // chiefStepUp files the confirmation card for the chief's call of name.

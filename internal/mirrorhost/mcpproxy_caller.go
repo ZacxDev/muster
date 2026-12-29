@@ -61,16 +61,16 @@ type callNamer interface {
 	// runtime records it: never one the call names.
 	callDir(p *MCPProxy, a *AgentPane) (string, bool)
 	// callProcess is the process that makes the calls of the session pane a shows,
-	// which mcpproxy_peer.go then looks for at the other end; 0 when that is not one
-	// this host can tell.
-	callProcess(a *AgentPane) int
+	// which mcpproxy_peer.go then looks for at the other end; ok false when no window's
+	// own process does.
+	callProcess(a *AgentPane) (pid int, ok bool)
 }
 
 // callProcess: every opencode window's calls come from the one background service.
-func (openCodeRuntime) callProcess(*AgentPane) int { return 0 }
+func (openCodeRuntime) callProcess(*AgentPane) (int, bool) { return 0, false }
 
 // callProcess: Codex makes its calls itself, a subagent's too (measured on 0.180.0).
-func (codexRuntime) callProcess(a *AgentPane) int { return a.PID }
+func (codexRuntime) callProcess(a *AgentPane) (int, bool) { return a.PID, true }
 
 func (openCodeRuntime) callParents(p *MCPProxy, _ []WindowInfo, id string) []string {
 	if p.OpenCodeAncestors == nil {
@@ -256,8 +256,8 @@ func (p *MCPProxy) caller(r *http.Request, body []byte) (mcpCaller, error) {
 	if key == "" {
 		return mcpCaller{}, fmt.Errorf("%s session %s is not a session id muster accepts", spec.Kind, strconv.Quote(w.Agent.Gen))
 	}
-	pid := rt.callProcess(w.Agent)
-	return mcpCaller{client: spec.Name, key: key, window: w, unproven: pid > 0 && p.peerOf(r, pid) == peerNotFound}, nil
+	pid, own := rt.callProcess(w.Agent)
+	return mcpCaller{client: spec.Name, key: key, window: w, unproven: own && p.peerOf(r, pid) == peerNotFound}, nil
 }
 
 // callerRoot is the working directory of c's session — the ONE directory a file

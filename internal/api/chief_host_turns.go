@@ -606,11 +606,16 @@ func (s *Server) hostChiefSpawnWasSent(owner, id int64, host string, forget bool
 // conversation the reply gave; in the background (a close may wait out its
 // grace).
 func (s *Server) closeReplacedChiefWindow(ctx context.Context, owner int64, host, cli string, m mirror.Msg) {
-	w, err := mirror.SpawnReplyResult(m)
+	w, err := lateSpawnWindow(cli, m)
 	if err != nil || w.Window == "" {
 		return
 	}
 	closer, ok := s.ext.Mirror.(agentCloser)
+	if w.AgentSession == "" {
+		// A host closes a window by the conversation it runs. It is no chief's.
+		s.logger.Printf("chief: owner %d: spawn %d (replaced) started window %s on %s, which names no conversation yet, so muster cannot close it", owner, m.Dispatch, w.Window, host)
+		return
+	}
 	if !ok {
 		s.logger.Printf("chief: owner %d: spawn %d (replaced) started window %s on %s, and this muster cannot close it", owner, m.Dispatch, w.Window, host)
 		return

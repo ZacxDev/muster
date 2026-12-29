@@ -157,6 +157,32 @@ func codexLimits(home, system string, trusted bool) []string {
 	return out
 }
 
+// codexKeepSandbox is the sandbox of a Codex muster starts for itself (the chief, an
+// officer, an update agent) whose owner's own Codex has none: 🔴 it keeps one, whatever
+// that configuration says, unless this host's opt-in (codexBypass) takes it away. An agent
+// the chief starts follows the owner's configuration (codexLimits).
+var codexKeepSandbox = []string{"--sandbox", "workspace-write"}
+
+// codexStandingLimits is limits, codexLimits's words, for such a Codex. Only a
+// configuration that turns the sandbox off, or one that could not be read, is overruled:
+// any other may be stricter than what would replace it.
+func codexStandingLimits(limits []string, home, system string) []string {
+	files := []string{filepath.Join(home, "config.toml")}
+	if more, err := filepath.Glob(filepath.Join(system, "*.toml")); err == nil {
+		files = append(files, more...)
+	}
+	for _, f := range files {
+		b, err := os.ReadFile(f)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil || strings.Contains(string(b), "danger") {
+			return append(slices.Clone(limits), codexKeepSandbox...)
+		}
+	}
+	return limits
+}
+
 // codexToolsUnasked are the muster tools a started Codex runs without asking at its
 // own terminal, where nobody sits: they ask the owner, or say what it is doing. Any
 // other tool follows Codex's own approval setting.
@@ -276,6 +302,10 @@ func (c *Client) codexServers(ctx context.Context, bin string, words []string) (
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, append(slices.Clone(words), "mcp", "list", "--json")...)
 	cmd.Dir, cmd.Env = c.codexHome(), c.codexAskEnv(ctx)
+	// Where the window will run, so that a project's servers around it are seen.
+	if d := c.spawnDir(); os.MkdirAll(d, 0o700) == nil {
+		cmd.Dir = d
+	}
 	cmd.WaitDelay = time.Second
 	out, err := cmd.Output()
 	if err != nil {

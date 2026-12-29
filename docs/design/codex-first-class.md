@@ -371,11 +371,14 @@ owner, so none asks twice, and the owner's own tools refuse it.
   another refuses the start. An officer whose type grants `host_full_context` keeps the owner's.
 - *muster's tools without Codex's own question* (`default_tools_approval_mode`): it is asked
   in a terminal where nobody sits, and muster decides these calls.
-- *Codex's sandbox and approvals* as for any started Codex. A command that needs more waits
+- *Codex's sandbox and approvals* as for any started Codex, but for one thing: where the
+  owner's own configuration has no sandbox, these run in `workspace-write` all the same. A command that needs more waits
   for the owner's Allow in muster; the update agent will ask often, and the page says so.
 - A private directory made for it, trusted: it holds no repository's settings.
 
-**Differences that stay.** The window is closed at once, never asked to exit. An officer
+**Differences that stay.** The window is closed at once, never asked to exit. One still at a
+first screen of Codex's names no conversation, so muster cannot close it: a machine whose Codex is
+not signed in is not offered for the chief. An officer
 still reads the owner's own `AGENTS.md`: `project_doc_max_bytes=0` does not leave it out
 (measured on 0.180.0). The usage limits, rollover and model of a chief in a container are not a
 machine's chief's, whichever it runs as.

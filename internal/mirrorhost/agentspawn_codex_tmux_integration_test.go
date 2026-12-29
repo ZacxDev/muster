@@ -200,6 +200,10 @@ func TestTmuxTheChiefAndAnOfficerRunAsCodex(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.c.SetSpawnMCP("http://127.0.0.1:47000/mcp", secret)
+	// The owner's own Codex runs without a sandbox; these do not.
+	if err := os.WriteFile(filepath.Join(r.codexDir, "config.toml"), []byte("sandbox_mode = \"danger-full-access\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for i, c := range []struct {
 		name, preface string
 		full, alone   bool
@@ -221,6 +225,7 @@ func TestTmuxTheChiefAndAnOfficerRunAsCodex(t *testing.T) {
 		b, _ := os.ReadFile(filepath.Join(r.recs, "cx-"+strconv.FormatInt(d, 10)))
 		args := strings.Split(string(b), "\x00")
 		if len(args) < 6 || args[0] != "--no-daemon" || args[len(args)-2] != prompt || args[len(args)-3] != "--" ||
+			args[len(args)-4] != "workspace-write" || args[len(args)-5] != "--sandbox" ||
 			!slices.Contains(args, `projects={"`+w.Worktree+`"={trust_level="trusted"}}`) {
 			t.Errorf("%s: codex was given %q", c.name, args)
 		}

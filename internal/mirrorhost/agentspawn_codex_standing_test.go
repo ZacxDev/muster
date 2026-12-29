@@ -161,3 +161,31 @@ func TestAHostSaysWhatElseTheChiefCanRunAs(t *testing.T) {
 		}
 	}
 }
+
+// TestTheChiefsCodexKeepsItsSandbox: where the owner's own Codex has none, one started
+// for muster itself has. A configuration that may be stricter is left alone.
+func TestTheChiefsCodexKeepsItsSandbox(t *testing.T) {
+	keep, some := []string{"--sandbox", "workspace-write"}, []string{"-c", `approval_policy="on-request"`}
+	for name, c := range map[string]struct {
+		home, system string
+		want         []string
+	}{
+		"no sandbox":              {"sandbox_mode = \"danger-full-access\"\n", "", append(slices.Clone(some), keep...)},
+		"no sandbox by a profile": {"default_permissions = \":danger-full-access\"\n", "", append(slices.Clone(some), keep...)},
+		"none on this machine":    {"", "sandbox_mode = \"danger-full-access\"\n", append(slices.Clone(some), keep...)},
+		"read-only":               {"sandbox_mode = \"read-only\"\n", "", some},
+		"a profile of its own":    {"default_permissions = \"mine\"\n", "", some},
+		"nothing said":            {"", "", some},
+	} {
+		home, system := t.TempDir(), t.TempDir()
+		if c.home != "" {
+			must(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(c.home), 0o600))
+		}
+		if c.system != "" {
+			must(t, os.WriteFile(filepath.Join(system, "managed_config.toml"), []byte(c.system), 0o600))
+		}
+		if got := codexStandingLimits(some, home, system); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}

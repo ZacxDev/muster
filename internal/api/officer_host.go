@@ -646,6 +646,11 @@ func (s *Server) toolHostOfficerInstance(ctx context.Context, a agents.Agent, c 
 		// 🔴 A TASK TOOL IS CALLED AS THE INSTANCE'S AGENT ROW, never as the
 		// mirrored session the host lists: its scope is then its officer's
 		// own tasks (taskScopeOf), not the tasks the host's session created.
+		if c.asksBeforeActing() {
+			// A write that an outside tracker would be sent needs the owner's tap, and
+			// an officer has none to ask for: it is refused (queueIfReference).
+			ctx = context.WithValue(ctx, localTaskOnlyKey{}, true)
+		}
 		c = callerOfAgent(a)
 	}
 	text, _ := s.dispatchCallerTool(ctx, c, name, arguments)

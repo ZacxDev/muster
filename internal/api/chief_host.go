@@ -154,7 +154,10 @@ func hostChiefReadyRefusal(v mirror.HostView, cli string, online bool) string {
 		// it would only record a refusal.
 		return hostChiefOldMirror
 	}
-	return hostReadyRefusal(v, cli, "", false)
+	// Another runtime than Claude Code names its conversation only once it is past its
+	// first screen, and until then muster can neither turn to that window nor close it:
+	// one that is not signed in is not started.
+	return hostReadyRefusal(v, cli, "", cli != mirror.SpawnRuntimeClaude)
 }
 
 // hostChiefOldMirror is why a host whose muster-mirror does not advertise
@@ -484,8 +487,8 @@ func (s *Server) hostChiefMirrorTool(ctx context.Context, host string, team bool
 	}
 	if c.asksBeforeActing() {
 		if what, tap := chiefStepUpAsks(name); tap && !stepUpConfirmed(ctx) {
-			// Off, or not this chief's: answered now, never a card for it.
-			if !s.chiefActing(cctx, a) {
+			// Refused whatever its owner answers: said now, never a card for it.
+			if !s.chiefActing(cctx, a) || s.chiefHasNoTurnFor(cctx, a, name, arguments) {
 				return s.dispatchAgentTool(cctx, a, name, arguments), true
 			}
 			return s.chiefStepUp(ctx, host, c, name, arguments, what), true
