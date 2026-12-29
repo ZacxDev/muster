@@ -56,8 +56,9 @@ import (
 // the composer reads the set — so a set made while idle is not served once the
 // session is busy or waiting again:
 //   - MUSTER_SUGGEST=off, the owner's toggle;
-//   - a window that is not a Claude Code pane with a session id: opencode, a
-//     plain terminal (the Terminal view has no tracker at all);
+//   - a window that names no conversation: a plain terminal (the Terminal view
+//     has no tracker at all);
+//   - a window muster does not send to (mirror.SendBlocked);
 //   - a host that is offline, has no rendered view, or is not -interactive
 //     (the composer is disabled there);
 //   - a status other than idle;
@@ -316,8 +317,9 @@ const (
 	suggestBlockedOff        = "suggestions are off"
 	suggestBlockedUserOff    = "you turned suggestions off"
 	suggestBlockedPaused     = "suggestions are paused: you rarely used them (turn them back on in Account)"
-	suggestBlockedNotClaude  = "not a Claude Code session"
+	suggestBlockedNoSession  = "the window names no conversation"
 	suggestBlockedNoView     = "no rendered view"
+	suggestBlockedNoSend     = "muster does not send to this window"
 	suggestBlockedReadOnly   = "the host is read-only"
 	suggestBlockedNotIdle    = "the session is not idle"
 	suggestBlockedGuardHeld  = "the prompt guard is holding the session"
@@ -325,6 +327,23 @@ const (
 	suggestBlockedAttention  = "an attention ask is open"
 	suggestBlockedNoSuggests = ""
 )
+
+// suggestWindowBlocked is why window e of host h can have no suggestions whatever its
+// session does, "" when it can: a reply needs a conversation to answer and a box
+// that reaches it.
+func suggestWindowBlocked(h mirror.HostView, e mirror.SessionView) string {
+	switch {
+	case !h.Interactive:
+		return suggestBlockedReadOnly
+	case !e.HasRenderedView():
+		return suggestBlockedNoView
+	case e.SessionKey() == "":
+		return suggestBlockedNoSession
+	case mirror.SendBlocked(h, e) != "":
+		return suggestBlockedNoSend
+	}
+	return ""
+}
 
 // suggestBlocked is why (owner's) window e of host h may not show or generate
 // suggestions now, "" when it may. It reads the window's status, the question
@@ -339,14 +358,8 @@ func (s *Server) suggestBlocked(ctx context.Context, h mirror.HostView, e mirror
 	case suggest.OutcomePaused:
 		return suggestBlockedPaused
 	}
-	if !e.Claude || e.ClaudeSession == "" || e.Runtime != "" {
-		return suggestBlockedNotClaude
-	}
-	if !e.HasRenderedView() {
-		return suggestBlockedNoView
-	}
-	if !h.Interactive {
-		return suggestBlockedReadOnly
+	if why := suggestWindowBlocked(h, e); why != "" {
+		return why
 	}
 	st := s.ext.Mirror.AgentState(ctx, h.Host, e.Session, e.Window)
 	if st.Unknown != nil || st.Status != mirror.StatusIdle {
@@ -358,7 +371,7 @@ func (s *Server) suggestBlocked(ctx context.Context, h mirror.HostView, e mirror
 	if st.GuardHeld != "" {
 		return suggestBlockedGuardHeld
 	}
-	if s.asks != nil && len(s.asks.OpenIn(requestOwner(ctx), askSourceMirror, h.Host, e.ClaudeSession)) > 0 {
+	if s.asks != nil && len(s.asks.OpenIn(requestOwner(ctx), askSourceMirror, h.Host, e.SessionKey())) > 0 {
 		return suggestBlockedQuestion
 	}
 	if s.ext.Attention != nil {
@@ -368,7 +381,7 @@ func (s *Server) suggestBlocked(ctx context.Context, h mirror.HostView, e mirror
 			return suggestBlockedAttention
 		}
 		for _, a := range open {
-			if a.Asker.MirrorHost == h.Host && a.Asker.MirrorSession == e.ClaudeSession {
+			if a.Asker.MirrorHost == h.Host && a.Asker.MirrorSession == e.SessionKey() {
 				return suggestBlockedAttention
 			}
 		}
@@ -460,7 +473,7 @@ func (s *Server) suggestTurnAt(ctx context.Context, host, session, window string
 	if reply2, _, ok := suggest.FinalReply(in.Tail); !ok || reply2 != reply {
 		return false
 	}
-	in.Focus, in.Now = s.suggestFocusHistory(ctx, e.ClaudeSession), time.Now()
+	in.Focus, in.Now = s.suggestFocusHistory(ctx, e.SessionKey()), time.Now()
 	b, ok := suggest.Build(in)
 	if !ok {
 		return false
@@ -512,10 +525,10 @@ func (s *Server) suggestWindow(ctx context.Context, host, session, window string
 	return h, e, ok && listed
 }
 
-// suggestSubject is the cache key of e's conversation: per host and Claude
-// session, so a conversation moved to another window keeps its set.
+// suggestSubject is the cache key of e's conversation: per host and
+// session key, so a conversation moved to another window keeps its set.
 func suggestSubject(host string, e mirror.SessionView) string {
-	return host + "\x00" + e.ClaudeSession
+	return host + "\x00" + e.SessionKey()
 }
 
 // suggestSocketMsg is what a view's socket tells its page about suggestions:

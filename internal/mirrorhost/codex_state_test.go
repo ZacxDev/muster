@@ -321,6 +321,14 @@ func TestACodexViewStreamsItsFile(t *testing.T) {
 	})
 	l.execDone("c1").agent("Again done.").done("t2", "")
 	wait("the turn's end", func() bool { m := last(); return !m.Busy && m.RunningList && len(m.Running) == 0 })
+	// 🔴 The turn's end names the status time the window list has for it, and no message
+	// goes out without one: suggested replies are held to it.
+	if ap := ResolveCodexPane(src, "%7", 0, "", []string{l.path}); ap.Status != "idle" || ap.StatusSince == 0 || last().StatusSince != ap.StatusSince {
+		t.Errorf("the turn ended at %d, the list says %s since %d", last().StatusSince, ap.Status, ap.StatusSince)
+	}
+	if i := slices.IndexFunc(d.of(mirror.TypeEvents), func(m mirror.Msg) bool { return m.StatusSince == 0 }); i >= 0 {
+		t.Errorf("message %d names no status time", i)
+	}
 	if evs := texts(codexEvents(d)); !slices.Equal(evs[1:], []string{"text:Listing.", "prompt:again", "text:Again done."}) {
 		t.Fatalf("after a live turn: %q", evs)
 	}

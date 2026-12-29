@@ -30,7 +30,7 @@ const (
 const SuggestLead = "Reply ideas above the message box when a session hands back to you. A tap fills the box and never sends; making them sends the conversation to an AI service on your key."
 
 // SuggestHowItWorks is the ⓘ sheet's lead: the whole of how it works.
-const SuggestHowItWorks = "When a mirrored Claude Code session hands control back, up to three AI-suggested replies appear above the message box. " +
+const SuggestHowItWorks = "When a session hands control back, up to three AI-suggested replies appear above the message box. " +
 	"A tap fills the box and never sends. Generating them sends your messages, the session's focus and the end of the conversation to OpenRouter on your key."
 
 // SuggestDetailsSheetID is the section's ⓘ.

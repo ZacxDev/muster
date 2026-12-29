@@ -298,10 +298,10 @@ type Msg struct {
 	// Reset (events): drop what was drawn; Events starts the transcript Gen
 	// over (a fresh backfill, a /clear, a rotated or truncated file).
 	Reset bool `json:"reset,omitempty"`
-	// Busy (events): Claude Code reports a turn running (its session status).
+	// Busy (events): the session has a turn running.
 	Busy bool `json:"busy,omitempty"`
-	// StatusSince (events) is the time Claude Code wrote the status Busy was
-	// read from (its statusUpdatedAt, Unix ms on the HOST's clock): the same
+	// StatusSince (events) is the time of the status Busy was read from (Claude Code's
+	// statusUpdatedAt; Unix ms on the HOST's clock): the same
 	// number the host lists as Window.StatusSince. So a turn end on the stream
 	// names the exact status token of the turn's own idle, and muster can tell
 	// it from the idle BEFORE the turn without guessing (suggested replies,

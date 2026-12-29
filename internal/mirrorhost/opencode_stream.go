@@ -162,6 +162,8 @@ func (h *hostSide) openCodeTail(ctx context.Context, src *OpenCodeSource, m mirr
 		id     = p.Gen
 		busy   = p.Busy
 		offset int64
+		// since is the time of the status busy was read from (Msg.StatusSince).
+		since int64
 		// drawn is each drawn message's emitted events, key → fingerprint;
 		// order the drawn messages, oldest first, and pos each one's place.
 		drawn map[string]map[string]string
@@ -177,7 +179,8 @@ func (h *hostSide) openCodeTail(ctx context.Context, src *OpenCodeSource, m mirr
 		// (opencode_context.go): a poll sends it again only when it moved.
 		ctxSent *mirror.AgentContext
 	)
-	send := h.viewSend(m, func() string { return id })
+	_, since = src.status(id)
+	send := stampStatus(h.viewSend(m, func() string { return id }), &since)
 	read := func(limit int) ([]opencodehost.Message, error) {
 		cl, err := src.client()
 		if err != nil {
@@ -284,20 +287,23 @@ func (h *hostSide) openCodeTail(ctx context.Context, src *OpenCodeSource, m mirr
 			if np.Gen != id {
 				// The pane's title names another session now.
 				id, busy, p = np.Gen, np.Busy, np
+				_, since = src.status(id)
 				return true, start()
 			}
 			// Busy is the event stream's, as every poll reads it.
-			st, _ := src.status(id)
-			return false, sendBusy(&busy, st == mirror.StatusBusy, offset, send)
+			st, at := src.status(id)
+			return false, sendStatus(&busy, &since, st == mirror.StatusBusy, at, offset, h.nudge, send)
 		},
 		poll: func() error {
 			polls++
 			if src.tokenHealthState() != healthState {
 				return start() // the token's line appeared, changed state or cleared
 			}
-			st, _ := src.status(id)
+			st, at := src.status(id)
+			nb := st == mirror.StatusBusy
+			settle := func() error { return sendStatus(&busy, &since, nb, at, offset, h.nudge, send) }
 			if c := src.changed(id); c == seen && polls%openCodeRecheck != 0 {
-				return sendBusy(&busy, st == mirror.StatusBusy, offset, send)
+				return settle()
 			}
 			seen = src.changed(id)
 			msgs, err := read(openCodeTailPage)
@@ -314,7 +320,6 @@ func (h *hostSide) openCodeTail(ctx context.Context, src *OpenCodeSource, m mirr
 					out = append(out, line(evs))
 				}
 			}
-			nb := st == mirror.StatusBusy
 			// The context readout, when it moved. A page with no step that
 			// reported usage (a page of 64 newer messages) keeps the last.
 			var moved *mirror.AgentContext
@@ -323,12 +328,12 @@ func (h *hostSide) openCodeTail(ctx context.Context, src *OpenCodeSource, m mirr
 			}
 			if len(out) == 0 {
 				if moved != nil {
-					busy = nb
-					return send([]mirror.Msg{{Offset: offset, Busy: nb, Context: moved}})
+					if err := send([]mirror.Msg{{Offset: offset, Busy: busy, Context: moved}}); err != nil {
+						return err
+					}
 				}
-				return sendBusy(&busy, nb, offset, send)
+				return settle()
 			}
-			busy = nb
 			// 🔴 Redacted before it is framed (redact_stream.go).
 			redactLines(out)
 			batches := mirror.BatchLines(out, 0)
@@ -337,7 +342,11 @@ func (h *hostSide) openCodeTail(ctx context.Context, src *OpenCodeSource, m mirr
 			for i := range batches {
 				batches[i].Busy = busy
 			}
-			return send(batches)
+			if err := send(batches); err != nil {
+				return err
+			}
+			// After the lines that led to it: a turn's end is read with its reply.
+			return settle()
 		},
 	})
 }

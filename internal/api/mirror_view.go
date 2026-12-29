@@ -191,8 +191,7 @@ func (s *Server) handleMirrorViewPage(w http.ResponseWriter, r *http.Request) {
 		v.Queue = s.mirrorComposerQueue(op.begin("queue"), h, e, sendQueueEditing(r))
 	}
 	v.Notice, v.NoticeOK = composerNotice(r)
-	// The suggested replies' row (suggest.go): a Claude Code window on an
-	// interactive host, while the server has suggestions wired at all.
+	// The suggested replies' row (suggest.go): a window muster sends to, while the server has suggestions wired at all.
 	ctx = op.begin("suggest")
 	v.Suggest = s.suggestPath(ctx, h, e)
 	v.SuggestPaused = v.Suggest == "" && s.suggestPaused(ctx, h, e)

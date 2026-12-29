@@ -41,7 +41,7 @@ func composerTag(t *testing.T, page string) string {
 }
 
 // TestABoundOpenCodeWindowOnAnOptedInHostCanBeSentTo: the composer is
-// enabled and names opencode; no suggested replies (Claude Code's). Its queue
+// enabled and names opencode. Its queue
 // is mirrorQueueOff's (TestTheQueueIsOpenForASendableOpenCodeWindowOnly).
 func TestABoundOpenCodeWindowOnAnOptedInHostCanBeSentTo(t *testing.T) {
 	fm := &fakeMirror{online: true, interactive: true, v2: &fakeMirrorV2{}, windows: ocWindows(), statusReport: true, openCodeSend: true}

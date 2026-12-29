@@ -67,6 +67,8 @@ func (h *hostSide) codexTail(ctx context.Context, m mirror.Msg) error {
 		w    *codexhost.Follower
 		off  int64
 		busy bool
+		// since is the time of the status busy was read from (Msg.StatusSince).
+		since int64
 		// ctxSent and runSent are the readout and the running calls the view
 		// was last sent; runOnce whether any list was since it (re)started.
 		ctxSent *mirror.AgentContext
@@ -78,14 +80,14 @@ func (h *hostSide) codexTail(ctx context.Context, m mirror.Msg) error {
 			_ = f.Close()
 		}
 	}()
-	send := h.viewSend(m, func() string { return p.Gen })
-	busyNow := func() bool {
+	send := stampStatus(h.viewSend(m, func() string { return p.Gen }), &since)
+	statusNow := func() (bool, int64) {
 		var pane CodexPane
 		if p.Codex != nil {
 			pane = *p.Codex
 		}
-		st, _ := codexStatus(w.State(), nil, pane)
-		return st == mirror.StatusBusy
+		st, at := codexStatus(w.State(), nil, pane)
+		return st == mirror.StatusBusy, at
 	}
 	// sendReadouts sends the running calls and the context, each when it
 	// changed since the last one sent.
@@ -145,7 +147,8 @@ func (h *hostSide) codexTail(ctx context.Context, m mirror.Msg) error {
 				return err
 			}
 			if next == resumeOff {
-				off, busy = next, busyNow()
+				off = next
+				busy, since = statusNow()
 				if err := send([]mirror.Msg{{Offset: off, Busy: busy}}); err != nil {
 					return err
 				}
@@ -159,7 +162,8 @@ func (h *hostSide) codexTail(ctx context.Context, m mirror.Msg) error {
 			return err
 		}
 		o.mark("backfill", attribute.Int("mirror.lines", len(lines)), attribute.Int64("mirror.backfill_bytes", min(st.Size(), int64(mirror.BackfillWindow))))
-		off, busy = next, busyNow()
+		off = next
+		busy, since = statusNow()
 		if meta.Base != nil && st.Size() <= int64(mirror.BackfillWindow) {
 			lines = append([]cctranscript.Line{{Events: []cctranscript.Event{{Kind: cctranscript.KindNotice, Notice: cctranscript.NoticeCodex,
 				Text: CodexContinuedText}}}}, lines...)
@@ -195,15 +199,12 @@ func (h *hostSide) codexTail(ctx context.Context, m mirror.Msg) error {
 		return send([]mirror.Msg{{Offset: off, Busy: busy, PromptIndex: true, Prompts: refs, PromptsMore: more}})
 	}
 	// settle sends the busy flag the file states now, after the lines that led
-	// to it, and nudges the list when a turn ended: it is what a queued message
-	// or a push waits for.
+	// to it, and nudges the list with it: it is what a queued message or a push
+	// waits for.
 	settle := func() error {
-		was := busy
-		if err := sendBusy(&busy, busyNow(), off, send); err != nil {
+		nb, at := statusNow()
+		if err := sendStatus(&busy, &since, nb, at, off, h.nudge, send); err != nil {
 			return err
-		}
-		if was && !busy {
-			h.nudge()
 		}
 		return sendReadouts()
 	}
