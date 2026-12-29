@@ -178,6 +178,10 @@ func (h *hostSide) openCodeTail(ctx context.Context, src *OpenCodeSource, m mirr
 		// ctxSent is the context fill the view was last sent
 		// (opencode_context.go): a poll sends it again only when it moved.
 		ctxSent *mirror.AgentContext
+		// subs is the view's subagents (opencode_subagents.go), nil on a host that does
+		// not report them.
+		subs     *openCodeAgents
+		withSubs = h.subagentReport()
 	)
 	_, since = src.status(id)
 	send := stampStatus(h.viewSend(m, func() string { return id }), &since)
@@ -215,6 +219,17 @@ func (h *hostSide) openCodeTail(ctx context.Context, src *OpenCodeSource, m mirr
 		offset++
 		return cctranscript.Line{Events: evs, End: offset}
 	}
+	// sendSubs sends the subagents when one moved: their sessions change without this one.
+	sendSubs := func() error {
+		if subs == nil {
+			return nil
+		}
+		list, ok := subs.changed(ctx)
+		if !ok {
+			return nil
+		}
+		return send([]mirror.Msg{{Offset: offset, Busy: busy, SubagentList: true, Subagents: list}})
+	}
 	start := func() error {
 		seen = src.changed(id)
 		msgs, err := read(openCodeBackfill)
@@ -222,6 +237,10 @@ func (h *hostSide) openCodeTail(ctx context.Context, src *OpenCodeSource, m mirr
 			return err
 		}
 		o.mark("backfill", attribute.Int("mirror.messages", len(msgs)))
+		if withSubs {
+			subs = newOpenCodeAgents(src, id)
+			subs.observe(msgs)
+		}
 		drawn, order, pos, offset = map[string]map[string]string{}, nil, map[string]int{}, 0
 		var lines []cctranscript.Line
 		// What the token needs comes first (Credentials.Health): a failing
@@ -254,7 +273,7 @@ func (h *hostSide) openCodeTail(ctx context.Context, src *OpenCodeSource, m mirr
 		if len(batches) == 0 {
 			batches = []mirror.Msg{{}}
 		}
-		batches[0].Reset = true
+		batches[0].Reset, batches[0].SubagentList = true, withSubs
 		batches[len(batches)-1].Offset = offset
 		for i := range batches {
 			batches[i].Busy = busy
@@ -270,8 +289,8 @@ func (h *hostSide) openCodeTail(ctx context.Context, src *OpenCodeSource, m mirr
 				return err
 			}
 		}
-		if h.c.cfg.NoPromptIndex {
-			return nil
+		if err := sendSubs(); err != nil || h.c.cfg.NoPromptIndex {
+			return err
 		}
 		redactPrompts(refs)
 		refs, more := mirror.BoundPrompts(refs)
@@ -301,7 +320,12 @@ func (h *hostSide) openCodeTail(ctx context.Context, src *OpenCodeSource, m mirr
 			}
 			st, at := src.status(id)
 			nb := st == mirror.StatusBusy
-			settle := func() error { return sendStatus(&busy, &since, nb, at, offset, h.nudge, send) }
+			settle := func() error {
+				if err := sendStatus(&busy, &since, nb, at, offset, h.nudge, send); err != nil {
+					return err
+				}
+				return sendSubs()
+			}
 			if c := src.changed(id); c == seen && polls%openCodeRecheck != 0 {
 				return settle()
 			}
@@ -309,6 +333,9 @@ func (h *hostSide) openCodeTail(ctx context.Context, src *OpenCodeSource, m mirr
 			msgs, err := read(openCodeTailPage)
 			if err != nil {
 				return err
+			}
+			if subs != nil {
+				subs.observe(msgs)
 			}
 			restart, lines := openCodeDiff(msgs, drawn, pos, len(order))
 			if restart || len(order) > openCodeMaxDrawn {

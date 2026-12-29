@@ -1,6 +1,10 @@
 package opencodehost
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/ZacxDev/muster/internal/cctranscript"
+)
 
 // Message is one entry of a session's messages (Session.Message.Info, a union
 // keyed by Type), as much of it as muster reads. The union's members share
@@ -72,6 +76,41 @@ type ToolState struct {
 	Input   json.RawMessage `json:"input,omitempty"`
 	Content []ToolContent   `json:"content,omitempty"`
 	Error   json.RawMessage `json:"error,omitempty"`
+	// Metadata is what a tool says of its result beside it: the subagent tool names
+	// the session it started (measured on v2.6.7).
+	Metadata json.RawMessage `json:"metadata,omitempty"`
+}
+
+// ToolSubagent is opencode's tool that starts a subagent, in a session of its own.
+const ToolSubagent = "subagent"
+
+// SubagentCall is a call of ToolSubagent that named the session it started.
+type SubagentCall struct{ Tool, Session, Agent, Description string }
+
+// SubagentCalls are the calls of ToolSubagent in msgs that named their session, in order.
+// Tool is the id the call's row has (Render's ToolID).
+func SubagentCalls(msgs []Message) []SubagentCall {
+	var out []SubagentCall
+	for _, m := range msgs {
+		if m.Type != "assistant" {
+			continue
+		}
+		for _, c := range m.Content {
+			var meta struct {
+				Session string `json:"sessionID"`
+			}
+			if c.Type != "tool" || c.Name != ToolSubagent || c.ID == "" || json.Unmarshal(c.State.Metadata, &meta) != nil || !ValidSessionID(meta.Session) {
+				continue
+			}
+			var in struct {
+				Agent       string `json:"agent"`
+				Description string `json:"description"`
+			}
+			_ = json.Unmarshal(c.State.Input, &in)
+			out = append(out, SubagentCall{Tool: cctranscript.Cap(c.ID, 128), Session: meta.Session, Agent: in.Agent, Description: in.Description})
+		}
+	}
+	return out
 }
 
 // ToolContent is one item of a tool's result: text, or a file (its uri often

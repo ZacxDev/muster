@@ -11,6 +11,7 @@ type Meta struct {
 	// ThreadID is the thread's id. A resumed thread has a second file with the
 	// SAME id, and that file's name holds another id too: never read the name.
 	ThreadID   string
+	At         int64  // when it was created, Unix ms
 	Cwd        string // where the session started
 	CLIVersion string
 	Originator string // "codex-tui", "codex_exec", …
@@ -74,7 +75,7 @@ func ReadMeta(r io.ReaderAt, size int64) (Meta, error) {
 	if !unmarshal(rec.Payload, &p) || p.ID == "" {
 		return Meta{}, ErrNotSession
 	}
-	m := Meta{ThreadID: p.ID, Cwd: p.Cwd, CLIVersion: p.CLIVersion, Originator: p.Originator,
+	m := Meta{ThreadID: p.ID, At: rec.at, Cwd: p.Cwd, CLIVersion: p.CLIVersion, Originator: p.Originator,
 		ParentID: p.ParentID, AgentName: p.AgentName, AgentPath: p.AgentPath, HistoryStart: p.HistoryStart, Base: p.Base}
 	m.Subagent = p.ThreadSource == "subagent" || p.ParentID != ""
 	m.Root = p.ThreadSource == "user" && !m.Subagent

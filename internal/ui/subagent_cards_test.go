@@ -118,3 +118,16 @@ func TestSubagentElapsed(t *testing.T) {
 		}
 	}
 }
+
+// TestACallThatStartedNoAgentIsAFailedCard: its result is an error and the host says
+// nothing of an agent. A result that is no error is only the launch.
+func TestACallThatStartedNoAgentIsAFailedCard(t *testing.T) {
+	for ok, want := range map[bool]string{true: "starting", false: "failed"} {
+		tr := MirrorTranscript{Subagents: true}
+		tr.Ops([]cctranscript.Event{{Kind: cctranscript.KindToolCall, ToolID: "call_1", Tool: "subagent", Input: `{"description":"map"}`}})
+		html := opsHTML(tr.Ops([]cctranscript.Event{{Kind: cctranscript.KindToolResult, ToolID: "call_1", OK: ok, Output: "x"}}))
+		if !strings.Contains(html, `data-subagent-state="`+want+`"`) || !strings.Contains(html, `data-subagent-status="`+want+`"`) {
+			t.Errorf("a result, ok %v: want %s:\n%s", ok, want, html)
+		}
+	}
+}

@@ -916,8 +916,9 @@ title by its start.
 each finished command, patch, MCP call and web search, and the errors a turn
 ended in. What Codex is running this moment is listed under the conversation
 ("Running now"): its file does not say which finished command an earlier call
-became. A subagent shows as the calls that started and messaged it, not as a
-card. A conversation Codex continued in a new file starts there and says so.
+became. A subagent has a card like Claude Code's, at the call that started it: what it
+does is read from its own session file, and only an agent whose file names this
+conversation as its parent has one. A conversation Codex continued in a new file starts there and says so.
 
 - A turn that begins, ends or stops for an approval reaches muster within about a
   second: `muster-mirror` follows the file, and otherwise looks every 5 seconds.
@@ -1252,7 +1253,9 @@ sends to: [hand-opened panes](#hand-opened-opencode-panes)), or by its title
 alone (a heuristic: a renamed session, or a TUI that switched sessions, moves
 it). Text appears once
 it is final (a reply streams in place upstream), and the view starts over when
-something it drew changes. The busy marker comes from the server's event
+something it drew changes. A subagent has a card like Claude Code's at the call that
+started it, once opencode names its session there: what it does is read from that
+session's status and messages. The busy marker comes from the server's event
 stream (`session.status`). While that stream is down the status is unknown, and
 unknown fails closed.
 

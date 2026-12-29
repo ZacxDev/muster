@@ -307,6 +307,22 @@ custom prompt files any more. The host reads the skills from the directories Cod
 turned off. A plugin's skills are left out: which are on is spread over the
 configuration, the plugin's cache and its versions.
 
+**Suggested replies** need a turn's end that names the status time the window list has
+for it, so the opencode and Codex views send one with every message, as Claude Code's
+does. They are offered where muster sends (`mirror.SendBlocked`).
+
+**A usage limit** is one account's, so each window names the limit that holds it
+(`Window.AgentLimit`, `Msg.AgentLimits`; `internal/mirrorhost/limits.go`). A Codex
+account is its home directory, with the limit's own id beside it, because one model can
+have a limit of its own; an opencode one is the provider and model. A window whose
+account is not known is held by its own failed turn alone. A reset time is only what the
+session file states or, for opencode, the wait the provider named.
+
+**Subagent cards** read each agent's own record: for Codex the session file whose first
+record names the window's conversation as its parent, for opencode the child session. The
+word of the parent is not needed, and an agent's own agents have no card, as in Claude
+Code.
+
 ## Decisions
 
 - **One tool set.** opencode had a smaller one because its set was left to the

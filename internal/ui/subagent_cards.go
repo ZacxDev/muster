@@ -25,7 +25,8 @@ import (
 // 🔴 THE STATE IS THE HOST'S, NEVER DERIVED HERE. The host applies the one
 // status rule (internal/ccsubagents' State) and sends the result; a
 // card with no summary yet says "starting", whatever its call's tool_result
-// says — a background agent's result is only its launch.
+// says — a background agent's result is only its launch — but for a call that failed:
+// it started nothing.
 //
 // The card is a <details> whose <summary> (id <card>-s) is redrawn alone when a
 // summary moves, so an opened card keeps its tail; the page's script fills the
@@ -60,6 +61,14 @@ func subagentCallOf(ev cctranscript.Event) subagentCall {
 		c.description = ev.Target
 	}
 	return c
+}
+
+// stateAlone is the card's state while the host says nothing of an agent.
+func (c subagentCall) stateAlone() string {
+	if c.result != nil && !c.result.ToolOK {
+		return mirror.SubagentFailed
+	}
+	return subagentStarting
 }
 
 // The card states the page draws, beyond the host's three.
@@ -103,7 +112,7 @@ func pad2(n int) string {
 
 // subagentSummary is a card's <summary>: what is redrawn as the agent moves.
 func subagentSummary(id string, c subagentCall, s *mirror.Subagent, badge g.Node) g.Node {
-	desc, typ, state, last := c.description, c.agentType, subagentStarting, ""
+	desc, typ, state, last := c.description, c.agentType, c.stateAlone(), ""
 	var started, ended int64
 	background := false
 	if s != nil {
@@ -155,7 +164,7 @@ func subagentSummary(id string, c subagentCall, s *mirror.Subagent, badge g.Node
 // subagentCard is a whole card: its summary, the tail the page fills while it
 // is open, and the call's result once it has one.
 func subagentCard(id string, c subagentCall, s *mirror.Subagent, badge g.Node) g.Node {
-	state, agent := subagentStarting, ""
+	state, agent := c.stateAlone(), ""
 	if s != nil {
 		state, agent = s.State, s.Agent
 	}

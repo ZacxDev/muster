@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/ccsubagents"
 	"github.com/ZacxDev/muster/internal/cctranscript"
 	"github.com/ZacxDev/muster/internal/codexhost"
 	"github.com/ZacxDev/muster/internal/mirror"
@@ -67,6 +68,8 @@ type codexFollowed struct {
 	// lastAt is its newest prompt or reply (Unix ms), lastText the newest reply.
 	lastAt   int64
 	lastText string
+	// lastStep is the newest thing it did or said, on one line.
+	lastStep string
 }
 
 // The first read of a file for its state: how much of its end is searched for
@@ -183,7 +186,7 @@ func (c *codexFollowed) read(path string, meta codexhost.Meta) error {
 		if err != nil {
 			return err
 		}
-		c.w, c.info, c.off, c.lastAt, c.lastText = w, st, next, 0, ""
+		c.w, c.info, c.off, c.lastAt, c.lastText, c.lastStep = w, st, next, 0, "", ""
 		c.observe(lines)
 		return nil
 	}
@@ -203,6 +206,9 @@ func (c *codexFollowed) read(path string, meta codexhost.Meta) error {
 
 func (c *codexFollowed) observe(lines []cctranscript.Line) {
 	for _, ev := range cctranscript.Flatten(lines) {
+		if s, ok := codexStep(ev); ok {
+			c.lastStep = ccsubagents.StepLine(s)
+		}
 		switch ev.Kind {
 		case cctranscript.KindPrompt:
 			c.lastAt = max(c.lastAt, ev.PromptAt)
