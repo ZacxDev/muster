@@ -165,6 +165,8 @@ func TestEveryPlaceThatNamesARuntimeIsListed(t *testing.T) {
 		"internal/mirror/hub.go hostConn.target ×1",
 		"internal/mirror/hub.go hostConn.targetRuntime ×1",
 		"internal/mirror/runtime.go (declarations) ×7",
+		// A session key with no runtime's prefix is Claude Code's.
+		"internal/mirror/runtime.go RuntimeOfKey ×1",
 		"internal/mirror/transcript.go hostConn.claudeWaiting ×1",
 		// (boundTurnError asks RuntimeSpec.TurnErrors now: Claude Code and
 		// opencode both report how a turn ended.)

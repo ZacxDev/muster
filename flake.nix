@@ -224,7 +224,7 @@
       # here with the value nix printed for the first fetch that actually
       # succeeded, and the `nix` CI job added with this change is what will
       # contradict it next time.
-      goVendorHash = "sha256-bkzAFe+ltCmYhQlYFUN8A5zjGpXUc481KLqim5sx5kI=";
+      goVendorHash = "sha256-MUgmt4l4FziEFt0/reRMBYX8q1ywrXthP3ScVJe7yOs=";
 
       # goCheckPhase builds a check phase for one of this flake's Go
       # derivations. `testPaths` is the package pattern `go test` is given.
