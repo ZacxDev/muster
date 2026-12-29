@@ -856,8 +856,8 @@ export const askStepUpGotruePort = Number(process.env.MUSTER_E2E_ASKSTEPUP_GOTRU
 export const navInPlacePort = port + 940;
 // tests/codex-view.spec.ts: a Codex window's read-only rendered view — its own
 // server (mirror plugin on) and one mirrored host reading a session file the
-// spec writes. +950: clear of the blocks above.
-export const codexViewPort = port + 950;
+// spec writes. +958: clear of the blocks above.
+export const codexViewPort = port + 958;
 // tests/codex-send.spec.ts: sending to a Codex window through its queue — its own
 // server (mirror plugin on, a 1 s send-queue idle) and one mirrored host opted in
 // to it. +960: clear of the blocks above.
