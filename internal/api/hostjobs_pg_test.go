@@ -237,7 +237,17 @@ func (f *jobsFixture) notices(t *testing.T, job, host string) []attention.Ask {
 // pass for any extra one, and answers them all.
 func (f *jobsFixture) noticesSettled(t *testing.T, job, host string, n int) []attention.Ask {
 	t.Helper()
-	jobsEventually(t, strconv.Itoa(n)+" item(s) for job "+job, func() bool { return len(f.notices(t, job, host)) >= n })
+	jobsEventually(t, strconv.Itoa(n)+" item(s) for job "+job, func() bool {
+		// An item is filed first and recorded on its run just after: until
+		// then its buttons answer 404 and a success does not withdraw it.
+		recorded := 0
+		for _, a := range f.notices(t, job, host) {
+			if _, err := f.srv.hostJobs.RunByNotice(f.ownerCtx(), a.ID); err == nil {
+				recorded++
+			}
+		}
+		return recorded >= n
+	})
 	time.Sleep(150 * time.Millisecond)
 	return f.notices(t, job, host)
 }
