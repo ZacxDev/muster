@@ -575,6 +575,7 @@ Each setting is also a flag (`-url`, `-token-file`, …). See
 | `TMUX_TMPDIR` | `/tmp` | no | tmux's own variable: where it keeps `tmux-<uid>/`. `muster-mirror` reads it, with `-tmux-socket`, to work out the socket path it records for the hook (a `TMUX_TMPDIR` that does not exist falls back to `/tmp`, as in tmux). Set it the same for the service as for the person. |
 | `XDG_STATE_HOME` | `~/.local/state` | no | Where `muster-mirror opencode-pair` looks for the opencode service's registration file (`opencode/service-prod.json`, then `opencode/service.json`), and the base of `MUSTER_MIRROR_AGENT_SPAWN_LOG`'s default. |
 | `CLAUDE_CONFIG_DIR` | `~/.claude` | no | Claude Code's config directory, where `sessions/` and `projects/` are read from, and the user's `skills/`, `commands/` and enabled plugins the composer's `/` menu lists. For a window's transcript, a Claude Code process's OWN absolute `CLAUDE_CONFIG_DIR` (from its environment) wins over this one ([mirroring.md](mirroring.md#why-a-window-opens-in-the-terminal)). `ccd` reads it too. |
+| `CODEX_HOME` | `~/.codex` | no | Codex's directory, where `-resume-spawn` looks for the session files of a closed Codex session ([mirroring.md](mirroring.md#resuming-an-ended-session--resume-spawn)). For a Codex that runs, its own `CODEX_HOME` counts, not this one. |
 
 ## muster (CLI)
 
