@@ -59,7 +59,7 @@ func focusToolDefs(fleet bool) []agents.ToolDef {
 				"only read a task is not listed), each {id, key (a task reference's own key; absent for an ordinary task), title, " +
 				"status, role (worked or created)}, the " + strconv.Itoa(fleetLinkedTasksMax) + " most recently touched at most. " +
 				"It is not a claim: a link does not say the session still holds the task (task_get shows claims). [] means no such " +
-				"link; an opencode session's is always [] today, because muster links only Claude Code sessions from claimants. " +
+				"link. " +
 				fleetFields +
 				"active_within_hours lists only recently active sessions. Sessions come newest-active first. " +
 				"Use focus_search to find one by topic. " + pagedListToolNote + sessionCardToolNote + focusUntrustedTail,

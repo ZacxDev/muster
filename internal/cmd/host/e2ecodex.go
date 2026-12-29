@@ -15,8 +15,9 @@ import (
 // (MUSTER_MIRROR_E2E_WINDOWS_FILE): MUSTER_MIRROR_E2E_CODEX_WINDOWS_FILE adds
 // Codex windows, one a line, re-read on every listing:
 //
-//	<session>|<window id>|<index>|<active 0/1>|<activity unix secs>|<session file>|<pane title>
+//	<session>|<window id>|<index>|<active 0/1>|<activity unix secs>|<session files>|<pane title>
 //
+// Several session files (a subagent's beside its root's) are parted by a ";".
 // The fake plays tmux and the process (the pane, its title, the session file the
 // TUI holds open). The binding, the status and the rendered view are the host's
 // own, over the synthetic session file the spec writes.
@@ -45,7 +46,7 @@ func codexWindowsE2E() []mirrorhost.WindowInfo {
 		activity, _ := strconv.ParseInt(f[4], 10, 64)
 		var files []string
 		if f[5] != "" {
-			files = []string{f[5]}
+			files = strings.Split(f[5], ";")
 		}
 		pane := windowFakePane(f[0], f[1])
 		ap := mirrorhost.ResolveCodexPane(e2eCodex, pane, 0, f[6], files)

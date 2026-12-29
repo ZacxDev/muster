@@ -339,7 +339,7 @@ func (s *Server) toolOutboundBatchDecide(ctx context.Context, c toolCaller, argu
 		return toolErr("arguments are {batch_id, batch_sha256, approve_ids: [draft ids]}")
 	}
 	via := plugins.DraftDecisionSource{Via: plugins.DraftViaMCP, Host: c.asker.MirrorHost, Session: c.asker.MirrorSession}
-	if mirror.ValidHost(via.Host) != nil || !mirror.ValidClaudeSession(via.Session) {
+	if mirror.ValidHost(via.Host) != nil || !mirror.ValidMCPCaller(via.Session) {
 		return toolErr("this session's host or session id is not one the mirror wire accepts")
 	}
 	res, refused := s.decideBatchAs(ctx, in.BatchID, plugins.BatchDecision{BatchSHA256: in.BatchSHA256, Approve: *in.ApproveIDs, Via: via})

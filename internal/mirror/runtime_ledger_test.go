@@ -132,6 +132,8 @@ func TestEveryPlaceThatNamesARuntimeIsListed(t *testing.T) {
 		// The chief's stall nudges judge opencode's and Codex's panes — and only
 		// those of the non-Claude runtimes — by the owner's choice (chief_nudge.go).
 		"internal/api/chief_nudge.go nudgeWindowKey ×2",
+		// A caller of the mirror door that names no runtime is Claude Code's.
+		"internal/api/mirror_mcp.go Server.handleMirrorMCP ×1",
 		// The queue's per-runtime words: Claude Code's, opencode's (the
 		// opencode API send, docs/design/opencode-first-class.md) and Codex's.
 		"internal/api/send_queue.go (declarations) ×3",
@@ -152,11 +154,6 @@ func TestEveryPlaceThatNamesARuntimeIsListed(t *testing.T) {
 		"internal/mirror/hub.go Hub.Hosts ×2",
 		"internal/mirror/hub.go hostConn.target ×1",
 		"internal/mirror/hub.go hostConn.targetRuntime ×1",
-		// An MCP caller that is an opencode session is named by its opencode
-		// session's key, and only an opencode window runs it
-		// (mcpcaller.go, the mirrored sessions' MCP door's one window rule).
-		"internal/mirror/mcpcaller.go Window.RunsMCPCaller ×1",
-		"internal/mirror/mcpcaller.go openCodeSpec ×1",
 		"internal/mirror/opencode_answer.go Hub.AnswerOpenCodeAsk ×2",
 		"internal/mirror/opencode_answer.go Hub.relayOpenCodeAnswer ×1",
 		// An opencode question's whole form (opencode_form.go): opencode's
@@ -181,10 +178,6 @@ func TestEveryPlaceThatNamesARuntimeIsListed(t *testing.T) {
 		"internal/mirrorhost/codex.go CodexSource.resolve ×1",
 		"internal/mirrorhost/codex.go codexRuntime.Name ×1",
 		"internal/mirrorhost/codex_stream.go hostSide.codexWindow ×1",
-		// A tool call from opencode — to the preview tools or muster's — names
-		// its session in opencode's own _meta key, so only an opencode pane's
-		// session can match it (mcpproxy.go, "AN OPENCODE CALLER").
-		"internal/mirrorhost/mcpproxy.go MCPProxy.openCodeBinding ×1",
 		"internal/mirrorhost/opencode.go ResolveOpenCodePaneStarted ×1",
 		"internal/mirrorhost/opencode.go openCodeRuntime.LocatePanes ×1",
 		"internal/mirrorhost/opencode_asks.go hostSide.answerOpenCode ×1",

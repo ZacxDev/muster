@@ -1,39 +1,15 @@
 package mirrorhost
 
 import (
-	"encoding/json"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-
-	"github.com/ZacxDev/muster/internal/mirror"
 )
 
-// blocks_path, audit round 1: an opencode session's is refused (it has no
-// Claude Code working directory this proxy reads), and a call routed to
-// another muster instance by its instance argument has its file read HERE
-// first, as the primary's call does.
-
-// TestAnOpenCodeSessionsBlocksPathIsRefused: the refusal names opencode, and
-// nothing is forwarded — even with a good file in the session's directory.
-func TestAnOpenCodeSessionsBlocksPathIsRefused(t *testing.T) {
-	d := newOCAttachDirs(t)
-	if err := os.WriteFile(filepath.Join(d.alpha, "page.json"), []byte(fileBlocks), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	f, srv := newFakeMusterForAsk(t)
-	b, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": map[string]any{"name": "page_create",
-		"arguments": map[string]any{"title": "T", "blocks_path": "page.json"}, "_meta": map[string]any{mirror.OpenCodeSessionMeta: "ses_alpha"}}})
-	text := toolErrorText(t, postBody(t, ocAttachProxy(srv.URL, d), ocHeaders(), string(b)))
-	if !strings.Contains(text, "blocks_path from an opencode session is not supported") {
-		t.Errorf("the opencode refusal: %q", text)
-	}
-	if len(f.calls) != 0 {
-		t.Errorf("%d call(s) forwarded", len(f.calls))
-	}
-}
+// blocks_path, audit round 1: a call routed to another muster instance by its
+// instance argument has its file read HERE first, as the primary's call does.
 
 // TestARoutedCallsBlocksPathIsReadHereFirst: page_create with instance "la"
 // reaches la with blocks holding the file's contents and no blocks_path; a

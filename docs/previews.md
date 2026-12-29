@@ -128,6 +128,9 @@ host) and [configuration.md](configuration.md#muster-server-optional-features)
    names, and fails with `no_window` when no window shows it
    ([attention.md](attention.md#opencode-sessions)). Restart opencode's
    service after adding it: it reads its MCP config once.
+   **Codex** takes the entry muster's own tools have
+   ([mirroring.md](mirroring.md#codex-and-musters-tools)), named `preview` and with
+   the path `/preview-mcp`.
 
 ```json
 {

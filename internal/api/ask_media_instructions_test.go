@@ -10,6 +10,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/attention"
+	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/uploads"
 	"github.com/ZacxDev/muster/internal/uploads/uploadstest"
 )
@@ -104,12 +105,12 @@ func TestWhileUploadsAreOffNoAttachmentTextIsOffered(t *testing.T) {
 	}
 	// The mirrored sessions' paragraph: no attachment line either way of
 	// runtime while uploads are off; each runtime's has it while they are on.
-	for _, oc := range []bool{false, true} {
-		if got := s.mirrorAttentionInstructionFor(oc); strings.Contains(got, "attach") {
-			t.Errorf("mirrored (opencode %v) with uploads off: %s", oc, got)
+	for _, rt := range mirror.Runtimes() {
+		if got := s.mirrorAttentionInstructionFor(rt); strings.Contains(got, "attach") {
+			t.Errorf("mirrored (%s) with uploads off: %s", rt.Kind, got)
 		}
-		if got := attachTextServer(t, true).mirrorAttentionInstructionFor(oc); !strings.Contains(got, "pass attachments:") {
-			t.Errorf("mirrored (opencode %v) with uploads on: %s", oc, got)
+		if got := attachTextServer(t, true).mirrorAttentionInstructionFor(rt); !strings.Contains(got, "pass attachments:") {
+			t.Errorf("mirrored (%s) with uploads on: %s", rt.Kind, got)
 		}
 	}
 

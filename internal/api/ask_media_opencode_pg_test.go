@@ -89,7 +89,7 @@ func TestAMirroredOpenCodeSessionsFileGoesFromItsHostIntoItsAsk(t *testing.T) {
 			"params": map[string]any{"name": attentionAskTool, "arguments": args, "_meta": map[string]any{mirror.OpenCodeSessionMeta: "ses_launch"}}})
 		r := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(string(raw)))
 		r.Header.Set("Authorization", "Bearer local-secret")
-		r.Header.Set(mirrorhost.MCPClientHeader, mirrorhost.MCPClientOpenCode)
+		r.Header.Set(mirrorhost.MCPClientHeader, "opencode")
 		w := httptest.NewRecorder()
 		proxy.ServeHTTP(w, r)
 		var reply struct {
@@ -184,17 +184,17 @@ func TestTheAskUploadRouteNamesAnOpenCodeSessionByTheDoorsRule(t *testing.T) {
 		h    map[string]string
 		want int
 	}{
-		"opencode key and marker":       {map[string]string{mirrorAgentSessionHeader: "opencode:ses_launch", mirrorClientHeader: mirrorClientOpenCode}, http.StatusCreated},
+		"opencode key and marker":       {map[string]string{mirrorAgentSessionHeader: "opencode:ses_launch", mirrorClientHeader: "opencode"}, http.StatusCreated},
 		"opencode key, no marker":       {map[string]string{mirrorAgentSessionHeader: "opencode:ses_title"}, http.StatusCreated},
 		"a Claude session":              {map[string]string{mirrorSessionHeader: focusSID}, http.StatusCreated},
 		"opencode key in Claude header": {map[string]string{mirrorSessionHeader: "opencode:ses_launch"}, http.StatusForbidden},
 		"key beside a Claude session":   {map[string]string{mirrorAgentSessionHeader: "opencode:ses_launch", mirrorSessionHeader: focusSID}, http.StatusForbidden},
-		"marker with a Claude session":  {map[string]string{mirrorClientHeader: mirrorClientOpenCode, mirrorSessionHeader: focusSID}, http.StatusForbidden},
-		"marker, no key":                {map[string]string{mirrorClientHeader: mirrorClientOpenCode}, http.StatusForbidden},
-		"a Claude id as the agent key":  {map[string]string{mirrorAgentSessionHeader: focusSID, mirrorClientHeader: mirrorClientOpenCode}, http.StatusForbidden},
-		"a key no window sends to":      {map[string]string{mirrorAgentSessionHeader: "opencode:ses_view", mirrorClientHeader: mirrorClientOpenCode}, http.StatusForbidden},
-		"a key two windows show":        {map[string]string{mirrorAgentSessionHeader: "opencode:ses_twice", mirrorClientHeader: mirrorClientOpenCode}, http.StatusForbidden},
-		"a key no window shows":         {map[string]string{mirrorAgentSessionHeader: "opencode:ses_gone", mirrorClientHeader: mirrorClientOpenCode}, http.StatusForbidden},
+		"marker with a Claude session":  {map[string]string{mirrorClientHeader: "opencode", mirrorSessionHeader: focusSID}, http.StatusForbidden},
+		"marker, no key":                {map[string]string{mirrorClientHeader: "opencode"}, http.StatusForbidden},
+		"a Claude id as the agent key":  {map[string]string{mirrorAgentSessionHeader: focusSID, mirrorClientHeader: "opencode"}, http.StatusForbidden},
+		"a key no window sends to":      {map[string]string{mirrorAgentSessionHeader: "opencode:ses_view", mirrorClientHeader: "opencode"}, http.StatusForbidden},
+		"a key two windows show":        {map[string]string{mirrorAgentSessionHeader: "opencode:ses_twice", mirrorClientHeader: "opencode"}, http.StatusForbidden},
+		"a key no window shows":         {map[string]string{mirrorAgentSessionHeader: "opencode:ses_gone", mirrorClientHeader: "opencode"}, http.StatusForbidden},
 	} {
 		if got := post(c.h); got != c.want {
 			t.Errorf("%s: %d, want %d", name, got, c.want)
@@ -203,7 +203,7 @@ func TestTheAskUploadRouteNamesAnOpenCodeSessionByTheDoorsRule(t *testing.T) {
 	// The take-back, by the same rule: refused for the key in the Claude
 	// header (the upload stays live), done for the key in its own header.
 	rec := f.call(t, http.MethodPost, "/mirror/ask-attachments?filename=y.png", strings.NewReader(string(askMediaPNG)),
-		map[string]string{"Authorization": auth, mirrorAgentSessionHeader: "opencode:ses_launch", mirrorClientHeader: mirrorClientOpenCode})
+		map[string]string{"Authorization": auth, mirrorAgentSessionHeader: "opencode:ses_launch", mirrorClientHeader: "opencode"})
 	var r struct {
 		ID string `json:"id"`
 	}
@@ -217,7 +217,7 @@ func TestTheAskUploadRouteNamesAnOpenCodeSessionByTheDoorsRule(t *testing.T) {
 		t.Fatalf("after a refused take-back: %+v %v", u, err)
 	}
 	if rec := f.call(t, http.MethodDelete, "/mirror/ask-attachments/"+r.ID, nil,
-		map[string]string{"Authorization": auth, mirrorAgentSessionHeader: "opencode:ses_launch", mirrorClientHeader: mirrorClientOpenCode}); rec.Code != http.StatusNoContent {
+		map[string]string{"Authorization": auth, mirrorAgentSessionHeader: "opencode:ses_launch", mirrorClientHeader: "opencode"}); rec.Code != http.StatusNoContent {
 		t.Fatalf("the opencode session's take-back: %d %s", rec.Code, rec.Body)
 	}
 	if u, err := f.srv.ext.Uploads.Store.Get(asUser(1), r.ID); err != nil || !u.Revoked() {

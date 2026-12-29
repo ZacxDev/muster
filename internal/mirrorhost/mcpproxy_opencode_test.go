@@ -13,8 +13,8 @@ import (
 	"github.com/ZacxDev/muster/internal/mirror"
 )
 
-// AN OPENCODE CALLER OF /preview-mcp (mcpproxy.go, "AN OPENCODE CALLER OF THE
-// PREVIEW TOOLS"): opencode's one shared service cannot name a pane, so its
+// AN OPENCODE CALLER OF /preview-mcp (mcpproxy_caller.go, "A CALLER THAT NAMES
+// ITS OWN SESSION"): opencode's one shared service cannot name a pane, so its
 // requests carry X-Muster-Client: opencode and each tools/call names its
 // session in params._meta["ai.opencode/sessionID"]; the call is bound to the
 // ONE window showing that session (or its nearest ancestor), and fails closed
@@ -60,7 +60,7 @@ func ocProxy(base string) *MCPProxy {
 // ocHeaders is what opencode's MCP entry sends: the secret and the static
 // client header — no pane, no tmux server (the service is in none).
 func ocHeaders() map[string]string {
-	return map[string]string{"Authorization": "Bearer " + proxySecret, MCPClientHeader: MCPClientOpenCode}
+	return map[string]string{"Authorization": "Bearer " + proxySecret, MCPClientHeader: "opencode"}
 }
 
 func ocRequest(hdr map[string]string) *http.Request {
@@ -137,7 +137,7 @@ func TestPaneHeadersDecideUnlessTheCallerIsOpenCode(t *testing.T) {
 		t.Fatalf("Claude Code headers alone: %q, %v; want @1", got, err)
 	}
 	both := caller("%7")
-	both[MCPClientHeader] = MCPClientOpenCode
+	both[MCPClientHeader] = "opencode"
 	if got, err := p.CallerWindow(ocRequest(both), "ses_launch"); err != nil || got != "@3" {
 		t.Fatalf("an opencode caller with pane headers: %q, %v; want its session's @3", got, err)
 	}
@@ -240,12 +240,12 @@ func TestAnOpenCodeCallToMusterIsBoundToItsSession(t *testing.T) {
 		t.Fatalf("tools/list reached muster %d time(s)", up.n())
 	}
 	first := up.calls[0]
-	if first.Header.Get(MCPClientHeader) != MCPClientOpenCode || first.Header.Get(MCPSessionHeader) != "" || first.Header.Get(MCPAgentSessionHeader) != "" {
+	if first.Header.Get(MCPClientHeader) != "opencode" || first.Header.Get(MCPSessionHeader) != "" || first.Header.Get(MCPAgentSessionHeader) != "" {
 		t.Fatalf("tools/list forwarded with client %q, session %q, agent session %q", first.Header.Get(MCPClientHeader),
 			first.Header.Get(MCPSessionHeader), first.Header.Get(MCPAgentSessionHeader))
 	}
 	withPanes := caller("%7")
-	withPanes[MCPClientHeader] = MCPClientOpenCode
+	withPanes[MCPClientHeader] = "opencode"
 	for i, c := range []struct {
 		hdr       map[string]string
 		sid, want string
@@ -260,7 +260,7 @@ func TestAnOpenCodeCallToMusterIsBoundToItsSession(t *testing.T) {
 		}
 		r := up.calls[up.n()-1]
 		if up.n() != i+2 || r.Header.Get(MCPAgentSessionHeader) != c.want || r.Header.Get(MCPSessionHeader) != "" ||
-			r.Header.Get(MCPClientHeader) != MCPClientOpenCode || r.Header.Get("Authorization") != "Bearer "+proxyToken {
+			r.Header.Get(MCPClientHeader) != "opencode" || r.Header.Get("Authorization") != "Bearer "+proxyToken {
 			t.Fatalf("session %q forwarded as agent %q, claude %q, client %q (%d calls); want agent %q, no claude session",
 				c.sid, r.Header.Get(MCPAgentSessionHeader), r.Header.Get(MCPSessionHeader), r.Header.Get(MCPClientHeader), up.n(), c.want)
 		}
@@ -278,7 +278,7 @@ func TestAnOpenCodeCallToMusterNoWindowShowsFailsClosed(t *testing.T) {
 	up, srv := newUpstream(t, jsonAnswer(musterTools))
 	p := ocProxy(srv.URL)
 	withPanes := caller("%7")
-	withPanes[MCPClientHeader] = MCPClientOpenCode
+	withPanes[MCPClientHeader] = "opencode"
 	for _, hdr := range []map[string]string{ocHeaders(), withPanes} {
 		for sid, why := range map[string]string{
 			"":               "names no session",

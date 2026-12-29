@@ -983,6 +983,24 @@ under "Agent ask tool" and "Ask cards" in
 A line they add to `~/.config/muster-mirror/env` is kept when Step 2 runs
 again.
 
+**Per machine: muster's tools in Codex.** Only if the person uses Codex, and ask
+first: it changes their own Codex configuration. With the agent ask tool's endpoint
+on (its step 1), add this to `~/.codex/config.toml`. `muster doctor`'s `codex-mcp`
+line prints it with this machine's address and the secret's `<path>` filled in;
+never write the secret itself there:
+
+```toml
+[mcp_servers.muster]
+url = "http://127.0.0.1:47823/mcp"
+http_headers = { "X-Muster-Client" = "codex" }
+http_headers_helper = "printf '{\"Authorization\":\"Bearer %s\"}' \"$(cat '<path>')\""
+tool_timeout_sec = 660
+```
+
+They start Codex again, and `muster doctor` then says `Codex has muster's tools`.
+What each line does, and which tools to let run without asking, is in
+<https://github.com/ZacxDev/muster/blob/main/docs/mirroring.md#codex-and-musters-tools>.
+
 **If this fails:**
 - `up --wait` fails with the new profile: `mi_logs --tail=80 <service>`.
   Each one names the `.env` line it is missing.

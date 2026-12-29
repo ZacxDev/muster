@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ZacxDev/muster/internal/attention"
+	"github.com/ZacxDev/muster/internal/mirror"
 )
 
 // TestADeliveredAnswerStaysInsideItsFence: an answer (and a question) carrying
@@ -106,6 +107,13 @@ const (
 	// wantMirrorOpenCodeAttentionFiles is opencode's while uploads are on.
 	wantMirrorOpenCodeAttentionFiles = wantMirrorOpenCodeAttention + ` ` +
 		`To show files (a screenshot, a log), pass attachments: [paths in your working directory].`
+	wantMirrorCodexAttention = `If work remains that you are authorized to do, keep going. ` +
+		`If a decision is your owner's — a choice, an approval, a missing fact — call attention_ask{question, options?}: ` +
+		`it reaches your owner in muster's Attention view and on their phone. ` +
+		`Then call attention_wait{id} (repeat it while it answers "pending") until it returns the answer, then continue. ` +
+		`A question your own tools put in the terminal does not reach them there. ` +
+		`Never end your turn on an offer, a menu of next steps, or a question typed into the chat. ` +
+		`When you call attention_ask: Give context{one short line: why you are asking now and what the answer unblocks} with the question.`
 )
 
 // normInstruction collapses every whitespace run to one space, so a pin
@@ -116,13 +124,15 @@ func normInstruction(s string) string { return strings.Join(strings.Fields(s), "
 // runtime's paragraph whole.
 func TestAMirroredSessionIsToldToKeepGoingAndAskWithItsOwnQuestionTool(t *testing.T) {
 	for _, c := range []struct {
-		name     string
-		openCode bool
-		files    bool
-		want     string
-	}{{"claude code", false, false, wantMirrorClaudeCodeAttention}, {"claude code, uploads on", false, true, wantMirrorClaudeCodeAttentionFiles},
-		{"opencode", true, false, wantMirrorOpenCodeAttention}, {"opencode, uploads on", true, true, wantMirrorOpenCodeAttentionFiles}} {
-		if got := normInstruction(mirrorAttentionInstructionFor(c.openCode, c.files)); got != normInstruction(c.want) {
+		name    string
+		runtime string
+		files   bool
+		want    string
+	}{{"claude code", "claude", false, wantMirrorClaudeCodeAttention}, {"claude code, uploads on", "claude", true, wantMirrorClaudeCodeAttentionFiles},
+		{"opencode", "opencode", false, wantMirrorOpenCodeAttention}, {"opencode, uploads on", "opencode", true, wantMirrorOpenCodeAttentionFiles},
+		{"Codex", "codex", false, wantMirrorCodexAttention}} {
+		rt, _ := mirror.LookupRuntime(c.runtime)
+		if got := normInstruction(mirrorAttentionInstructionFor(rt, c.files)); got != normInstruction(c.want) {
 			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)
 		}
 	}

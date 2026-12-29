@@ -55,6 +55,9 @@ type fakeSystem struct {
 	tmux      bool
 	tmuxV     string // `tmux -V`'s stdout; "" = "tmux 3.4\n"
 	qrencode  bool
+	codex     string // `codex --version`'s stdout; "" = no `codex` on PATH
+	codexMCP  string // `codex mcp list --json`'s; "" = it fails
+	codexSees int    // how many tools the local endpoint gives Codex
 	claude    bool   // a `claude` on PATH
 	who       string // `who`'s stdout (this user is "me")
 	whoErr    bool   // ... and whether it fails
@@ -88,12 +91,23 @@ func (f *fakeSystem) sys() doctorSystem {
 				return "/usr/bin/qrencode", nil
 			case name == "claude" && f.claude:
 				return "/usr/bin/claude", nil
+			case name == "codex" && f.codex != "":
+				return "/usr/bin/codex", nil
 			case name == "systemctl" && !f.noSystemctl:
 				return "/usr/bin/systemctl", nil
 			}
 			return "", errors.New("not found")
 		},
 		systemdBooted: func() bool { return !f.notBooted },
+		mcpTools: func(_ context.Context, listen, _, client string) (int, error) {
+			f.mu.Lock()
+			f.runs = append(f.runs, "tools/list "+listen+" as "+client)
+			f.mu.Unlock()
+			if f.codexSees < 0 {
+				return 0, errors.New("connection refused")
+			}
+			return f.codexSees, nil
+		},
 		run: func(_ context.Context, name string, args ...string) (string, error) {
 			f.mu.Lock()
 			f.runs = append(f.runs, name+" "+strings.Join(args, " "))
@@ -116,6 +130,14 @@ func (f *fakeSystem) sys() doctorSystem {
 				return "tmux 3.4\n", nil
 			case "/usr/bin/qrencode":
 				return "QRBLOCKS:" + args[len(args)-1] + "\n", nil
+			case "/usr/bin/codex":
+				if args[0] == "--version" {
+					return f.codex + "\n", nil
+				}
+				if f.codexMCP == "" {
+					return "", errors.New("exit status 1")
+				}
+				return f.codexMCP, nil
 			case "who":
 				if f.whoErr { // realRun hands back what the command printed, with the error
 					return f.who, errors.New("exit status 1")
@@ -424,7 +446,9 @@ type doctorOpts struct {
 	// attemptCode, when set, is written where muster-mirror leaves its
 	// attempt code (internal/mirrorpath's default, under XDG_CONFIG_HOME).
 	attemptCode string
-	extra       []string
+	// prepare, when set, adds to the test's home directory before the run.
+	prepare func(home string)
+	extra   []string
 	// stdout and stderr, when set, are the streams instead of buffers (the
 	// result's stdout/stderr are then empty: the caller reads its files).
 	stdout, stderr io.Writer
@@ -550,6 +574,9 @@ func runDoctorAgainst(t *testing.T, m *fakeMuster, fs *fakeSystem, o doctorOpts)
 			_ = os.WriteFile(filepath.Join(dir, ".claude", "settings.json"),
 				[]byte(`{"hooks":{"PreToolUse":[{"matcher":`+strconv.Quote(m)+`,"hooks":[{"type":"command","command":"muster-mirror ask","timeout":10}]}]}}`), 0o600)
 		}
+	}
+	if o.prepare != nil {
+		o.prepare(dir)
 	}
 	args = append(args, "--mirror-env", mirrorEnv)
 	args = append(args, o.extra...)

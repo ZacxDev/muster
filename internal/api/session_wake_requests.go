@@ -62,7 +62,7 @@ func (s *Server) wakeOfficerItemRequester(ctx context.Context, d plugins.Draft) 
 	if err != nil {
 		return "", "", 0, false
 	}
-	host, sess, ok = wakeClaudeTarget(h, sid)
+	host, sess, ok = wakeTarget(h, sid)
 	return host, sess, *d.OfficerItemID, ok
 }
 
@@ -299,7 +299,7 @@ func wakeForStepUp(a attention.Ask, decision, toolRefusal string) (sessionwake.N
 	if _, listed := hostStepUpTools[a.StepUp.Tool]; !listed {
 		return sessionwake.New{}, false
 	}
-	host, sess, ok := wakeClaudeTarget(a.StepUp.RaisedByHost, a.StepUp.RaisedBySession)
+	host, sess, ok := wakeTarget(a.StepUp.RaisedByHost, a.StepUp.RaisedBySession)
 	if !ok {
 		return sessionwake.New{}, false
 	}

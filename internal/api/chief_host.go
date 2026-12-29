@@ -376,7 +376,7 @@ func (s *Server) hostChiefCaller(ctx context.Context, host string, c toolCaller)
 	// no opencode, agent or other-host caller that could also carry the
 	// recorded Claude session, and the store never records a refusal beside a
 	// window. They keep a future caller shape from binding.
-	if c.remote || c.openCodeSession() || c.agent != nil || c.asker.MirrorHost != host {
+	if c.remote || c.notClaudeCode() || c.agent != nil || c.asker.MirrorHost != host {
 		return agents.Agent{}, false
 	}
 	a, rec, ok := s.hostChiefOf(ctx, host)

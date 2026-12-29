@@ -49,6 +49,11 @@ type CodexPane struct {
 	// Started is when the process started, Unix ms; 0 when unknown. A turn the
 	// file leaves open from before it died with an earlier process.
 	Started int64
+	// Cwd is where the bound session started, as its own file says.
+	Cwd string
+	// Parents is each subagent whose file the process holds open, and the thread
+	// that spawned it: how a subagent's tool call finds this window.
+	Parents map[string]string
 }
 
 // codexRuntime is Codex behind the runtime interface: it DETECTS a Codex TUI on
@@ -199,6 +204,11 @@ func (s *CodexSource) resolve(paneID string, pid int, started int64, title strin
 			continue // being created: the next listing reads it
 		case merr != nil || !mirror.ValidAgentSession(m.ThreadID):
 			err = codexhost.ErrNotSession
+		case m.Subagent:
+			if ap.Codex.Parents == nil {
+				ap.Codex.Parents = map[string]string{}
+			}
+			ap.Codex.Parents[m.ThreadID] = m.ParentID
 		case m.Root:
 			// A resumed thread can have a second file with the same id: the one
 			// that continues the other is where it goes on.
@@ -230,6 +240,7 @@ func (s *CodexSource) resolve(paneID string, pid int, started int64, title strin
 		ap.Note = NoteCodexSeveral
 		return ap
 	}
+	ap.Codex.Cwd = roots[ap.Gen].meta.Cwd
 	s.attach(&ap)
 	return ap
 }

@@ -1,6 +1,7 @@
 package mirror
 
 import (
+	"encoding/json"
 	"regexp"
 	"slices"
 	"strings"
@@ -39,7 +40,8 @@ type RuntimeSpec struct {
 	// Name is the runtime's wire name (RuntimeClaude, RuntimeOpenCode,
 	// RuntimeCodex).
 	Name string
-	// Kind is what a list names a window of it (SessionView.Kind).
+	// Kind is what a list names a window of it (SessionView.Kind), and what a
+	// sentence calls the runtime.
 	Kind string
 	// Caps is what muster can do with its windows.
 	Caps Capabilities
@@ -95,6 +97,29 @@ type RuntimeSpec struct {
 	// written for, "" none) to window w of it, nil when it may go. nil: its
 	// messages are never pinned.
 	ShownRefusal func(w Window, shown string) error
+	// CallSession reads, from a tools/call's params, the session the runtime's
+	// own MCP client says is calling (mcpcaller.go), and CallSessionField names
+	// where, for a refusal. nil: its callers are found by their pane (Claude
+	// Code).
+	CallSession      func(params json.RawMessage) string
+	CallSessionField string
+	// DefaultWait is how long attention_wait holds a call of its sessions that
+	// names no time, so the call ends before the runtime's own limit on one
+	// does. 0: muster's own default.
+	DefaultWait time.Duration
+	// BindsCalls reports whether a call from the session w shows may be bound to
+	// w. nil: whenever its host names that session.
+	BindsCalls func(w Window) bool
+	// QuestionTool is its built-in tool for asking the person at it, when what
+	// that tool asks reaches the owner in muster. "": it does not, so its
+	// sessions are told to ask with attention_ask.
+	QuestionTool string
+	// Wakes: muster types its own line (an answer that came while nobody waited
+	// for it, a decision on a draft) into an idle session of it
+	// (internal/sessionwake). Off, the session reads its answer with
+	// attention_wait. Turning it on needs the send queue to reach the runtime's
+	// windows; nothing else is Claude Code's.
+	Wakes bool
 }
 
 // RuntimeOpenCode: opencode v2 (docs/design/opencode.md). A host whose pane
@@ -123,12 +148,16 @@ const RuntimeOpenCode = "opencode"
 // message is refused (NoSend, and the host's paste guard).
 const RuntimeCodex = "codex"
 
+// codexDefaultWait stays under Codex's own limit on one tool call, 60 s unless
+// its config's tool_timeout_sec says otherwise.
+const codexDefaultWait = 50 * time.Second
+
 // runtimes is every runtime muster knows, Claude Code first.
 var runtimes = []RuntimeSpec{
 	{
 		Name: RuntimeClaude, Kind: KindClaudeCode,
 		Caps:       Capabilities{View: true, Send: true, Prompts: true},
-		TurnErrors: true, LastMessage: true,
+		TurnErrors: true, LastMessage: true, QuestionTool: "AskUserQuestion", Wakes: true,
 		// Its session is Window.ClaudeSession; a message naming none (a
 		// person's Send, an older row) goes as before.
 		ShownRefusal: func(w Window, shown string) error { return claudeShownSessionCheck(shown, w.ClaudeSession) },
@@ -154,6 +183,9 @@ var runtimes = []RuntimeSpec{
 		// Its session is Window.AgentSession; a hand-opened pane's message
 		// naming none is refused (ShownSessionCheck).
 		ShownRefusal: func(w Window, shown string) error { return ShownSessionCheck(shown, w.AgentSession, w.AgentSend) },
+		CallSession:  OpenCodeCallSession, CallSessionField: `params._meta["` + OpenCodeSessionMeta + `"]`, QuestionTool: "question",
+		// A title match its host does not send to binds no call either.
+		BindsCalls: func(w Window) bool { return w.AgentSend || w.AgentBind == AgentBindVerified },
 	},
 	{
 		Name: RuntimeCodex, Kind: KindCodex,
@@ -162,6 +194,10 @@ var runtimes = []RuntimeSpec{
 		NoSend: func() error {
 			return &PasteRefusedError{Why: PasteRefusedCodexText, Refusal: PasteRefusalCodex, Cause: ErrCodexNoSend}
 		},
+		// Its session is the one whose file the window's own process holds open,
+		// so a call that names it is bound whatever the title says.
+		CallSession: CodexCallSession, CallSessionField: "params._meta." + CodexThreadMeta,
+		DefaultWait: codexDefaultWait,
 	},
 }
 

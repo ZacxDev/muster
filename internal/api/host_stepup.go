@@ -623,10 +623,9 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 	// The session the call came from, as muster bound it (never the call's
 	// arguments): it is told how the owner settles the card
 	// (session_wake_requests.go).
-	// A bound Claude Code session only: not a dispatched agent, not muster
-	// itself, not a remote caller, not an opencode session (whose key is not a
-	// Claude session id, so wakeClaudeTarget refuses it).
-	if host, sess, ok := wakeClaudeTarget(c.asker.MirrorHost, c.asker.MirrorSession); ok && card != nil && c.agent == nil &&
+	// A bound session only: not a dispatched agent, not muster itself, not a
+	// remote caller.
+	if host, sess, ok := mirrorCallerRef(c.asker.MirrorHost, c.asker.MirrorSession); ok && card != nil && c.agent == nil &&
 		c.asker.AgentID == 0 && !c.asker.System && !c.remote {
 		card.RaisedByHost, card.RaisedBySession = host, sess
 	}

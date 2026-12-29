@@ -37,7 +37,7 @@ func TestCodexsRuntimeEntry(t *testing.T) {
 
 // TestACodexWindowOnTheList: a Codex window keeps its runtime, session, status,
 // turn error, last message and what it waits on, in words. A send is stripped. It
-// names no MCP caller, is listed as "Codex", and opens in its rendered view once its session
+// is its session's MCP caller, is listed as "Codex", and opens in its rendered view once its session
 // is known, else in the terminal, which says why.
 func TestACodexWindowOnTheList(t *testing.T) {
 	ws := mirror.NormalizeWindows([]mirror.Window{
@@ -60,8 +60,8 @@ func TestACodexWindowOnTheList(t *testing.T) {
 	if w.Pending == nil || *w.Pending != (mirror.Pending{Summary: "Command: ls", Tool: "Command", Last: "Why."}) {
 		t.Errorf("what it waits on: %+v", w.Pending)
 	}
-	if keys := w.MCPCallerKeys(); len(keys) != 0 {
-		t.Errorf("a Codex window runs the MCP callers %q; its calls are not bound yet", keys)
+	if keys := w.MCPCallerKeys(); len(keys) != 1 || keys[0] != "codex:"+cxThread {
+		t.Errorf("a Codex window runs the MCP callers %q", keys)
 	}
 	if ws[2].AgentRuntime() != "" {
 		t.Errorf("a window whose command is codex is a runtime by its command alone: %+v", ws[2])

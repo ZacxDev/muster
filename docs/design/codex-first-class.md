@@ -1,6 +1,6 @@
 # Codex as a first-class runtime, and one feature set for all three
 
-**Status: phase 1 is built; subagent cards are left for later.** Each phase changes this line when it lands,
+**Status: phases 1 and 3 are built; subagent cards are left for later.** Each phase changes this line when it lands,
 and moves its as-built facts into [mirroring.md](../mirroring.md).
 
 **Goal:** a Codex CLI window gets what a Claude Code window gets, and the gaps
@@ -117,7 +117,12 @@ Each phase is its own pull request, with tests from synthetic session files
 2. **Talk to it.** The gated send through `codex queue`, behind a host flag as
    opencode's is; the send queue, attachments and pending bubbles follow.
 3. **Give it tools.** The MCP caller identity from `_meta.threadId`, bound to
-   the listed window, and the whole tool set for every runtime.
+   the listed window, and the whole tool set for every runtime. *As built:*
+   [attention.md](../attention.md#mirrored-opencode-and-codex-sessions). Codex is
+   recognised by a header in its config, not by its client's name: only `initialize`
+   carries the name, and the tool list is asked for without it. A late answer is not
+   typed into the session yet: `RuntimeSpec.Wakes` turns that on once phase 2's send
+   reaches the queue.
 4. **Answer it.** Approvals through the `PermissionRequest` hook, and
    questions, from the Rendered view and Attention.
 5. **Start, reopen, route.** Host agents, a task page's start, reopening a
@@ -130,9 +135,9 @@ Each phase is its own pull request, with tests from synthetic session files
 
 ## Decisions
 
-- **One tool set.** opencode has a smaller one because its set was left to the
+- **One tool set.** opencode had a smaller one because its set was left to the
   owner to widen. The owner asked for parity: every runtime gets the same
-  tools, under the same step-up rules.
+  tools, under the same step-up rules, but the few that could never work there.
 - **The session files, not the app server.** A TUI runs its own server inside
   its process and opens no socket, so an app-server client would see only
   sessions started for it. The files and `codex queue` reach every session.

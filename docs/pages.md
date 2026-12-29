@@ -28,9 +28,8 @@ Off, no page tool is offered, the Pages screen answers the typed
 ## The agents' tools
 
 Offered to every dispatched agent (on its gateway turns and over `POST /mcp`)
-and to every mirrored Claude Code session (`POST /mirror/mcp`). A mirrored
-opencode session is not offered them: its set is the attention and task tools and `notify_owner`
-([attention.md](attention.md#mirrored-opencode-sessions)). A tool acts
+and to every mirrored session, Claude Code, opencode or Codex (`POST /mirror/mcp`).
+A tool acts
 only on pages its caller made: a dispatched agent on its own pages, a mirrored
 session on the pages made from its **host** (the host is what the mirror token
 proves). Any other page reads as `no such page`.
@@ -2320,8 +2319,6 @@ blocks to test a large page.
   block in it), the contract a mirrored session already has for answers, and
   you are pushed.
 - **Require the viewer's email** per link.
-- **An asset from an opencode session**: a mirrored opencode session is not
-  offered the page tools.
 - **A streamed video by default**: the stream route, its caps and the shell's
   side are built, but the frame plays a stream only once its page's policy's
   `media-src` names the stream route. No [capability](#capabilities) adds it yet

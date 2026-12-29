@@ -926,11 +926,60 @@ card. A conversation Codex continued in a new file starts there and says so.
   counted as a limit on the host's Claude Code sessions.
 - Its name, focus and search work as a Claude Code session's.
 
+Its session can use [muster's tools](#codex-and-musters-tools).
+
 muster does not send to Codex yet: the view's message box is off. The Terminal
 view's box types into it as into any program, and muster refuses every other way
 of typing into one, a Claude Code send into a pane with Codex in front of it
 included: "Not sent from here: Codex runs in this pane…". On a host with no
 `/proc` (macOS), Codex is not recognised.
+
+### Codex and muster's tools
+
+A Codex session can use muster's tools (ask you a question and wait, read and work
+your tasks, publish a page) through this machine's `muster-mirror`, as a Claude Code
+session does. First turn the endpoint on ([features.md](features.md#agent-ask-tool),
+step 1). Then add this to Codex's `config.toml` (`~/.codex/config.toml`, or under
+`CODEX_HOME`), with `<path>` the secret's path
+([Where the MCP secret is](features.md#where-the-mcp-secret-is)), and start Codex
+again. `muster doctor` prints it with your address and path filled in, and checks it.
+
+```toml
+[mcp_servers.muster]
+url = "http://127.0.0.1:47823/mcp"
+http_headers = { "X-Muster-Client" = "codex" }
+http_headers_helper = "printf '{\"Authorization\":\"Bearer %s\"}' \"$(cat '<path>')\""
+tool_timeout_sec = 660
+```
+
+- **`http_headers`** is how muster knows the caller is Codex, and so reads which
+  session is calling. Without it muster refuses the connection, and Codex reports that
+  the server is unavailable.
+- **`http_headers_helper`** reads the secret when Codex connects, so it is never in
+  `config.toml` nor on a command line. It needs a POSIX shell.
+- **`tool_timeout_sec`** lets a session wait up to ten minutes for your answer in one
+  call. Without it Codex gives up on a call after 60 seconds; muster then answers
+  "pending" at 50, and the session asks again.
+
+Codex asks in the terminal before it runs these tools, by its own approval setting.
+A question for you is no use if you must be at the terminal to let it be asked, so
+allow at least these:
+
+```toml
+[mcp_servers.muster.tools]
+attention_ask = { approval_mode = "approve" }
+attention_wait = { approval_mode = "approve" }
+track_task = { approval_mode = "approve" }
+notify_owner = { approval_mode = "approve" }
+```
+
+A tool that acts for you (starting an agent, deciding a draft) is best left to ask.
+muster's own checks on them apply either way
+([attention.md](attention.md#mirrored-opencode-and-codex-sessions)).
+
+A call works only from a Codex session shown in a mirrored window: one that
+`codex exec` runs is refused, saying so. When a window has several conversations open
+and its title does not say which it shows, its calls are refused until it does.
 
 ### opencode's token (`muster-mirror opencode-pair`)
 
@@ -1833,10 +1882,8 @@ is gone **only** when it is clean and its branch has no commit the remote lacks;
 anything else stays, logged.
 
 **How a spawned agent says it finished.** A Claude Code agent calls
-`agent_report_done` on the mirror MCP. An opencode agent is not offered it (its
-muster tools are the attention and task tools and `notify_owner` only:
-[attention.md](attention.md#mirrored-opencode-sessions)), so the host reads it
-instead: for each idle window carrying `@muster-dispatch` and
+`agent_report_done` on the mirror MCP. An opencode agent may have no entry for that
+server, so the host reads its reply, whether or not it also called the tool: for each idle window carrying `@muster-dispatch` and
 running a launcher-bound opencode session, it reads that session's final reply
 from the opencode server (once per change of the session) and sends its last
 three lines on an `outcomes` message. muster records **done** only when the

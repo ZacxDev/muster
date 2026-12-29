@@ -559,9 +559,10 @@ func (s *Server) hostOfficerMirrorTool(ctx context.Context, host string, c toolC
 		return "", false
 	}
 	instanceOnly := isOfficerTool(name) || isAgentConnectorTool(name)
-	if c.openCodeSession() {
+	if rt, _, ok := mirror.AgentMCPCaller(c.asker.MirrorSession); ok {
+		// No instance is another runtime's window (claudeCodeOnly).
 		if instanceOnly {
-			return toolErr("%s", openCodeToolRefusal(name)), true
+			return toolErr("%s", runtimeToolRefusal(rt, name)), true
 		}
 		return "", false
 	}

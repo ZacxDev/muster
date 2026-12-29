@@ -723,10 +723,10 @@ func (s *OpenCodeSource) markStaleLocked() {
 }
 
 // Ancestors is session id's parent, that one's parent, and so on — nearest
-// first, at most maxOpenCodeAncestors — from the server's session list
+// first, at most maxCallParents — from the server's session list
 // (knownSessions): how a subagent's child session, which a TUI does not show,
 // is traced to the root session its window shows (MCPProxy's
-// openCodeBinding). An id the list does not hold, or a list that cannot be
+// bindNamed). An id the list does not hold, or a list that cannot be
 // read, has none. A cycle ends the walk.
 func (s *OpenCodeSource) Ancestors(id string) []string {
 	if s == nil || !s.paired() {
@@ -742,7 +742,7 @@ func (s *OpenCodeSource) Ancestors(id string) []string {
 	}
 	seen := map[string]bool{id: true}
 	var out []string
-	for cur := parent[id]; cur != "" && !seen[cur] && len(out) < maxOpenCodeAncestors; cur = parent[cur] {
+	for cur := parent[id]; cur != "" && !seen[cur] && len(out) < maxCallParents; cur = parent[cur] {
 		seen[cur] = true
 		out = append(out, cur)
 	}

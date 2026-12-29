@@ -5,8 +5,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -21,11 +23,11 @@ import (
 // ---------------------------------------------------------------------------
 // THE MIRRORED SESSIONS' MCP DOOR: POST /mirror/mcp.
 //
-// A Claude Code session running in a mirrored tmux window is no agent row and
-// holds no muster credential. Its host's muster-mirror serves a loopback-only
+// A Claude Code, opencode or Codex session running in a mirrored tmux window is
+// no agent row and holds no muster credential. Its host's muster-mirror serves a loopback-only
 // MCP endpoint (internal/mirrorhost's MCPProxy) that forwards each call here
-// with the HOST's mirror token and the calling session's Claude session id
-// (X-Muster-Claude-Session) — so the session gets the "all agents" tools:
+// with the HOST's mirror token and the calling session (a Claude session id in
+// X-Muster-Claude-Session, or another runtime's session key: below) — so the session gets the "all agents" tools:
 // attention_ask/wait/cancel, and the task tools over the OWNER's whole board
 // (taskScopeOf: a session muster started keeps the tasks it created and its
 // own dispatch's) — plus attention_answer, the operator answering one of
@@ -91,48 +93,70 @@ import (
 // (plugin_message_route_tools.go) widen what an mmt_ reaches: docs/auth.md
 // ("Mirror tokens and session routing").
 //
-// 🔴 A MIRRORED OPENCODE SESSION GETS A NARROWER SET (openCodeMirrorTools;
-// docs/attention.md, "Mirrored opencode sessions"). Its host forwards its call
-// with the KEY of the opencode session it bound the call to
-// (X-Muster-Agent-Session, "opencode:<id>") and NO Claude session, and marks
-// all its requests X-Muster-Client: opencode. The call is believed only when
-// that host lists exactly ONE window showing that session in its active pane
-// AND sends to it (mirror.Window.RunsMCPCaller). Such a caller is offered the
-// attention tools and the task tools, nothing else: every operator power
-// (attention_answer, the decide tools, agent_destroy, chief_restart, the
-// dispatch verbs, plugin routing) and every tool built on a Claude Code
-// session (chief_ask, route_reply, agent_report_done) is refused by name: its
-// list is that set alone (serveMCP runs a listed name only), and at the call
-// whatever header carried it — by the RESOLVED caller (toolCaller.
-// openCodeSession), which the operator rules (mirroredSession) refuse too. The
-// Claude header names a Claude session id only, never an opencode key.
+// 🔴 ONE TOOL SET FOR EVERY RUNTIME (operator decision: parity between Claude
+// Code, opencode and Codex, the operator tools included; docs/attention.md,
+// "Mirrored opencode and Codex sessions"). A host forwards an opencode or Codex
+// session's call with the KEY of the session it bound the call to
+// (X-Muster-Agent-Session, "opencode:<id>", "codex:<id>") and NO Claude session,
+// and marks all its requests X-Muster-Client: <runtime>. The call is believed only
+// when that host lists exactly ONE window running that session (mirror.Window.
+// RunsMCPCaller). It is then offered every tool of this door but claudeCodeOnly's,
+// each of which could never work for it, and every gate is the Claude Code
+// caller's: the step-up cards, a session muster started, a team host, the audit
+// rows, which name the key. The Claude header names a Claude session id only,
+// never another runtime's key.
 // ---------------------------------------------------------------------------
 
 // mirrorSessionHeader carries the calling Claude Code session's id.
 const mirrorSessionHeader = "X-Muster-Claude-Session"
 
-// mirrorAgentSessionHeader carries, INSTEAD, the calling opencode session's
-// key (mirror.OpenCodeCallerKey); mirrorClientHeader: mirrorClientOpenCode
-// marks every request of an opencode caller (mirrorhost's MCPClientHeader).
+// mirrorAgentSessionHeader carries, INSTEAD, another runtime's session key
+// (mirror.RuntimeSpec.MCPCallerKey); mirrorClientHeader marks every request of
+// such a caller with its runtime's name.
 const (
 	mirrorAgentSessionHeader = "X-Muster-Agent-Session"
-	mirrorClientHeader       = "X-Muster-Client"
-	mirrorClientOpenCode     = "opencode"
+	mirrorClientHeader       = mirror.MCPClientHeader
 )
 
-// openCodeMirrorTools is the tools the door offers a mirrored opencode
-// session, by name: the attention tools — its answer is left for its
-// attention_wait, as every mirrored session's is (never typed into its pane)
-// — and the task tools, over the owner's whole board as for a Claude Code
-// session (taskScopeOf). muster_help is serveMCP's own.
-var openCodeMirrorTools = map[string]bool{
-	attentionAskTool: true, attentionWaitTool: true, attentionCancelTool: true,
-	tasksListTool: true, taskGetTool: true, taskCommentTool: true, taskSetStatusTool: true,
-	// track_task (track_task_tool.go): the session's own declared tasks.
-	trackTaskTool: true,
-	// notify_owner (notify_owner.go): an opencode agent the chief spawned on a
-	// host tells its owner it is done, as any session may.
-	notifyOwnerTool: true,
+// claudeCodeOnly is why tool name of the mirror door is not offered to a session
+// of another runtime, "" when it is. Only a tool that could never work there is
+// here; everything else is every runtime's (TestEveryMirrorToolIsConsideredForEveryRuntime
+// pins the whole door). The host chief's own tools are listed separately
+// (hostChiefToolDefs), for the same reason as an officer's: muster starts that
+// window, as Claude Code.
+func claudeCodeOnly(name string) string {
+	switch {
+	case name == routeReplyToolName:
+		return "it answers a message muster routed into the session, and muster routes messages into Claude Code sessions only"
+	case isOfficerTool(name), isAgentConnectorTool(name):
+		return "it is an officer's own, and an officer on a host is a Claude Code window muster started"
+	}
+	return ""
+}
+
+// namedMirrorCaller is the runtime of a request of a caller that is not Claude
+// Code's: marked with it, or naming a session key of it. ok false: a Claude Code
+// (or remote) caller's.
+func namedMirrorCaller(r *http.Request) (rt mirror.RuntimeSpec, key string, ok bool) {
+	key = strings.TrimSpace(r.Header.Get(mirrorAgentSessionHeader))
+	if rt, ok = mirror.MCPClientRuntime(r.Header.Get(mirrorClientHeader)); ok {
+		return rt, key, true
+	}
+	rt, _, ok = mirror.AgentMCPCaller(key)
+	return rt, key, ok
+}
+
+// runtimeCallerRefusal is why a request of runtime rt's caller, naming key and
+// the Claude session sid, names no session of it; "" when it names one.
+//
+// 🔴 FAILS CLOSED: such a caller is bound by its key alone, never beside or as a
+// Claude session, and never by another runtime's key.
+func runtimeCallerRefusal(rt mirror.RuntimeSpec, key, sid string) string {
+	if got, _, ok := mirror.AgentMCPCaller(key); sid != "" || !ok || got.Name != rt.Name {
+		return "a caller marked as " + rt.Kind + "'s is bound by its " + rt.Kind + " session (its MCP endpoint sends " +
+			mirrorAgentSessionHeader + ": " + rt.KeyPrefix + "<id>), never by a Claude session"
+	}
+	return ""
 }
 
 // ---------------------------------------------------------------------------
@@ -215,11 +239,10 @@ func remoteToolRefusal(name string) string {
 		"call it without instance, on the muster the session is mirrored to"
 }
 
-// openCodeToolRefusal is the door's answer — a sentence, for a tool error —
-// to an opencode session naming a tool of the door it is not offered.
-func openCodeToolRefusal(name string) string {
-	return name + " is not offered to a mirrored opencode session: it gets attention_ask, attention_wait, attention_cancel, the task tools and notify_owner; " +
-		"use one of your owner's Claude Code sessions for it"
+// runtimeToolRefusal is the door's answer — a sentence, for a tool error — to a
+// session of runtime rt naming a tool it is not offered (claudeCodeOnly).
+func runtimeToolRefusal(rt mirror.RuntimeSpec, name string) string {
+	return name + " is not offered to a mirrored " + rt.Kind + " session: " + claudeCodeOnly(name)
 }
 
 // mirrorHostCtxKey carries the authenticated host token through the request.
@@ -305,10 +328,10 @@ func mirrorMCPFailKey(addr, tok string) string {
 
 // mirrorSessionOf is the window of the principal's host `host` running the
 // mirrored session sid names now (mirror.Window.RunsMCPCaller: a Claude
-// session in its active pane or another pane of it — a split — or an opencode
-// caller's key in its active pane, sent to), and whether there is one: the
-// host must be online and list it. 🔴 An opencode key two windows show is
-// none: which one called is unknown.
+// session in its active pane or another pane of it — a split — or another
+// runtime's session key in its active pane), and whether there is one: the host
+// must be online and list it. 🔴 A runtime's key two windows show is none: which
+// one called is unknown.
 func (s *Server) mirrorSessionOf(ctx context.Context, host, sid string) (mirror.SessionView, bool) {
 	if s.ext.Mirror == nil || !mirror.ValidMCPCaller(sid) {
 		return mirror.SessionView{}, false
@@ -327,7 +350,7 @@ func (s *Server) mirrorSessionOf(ctx context.Context, host, sid string) (mirror.
 			}
 		}
 	}
-	if found == 0 || (found > 1 && mirror.OpenCodeMCPCaller(sid)) {
+	if _, _, named := mirror.AgentMCPCaller(sid); found == 0 || (found > 1 && named) {
 		return mirror.SessionView{}, false
 	}
 	for _, e := range mirror.Ordered(hosts) {
@@ -500,22 +523,21 @@ func (s *Server) handleMirrorMCP(w http.ResponseWriter, r *http.Request) {
 	team := authz.MustFrom(r.Context()).Team
 	disabled, off := s.mcpFeatureHooks(mirrorDoor)
 	sid := strings.TrimSpace(r.Header.Get(mirrorSessionHeader))
-	// An opencode caller (its host marks it, and names its session by KEY):
-	// the narrower set, refused by name at the call (openCodeMirrorTools).
-	agentKey := strings.TrimSpace(r.Header.Get(mirrorAgentSessionHeader))
-	openCode := agentKey != "" || strings.EqualFold(strings.TrimSpace(r.Header.Get(mirrorClientHeader)), mirrorClientOpenCode)
+	// Another runtime's caller (its host marks it, and names its session by KEY).
+	rt, agentKey, named := namedMirrorCaller(r)
 	// A remote caller (a session mirrored to another muster): the admin set,
 	// unbound (remoteMirrorCaller). Its marker is the client header's other
-	// value, so it is never also opencode-marked; a stray opencode KEY beside
-	// it is refused at the call.
+	// value, so it is never also a runtime's; a stray session KEY beside it is
+	// refused at the call.
 	remote := strings.EqualFold(strings.TrimSpace(r.Header.Get(mirrorClientHeader)), mirrorClientRemote)
 	remoteSID := strings.TrimSpace(r.Header.Get(mirrorRemoteSessionHeader))
+	named = named && !remote
 	// A HOST OFFICER INSTANCE's session (its spawn's marker, passed on by its
 	// host's proxy: mirror.MCPSpawnKindHeader): told to reach a person the way
 	// its kickoff says, not with AskUserQuestion, and not asked to track a
 	// task. 🔴 WORDING ONLY: any local process can send the header, so it
 	// decides no tool and no binding (a call still binds by its session).
-	officerSession := !remote && !openCode && strings.TrimSpace(r.Header.Get(mirror.MCPSpawnKindHeader)) == mirror.SpawnKindOfficer
+	officerSession := !remote && !named && strings.TrimSpace(r.Header.Get(mirror.MCPSpawnKindHeader)) == mirror.SpawnKindOfficer
 	// 🔴 A TEAM TOKEN IS NEVER SERVED REMOTELY (TeamHostRemoteRefusal): the
 	// remote set keeps the task tools, unbound to any listed session.
 	if team && remote {
@@ -548,32 +570,32 @@ func (s *Server) handleMirrorMCP(w http.ResponseWriter, r *http.Request) {
 		}
 		listMeta = map[string]any{remoteListMetaKey: mirrorClientRemote}
 		instructions = "muster's admin tools for a session mirrored to another muster instance."
-	case openCode:
+	case named:
 		tools = func() []agents.ToolDef {
 			var out []agents.ToolDef
 			for _, d := range s.mirrorTools() {
-				if openCodeMirrorTools[d.Name] {
-					out = append(out, d)
+				if claudeCodeOnly(d.Name) == "" {
+					out = append(out, forRuntime(rt, d))
 				}
 			}
 			return out
 		}
 		all := disabled
 		disabled = func(name string) string {
-			if slices.ContainsFunc(s.mirrorTools(), func(d agents.ToolDef) bool { return d.Name == name }) {
-				return openCodeToolRefusal(name)
+			if claudeCodeOnly(name) != "" && slices.ContainsFunc(s.mirrorTools(), func(d agents.ToolDef) bool { return d.Name == name }) {
+				return runtimeToolRefusal(rt, name)
 			}
 			if all == nil {
 				return ""
 			}
 			return all(name)
 		}
-		instructions = "muster's tools for a mirrored opencode session."
+		instructions = "muster's tools for a mirrored " + rt.Kind + " session."
 	default:
 		// THE CHIEF ON A HOST (chief_host.go): on the owner's chosen host,
 		// the chief-only tools are listed too — for every session, since
 		// tools/list carries none; the call binds (hostChiefMirrorTool). Never
-		// for a remote or opencode caller (the cases above), nor a team host.
+		// for a remote caller or another runtime's (the cases above), nor a team host.
 		if !team {
 			rctx := r.Context()
 			tools = func() []agents.ToolDef {
@@ -584,8 +606,7 @@ func (s *Server) handleMirrorMCP(w http.ResponseWriter, r *http.Request) {
 	// 🔴 A TEAM HOST GETS teamHostTools ONLY (team_host_tools.go). THIS
 	// FILTER IS THE ONE GUARD: serveMCP runs a listed name only, so an
 	// unlisted one never reaches the call. The disabled hook below only words
-	// that refusal by name; it decides nothing. Over the opencode set, too,
-	// when an opencode session on a team host calls.
+	// that refusal by name; it decides nothing. Over another runtime's set, too.
 	if team {
 		inner, innerDisabled := tools, disabled
 		tools = func() []agents.ToolDef {
@@ -612,7 +633,10 @@ func (s *Server) handleMirrorMCP(w http.ResponseWriter, r *http.Request) {
 		if officerSession {
 			instructions += " " + mirrorOfficerAttentionInstruction
 		} else {
-			instructions += " " + s.mirrorAttentionInstructionFor(openCode)
+			if !named {
+				rt, _ = mirror.LookupRuntime(mirror.RuntimeClaude)
+			}
+			instructions += " " + s.mirrorAttentionInstructionFor(rt)
 		}
 	}
 	if s.trackTaskOn() && !remote && !officerSession {
@@ -634,25 +658,27 @@ func (s *Server) handleMirrorMCP(w http.ResponseWriter, r *http.Request) {
 				if c, refused = s.remoteMirrorCaller(ctx, t.Host, sid, agentKey, remoteSID, name); refused != "" {
 					return refused
 				}
-			} else if openCode {
-				// 🔴 FAILS CLOSED: an opencode caller is bound by its key
-				// alone, never beside or as a Claude session.
-				if sid != "" || !mirror.OpenCodeMCPCaller(agentKey) {
-					return toolErr("an opencode caller is bound by its opencode session (its MCP endpoint sends %s: opencode:<id>), never by a Claude session", mirrorAgentSessionHeader)
+			} else if named {
+				if why := runtimeCallerRefusal(rt, agentKey, sid); why != "" {
+					return toolErr("%s", why)
 				}
 				e, ok := s.awaitMirrorSession(ctx, t.Host, agentKey)
 				if !ok {
-					return toolErr("host %s lists no one window running opencode session %q that it sends to now; a host acts only as its own sessions",
-						t.Host, mirror.SessionIDOf(agentKey))
+					sends := ""
+					if rt.BindsCalls != nil {
+						sends = " that it sends to"
+					}
+					return toolErr("host %s lists no one window running %s session %q%s now; a host acts only as its own sessions",
+						t.Host, rt.Kind, mirror.SessionIDOf(agentKey), sends)
 				}
 				c = toolCaller{asker: attention.Asker{MirrorHost: t.Host, MirrorSession: agentKey, Label: s.mirrorLabel(ctx, e)}, mirrorWindow: e.Window, mirrorTmuxSession: e.Session}
 			} else {
 				// 🔴 THE CLAUDE HEADER NAMES A CLAUDE SESSION ONLY. mirrorSessionOf
-				// also binds an opencode caller's key, so without this an
-				// opencode key sent here bound to its window as the Claude Code
-				// caller this branch serves.
+				// also binds another runtime's key, so without this such a key
+				// sent here bound to its window as the Claude Code caller this
+				// branch serves.
 				if !mirror.ValidClaudeSession(sid) {
-					return toolErr("%q is not a Claude session id: a Claude Code caller is named by %s, an opencode one by %s with the marker", sid, mirrorSessionHeader, mirrorAgentSessionHeader)
+					return toolErr("%q is not a Claude session id: a Claude Code caller is named by %s, another runtime's by %s with the marker", sid, mirrorSessionHeader, mirrorAgentSessionHeader)
 				}
 				e, ok := s.awaitMirrorSession(ctx, t.Host, sid)
 				if !ok {
@@ -668,11 +694,10 @@ func (s *Server) handleMirrorMCP(w http.ResponseWriter, r *http.Request) {
 			if text, ok := s.hostOfficerMirrorTool(ctx, t.Host, c, name, args); ok {
 				return text
 			}
-			// 🔴 BY THE RESOLVED CALLER, NOT THE HEADER THAT CARRIED IT: an
-			// opencode caller runs only openCodeMirrorTools, however it was
-			// bound (toolCaller.openCodeSession, the one predicate).
-			if c.openCodeSession() && !openCodeMirrorTools[name] {
-				return toolErr("%s", openCodeToolRefusal(name))
+			// 🔴 BY THE RESOLVED CALLER, NOT THE HEADER THAT CARRIED IT, and
+			// again here though the list already left it out (serveMCP).
+			if rt, _, ok := mirror.AgentMCPCaller(c.asker.MirrorSession); ok && !c.remote && claudeCodeOnly(name) != "" {
+				return toolErr("%s", runtimeToolRefusal(rt, name))
 			}
 			// 🔴 THE STEP-UP GATE (host_stepup.go): on a machine that runs a host
 			// officer, an owner-authority tool is a request to the owner's phone,
@@ -740,7 +765,8 @@ func (s *Server) handleMirrorMCP(w http.ResponseWriter, r *http.Request) {
 			// agent_report_done here is the host-dispatch form (listed only with
 			// the host-dispatch store): bound to THIS session's own dispatch.
 			if name == agentReportDoneTool {
-				return s.toolHostReportDone(ctx, t.Host, c.asker.MirrorSession, c.mirrorWindow, args)
+				// A dispatch records its session's bare id.
+				return s.toolHostReportDone(ctx, t.Host, mirror.SessionIDOf(c.asker.MirrorSession), c.mirrorWindow, args)
 			}
 			if text, ok := s.dispatchCallerTool(ctx, c, name, args); ok {
 				return text
@@ -757,9 +783,9 @@ func (s *Server) handleMirrorMCP(w http.ResponseWriter, r *http.Request) {
 // remoteMirrorCaller is a remote caller's toolCaller (the block above
 // remoteMirrorTools), or the refusal — a tool error — when the call may not run:
 //
-//   - it carries a bound caller's header too (X-Muster-Claude-Session, or an
-//     opencode key): a remote call is never ALSO a bound one;
-//   - its session is not a Claude session id;
+//   - it carries a bound caller's header too (X-Muster-Claude-Session, or a
+//     runtime's session key): a remote call is never ALSO a bound one;
+//   - its session is no Claude session id and no runtime's session key;
 //   - the tool is not a remote caller's (serveMCP already refuses an unlisted
 //     name; this is the same rule again, at the call);
 //   - host is KNOWN to this muster's hub, online or offline (within the hub's
@@ -774,8 +800,8 @@ func (s *Server) remoteMirrorCaller(ctx context.Context, host, sid, agentKey, re
 	case sid != "" || agentKey != "":
 		return toolCaller{}, toolErr("a remote caller (%s: %s) names its session in %s only, never beside %s or %s",
 			mirrorClientHeader, mirrorClientRemote, mirrorRemoteSessionHeader, mirrorSessionHeader, mirrorAgentSessionHeader)
-	case !mirror.ValidClaudeSession(remoteSID):
-		return toolCaller{}, toolErr("%q is not a Claude session id: a remote caller names its Claude session in %s", remoteSID, mirrorRemoteSessionHeader)
+	case !mirror.ValidMCPCaller(remoteSID):
+		return toolCaller{}, toolErr("%q is not a session id: a remote caller names its session in %s", remoteSID, mirrorRemoteSessionHeader)
 	case !remoteMirrorTools[name]:
 		return toolCaller{}, toolErr("%s", remoteToolRefusal(name))
 	}
@@ -787,7 +813,7 @@ func (s *Server) remoteMirrorCaller(ctx context.Context, host, sid, agentKey, re
 				host, mirrorClientHeader, mirrorClientRemote)
 		}
 	}
-	short := remoteSID
+	short := mirror.SessionIDOf(remoteSID)
 	if len(short) > 8 {
 		short = short[:8]
 	}
@@ -822,4 +848,20 @@ func (s *Server) awaitMirrorSession(ctx context.Context, host, sid string) (mirr
 		case <-time.After(50 * time.Millisecond):
 		}
 	}
+}
+
+// forRuntime is tool d as runtime rt's sessions read it: attention_wait says how
+// long it holds a call of theirs that names no time.
+func forRuntime(rt mirror.RuntimeSpec, d agents.ToolDef) agents.ToolDef {
+	if d.Name != attentionWaitTool || rt.DefaultWait <= 0 {
+		return d
+	}
+	secs := strconv.Itoa(int(rt.DefaultWait / time.Second))
+	params := maps.Clone(d.Parameters)
+	props := maps.Clone(params["properties"].(map[string]any))
+	props["wait_seconds"] = intProp("How long to wait in this call (default "+secs+", which ends before "+rt.Kind+
+		"'s own limit on a call; at most 600, and more than "+secs+" only if this server's tool timeout in your config is longer).", 0, int(attentionMaxWait/time.Second))
+	params["properties"] = props
+	d.Parameters = params
+	return d
 }

@@ -313,7 +313,7 @@ func TestOnlyAMirroredSessionCanAnswer(t *testing.T) {
 			ag = f.op2
 		}
 		got := f.srv.dispatchAgentTool(asUser(1), ag, "attention_answer", args)
-		if got != `{"error":"attention_answer is available only to your owner's own mirrored Claude Code sessions; only your owner answers an ask"}` {
+		if got != `{"error":"attention_answer is available only to your owner's own mirrored sessions; only your owner answers an ask"}` {
 			t.Errorf("%s through the gateway dispatcher: %s", name, got)
 		}
 		if _, _, rpc := f.tool(t, a.tok, "attention_answer", map[string]any{"id": id, "answer": "ship it"}); rpc == nil || rpc.Code != -32602 {
