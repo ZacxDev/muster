@@ -786,6 +786,10 @@ The draft:
 
 ### Phase 4: chief nudges
 
+**Built** with phase 5 of [codex-first-class.md](codex-first-class.md#starting-reopening-routing),
+as are starting opencode from a task's page, reopening a closed session, and routing a
+message into one. What follows is the design as written before it.
+
 - `viewOnly` (`internal/api/chief_nudge.go:926`) becomes "the window cannot be
   sent to": not `Caps.Send`, not `AgentSend`, or the host did not advertise.
   A bound opencode window is then nudged through the queue, as Claude Code is.

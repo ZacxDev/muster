@@ -291,7 +291,7 @@ func TestAMirroredTailFromAnOlderHostEndsOnQuiet(t *testing.T) {
 		{Type: mirror.TypeEvents, Gen: focusSID, Reset: true, Events: []cctranscript.Event{{Kind: cctranscript.KindPrompt, Text: "hello"}}},
 	}}, windows: claudeWindows()}
 	s, _ := focusMirrorServer(t, fm, &memFocus{rows: map[focus.Subject]focus.Focus{}}, nil)
-	e, ok := s.mirrorEntryForSession(operatorCtx(), focusSID)
+	e, ok := s.mirrorFocusEntryFor(operatorCtx(), focusSID)
 	if !ok {
 		t.Fatal("no entry for the session id")
 	}
@@ -303,7 +303,7 @@ func TestAMirroredTailFromAnOlderHostEndsOnQuiet(t *testing.T) {
 	if d := time.Since(start); d < focusTailQuiet || d > focusTailTimeout {
 		t.Fatalf("took %s, want about %s", d, focusTailQuiet)
 	}
-	if _, ok := s.mirrorEntryForSession(operatorCtx(), "no-such-session"); ok {
+	if _, ok := s.mirrorFocusEntryFor(operatorCtx(), "no-such-session"); ok {
 		t.Fatal("an unknown session id resolved to a window")
 	}
 }

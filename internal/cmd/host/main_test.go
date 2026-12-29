@@ -120,7 +120,7 @@ func TestTheTenantSpawnOptInReachesTheHost(t *testing.T) {
 	prevC := runContext
 	t.Cleanup(func() { runContext = prevC })
 	for _, c := range []struct{ optIn, want string }{
-		{"teamq", `STARTING AGENTS IS ON (-agent-spawn): your chief may start claude (or opencode, with -opencode-send and a token) in tmux session "agents" on the tenant tmux server "teamq"`},
+		{"teamq", `STARTING AGENTS IS ON (-agent-spawn): your chief may start claude or codex (or opencode, with -opencode-send and a token) in tmux session "agents" on the tenant tmux server "teamq"`},
 		{"", "-agent-spawn is set but this host starts no agent: not the default tmux server"},
 	} {
 		runContext = func() (context.Context, context.CancelFunc) {
@@ -479,10 +479,12 @@ func TestSpawnedAgentsKeepPermissionPromptsUnlessTurnedOn(t *testing.T) {
 	prevE := geteuid
 	t.Cleanup(func() { geteuid = prevE })
 	const (
-		on   = ", WITHOUT permission prompts (-agent-spawn-skip-permissions): they run their tools without asking"
+		kept = "; codex with the approvals and sandbox of your own Codex config.toml or Codex's defaults, never a repository's (without -agent-spawn-codex-no-sandbox)"
+		bare = "; codex WITHOUT approvals and WITHOUT its sandbox (-agent-spawn-codex-no-sandbox)"
+		on   = ", claude and opencode WITHOUT permission prompts (-agent-spawn-skip-permissions): they run their tools without asking"
 		off  = ", in normal permission mode (without -agent-spawn-skip-permissions)"
 		root = ", claude in normal permission mode because this mirror runs as root (effective uid 0) and Claude Code refuses " +
-			"bypassPermissions as root, opencode WITHOUT permission prompts (-agent-spawn-skip-permissions, --auto)"
+			"bypassPermissions as root, opencode WITHOUT permission prompts (-agent-spawn-skip-permissions)"
 	)
 	env := func(skip string) map[string]string {
 		e := map[string]string{envURL: "https://m.example", envToken: "mmt_" + strings.Repeat("A", 43), envHost: "laptop",
@@ -513,6 +515,12 @@ func TestSpawnedAgentsKeepPermissionPromptsUnlessTurnedOn(t *testing.T) {
 		// bypassPermissions as root) and the line says why; off is off.
 		{"root, env 1", "1", nil, 0, root},
 		{"root, the default", "", nil, 0, off},
+		// 🔴 CODEX'S SANDBOX IS ITS OWN OPT-IN: the setting above, which a host
+		// may have had before muster started Codex, leaves it on.
+		{"codex, env 1 alone", "1", nil, 1000, on + kept},
+		{"codex, the default", "", nil, 1000, off + kept},
+		{"codex, its own flag", "", []string{"-agent-spawn-codex-no-sandbox"}, 1000, off + bare},
+		{"codex, both", "1", []string{"-agent-spawn-codex-no-sandbox"}, 1000, on + bare},
 	} {
 		geteuid = func() int { return c.euid }
 		rc, _, errs := runWith(t, env(c.env), c.args...)
@@ -520,7 +528,7 @@ func TestSpawnedAgentsKeepPermissionPromptsUnlessTurnedOn(t *testing.T) {
 			t.Fatalf("%s: rc %d, log:\n%s\nwant %q", c.name, rc, errs, c.want)
 		}
 		for _, other := range []string{on, off, root} {
-			if other != c.want && strings.Contains(errs, other) {
+			if !strings.HasPrefix(c.want, other) && strings.Contains(errs, other) {
 				t.Fatalf("%s: the log also says %q:\n%s", c.name, other, errs)
 			}
 		}
@@ -529,5 +537,14 @@ func TestSpawnedAgentsKeepPermissionPromptsUnlessTurnedOn(t *testing.T) {
 	if rc, _, errs := runWith(t, env("off")); rc != 2 || !strings.Contains(errs,
 		`MUSTER_MIRROR_AGENT_SPAWN_SKIP_PERMISSIONS="off" is not a bool (1, t, T, TRUE, true, True, 0, f, F, FALSE, false or False)`) {
 		t.Fatalf("a value that is not a bool: rc %d: %s", rc, errs)
+	}
+	e := env("1")
+	e["MUSTER_MIRROR_AGENT_SPAWN_CODEX_NO_SANDBOX"] = "1"
+	if rc, _, errs := runWith(t, e); rc != 0 || !strings.Contains(errs, on+bare) {
+		t.Fatalf("Codex's opt-in by the environment: rc %d: %s", rc, errs)
+	}
+	e["MUSTER_MIRROR_AGENT_SPAWN_CODEX_NO_SANDBOX"] = "codex"
+	if rc, _, errs := runWith(t, e); rc != 2 || !strings.Contains(errs, `MUSTER_MIRROR_AGENT_SPAWN_CODEX_NO_SANDBOX="codex" is not a bool`) {
+		t.Fatalf("Codex's opt-in, not a bool: rc %d: %s", rc, errs)
 	}
 }

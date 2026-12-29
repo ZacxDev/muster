@@ -120,6 +120,9 @@ func (s *Server) hostForwardTarget(ctx context.Context, taskID int64) (plugins.H
 func (s *Server) queueChiefForward(ctx context.Context, r plugins.HostDispatch, text string, requestMessage int64) (sendqueue.Item, error) {
 	it := sendqueue.Item{Target: sendqueue.Target{Host: r.Host, Session: mirror.AgentSpawnSession, Window: r.Window},
 		Body: text, StepUpAt: s.stepUpNow(), ChiefForwardDispatch: r.ID, ChiefForwardRequestMessage: requestMessage}
+	if rt, ok := mirror.LookupRuntime(r.Runtime); ok {
+		it.AgentSession = sendPin(rt.AgentKey(r.AgentSession))
+	}
 	return s.ext.SendQueue.Enqueue(ctx, it)
 }
 
@@ -207,7 +210,7 @@ func (s *Server) chiefDispatchOfWindow(ctx context.Context, e mirror.SessionView
 	switch {
 	case err != nil, r.Status != plugins.HostDispatchRunning && r.Status != plugins.HostDispatchPending:
 		return plugins.HostDispatch{}, notChiefDispatch
-	case r.AgentSession != e.ClaudeSession || !s.hostForwardReachable(ctx, r):
+	case r.AgentSession != mirror.SessionIDOf(e.SessionKey()) || !s.hostForwardReachable(ctx, r):
 		return r, chiefDispatchUnreachable
 	}
 	return r, chiefDispatchReachable

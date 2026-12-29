@@ -359,13 +359,13 @@ func (s *Server) prHints(ctx context.Context, text string) []plugins.SessionHint
 // text (or named outright: fleet_find's pr and branch), at most limit
 // sessions: the same sessions, rows and order.
 func (s *Server) prHintsFor(ctx context.Context, mentions []prroute.Mention, branches []string, limit int) []plugins.SessionHint {
-	out, _ := s.prHintsRead(ctx, mentions, branches, limit)
+	out, _ := s.prHintsRead(ctx, s.mirrorRouteEntries(ctx), mentions, branches, limit)
 	return out
 }
 
 // prHintsRead is prHintsFor with whether its read failed (it is logged
 // either way): a caller that must not mistake a failure for "none" reads it.
-func (s *Server) prHintsRead(ctx context.Context, mentions []prroute.Mention, branches []string, limit int) ([]plugins.SessionHint, error) {
+func (s *Server) prHintsRead(ctx context.Context, among []mirror.SessionView, mentions []prroute.Mention, branches []string, limit int) ([]plugins.SessionHint, error) {
 	if s.ext.PRSessions == nil {
 		return nil, nil
 	}
@@ -374,12 +374,12 @@ func (s *Server) prHintsRead(ctx context.Context, mentions []prroute.Mention, br
 	}
 	entries := map[string]mirror.SessionView{}
 	var keys []string
-	for _, e := range s.mirrorClaudeEntries(ctx) {
-		if _, seen := entries[e.ClaudeSession]; seen {
+	for _, e := range among {
+		if _, seen := entries[e.SessionKey()]; seen {
 			continue
 		}
-		entries[e.ClaudeSession] = e
-		keys = append(keys, e.ClaudeSession)
+		entries[e.SessionKey()] = e
+		keys = append(keys, e.SessionKey())
 	}
 	if len(keys) == 0 {
 		return nil, nil
@@ -434,9 +434,9 @@ func matchPRHints(mentions []prroute.Mention, branches []string, rows []plugins.
 	return out
 }
 
-// repoHints is the hint's repo matches for text: the online mirrored Claude
-// Code windows of ctx's principal — every one, idle or not, the windows
-// route_to_session takes (mirrorClaudeEntries, the most recently active window
+// repoHints is the hint's repo matches for text: the online mirrored
+// windows of ctx's principal — every one, idle or not, the windows
+// route_to_session takes (mirrorRouteEntries, the most recently active window
 // per conversation) — whose repo name the text covers in hintMinTerms parts
 // (focus.MatchRepos), best first. The window LABEL is not matched: it is a
 // host codename, not a task title (session_meta.go).
@@ -447,8 +447,8 @@ func matchPRHints(mentions []prroute.Mention, branches []string, rows []plugins.
 func (s *Server) repoHints(ctx context.Context, text string) []plugins.SessionHint {
 	var metas []focus.SessionMeta
 	entries := map[focus.Subject]mirror.SessionView{}
-	for _, e := range s.mirrorClaudeEntries(ctx) {
-		sub := focus.MirrorSubject(e.ClaudeSession)
+	for _, e := range s.mirrorRouteEntries(ctx) {
+		sub := focus.MirrorSubject(e.SessionKey())
 		if _, seen := entries[sub]; seen {
 			continue
 		}

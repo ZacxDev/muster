@@ -556,6 +556,22 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 	if !covered && !asks {
 		return "", false
 	}
+	// The one carve-out, and its one predicate (routeReplySpared): a
+	// route_reply to a route the chief sent to THIS session, on a machine
+	// that only starts agents and runs none now, or — the owner's switch —
+	// whose answer stays inside muster. 🔴 A reply the SWITCH spares runs here,
+	// under WithAnswerUnconfirmed, so the answer it records is marked as one no
+	// card confirmed (Route.AnsweredUnconfirmed): a task route's relay never
+	// queues such an answer upstream (relayTaskRoute).
+	// Before anybody is looked for to confirm it: a spared one needs nobody.
+	if name == routeReplyToolName {
+		switch s.routeReplySpared(ctx, c, args, len(ids) > 0 || asks) {
+		case routeSparedNoAgentRunning, routeSparedSessionRoute:
+			return "", false
+		case routeSparedBySwitch:
+			return s.toolRouteReply(plugins.WithAnswerUnconfirmed(ctx), c, args), true
+		}
+	}
 	if asks {
 		// 🔴 NOBODY TO CONFIRM IS A REFUSAL, never a card nobody can answer and
 		// never a call that runs.
@@ -586,21 +602,6 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 		}
 		if why := s.attentionAnswerOwnerCard(ctx, c, args); why != "" {
 			return why, true
-		}
-	}
-	// The one carve-out, and its one predicate (routeReplySpared): a
-	// route_reply to a route the chief sent to THIS session, on a machine
-	// that only starts agents and runs none now, or — the owner's switch —
-	// whose answer stays inside muster. 🔴 A reply the SWITCH spares runs here,
-	// under WithAnswerUnconfirmed, so the answer it records is marked as one no
-	// card confirmed (Route.AnsweredUnconfirmed): a task route's relay never
-	// queues such an answer upstream (relayTaskRoute).
-	if name == routeReplyToolName {
-		switch s.routeReplySpared(ctx, c, args, len(ids) > 0 || asks) {
-		case routeSparedNoAgentRunning, routeSparedSessionRoute:
-			return "", false
-		case routeSparedBySwitch:
-			return s.toolRouteReply(plugins.WithAnswerUnconfirmed(ctx), c, args), true
 		}
 	}
 	// A retry's card says the owner approved the draft and nothing of it was sent:

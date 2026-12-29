@@ -13,7 +13,6 @@ import (
 	"github.com/ZacxDev/muster/internal/chiefusage"
 	"github.com/ZacxDev/muster/internal/fence"
 	"github.com/ZacxDev/muster/internal/github"
-	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
@@ -291,7 +290,7 @@ func (s *Server) handoffTargetRefusal(ctx context.Context, chief agents.Agent, t
 	list := func() string {
 		var out []string
 		for _, c := range s.dispatchTargetsNow(ctx).Choices {
-			if t, ok := parseHostTarget(c.Target); ok && t.Runtime != mirror.SpawnRuntimeClaude {
+			if t, ok := parseHostTarget(c.Target); ok && spawnNeedsModel(t.Runtime) {
 				continue // a hand-off names no model
 			}
 			if c.Target == "pod/gateway" {
@@ -313,7 +312,7 @@ func (s *Server) handoffTargetRefusal(ctx context.Context, chief agents.Agent, t
 			return "a team's chief starts pod/claude-code agents only: target " + strconv.Quote(target) + " is not one." + list()
 		case t.Host == "" || t.Runtime == "":
 			return "name the host and the runtime in full (host/<host>/claude): a hand-off leaves nothing blank." + list()
-		case t.Runtime != mirror.SpawnRuntimeClaude:
+		case spawnNeedsModel(t.Runtime):
 			return "target " + strconv.Quote(target) + " needs a model, which a hand-off does not name: use host/" + t.Host +
 				"/claude, or leave target out for the chief to decide." + list()
 		case repo == "":

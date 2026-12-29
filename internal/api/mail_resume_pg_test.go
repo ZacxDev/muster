@@ -51,14 +51,18 @@ type resumeMirror struct {
 	// is told: what else happens on the server between the window coming up
 	// and the route.
 	online func()
-	spawns []string // "<host> <sid>"
+	// others is the other runtimes tower resumes (HostView.ResumeRuntimes); comesUp,
+	// when set, is what a resume does in place of bringing routeSID's window up.
+	others  []string
+	comesUp func()
+	spawns  []string // "<host> <sid>"
 }
 
 func (m *resumeMirror) Hosts(ctx context.Context) []mirror.HostView {
 	hs := m.routeMirror.Hosts(ctx)
 	m.rmu.Lock()
 	defer m.rmu.Unlock()
-	hs[0].ResumeSpawn = m.offer
+	hs[0].ResumeSpawn, hs[0].ResumeRuntimes = m.offer, m.others
 	if m.attic {
 		hs = append([]mirror.HostView{{Host: "attic", Online: true, Rendered: true, Interactive: true, StatusReport: true, ResumeSpawn: true}}, hs...)
 	}
@@ -72,8 +76,12 @@ func (m *resumeMirror) Hosts(ctx context.Context) []mirror.HostView {
 func (m *resumeMirror) SpawnResume(_ context.Context, host, sid string) (mirror.ResumedWindow, error) {
 	m.rmu.Lock()
 	m.spawns = append(m.spawns, host+" "+sid)
-	refuse, appear, delay, online := m.refuse, m.appear, m.delay, m.online
+	refuse, appear, delay, online, comesUp := m.refuse, m.appear, m.delay, m.online, m.comesUp
 	m.rmu.Unlock()
+	if comesUp != nil {
+		comesUp()
+		return mirror.ResumedWindow{Session: "muster-resume", Window: "@9"}, nil
+	}
 	if host == "attic" {
 		return mirror.ResumedWindow{}, &mirror.ResumeRefusedError{Kind: mirror.ResumeRefusalNotHere, Why: "no transcript here"}
 	}

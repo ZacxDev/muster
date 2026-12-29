@@ -1,6 +1,6 @@
 # Codex as a first-class runtime, and one feature set for all three
 
-**Status: phases 1 to 4 are built; subagent cards are left for later.** Each phase changes this line when it lands,
+**Status: phases 1 to 5 are built; subagent cards are left for later.** Each phase changes this line when it lands,
 and moves its as-built facts into [mirroring.md](../mirroring.md).
 
 **Goal:** a Codex CLI window gets what a Claude Code window gets, and the gaps
@@ -163,7 +163,9 @@ Each phase is its own pull request, with tests from synthetic session files
    [Approvals and questions](#approvals-and-questions), and for the person
    [mirroring.md](../mirroring.md#approving-codexs-commands-from-muster).
 5. **Start, reopen, route.** Host agents, a task page's start, reopening a
-   closed session, reviews, mail and nudges, for Codex and opencode alike.
+   closed session, reviews, mail and nudges, for Codex and opencode alike. *As built:*
+   [Starting, reopening, routing](#starting-reopening-routing), and for the person
+   [mirroring.md](../mirroring.md#starting-agents-for-the-chief--agent-spawn).
 6. **Close the remaining gaps** in opencode and Claude Code: the slash menu,
    tool input and output, model name, usage limits, suggested replies.
 7. **Containers and the chief.**
@@ -240,6 +242,83 @@ holds the conversation's lock and no other conversation's lock is newer.
 the answer when they end: the queue has no way to steer one. Once the turn is over a
 question holds up no message, and the owner can dismiss it; the host remembers which are
 answered or dismissed across a restart.
+
+## Starting, reopening, routing
+
+**What a runtime declares** (`mirror.SpawnSpec`): what its host must offer, whether
+whoever starts it names a model, whether its host reads its final reply, and whether it
+names its own session only once it has begun. Codex needs no model, its reply is read,
+and it names its session late.
+
+**A start** is Claude Code's spawn, with what differs on its own command line. Measured
+on 0.180.0, with a local stand-in for the model:
+
+- `-c 'projects={"<dir>"={trust_level="trusted"}}'` trusts one directory for one run,
+  a dot in its path included, and writes nothing to `config.toml`. The dotted form
+  (`projects."<dir>".trust_level`) is not taken, and the window ends;
+- a new directory with no Git repository shows no trust screen; a worktree does, and
+  offers to trust the whole repository;
+- `-c mcp_servers.muster={…}` is merged into the owner's own entry key by key, and
+  `http_headers_helper` decides the header, so muster's own address and secret hold for
+  the run. A table of another kind under that name (a `command`) makes Codex end at
+  once: the spawn is then refused, and says to run Codex once by hand;
+- the conversation's file is there within a second of the prompt.
+
+The host answers with the conversation the window's own process opened. A window still
+at a startup screen (signing in) is answered without one; its row takes the first the
+same window shows, and never one from another window that carries the tag. Only the
+host's answer says which window that is; until it comes the row names no session.
+
+🔴 **The restrictions of a started session** come from that id, the window, and the
+directory it works in (`Window.Started`: the host's agents directory), not from the
+runtime: every tool that acts with the owner's authority refuses it, its window's tag
+cleared or not, and also when it was reopened and muster has no record of it. The host's
+answer to a start is sent again after a lost connection, until one has lasted; a restart
+of `muster-mirror` in between loses it.
+
+🔴 **Trust is not given to a repository's settings.** Trust makes Codex load `.codex` from
+the directory up to the repository's root, over the owner's configuration: `sandbox_mode`,
+`approval_policy`, permission profiles, `mcp_servers` (whose commands run at once), hooks,
+command rules. A worktree without an entry of its own has the trust the owner gave the
+repository. Measured, with a hostile `.codex`: a trusted start ran with no sandbox and no
+approvals, and ran the MCP command. So a worktree with any `.codex` on that path is marked
+`untrusted` for the run. Codex then waits at a "Folder access" screen, which no flag of
+0.180.0 passes, and opened there it loads none of it, nor `AGENTS.md`. That cost is why a
+worktree without `.codex` is still trusted at a start: trust then lets in `AGENTS.md` alone.
+The owner's own sandbox and approval setting, or the default, is also on the command line,
+above a project's. A default is passed only where muster gives trust: in an
+untrusted directory Codex's own default asks more.
+
+⚠ Not closed: `/new` in that window loads what is checked out by then, with the trust given
+at the start. Nothing on the command line contains it: a command rule in `.codex/rules` runs
+a command with no sandbox and no question, and `[sandbox_workspace_write]` adds directories
+and the network. The host warns on the window as soon as a `.codex` is there
+(`NoteCodexProject`); the person closes it.
+
+🔴 **Codex's sandbox is its own opt-in** (`-agent-spawn-codex-no-sandbox`), whatever
+`-agent-spawn-skip-permissions` says: a host set that before muster started Codex, for agents that lose their questions
+and nothing else.
+
+**How a turn ended** is the last message in `task_complete`, read by the listing. A
+session that said it is done with `agent_report_done` is done until its next turn,
+whatever its last message says.
+
+**A resume** names the runtime and the id. The host says which runtimes it reopens
+(`Msg.ResumeRuntimes`), so an older one is asked for Claude Code's alone. A
+conversation is live while any Codex process holds its lock or its file. muster
+trusts no directory for a resume, so Codex asks first where the owner's own trust does
+not reach; a worktree this host made that has a `.codex` by then is marked untrusted.
+
+**A route** goes to a session's key, whatever the runtime, where the send queue takes
+its window: Codex's and opencode's rows also name the session, which their gated send
+demands. A session whose host does not send to it is no candidate, so it cannot make an
+exact match ambiguous. `route_reply` keeps the owner's tap for an answer that can leave
+muster.
+
+**Left out.** An officer, the chief and muster's update agent start as Claude Code only
+(phase 7). A content-author token is given to Claude Code alone. Nothing reports a
+Codex or opencode session's pull requests by itself: a hook of theirs can, with the
+session's key ([plugins.md](../plugins.md#a-pull-request-review-mail)).
 
 ## Decisions
 

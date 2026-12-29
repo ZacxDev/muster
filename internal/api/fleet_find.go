@@ -153,9 +153,9 @@ const fleetFindArgsRefusal = `arguments are {repo?: "<owner>/<name>", pr?: "<own
 
 // fleetFind is THE resolver of named identifiers to the owner's live sessions,
 // for fleet_find and call_invite: the rows, sorted, or a refusal (a
-// routeRefusal JSON) for arguments it cannot read. anyRuntime lists every
-// runtime's sessions, not only Claude Code's. ctx acts as chief's owner.
-func (s *Server) fleetFind(ctx context.Context, chief agents.Agent, q fleetFindQuery, anyRuntime bool) ([]fleetFindRow, string) {
+// routeRefusal JSON) for arguments it cannot read. all lists every
+// session, not only those a message can be routed to now. ctx acts as chief's owner.
+func (s *Server) fleetFind(ctx context.Context, chief agents.Agent, q fleetFindQuery, all bool) ([]fleetFindRow, string) {
 	hours := q.ActiveWithinHours
 	if hours == 0 {
 		hours = fleetFindDefaultHours
@@ -204,7 +204,7 @@ func (s *Server) fleetFind(ctx context.Context, chief agents.Agent, q fleetFindQ
 	now := s.now()
 	keep := fleetListFilter{ActiveWithinHours: hours}
 	live := map[string]mirror.SessionView{}
-	for _, e := range s.exactEntries(ctx, exactQuery{anyRuntime: anyRuntime}) {
+	for _, e := range s.exactEntries(ctx, exactQuery{all: all}) {
 		key := e.SessionKey()
 		if _, seen := live[key]; seen {
 			continue
@@ -232,7 +232,7 @@ func (s *Server) fleetFind(ctx context.Context, chief agents.Agent, q fleetFindQ
 		r.Why = append(r.Why, why)
 	}
 	byExact := func(by string, eq exactQuery) bool {
-		eq.anyRuntime = anyRuntime
+		eq.all = all
 		x := s.exactSessionTargets(ctx, eq)
 		if x.failed || x.failedPRs {
 			return false

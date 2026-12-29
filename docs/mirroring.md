@@ -1946,11 +1946,12 @@ mirrored windows do.
 ## Resuming an ended session (`-resume-spawn`)
 
 A host started with `-interactive` **and** `-resume-spawn`
-(`MUSTER_MIRROR_RESUME_SPAWN`) lets muster resume an ended Claude Code session
-when mail from a plugin with the `threads` capability arrives for it ([plugins](plugins.md#resuming-an-ended-session)).
+(`MUSTER_MIRROR_RESUME_SPAWN`) lets muster resume an ended session, of Claude Code,
+Codex or opencode, when mail from a plugin with the `threads` capability arrives for it ([plugins](plugins.md#resuming-an-ended-session)).
 It is off by default, because it starts a process on the host.
 
-muster's request names the session id and nothing else. The host finds the
+muster's request names the session id, which program it is, and nothing else. For
+Claude Code the host finds the
 transcript in its own config directory's `projects/` (muster-mirror's
 `$CLAUDE_CONFIG_DIR`, else `~/.claude`: an ended session has no process to say
 where it wrote, so if your profile sets `CLAUDE_CONFIG_DIR`, put the same line
@@ -1962,6 +1963,18 @@ window in the tmux session `muster-resume` (`-resume-session`), running
 `claude --resume <id>` (`-resume-claude`). The window is mirrored like any
 other. A host resumes one session at most once per 10 minutes, and at most 6
 sessions an hour.
+
+| | Codex | opencode |
+|---|---|---|
+| **needs** | `codex` on the tmux server's `PATH`, and Linux | what [starting it](#starting-agents-for-the-chief--agent-spawn) needs |
+| **is found in** | muster-mirror's `$CODEX_HOME`, else `~/.codex` (an archived session is not found) | the opencode server |
+| **is refused while** | a Codex process of yours has it open, in tmux or not | a window shows it |
+| **runs** | `codex -c check_for_update_on_startup=false resume <id>` | `muster-mirror opencode -s <id>`, so muster can [send to it](#sending-to-opencode) |
+
+In a directory you never told Codex to trust, the window stops at Codex's question, and
+the mail goes to your chief. So does a worktree muster started an agent in, when what
+is checked out there has [Codex settings of its own](#a-repository-with-its-own-codex-settings). An older muster-mirror resumes Claude Code sessions only,
+and is not asked for others.
 
 The window gets **your login environment, not muster-mirror's.** tmux gives a
 new window the PATH of the client that asked for it, and muster-mirror usually
@@ -1980,7 +1993,8 @@ yet.
 
 A host started with `-interactive` **and** `-agent-spawn`
 (`MUSTER_MIRROR_AGENT_SPAWN`), on its **default** tmux server, lets your chief
-start a Claude Code agent there (or an opencode one, when the host also has
+start a Claude Code agent there, or a Codex one when `codex` is on its tmux server's
+`PATH` and the host is Linux (or an opencode one, when the host also has
 `-opencode-send`, an opencode token, `opencode` on its tmux server's `PATH` and
 an absolute path to its muster-mirror binary, [above](#sending-to-opencode)) — or, on a tenant's mirror that also opts in
 with `-agent-spawn-tenant-server`, into that tenant's tmux server (below) ([design](design/chief-dispatch.md), section 3).
@@ -1999,7 +2013,8 @@ with no repository starts in a private scratch directory with `-agent-spawn` alo
 | `-agent-spawn-officer-rate` | `MUSTER_MIRROR_AGENT_SPAWN_OFFICER_RATE` | `20/10m,400/24h` | this host's own ceiling on every officer spawn together ([below](#officer-spawns-have-their-own-ceiling)) |
 | `-claude-path` | `MUSTER_MIRROR_CLAUDE_PATH` | (the tmux server's PATH) | the absolute path of the `claude` a spawn runs, when the tmux server's PATH does not reach it |
 | `-agent-spawn-log` | `MUSTER_MIRROR_AGENT_SPAWN_LOG` | `$XDG_STATE_HOME/muster-mirror/agent-spawn.jsonl` | the append-only audit log |
-| `-agent-spawn-skip-permissions` | `MUSTER_MIRROR_AGENT_SPAWN_SKIP_PERMISSIONS` | **off** | opt-in: start each spawned agent **without permission prompts** ([below](#permission-prompts-in-a-spawned-agent)). Unset, each starts in its normal permission mode; set it (env `1` or `true`) to skip them; a value that is not a bool stops the daemon |
+| `-agent-spawn-skip-permissions` | `MUSTER_MIRROR_AGENT_SPAWN_SKIP_PERMISSIONS` | **off** | opt-in: start each spawned agent **without permission prompts** ([below](#permission-prompts-in-a-spawned-agent)). Unset, each starts in its normal permission mode; set it (env `1` or `true`) to skip them, for Claude Code and opencode; a value that is not a bool stops the daemon |
+| `-agent-spawn-codex-no-sandbox` | `MUSTER_MIRROR_AGENT_SPAWN_CODEX_NO_SANDBOX` | **off** | opt-in: start each spawned Codex with no approvals **and no sandbox** ([below](#permission-prompts-in-a-spawned-agent)). Unset, it has the approvals and sandbox of your own `config.toml`, or Codex's defaults |
 
 **What the host decides, whatever muster sends.** muster names a runtime, a
 repository, a base branch, the prompt and a display name. The host:
@@ -2066,7 +2081,8 @@ repository, a base branch, the prompt and a display name. The host:
   (`projects[<worktree>].hasTrustDialogAccepted` in `$CLAUDE_CONFIG_DIR/.claude.json`
   when muster-mirror's environment sets `CLAUDE_CONFIG_DIR`, else
   `~/.claude.json`: give muster-mirror's env file your `CLAUDE_CONFIG_DIR` if you
-  set one, or the window stops at the trust dialog);
+  set one, or the window stops at the trust dialog). **Nothing is written for Codex**:
+  the worktree is trusted for that one run, on its command line;
 - writes the prompt to a `0600` file under `$XDG_RUNTIME_DIR/muster-mirror/prompts/`
   (no `XDG_RUNTIME_DIR`: nothing spawns), which a constant wrapper reads and
   deletes, and opens a window `cc-<dispatch>-<slug>` in the session `agents`
@@ -2074,7 +2090,12 @@ repository, a base branch, the prompt and a display name. The host:
   (with `-agent-spawn-skip-permissions`, `claude --session-id <uuid>
   --permission-mode bypassPermissions -- <prompt>`). An opencode window runs
   `muster-mirror opencode --opencode-bin <opencode> -s <session>` (with
-  `--auto` when the setting is on). The window carries
+  `--auto` when the setting is on). A Codex window, `cx-<dispatch>-<slug>`, gets the
+  prompt the same way and runs with your own Codex settings, not the repository's, and with this mirror's muster
+  tools when `-mcp-listen` is on. Those that ask you something or say what it is doing
+  run without a question at its terminal; any other tool follows your Codex settings.
+  A prompt that looks like it holds a password or a key is refused, as every message to
+  Codex is. The window carries
   the tmux window option
   `@muster-dispatch <dispatch>`; a global or `agents`-session value of it blocks
   spawning;
@@ -2092,9 +2113,11 @@ anything else stays, logged.
 server, so the host reads its reply, whether or not it also called the tool: for each idle window carrying `@muster-dispatch` and
 running a launcher-bound opencode session, it reads that session's final reply
 from the opencode server (once per change of the session) and sends its last
-three lines on an `outcomes` message. muster records **done** only when the
+three lines on an `outcomes` message. For a Codex window it takes them from the session
+file. muster records **done** only when the
 reply's last line is `MUSTER-DONE: <summary>`, and **waiting** otherwise; a
-later turn in the window puts the card back to Working. An older host sends no
+later turn in the window puts the card back to Working. One that called
+`agent_report_done` is done until its next turn, whatever its last line. An older host sends no
 `outcomes` message, so its opencode dispatches stay Working until their window
 closes. Details: [design](design/chief-dispatch.md), section 3.7.
 
@@ -2150,6 +2173,7 @@ authority on muster without your phone: see below.
 | runtime | by default | with `-agent-spawn-skip-permissions` |
 |---|---|---|
 | Claude Code | normal permission mode: each tool use your settings do not allow waits for you in the Terminal view | `--permission-mode bypassPermissions` (Claude Code's own flag, the same mode as `--dangerously-skip-permissions`) |
+| Codex | the `approval_policy` and `sandbox_mode` of your own `config.toml`, or Codex's defaults (`on-request`, `workspace-write`); never the repository's ([below](#a-repository-with-its-own-codex-settings)). An approval waits in the window, and [in muster](#approving-codexs-commands-from-muster) with the hook | the same: this setting leaves Codex alone, because Codex's flag would take away its sandbox too. That is its own opt-in, `-agent-spawn-codex-no-sandbox` (below) |
 | opencode | opencode's own default: it already runs without asking unless a rule of yours says `ask`, and such an ask reaches the [Attention view](attention.md) | `--auto` ("Auto-approve permissions that are not explicitly denied", `opencode --help`): your `deny` rules still hold, your `ask` rules are approved. ⚠ Unverified against a live opencode: that the TUI's `--auto` also approves asks raised by a prompt muster posted through the API (the launcher passes the flag on; `internal/cmd/host/opencode_launch.go`) |
 
 - **Turning it on.** Start the mirror with `-agent-spawn-skip-permissions`, or
@@ -2157,6 +2181,29 @@ authority on muster without your phone: see below.
   restart it. A running agent keeps the mode it was started with. ⚠ A host
   that relied on the old default (on) now starts its agents with permission
   prompts until you set it.
+- **Codex without its sandbox** is `-agent-spawn-codex-no-sandbox`
+  (`MUSTER_MIRROR_AGENT_SPAWN_CODEX_NO_SANDBOX=1`), off by default. It starts
+  each spawned Codex with `--dangerously-bypass-approvals-and-sandbox`: no
+  question, and no sandbox around its commands. A host that already had
+  `-agent-spawn-skip-permissions` on when it began to start Codex keeps Codex's
+  approvals and sandbox: you see each approval wait for you, and the daemon's
+  startup line says which of the two is in force.
+- <a id="a-repository-with-its-own-codex-settings"></a>**A repository with its own
+  Codex settings.** In a folder it trusts, Codex takes settings from `.codex` there:
+  they can lift its sandbox and approvals, and start commands. On a contributor's
+  branch they are the contributor's. So a worktree with a `.codex` anywhere Codex
+  would read it is started as **untrusted**, even if you trust the repository, and
+  Codex waits at *Folder access* in its window until you choose **Open restricted**.
+  It then runs without that `.codex`, and also without the repository's `AGENTS.md`.
+  Your chief is told why it waits. Any other worktree starts at once.
+  ⚠ **Do not type `/new` in a window muster started once such a branch is checked out
+  there.** muster decided about the folder when Codex started, and `/new` loads what
+  is there now: it can run the branch's commands **with no sandbox and no question**,
+  whatever your own settings say. Close the window instead. muster shows a warning on
+  that window when it sees a `.codex` in it.
+  ⚠ muster reads the `config.toml` in the `CODEX_HOME` of `muster-mirror` itself: if
+  your shell sets another, give `muster-mirror` the same. With profiles, permissions
+  or a machine-wide configuration, it leaves your settings to Codex to read.
 - **What the agent and your chief are told.** The host says in its hello
   whether it skips permissions, and muster words the spawned agent's first
   message and the chief's answer by it: "You run without permission prompts …"

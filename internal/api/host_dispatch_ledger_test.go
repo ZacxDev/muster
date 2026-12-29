@@ -122,7 +122,8 @@ func TestHostSpawnHasOneDoor(t *testing.T) {
 // sweep) and agent_destroy; the pending insert is ReserveHostDispatch, from
 // toolHostDispatch only.
 func TestTheHostDispatchWritersAreALedger(t *testing.T) {
-	assertCallers(t, ".", "UpdateHostDispatch", []string{"host_dispatch_reconcile.go:applySpawnReply", "host_dispatch_reconcile.go:reconcileListing"})
+	assertCallers(t, ".", "UpdateHostDispatch", []string{"host_dispatch_reconcile.go:applySpawnReply", "host_dispatch_reconcile.go:reconcileListing",
+		"host_dispatch_reconcile.go:recordLateSession"})
 	assertCallers(t, ".", "SetHostDispatchOrphanNotice", []string{"host_dispatch_reconcile.go:orphanWindow"})
 	assertCallers(t, ".", "EndHostDispatch", []string{"host_dispatch.go:endHostDispatch"})
 	assertCallers(t, ".", "endHostDispatch", []string{"agent_destroy_tool.go:destroyHostDispatch",
@@ -136,10 +137,10 @@ func TestTheHostDispatchWritersAreALedger(t *testing.T) {
 	// Claude done settled) are the outcome reconciler's alone.
 	assertCallers(t, ".", "RecordHostDispatchOutcome", []string{"host_dispatch_outcome.go:recordHostReply"})
 	assertCallers(t, ".", "RearmHostDispatch", []string{"host_dispatch_outcome.go:rearmHostDispatch"})
-	assertCallers(t, ".", "SettleHostDispatchDone", []string{"host_dispatch_outcome.go:claudeHostTurn"})
-	assertCallers(t, ".", "recordHostReply", []string{"host_dispatch_outcome.go:reconcileOutcomes"})
-	assertCallers(t, ".", "rearmHostDispatch", []string{"host_dispatch_outcome.go:claudeHostTurn", "host_dispatch_outcome.go:reconcileOutcomes"})
-	assertCallers(t, ".", "claudeHostTurn", []string{"host_dispatch_outcome.go:reconcileOutcomes"})
+	assertCallers(t, ".", "SettleHostDispatchDone", []string{"host_dispatch_outcome.go:claudeHostTurn", "host_dispatch_outcome.go:applyOutcomes"})
+	assertCallers(t, ".", "recordHostReply", []string{"host_dispatch_outcome.go:applyOutcomes"})
+	assertCallers(t, ".", "rearmHostDispatch", []string{"host_dispatch_outcome.go:claudeHostTurn", "host_dispatch_outcome.go:applyOutcomes"})
+	assertCallers(t, ".", "claudeHostTurn", []string{"host_dispatch_outcome.go:applyOutcomes"})
 	// The launch token's hash (0245) is written only when muster mints it for
 	// a launch it makes: the store's MintContentAuthorToken, from the host
 	// path's contentTokenForLaunch.

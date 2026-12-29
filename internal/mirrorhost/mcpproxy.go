@@ -93,6 +93,8 @@ type MCPProxy struct {
 	// Windows lists this host's windows: how a pane is resolved to its Claude
 	// session. nil resolves none.
 	Windows WindowLister
+	// AgentsDir is AgentSpawnConfig.Dir: a session in it was started by muster.
+	AgentsDir string
 	// Socket is this host's tmux server: a caller's $TMUX must name it to be
 	// forwarded (any other is answered as a server with no tools). nil
 	// (a backend that is not tmux) skips the check.
@@ -1086,9 +1088,13 @@ func (p *MCPProxy) serveRoutedCall(w http.ResponseWriter, r *http.Request, id js
 		// 🔴 A SESSION MUSTER STARTED FOR THE CHIEF IS REFUSED HERE: the
 		// instance has no listing of this host to find its window's dispatch
 		// tag in (internal/api's ownersOwnSession), so this host applies it.
-		if c.window.Dispatch > 0 {
-			mcpToolError(w, id, "this session was started by muster for the chief (host dispatch "+strconv.FormatInt(c.window.Dispatch, 10)+
-				"), and a tool on another muster instance acts with your owner's authority; ask your owner")
+		if c.window.Dispatch > 0 || (p.AgentsDir != "" && startedIn(realOrClean(p.AgentsDir), c.window)) {
+			which := ""
+			if c.window.Dispatch > 0 {
+				which = " (host dispatch " + strconv.FormatInt(c.window.Dispatch, 10) + ")"
+			}
+			mcpToolError(w, id, "this session was started by muster for the chief"+which+
+				", and a tool on another muster instance acts with your owner's authority; ask your owner")
 			return
 		}
 		// page_create's and page_update's blocks_path is a file on THIS host,

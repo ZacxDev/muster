@@ -304,13 +304,11 @@ func (s *Server) RunClaimSweep(ctx context.Context, interval time.Duration) {
 	}
 }
 
-// knownMirrorSession reports whether sid is a Claude session one of the
+// knownMirrorSession reports whether sid is a session (of any runtime, by its key) one of the
 // owner's online hosts lists now, with its host and the name muster shows for
 // it.
 func (s *Server) knownMirrorSession(ctx context.Context, sid string) (host, name string, ok bool) {
-	// A CLAUDE session only: mirrorSessionOf also binds another runtime's key,
-	// which no claimant names.
-	if s.ext.Mirror == nil || !mirror.ValidClaudeSession(sid) {
+	if s.ext.Mirror == nil || !mirror.ValidMCPCaller(sid) {
 		return "", "", false
 	}
 	for _, h := range s.ext.Mirror.Hosts(ctx) {

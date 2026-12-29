@@ -162,6 +162,9 @@ type HostView struct {
 	// an older or read-only muster-mirror, one without -resume-spawn, and an
 	// offline host.
 	ResumeSpawn bool
+	// ResumeRuntimes is the other runtimes whose ended sessions it resumes
+	// (Msg.ResumeRuntimes); ResumesOn reads both.
+	ResumeRuntimes []string
 	// AgentSpawn is the runtimes the host advertised it starts for the chief
 	// (Msg.AgentSpawn), for an -interactive host only; nil otherwise.
 	AgentSpawn []string
@@ -576,6 +579,8 @@ type hostConn struct {
 	// resumeSpawn: the host advertised Msg.ResumeSpawn, speaks v2 and is
 	// -interactive.
 	resumeSpawn bool
+	// resumeRuntimes: Msg.ResumeRuntimes, those this muster knows, likewise.
+	resumeRuntimes []string
 	// agentSpawn: the runtimes the host advertised it spawns (Msg.AgentSpawn),
 	// for a v2 -interactive host only (agentspawn.go).
 	agentSpawn []string
@@ -698,7 +703,7 @@ func (h *Hub) Hosts(owner int64) []HostView {
 		hc.mu.Lock()
 		out = append(out, HostView{Owner: owner, Host: k.host, Sessions: append([]string(nil), hc.sessions...), Windows: slices.Clone(hc.windows),
 			Claude: append([]string(nil), hc.claude...), Labels: maps.Clone(hc.labels), Activity: maps.Clone(hc.activity), Repos: maps.Clone(hc.repos), GitHubRepos: maps.Clone(hc.githubRepos), Work: maps.Clone(hc.work), Previews: maps.Clone(hc.previews), Colors: maps.Clone(hc.colors), CairnArcs: maps.Clone(hc.fleetArcs), Rendered: hc.version >= 2, Online: true, Interactive: hc.interactive, PanePaste: hc.panePaste, PaneScroll: hc.paneScroll,
-			StatusReport: hc.statusReport, AskAnswer: hc.askAnswer, AskCancel: hc.askCancel, ResumeSpawn: hc.resumeSpawn, AgentSpawn: slices.Clone(hc.agentSpawn), AgentSpawnSkipPermissions: hc.agentSpawnSkip, AgentSpawnClones: hc.agentSpawnClones, AgentClose: hc.agentClose,
+			StatusReport: hc.statusReport, AskAnswer: hc.askAnswer, AskCancel: hc.askCancel, ResumeSpawn: hc.resumeSpawn, ResumeRuntimes: slices.Clone(hc.resumeRuntimes), AgentSpawn: slices.Clone(hc.agentSpawn), AgentSpawnSkipPermissions: hc.agentSpawnSkip, AgentSpawnClones: hc.agentSpawnClones, AgentClose: hc.agentClose,
 			SpawnReady:     hc.spawnReady.clone(),
 			OpenCodeAnswer: hc.runtimeAnswers[RuntimeOpenCode], OpenCodeSend: hc.gatedSends[RuntimeOpenCode], CodexSend: hc.gatedSends[RuntimeCodex],
 			CodexAnswer:   hc.runtimeAnswers[RuntimeCodex],
@@ -1017,6 +1022,7 @@ func (h *Hub) ServeConnMarking(ctx context.Context, owner int64, host string, ws
 		// Starting a process on the host is more than a write into a pane:
 		// -interactive hosts only, and only those that opted in (resume.go).
 		hc.resumeSpawn = hello.ResumeSpawn && hello.Interactive
+		hc.resumeRuntimes = resumeRuntimesOf(hello)
 		// Starting an agent likewise, and only the runtimes this muster knows.
 		hc.agentSpawn = spawnRuntimesOf(hello)
 		hc.agentSpawnSkip = hello.AgentSpawnSkipPermissions && len(hc.agentSpawn) > 0

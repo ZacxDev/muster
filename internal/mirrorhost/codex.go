@@ -52,6 +52,9 @@ type CodexPane struct {
 	Started int64
 	// Proc is the proc filesystem root its process was found in, "" for /proc.
 	Proc string
+	// ProjectOff: it was started with its directory marked untrusted, so it loads no
+	// project's settings (codexTrust).
+	ProjectOff bool
 	// Cwd is where the bound session started, as its own file says.
 	Cwd string
 	// Parents is each subagent whose file the process holds open, and the thread
@@ -172,6 +175,7 @@ func (r codexRuntime) LocatePanes(panes []pane, procs map[int]procInfo, children
 		ap := r.src.resolve(p.ID, pid, codexStarted(r.proc, procs[pid].start), title, files, err,
 			r.src.record(pid, procs[pid].start, p.ID))
 		ap.Codex.Proc = r.proc
+		ap.Codex.ProjectOff = codexProjectOff(procs[pid].argv)
 		out[p.ID] = ap
 	}
 	r.src.keep(out)
@@ -229,9 +233,9 @@ func (s *CodexSource) resolve(paneID string, pid int, started int64, title strin
 		case m.Root:
 			// A resumed thread can have a second file with the same id: the one
 			// that continues the other is where it goes on.
-			old, ok := roots[m.ThreadID]
-			if goesOn := (m.Base != nil) == (old.meta.Base != nil); !ok || (goesOn && f > old.path) || (!goesOn && m.Base != nil) {
-				roots[m.ThreadID] = codexFile{path: f, meta: m}
+			n := codexFile{path: f, meta: m}
+			if old, ok := roots[m.ThreadID]; !ok || n.goesOnFrom(old) {
+				roots[m.ThreadID] = n
 			}
 		}
 	}
@@ -262,6 +266,15 @@ func (s *CodexSource) resolve(paneID string, pid int, started int64, title strin
 	ap.Codex.Cwd = roots[ap.Gen].meta.Cwd
 	s.attach(&ap)
 	return ap
+}
+
+// goesOnFrom reports whether f, not old, is where the thread both files are of goes
+// on: a file that continues another before one that does not, then the later one.
+func (f codexFile) goesOnFrom(old codexFile) bool {
+	if (f.meta.Base != nil) != (old.meta.Base != nil) {
+		return f.meta.Base != nil
+	}
+	return f.path > old.path
 }
 
 // codexSays is what a pane's title says of the root sessions its process holds

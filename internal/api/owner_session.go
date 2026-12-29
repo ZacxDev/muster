@@ -27,7 +27,9 @@ import (
 //     anything in the window can set, so an agent that clears its window's
 //     @muster-dispatch option is still refused. An unreadable record refuses.
 //   - the caller's own window — as the host lists it — carries no dispatch
-//     tag (a spawn whose reply has not been recorded yet).
+//     tag (a spawn whose reply has not been recorded yet), and does not work in
+//     a directory the host made for an agent (mirror.Window.Started: a session
+//     reopened, of which muster never had the reply).
 //
 // A window that cannot be found is refused (the closed direction).
 //
@@ -97,7 +99,7 @@ func (s *Server) notASpawnedSession(ctx context.Context, c toolCaller) string {
 			if w.ID != c.mirrorWindow {
 				continue
 			}
-			if w.Dispatch > 0 {
+			if w.Dispatch > 0 || w.Started {
 				return ownerAuthoritySpawned
 			}
 			return ""

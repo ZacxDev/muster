@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -172,10 +173,8 @@ func (f focusSessions) Candidates(ctx context.Context) ([]focus.Candidate, error
 // "<runtime>:<id>", mirror.SessionView.SessionKey), most recently active
 // first.
 //
-// 🔴 A READ, NEVER A SEND. Focus, the sessions overview's list (liveSessions)
-// and session_context read through it. Routing and the send queue stay on
-// mirrorClaudeEntries: each of those is a way to SEND, and they send only to
-// Claude Code (opencode's gated send is its own path, RuntimeSpec.GatedSend).
+// 🔴 A READ, NEVER WHO CAN BE SENT TO: the windows muster offers as a route's target
+// are mirrorRouteEntries, and a named one is judged by resolveRouteTarget.
 func (s *Server) mirrorFocusEntries(ctx context.Context) []mirror.SessionView {
 	if s.ext.Mirror == nil {
 		return nil
@@ -190,7 +189,8 @@ func (s *Server) mirrorFocusEntries(ctx context.Context) []mirror.SessionView {
 }
 
 // mirrorFocusEntryFor is the online window whose conversation's key is key
-// (mirrorFocusEntries), and whether there is one.
+// (mirrorFocusEntries; the most recently active, should two list it), and whether
+// there is one.
 func (s *Server) mirrorFocusEntryFor(ctx context.Context, key string) (mirror.SessionView, bool) {
 	for _, e := range s.mirrorFocusEntries(ctx) {
 		if e.SessionKey() == key {
@@ -200,31 +200,21 @@ func (s *Server) mirrorFocusEntryFor(ctx context.Context, key string) (mirror.Se
 	return mirror.SessionView{}, false
 }
 
-// mirrorClaudeEntries is every ONLINE mirrored window of ctx's principal whose
-// host reports a Claude session id for it, most recently active first.
-func (s *Server) mirrorClaudeEntries(ctx context.Context) []mirror.SessionView {
+// mirrorRouteEntries is the windows of mirrorFocusEntries that muster itself may
+// pick or offer as a route's target: every Claude Code one, and another runtime's
+// only where its host sends to it (mirror.SendBlocked). One that cannot be sent to
+// must not make an exact match ambiguous, nor be a candidate.
+func (s *Server) mirrorRouteEntries(ctx context.Context) []mirror.SessionView {
 	if s.ext.Mirror == nil {
 		return nil
 	}
-	var out []mirror.SessionView
-	for _, e := range mirror.Ordered(s.ext.Mirror.Hosts(ctx)) {
-		if e.Online && e.Claude && e.ClaudeSession != "" {
-			out = append(out, e)
-		}
+	hosts := map[string]mirror.HostView{}
+	for _, h := range s.ext.Mirror.Hosts(ctx) {
+		hosts[h.Host] = h
 	}
-	return out
-}
-
-// mirrorEntryForSession is the online window whose conversation is Claude
-// session sid (the most recently active, should two list it), and whether
-// there is one.
-func (s *Server) mirrorEntryForSession(ctx context.Context, sid string) (mirror.SessionView, bool) {
-	for _, e := range s.mirrorClaudeEntries(ctx) {
-		if e.ClaudeSession == sid {
-			return e, true
-		}
-	}
-	return mirror.SessionView{}, false
+	return slices.DeleteFunc(s.mirrorFocusEntries(ctx), func(e mirror.SessionView) bool {
+		return mirror.SendBlocked(hosts[e.Host], e) != ""
+	})
 }
 
 // errNoSession is a subject focus cannot read: an agent the owner does not

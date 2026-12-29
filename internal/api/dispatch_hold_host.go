@@ -18,12 +18,12 @@ import (
 
 // ---------------------------------------------------------------------------
 // A MIRRORED START FROM THE OWNER'S OWN SESSION: dispatch_request /
-// dispatch_approve on target host/<host>/claude (dispatch_hold_tools.go's
+// dispatch_approve on target host/<host>/<runtime> (dispatch_hold_tools.go's
 // header; docs/chief.md, "Starting an agent from your own session").
 //
 // The request runs agent_dispatch's host checks that need no chief, through
-// the same predicates — the host can start Claude Code now (hostSpawnable),
-// no model, worker_pool or cc_account, the repository required and connected
+// the same predicates — the host can start the runtime now (hostSpawnable),
+// a model only for a runtime that needs one, no worker_pool or cc_account, the repository required and connected
 // (connectedRepoName, sent to the host by its canonical name), the task
 // (holdTask), the host's own word on the repository (decideClone: its
 // allow-list and its clones), the budget — and holds the start.
@@ -42,7 +42,7 @@ import (
 const hostHoldKind = "host"
 
 // dispatchRequestCloneHostOnly refuses clone on a pod target.
-const dispatchRequestCloneHostOnly = "clone is only for a host target (host/<host>/claude): omit it"
+const dispatchRequestCloneHostOnly = "clone is only for a host target (host/<host>/<runtime>): omit it"
 
 // sessionHostRulesNoTask closes a session-started host agent's first message
 // when it has no task: the session door's rules, with the host's
@@ -73,10 +73,10 @@ func (s *Server) requestHostHold(ctx context.Context, door dispatchDoor, owner i
 	if t.Host == "" {
 		return refuse(fmt.Sprintf(dispatchRequestHostBlank, s.spawnableHostNames(ctx, mirror.SpawnRuntimeClaude)))
 	}
-	if t.Runtime != mirror.SpawnRuntimeClaude {
-		return refuse(fmt.Sprintf(dispatchRequestHostRuntime, t.Host))
+	if t.Runtime == "" {
+		return refuse(fmt.Sprintf(dispatchRequestHostRuntime, t.Host, t.Host))
 	}
-	// The host can start Claude Code NOW (agent_dispatch's check): a host
+	// The host can start it NOW (agent_dispatch's check): a host
 	// spawn is never queued.
 	if s.hostDispatches() == nil || s.ext.Mirror == nil {
 		return refuse(fmt.Sprintf(agentDispatchHostOff, t.Host))
@@ -93,8 +93,12 @@ func (s *Server) requestHostHold(ctx context.Context, door dispatchDoor, owner i
 		return refuse(agentDispatchHostPool)
 	case in.CCAccount != "":
 		return refuse(dispatchRequestHostAccount)
-	case in.Model != "":
+	case in.Model != "" && !spawnNeedsModel(t.Runtime):
 		return refuse(dispatchRequestModel)
+	case in.Model == "" && spawnNeedsModel(t.Runtime):
+		return refuse(fmt.Sprintf(dispatchRequestHostModel, t.Host, t.Runtime))
+	case in.Model != "" && !mirror.ValidSpawnModel(in.Model):
+		return refuse(fmt.Sprintf(agentDispatchHostModelShape, in.Model))
 	case in.TaskID == 0 && strings.TrimSpace(in.Prompt) == "":
 		return refuse(dispatchRequestPrompt)
 	}
@@ -165,7 +169,7 @@ func (s *Server) requestHostHold(ctx context.Context, door dispatchDoor, owner i
 		}
 	}
 	h := heldDispatch{Door: door.door, Host: door.host, Session: door.session, SessionLabel: door.label,
-		Target: t.String(), Kind: hostHoldKind, Repo: canonical, Base: in.Base, TaskID: in.TaskID, Clone: clone, Prompt: prompt,
+		Target: t.String(), Kind: hostHoldKind, Model: in.Model, Repo: canonical, Base: in.Base, TaskID: in.TaskID, Clone: clone, Prompt: prompt,
 		PromptSHA256: promptDigest(prompt), PromptBytes: len(prompt), TaskHash: in.TaskHash}
 	hold, err := s.ext.ChiefDispatch.FileDispatchHold(ctx, h.detail())
 	if err != nil {
@@ -184,7 +188,7 @@ func (s *Server) approveHostHold(ctx context.Context, d dispatchDoor, owner int6
 	refuse := func(msg string) string { return dispatchRefusal(msg, s.chiefBudgetNow(ctx)) }
 	changed := func(why string) string { return refuse(fmt.Sprintf(dispatchApproveChanged, id, why)) }
 	t, ok := parseHostTarget(h.Target)
-	if !ok || t.Host == "" || t.Runtime != mirror.SpawnRuntimeClaude || h.Repo == "" {
+	if !ok || len(t.blanks()) > 0 || h.Repo == "" || (h.Model != "") != spawnNeedsModel(t.Runtime) {
 		s.logger.Printf("dispatch_approve: %s holds no host start dispatch_request files (%q)", id, h.Target)
 		return toolErr(dispatchApproveNoHold, id)
 	}
@@ -193,7 +197,7 @@ func (s *Server) approveHostHold(ctx context.Context, d dispatchDoor, owner int6
 		return changed(fmt.Sprintf(agentDispatchHostOff, t.Host))
 	}
 	// What can have moved since the request, each with its own sentence: the
-	// host (online, still starting Claude Code), the repository.
+	// host (online, still starting that runtime), the repository.
 	if v, listed := s.hostView(ctx, t.Host); !listed || !hostSpawnable(v, t.Runtime) {
 		return changed(fmt.Sprintf(agentDispatchHostOff, t.Host))
 	}
@@ -218,6 +222,10 @@ func (s *Server) approveHostHold(ctx context.Context, d dispatchDoor, owner int6
 	if h.Clone != "" {
 		detail["clone"] = h.Clone
 	}
+	if h.Model != "" {
+		detail["model"] = h.Model
+	}
+	wireModel := spawnWireModel(t.Runtime, h.Model)
 	readHold := func() (plugins.DispatchHold, string) {
 		now, err := s.ext.ChiefDispatch.DispatchHold(ctx, id)
 		switch {
@@ -265,7 +273,7 @@ func (s *Server) approveHostHold(ctx context.Context, d dispatchDoor, owner int6
 	}
 	// HeldID names the hold the row's start consumed (0093's held_id: a card
 	// hold's on the chief's path, this session hold's here).
-	row := plugins.HostDispatchNew{Host: t.Host, Runtime: t.Runtime, Repo: h.Repo, Base: h.Base, TaskID: h.TaskID, HeldID: id}
+	row := plugins.HostDispatchNew{Host: t.Host, Runtime: t.Runtime, Model: wireModel, Repo: h.Repo, Base: h.Base, TaskID: h.TaskID, HeldID: id}
 	res, hd, err := st.ReserveHostDispatch(ctx, object, detail, check, row)
 	var refusal errTaskDispatch
 	switch {
@@ -296,7 +304,8 @@ func (s *Server) approveHostHold(ctx context.Context, d dispatchDoor, owner int6
 	if onTask {
 		rules = d.taskRules()
 	}
-	req := mirror.AgentSpawnReq{Runtime: t.Runtime, Repo: h.Repo, Base: h.Base, Clone: h.Clone, Name: spawnName(task, onTask, h.Prompt),
+	rules = replyRules(t.Runtime, rules)
+	req := mirror.AgentSpawnReq{Runtime: t.Runtime, Model: wireModel, Repo: h.Repo, Base: h.Base, Clone: h.Clone, Name: spawnName(task, onTask, h.Prompt),
 		Prompt: spawnPromptWith(t.Runtime, t.Host, h.Repo, h.Prompt, task, onTask, render, rules, s.hostSkipsPermissions(ctx, t.Host))}
 	// THE SPAWN: agent_dispatch's own (spawnReserved): the host's refusal ends
 	// the row and releases the start, with its code's sentence.

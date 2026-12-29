@@ -25,7 +25,7 @@ import (
 // /api/routes/{id}/reply authenticates the OWNER's credential plus the route
 // id. This door knows more: the caller is a mirrored session its host lists now
 // (handleMirrorMCP's binding), so it answers only a route whose target is THAT
-// session ("mirror:<claude session id>") — another of the owner's sessions,
+// session ("mirror:<session key>") — another of the owner's sessions,
 // even on the same host and holding the route id, is refused, and so is every
 // caller that is not a mirrored session (a dispatched agent, the chief: the
 // tool is not on their lists, and the handler refuses them too).
@@ -62,7 +62,7 @@ func routeReplyToolDef() agents.ToolDef {
 
 // routeReplyMirrorOnly is route_reply's refusal of a caller that is not a
 // mirrored session.
-const routeReplyMirrorOnly = "route_reply is available only to the mirrored Claude Code session a message was routed to"
+const routeReplyMirrorOnly = "route_reply is available only to the mirrored session a message was routed to"
 
 // toolRouteReply is route_reply for caller c (handleMirrorMCP's bound session).
 func (s *Server) toolRouteReply(ctx context.Context, c toolCaller, arguments string) string {

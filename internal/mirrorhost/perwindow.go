@@ -74,6 +74,8 @@ type WindowInfo struct {
 	// Dispatch is the host dispatch the window was started for (its
 	// @muster-dispatch, mirror.DispatchOption), 0 for none.
 	Dispatch int64
+	// Started: its agent works in this host's agents directory (markStarted).
+	Started bool
 	// Cwd is the working directory of the window's active pane (its
 	// /proc/<pid>/cwd link, " (deleted)" and all): of its Claude Code process
 	// when it runs one, else of the pane's root process (the shell), "" when it
@@ -455,7 +457,7 @@ func WireWindows(windows []WindowInfo, codenames map[string]string, claude bool,
 	out := make([]mirror.Window, 0, len(windows))
 	for _, w := range windows {
 		m := mirror.Window{Session: w.Session, ID: w.ID, Index: w.Index, Active: w.Active,
-			Activity: w.Activity, Command: w.Command, Claude: claude && w.Claude != nil, Dispatch: w.Dispatch}
+			Activity: w.Activity, Command: w.Command, Claude: claude && w.Claude != nil, Dispatch: w.Dispatch, Started: w.Started}
 		if m.Claude {
 			m.Status, m.StatusSince, m.ClaudeSession, m.Pending = w.Claude.Status, w.Claude.StatusSince, w.Claude.Gen, w.Claude.Pending
 			m.LastMessage = w.Claude.LastMessage

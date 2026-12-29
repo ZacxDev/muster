@@ -4,17 +4,21 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/ZacxDev/muster/internal/authz"
+	"slices"
 	"time"
+
+	"github.com/ZacxDev/muster/internal/authz"
 )
 
-// RESUMING AN ENDED CLAUDE CODE SESSION ON ITS HOST (spawn-resume): the server
+// RESUMING AN ENDED SESSION ON ITS HOST (spawn-resume): the server
 // half. internal/api's mail resume (mail_resume.go) asks a host to start a new
-// tmux window running `claude --resume <session id>` so that thread mail for a
+// tmux window running `claude --resume <session id>`, `codex resume <id>` or
+// opencode's launcher on the session, so that thread mail for a
 // session whose window has closed can still reach it, through the ordinary
 // send queue, once the window is listed.
 //
-// 🔴 THE REQUEST CARRIES A SESSION ID AND NOTHING ELSE. No text, no path, no
+// 🔴 THE REQUEST CARRIES A SESSION ID, ITS RUNTIME'S NAME AND NOTHING ELSE. No
+// text, no path, no
 // command: the host finds the transcript itself, reads the cwd from it, and
 // builds the argv from its own configuration. The mail that caused the resume
 // is never on this wire — it reaches the window only through the send queue,
@@ -27,11 +31,13 @@ import (
 //
 // NO VERSION BUMP, BACKWARD-COMPATIBLE BOTH WAYS, like PaneScroll: an older
 // muster ignores the field and never asks; an older host never sets it, so
-// muster never sends it a spawn-resume.
+// muster never sends it a spawn-resume. A host that resumes Claude Code alone
+// names no other runtime (Msg.ResumeRuntimes) and is asked for none.
 
 const (
-	// TypeSpawnResume (muster → host): start a window resuming Claude Code
-	// session Msg.Gen. ID is the request id (the stream id space).
+	// TypeSpawnResume (muster → host): start a window resuming
+	// session Msg.Gen of runtime Msg.Runtime ("" Claude Code). ID is the request
+	// id (the stream id space).
 	TypeSpawnResume = "spawn-resume"
 	// TypeResumeSpawned (host → muster): its outcome. Session and Window name
 	// the new window; Error and Refusal say why not.
@@ -103,21 +109,52 @@ type resumeAnswer struct {
 	err error
 }
 
-// SpawnResume asks owner's host to start a window resuming Claude Code session
-// sid, and waits for its answer.
-func (h *Hub) SpawnResume(ctx context.Context, owner int64, host, sid string) (w ResumedWindow, err error) {
+// resumeRuntimesOf is hello's ResumeRuntimes this muster knows, for an
+// -interactive host only.
+func resumeRuntimesOf(hello Msg) []string {
+	if !hello.Interactive {
+		return nil
+	}
+	var out []string
+	for _, name := range hello.ResumeRuntimes {
+		if r, ok := LookupRuntime(name); ok && r.KeyPrefix != "" && !slices.Contains(out, name) {
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// ResumesSession reports whether h's host resumes the session keyed key: a Claude
+// Code one (ResumeSpawn), or another runtime's that it names (ResumeRuntimes).
+func (h HostView) ResumesSession(key string) bool {
+	r, _, named := AgentMCPCaller(key)
+	if !named {
+		return h.ResumeSpawn
+	}
+	return slices.Contains(h.ResumeRuntimes, r.Name)
+}
+
+// SpawnResume asks owner's host to start a window resuming the session keyed key
+// (a Claude Code session id, or another runtime's session key), and waits for its
+// answer.
+func (h *Hub) SpawnResume(ctx context.Context, owner int64, host, key string) (w ResumedWindow, err error) {
 	ctx, done := hubOp(ctx, "spawn-resume")
 	defer func() { done(err) }()
-	if !ValidClaudeSession(sid) {
-		return ResumedWindow{}, fmt.Errorf("mirror: %q is not a Claude session id", sid)
+	if !ValidMCPCaller(key) {
+		return ResumedWindow{}, fmt.Errorf("mirror: %q is not a session id", key)
 	}
+	rt, _, named := AgentMCPCaller(key)
 	h.mu.Lock()
 	hc := h.hosts[hostKey{owner, host}]
 	h.mu.Unlock()
 	if hc == nil {
 		return ResumedWindow{}, fmt.Errorf("%w (host %q)", ErrHostOffline, host)
 	}
-	if !hc.resumeSpawn || !hc.interactive {
+	offered := hc.resumeSpawn
+	if named {
+		offered = slices.Contains(hc.resumeRuntimes, rt.Name)
+	}
+	if !offered || !hc.interactive {
 		return ResumedWindow{}, fmt.Errorf("%w (host %q)", ErrResumeUnsupported, host)
 	}
 	hc.mu.Lock()
@@ -131,7 +168,7 @@ func (h *Hub) SpawnResume(ctx context.Context, owner int64, host, sid string) (w
 		delete(hc.resumes, id)
 		hc.mu.Unlock()
 	}()
-	if err := writeJSON(ctx, hc.ws, Msg{Type: TypeSpawnResume, ID: id, Gen: sid}); err != nil {
+	if err := writeJSON(ctx, hc.ws, Msg{Type: TypeSpawnResume, ID: id, Runtime: rt.Name, Gen: SessionIDOf(key)}); err != nil {
 		return ResumedWindow{}, fmt.Errorf("mirror: send the resume to the host: %w", err)
 	}
 	t := time.NewTimer(resumeTimeout)
@@ -170,12 +207,12 @@ func (hc *hostConn) resumeSpawned(m Msg) {
 	ch <- resumeAnswer{w: ResumedWindow{Session: m.Session, Window: m.Window}}
 }
 
-// SpawnResume asks one of the viewing principal's hosts to resume Claude Code
-// session sid in a new window. See Hub.SpawnResume.
-func (s *Service) SpawnResume(ctx context.Context, host, sid string) (ResumedWindow, error) {
+// SpawnResume asks one of the viewing principal's hosts to resume the session
+// keyed key in a new window. See Hub.SpawnResume.
+func (s *Service) SpawnResume(ctx context.Context, host, key string) (ResumedWindow, error) {
 	o, err := access(ctx, authz.TeamOperator)
 	if err != nil {
 		return ResumedWindow{}, err
 	}
-	return s.hub.SpawnResume(ctx, o, host, sid)
+	return s.hub.SpawnResume(ctx, o, host, key)
 }

@@ -38,6 +38,14 @@ func (c cleaner) text(s string, max int) string {
 	return cctranscript.Cap(c(s), max)
 }
 
+// end is the last max bytes of s, cleaned whole first.
+func (c cleaner) end(s string, max int) string {
+	if s = c(s); len(s) > max {
+		s = strings.ToValidUTF8(s[len(s)-max:], "")
+	}
+	return s
+}
+
 // line is s cleaned, then its one-line summary.
 func (c cleaner) line(s string) string { return cctranscript.OneLine(c.text(s, cctranscript.MaxText)) }
 

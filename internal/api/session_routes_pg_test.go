@@ -53,6 +53,12 @@ type routeMirror struct {
 	claudeSession string
 	label         string
 	pasted        int
+	// runtime, when set, is what window @4 runs in place of Claude Code, its
+	// session claudeSession; sends: its host sends to it.
+	runtime string
+	sends   bool
+	// pasteErr, when set, is what a paste ends with once it reached the host.
+	pasteErr error
 	// otherSession, when set, is a second Claude Code window (@5) on the same
 	// host running that conversation: one of the owner's sessions that is NOT
 	// a route's target.
@@ -80,6 +86,10 @@ func (m *routeMirror) Hosts(context.Context) []mirror.HostView {
 	}
 	raw := []mirror.Window{{Session: "work", ID: "@4", Index: 1, Active: true, Claude: true,
 		ClaudeSession: sid, Label: m.label, Status: mirror.StatusIdle, StatusSince: 1, Dispatch: m.dispatch}}
+	if m.runtime != "" {
+		raw[0].Claude, raw[0].ClaudeSession = false, ""
+		raw[0].Runtime, raw[0].AgentSession, raw[0].AgentBind, raw[0].AgentSend = m.runtime, sid, "verified", m.runtime == "opencode"
+	}
 	if m.otherSession != "" {
 		raw = append(raw, mirror.Window{Session: "work", ID: "@5", Index: 2, Claude: true,
 			ClaudeSession: m.otherSession, Status: mirror.StatusIdle, StatusSince: 1})
@@ -90,7 +100,8 @@ func (m *routeMirror) Hosts(context.Context) []mirror.HostView {
 	}
 	ws := mirror.NormalizeWindows(raw, 0)
 	h := mirror.HostView{Host: "tower", Windows: ws, Online: true, Rendered: true, Interactive: m.interactive,
-		PanePaste: m.interactive, StatusReport: m.statusReport, GitHubRepos: maps.Clone(m.origins)}
+		PanePaste: m.interactive, StatusReport: m.statusReport, GitHubRepos: maps.Clone(m.origins),
+		OpenCodeSend: m.sends, CodexSend: m.sends}
 	h.Sessions, h.Claude, h.Labels, h.Activity = mirror.SessionsOf(ws)
 	return []mirror.HostView{h}
 }
@@ -117,7 +128,7 @@ func (m *routeMirror) PasteWindow(context.Context, string, string, string, strin
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.pasted++
-	return nil
+	return m.pasteErr
 }
 
 // set changes a knob under the lock.

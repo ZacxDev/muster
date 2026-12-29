@@ -274,3 +274,29 @@ func TestTheHubSendsAResumeOnlyToAHostThatOffersOne(t *testing.T) {
 		}
 	}
 }
+
+// TestAHostIsAskedOnlyForTheRuntimesItNames: one that reopens Claude Code sessions alone
+// (every older host) is never sent another runtime's, which it would look for among
+// Claude Code's; and a name this muster does not know is not kept.
+func TestAHostIsAskedOnlyForTheRuntimesItNames(t *testing.T) {
+	const thread = "01900000-0000-7000-8000-00000000000a"
+	r := newRig(t)
+	b := newResumingBackend()
+	resumeHost(t, r, "desk-box-5", b, true, true, claudeHome(t, resumeSID, t.TempDir(), "/work"))
+	h := hostOf(t, r, "desk-box-5")
+	if !h.ResumesSession(resumeSID) || h.ResumesSession("codex:"+thread) || h.ResumesSession("opencode:ses_a") {
+		t.Fatalf("the host is listed as resuming %v and %v", h.ResumeSpawn, h.ResumeRuntimes)
+	}
+	for _, key := range []string{"codex:" + thread, "opencode:ses_a"} {
+		if _, err := r.svc.SpawnResume(asUser(1), "desk-box-5", key); !errors.Is(err, mirror.ErrResumeUnsupported) {
+			t.Errorf("%s: %v", key, err)
+		}
+	}
+	if n := len(b.started()); n != 0 {
+		t.Errorf("%d windows were started", n)
+	}
+	h.ResumeRuntimes = []string{"codex"}
+	if !h.ResumesSession("codex:"+thread) || h.ResumesSession("opencode:ses_a") {
+		t.Error("a host that names Codex")
+	}
+}

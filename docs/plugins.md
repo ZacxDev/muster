@@ -3206,7 +3206,7 @@ it. The flow:
 |---|---|---|
 | `task_route_attention {task_id, note, question?}` | Puts the task in front of you: an ask on `/asks` and a notification, with the chief's note (and its `question`, when it asks you one) — and, as its buttons, the actions the chief can take on the task right now (`task_forward` when a running agent works it; `agent_dispatch` when the tool would start an agent: you opted in, the deployment can start one, and the task is open, ungated and has no live agent — **one button per target**, in your words — *"Start a new agent on Claude Code"*, *"Start a new agent on OpenRouter"* — since the tool has no default target; an ask filed before the wording changed keeps its old *"agent_dispatch on pod/…: start a new agent on it"* buttons, which still work), returned to the chief as `actions_offered`, one entry per button: `{tool, label, target}`, the target being the one an `agent_dispatch` or Release & dispatch button binds, so the chief never reads it out of the words. Your click reaches the chief as a turn you did not type, so it cannot pass `owner_asked`; instead `agent_dispatch` on that task then takes **exactly the target you clicked** (any other is refused, naming yours). `route_to_session` is not among them: the chief routes a task to a session itself, with `route_to_session {task_id}` ([routing a task to a session](#routing-a-task-to-a-session)). On a task the chief filed **gated** (its only gate is the one `task_create_gated` set), the buttons [release the gate from the ask](#releasing-the-chiefs-gate-from-the-ask): *"Release & dispatch on <target>, repo <owner/name>"* (or *", no repository"*) once per target `agent_dispatch` would accept on the released task, and *"Release only: …"*. `agent_dispatch` is also withheld while the chief's [dispatch budget](#the-chiefs-dispatch-budget) is full, and the result carries that `budget` when you opted in. The offer and each tool's gate are the same predicate (`internal/api/task_actions.go`). Your answer is [delivered to the chief](attention.md#delivery) as a new message in its default session. | the task is not yours. On a [claimed](tasks.md#claims) task without a `question` it raises no card (answers `"claimed": true`) |
 | `task_forward {task_id, note}` | Sends the agent already working the task (the newest running one) a message from muster naming the task, with the chief's note fenced as data. The agent re-reads the task itself. | the task is not yours; no running agent works it |
-| `agent_dispatch {target, prompt?, task_id?, repo?, base?, model?, worker_pool?, request_key?, owner_asked?, clone?}` | Starts a new agent: on the task, or — without `task_id` — from a prompt alone ([below](#agent_dispatch-the-guards)). `target` is **required and has no default**: `pod/claude-code`, `pod/gateway`, or a host target, `host/<host>/claude` or `host/<host>/opencode` ([mirrored dispatch](chief.md)). Every target is the Kubernetes chief's only: the docker compose install's chief is refused. A host starts an agent only with its own `-agent-spawn` (and, for opencode, `-opencode-send` and an opencode token too). A call without one is refused with the targets that exist now and the budget, so the chief asks you which. On a task the chief filed **gated** it starts only with `owner_asked: true`, during a turn in which you told the chief, typing in its chat, to do the work ([guard 13](#agent_dispatch-the-guards)). Either pod kind gets the task's repository and branch (`base` picks another branch); a task with no repository (a plugin's task has none) can be given one with `repo`, which must be one of your connected GitHub repositories; without one the agent cannot open a pull request. A claude-code agent runs on an account from your Claude account pool, with no per-agent model, and its Claude Code session starts inside a checkout of the repository, so the repository's `CLAUDE.md` and project skills (`.claude/skills`) load ([provisioner.md](provisioner.md#a-claude-code-agents-repository)). A gateway agent gets the task's model, or `model`. `prompt` (at most 8 KiB) opens the agent's first message. `worker_pool` makes a claude-code agent a [machine-job worker](jobs.md). Offered only when `MUSTER_CHIEF_DISPATCH_OWNERS` lists at least one user. The retired name `task_dispatch` answers *"task_dispatch is replaced by agent_dispatch, which needs a target: ask your owner where to run it"*. | see below |
+| `agent_dispatch {target, prompt?, task_id?, repo?, base?, model?, worker_pool?, request_key?, owner_asked?, clone?}` | Starts a new agent: on the task, or — without `task_id` — from a prompt alone ([below](#agent_dispatch-the-guards)). `target` is **required and has no default**: `pod/claude-code`, `pod/gateway`, or a host target, `host/<host>/claude`, `host/<host>/codex` or `host/<host>/opencode` ([mirrored dispatch](chief.md)). Every target is the Kubernetes chief's only: the docker compose install's chief is refused. A host starts an agent only with its own `-agent-spawn` (and, for opencode, `-opencode-send` and an opencode token too). A call without one is refused with the targets that exist now and the budget, so the chief asks you which. On a task the chief filed **gated** it starts only with `owner_asked: true`, during a turn in which you told the chief, typing in its chat, to do the work ([guard 13](#agent_dispatch-the-guards)). Either pod kind gets the task's repository and branch (`base` picks another branch); a task with no repository (a plugin's task has none) can be given one with `repo`, which must be one of your connected GitHub repositories; without one the agent cannot open a pull request. A claude-code agent runs on an account from your Claude account pool, with no per-agent model, and its Claude Code session starts inside a checkout of the repository, so the repository's `CLAUDE.md` and project skills (`.claude/skills`) load ([provisioner.md](provisioner.md#a-claude-code-agents-repository)). A gateway agent gets the task's model, or `model`. `prompt` (at most 8 KiB) opens the agent's first message. `worker_pool` makes a claude-code agent a [machine-job worker](jobs.md). Offered only when `MUSTER_CHIEF_DISPATCH_OWNERS` lists at least one user. The retired name `task_dispatch` answers *"task_dispatch is replaced by agent_dispatch, which needs a target: ask your owner where to run it"*. | see below |
 
 All three are chief-only, on the agent gateway and over `/mcp`. Handing a task
 to the chief never starts anything by itself: only `agent_dispatch` does, or
@@ -4807,7 +4807,7 @@ the chief's route (`routeItem`), made by muster, with no chief decision.
    whoever sent the thread's first message (the root is the signed message's own
    `m_` id). `muster-clankmail` only replies and has no send command yet, so
    today that is you, by hand ([muster-clankmail, Pairing](https://github.com/ZacxDev/muster-clankmail#pairing)): `POST /api/plugin-threads {thread,
-   claude_session}`, with route reply's credential (a personal token or the
+   claude_session}` (a Claude Code session's id, or `codex:<id>` or `opencode:<id>`), with route reply's credential (a personal token or the
    hook token). `201`: bound. `200`: the thread was already bound; **the first
    report wins** and the binding is unchanged. `409`: no online mirrored window
    shows the session, so nothing is bound. `404` with routing off. No response
@@ -4848,7 +4848,9 @@ routing is on, and only through a plugin with
    reports a successful `gh pr create` or
    `git push` that the session ran: `POST /api/pr-sessions {repo, pr,
    head_ref, claude_session, kind}`, with route reply's credential (a personal
-   token or the hook token). `kind` is `gh-pr-create` (with `pr`, and
+   token or the hook token). `claude_session` is a Claude Code session's id, or another
+   program's session as `codex:<id>` or `opencode:<id>` (Codex gives its hooks the id as
+   `session_id`). `kind` is `gh-pr-create` (with `pr`, and
    `head_ref` when the create named its head) or `git-push` (with `head_ref`
    and no `pr`). `201`: recorded; `200`: the same authorship again, now the
    most recent; `400`: not a well-formed report; `404` with this feature off.
@@ -5221,7 +5223,9 @@ message there. Off unless `MUSTER_MAIL_RESUME_ALLOW` lists the sender
    - `MUSTER_MAIL_RESUME_OFF` is not `1` (the kill switch);
    - no host lists a window running the session — online, or offline but
      still remembered, in its active pane or another;
-   - a host offers resumes: it runs `muster-mirror -interactive -resume-spawn`.
+   - a host offers resumes of that kind of session: it runs `muster-mirror
+     -interactive -resume-spawn`
+     ([what Codex and opencode need](mirroring.md#resuming-an-ended-session--resume-spawn)).
      A pull-request author's recorded host is the only one asked; for a thread,
      each online host that offers resumes is asked in turn until one holds the
      transcript;
@@ -5229,8 +5233,8 @@ message there. Off unless `MUSTER_MAIL_RESUME_ALLOW` lists the sender
      `mail_resumes`, migration `0056`), the session was resumed fewer than
      **2** times in the last hour, and the host started fewer than **6**
      windows in the last hour.
-2. **On the host.** muster sends the session id and nothing else. The host
-   refuses unless it holds exactly one transcript
+2. **On the host.** muster sends the session id and its kind, nothing else. For a
+   Claude Code session the host refuses unless it holds exactly one transcript
    `~/.claude/projects/*/<id>.jsonl`, that transcript records a working
    directory whose project slug is the directory it is filed under, the
    directory still exists, no Claude Code process or tmux pane on the host runs

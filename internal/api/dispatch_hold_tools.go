@@ -121,7 +121,9 @@ const (
 	// its host and runtime: on this door nobody is asked to choose them.
 	dispatchRequestHostBlank = "a mirrored start names its host and runtime: host/<host>/claude, on a host your owner named. Hosts " +
 		"that can start one now: %s. Nothing was held, and no cluster agent was held in its place"
-	dispatchRequestHostRuntime = "a mirrored start from a session runs Claude Code: target host/%s/claude. Nothing was held"
+	dispatchRequestHostRuntime = "a mirrored start names its runtime: host/%s/claude, or host/%s/codex or /opencode when your owner " +
+		"named it. Nothing was held"
+	dispatchRequestHostModel   = "host/%s/%s needs model: the OpenRouter id of the model your owner named (<vendor>/<model>). Nothing was held"
 	dispatchRequestHostAccount = "a host target takes no cc_account: the window runs as the host's own Claude Code"
 	dispatchRequestHostClones  = "host %q has several clones of %s: pass clone, the one your owner named, from %s. Nothing was held"
 	dispatchRequestHostClone   = "clone %q is not one of host %q's clones of %s (%s). Nothing was held"
@@ -130,7 +132,7 @@ const (
 	dispatchRequestPoolPrompt = "a worker_pool agent takes no prompt from a session: it needs none (it starts with no first turn " +
 		"and serves its pool's machine jobs), and a session may not give a pool's worker instructions of its own. Omit prompt: " +
 		"nothing was held"
-	dispatchRequestModel    = "model is only for pod/gateway and pod/claude-code"
+	dispatchRequestModel    = "model is only for pod/gateway and pod/claude-code, and host/<host>/opencode"
 	dispatchRequestTaskRepo = "task %d already names its repository (%s): omit repo"
 	dispatchRequestLiveCap  = "your owner already has the most live agents muster may start for them (budget: live has reached " +
 		"live_cap; live_agents lists them): nothing was held. muster put the slots card (Chief's slots are full) on your owner's Asks " +
@@ -163,7 +165,8 @@ func dispatchRequestToolDef() agents.ToolDef {
 			"cc_account (pod/claude-code only) pins the Claude account it runs on; omit it for muster's own choice. " +
 			"target host/<host>/claude starts it MIRRORED instead: a Claude Code window on that host of your owner's (one that " +
 			"can start agents, the repository on its own list), in a fresh worktree of repo (required, or the task's), with no " +
-			"model, worker_pool or cc_account; when the host has several clones of the repository, pass clone (its path) as " +
+			"model, worker_pool or cc_account (host/<host>/codex starts Codex the same way, and host/<host>/opencode opencode, with " +
+			"model its OpenRouter id, when your owner named it); when the host has several clones of the repository, pass clone (its path) as " +
 			"your owner named it. Otherwise the agent opens a draft pull request at most. Your owner is notified when it starts.",
 		Parameters: objSchema(map[string]any{
 			"target": strProp("pod/claude-code, pod/gateway, or host/<host>/claude (a mirrored Claude Code window on that host), " +
@@ -182,7 +185,7 @@ func dispatchRequestToolDef() agents.ToolDef {
 				"(1-63 of [a-z0-9-]), as your owner named it. A pool worker holds a live slot for as long as it runs."),
 			"cc_account": strProp("For pod/claude-code only: the Claude account to run on, one of your owner's, as your owner named " +
 				"it. Omit it for muster's own choice."),
-			"clone": strProp("For host/<host>/claude only, when the host has several clones of the repository: the clone's path, " +
+			"clone": strProp("For a host target only, when the host has several clones of the repository: the clone's path, " +
 				"as the refusal lists them. Omit it otherwise."),
 		}, "target")}
 }
@@ -425,7 +428,11 @@ func sessionLabel(c toolCaller) string {
 func holdRuntime(h heldDispatch) string {
 	if h.Kind == hostHoldKind {
 		if t, ok := parseHostTarget(h.Target); ok && t.Host != "" {
-			return "a Claude Code window on " + t.Host
+			w := "a " + hostRuntimeName(t.Runtime) + " window on " + t.Host
+			if h.Model != "" {
+				w += ", " + h.Model
+			}
+			return w
 		}
 		return "a Claude Code window on a host"
 	}

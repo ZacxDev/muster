@@ -157,18 +157,17 @@ type exactQuery struct {
 	// "<owner>/<repo>#N"), which rules the repository fallback out.
 	namesPR bool
 	limit   int
-	// anyRuntime lists the owner's sessions of every runtime, not only the
-	// Claude Code ones a message can be routed to: fleet_find's read, never a
-	// route's.
-	anyRuntime bool
+	// all lists every session of the owner's, not only those a message can be
+	// routed to now (mirrorRouteEntries): fleet_find's read, never a route's.
+	all bool
 }
 
 // exactEntries is the online mirrored windows q may match, by session key.
 func (s *Server) exactEntries(ctx context.Context, q exactQuery) []mirror.SessionView {
-	if q.anyRuntime {
+	if q.all {
 		return s.mirrorFocusEntries(ctx)
 	}
-	return s.mirrorClaudeEntries(ctx)
+	return s.mirrorRouteEntries(ctx)
 }
 
 // exactSessionTargets is THE exact lookup of the owner's online mirrored
@@ -196,7 +195,7 @@ func (s *Server) exactIDTargets(ctx context.Context, q exactQuery) exactTargets 
 	if limit <= 0 {
 		limit = plugins.MaxHintSessions
 	}
-	hints, err := s.prHintsRead(ctx, q.mentions, q.branches, limit)
+	hints, err := s.prHintsRead(ctx, s.exactEntries(ctx, q), q.mentions, q.branches, limit)
 	x.failedPRs = err != nil
 	for _, h := range hints {
 		for _, pr := range h.PRs {

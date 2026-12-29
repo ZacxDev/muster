@@ -177,6 +177,8 @@ const (
 	// set to a true value (what strconv.ParseBool reads as true: 1, t, T,
 	// TRUE, true, True); any other non-bool value stops the daemon.
 	envAgentSpawnSkipPermissions = "MUSTER_MIRROR_AGENT_SPAWN_SKIP_PERMISSIONS"
+	// envAgentSpawnCodexNoSandbox: -agent-spawn-codex-no-sandbox, read the same way.
+	envAgentSpawnCodexNoSandbox = "MUSTER_MIRROR_AGENT_SPAWN_CODEX_NO_SANDBOX"
 
 	// envAgentSpawnTenantServer: the one non-default tmux server a tenant's
 	// mirror may spawn on — it must name the server the mirror mirrors.
@@ -297,7 +299,7 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	list := fs.Bool("list", false, "print the sessions this host would register, and exit (a labelled session's line ends in a label=<label> column)")
 	listClaude := fs.Bool("claude", false, "with -list: print, for each WINDOW whose active pane runs Claude Code, what its rendered view would stream (one line each: session, window id, index, claude, pane, state, session id, transcript, source = pane-map|sessions|guessed, then label=<label>); per session on a backend that does not list windows")
 	listWindows := fs.Bool("windows", false, "with -list: print every WINDOW this host would register instead (one line each: session, window id, index, active|-, command, then claude <pane> <state> <session id> <transcript> <source> for a Claude Code window, or opencode <pane> <state> <session id or -> <source> for an opencode one, then label=<label>)")
-	resumeSpawn := fs.Bool("resume-spawn", envBool(envResumeSpawn), "with -interactive: let muster RESUME an ended Claude Code session on this host — a new detached tmux window running `<-resume-claude> --resume <session id>` in the working directory its transcript records, when mail from a plugin with the threads capability arrives for it (muster's MUSTER_MAIL_RESUME_ALLOW decides whose mail may). OFF by default: it starts a process here. Refused for a session running here already, a transcript this host does not hold, or a directory that is gone; at most one resume per session per 10 minutes and 6 an hour ("+envResumeSpawn+")")
+	resumeSpawn := fs.Bool("resume-spawn", envBool(envResumeSpawn), "with -interactive: let muster RESUME an ended session on this host — a new detached tmux window running `<-resume-claude> --resume <session id>` in the working directory its transcript records, `codex resume` for a Codex session, `muster-mirror opencode` for an opencode one — when mail from a plugin with the threads capability arrives for it (muster's MUSTER_MAIL_RESUME_ALLOW decides whose mail may). OFF by default: it starts a process here. Refused for a session running here already, a transcript this host does not hold, or a directory that is gone; at most one resume per session per 10 minutes and 6 an hour ("+envResumeSpawn+")")
 	resumeSession := fs.String("resume-session", or(getenv(envResumeSession), mirrorhost.DefaultResumeSession), "the tmux session resumed windows start in, created when absent ("+envResumeSession+")")
 	resumeClaude := fs.String("resume-claude", or(getenv(envResumeClaude), mirrorhost.DefaultResumeClaude), "the Claude Code binary a resume runs; a bare name is looked up on the tmux SERVER's PATH, so an absolute path is safer ("+envResumeClaude+")")
 	listOpenCode := fs.Bool("opencode", false, "with -list: diagnose this host's opencode windows — the opencode token (by fingerprint) and whether the server accepts it, and per window its TUI, pane title, the session the title matched and why it has no rendered view")
@@ -305,15 +307,24 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	openCodeReadOnly := fs.Bool("opencode-read-only", envBool(envOpenCodeReadOnly), "read the opencode token file, and re-read it when it changes, but NEVER renew it: another muster-mirror on this host (tenant default's) renews it. Set on every muster-mirror@<tenant> instance, so exactly one daemon renews the token ("+envOpenCodeReadOnly+")")
 	openCodeSend := fs.Bool("opencode-send", envBool(envOpenCodeSend), "with -interactive: let muster SEND messages to opencode sessions on this host through the opencode server's API — only to a pane started with `muster-mirror opencode`, only while its session is idle, behind a fresh sign-in. OFF by default: whatever the agent there may run, a message from muster can ask it to ("+envOpenCodeSend+")")
 	codexSend := fs.Bool("codex-send", envBool(envCodexSend), "with -interactive: let muster SEND messages to Codex sessions on this host through Codex's own `codex queue` command — only to a window whose conversation this host confirmed, only while it is idle, behind a fresh sign-in. The message is on that command's line while it runs (under a second), where other users of this machine could read it; one that looks like it holds a secret is refused. OFF by default: whatever the agent there may run, a message from muster can ask it to ("+envCodexSend+")")
-	agentSpawn := fs.Bool("agent-spawn", envBool(envAgentSpawn), "with -interactive, on the DEFAULT tmux server (or, with -agent-spawn-tenant-server, on the tenant tmux server this mirror mirrors): let your chief START a Claude Code agent (or an opencode one, with -opencode-send and a token too) on this host — a fresh git worktree of a repository on -agent-spawn-repos, cut from origin, and a window in tmux session `agents`, in normal permission mode unless -agent-spawn-skip-permissions. OFF by default: it starts a process here. The host enforces its own allow-list, rate limit and audit log whatever muster sends ("+envAgentSpawn+")")
+	agentSpawn := fs.Bool("agent-spawn", envBool(envAgentSpawn), "with -interactive, on the DEFAULT tmux server (or, with -agent-spawn-tenant-server, on the tenant tmux server this mirror mirrors): let your chief START a Claude Code agent (or a Codex one, or an opencode one with -opencode-send and a token too) on this host — a fresh git worktree of a repository on -agent-spawn-repos, cut from origin, and a window in tmux session `agents`, in normal permission mode unless -agent-spawn-skip-permissions. OFF by default: it starts a process here. The host enforces its own allow-list, rate limit and audit log whatever muster sends ("+envAgentSpawn+")")
 	// OFF BY DEFAULT (opt-in: a spawned agent without prompts can act through
 	// any of the owner's sessions on this host), so unset is false; a value
 	// that is not a bool stops the daemon below rather than guess.
-	skipPermsDefault, skipPermsErr := false, error(nil)
-	if v := getenv(envAgentSpawnSkipPermissions); v != "" {
-		skipPermsDefault, skipPermsErr = strconv.ParseBool(v)
+	var notBool, notBoolValue string
+	optIn := func(name string) bool {
+		v := getenv(name)
+		if v == "" {
+			return false
+		}
+		on, err := strconv.ParseBool(v)
+		if err != nil && notBool == "" {
+			notBool, notBoolValue = name, v
+		}
+		return on
 	}
-	agentSpawnSkipPermissions := fs.Bool("agent-spawn-skip-permissions", skipPermsDefault, "with -agent-spawn: start each spawned agent WITHOUT permission prompts — Claude Code with `--permission-mode bypassPermissions`, opencode with `--auto` — so it runs its tools without asking anyone, including a command that names another of your sessions or reads this mirror's token (muster answers no permission prompt itself). OFF by default: each spawned agent starts in its CLI's normal permission mode and asks you before it runs a tool. As root, claude starts in normal permission mode whatever this says: Claude Code refuses bypassPermissions as root ("+envAgentSpawnSkipPermissions+")")
+	agentSpawnSkipPermissions := fs.Bool("agent-spawn-skip-permissions", optIn(envAgentSpawnSkipPermissions), "with -agent-spawn: start each spawned agent WITHOUT permission prompts — Claude Code with `--permission-mode bypassPermissions`, opencode with `--auto` (Codex is not changed by it: -agent-spawn-codex-no-sandbox) — so it runs its tools without asking anyone, including a command that names another of your sessions or reads this mirror's token (muster answers no permission prompt itself). OFF by default: each spawned agent starts in its CLI's normal permission mode and asks you before it runs a tool. As root, claude starts in normal permission mode whatever this says: Claude Code refuses bypassPermissions as root ("+envAgentSpawnSkipPermissions+")")
+	agentSpawnCodexNoSandbox := fs.Bool("agent-spawn-codex-no-sandbox", optIn(envAgentSpawnCodexNoSandbox), "with -agent-spawn: start each spawned Codex with `--dangerously-bypass-approvals-and-sandbox`: it asks nothing AND runs outside its sandbox, so it can change any file of yours and use the network. OFF by default, and -agent-spawn-skip-permissions does not turn it on: a spawned Codex runs with the approvals and sandbox of your own Codex config.toml, or Codex's defaults, never the repository's ("+envAgentSpawnCodexNoSandbox+")")
 	agentSpawnRoots := fs.String("agent-spawn-roots", or(getenv(envAgentSpawnRoots), "~/src"), "colon-separated directories whose DIRECT children are the clones a spawned agent's worktree may be cut from ("+envAgentSpawnRoots+")")
 	agentSpawnDir := fs.String("agent-spawn-dir", or(getenv(envAgentSpawnDir), defaultAgentSpawnDir(getenv)), "where spawned agents' worktrees go, <dir>/<owner>__<repo>/<dispatch> ("+envAgentSpawnDir+")")
 	agentSpawnRepos := fs.String("agent-spawn-repos", getenv(envAgentSpawnRepos), "comma-separated <owner>/<repo> this host will spawn agents in. EMPTY BY DEFAULT: with none listed, -agent-spawn starts nothing ("+envAgentSpawnRepos+")")
@@ -514,8 +525,8 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	// that refusal reaches the owner's Attention. Mirroring goes on.
 	jobs, jobsErr := loadJobs(*jobsFile, logger)
 
-	if skipPermsErr != nil {
-		fmt.Fprintf(stderr, "muster-mirror: %s=%q is not a bool (1, t, T, TRUE, true, True, 0, f, F, FALSE, false or False)\n", envAgentSpawnSkipPermissions, getenv(envAgentSpawnSkipPermissions))
+	if notBool != "" {
+		fmt.Fprintf(stderr, "muster-mirror: %s=%q is not a bool (1, t, T, TRUE, true, True, 0, f, F, FALSE, false or False)\n", notBool, notBoolValue)
 		return 2
 	}
 	spawnRepos, err := mirrorhost.ParseAgentSpawnRepos(*agentSpawnRepos)
@@ -552,7 +563,7 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	spawnCfg := mirrorhost.AgentSpawnConfig{Enabled: *agentSpawn, Roots: spawnRoots, Dir: expandHome(*agentSpawnDir),
 		Repos: spawnRepos, Rate: *agentSpawnRate, OfficerRate: *agentSpawnOfficerRate, ClaudeBin: expandHome(*claudePath),
 		Log: expandHome(*agentSpawnLog), Server: *url, RuntimeDir: getenv("XDG_RUNTIME_DIR"),
-		TenantServer: *agentSpawnTenantServer, SkipPermissionPrompts: *agentSpawnSkipPermissions, Geteuid: geteuid,
+		TenantServer: *agentSpawnTenantServer, SkipPermissionPrompts: *agentSpawnSkipPermissions, CodexNoSandbox: *agentSpawnCodexNoSandbox, Geteuid: geteuid,
 		LauncherArgs: launcherArgs}
 	// The attempt code is this PROCESS's: drawn once, so every reconnect of
 	// this process presents the same one, and a restart a new one.
@@ -597,7 +608,7 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		// 🔴 AND NEVER IN THE WAY: it runs on its own goroutine, so however
 		// long setting it up takes, mirroring starts now.
 		proxy = &mirrorhost.MCPProxy{URL: *url, Token: token, AllowHTTP: *allowHTTP, Logger: logger, Refresh: c.RefreshNow, Version: buildRevision,
-			Primary: primaryName, Extras: mcpExtras, ExtrasIgnored: extrasIgnored, ToolsRefresh: toolsRefresh, Cwd: e2eProcCwd}
+			Primary: primaryName, Extras: mcpExtras, ExtrasIgnored: extrasIgnored, ToolsRefresh: toolsRefresh, Cwd: e2eProcCwd, AgentsDir: spawnCfg.Dir}
 		// A reconnect to muster (a muster restart or upgrade among them) has
 		// the tool watch re-read the lists at once, so connected sessions are
 		// told of a changed set within seconds, not at the next tick.
@@ -644,7 +655,7 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	case *resumeSpawn && !*interactive:
 		logger.Printf("muster-mirror: -resume-spawn has no effect without -interactive: this host resumes no session")
 	case *resumeSpawn:
-		logger.Printf("muster-mirror: RESUMING ENDED SESSIONS IS ON (-resume-spawn): muster may start `%s --resume <id>` in tmux session %q for a session whose transcript is on this host", *resumeClaude, *resumeSession)
+		logger.Printf("muster-mirror: RESUMING ENDED SESSIONS IS ON (-resume-spawn): muster may start `%s --resume <id>`, or what reopens a Codex or opencode session, in tmux session %q for a session this host holds", *resumeClaude, *resumeSession)
 	}
 	switch {
 	case *agentSpawn && !*interactive:
@@ -661,7 +672,7 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 				server = fmt.Sprintf("the tenant tmux server %q (-agent-spawn-tenant-server)", *agentSpawnTenantServer)
 			}
 			perms := spawnPermissionsLog(spawnCfg)
-			logger.Printf("muster-mirror: STARTING AGENTS IS ON (-agent-spawn): your chief may start claude (or opencode, with -opencode-send and a token) in tmux session %q on %s, in a new worktree of %s, rate %s, audit log %s, %s",
+			logger.Printf("muster-mirror: STARTING AGENTS IS ON (-agent-spawn): your chief may start claude or codex (or opencode, with -opencode-send and a token) in tmux session %q on %s, in a new worktree of %s, rate %s, audit log %s, %s",
 				"agents", server, listOrNone(spawnRepos), *agentSpawnRate, expandHome(*agentSpawnLog), perms)
 			logger.Printf("muster-mirror: officer spawns: rate %s (-agent-spawn-officer-rate), apart from -agent-spawn-rate; an officer with no repository starts in a private scratch directory under -agent-spawn-dir, removed once its window is gone", *agentSpawnOfficerRate)
 		}
@@ -772,15 +783,20 @@ var geteuid = os.Geteuid
 // start, read from the config the host spawns by — so the line cannot say
 // what the host does not do. As root, claude keeps its prompts whatever the
 // setting says (AgentSpawnConfig.ClaudeSkipsPermissions), and the line says why.
+// Codex's own part comes last: its setting is apart (CodexNoSandbox).
 func spawnPermissionsLog(sc mirrorhost.AgentSpawnConfig) string {
+	codex := "; codex with the approvals and sandbox of your own Codex config.toml or Codex's defaults, never a repository's (without -agent-spawn-codex-no-sandbox)"
+	if sc.CodexNoSandbox {
+		codex = "; codex WITHOUT approvals and WITHOUT its sandbox (-agent-spawn-codex-no-sandbox)"
+	}
 	switch {
 	case !sc.SkipPermissionPrompts:
-		return "in normal permission mode (without -agent-spawn-skip-permissions)"
+		return "in normal permission mode (without -agent-spawn-skip-permissions)" + codex
 	case !sc.ClaudeSkipsPermissions():
 		return "claude in normal permission mode because this mirror runs as root (effective uid 0) and Claude Code refuses " +
-			"bypassPermissions as root, opencode WITHOUT permission prompts (-agent-spawn-skip-permissions, --auto)"
+			"bypassPermissions as root, opencode WITHOUT permission prompts (-agent-spawn-skip-permissions)" + codex
 	}
-	return "WITHOUT permission prompts (-agent-spawn-skip-permissions): they run their tools without asking"
+	return "claude and opencode WITHOUT permission prompts (-agent-spawn-skip-permissions): they run their tools without asking" + codex
 }
 
 // runContext is the daemon's life: until SIGINT or SIGTERM. A test replaces it

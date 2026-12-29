@@ -333,6 +333,17 @@ func queuedForSession(q sendQueueTarget) string {
 	return ""
 }
 
+// sendPin is the session a row muster itself queues for the session keyed key names
+// (send_queue.agent_session): the bare id for a runtime whose gated send refuses a
+// message that names none, "" for Claude Code, whose rows are held to their session
+// by their own gates.
+func sendPin(key string) string {
+	if rt, id, ok := mirror.AgentMCPCaller(key); ok && rt.GatedSend {
+		return id
+	}
+	return ""
+}
+
 // sendQueueGateResult is why a queue (or a Retry) may not be queued for its
 // target now: a status, the reason and the notice a redirect carries — or,
 // stale, that the sign-in must be confirmed first. status 0: it may.
@@ -1270,7 +1281,7 @@ const (
 // sendQueueRoutedGate is why routed row it may not be pasted now, "" when it
 // may: its route (send_queue.route_id) must still be `routed` — so the row
 // never outlives its route, whether or not its cancel happened — and the
-// window must still hold the Claude session the route PINNED (the route's
+// window must still hold the session the route PINNED (the route's
 // target key). A window that moved on fails the route and hands it back to
 // the chief. A call-invite route's invite is then re-checked with HQ
 // (callInvitePasteGate: SendQueueCallInviteWait when HQ cannot be asked). ctx
@@ -1288,9 +1299,9 @@ func (s *Server) sendQueueRoutedGate(ctx context.Context, it sendqueue.Item) str
 		return SendQueueRouteClosed + " (" + string(r.State) + ")."
 	}
 	holds := ""
-	for _, e := range s.mirrorClaudeEntries(ctx) {
+	for _, e := range s.mirrorFocusEntries(ctx) {
 		if e.Host == it.Target.Host && e.Session == it.Target.Session && e.Window == it.Target.Window {
-			holds = e.ClaudeSession
+			holds = e.SessionKey()
 		}
 	}
 	if holds == r.TargetKey {
@@ -1302,7 +1313,7 @@ func (s *Server) sendQueueRoutedGate(ctx context.Context, it sendqueue.Item) str
 		}
 		return ""
 	}
-	why := "the window no longer holds the Claude session it was routed to"
+	why := "the window no longer holds the session it was routed to"
 	if _, err := s.ext.Routes.FailRoute(context.WithoutCancel(ctx), r.RouteID, why, why); err != nil {
 		s.logger.Printf("routes: %s: fail on a moved window: %v", r.RouteID, err)
 		return SendQueueRouteMoved

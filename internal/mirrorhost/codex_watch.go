@@ -3,7 +3,6 @@ package mirrorhost
 import (
 	"context"
 	"path/filepath"
-	"slices"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
@@ -81,20 +80,22 @@ func (s *CodexSource) turn(path string) (codexTurn, bool) {
 type codexWatch struct {
 	src      *CodexSource
 	onChange func()
-	files    chan []string
+	// files is what want last said: each file, and whether the listing that names it
+	// found a turn running.
+	files chan map[string]bool
 }
 
 func newCodexWatch(src *CodexSource, onChange func()) *codexWatch {
-	return &codexWatch{src: src, onChange: onChange, files: make(chan []string, 1)}
+	return &codexWatch{src: src, onChange: onChange, files: make(chan map[string]bool, 1)}
 }
 
 // want sets the session files followed: those raw's Codex windows show. It never
 // blocks.
 func (w *codexWatch) want(raw []WindowInfo) {
-	var files []string
+	files := map[string]bool{}
 	for _, wi := range raw {
-		if a := wi.Agent; a != nil && a.Runtime == mirror.RuntimeCodex && a.Transcript != "" && !slices.Contains(files, a.Transcript) {
-			files = append(files, a.Transcript)
+		if a := wi.Agent; a != nil && a.Runtime == mirror.RuntimeCodex && a.Transcript != "" && a.Codex != nil {
+			files[a.Transcript] = a.Codex.Turn == mirror.StatusBusy
 		}
 	}
 	for {
@@ -154,16 +155,20 @@ func (w *codexWatch) run(ctx context.Context) {
 			return
 		case want := <-w.files:
 			for f := range files {
-				if !slices.Contains(want, f) {
+				if _, ok := want[f]; !ok {
 					_ = fw.Remove(f)
 					delete(files, f)
 				}
 			}
-			for _, f := range want {
+			for f, busy := range want {
 				if files[f] == nil && fw.Add(f) == nil {
-					files[f] = &followed{}
-					files[f].last, _ = w.src.turn(f)
-					files[f].since = time.Now()
+					t, ok := w.src.turn(f)
+					files[f] = &followed{last: t, since: time.Now()}
+					// A short turn that ended between the listing and now was seen by
+					// neither, and an idle file is not written again.
+					if ok && t.busy != busy {
+						w.onChange()
+					}
 				}
 			}
 		case ev, ok := <-fw.Events:

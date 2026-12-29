@@ -101,8 +101,12 @@ func (s *Server) applySpawnReply(ctx context.Context, owner int64, host string, 
 	var refused *mirror.SpawnRefusedError
 	switch {
 	case rerr == nil:
-		changed, err := st.UpdateHostDispatch(pctx, row.ID, plugins.HostDispatchUpdate{Window: &w.Window, AgentSession: &w.AgentSession,
-			Worktree: &w.Worktree, Branch: &w.Branch, Warning: &w.Warning})
+		u := plugins.HostDispatchUpdate{Window: &w.Window, Worktree: &w.Worktree, Branch: &w.Branch, Warning: &w.Warning}
+		if w.AgentSession != "" {
+			// "" is "not known yet" (lateSession): it never takes one away.
+			u.AgentSession = &w.AgentSession
+		}
+		changed, err := st.UpdateHostDispatch(pctx, row.ID, u)
 		if err != nil {
 			s.logger.Printf("host dispatch %d: record its window: %v", row.ID, err)
 			return
@@ -115,8 +119,19 @@ func (s *Server) applySpawnReply(ctx context.Context, owner int64, host string, 
 				}
 			}
 		}
+		if changed {
+			s.outcomesAgain(ctx, owner, host)
+		}
 		s.broadcast(pctx, EventAgentChanged, "host-dispatch-"+strconv.FormatInt(row.ID, 10))
 	case errors.As(rerr, &refused) && refused.Code == mirror.SpawnNotListed:
+		// It still names the window it started, which is what a session named late is
+		// taken from (lateSession).
+		spec, _ := mirror.SpawnSpecOf(row.Runtime)
+		if sp := m.Spawned; spec.NamesSessionLate && sp != nil && mirror.ValidWindowID(sp.Window) == nil {
+			if _, err := st.UpdateHostDispatch(pctx, row.ID, plugins.HostDispatchUpdate{Window: &sp.Window, Worktree: &sp.Worktree, Branch: &sp.Branch, Warning: &sp.Warning}); err != nil {
+				s.logger.Printf("host dispatch %d: record its window: %v", row.ID, err)
+			}
+		}
 	case errors.As(rerr, &refused):
 		if _, err := s.endHostDispatch(ctx, owner, row.ID, refused.Code+": "+refused.Detail, true); err != nil {
 			s.logger.Printf("host dispatch %d: end the refused spawn: %v", row.ID, err)
@@ -156,7 +171,7 @@ func (s *Server) reconcileListing(ctx context.Context, owner int64, host string,
 		s.logger.Printf("host dispatch: read host %s's rows: %v", host, err)
 		return
 	}
-	known := map[int64]bool{}
+	known, began := map[int64]bool{}, false
 	for _, r := range rows {
 		known[r.ID] = true
 		w, present := dispatchWindowAlive(r, tagged[r.ID])
@@ -173,7 +188,11 @@ func (s *Server) reconcileListing(ctx context.Context, owner int64, host string,
 		case present:
 			zero := 0
 			u.Running, u.MissingListings, u.Window = true, &zero, &w.ID
+			if sid := lateSession(r, w); sid != "" {
+				u.AgentSession = &sid
+			}
 			changed = r.Status != plugins.HostDispatchRunning
+			began = began || changed || u.AgentSession != nil
 		case r.Status == plugins.HostDispatchRunning || now.Sub(r.CreatedAt) > hostPendingCountdown:
 			n := r.MissingListings + 1
 			if n >= hostMissingToEnd {
@@ -193,6 +212,9 @@ func (s *Server) reconcileListing(ctx context.Context, owner int64, host string,
 			// (succession.go).
 			s.successionDispatchMoved(pctx, owner, r.ID, true)
 		}
+	}
+	if began {
+		s.outcomesAgain(ctx, owner, host)
 	}
 	// A host officer's spawn carries a dispatch id from the same sequence
 	// (officer_host.go): known, not forged.
@@ -216,6 +238,36 @@ func (s *Server) reconcileListing(ctx context.Context, owner int64, host string,
 			s.logger.Printf("host dispatch: ERROR: host %s (owner %d) lists a window tagged with dispatch %d, which this owner has no row for", host, owner, id)
 		}
 	}
+}
+
+// lateSession is the session window w, which is row r's, shows and r does not name
+// yet: of a runtime that names its own only once it has begun
+// (mirror.SpawnSpec.NamesSessionLate), when the host's reply came before that. "" for
+// nothing to record. 🔴 ONLY INTO AN EMPTY ROW, AND ONLY FROM THE WINDOW THE HOST'S
+// REPLY NAMED: a tag alone, which any window can carry, never gives a row a session.
+// r.Window does not say that, for a listing before the reply fills it from a tag; the
+// worktree does, which only the reply writes. With no reply the row names no session:
+// it has no outcome, and its window keeps the restrictions of a started one.
+func lateSession(r plugins.HostDispatch, w mirror.Window) string {
+	spec, _ := mirror.SpawnSpecOf(r.Runtime)
+	if !spec.NamesSessionLate || r.AgentSession != "" || r.Worktree == "" || r.Window == "" || r.Window != w.ID || !spawnRuntimeRuns(r.Runtime, w) {
+		return ""
+	}
+	return w.AgentSession
+}
+
+// recordLateSession is r's session, taken from its window w first when r names none
+// (lateSession); "" when it has none, or it could not be recorded.
+func (s *Server) recordLateSession(pctx context.Context, st hostDispatchStore, r plugins.HostDispatch, w mirror.Window) string {
+	sid := lateSession(r, w)
+	if sid == "" {
+		return r.AgentSession
+	}
+	if _, err := st.UpdateHostDispatch(pctx, r.ID, plugins.HostDispatchUpdate{AgentSession: &sid}); err != nil {
+		s.logger.Printf("host dispatch %d: record its session: %v", r.ID, err)
+		return ""
+	}
+	return sid
 }
 
 // dispatchWindow is the window of this listing that IS row r's, among cands
@@ -295,12 +347,7 @@ const hostDispatchStartScreen = "Waiting at a prompt: its window is open, but %s
 	"a startup screen may be waiting for an answer. Open the window on %s to see it."
 
 // hostDispatchRuntimeName is the CLI a host dispatch runs, by name, for prose.
-func hostDispatchRuntimeName(r plugins.HostDispatch) string {
-	if r.Runtime == mirror.SpawnRuntimeOpenCode {
-		return "opencode"
-	}
-	return "Claude Code"
-}
+func hostDispatchRuntimeName(r plugins.HostDispatch) string { return hostRuntimeName(r.Runtime) }
 
 // spawnRuntimeRuns reports whether listed window w runs host runtime runtime:
 // a claude spawn is a window the host reports running Claude Code (w.Claude);
@@ -399,16 +446,14 @@ func (s *Server) sweepHostDispatches(ctx context.Context) int {
 // agent card"): the card and a forward find the window the same way (row host,
 // window and session).
 // hostDispatchRuntimeLabel is what a host dispatch's live card says it runs:
-// Claude Code, or opencode with its OpenRouter model (design 3.7, "The live
+// Claude Code, Codex, or opencode with its OpenRouter model (design 3.7, "The live
 // agent card").
 func hostDispatchRuntimeLabel(r plugins.HostDispatch) string {
-	if r.Runtime == mirror.SpawnRuntimeOpenCode {
-		if _, id, ok := mirror.ParseSpawnModel(r.Model); ok {
-			return "opencode · " + id + " (OpenRouter)"
-		}
-		return "opencode"
+	name := hostDispatchRuntimeName(r)
+	if _, id, ok := mirror.ParseSpawnModel(r.Model); ok && spawnNeedsModel(r.Runtime) {
+		name += " · " + id + " (OpenRouter)"
 	}
-	return "Claude Code"
+	return name
 }
 
 func (s *Server) hostDispatchCardFromStore(ctx context.Context, id int64) (ui.DispatchCard, error) {

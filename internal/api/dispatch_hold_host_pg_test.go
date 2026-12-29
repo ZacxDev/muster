@@ -216,7 +216,7 @@ func TestASessionsMirroredStartIsRefusedBeforeAnythingIsHeld(t *testing.T) {
 	}{
 		{"mirrored", with(map[string]any{"target": "mirrored"}), "Hosts that can start one now: builder. Nothing was held"},
 		{"a blank host", with(map[string]any{"target": "host/?/claude"}), "Hosts that can start one now: builder. Nothing was held"},
-		{"opencode", with(map[string]any{"target": "host/builder/opencode"}), "a mirrored start from a session runs Claude Code: target host/builder/claude"},
+		{"a runtime its host does not start", with(map[string]any{"target": "host/builder/opencode"}), `host "builder" does not offer opencode`},
 		{"an offline host", with(map[string]any{"target": "host/dark/claude"}), `host "dark" cannot start agents now`},
 		{"an unknown host", with(map[string]any{"target": "host/zulu/claude"}), `host "zulu" cannot start agents now`},
 		{"a model", with(map[string]any{"model": "opus"}), dispatchRequestModel},

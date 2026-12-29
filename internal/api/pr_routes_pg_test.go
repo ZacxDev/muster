@@ -499,24 +499,33 @@ func TestAMalformedReportIsRefusedAndStoresNothing(t *testing.T) {
 	}
 	dbtest.OwnerExec(t, dbtest.DSN(t), `DELETE FROM session_prs WHERE claude_session = $1`, routeSID)
 	cases := map[string]string{
-		"not json":                    "{",
-		"repo with a space":           with("repo", "acme labs/widget-api"),
-		"repo with three parts":       with("repo", "acme-labs/widget-api/x"),
-		"no repo":                     with("repo", "<drop>"),
-		"pr zero":                     with("pr", 0),
-		"pr negative":                 with("pr", -4817),
-		"pr as a string":              with("pr", "4817"),
-		"pr fractional":               with("pr", 4817.5),
-		"create with no pr":           with("pr", nil),
-		"a push with a pr":            with("kind", "git-push"),
-		"an unknown kind":             with("kind", "git-fetch"),
-		"no kind":                     with("kind", "<drop>"),
-		"head_ref empty":              with("head_ref", ""),
-		"head_ref with a space":       with("head_ref", "feat/gizmo route"),
-		"head_ref with ..":            with("head_ref", "feat/../main"),
-		"no session":                  with("claude_session", "<drop>"),
-		"a session with a slash":      with("claude_session", "../../etc"),
-		"a runtime-qualified session": with("claude_session", "opencode:ses_20000101000000abcdef"),
+		"not json":                     "{",
+		"repo with a space":            with("repo", "acme labs/widget-api"),
+		"repo with three parts":        with("repo", "acme-labs/widget-api/x"),
+		"no repo":                      with("repo", "<drop>"),
+		"pr zero":                      with("pr", 0),
+		"pr negative":                  with("pr", -4817),
+		"pr as a string":               with("pr", "4817"),
+		"pr fractional":                with("pr", 4817.5),
+		"create with no pr":            with("pr", nil),
+		"a push with a pr":             with("kind", "git-push"),
+		"an unknown kind":              with("kind", "git-fetch"),
+		"no kind":                      with("kind", "<drop>"),
+		"head_ref empty":               with("head_ref", ""),
+		"head_ref with a space":        with("head_ref", "feat/gizmo route"),
+		"head_ref with ..":             with("head_ref", "feat/../main"),
+		"no session":                   with("claude_session", "<drop>"),
+		"a session with a slash":       with("claude_session", "../../etc"),
+		"an unknown runtime's session": with("claude_session", "gemini:ses_20000101000000abcdef"),
+		"a runtime with no session":    with("claude_session", "codex:"),
+		"a runtime's path":             with("claude_session", "opencode:../../etc"),
+	}
+	// Control: a session of a runtime muster knows is a session like another.
+	for _, key := range []string{"opencode:ses_20000101000000abcdef", "codex:00000000-0000-7000-8000-00000000c0de"} {
+		if code, _ := f.report(t, "", with("claude_session", key)); code != 201 {
+			t.Errorf("%s: %d, want 201", key, code)
+		}
+		dbtest.OwnerExec(t, dbtest.DSN(t), `DELETE FROM session_prs WHERE claude_session = $1`, key)
 	}
 	for name, body := range cases {
 		if code, _ := f.report(t, "", body); code != 400 {

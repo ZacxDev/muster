@@ -164,9 +164,6 @@ func TestEveryPlaceThatNamesARuntimeIsListed(t *testing.T) {
 		"internal/mirror/hub.go Hub.ServeConnMarking ×1",
 		"internal/mirror/hub.go hostConn.target ×1",
 		"internal/mirror/hub.go hostConn.targetRuntime ×1",
-		// An opencode dispatch's final reply rides only an opencode window: it
-		// is opencode's own wire (outcomes.go), the runtime with no muster tool.
-		"internal/mirror/outcomes.go NormalizeOutcomes ×1",
 		"internal/mirror/runtime.go (declarations) ×7",
 		"internal/mirror/transcript.go hostConn.claudeWaiting ×1",
 		// (boundTurnError asks RuntimeSpec.TurnErrors now: Claude Code and
@@ -204,6 +201,8 @@ func TestEveryPlaceThatNamesARuntimeIsListed(t *testing.T) {
 		// The host reading an idle opencode window's turn error checks the
 		// window is opencode's (opencode_turnerror.go).
 		"internal/mirrorhost/opencode_turnerror.go OpenCodeSource.attachTurnErrors ×1",
+		// A resume that names no runtime is an older muster's, for Claude Code.
+		"internal/mirrorhost/resume.go hostSide.spawnResume ×1",
 		"internal/mirrorhost/runtime.go claudeRuntime.Name ×1",
 		"internal/mirrorhost/runtime.go openCodeRuntime.Name ×1",
 		"internal/mirrorhost/transcript.go hostSide.watch ×1",

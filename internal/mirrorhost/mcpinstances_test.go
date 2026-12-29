@@ -305,6 +305,26 @@ func TestASpawnedWindowCannotReachAnotherInstance(t *testing.T) {
 	}
 }
 
+// TestAReopenedWindowCannotReachAnotherInstance: with no dispatch tag, by where it works.
+func TestAReopenedWindowCannotReachAnotherInstance(t *testing.T) {
+	p, _, la := twoInstances(t)
+	p.Windows, p.AgentsDir = reopenedWindows{}, "/agents"
+	text := toolErrorText(t, postBody(t, p, caller("%7"), callBody("agents_list", map[string]any{"instance": "la"})))
+	if !strings.Contains(text, "started by muster for the chief") || len(la.calls()) != 0 {
+		t.Fatalf("%s, la calls %d", text, len(la.calls()))
+	}
+	p.AgentsDir = "/elsewhere"
+	if postBody(t, p, caller("%7"), callBody("agents_list", map[string]any{"instance": "la"})); len(la.calls()) != 1 {
+		t.Fatalf("control: the owner's own reached la %d times", len(la.calls()))
+	}
+}
+
+type reopenedWindows struct{}
+
+func (reopenedWindows) Windows(context.Context) ([]WindowInfo, error) {
+	return []WindowInfo{{Session: "s", ID: "@1", Pane: "%7", Cwd: "/agents/acme__widgets/7", Claude: &ClaudePane{Pane: "%7", Gen: proxySID}}}, nil
+}
+
 type spawnedWindows struct{}
 
 func (spawnedWindows) Windows(context.Context) ([]WindowInfo, error) {

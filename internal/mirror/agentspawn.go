@@ -35,12 +35,53 @@ const (
 	TypeAgentSpawned = "agent-spawned"
 )
 
-// The runtimes a host can spawn (Msg.AgentSpawn). opencode is advertised only
-// beside Msg.OpenCodeSend (spawnRuntimesOf).
+// The runtimes a host can spawn (Msg.AgentSpawn): each is the runtime of the
+// same name (RuntimeSpec.Spawns).
 const (
 	SpawnRuntimeClaude   = "claude"
 	SpawnRuntimeOpenCode = "opencode"
+	SpawnRuntimeCodex    = "codex"
 )
+
+// SpawnSpec is what differs between runtimes when a host starts an agent
+// (RuntimeSpec.Spawns).
+type SpawnSpec struct {
+	// Needs reads, from a host's hello, what the host must offer beside the
+	// runtime itself. nil: nothing.
+	Needs func(hello Msg) bool
+	// NeedsModel: whoever starts one names its model (AgentSpawnReq.Model).
+	// false: it runs the model its own configuration says, and takes none.
+	NeedsModel bool
+	// ReadsReply: how its turn ended is read by its host from its final reply
+	// (outcomes.go), since it may have no muster tool to say so with.
+	ReadsReply bool
+	// NamesSessionLate: it chooses its own session's id, which its host learns
+	// only when the window shows it: a spawn's answer may name none yet, and the
+	// listing then does.
+	NamesSessionLate bool
+}
+
+// SpawnSpecOf is the SpawnSpec of the runtime named name, ok false for one no
+// host starts.
+func SpawnSpecOf(name string) (SpawnSpec, bool) {
+	r, ok := LookupRuntime(name)
+	if !ok || r.Spawns == nil {
+		return SpawnSpec{}, false
+	}
+	return *r.Spawns, true
+}
+
+// SpawnRuntimes is the name of every runtime a host can start that keep takes
+// (nil: every one), Claude Code first.
+func SpawnRuntimes(keep func(SpawnSpec) bool) []string {
+	var out []string
+	for _, r := range runtimes {
+		if r.Spawns != nil && (keep == nil || keep(*r.Spawns)) {
+			out = append(out, r.Name)
+		}
+	}
+	return out
+}
 
 // The refusal codes of an agent-spawned (Msg.Refusal), design 3.1. Each names
 // the one thing the chief can do about it; Msg.Error is a fixed sentence.
@@ -217,7 +258,8 @@ type AgentSpawnReq struct {
 	// Name is the short display label, used only for the window name after
 	// the host sanitises it.
 	Name string `json:"name,omitempty"`
-	// Model is opencode's openrouter/<vendor>/<model>; refused on claude.
+	// Model is opencode's openrouter/<vendor>/<model>; refused on a runtime that
+	// takes none (SpawnSpec.NeedsModel).
 	Model string `json:"model,omitempty"`
 	// Clone is muster's HINT of which of the host's clones of Repo to cut the
 	// worktree from: the main working tree's path EXACTLY as the host itself
@@ -258,11 +300,13 @@ const ContentTokenEnv = "MUSTER_AGENT_TOKEN"
 
 // AgentSpawned is a successful agent-spawned's window (Msg.Spawned).
 type AgentSpawned struct {
-	Session      string `json:"session"`
-	Window       string `json:"window"`
-	Pane         string `json:"pane,omitempty"`
-	Worktree     string `json:"worktree"`
-	Branch       string `json:"branch"`
+	Session  string `json:"session"`
+	Window   string `json:"window"`
+	Pane     string `json:"pane,omitempty"`
+	Worktree string `json:"worktree"`
+	Branch   string `json:"branch"`
+	// AgentSession is the agent's session; "" when the runtime names it later
+	// (SpawnSpec.NamesSessionLate) and its window shows none yet.
 	AgentSession string `json:"agentSession"`
 	// Warning is a step that did not finish but did not refuse the spawn
 	// ("submodules incomplete").
@@ -420,19 +464,16 @@ func (h *Hub) listingApplied(hc *hostConn) {
 }
 
 // spawnRuntimesOf is the runtimes a hello advertises that this muster knows,
-// for an -interactive host only. opencode only beside hello.OpenCodeSend: the
-// spawn posts the first prompt through the same API the gated send uses, so a
-// host that does not send to opencode cannot start it (design 3.1).
+// for an -interactive host only, each only with what it needs beside it
+// (SpawnSpec.Needs: a host that does not send to opencode cannot start it,
+// design 3.1).
 func spawnRuntimesOf(hello Msg) []string {
 	if !hello.Interactive {
 		return nil
 	}
 	var out []string
 	for _, r := range hello.AgentSpawn {
-		if r == SpawnRuntimeOpenCode && !hello.OpenCodeSend {
-			continue
-		}
-		if (r == SpawnRuntimeClaude || r == SpawnRuntimeOpenCode) && !slices.Contains(out, r) {
+		if spec, ok := SpawnSpecOf(r); ok && (spec.Needs == nil || spec.Needs(hello)) && !slices.Contains(out, r) {
 			out = append(out, r)
 		}
 	}

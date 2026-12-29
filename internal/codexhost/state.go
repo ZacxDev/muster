@@ -87,7 +87,13 @@ type Turn struct {
 	PromptAt int64
 	// Replied: some text or tool call came.
 	Replied bool
+	// Reply is the end of the message the turn ended with (maxReplyEnd), as its
+	// last record repeats it; "" for a turn that ended with none.
+	Reply string
 }
+
+// maxReplyEnd bounds Turn.Reply: a few lines, which is what is read of it.
+const maxReplyEnd = 2 << 10
 
 // TurnError is why a turn failed.
 type TurnError struct {
@@ -189,7 +195,7 @@ func changesOf(rec record, evs []cctranscript.Event, clean cleaner) []change {
 	case rec.Type == "event_msg" && rec.kind == "token_count":
 		return tokenCount(rec)
 	case rec.Type == "event_msg" && (rec.kind == "task_started" || rec.kind == "task_complete" || rec.kind == "turn_aborted"):
-		return lifecycle(rec)
+		return lifecycle(rec, clean)
 	case rec.Type == "response_item":
 		return callChange(rec, clean)
 	}
@@ -279,8 +285,9 @@ func tokenCount(rec record) []change {
 	return out
 }
 
-func lifecycle(rec record) []change {
+func lifecycle(rec record, clean cleaner) []change {
 	var p struct {
+		Reply     string `json:"last_agent_message"`
 		ID        string `json:"turn_id"`
 		StartedAt int64  `json:"started_at"` // Unix seconds
 		Window    int64  `json:"model_context_window"`
@@ -306,6 +313,7 @@ func lifecycle(rec record) []change {
 	} else if turnErr = turnErrorOf(rec); turnErr != nil {
 		outcome = OutcomeFailed
 	}
+	reply := clean.end(p.Reply, maxReplyEnd)
 	return []change{{changeOther, func(f *fold) {
 		n := len(f.Turns)
 		if f.Busy && p.ID != "" && f.Turns[n-1].ID != "" && f.Turns[n-1].ID != p.ID {
@@ -321,7 +329,7 @@ func lifecycle(rec record) []change {
 		f.calls = nil
 		f.Busy, f.Since = false, at
 		t := &f.Turns[n-1]
-		t.EndedAt, t.Outcome = at, outcome
+		t.EndedAt, t.Outcome, t.Reply = at, outcome, reply
 		if turnErr != nil {
 			e := *turnErr
 			if e.Limit && f.Limits != nil {

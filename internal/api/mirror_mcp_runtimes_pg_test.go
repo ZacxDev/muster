@@ -33,11 +33,11 @@ var everyRuntimeTools = []string{
 	"plugin_requests_list", "plugin_request_decide", "plugin_messages_list", "plugin_message_route",
 	"plugin_content_sets_get", "plugin_content_set_decide", "plugin_content_entry_veto", "plugin_content_set_suspend",
 	"plugin_content_template_suspend",
+	// The answer to a message muster routed into the session, whatever it runs.
+	"route_reply",
 }
 
 var claudeCodeOnlyTools = []string{
-	// Muster routes messages into Claude Code sessions only.
-	"route_reply",
 	// An officer's instance on a host is a Claude Code window muster started.
 	"officer_ask_person", "officer_brief", "officer_claim", "officer_complete", "officer_contact_get", "officer_contact_note",
 	"officer_contacts_list", "officer_content_due", "officer_engagement_by_post", "officer_heartbeat", "officer_items",

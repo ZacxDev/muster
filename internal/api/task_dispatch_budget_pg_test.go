@@ -36,8 +36,9 @@ func TestAgentDispatchDescriptionCarriesNoCapNumbers(t *testing.T) {
 		"words to it: \"with Claude\", or any Claude model (opus, sonnet, haiku, claude-opus-5-5) → the Claude Code target, with the Claude " +
 		"model they named as model (none for the account's default); any " +
 		"other model they name → the gateway target with that model: give its OpenRouter model id or name; muster resolves it; \"mirrored\" → a host: " +
-		"\"mirrored on <host> with Claude\" → host/<host>/claude; \"mirrored on <host> with\" any other model → host/<host>/opencode with model " +
-		"its OpenRouter id (<vendor>/<model>; not sure of the id → host/<host>/?, no model); no host named → host/?/claude or " +
+		"\"mirrored on <host> with Claude\" → host/<host>/claude; \"mirrored on <host> with Codex\" → host/<host>/codex (no model); " +
+		"\"mirrored on <host> with\" any other model → host/<host>/opencode with model " +
+		"its OpenRouter id (<vendor>/<model>; not sure of the id → host/<host>/?, no model); no host named → host/?/claude, host/?/codex or " +
 		"host/?/opencode, \"mirrored\" alone → mirrored, with repo, " +
 		"a request_key and owner_asked: true; a blank host or model makes muster ask your owner with a card and start nothing — when their " +
 		"answer arrives call again with the same request_key and arguments and exactly the target they chose. Never start a cluster agent " +

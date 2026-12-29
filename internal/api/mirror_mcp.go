@@ -127,8 +127,6 @@ const (
 // window, as Claude Code.
 func claudeCodeOnly(name string) string {
 	switch {
-	case name == routeReplyToolName:
-		return "it answers a message muster routed into the session, and muster routes messages into Claude Code sessions only"
 	case isOfficerTool(name), isAgentConnectorTool(name):
 		return "it is an officer's own, and an officer on a host is a Claude Code window muster started"
 	}
