@@ -1268,7 +1268,8 @@ says why. What the session **waits on** does reach muster (below).
 a chip "`<model> · 47k/188k`" (the model without its provider prefix: a
 `vendor/name` id shows `name`): the newest completed step's input + cache
 read + cache write tokens (what the model was sent for that request, the same
-count a Claude Code view shows), out of the model's context window from
+count a Claude Code view shows beside its model, without a window: its transcript
+names none), out of the model's context window from
 opencode's `GET /api/model` (`limit.context`). Output and reasoning are not
 counted: they are in the next request's input. opencode's own TUI adds them,
 so its figure reads higher. A model the list does not name shows the count
