@@ -22,22 +22,22 @@ const cxStubThread = "01900000-0000-7000-8000-0000000000d1"
 
 type cxRig struct {
 	*spawnRig
-	home, mode string
+	codexDir, mode string
 }
 
 func newCXRig(t *testing.T) *cxRig {
 	t.Helper()
 	r := &cxRig{spawnRig: newSpawnRig(t)}
-	r.home, r.mode = filepath.Join(r.tmp, "codex-home"), filepath.Join(r.tmp, "cx-mode")
-	sessions := filepath.Join(r.home, "sessions", "2026", "01", "02")
-	for _, d := range []string{sessions, filepath.Join(r.home, "thread-writer-locks")} {
+	r.codexDir, r.mode = filepath.Join(r.tmp, "codex-home"), filepath.Join(r.tmp, "cx-mode")
+	sessions := filepath.Join(r.codexDir, "sessions", "2026", "01", "02")
+	for _, d := range []string{sessions, filepath.Join(r.codexDir, "thread-writer-locks")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
 	r.tm = Tmux{Codex: NewCodexSource()}
 	r.c.cfg.Backend = r.tm
-	r.c.cfg.CodexHome = r.home
+	r.c.cfg.CodexHome = r.codexDir
 	r.c.cfg.AgentSpawn.Rate = "100/10m"
 	r.c.cfg.AgentSpawn.CodexBin = filepath.Join(r.tmp, "bin", "codex")
 	r.c.cfg.AgentSpawn.BindWait = 10 * time.Second
@@ -49,7 +49,7 @@ func newCXRig(t *testing.T) *cxRig {
 	writeExec(t, r.c.cfg.AgentSpawn.CodexBin, "#!/usr/bin/env bash\nd=$(basename \"$PWD\")\n"+
 		"printf '%s\\0' \"$@\" > "+r.recs+"/cx-$d.tmp && mv "+r.recs+"/cx-$d.tmp "+r.recs+"/cx-$d\n"+
 		"case \"$(cat "+r.mode+" 2>/dev/null)\" in\nends) exit 1 ;;\nscreen) exec -a codex bash -c 'while :; do sleep 1; done' ;;\nesac\n"+
-		"exec 7>>"+file+" 8>"+filepath.Join(r.home, "thread-writer-locks", cxStubThread+".lock")+"\n"+
+		"exec 7>>"+file+" 8>"+filepath.Join(r.codexDir, "thread-writer-locks", cxStubThread+".lock")+"\n"+
 		`printf '{"timestamp":"t","type":"session_meta","payload":{"id":"`+cxStubThread+`","cwd":"%s","thread_source":"user"}}\n' "$PWD" >&7`+"\n"+
 		line("event_msg", `{"type":"task_started","turn_id":"t1"}`)+
 		line("event_msg", `{"type":"task_complete","turn_id":"t1","last_agent_message":"MUSTER-DONE: fixed the typo"}`)+
