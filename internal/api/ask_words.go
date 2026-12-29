@@ -83,7 +83,7 @@ var runtimeAskWords = map[string]askWords{
 		questionInTerminal: "muster has no form for an answer to this question. " +
 			"Write your answer as a message to this session: in its terminal, or here if this computer lets muster reply to Codex.",
 		folder:      "Folder, as Codex gives it: ",
-		sandboxed:   "Codex doesn't ask to leave its sandbox for it.",
+		sandboxed:   mirror.CodexSandboxedText,
 		unsandboxed: "It would run outside Codex's sandbox, with everything the user it runs as can reach.",
 		attempt:     askattempt.RuntimeCodex,
 		logRuntime:  asklog.RuntimeCodex, logQuestion: asklog.KindCodexQuestion, logPermission: asklog.KindCodexPermission,

@@ -12,7 +12,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"sync"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/mirror"
@@ -43,8 +42,8 @@ import (
 //
 // 🔴 A PROCESS THAT IS THERE AND DOES NOTHING IS NOT ONE THAT WAITS. Suspended, this
 // process still accepts a connection and could hold the terminal for as long as the
-// hook lives, whatever key is pressed. So it says at once that it heard, then every
-// codexHookBeat that it is still there, and the hook leaves by itself when that stops.
+// hook lives, whatever key is pressed. So it says at once that it heard, then each time
+// the wait went round that it still waits, and the hook leaves by itself when that stops.
 //
 // Released, the prompt is Codex's and is answered in the terminal. muster does not
 // answer that one: nothing outside the terminal can (Codex opens no socket for it, and
@@ -76,9 +75,9 @@ var (
 	codexMusterGrace = 15 * time.Second
 	// codexHookAck bounds the hook saying that it printed the decision.
 	codexHookAck = 3 * time.Second
-	// codexHookBeat is how often this process says that it is there; the hook hears
-	// the first within codexHookHeard and leaves after codexHookSilent without one.
-	codexHookBeat   = time.Second
+	// The hook leaves when it does not hear from this process within codexHookHeard,
+	// or then for codexHookSilent. A wait says something every codexLookEvery, and
+	// what it looks at in between is bounded well inside that.
 	codexHookHeard  = 2 * time.Second
 	codexHookSilent = 4 * time.Second
 )
@@ -281,6 +280,7 @@ func (c *Client) codexHookConn(ctx context.Context, conn *net.UnixConn) error {
 	if err != nil {
 		return err
 	}
+	out.beat()
 	start := time.Now()
 	if c.attended(ctx, a.pane, start) {
 		src.fell(a)
@@ -298,7 +298,7 @@ func (c *Client) codexHookConn(ctx context.Context, conn *net.UnixConn) error {
 		s, _ := rd.ReadString('\n')
 		said <- s
 	}()
-	answer, why := c.waitCodex(ctx, said, a, start)
+	answer, why := c.waitCodex(ctx, out, said, a, start)
 	src.release(a.id)
 	if answer == "" && !errors.Is(why, errHookStopped) {
 		src.fell(a)
@@ -325,50 +325,46 @@ func (c *Client) codexHookConn(ctx context.Context, conn *net.UnixConn) error {
 	return nil
 }
 
-// hookWriter says that this process is there until its last line.
+// hookWriter writes this process's lines to the hook, all from the one goroutine that
+// serves it.
 type hookWriter struct {
 	conn net.Conn
-	mu   sync.Mutex
 	done bool
 }
 
-func (w *hookWriter) say(r hookReply) error {
+func (w *hookWriter) say(r hookReply, within time.Duration) error {
 	b, err := json.Marshal(r)
 	if err != nil {
 		return err
 	}
-	_ = w.conn.SetWriteDeadline(time.Now().Add(codexHookAck))
+	_ = w.conn.SetWriteDeadline(time.Now().Add(within))
 	_, err = w.conn.Write(append(b, '\n'))
 	return err
 }
 
-// beat says so now, and then every codexHookBeat until last.
-func (w *hookWriter) beat() {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if w.done || w.say(hookReply{Held: true}) != nil {
-		return
-	}
-	time.AfterFunc(codexHookBeat, w.beat)
-}
+// beat says that this process is there and still on it. A hook that cannot be told is
+// one that ended, which its connection says too.
+//
+// 🔴 CALLED BY THE WAIT ITSELF, NEVER FROM A TIMER: a timer would go on saying so while
+// the wait hung.
+func (w *hookWriter) beat() { _ = w.say(hookReply{Held: true}, time.Second) }
 
 // last says r and nothing after it; a second last says nothing.
 func (w *hookWriter) last(r hookReply) error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
 	if w.done {
 		return nil
 	}
 	w.done = true
-	return w.say(r)
+	return w.say(r, codexHookAck)
 }
 
 // errHookStopped: Codex ended the hook itself (Esc, or its limit).
 var errHookStopped = errors.New("Codex stopped the hook")
 
 // waitCodex waits for the owner's answer to a, as long as it is useful: the answer,
-// or why there is none. said is the hook's word, or its end.
-func (c *Client) waitCodex(ctx context.Context, said <-chan string, a *codexApproval, start time.Time) (string, error) {
+// or why there is none. It tells the hook on out, each time it looked, that it still
+// waits. said is the hook's word, or its end.
+func (c *Client) waitCodex(ctx context.Context, out *hookWriter, said <-chan string, a *codexApproval, start time.Time) (string, error) {
 	none := func(why error) (string, error) {
 		// An answer that came as the wait ended counts: the owner was told nothing
 		// else yet.
@@ -404,6 +400,7 @@ func (c *Client) waitCodex(ctx context.Context, said <-chan string, a *codexAppr
 			if c.attended(ctx, a.pane, start) {
 				return none(errors.New("somebody came to that terminal"))
 			}
+			out.beat() // everything a wait looks at was just looked at
 		}
 	}
 }
@@ -428,7 +425,7 @@ func (c *Client) attended(ctx context.Context, pane string, start time.Time) boo
 	if !ok {
 		return true
 	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	at, err := p.LastInput(ctx, pane)
 	return err != nil || (!at.IsZero() && at.After(start.Add(-codexAttended)))
@@ -468,7 +465,7 @@ func (h *hostSide) codexApprovalOf(ctx context.Context, pid int, ask hookAsk) (*
 	if !ok {
 		return nil, errors.New("this host does not list windows")
 	}
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 	all, err := wl.Windows(ctx)
 	if err != nil {

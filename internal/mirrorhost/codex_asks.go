@@ -377,11 +377,13 @@ func (s *CodexSource) asks(ap *AgentPane, qs []codexhost.Question, why string) {
 	s.mu.Unlock()
 	// 🔴 A question stops nothing: once its turn is over the window takes a message as
 	// an idle one does, and that closes it.
+	// How that turn ended (ap.TurnError, of an idle one only) still counts: the queue
+	// must not send into a usage limit.
 	over := int64(0)
 	if ap.Status == mirror.StatusIdle {
 		over = ap.StatusSince
 	}
-	ap.Status, ap.StatusSince, ap.Busy, ap.TurnError = mirror.StatusWaiting, qs[len(qs)-1].At, false, nil
+	ap.Status, ap.StatusSince, ap.Busy = mirror.StatusWaiting, qs[len(qs)-1].At, false
 	ap.Pending = c.pending(sends && ap.Bind == mirror.AgentBindVerified, over)
 }
 

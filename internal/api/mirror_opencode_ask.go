@@ -227,7 +227,7 @@ func approvalView(a *mirror.CodexApproval) *ui.AskApproval {
 		return nil
 	}
 	names, _ := a.Unusual()
-	return &ui.AskApproval{Command: a.Command, Reason: a.Reason, Dir: a.Dir, Unsandboxed: a.Unsandboxed, Blocked: a.BlockedWords(), Unusual: names}
+	return &ui.AskApproval{Command: a.Command, Reason: a.Reason, Dir: a.Dir, Unsandboxed: a.Unsandboxed, Blocked: a.BlockedWords(), Stays: a.StaysText(), Unusual: names}
 }
 
 // openCodeFormOf is the form of question promptID of e's window, read from its

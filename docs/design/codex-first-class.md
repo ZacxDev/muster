@@ -203,12 +203,16 @@ shell command that wants it, with `network-access <target>` as its reason, and t
 writes reasons: so whatever starts so can only be refused. A command that asks for more
 permissions inside the sandbox (`with_additional_permissions`, off by default) comes like
 any other. Its call is in the session file, in a script the model wrote. So a command
-that does not leave the sandbox is allowed only when that script is read to its end, every
-use of a tool in it is a plain call, and one of them is this command, asking for nothing
-(`internal/codexhost/plain.go`). A remote environment's command comes with Codex's local
+that does not leave the sandbox is allowed only when the whole script is of one small
+shape: awaited calls with written-out arguments, printed with `text(...)`, and nothing
+else (`internal/codexhost/plain.go`). Looking for ways around it instead would never end. A remote environment's command comes with Codex's local
 folder and nothing that says so, so the folder is shown as Codex's word.
 
-**A process that hangs.** `muster-mirror` says every second that it is there. The hook
+A retry after a connection the network policy blocked (`orchestrator.rs`) can come as the
+same command with nothing new, so every sandboxed approval says that muster is not told
+why it is asked.
+
+**A process that hangs.** The loop that holds an approval says every second that it does. The hook
 leaves after 2 seconds without the first word, or 4 without the next.
 
 **One answer, one command.** The host makes an id for each hook that asks, and forgets

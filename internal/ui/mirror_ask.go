@@ -267,6 +267,8 @@ type AskApproval struct {
 	Reason, Dir string
 	// Unsandboxed: it would run outside the agent's sandbox.
 	Unsandboxed bool
+	// Stays is what is said of one that stays in the sandbox, "" for any other.
+	Stays string
 	// Blocked is why it can't be allowed from here, "" when it can.
 	Blocked string
 	// Unusual names the characters in it that are not plain English text.
@@ -288,8 +290,7 @@ func askApproval(v MirrorAskLiveView) g.Node {
 			g.Text("Check these characters. They are not plain English letters or signs, and some look just like one: "+strings.Join(a.Unusual, ", ")))),
 		g.If(a.Unsandboxed, P(g.Attr("data-ask-unsandboxed", ""), Class("text-xs text-fg"),
 			g.Text("It would run outside "+v.agent()+"'s sandbox, with everything the user it runs as can reach."))),
-		g.If(!a.Unsandboxed && a.Blocked == "", P(g.Attr("data-ask-sandboxed", ""), Class("text-xs text-fg2"),
-			g.Text(v.agent()+" doesn't ask to leave its sandbox for it."))),
+		g.If(a.Stays != "", P(g.Attr("data-ask-sandboxed", ""), Class("break-words text-xs text-fg"), g.Text(a.Stays))),
 		g.If(a.Reason != "", P(g.Attr("data-ask-reason", ""), Class("break-words text-xs text-fg2"),
 			Span(Class("text-muted"), g.Text(v.agent()+" says: ")), g.El("bdi", g.Text(a.Reason)))),
 		g.If(a.Blocked != "", P(g.Attr("data-ask-blocked", ""), Class("break-words rounded-lg bg-danger/15 px-3 py-2 text-xs text-fg"), g.Text(a.Blocked))),

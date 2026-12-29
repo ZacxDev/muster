@@ -120,7 +120,7 @@ func TestACodexCommandThatCannotBeAllowedSaysWhy(t *testing.T) {
 		m.windows[0].Pending, m.custom = cxApprovalAsk(mirror.CodexApproval{Command: "x", Blocked: blocked})
 		_, card := mirrorGet(t, s, ts, asksPath)
 		if !strings.Contains(card, words) || strings.Contains(card, "Allow once") || !strings.Contains(card, "Reject") ||
-			strings.Contains(card, "to run, once?") || strings.Contains(card, "leave its sandbox") {
+			strings.Contains(card, "to run, once?") {
 			t.Errorf("%s:\n%s", blocked, card)
 		}
 		if resp, _ := answerReq(t, s, ts, answerForm(cxAskApproval, "a0", "1"), "", ""); resp.StatusCode != http.StatusBadRequest {
@@ -170,6 +170,30 @@ func TestACodexAskIsAnsweredFromTheAsksPage(t *testing.T) {
 	}
 }
 
+// sandboxedWords is what every approval that stays in the sandbox says.
+const sandboxedWords = "Codex doesn&#39;t ask to leave its sandbox for this command, and muster isn&#39;t told why it needs your permission. Codex may be trying the command again after a blocked network connection, without telling muster which address."
+
+// TestTheCardSaysWhatMusterIsNotTold, of a command that stays in the sandbox, one that
+// cannot be allowed too; not of one that leaves it.
+func TestTheCardSaysWhatMusterIsNotTold(t *testing.T) {
+	for name, c := range map[string]struct {
+		a    mirror.CodexApproval
+		says bool
+	}{
+		"in the sandbox":     {mirror.CodexApproval{Command: "ls", Dir: "/w"}, true},
+		"with a reason":      {mirror.CodexApproval{Command: "ls", Dir: "/w", Reason: "to look"}, true},
+		"not to be allowed":  {mirror.CodexApproval{Command: "ls", Dir: "/w", Blocked: "permissions"}, true},
+		"out of the sandbox": {mirror.CodexApproval{Command: "ls", Dir: "/w", Unsandboxed: true}, false},
+		"a connection":       {mirror.CodexApproval{Command: "ls", Dir: "/w", Blocked: "network"}, false},
+	} {
+		m, s, ts := cxAskServer(t, nil, nil)
+		m.windows[0].Pending, m.custom = cxApprovalAsk(c.a)
+		if _, card := mirrorGet(t, s, ts, asksPath); strings.Contains(card, sandboxedWords) != c.says {
+			t.Errorf("%s:\n%s", name, card)
+		}
+	}
+}
+
 // TestARowThatOffersToAllowSaysEverything: beside the two buttons, unfolded and
 // unclamped, stand the command, the folder, what it asks of the sandbox, and Codex's
 // whole reason; a focus title, which folds a row's second line away, folds none of it.
@@ -182,7 +206,7 @@ func TestARowThatOffersToAllowSaysEverything(t *testing.T) {
 		"out of the sandbox": {mirror.CodexApproval{Command: "npm publish", Reason: "to release", Dir: "/srv/x", Unsandboxed: true},
 			[]string{`Folder, as Codex gives it: <bdi dir="ltr">/srv/x</bdi>`, "It would run outside Codex&#39;s sandbox, with everything the user it runs as can reach.", `Codex says: <bdi dir="ltr">to release</bdi>`}},
 		"in it": {mirror.CodexApproval{Command: "npm publish", Dir: "/srv/x"},
-			[]string{`Folder, as Codex gives it: <bdi dir="ltr">/srv/x</bdi>`, "Codex doesn&#39;t ask to leave its sandbox for it."}},
+			[]string{`Folder, as Codex gives it: <bdi dir="ltr">/srv/x</bdi>`, sandboxedWords}},
 		"a long folder":              {a: mirror.CodexApproval{Command: "npm publish", Dir: "/" + strings.Repeat("a", 61)}},
 		"a long reason":              {a: mirror.CodexApproval{Command: "npm publish", Dir: "/srv/x", Reason: strings.Repeat("a", 121)}},
 		"a letter that looks like a": {a: mirror.CodexApproval{Command: "npm run r\u0430w", Dir: "/srv/x"}},
@@ -266,11 +290,12 @@ func TestACodexQuestionCanBePutAway(t *testing.T) {
 // idle since the turn ended; one that waits otherwise is not.
 func TestTheQueueSendsPastAQuestionItsTurnLeft(t *testing.T) {
 	for _, over := range []int64{0, 222} {
-		st := mirror.AgentState{Runtime: "codex", Status: "waiting", Since: 111, TurnOver: over}
+		failed, limit := &mirror.TurnError{Kind: "usage_limit", At: 222}, &mirror.HostLimit{}
+		st := mirror.AgentState{Runtime: "codex", Status: "waiting", Since: 111, TurnOver: over, TurnError: failed, HostLimit: limit}
 		if msg, _ := sendNowRefusal(st); (msg == "") != (over > 0) {
 			t.Errorf("over %d: Send now says %q", over, msg)
 		}
-		if q := queueStateOf(st); q.Idle != (over > 0) || (over > 0 && q.Since != 222) {
+		if q := queueStateOf(st); q.Idle != (over > 0) || (over > 0 && (q.Since != 222 || q.TurnError != failed || q.HostLimit != limit)) {
 			t.Errorf("over %d: the queue reads %+v", over, q)
 		}
 	}

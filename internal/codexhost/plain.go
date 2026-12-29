@@ -3,6 +3,7 @@ package codexhost
 import (
 	"encoding/json"
 	"slices"
+	"strings"
 )
 
 // WHETHER A RUNNING COMMAND ASKS FOR NO MORE THAN ITS HOOK SAYS. Codex tells its
@@ -11,10 +12,12 @@ import (
 // permissions inside it ("with_additional_permissions"; upstream codex-rs/core/src/
 // tools/approvals.rs, rust-v0.180.0). Only the call in the session file says so.
 //
-// 🔴 THE CALL IS A SCRIPT THE MODEL WROTE, so its absence proves nothing by itself: a
-// script can build the call out of pieces. The answer is yes only for a script in
-// which every use of a tool is a plain call, written out, and the command is one of
-// them (plainScript). Anything cleverer is a no.
+// 🔴 THE CALL IS A SCRIPT THE MODEL WROTE, and JavaScript has no end of ways to make a
+// call out of something that looks like another. So nothing is looked FOR here: the
+// whole script must be of one small shape (plainScript), and any other is a no.
+//
+// Each script runs in a new isolate of its own (Codex's description of the tool), so
+// one that ran before cannot have changed what these words mean.
 
 // AsksPlainly reports whether command is one the session is running now, by a call
 // that asks for no permission of its own, with nothing else running that cannot be
@@ -30,129 +33,226 @@ func (w *Follower) AsksPlainly(command string) bool {
 	return found
 }
 
+// plainFields are the arguments a plain call may give, by tool: none widens what the
+// command may do. ("shell", "login" and "prefix_rule" are not here: the hook is not
+// told of them either.)
+var plainFields = map[string]string{
+	"exec_command": " cmd workdir justification sandbox_permissions tty yield_time_ms max_output_tokens ",
+	"write_stdin":  " session_id chars yield_time_ms max_output_tokens ",
+}
+
+// plainField reports whether a call of tool may give name the value (a string's text,
+// or another literal as written).
+func plainField(tool, name, value string) bool {
+	return !strings.Contains(name, " ") && strings.Contains(plainFields[tool], " "+name+" ") && (name != "sandbox_permissions" || value == "use_default")
+}
+
 // plainCall is the commands a call runs, and whether it can be read and asks for no
 // permission.
 func plainCall(name, script, args string) (commands []string, plain bool) {
 	if script != "" {
 		return plainScript(script)
 	}
+	if name == "wait" {
+		return nil, true // for a script, which is judged itself
+	}
 	var m map[string]json.RawMessage
 	if json.Unmarshal([]byte(args), &m) != nil {
-		return nil, args == ""
-	}
-	if _, more := m["additional_permissions"]; more {
 		return nil, false
 	}
-	var sandbox, cmd string
-	if raw, ok := m["sandbox_permissions"]; ok && (json.Unmarshal(raw, &sandbox) != nil || sandbox != "use_default") {
-		return nil, false
+	for k, raw := range m {
+		value := string(raw)
+		_ = json.Unmarshal(raw, &value)
+		if !plainField(name, k, value) {
+			return nil, false
+		}
 	}
+	var cmd string
 	if name == "exec_command" && json.Unmarshal(m["cmd"], &cmd) == nil && cmd != "" {
 		commands = []string{cmd}
 	}
 	return commands, true
 }
 
-// notPlain are the words by which a script could reach a tool other than by its name.
-var notPlain = map[string]bool{"eval": true, "Function": true, "globalThis": true, "Reflect": true, "Proxy": true, "constructor": true,
-	"prototype": true, "__proto__": true, "import": true, "require": true, "this": true, "with": true, "setTimeout": true, "setInterval": true,
-	"exec_command": true}
-
-// plainScript is the commands src runs, false for a script that does more than call
-// tools by name (`tools.exec_command({cmd: "…"})`) and work with what they return.
+// plainScript is the commands src runs, false unless the WHOLE of src is
+//
+//	script    = [ "// @exec: " printable ASCII "\n" ] statement { ( ";" | "\n" ) statement }
+//	statement = call | "text(" value ")"
+//	value     = call | "(" call ")" [ ".output" ]
+//	call      = "await tools." ( "exec_command" | "write_stdin" ) "({" name ":" literal { "," name ":" literal } "})"
+//
+// with a literal a string (escapes of \n, \t and punctuation, no template with a value), a
+// whole number, true or false, and names of plainFields, each once. Spaces, tabs and
+// line feeds may stand between; no other character counts as space, no comment does,
+// and nothing outside a string is not ASCII.
 func plainScript(src string) ([]string, bool) {
-	toks, ok := lex(src)
-	if !ok {
-		return nil, false
-	}
-	at := func(i int) token {
-		if i < 0 || i >= len(toks) {
-			return token{}
-		}
-		return toks[i]
-	}
-	var out []string
-	for i := 0; i < len(toks); i++ {
-		t, before := toks[i], at(i-1)
-		switch {
-		case t.kind == tokDynamic, // code inside a string, or a pattern, whose end is a guess
-			t.is('\\'), t.is('/'), t.is('#'):
+	p := plainParser{s: src}
+	if strings.HasPrefix(src, "// @exec:") {
+		line, rest, ok := strings.Cut(src, "\n")
+		if !ok || strings.ContainsFunc(line, func(r rune) bool { return r < 0x20 || r > 0x7e }) {
 			return nil, false
-		case t.is('[') && (before.kind == tokWord && before.text != "return" || before.kind == tokString || before.is(')') || before.is(']') || before.is('}')):
-			return nil, false // a name looked up by a value
-		case t.kind != tokWord:
-		case t.text == "tools":
-			if before.is('.') || !at(i+1).is('.') || at(i+2).kind != tokWord || !at(i+3).is('(') {
-				return nil, false
-			}
-			i += 3
-			if toks[i-1].text != "exec_command" {
-				continue
-			}
-			cmd, end, ok := plainArguments(toks, i+1)
-			if !ok {
-				return nil, false
-			}
-			out, i = append(out, cmd), end
-		case notPlain[t.text]:
+		}
+		p.s = rest
+	}
+	for first := true; ; first = false {
+		line, semi := p.space(), false
+		for p.eat(";") {
+			semi = true
+			p.space()
+		}
+		if p.s == "" {
+			return p.commands, !first
+		}
+		if !first && !line && !semi || !p.statement() {
 			return nil, false
 		}
 	}
-	return out, true
 }
 
-// plainArguments reads `{name: value, …})` from toks[i]: an object written out, each
-// value a string, a number, true, false or a list of strings. It is the command, and
-// where the closing parenthesis is; false for any other shape, and for a call that
-// asks for a permission.
-func plainArguments(toks []token, i int) (cmd string, end int, ok bool) {
-	at := func(i int) token {
-		if i >= len(toks) {
-			return token{}
-		}
-		return toks[i]
+// plainParser reads a script from its start. Every method that reads a part is false
+// when that part is not there, and the script is then given up whole.
+type plainParser struct {
+	s        string // what is left
+	commands []string
+}
+
+// space skips spaces, and is true when a line ended among them.
+func (p *plainParser) space() (line bool) {
+	rest := strings.TrimLeft(p.s, " \t\n")
+	line = strings.Contains(p.s[:len(p.s)-len(rest)], "\n")
+	p.s = rest
+	return line
+}
+
+func (p *plainParser) eat(s string) bool {
+	rest, ok := strings.CutPrefix(p.s, s)
+	if ok {
+		p.s = rest
 	}
-	if !at(i).is('{') {
-		return "", 0, false
-	}
-	for i++; !at(i).is('}'); {
-		key := at(i)
-		if (key.kind != tokWord && key.kind != tokString) || !at(i+1).is(':') {
-			return "", 0, false
+	return ok
+}
+
+// all eats each of words, with any space before each.
+func (p *plainParser) all(words ...string) bool {
+	for _, w := range words {
+		if p.space(); !p.eat(w) {
+			return false
 		}
-		i += 2
-		value := at(i)
+	}
+	return true
+}
+
+func (p *plainParser) statement() bool {
+	if !p.eat("text") {
+		return p.call()
+	}
+	if !p.all("(") {
+		return false
+	}
+	p.space()
+	if !p.eat("(") {
+		return p.call() && p.all(")")
+	}
+	if p.space(); !p.call() || !p.all(")") {
+		return false
+	}
+	p.space()
+	p.eat(".output")
+	return p.all(")")
+}
+
+func (p *plainParser) call() bool {
+	if !p.eat("await ") || !p.all("tools", ".") {
+		return false
+	}
+	p.space()
+	tool := p.word()
+	if plainFields[tool] == "" || !p.all("(", "{") {
+		return false
+	}
+	seen := map[string]string{}
+	for more := true; more; {
+		p.space()
+		name := p.word()
+		if name == "" {
+			name, _ = p.str()
+		}
+		if _, twice := seen[name]; name == "" || twice || !p.all(":") {
+			return false
+		}
+		p.space()
+		value, isString := p.str()
+		if !isString {
+			value = p.word()
+			number := value != "" && strings.Trim(value, "0123456789") == ""
+			if !number && value != "true" && value != "false" {
+				return false
+			}
+		}
+		if !plainField(tool, name, value) || name == "cmd" && !isString {
+			return false
+		}
+		seen[name] = value
+		comma := p.all(",")
+		p.space()
+		if more = !strings.HasPrefix(p.s, "}"); more && !comma {
+			return false
+		}
+	}
+	if tool == "exec_command" {
+		if seen["cmd"] == "" {
+			return false
+		}
+		p.commands = append(p.commands, seen["cmd"])
+	}
+	return p.all("}", ")")
+}
+
+// word is the ASCII name or number p is at, "" for none.
+func (p *plainParser) word() string {
+	n := 0
+	for n < len(p.s) && p.s[n] < 0x80 && p.s[n] != '$' && wordByte(p.s[n]) {
+		n++
+	}
+	w := p.s[:n]
+	p.s = p.s[n:]
+	return w
+}
+
+// str is the string p is at, read exactly; false when there is none, or it cannot be:
+// nothing else a call may hold starts with a quote, so the script is then given up.
+func (p *plainParser) str() (string, bool) {
+	if p.s == "" || !strings.ContainsRune("\"'`", rune(p.s[0])) {
+		return "", false
+	}
+	quote := rune(p.s[0])
+	var b strings.Builder
+	escaped := false
+	for i, r := range p.s[1:] {
 		switch {
-		case value.kind == tokString, value.kind == tokWord && (value.text == "true" || value.text == "false" || value.text[0] >= '0' && value.text[0] <= '9'):
-			i++
-		case value.is('['):
-			for i++; at(i).kind == tokString || at(i).is(','); i++ {
+		case escaped:
+			switch {
+			case r == 'n':
+				b.WriteByte('\n')
+			case r == 't':
+				b.WriteByte('\t')
+			case r > ' ' && r < 0x7f && !wordByte(byte(r)) || r == '$':
+				b.WriteRune(r) // punctuation stands for itself
+			default:
+				return "", false
 			}
-			if !at(i).is(']') {
-				return "", 0, false
-			}
-			i++
+			escaped = false
+		case r == '\\':
+			escaped = true
+		case r == quote:
+			p.s = p.s[1+i+1:]
+			return b.String(), true
+		case r < 0x20 && r != '\t' && !(r == '\n' && quote == '`'), r == 0x2028, r == 0x2029, r == 0xfffd,
+			quote == '`' && r == '$' && strings.HasPrefix(p.s[1+i+1:], "{"): // a value in it
+			return "", false
 		default:
-			return "", 0, false
-		}
-		switch key.text {
-		case "cmd":
-			if value.kind != tokString || cmd != "" {
-				return "", 0, false
-			}
-			cmd = value.text
-		case "additional_permissions":
-			return "", 0, false
-		case "sandbox_permissions":
-			if value.kind != tokString || value.text != "use_default" {
-				return "", 0, false
-			}
-		}
-		if at(i).is(',') {
-			i++
-		} else if !at(i).is('}') {
-			return "", 0, false
+			b.WriteRune(r)
 		}
 	}
-	return cmd, i + 1, cmd != "" && at(i+1).is(')')
+	return "", false
 }

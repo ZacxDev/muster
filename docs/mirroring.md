@@ -1050,6 +1050,10 @@ all of that: a short command, folder and reason in plain characters. Otherwise t
 leads to the session. An answer needs what an opencode permission's does: your own
 session (or a team's operator), and a fresh sign-in.
 
+⚠ Codex doesn't tell its hook why a command that stays in the sandbox needs your
+permission. One reason is a retry after a network connection was blocked, and then
+muster isn't told the address. The card and the row say so.
+
 ⚠ For a command Codex runs on another computer (its remote environments) that folder is
 Codex's own here. Codex does not tell its hook which it is.
 
@@ -1065,8 +1069,10 @@ Codex's own here. Codex does not tell its hook which it is.
   600 characters;
 - anything whose reason starts with `network-access`: that is how Codex asks to open a
   network connection, and the hook can't tell it from a command;
-- a command that stays in the sandbox, unless the session's own record shows it called
-  plainly, with no extra permissions. Codex doesn't tell its hook about those;
+- a command that stays in the sandbox, unless the session's own record shows it in a
+  script that does nothing but call commands, written out, and print what they return.
+  Codex doesn't tell its hook when a command asks for extra permissions, and any other
+  script could hide it;
 - anything but a shell command (a file edit, an MCP tool), or a command that asks for
   a permission muster does not know.
 

@@ -1036,7 +1036,8 @@ func queueStateOf(st mirror.AgentState) sendqueue.AgentState {
 		return sendqueue.AgentState{Why: unprefixed(st.Unknown)}
 	case st.TurnOver > 0:
 		// It waits only on a question a finished turn left, which stops nothing.
-		return sendqueue.AgentState{Idle: true, Since: st.TurnOver, Observed: st.Observed, Pasted: st.Pasted, Session: st.Session}
+		return sendqueue.AgentState{Idle: true, Since: st.TurnOver, Observed: st.Observed, Pasted: st.Pasted, TurnError: st.TurnError,
+			HostLimit: st.HostLimit, Session: st.Session}
 	case st.Status == mirror.StatusIdle:
 		return sendqueue.AgentState{Idle: true, Since: st.Since, Observed: st.Observed, Pasted: st.Pasted, TurnError: st.TurnError,
 			HostLimit: st.HostLimit, Session: st.Session}

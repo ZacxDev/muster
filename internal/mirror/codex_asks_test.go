@@ -212,12 +212,19 @@ func TestTheListOffersOnlyWhatItSaysWhole(t *testing.T) {
 // goes to it as to one idle since the turn ended; while the turn runs it does not.
 func TestAQuestionLeftByAFinishedTurnHoldsUpNoMessage(t *testing.T) {
 	for _, over := range []int64{0, 222} {
-		r, raw := cxAskHost(t, func(m *mirror.Msg) { m.CodexSend, m.PanePaste, m.Windows[1].Pending.TurnOver = true, true, over })
+		r, raw := cxAskHost(t, func(m *mirror.Msg) {
+			m.CodexSend, m.PanePaste, m.Windows[1].Pending.TurnOver = true, true, over
+			m.Windows[1].TurnError = &mirror.TurnError{Kind: "usage_limit", At: 222, ResetsAt: 999}
+		})
 		ctx, cancel := context.WithTimeout(asUser(1), 5*time.Second)
 		defer cancel()
 		st := r.svc.AgentState(ctx, "h", "work", "@2")
 		if st.Status != "waiting" || st.Since != 112 || st.TurnOver != over || st.Observed.IsZero() {
 			t.Fatalf("over %d: %+v", over, st)
+		}
+		// How the finished turn ended goes with it: the queue must not send into a limit.
+		if (st.TurnError != nil) != (over > 0) || over > 0 && (st.TurnError.Kind != "usage_limit" || st.TurnError.ResetsAt != 999) {
+			t.Fatalf("over %d: failed %+v", over, st.TurnError)
 		}
 		if over > 0 {
 			answerPaste(t, raw, mirror.Msg{})

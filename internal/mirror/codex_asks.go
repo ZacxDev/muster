@@ -90,6 +90,23 @@ var codexBlockedWords = map[string]string{
 	CodexBlockedOther:       "This isn't a plain command, and muster can't show everything it asks for, so it can't be allowed from muster.",
 }
 
+// CodexSandboxedText is what every approval of a command that stays in the sandbox
+// says, on its card and beside its buttons on the Asks page. Codex's hook gets no
+// reason of Codex's own, and one there is can be a retry after a connection its network
+// policy blocked (upstream codex-rs/core/src/tools/orchestrator.rs), which looks like
+// any other command.
+const CodexSandboxedText = "Codex doesn't ask to leave its sandbox for this command, and muster isn't told why it needs your permission. " +
+	"Codex may be trying the command again after a blocked network connection, without telling muster which address."
+
+// StaysText is CodexSandboxedText for a command that stays in the sandbox, "" for one
+// that asks to leave it, or that muster cannot take for a command.
+func (a CodexApproval) StaysText() string {
+	if a.Unsandboxed || a.Blocked == CodexBlockedNetwork || a.Blocked == CodexBlockedOther {
+		return ""
+	}
+	return CodexSandboxedText
+}
+
 // BlockedWords is why a can't be allowed here, "" when it can.
 func (a CodexApproval) BlockedWords() string {
 	if a.Blocked == "" {

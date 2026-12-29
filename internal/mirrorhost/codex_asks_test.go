@@ -423,7 +423,7 @@ func TestACommandInTheSandboxIsAllowedOnlyAsTheSessionShowsIt(t *testing.T) {
 		escalated     bool
 		want          string
 	}{
-		"a plain call":       {script: `const r = await tools.exec_command({cmd:"make x", workdir:"/w"}); text(r.output);`},
+		"a plain call":       {script: `text(await tools.exec_command({cmd:"make x", workdir:"/w"}));`},
 		"extra permissions":  {script: `await tools.exec_command({cmd:"make x", sandbox_permissions:"with_additional_permissions", additional_permissions:{network:{enabled:true}}})`, want: "permissions"},
 		"another command":    {script: `await tools.exec_command({cmd:"make y"})`, want: "permissions"},
 		"one built of parts": {script: `const p = {["sandbox_"+"permissions"]: "x"}; await tools.exec_command({cmd:"make x", ...p})`, want: "permissions"},
@@ -511,9 +511,6 @@ func TestAHangingMusterMirrorDoesNotHoldTheTerminal(t *testing.T) {
 // TestThisProcessSaysThatItIsThere: at once, then again and again while an approval is
 // held, and nothing after the answer.
 func TestThisProcessSaysThatItIsThere(t *testing.T) {
-	beat := codexHookBeat
-	codexHookBeat = 20 * time.Millisecond
-	t.Cleanup(func() { codexHookBeat = beat })
 	r := newHookRig(t, true, nil)
 	conn, err := net.Dial("unix", mirrorpath.CodexHookSocket(r.dir))
 	must(t, err)
@@ -748,6 +745,34 @@ func TestAQuestionHoldsUpNothingOnceItsTurnIsOver(t *testing.T) {
 	}
 }
 
+// TestAWaitThatHangsIsNotSaidToWait: the lines that say an approval is held come from
+// the wait itself, so when what it looks at hangs they stop, and the hook leaves.
+func TestAWaitThatHangsIsNotSaidToWait(t *testing.T) {
+	heard, silent := codexHookHeard, codexHookSilent
+	codexHookSilent = 1500 * time.Millisecond
+	t.Cleanup(func() { codexHookHeard, codexHookSilent = heard, silent })
+	r := newHookRig(t, true, nil)
+	a := r.asks("npm publish")
+	r.pending("npm publish")
+	r.mu.Lock() // LastInput, and so the wait, hangs on it
+	defer r.mu.Unlock()
+	start := time.Now()
+	if got := a.ended(t); got != "" || time.Since(start) > 4*time.Second {
+		t.Fatalf("printed %q after %s", got, time.Since(start))
+	}
+}
+
+// TestAQuestionKeepsHowItsTurnFailed: a turn that posts one and then meets a usage limit.
+func TestAQuestionKeepsHowItsTurnFailed(t *testing.T) {
+	r := newCodexRig(t)
+	r.log.start("t2").posted("call_1", `[{"title":"Which?"}]`).done("t2", `{"message":"m","codex_error_info":"usage_limit_exceeded"}`)
+	ws, _ := r.Windows(context.Background())
+	ag := ws[0].Agent
+	if ag.Status != "waiting" || ag.Pending == nil || ag.Pending.TurnOver != codexAt(8) || ag.TurnError == nil || ag.TurnError.Kind != "usage_limit" {
+		t.Fatalf("%s, waits on %+v, failed %+v", ag.Status, ag.Pending, ag.TurnError)
+	}
+}
+
 // TestADismissedQuestionStaysAway, one muster has no form for too, across a restart of
 // muster-mirror; Codex is handed nothing. An approval is not dismissed.
 func TestADismissedQuestionStaysAway(t *testing.T) {
@@ -763,8 +788,9 @@ func TestADismissedQuestionStaysAway(t *testing.T) {
 	again := NewCodexSource()
 	again.useHook(dir)
 	for name, src := range map[string]*CodexSource{"now": r.src, "after a restart": again} {
-		r.src = src
-		ws, _ := r.Windows(context.Background())
+		// Another reader of the same process: the host goes on using its own.
+		reader := &codexRig{proc: r.proc, src: src, title: "Fix the build | a"}
+		ws, _ := reader.Windows(context.Background())
 		if ag := ws[0].Agent; ag.Status != "idle" || ag.Pending != nil {
 			t.Fatalf("%s: %s, %+v", name, ag.Status, ag.Pending)
 		}
