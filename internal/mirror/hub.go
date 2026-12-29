@@ -10,6 +10,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -129,6 +130,9 @@ type HostView struct {
 	// -codex-send): a message can be sent to its Codex windows whose binding it
 	// verified (Window.AgentBind).
 	CodexSend bool
+	// CodexAnswer: the host advertised Msg.CodexAnswer (-interactive, v2): it takes
+	// the answer to an ask of one of its Codex windows (codex_asks.go).
+	CodexAnswer bool
 	// OpenCodeForms: the host advertised Msg.OpenCodeForms — it sends a
 	// pending opencode question's whole form and takes its answer
 	// (opencode_form.go).
@@ -439,7 +443,8 @@ func (h *Hub) SetWaitingNotify(fn func(owner int64)) {
 
 // SetStatusNotify installs the hook called (on its own goroutine) with a
 // host's owner whenever the status of any of that host's agent windows changes
-// — busy, idle or waiting, or a window arriving or leaving with a status. The
+// — busy, idle or waiting, or a window arriving or leaving with a status — and
+// whenever the ask one waits on is another. The
 // waiting-set hook (SetWaitingNotify) does not fire for a window going from
 // busy to idle, which is exactly where a turn ends: the ask log
 // (internal/api's askLogMirrorChanged) reads a plain-text question there.
@@ -450,12 +455,16 @@ func (h *Hub) SetStatusNotify(fn func(owner int64)) {
 }
 
 // statusWindows is the sorted (address, status) pairs of ws's agent windows
-// that report a status.
+// that report a status, with the ask each waits on when it is named.
 func statusWindows(ws []Window) []string {
 	var out []string
 	for _, w := range ws {
 		if w.AgentRuntime() != "" && w.Status != "" {
-			out = append(out, w.Session+"\x00"+w.ID+"\x00"+w.Status)
+			k := w.Session + "\x00" + w.ID + "\x00" + w.Status
+			if w.Pending != nil && w.Pending.PromptID != "" {
+				k += "\x00" + w.Pending.PromptID // one named ask after another is news too
+			}
+			out = append(out, k)
 		}
 	}
 	slices.Sort(out)
@@ -475,7 +484,8 @@ func waitingWindows(ws []Window) []string {
 				k += "\x00" + p.Summary + "\x00" + p.Tool + "\x00" + p.Last
 				// And which ask it is: a new opencode question or permission in the
 				// same window, or one that became answerable, moves the queue.
-				k += "\x00" + p.Kind + "\x00" + p.PromptID + "\x00" + p.Options
+				k += "\x00" + p.Kind + "\x00" + p.PromptID + "\x00" + p.Options + "\x00" + p.Choices +
+					"\x00" + p.Dir + "\x00" + strconv.FormatInt(p.TurnOver, 10)
 			}
 			out = append(out, k)
 		}
@@ -691,6 +701,7 @@ func (h *Hub) Hosts(owner int64) []HostView {
 			StatusReport: hc.statusReport, AskAnswer: hc.askAnswer, AskCancel: hc.askCancel, ResumeSpawn: hc.resumeSpawn, AgentSpawn: slices.Clone(hc.agentSpawn), AgentSpawnSkipPermissions: hc.agentSpawnSkip, AgentSpawnClones: hc.agentSpawnClones, AgentClose: hc.agentClose,
 			SpawnReady:     hc.spawnReady.clone(),
 			OpenCodeAnswer: hc.runtimeAnswers[RuntimeOpenCode], OpenCodeSend: hc.gatedSends[RuntimeOpenCode], CodexSend: hc.gatedSends[RuntimeCodex],
+			CodexAnswer:   hc.runtimeAnswers[RuntimeCodex],
 			OpenCodeForms: hc.openCodeForms && hc.version >= 2, TmuxServer: hc.tmuxServer, Build: hc.mirrorVersion})
 		hc.mu.Unlock()
 	}
@@ -1073,7 +1084,7 @@ func (h *Hub) ServeConnMarking(ctx context.Context, owner int64, host string, ws
 	// The welcome names the version this connection SPEAKS: the host's own,
 	// which readHello accepted. A v1 host is never sent anything newer.
 	// A v2 connection is told muster takes its error reports (hosterror.go).
-	if err := writeJSON(ctx, ws, Msg{Type: TypeWelcome, Version: hc.version, Host: host, ErrorReport: hc.version >= 2}); err != nil {
+	if err := writeJSON(ctx, ws, Msg{Type: TypeWelcome, Version: hc.version, Host: host, ErrorReport: hc.version >= 2, CodexAsks: hc.runtimeAnswers[RuntimeCodex]}); err != nil {
 		return err
 	}
 

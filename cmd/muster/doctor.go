@@ -138,6 +138,9 @@ type doctorSystem struct {
 	// mcpTools asks the local MCP endpoint how many tools a client's sessions
 	// get. nil is probeMCPEndpoint.
 	mcpTools func(ctx context.Context, listen, secretFile, client string) (int, error)
+	// codexHooks asks the codex at bin which hooks it runs in dir, and its approval
+	// policy. nil is probeCodexHooks.
+	codexHooks func(ctx context.Context, bin, dir string) (codexSays, error)
 }
 
 // newDoctorSystem is this machine, for run(). A variable so the package's

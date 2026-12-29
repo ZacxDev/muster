@@ -27,6 +27,16 @@ type CodexSource struct {
 	metas map[string]codexhost.Meta
 	files map[string]*codexFollowed
 	index map[string]codexIndex
+
+	// hookDir is where the hook leaves its records, "" without the hook
+	// (codex_bind.go); held is the approvals it waits on, by id, and settled the
+	// questions that need nobody any more (codexQuestionKey). sends: this host hands
+	// Codex an answer to one (codex_asks.go).
+	hookDir string
+	sends   bool
+	held    map[string]*codexApproval
+	fallen  map[int]*codexFell // by process: what its terminal asks instead
+	settled []string
 }
 
 // NewCodexSource is an empty CodexSource.
@@ -216,10 +226,14 @@ func (s *CodexSource) attach(ap *AgentPane) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.read(ap.Transcript, meta) != nil {
+		s.asks(ap, nil, "") // what the hook waits on is in no file
 		return
 	}
 	st, running := c.w.State(), c.w.Running()
 	ap.Status, ap.StatusSince = codexStatus(st, running, *ap.Codex)
+	notWaiting := *ap.Codex
+	notWaiting.Waiting = false
+	ap.Codex.Turn, _ = codexStatus(st, running, notWaiting)
 	ap.Busy = ap.Status == mirror.StatusBusy
 	if ap.LastMessage = c.lastAt / 1000; ap.LastMessage == 0 {
 		ap.LastMessage = st.Since / 1000
@@ -230,6 +244,7 @@ func (s *CodexSource) attach(ap *AgentPane) {
 	case mirror.StatusIdle:
 		ap.TurnError = codexTurnError(st)
 	}
+	s.asks(ap, c.w.Questions(), c.w.Why())
 }
 
 // codexStatus is a session's status and since when (Unix ms, 0 unknown): st

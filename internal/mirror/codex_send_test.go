@@ -79,7 +79,7 @@ func TestACodexSendIsRefusedBeforeTheHost(t *testing.T) {
 		{"written for none", "@1", "", nil, "codex-moved",
 			"Not sent: muster can't tell which Codex conversation this message was written for. Reload the page, then write it again."},
 		{"busy", "@3", cxThread, nil, "", "Not sent: Codex is working. Queue it instead."},
-		{"waiting", "@4", cxThread, nil, "", "Not sent: Codex is waiting for you (an approval or a question). Answer it in the terminal first."},
+		{"waiting", "@4", cxThread, nil, "", "Not sent: Codex is waiting for you (an approval or a question). Answer that first."},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			r, raw := cxSendHost(t, c.mod)

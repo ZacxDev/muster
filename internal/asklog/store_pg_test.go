@@ -125,7 +125,7 @@ func TestASoftEndIsReplacedByAnAnswerAndNothingElse(t *testing.T) {
 		if _, ok, _ := p.Resolve(ctx, id, Resolution{Outcome: OutcomeMovedOn, At: t0.Add(2 * time.Minute)}); ok {
 			t.Fatalf("%s then moved_on: a soft end replaced a soft end", s)
 		}
-		a, ok, err := p.ResolveRef(ctx, OpenCodeKinds, "per_"+s, Resolution{Outcome: OutcomeAnswered, Answer: "once", AnsweredBy: ByOwner, At: t0.Add(3 * time.Minute)})
+		a, ok, err := p.ResolveRef(ctx, NamedAskKinds, "per_"+s, Resolution{Outcome: OutcomeAnswered, Answer: "once", AnsweredBy: ByOwner, At: t0.Add(3 * time.Minute)})
 		if err != nil || !ok || a.Outcome != OutcomeAnswered || a.Latency() != 3*time.Minute {
 			t.Fatalf("%s then answered: %+v ok=%v err=%v", s, a, ok, err)
 		}
@@ -473,7 +473,7 @@ func TestCloseStaleEndsOnlyTheKindsAProcessCannotResolveAfterARestart(t *testing
 			t.Errorf("row %d (%s): outcome %q, want %q", id, a.Kind, a.Outcome, want)
 		}
 	}
-	if a, ok, _ := p.ResolveRef(ctx, OpenCodeKinds, "per_x", Resolution{Outcome: OutcomeAnswered, Answer: "once", AnsweredBy: ByOwner, At: cut}); !ok || a.Outcome != OutcomeAnswered {
+	if a, ok, _ := p.ResolveRef(ctx, NamedAskKinds, "per_x", Resolution{Outcome: OutcomeAnswered, Answer: "once", AnsweredBy: ByOwner, At: cut}); !ok || a.Outcome != OutcomeAnswered {
 		t.Fatalf("an answer after unknown: %+v ok=%v", a, ok)
 	}
 }

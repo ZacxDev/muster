@@ -133,6 +133,8 @@ func turnErrorOf(rec record) *TurnError {
 type fold struct {
 	State
 	calls []openCall
+	// asked is the questions the latest turn posted that nothing answered.
+	asked []Question
 }
 
 // openCall is a call with no result yet.
@@ -142,6 +144,9 @@ type openCall struct {
 	// cell is set once an exec has answered "still running": the script goes
 	// on under this name, and wait is the call now waiting for it.
 	cell, wait string
+	// commands and plain are what plainCall reads of it.
+	commands []string
+	plain    bool
 }
 
 // maxCalls bounds the running calls kept.
@@ -193,9 +198,12 @@ func changesOf(rec record, evs []cctranscript.Event, clean cleaner) []change {
 		return nil
 	}
 	ev, id := evs[0], it.ID
+	posted, replies := it.posted(rec.at), it.replies()
 	return one(changeOther, func(f *fold) {
 		// Some items carry their call's own id: that call is now drawn.
 		f.calls = slices.DeleteFunc(f.calls, func(c openCall) bool { return c.ev.ToolID == id })
+		f.asked = append(f.asked, posted...)
+		f.asked = slices.DeleteFunc(f.asked, func(q Question) bool { return slices.ContainsFunc(replies, q.answeredBy) })
 		if len(f.Turns) == 0 || !f.Busy {
 			return
 		}
@@ -281,7 +289,7 @@ func lifecycle(rec record) []change {
 	at := rec.at
 	if rec.kind == "task_started" {
 		return []change{{changeStart, func(f *fold) {
-			f.calls = nil
+			f.calls, f.asked = nil, nil
 			f.Busy, f.Since = true, at
 			if p.Window > 0 {
 				f.ContextWindow = p.Window
@@ -410,6 +418,7 @@ func callChange(rec record, clean cleaner) []change {
 // them is code, whose escapes hide a secret from the redactor.
 func runningCall(name, id, script, args string, at int64, clean cleaner) openCall {
 	c := openCall{ev: cctranscript.Event{Kind: cctranscript.KindToolCall, ToolID: cctranscript.Cap(id, maxName), Tool: clean.text(name, maxName), CallAt: at}}
+	c.commands, c.plain = plainCall(name, script, args)
 	if script != "" {
 		c.ev.Target, c.why = describe(scriptSteps(script), clean)
 		c.ev.Bytes = len(script)

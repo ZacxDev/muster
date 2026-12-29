@@ -647,18 +647,21 @@ func askLogTextProvenance(reply string) string {
 	return asklog.ProvPane
 }
 
-// askLogOpenCodeKind is the kind of an opencode ask of pending kind pk.
-func askLogOpenCodeKind(pk string) string {
+// askLogOpenCodeKind is the kind of an ask of pending kind pk that a window of rt
+// names, and its runtime.
+func askLogOpenCodeKind(rt mirror.RuntimeSpec, pk string) (kind, runtime string) {
+	w := askWordsOf(rt.Name)
 	if pk == mirror.PendingQuestion {
-		return asklog.KindOpenCodeQuestion
+		return w.logQuestion, w.logRuntime
 	}
-	return asklog.KindOpenCodePermission
+	return w.logPermission, w.logRuntime
 }
 
 // askLogOpenCodeAsk queues the capture of window w's named opencode ask.
 func (s *Server) askLogOpenCodeAsk(owner int64, host string, w mirror.Window, at time.Time) {
 	p := *w.Pending
-	kind := askLogOpenCodeKind(p.Kind)
+	rt, _ := w.Spec()
+	kind, runtime := askLogOpenCodeKind(rt, p.Kind)
 	q := p.Summary
 	var opts []string
 	if p.Kind == mirror.PendingQuestion {
@@ -678,7 +681,7 @@ func (s *Server) askLogOpenCodeAsk(owner int64, host string, w mirror.Window, at
 		if opts == nil {
 			raw = nil
 		}
-		_, err = s.askLogOpen(ctx, asklog.Ask{Kind: kind, Runtime: asklog.RuntimeOpenCode, Host: host, TmuxSession: w.Session,
+		_, err = s.askLogOpen(ctx, asklog.Ask{Kind: kind, Runtime: runtime, Host: host, TmuxSession: w.Session,
 			Window: w.ID, ClaudeSession: key, SourceRef: p.PromptID, Question: q, Options: raw, AskedAt: at,
 			EpisodeID: s.askLogEpisode(ctx, sessionstate.KindMirror, key)})
 		return err
@@ -690,7 +693,7 @@ func (s *Server) askLogOpenCodeAsk(owner int64, host string, w mirror.Window, at
 // muster replaces that end (askLogOpenCodeAnswered; asklog's soft outcomes).
 func (s *Server) askLogOpenCodeLeft(owner int64, prompt string, at time.Time) {
 	s.askLogDo(owner, asklog.KindOpenCodeQuestion, func(ctx context.Context) error {
-		return s.askLogResolveRef(ctx, asklog.OpenCodeKinds, prompt, asklog.Resolution{Outcome: asklog.OutcomeMovedOn, At: at})
+		return s.askLogResolveRef(ctx, asklog.NamedAskKinds, prompt, asklog.Resolution{Outcome: asklog.OutcomeMovedOn, At: at})
 	})
 }
 
@@ -699,7 +702,7 @@ func (s *Server) askLogOpenCodeLeft(owner int64, prompt string, at time.Time) {
 func (s *Server) askLogOpenCodeAnswered(owner int64, prompt, choice string) {
 	at := s.now()
 	s.askLogDo(owner, asklog.KindOpenCodeQuestion, func(ctx context.Context) error {
-		return s.askLogResolveRef(ctx, asklog.OpenCodeKinds, prompt, asklog.Resolution{Outcome: asklog.OutcomeAnswered,
+		return s.askLogResolveRef(ctx, asklog.NamedAskKinds, prompt, asklog.Resolution{Outcome: asklog.OutcomeAnswered,
 			Answer: choice, AnsweredBy: asklog.ByOwner, At: at})
 	})
 }

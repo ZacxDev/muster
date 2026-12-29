@@ -85,7 +85,7 @@ func TestAnOpenCodeAskOffersItsAnswersOnlyWhenItsHostRelays(t *testing.T) {
 		if buttons != answers {
 			t.Errorf("answers=%v: buttons drawn = %v:\n%s\n%s", answers, buttons, qh, ph)
 		}
-		if !answers && (!strings.Contains(qh, html_(openCodeNoRelayText)) || !strings.Contains(ph, html_(openCodeNoRelayText)) || strings.Contains(ph, "<form")) {
+		if !answers && (!strings.Contains(qh, html_(askWordsOf("opencode").noRelay)) || !strings.Contains(ph, html_(askWordsOf("opencode").noRelay)) || strings.Contains(ph, "<form")) {
 			t.Errorf("no buttons, and no word that the answer cannot be relayed:\n%s\n%s", qh, ph)
 		}
 		if strings.Contains(ph, `value="always"`) {
@@ -143,10 +143,10 @@ func TestAnOpenCodeAnswerIsGated(t *testing.T) {
 		{"a stale sign-in", true, "", "@2", nil, http.StatusForbidden, false, ""},
 		{"a window that is not listed", false, "", "@9", nil, http.StatusNotFound, false, ""},
 		{"fresh, same origin", false, "", "@2", nil, http.StatusSeeOther, true, ""},
-		{"the host does not relay", false, "", "@2", mirror.ErrOpenCodeAnswerUnsupported, http.StatusConflict, true, openCodeNoRelayText},
-		{"answered in the terminal", false, "", "@2", mirror.ErrOpenCodeAskGone, http.StatusConflict, true, openCodeGoneText},
-		{"unknown outcome", false, "", "@2", mirror.ErrOpenCodeAnswerUnknown, http.StatusGatewayTimeout, true, openCodeUnknownText},
-		{"opencode refused the value", false, "", "@2", mirror.ErrOpenCodeAnswerRefused, http.StatusUnprocessableEntity, true, openCodeRefusedText},
+		{"the host does not relay", false, "", "@2", mirror.ErrOpenCodeAnswerUnsupported, http.StatusConflict, true, askWordsOf("opencode").noRelay},
+		{"answered in the terminal", false, "", "@2", mirror.ErrOpenCodeAskGone, http.StatusConflict, true, askWordsOf("opencode").gone},
+		{"unknown outcome", false, "", "@2", mirror.ErrOpenCodeAnswerUnknown, http.StatusGatewayTimeout, true, askWordsOf("opencode").unknown},
+		{"opencode refused the value", false, "", "@2", mirror.ErrOpenCodeAnswerRefused, http.StatusUnprocessableEntity, true, askWordsOf("opencode").refused},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			m := &openCodeAskMirror{fakeMirror: &fakeMirror{online: true, interactive: true, statusReport: true, windows: openCodeAnswerable()}, answers: true, err: c.err}
@@ -178,7 +178,7 @@ func TestAnOpenCodeAnswerIsGated(t *testing.T) {
 					t.Fatalf("redirect to %q", loc)
 				}
 				_, page := mirrorGet(t, s, ts, attentionPath+"?answered=opencode")
-				if !strings.Contains(page, html_(openCodeAnsweredText)) {
+				if !strings.Contains(page, html_(askWordsOf("opencode").answered)) {
 					t.Fatalf("the queue does not say it was answered:\n%s", page)
 				}
 			}

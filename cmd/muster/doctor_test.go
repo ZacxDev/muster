@@ -57,11 +57,16 @@ type fakeSystem struct {
 	qrencode  bool
 	codex     string // `codex --version`'s stdout; "" = no `codex` on PATH
 	codexMCP  string // `codex mcp list --json`'s; "" = it fails
-	codexSees int    // how many tools the local endpoint gives Codex
-	claude    bool   // a `claude` on PATH
-	opencode  string // `opencode --version`'s stdout; "" = no `opencode` on PATH
-	who       string // `who`'s stdout (this user is "me")
-	whoErr    bool   // ... and whether it fails
+	// codexHooks is Codex's answer to hooks/list; "" = it gives none. noMirrorBin: no
+	// `muster-mirror` on PATH.
+	codexHooks  string
+	codexPolicy string // its approval policy
+	noMirrorBin bool
+	codexSees   int    // how many tools the local endpoint gives Codex
+	claude      bool   // a `claude` on PATH
+	opencode    string // `opencode --version`'s stdout; "" = no `opencode` on PATH
+	who         string // `who`'s stdout (this user is "me")
+	whoErr      bool   // ... and whether it fails
 
 	// noSystemctl: no systemctl on PATH; notBooted: systemd installed but not
 	// PID 1 (doctorSystem.systemdBooted answers false).
@@ -96,6 +101,8 @@ func (f *fakeSystem) sys() doctorSystem {
 				return "/usr/bin/opencode", nil
 			case name == "codex" && f.codex != "":
 				return "/usr/bin/codex", nil
+			case filepath.Base(name) == "muster-mirror" && f.codexHooks != "" && !f.noMirrorBin:
+				return "/usr/bin/muster-mirror", nil
 			case name == "systemctl" && !f.noSystemctl:
 				return "/usr/bin/systemctl", nil
 			}
@@ -110,6 +117,16 @@ func (f *fakeSystem) sys() doctorSystem {
 				return 0, errors.New("connection refused")
 			}
 			return f.codexSees, nil
+		},
+		codexHooks: func(context.Context, string, string) (codexSays, error) {
+			f.mu.Lock()
+			f.runs = append(f.runs, "codex hooks/list")
+			f.mu.Unlock()
+			if f.codexHooks == "" {
+				return codexSays{}, errNoHooks
+			}
+			h, _, err := codexHooksIn([]byte(f.codexHooks))
+			return codexSays{hooks: h, policy: f.codexPolicy}, err
 		},
 		run: func(_ context.Context, name string, args ...string) (string, error) {
 			f.mu.Lock()

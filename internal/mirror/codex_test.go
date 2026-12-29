@@ -24,8 +24,9 @@ func TestCodexsRuntimeEntry(t *testing.T) {
 	if !r.GatedSend || r.PasteTimeout <= 0 || !r.Sends(mirror.Msg{CodexSend: true}) || r.Sends(mirror.Msg{OpenCodeSend: true, Interactive: true, PanePaste: true}) {
 		t.Fatalf("Codex's send is not its host's own, read from CodexSend alone: %+v", r)
 	}
-	if r.PendingNamesAsk || r.Answers != nil {
-		t.Fatalf("Codex claims something muster cannot do yet: %+v", r)
+	if !r.PendingNamesAsk || !r.AsksAsForms || !r.WaitsUnnamed || !r.Answers(mirror.Msg{CodexAnswer: true}) ||
+		r.Answers(mirror.Msg{OpenCodeAnswer: true, CodexSend: true, AskAnswer: true, Interactive: true}) {
+		t.Fatalf("Codex's asks are not answered as forms, on CodexAnswer alone: %+v", r)
 	}
 	for key, want := range map[string]bool{"codex:" + cxThread: true, "codex:": false, "codex:a b": false, "Codex:" + cxThread: false} {
 		if got := mirror.ValidSessionKey(key); got != want {

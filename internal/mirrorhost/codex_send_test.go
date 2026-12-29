@@ -49,7 +49,19 @@ type codexRig struct {
 	outMu sync.Mutex
 	mu    sync.Mutex
 	title string
+	input time.Time // when a person last used the pane
+	// client is the host run runs, over a muster that shows no approval (oldMuster).
+	client    *Client
+	oldMuster bool
 }
+
+func (r *codexRig) CodexSource() *CodexSource { return r.src }
+func (r *codexRig) LastInput(context.Context, string) (time.Time, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.input, nil
+}
+func (r *codexRig) setInput(at time.Time) { r.mu.Lock(); r.input = at; r.mu.Unlock() }
 
 func (r *codexRig) Write(p []byte) (int, error) {
 	r.outMu.Lock()
@@ -133,9 +145,11 @@ func (r *codexRig) appears(text string) {
 func (r *codexRig) run(interactive, send bool) *drivenMuster {
 	r.t.Helper()
 	d := newDrivenMuster(r.t)
+	d.old = r.oldMuster
 	c, err := New(Config{URL: d.srv.URL, Token: mirror.TokenPrefix + "t", Host: "laptop", Backend: r, Interactive: interactive,
 		CodexSend: send, AllowHTTP: true, Refresh: time.Hour, Logger: log.New(io.MultiWriter(r), "", 0)})
 	must(r.t, err)
+	r.client = c
 	ctx, cancel := context.WithCancel(context.Background())
 	r.t.Cleanup(cancel)
 	go func() { _ = c.RunOnce(ctx) }()
@@ -194,7 +208,7 @@ func TestACodexSendTheHostRefusesRunsNothing(t *testing.T) {
 		unbound   = "Not sent: muster can't be sure this Codex window still shows this conversation, because the window's title doesn't name it, or names more than one. Type it in the terminal, or give the conversation its own name there with /rename."
 		newer     = "Not sent: this Codex window seems to be showing a newer conversation than this one. Send its first message in the terminal; it then appears here."
 		moved     = "Not sent: this Codex window shows another conversation now than the one this message was written for. To send it there, write it again while viewing the conversation shown now."
-		waiting   = "Not sent: Codex is waiting for you (an approval or a question). Answer it in the terminal first."
+		waiting   = "Not sent: Codex is waiting for you (an approval or a question). Answer that first."
 		busy      = "Not sent: Codex is working. Queue it instead."
 		unknown   = "Not sent: muster cannot tell whether Codex is idle right now. Try again in a moment."
 		slash     = "Not sent: that starts like a Codex command, and muster cannot run Codex's commands (sent as a message, the model would read it as text). Type it in the terminal, or start the message with another word."

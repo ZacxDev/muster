@@ -1606,6 +1606,18 @@ class Prose(unittest.TestCase):
         self.assertIn(entry, (ROOT / "docs/mirroring.md").read_text(), "docs/mirroring.md does not have the entry doctor prints")
         self.assertIn(entry.replace("127.0.0.1:47823", "<address>"), GUIDE.read_text(), "INSTALL.md does not have the entry doctor prints")
 
+    def test_the_codex_hook_entry_is_the_one_doctor_prints(self) -> None:
+        # Once each, whole, in INSTALL.md and docs/mirroring.md: the hooks `muster
+        # doctor` prints for Codex's config.toml. (Here, not in Go, as above.)
+        src = (ROOT / "cmd/muster/doctor_codexhook.go").read_text()
+        m = re.search(r"(?s)const codexHookEntry = `([^`]*)`", src)
+        self.assertIsNotNone(m, "doctor has no Codex hook entry")
+        entry = m.group(1)
+        self.assertTrue(entry.startswith("[[hooks.SessionStart]]\n"), entry)
+        self.assertIn('command = "muster-mirror codex-hook", timeout = 600', entry)
+        for doc in (GUIDE, ROOT / "docs/mirroring.md"):
+            self.assertEqual(doc.read_text().count(f"```toml\n{entry}\n```"), 1, f"{doc.name} does not have the hooks doctor prints, once")
+
     def test_the_release_publishes_the_guide(self) -> None:
         # The prompt downloads .../releases/latest/download/INSTALL.md, so a
         # release must attach it. scripts/release-build.sh's own self-check

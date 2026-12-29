@@ -200,7 +200,7 @@ func TestAnOlderHostsOpenCodeQuestionSaysWhy(t *testing.T) {
 	s, ts := viewServer(t, m.fakeMirror)
 	s.UseExtensions(Extensions{Mirror: m, Notes: stubNotesStore{}, Agents: mirrorAgents{}, SessionLiveness: stubLiveness{}, Provisioner: newFakeTerminal()})
 	_, card := mirrorGet(t, s, ts, asksPath)
-	if !strings.Contains(card, html_(openCodeCardNoForms)) || strings.Contains(card, "data-ask-submit") {
+	if !strings.Contains(card, html_(askWordsOf("opencode").cardNoForms)) || strings.Contains(card, "data-ask-submit") {
 		t.Fatalf("the card:\n%s", card)
 	}
 }
@@ -351,7 +351,7 @@ func TestAnAnsweredOpenCodeQuestionStaysAnsweredWhileTheListingCatchesUp(t *test
 			t.Errorf("the poll after a successful answer lacks %q:\n%s", want, card)
 		}
 	}
-	for _, bad := range []string{html_(openCodeCardGone), "Nothing was answered here", "data-ask-submit"} {
+	for _, bad := range []string{html_(askWordsOf("opencode").gone), "Nothing was answered here", "data-ask-submit"} {
 		if strings.Contains(card, bad) {
 			t.Errorf("the poll after a successful answer shows %q:\n%s", bad, card)
 		}

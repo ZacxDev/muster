@@ -125,7 +125,7 @@ func (hc *hostConn) gatedSendCheck(session, id string) error {
 }
 
 // gatedStatus is the runtime, Status, StatusSince and AgentSession hc lists
-// for (session, window id), whether it is launcher-bound (AgentSend), and
+// for (session, window id), as a message sees them (Window.turn), whether it is launcher-bound (AgentSend), and
 // whether that window runs a runtime with a gated send.
 func (hc *hostConn) gatedStatus(session, id string) (runtime, status string, since int64, agentSession string, launcher, ok bool) {
 	hc.mu.Lock()
@@ -135,7 +135,8 @@ func (hc *hostConn) gatedStatus(session, id string) (runtime, status string, sin
 			continue
 		}
 		if r, ok := w.Spec(); ok && r.GatedSend {
-			return r.Name, w.Status, w.StatusSince, w.AgentSession, w.AgentSend, true
+			status, since := w.turn()
+			return r.Name, status, since, w.AgentSession, w.AgentSend, true
 		}
 	}
 	return "", "", 0, "", false, false

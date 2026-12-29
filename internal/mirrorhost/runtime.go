@@ -15,7 +15,7 @@ import (
 //   - the RENDERED VIEW SOURCE: viewSource (Claude Code's transcript tail,
 //     opencode's server API, Codex's session file), chosen by the window a watch names;
 //   - the PROMPT CAPABILITY: answerer, for a runtime whose answers are its
-//     own (opencode's asks, by Msg.Runtime);
+//     own (opencode's asks and Codex's, by Msg.Runtime);
 //   - the PASTE GUARD: pasteGuard, a runtime whose panes the host's one
 //     typing path (typeInto) refuses (opencode; Codex, but not to the
 //     Terminal view's box);
@@ -59,6 +59,19 @@ type viewSource interface {
 // names it), never by keys into Claude Code's picker.
 type answerer interface {
 	answer(h *hostSide, m mirror.Msg)
+	// form answers a request for the whole of an ask (mirror.TypeOpenCodeForm).
+	form(h *hostSide, m mirror.Msg)
+}
+
+// askForm answers a form request the way its runtime does (Msg.Runtime).
+func (h *hostSide) askForm(m mirror.Msg) {
+	if r, ok := runtimeNamed(m.Runtime); ok {
+		if a, ok := r.(answerer); ok {
+			a.form(h, m)
+			return
+		}
+	}
+	_ = h.send(mirror.Msg{Type: mirror.TypeOpenCodeFormed, ID: m.ID, Error: "no such ask"})
 }
 
 // pasteGuard is a Runtime whose panes the host paste guard refuses
@@ -146,6 +159,7 @@ func (openCodeRuntime) viewer(h *hostSide) (func(context.Context, mirror.Msg) bo
 // answer relays an answer to an opencode ask through the opencode server
 // (opencode_asks.go).
 func (openCodeRuntime) answer(h *hostSide, m mirror.Msg) { h.answerOpenCode(m) }
+func (openCodeRuntime) form(h *hostSide, m mirror.Msg)   { h.openCodeForm(m) }
 
 func (openCodeRuntime) shape(p procInfo) (string, bool) {
 	if openCodeShape(p) {

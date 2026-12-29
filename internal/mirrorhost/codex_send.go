@@ -134,25 +134,43 @@ func (h *hostSide) deliverCodex(m mirror.Msg) (thread, queued string, err error)
 	}
 	// 🔴 ONLY A VERIFIED BINDING, AND ONLY THE CONVERSATION MUSTER NAMED.
 	r, _ := mirror.LookupRuntime(ag.Runtime)
+	// A question whose turn is over holds up nothing (CodexSource.asks).
+	status, since := ag.Status, ag.StatusSince
+	if ag.Pending != nil && ag.Pending.TurnOver > 0 {
+		status, since = mirror.StatusIdle, ag.Pending.TurnOver
+	}
 	switch {
 	case ag.Bind != mirror.AgentBindVerified:
 		return no(mirror.PasteRefusalCodexUnbound, r.Gated.BindWords(ag.Bind))
 	case m.AgentSession != ag.Gen:
 		return no(mirror.PasteRefusalCodexMoved, mirror.PasteRefusedCodexMovedText)
-	case ag.Status == mirror.StatusWaiting || ag.Pending != nil:
+	case status == mirror.StatusWaiting || (ag.Pending != nil && ag.Pending.TurnOver == 0):
 		return no(mirror.PasteRefusalCodexNotIdle, mirror.PasteRefusedCodexWaitingText)
-	case ag.Status == mirror.StatusBusy:
+	case status == mirror.StatusBusy:
 		return no(mirror.PasteRefusalCodexNotIdle, mirror.PasteRefusedCodexBusyText)
-	case ag.Status != mirror.StatusIdle || ag.StatusSince <= 0 || ag.StatusSince != m.Since:
+	case status != mirror.StatusIdle || since <= 0 || since != m.Since:
 		return no(mirror.PasteRefusalCodexNotIdle, mirror.PasteRefusedCodexUnknownText)
 	case codexCommand(text):
 		return no(mirror.PasteRefusalCodexSlash, mirror.PasteRefusedCodexSlashText)
 	case codexExposes(text):
 		return no(mirror.PasteRefusalCodexSecret, mirror.PasteRefusedCodexSecretText)
 	}
-	cmd, err := codexQueueCommand(ctx, *ag, text)
+	queued, err = h.queueToCodex(ctx, *ag, text, false)
 	if err != nil {
-		h.c.log.Printf("muster-mirror: codex send to %q%s: process %d: %v", m.Session, windowSuffix(m.Window), ag.PID, err)
+		return "", "", err
+	}
+	return ag.Gen, queued, nil
+}
+
+// queueToCodex hands text to the queue of the conversation ag shows and is the queue
+// entry's id, once the message is IN the conversation. later: the turn it would run
+// after still goes on, so Codex's word that it holds the message is enough. The
+// caller has checked that text may go to that conversation.
+func (h *hostSide) queueToCodex(ctx context.Context, ag AgentPane, text string, later bool) (string, error) {
+	no := func(refusal, why string) (string, error) { return "", &codexRefusal{refusal, why} }
+	cmd, err := codexQueueCommand(ctx, ag, text)
+	if err != nil {
+		h.c.log.Printf("muster-mirror: codex send to conversation %s: process %d: %v", ag.Gen, ag.PID, err)
 		return no(mirror.PasteRefusalCodexUnbound, mirror.PasteRefusedCodexUncheckedText)
 	}
 	if !h.c.codexSending.begin(ag.Gen) {
@@ -166,17 +184,17 @@ func (h *hostSide) deliverCodex(m mirror.Msg) (thread, queued string, err error)
 	}
 	id, err := runCodexQueue(cmd, ag.Gen)
 	if err != nil {
-		h.c.log.Printf("muster-mirror: codex send to %q%s: %v", m.Session, windowSuffix(m.Window), err)
+		h.c.log.Printf("muster-mirror: codex send to conversation %s: %v", ag.Gen, err)
 		var cr *codexRefusal
 		if errors.As(err, &cr) {
-			return "", "", cr
+			return "", cr
 		}
 		return no(mirror.PasteRefusalCodexUnconfirmed, mirror.CodexNoAnswerText)
 	}
-	if !codexTook(ctx, ag.Transcript, st.Size(), text) {
+	if !later && !codexTook(ctx, ag.Transcript, st.Size(), text) {
 		return no(mirror.PasteRefusalCodexUnconfirmed, mirror.CodexNotYetText)
 	}
-	return ag.Gen, id, nil
+	return id, nil
 }
 
 // codexCommandWord is a first word shaped like a Codex command.

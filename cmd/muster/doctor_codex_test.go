@@ -65,7 +65,7 @@ func TestDoctorCodexsEntry(t *testing.T) {
 			t.Errorf("%s: codex itself is %q", name, r.status("codex"))
 		}
 	}
-	r, fs := runDoctorCodex(t, codexServers(codexURL, "true", codexGoodHeaders), 28, "--skip", "codex,codex-mcp")
+	r, fs := runDoctorCodex(t, codexServers(codexURL, "true", codexGoodHeaders), 28, "--skip", "codex,codex-mcp,codex-hook")
 	if r.status("codex-mcp") == statusPass || strings.Contains(strings.Join(fs.runs, "\n"), "codex") {
 		t.Errorf("--skip ran them: %q", fs.runs)
 	}

@@ -25,6 +25,7 @@ One row in `asks` per question, whatever kind it was:
 | `ask_user_question` | The `AskUserQuestion` hook's registration is accepted. The questions (in the question column), and each one's header, option labels and whether it is multi-select (in options; never the question's text). | The CLI records the result: `answered` with the chosen labels (typed from muster or picked in the terminal), `declined` (dismissed), `superseded` (a newer question replaced it), `expired`. |
 | `attention_ask` | An agent or one of your mirrored sessions raises an `attention_ask` (a question, never a notice; muster's own asks are not recorded). | `answered` (by you, or by the chief for a question put to it), `answered_in_session`, `cancelled`, `expired`. |
 | `opencode_question`, `opencode_permission` | A mirrored opencode window starts waiting on a named form or permission request. | `answered` when you answer it from the Asks page; `moved_on` when it leaves the window unanswered from muster. |
+| `codex_question`, `codex_permission` | A mirrored Codex window starts waiting on a question it posted, or on a command its hook holds for you. | `answered` when you answer it in muster; `moved_on` when it leaves the window unanswered from muster (the terminal asked). |
 
 A plain-text question is captured at **every** turn end, not from session
 episodes: a question you answer quickly — before the session counts as idle

@@ -896,6 +896,9 @@ The host names the conversation the window shows from the session files that
 process holds open, under whatever `CODEX_HOME` it was started with:
 
 - one conversation of yours open (its subagents' files do not count): that one;
+- with [Codex's hook](#approving-codexs-commands-from-muster) set up: the one Codex
+  itself named when the conversation began, unless another was opened since. The rest
+  is for a window without it, or not certain of it;
 - several, because Codex keeps the earlier one's file open after `/new`: the one
   whose name the pane's title shows, when it is exactly one. Otherwise the
   window names none and says why;
@@ -921,10 +924,13 @@ card. A conversation Codex continued in a new file starts there and says so.
 - **Busy, idle** and since when come from the file. A turn left open by a Codex
   that was killed counts as idle once another one runs in the pane. ⚠ Resumed
   from inside a Codex that was already running, it reads busy until its next turn.
-- **Waiting** comes from the pane's title (`[ ! ] Action Required`). It is in
-  Asks and pushed as a Claude Code prompt is, with the command and the reason
-  Codex gave on the page, and only "Command" in the push. Answer it in the
-  terminal: muster offers no buttons for it yet.
+- **Waiting** is an approval or a question. It is in Asks and pushed as a Claude
+  Code prompt is, with the command and the reason Codex gave on the page, and only
+  "Command" in the push. You [allow or refuse a
+  command](#approving-codexs-commands-from-muster) and [answer a
+  question](#answering-codexs-questions) in muster when that is set up. A prompt
+  that Codex's terminal shows (its title says `[ ! ] Action Required`) is answered
+  there, and muster says so.
 - **The header's readout** is the model, the tokens its latest request was sent,
   and the model's window, as Codex records them.
 - **A turn that failed** is reported with Codex's own code. A usage limit names a
@@ -951,7 +957,8 @@ moment of sending (most by muster too, before):
   (`MUSTER_MIRROR_CODEX_SEND`, off by default);
 - the window shows the conversation the message was **written for**: the one your
   Rendered view showed when you typed or queued it;
-- the host is **sure** the window shows it: the window's title names it, and no
+- the host is **sure** the window shows it: Codex's
+  [hook](#approving-codexs-commands-from-muster) named it, or the window's title names it, and no
   other conversation that Codex has loaded has the same name. The host knows
   which are loaded from the locks Codex holds on them, so a closed conversation
   with the same name does not matter. (A Codex that holds no such locks is judged
@@ -995,6 +1002,129 @@ as they do to every other session.
 
 Queue, the pending bubble, attachments and dictation work as for Claude Code
 ([sending](sending-and-step-up.md)).
+
+#### Approving Codex's commands from muster
+
+Codex can ask muster before its own terminal: `muster-mirror codex-hook` is a hook
+for it. Without the hook every approval is asked in the terminal, as before.
+
+⚠ **With `approval_policy = "never"` in Codex's configuration there is nothing to
+approve from your phone: Codex never asks.** What would need your approval fails at
+once, with the hook as without it. To be asked, set `approval_policy = "on-request"`.
+`muster doctor` says so when it finds `never`.
+
+You need a `muster-mirror` that runs as this machine's service with `-interactive`,
+and Codex in a tmux window it lists. Then:
+
+1. Add this to Codex's `config.toml` (`~/.codex/config.toml`, or under `CODEX_HOME`):
+
+```toml
+[[hooks.SessionStart]]
+hooks = [{ type = "command", command = "muster-mirror codex-hook", timeout = 10 }]
+
+[[hooks.PermissionRequest]]
+hooks = [{ type = "command", command = "muster-mirror codex-hook", timeout = 600, statusMessage = "Answer in muster, or press a key to answer here" }]
+```
+
+2. Start Codex. It says "Hooks need review": choose **Review hooks**, check that the
+   command is `muster-mirror codex-hook`, and trust it. **Codex runs no hook you have
+   not trusted**, and asks again whenever the entry changes. (`/hooks` in Codex shows
+   them later.)
+3. Run `muster doctor`: its `codex-hook` line says whether both hooks are there, are
+   trusted, and are answered.
+
+**At the terminal**, while muster has the question, Codex shows no prompt: its status
+line says "Answer in muster, or press a key to answer here".
+
+| what happens | what the terminal does |
+|---|---|
+| you used this pane in the last 30 seconds | it asks at once; muster is not asked |
+| you come to the pane, or press a key in it | it asks within about a second |
+| it is something you [cannot allow from muster](#what-you-cannot-allow-from-muster) | it asks within about a second; muster says that Codex waits there |
+| muster is not connected, is too old, or this window shows another conversation | it asks at once |
+| muster goes away and stays away for 15 seconds | it asks then |
+| nobody answers for 9 minutes | it asks then |
+| you press Esc | Codex stops the turn, as Esc always does there, and muster withdraws the question |
+
+If `muster-mirror` itself hangs, the hook leaves within about four seconds.
+
+**In muster** the Rendered view shows the whole command, the folder Codex gives for it,
+whether it asks to leave Codex's sandbox, and, marked as Codex's words, why. **Allow
+once** lets that one command run, that one time; **Reject** tells Codex you refused.
+There is no "always". The Asks page has the two buttons too, but only when its row says
+all of that: a short command, folder and reason in plain characters. Otherwise the row
+leads to the session. An answer needs what an opencode permission's does: your own
+session (or a team's operator), and a fresh sign-in.
+
+⚠ Codex doesn't tell its hook why a command that stays in the sandbox needs your
+permission. One reason is a retry after a network connection was blocked, and then
+muster isn't told the address. The card and the row say so.
+
+⚠ For a command Codex runs on another computer (its remote environments) that folder is
+Codex's own here. Codex does not tell its hook which it is.
+
+##### What you cannot allow from muster
+
+muster does not hold these. Codex asks in its terminal, muster says that it waits, and
+you allow or refuse it there, also from muster's Terminal view:
+
+- a command longer than 2000 characters;
+- one of which muster hides a part, because it looks like a password or a key;
+- one with characters a page shows as nothing or as something else (control characters,
+  invisible ones, combining marks, spaces that are not the plain one), or with more than
+  ten different characters outside plain ASCII. Up to ten are named on the card, because
+  some look exactly like an English letter;
+- one whose folder is missing or can't be shown whole, or whose reason is longer than
+  600 characters;
+- anything whose reason starts with `network-access`: that is how Codex asks to open a
+  network connection, and the hook can't tell it from a command;
+- a command that stays in the sandbox, unless the session's own record shows it in a
+  script that does nothing but call commands, written out, and print what they return.
+  Codex doesn't tell its hook when a command asks for extra permissions, and any other
+  script could hide it;
+- anything but a shell command (a file edit, an MCP tool), or a command that asks for
+  a permission muster does not know.
+
+**Once the terminal asks, only the terminal answers.** Codex offers no other way in,
+and muster does not press keys in its prompt: it could not be sure which prompt gets
+them.
+
+🔴 muster's hook allows only on your answer. When it fails, is killed or runs out of
+time it says nothing, and Codex goes on as it would without it: it asks in the terminal,
+or, if you set Codex to review approvals automatically, its reviewer decides. Another
+hook of yours can allow a command too: Codex runs them all, a refusal from any wins, and
+else any allows. `muster doctor` names one it sees. `muster-mirror` holds an approval
+only for the hook that Codex itself started in that pane, for the conversation the
+window shows.
+
+The hook also tells muster which conversation a window is in
+([above](#codex-windows)), so a message is [sent](#sending-to-codex) after `/new` even
+when two conversations have one name.
+
+#### Answering Codex's questions
+
+A question Codex posts while it works (its `request_user_input_async` tool) is in Asks
+and in the Rendered view until you answer it, in either place, or the next turn
+begins. This needs no hook. Codex has no other way in for an answer than a message, so
+muster sends one [through Codex's queue](#sending-to-codex), written as Codex's own
+terminal writes it: Codex shows it as the answer to that question. So the host needs
+`-codex-send`, and must be sure which conversation the window shows. All the open
+questions are answered together, because the first message begins a turn, which closes
+the rest.
+
+Codex reads the answer when it next takes a message: at once when it is idle, and
+after the running turn when it is not. An answer that looks like it holds a password or
+a key is refused, as every message to Codex is.
+
+**A question holds up nothing.** While its turn runs, other messages wait in muster's
+queue, as they always do. Once the turn has ended they are sent, and the first one
+closes the question. Codex's terminal takes a question down when the turn ends; there
+too you answer it with a message. **Dismiss** puts one away in muster without telling
+Codex.
+
+muster has no form for a question with an option longer than 200 characters, for more
+than eight questions at once, or for one that looks like it holds a password or a key.
+It shows them, and you answer with a message.
 
 ### Codex and muster's tools
 

@@ -862,6 +862,10 @@ export const codexViewPort = port + 958;
 // server (mirror plugin on, a 1 s send-queue idle) and one mirrored host opted in
 // to it. +960: clear of the blocks above.
 export const codexSendPort = port + 960;
+// tests/codex-approve.spec.ts: answering a Codex approval and a question — its own
+// server (mirror plugin on) and one mirrored host its hook asks. +962: clear of the
+// blocks above.
+export const codexApprovePort = port + 962;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.

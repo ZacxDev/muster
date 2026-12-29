@@ -365,6 +365,7 @@ type drivenMuster struct {
 	mu   sync.Mutex
 	ws   *websocket.Conn
 	msgs []mirror.Msg
+	old  bool // it says nothing of Codex's approvals; set before a host connects
 }
 
 func newDrivenMuster(t *testing.T) *drivenMuster {
@@ -400,7 +401,7 @@ func newDrivenMuster(t *testing.T) *drivenMuster {
 			// timed out "waiting for the answered" in CI). muster does the same
 			// (Hub.ServeConn registers a host only after its welcome).
 			if m.Type == mirror.TypeHello {
-				b, _ := json.Marshal(mirror.Msg{Type: mirror.TypeWelcome, Version: m.Version, Host: m.Host})
+				b, _ := json.Marshal(mirror.Msg{Type: mirror.TypeWelcome, Version: m.Version, Host: m.Host, CodexAsks: !d.old})
 				if ws.Write(r.Context(), websocket.MessageText, b) != nil {
 					return
 				}

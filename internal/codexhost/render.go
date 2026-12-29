@@ -39,6 +39,11 @@ type item struct {
 		Type string `json:"type"`
 		Text string `json:"text"`
 	} `json:"content"`
+	// AgentMessage
+	Questions []struct {
+		Title   string   `json:"title"`
+		Options []string `json:"options"`
+	} `json:"questions"`
 	// CommandExecution
 	Command  []string `json:"command"`
 	Cwd      string   `json:"cwd"`
@@ -287,12 +292,8 @@ func (it item) extensionRow(ok bool) toolRow {
 }
 
 // replyTag wraps the message Codex writes when the person answers a question
-// the agent posted.
-const replyTag = "send_user_message_question_reply"
-
-// promptText is what the person sent. An answer to a posted question is shown
-// as the answer, not as the wrapper Codex put it in.
-func (it item) promptText() string {
+// sentText is the message as it was sent.
+func (it item) sentText() string {
 	var parts []string
 	for _, c := range it.Content {
 		switch {
@@ -302,22 +303,18 @@ func (it item) promptText() string {
 			parts = append(parts, "[image]")
 		}
 	}
-	text := strings.Join(parts, "\n\n")
-	body, ok := strings.CutPrefix(strings.TrimSpace(text), "<"+replyTag+">")
-	if !ok {
+	return strings.Join(parts, "\n\n")
+}
+
+// promptText is what the person sent, as it is drawn: an answer to a posted question
+// is the answer, not the wrapper Codex put it in.
+func (it item) promptText() string {
+	text := it.sentText()
+	replies := repliesIn(text)
+	switch len(replies) {
+	case 0:
 		return text
-	}
-	if body, ok = strings.CutSuffix(body, "</"+replyTag+">"); !ok {
-		return text
-	}
-	var replies []struct {
-		Question string `json:"question"`
-		Answer   string `json:"answer"`
-	}
-	if json.Unmarshal([]byte(body), &replies) != nil || len(replies) == 0 {
-		return text
-	}
-	if len(replies) == 1 {
+	case 1:
 		return replies[0].Answer
 	}
 	var out []string

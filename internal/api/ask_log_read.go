@@ -335,6 +335,7 @@ var (
 		// question first (the jargon audit, U-19). Short enough to fit a
 		// row's title beside its outcome pill at 390px.
 		asklog.KindOpenCodeQuestion: "Question (opencode)", asklog.KindOpenCodePermission: "Permission (opencode)",
+		asklog.KindCodexQuestion: "Question (Codex)", asklog.KindCodexPermission: "Approval (Codex)",
 	}
 	// 🔴 THE LOG NEVER SAYS "Open". The page heading's "N open" is what waits
 	// on you NOW (THE ONE OPEN COUNT, asks_count.go); a log row with no outcome
@@ -515,7 +516,7 @@ func askLogFormHTML(q url.Values) string {
 		bys = append(bys, struct{ v, label string }{w, askByLabels[w]})
 	}
 	runtimes := []struct{ v, label string }{anyChoice}
-	for _, rt := range []string{asklog.RuntimeClaudeCode, asklog.RuntimeOpenCode, asklog.RuntimeAgent} {
+	for _, rt := range []string{asklog.RuntimeClaudeCode, asklog.RuntimeOpenCode, asklog.RuntimeCodex, asklog.RuntimeAgent} {
 		runtimes = append(runtimes, struct{ v, label string }{rt, askRuntimeLabels[rt]})
 	}
 	since := append([]struct{ v, label string }{}, askSinceChoices...)

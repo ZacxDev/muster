@@ -57,6 +57,9 @@ type CodexPane struct {
 	// Parents is each subagent whose file the process holds open, and the thread
 	// that spawned it: how a subagent's tool call finds this window.
 	Parents map[string]string
+	// Turn is what the session file says of the turn, mirror.StatusBusy or
+	// StatusIdle, where the window's own status says Codex waits on the person.
+	Turn string
 }
 
 // codexRuntime is Codex behind the runtime interface: it DETECTS a Codex TUI on
@@ -166,7 +169,8 @@ func (r codexRuntime) LocatePanes(panes []pane, procs map[int]procInfo, children
 			title, _ = r.title(p.ID)
 		}
 		files, err := codexOpenFiles(r.proc, pid)
-		ap := r.src.resolve(p.ID, pid, codexStarted(r.proc, procs[pid].start), title, files, err)
+		ap := r.src.resolve(p.ID, pid, codexStarted(r.proc, procs[pid].start), title, files, err,
+			r.src.record(pid, procs[pid].start, p.ID))
 		ap.Codex.Proc = r.proc
 		out[p.ID] = ap
 	}
@@ -179,7 +183,7 @@ func (r codexRuntime) LocatePanes(panes []pane, procs map[int]procInfo, children
 // title: the browser suite's fake
 // host, which has no process to read, asks it.
 func ResolveCodexPane(src *CodexSource, paneID string, started int64, title string, files []string) AgentPane {
-	return src.resolve(paneID, 1, started, title, files, nil)
+	return src.resolve(paneID, 1, started, title, files, nil, codexRecord{})
 }
 
 // resolve is the pane's AgentPane. Its session (Gen, Transcript, Source) comes
@@ -187,6 +191,8 @@ func ResolveCodexPane(src *CodexSource, paneID string, started int64, title stri
 // counting:
 //
 //   - none: a TUI that has had no message yet. No session, nothing to explain;
+//   - the one Codex itself named to muster's hook, when that still holds
+//     (codex_bind.go): exact, whatever the title says. Without the hook:
 //   - one: that is the session. ⚠ After /new it is still the EARLIER
 //     conversation until the new one's first message, so Bind says whether the
 //     title agrees (titleSays), and the window's Note that it may not;
@@ -196,16 +202,17 @@ func ResolveCodexPane(src *CodexSource, paneID string, started int64, title stri
 //
 // 🔴 Bind IS THE FACT A SEND MUST CHECK: only mirror.AgentBindVerified says the
 // title names this very session.
-func (s *CodexSource) resolve(paneID string, pid int, started int64, title string, files []string, err error) AgentPane {
+func (s *CodexSource) resolve(paneID string, pid int, started int64, title string, files []string, err error, rec codexRecord) AgentPane {
+	_, asks := cutActionRequired(title)
 	ap := AgentPane{Runtime: mirror.RuntimeCodex, Pane: paneID, PID: pid, Source: SourceProcess,
-		Codex: &CodexPane{Waiting: strings.HasPrefix(title, codexActionRequired), Started: started}}
+		Codex: &CodexPane{Waiting: asks, Started: started}}
 	if ap.Codex.Waiting {
 		ap.Status = mirror.StatusWaiting // known from the title alone
 	}
-	roots, locked := map[string]codexFile{}, map[string]bool{}
+	roots, locked, locks := map[string]codexFile{}, map[string]bool{}, map[string]string{}
 	for _, f := range files {
 		if l := codexThreadLock.FindStringSubmatch(f); l != nil {
-			locked[l[1]] = true
+			locked[l[1]], locks[l[1]] = true, f
 			continue
 		}
 		m, merr := s.meta(f)
@@ -236,7 +243,9 @@ func (s *CodexSource) resolve(paneID string, pid int, started int64, title strin
 		return ap
 	}
 	says := s.titleSays(title, roots, locked)
-	switch {
+	switch f, ok := roots[rec.Session]; {
+	case ok && rec.current(locks, ap.Codex.Parents):
+		ap.Gen, ap.Transcript, ap.Source, ap.Bind = rec.Session, f.path, SourceHook, mirror.AgentBindVerified
 	case len(roots) == 1:
 		for _, f := range roots {
 			ap.Gen, ap.Transcript, ap.Source = f.meta.ThreadID, f.path, SourceOpenFile
@@ -279,6 +288,7 @@ type codexSays struct{ id, bind string }
 
 func (s *CodexSource) titleSays(title string, roots map[string]codexFile, locked map[string]bool) codexSays {
 	shown := codexTitleName(title)
+	_, asks := cutActionRequired(title)
 	out := codexSays{bind: mirror.AgentBindTitleUnknown}
 	matches := 0
 	for id, f := range roots {
@@ -299,7 +309,7 @@ func (s *CodexSource) titleSays(title string, roots map[string]codexFile, locked
 			if matches++; rivals > 0 {
 				out.bind = mirror.AgentBindTitleUnknown
 			}
-		case names[id] != "" && title != "" && shown == "" && !strings.HasPrefix(title, codexActionRequired):
+		case names[id] != "" && title != "" && shown == "" && !asks:
 			// (What waits on the person has had a message, so it is the
 			// conversation whose file is open.)
 			out.bind = mirror.AgentBindTitleOther
@@ -380,7 +390,21 @@ func codexOpenFiles(proc string, pid int) ([]string, error) {
 }
 
 // codexActionRequired starts the title of a Codex TUI that waits on the person.
-const codexActionRequired = "[ ! ] Action Required"
+// It BLINKS: every second the mark is a dot instead (codexActionRequiredOff), and a
+// title read then says the same.
+const (
+	codexActionRequired    = "[ ! ] Action Required"
+	codexActionRequiredOff = "[ . ] Action Required"
+)
+
+// cutActionRequired is title without the mark that says Codex waits, and whether
+// it had one.
+func cutActionRequired(title string) (string, bool) {
+	if rest, ok := strings.CutPrefix(title, codexActionRequired); ok {
+		return rest, true
+	}
+	return strings.CutPrefix(title, codexActionRequiredOff)
+}
 
 // codexTitleName is the thread name in a Codex pane's title,
 // "<thread name> | <directory>", without the spinner or the "Action Required"
@@ -391,7 +415,7 @@ func codexTitleName(title string) string {
 		return ""
 	}
 	name := strings.TrimSpace(title[:i])
-	if rest, ok := strings.CutPrefix(name, codexActionRequired); ok {
+	if rest, ok := cutActionRequired(name); ok {
 		name = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(rest), "|"))
 	}
 	// The spinner is one braille cell and a space.

@@ -27,10 +27,10 @@ func plainText(s string) string {
 // The filter form, every field and option, as one line.
 func TestTheAskLogFiltersSayPlainWords(t *testing.T) {
 	form := askLogFormHTML(url.Values{})
-	const want = "Filters Kind Any Question in chat Question with choices Agent's question Question (opencode) Permission (opencode) " +
+	const want = "Filters Kind Any Question in chat Question with choices Agent's question Question (opencode) Permission (opencode) Question (Codex) Approval (Codex) " +
 		"Outcome Any No answer Answered Answered in session Declined Skipped Expired Cancelled Replaced Gone Unknown " +
 		"Answered by Any You The chief Someone else Nobody When Last 24 hours Last 7 days Last 30 days All time " +
-		"App Any Claude Code opencode Agent Host Project Session Apply Clear"
+		"App Any Claude Code opencode Codex Agent Host Project Session Apply Clear"
 	if got := plainText(form); got != want {
 		t.Errorf("the filter form reads\n%q\nwant\n%q", got, want)
 	}
