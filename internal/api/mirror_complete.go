@@ -15,8 +15,8 @@ import (
 // message bar offers after `/`. Where it comes from is the window's runtime's
 // (mirror.RuntimeSpec.Menu): for Claude Code its built-in commands, and the
 // commands and skills the window's host reports — user, plugin and the window's
-// PROJECT; for opencode the list its host read from opencode; for a runtime
-// with no list, nothing.
+// PROJECT; for opencode the list its host read from opencode; for Codex the skills
+// its host found, typed with `$`; for a runtime with no list, nothing.
 //
 // 🔴 OWNER-SCOPED LIKE EVERY MIRROR ROUTE: the window is resolved through
 // mirrorEntry — the request principal's hosts only — so another user's host,
@@ -47,8 +47,11 @@ type composerMenu struct {
 	Host bool `json:"host"`
 	// Truncated: the host's catalog was cut to the wire's bounds.
 	Truncated bool `json:"truncated,omitempty"`
-	// Note says why the host's commands are missing, "" when they are not.
+	// Note says why the host's commands are missing, or else the runtime's own
+	// word on its menu (mirror.RuntimeSpec.MenuNote).
 	Note string `json:"note,omitempty"`
+	// Sigil is what an entry is typed with, when it is not `/`.
+	Sigil string `json:"sigil,omitempty"`
 }
 
 // The notes the menu shows under a built-ins-only list.
@@ -112,8 +115,9 @@ func (s *Server) handleMirrorComplete(w http.ResponseWriter, r *http.Request) {
 		// pane whose agent changed since the window was listed.
 		out.Note = composerMenuNoteOld
 	default:
-		out.Host = true
+		out.Host, out.Note = true, runtime.MenuNote
 	}
+	out.Sigil = runtime.MenuSigil
 	out.Note = composerMenuNote(runtime, out.Note)
 	out.Commands, out.Truncated = menu.Commands, menu.Truncated
 	if out.Commands == nil {

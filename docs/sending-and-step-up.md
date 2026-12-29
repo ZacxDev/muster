@@ -395,6 +395,10 @@ any real reply at all. With that:
   another provider, is held too, until the reset, unless you tap **Send now**.
   If the newer of a window's own limit and its host's is the host's, that one
   holds.
+- **opencode's and Codex's limits hold their own windows** the same way, and only
+  those that share the account: [Codex](mirroring.md#codex-windows) by its home
+  directory and which limit it was, [opencode](mirroring.md#sending-to-opencode) by the
+  provider and model.
 - **Other immediate failures trip a breaker that backs off.** When the last 2
   turns each ended within 10 seconds of their prompt in another error Claude
   Code wrote itself ("Not logged in", an API error), the queue holds, saying

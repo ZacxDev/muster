@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/ccsubagents"
 	"github.com/ZacxDev/muster/internal/cctranscript"
 	"github.com/ZacxDev/muster/internal/codexhost"
 	"github.com/ZacxDev/muster/internal/mirror"
@@ -67,6 +68,8 @@ type codexFollowed struct {
 	// lastAt is its newest prompt or reply (Unix ms), lastText the newest reply.
 	lastAt   int64
 	lastText string
+	// lastStep is the newest thing it did or said, on one line.
+	lastStep string
 }
 
 // The first read of a file for its state: how much of its end is searched for
@@ -183,7 +186,7 @@ func (c *codexFollowed) read(path string, meta codexhost.Meta) error {
 		if err != nil {
 			return err
 		}
-		c.w, c.info, c.off, c.lastAt, c.lastText = w, st, next, 0, ""
+		c.w, c.info, c.off, c.lastAt, c.lastText, c.lastStep = w, st, next, 0, "", ""
 		c.observe(lines)
 		return nil
 	}
@@ -203,6 +206,9 @@ func (c *codexFollowed) read(path string, meta codexhost.Meta) error {
 
 func (c *codexFollowed) observe(lines []cctranscript.Line) {
 	for _, ev := range cctranscript.Flatten(lines) {
+		if s, ok := codexStep(ev); ok {
+			c.lastStep = ccsubagents.StepLine(s)
+		}
 		switch ev.Kind {
 		case cctranscript.KindPrompt:
 			c.lastAt = max(c.lastAt, ev.PromptAt)
@@ -235,6 +241,7 @@ func (s *CodexSource) attach(ap *AgentPane) {
 	notWaiting.Waiting = false
 	ap.Codex.Turn, _ = codexStatus(st, running, notWaiting)
 	ap.Busy = ap.Status == mirror.StatusBusy
+	ap.LimitScope, ap.ReplyAt = codexLimitScope(ap.Transcript, st), codexReplyAt(st)
 	if ap.LastMessage = c.lastAt / 1000; ap.LastMessage == 0 {
 		ap.LastMessage = st.Since / 1000
 	}
@@ -302,6 +309,32 @@ func codexCall(ev cctranscript.Event) cctranscript.Event {
 		ev.Tool = codexCommandTool
 	}
 	return ev
+}
+
+// codexLimitScope is whose limit counts for a session: the account its Codex home is
+// signed in to, and which of that account's limits, since one model can have its own.
+// 🔴 The id counts only from a report that has the limit's windows: one without them
+// (a session refused before its first answer) does not say which limit it means.
+func codexLimitScope(file string, st codexhost.State) string {
+	m := codexSessionFile.FindStringSubmatch(file)
+	if m == nil {
+		return ""
+	}
+	which := ""
+	if l := st.Limits; l != nil && (l.Primary != nil || l.Secondary != nil) {
+		which = l.LimitID
+	}
+	return m[1] + "\x00" + which
+}
+
+// codexReplyAt is when the newest turn that got an answer ended, 0 for none known.
+func codexReplyAt(st codexhost.State) int64 {
+	for i := len(st.Turns) - 1; i >= 0; i-- {
+		if t := st.Turns[i]; t.Outcome == codexhost.OutcomeComplete && t.Replied {
+			return t.EndedAt
+		}
+	}
+	return 0
 }
 
 // codexTurnError is how the latest turn ended when it failed, nil otherwise:

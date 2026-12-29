@@ -455,6 +455,11 @@ func TestAnOpenCodeWindowStreamsItsSessionReadOnly(t *testing.T) {
 		ms := d.of(mirror.TypeEvents)
 		return len(ms) > 0 && !ms[len(ms)-1].Busy
 	})
+	// 🔴 The turn's end names the status time the window list has for it.
+	idle := ocWindowInfo(src, "OC | Fix the flaky fixture").Agent
+	if ms := d.of(mirror.TypeEvents); idle.Status != "idle" || idle.StatusSince == 0 || ms[len(ms)-1].StatusSince != idle.StatusSince {
+		t.Errorf("the turn ended at %d, the list says %s since %d", ms[len(ms)-1].StatusSince, idle.Status, idle.StatusSince)
+	}
 	evs, resets, _ = watchEvents(d, 4)
 	if resets != 1 {
 		t.Fatalf("the live turn reset the view (%d resets): %s", resets, evText(evs))

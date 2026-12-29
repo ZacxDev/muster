@@ -295,7 +295,7 @@ a short-lived link signed by muster, on muster's own address.
 
 ### Suggested replies
 
-Up to three reply chips when a mirrored Claude Code session hands back to you;
+Up to three reply chips when a mirrored session hands back to you;
 a tap fills the box, never sends. [suggested-replies.md](suggested-replies.md).
 
 - **Needs:** an [OpenRouter](https://openrouter.ai) API key. Suggestions are

@@ -92,6 +92,8 @@ type AgentState struct {
 	// windows (mirror.HostLimit): the account's limit, which holds this window
 	// too. nil for none. Set when Idle.
 	HostLimit *mirror.HostLimit
+	// Agent is what a sentence calls the target's agent; "" is Claude Code.
+	Agent string
 	// Session is the Claude Code session id of the conversation in the target
 	// (mirror.Window.ClaudeSession) — the one its TurnError was read from — ""
 	// when the host does not say.

@@ -67,25 +67,36 @@ func (h *hostSide) codexTail(ctx context.Context, m mirror.Msg) error {
 		w    *codexhost.Follower
 		off  int64
 		busy bool
+		// since is the time of the status busy was read from (Msg.StatusSince).
+		since int64
 		// ctxSent and runSent are the readout and the running calls the view
 		// was last sent; runOnce whether any list was since it (re)started.
 		ctxSent *mirror.AgentContext
 		runSent []cctranscript.Event
 		runOnce bool
+		// subs is the view's subagents (codex_subagents.go), nil on a host that does
+		// not report them.
+		subs     *codexAgents
+		withSubs = h.subagentReport()
 	)
+	observe := func(lines []cctranscript.Line) {
+		if subs != nil {
+			subs.observe(lines)
+		}
+	}
 	defer func() {
 		if f != nil {
 			_ = f.Close()
 		}
 	}()
-	send := h.viewSend(m, func() string { return p.Gen })
-	busyNow := func() bool {
+	send := stampStatus(h.viewSend(m, func() string { return p.Gen }), &since)
+	statusNow := func() (bool, int64) {
 		var pane CodexPane
 		if p.Codex != nil {
 			pane = *p.Codex
 		}
-		st, _ := codexStatus(w.State(), nil, pane)
-		return st == mirror.StatusBusy
+		st, at := codexStatus(w.State(), nil, pane)
+		return st == mirror.StatusBusy, at
 	}
 	// sendReadouts sends the running calls and the context, each when it
 	// changed since the last one sent.
@@ -116,6 +127,20 @@ func (h *hostSide) codexTail(ctx context.Context, m mirror.Msg) error {
 		out.Offset, out.Busy = off, busy
 		return send([]mirror.Msg{out})
 	}
+	// sendSubs sends the subagents when one moved: their files grow without this one.
+	sendSubs := func() error {
+		if subs == nil {
+			return nil
+		}
+		if p.Codex != nil {
+			subs.pane = *p.Codex
+		}
+		list, ok := subs.changed()
+		if !ok {
+			return nil
+		}
+		return send([]mirror.Msg{{Offset: off, Busy: busy, SubagentList: true, Subagents: list}})
+	}
 	// start (re)opens p's file and sends a Reset backfill, or, when the resume
 	// names a line end this conversation still has, only what is new since.
 	start := func(resumeGen string, resumeOff int64) error {
@@ -136,20 +161,30 @@ func (h *hostSide) codexTail(ctx context.Context, m mirror.Msg) error {
 			return fmt.Errorf("read the Codex session: %w", err)
 		}
 		ctxSent, runSent, runOnce = nil, nil, false
+		if withSubs {
+			subs = newCodexAgents(p)
+		}
 		if resumeGen != "" && resumeGen == p.Gen && resumeOff > 0 && resumeOff <= st.Size() {
 			// The state is read up to the resume point alone: poll folds what
 			// follows, and folding a line twice would count it twice.
 			w = codexhost.NewFollower(meta, redactText)
-			_, next, err := w.Backfill(f, resumeOff, mirror.BackfillWindow, mirror.MaxBackfillEvents)
+			old, next, err := w.Backfill(f, resumeOff, mirror.BackfillWindow, mirror.MaxBackfillEvents)
 			if err != nil {
 				return err
 			}
 			if next == resumeOff {
-				off, busy = next, busyNow()
-				if err := send([]mirror.Msg{{Offset: off, Busy: busy}}); err != nil {
+				off = next
+				busy, since = statusNow()
+				// The page has these rows: a card among them still learns what its
+				// agent does.
+				observe(old)
+				if err := send([]mirror.Msg{{Offset: off, Busy: busy, SubagentList: withSubs}}); err != nil {
 					return err
 				}
-				return sendReadouts()
+				if err := sendReadouts(); err != nil {
+					return err
+				}
+				return sendSubs()
 			}
 			// Not a line end of this file: the offset is another's.
 		}
@@ -159,7 +194,9 @@ func (h *hostSide) codexTail(ctx context.Context, m mirror.Msg) error {
 			return err
 		}
 		o.mark("backfill", attribute.Int("mirror.lines", len(lines)), attribute.Int64("mirror.backfill_bytes", min(st.Size(), int64(mirror.BackfillWindow))))
-		off, busy = next, busyNow()
+		observe(lines)
+		off = next
+		busy, since = statusNow()
 		if meta.Base != nil && st.Size() <= int64(mirror.BackfillWindow) {
 			lines = append([]cctranscript.Line{{Events: []cctranscript.Event{{Kind: cctranscript.KindNotice, Notice: cctranscript.NoticeCodex,
 				Text: CodexContinuedText}}}}, lines...)
@@ -173,7 +210,7 @@ func (h *hostSide) codexTail(ctx context.Context, m mirror.Msg) error {
 		if len(batches) == 0 {
 			batches = []mirror.Msg{{}}
 		}
-		batches[0].Reset = true
+		batches[0].Reset, batches[0].SubagentList = true, withSubs
 		batches[len(batches)-1].Offset = next
 		for i := range batches {
 			batches[i].Busy = busy
@@ -181,7 +218,10 @@ func (h *hostSide) codexTail(ctx context.Context, m mirror.Msg) error {
 		if err := send(batches); err != nil {
 			return err
 		}
-		if err := sendReadouts(); err != nil || h.c.cfg.NoPromptIndex {
+		if err := sendReadouts(); err != nil {
+			return err
+		}
+		if err := sendSubs(); err != nil || h.c.cfg.NoPromptIndex {
 			return err
 		}
 		// ⚠ A FAILED SCAN COSTS THE INDEX, NOT THE VIEW, as for Claude Code.
@@ -195,15 +235,12 @@ func (h *hostSide) codexTail(ctx context.Context, m mirror.Msg) error {
 		return send([]mirror.Msg{{Offset: off, Busy: busy, PromptIndex: true, Prompts: refs, PromptsMore: more}})
 	}
 	// settle sends the busy flag the file states now, after the lines that led
-	// to it, and nudges the list when a turn ended: it is what a queued message
-	// or a push waits for.
+	// to it, and nudges the list with it: it is what a queued message or a push
+	// waits for.
 	settle := func() error {
-		was := busy
-		if err := sendBusy(&busy, busyNow(), off, send); err != nil {
+		nb, at := statusNow()
+		if err := sendStatus(&busy, &since, nb, at, off, h.nudge, send); err != nil {
 			return err
-		}
-		if was && !busy {
-			h.nudge()
 		}
 		return sendReadouts()
 	}
@@ -223,6 +260,7 @@ func (h *hostSide) codexTail(ctx context.Context, m mirror.Msg) error {
 			if next == off {
 				break // a partial line: the rest arrives on a later poll
 			}
+			observe(lines)
 			// 🔴 Redacted by codexhost before it was cut, and again here as every
 			// view's lines are.
 			redactLines(lines)
@@ -252,7 +290,7 @@ func (h *hostSide) codexTail(ctx context.Context, m mirror.Msg) error {
 			if p = np; moved {
 				return true, start("", 0) // /new, a resume: another conversation
 			}
-			return false, nil
+			return false, sendSubs()
 		},
 		poll: poll,
 	})

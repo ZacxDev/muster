@@ -554,6 +554,8 @@ type hostConn struct {
 	// hostLimit is the usage limit the host last reported for all its Claude
 	// windows (Msg.HostLimit); nil for none. Read only with statusReport.
 	hostLimit *HostLimit
+	// agentLimits are the limits its windows name (Msg.AgentLimits).
+	agentLimits []AgentLimit
 	// tmuxServer is the tmux server identity the host last reported
 	// (Msg.TmuxServer, CleanTmuxServer), "" for none.
 	tmuxServer string
@@ -990,7 +992,7 @@ func (h *Hub) ServeConnMarking(ctx context.Context, owner int64, host string, ws
 		catalogs: map[uint32]chan catalogAnswer{}, cairnArcs: map[uint32]chan cairnAnswer{}, cairnSearches: map[uint32]chan cairnSearchAnswer{}, answers: map[uint32]chan error{}, tails: map[uint32]chan tailAnswer{}, forms: map[uint32]chan formAnswer{},
 		resumes: map[uint32]chan resumeAnswer{}, spawns: map[uint32]chan spawnAnswer{}, closes: map[uint32]chan closeAnswer{}, cloneLists: map[uint32]chan clonesAnswer{}}
 	hc.sessions, hc.windows, hc.claude, hc.labels, hc.activity = hc.list(hello, h.now().Unix())
-	hc.hostLimit = CleanHostLimit(hello.HostLimit)
+	hc.hostLimit, hc.agentLimits = CleanHostLimit(hello.HostLimit), hello.AgentLimits
 	hc.tmuxServer = CleanTmuxServer(hello.TmuxServer)
 	hc.mirrorVersion, hc.claudeVersion = CleanVersion(hello.MirrorVersion), CleanVersion(hello.ClaudeVersion)
 	h.observe(owner, host, hc.windows, h.now())
@@ -1224,7 +1226,7 @@ func (h *Hub) ServeConnMarking(ctx context.Context, owner int64, host string, ws
 				waitingMoved := !slices.Equal(waitingWindows(hc.windows), waitingWindows(windows))
 				statusMoved := !slices.Equal(statusWindows(hc.windows), statusWindows(windows))
 				hc.sessions, hc.windows, hc.labels, hc.activity, hc.claude = list, windows, labels, activity, claude
-				hc.hostLimit = CleanHostLimit(m.HostLimit)
+				hc.hostLimit, hc.agentLimits = CleanHostLimit(m.HostLimit), m.AgentLimits
 				hc.tmuxServer = server
 				if v := CleanVersion(m.ClaudeVersion); v != "" {
 					hc.claudeVersion = v

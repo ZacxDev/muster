@@ -70,8 +70,11 @@ func asksEpisodeDismissURL(id int64) string {
 // item with no box.
 type sessionReply struct {
 	host, session, window string
+	// shown is the conversation the window shows, for a runtime whose send goes to a
+	// named one (mirror.RuntimeSpec.GatedSend); "" for any other.
+	shown string
 	// queue: the window WAITS on the reader (a permission prompt or a
-	// question, Claude Code's own status) and the send queue is on — the box
+	// question) and the send queue is on — the box
 	// queues its reply (ui.SendQueuePath) instead of sending it, and the
 	// queue sends it once the window is idle again (withQueued).
 	queue bool
@@ -82,7 +85,8 @@ type sessionReply struct {
 
 // sessionReplyTo is the reply target for window (session, window) on host,
 // over hs (the render's one hub read), nil when that host is not the
-// reader's own, not online or not -interactive — the send would be refused.
+// reader's own, not online or not -interactive, or the window's runtime is one
+// muster does not send to there (mirror.SendBlocked) — the send would be refused.
 func sessionReplyTo(hs []mirror.HostView, host, session, window string) *sessionReply {
 	if host == "" || session == "" {
 		return nil
@@ -99,7 +103,14 @@ func sessionReplyTo(hs []mirror.HostView, host, session, window string) *session
 		rp := &sessionReply{host: host, session: session, window: window}
 		for _, w := range h.Windows {
 			if w.Session == session && w.ID == window {
-				rp.queue = w.Claude && w.Status == mirror.StatusWaiting
+				rp.queue = w.AgentRuntime() != "" && w.Status == mirror.StatusWaiting
+				if rt, ok := w.Spec(); ok && rt.GatedSend {
+					e := mirror.SessionView{Online: true, Runtime: w.Runtime, AgentSession: w.AgentSession, AgentSend: w.AgentSend, AgentBind: w.AgentBind}
+					if w.AgentSession == "" || mirror.SendBlocked(h, e) != "" {
+						return nil
+					}
+					rp.shown = w.AgentSession
+				}
 				break
 			}
 		}
@@ -180,6 +191,9 @@ func sessionReplyFormHTML(key string, rp *sessionReply) string {
 	fields := hidden("host", rp.host) + hidden("session", rp.session)
 	if rp.window != "" {
 		fields += hidden("window", rp.window)
+	}
+	if rp.shown != "" {
+		fields += hidden(ui.AgentSessionField, rp.shown)
 	}
 	action, send, extra, hint := ui.MirrorSendPath, "Send", "", ""
 	if rp.queue {

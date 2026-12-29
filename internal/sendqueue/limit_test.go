@@ -53,7 +53,7 @@ func TestDecideHoldsOnAUsageLimitUntilItsResetPlusTheMargin(t *testing.T) {
 // drawn in the reader's zone; the words never carry the server's rendering of
 // it, which would disagree with the reader's.
 func TestTheHeldWordsCarryNoTime(t *testing.T) {
-	for _, s := range []string{LimitHeldText, LimitHeldNoReset, BreakerHeldText(&mirror.TurnError{Kind: "server_error", Quick: 3})} {
+	for _, s := range []string{LimitHeldText, LimitHeldNoReset("Codex"), BreakerHeldText(&mirror.TurnError{Kind: "server_error", Quick: 3})} {
 		if strings.ContainsAny(strings.ReplaceAll(s, "last 3", ""), "0123456789:") {
 			t.Fatalf("%q carries a time", s)
 		}
@@ -69,8 +69,8 @@ func TestALimitWithNoResetTimeHoldsUntilARealAnswer(t *testing.T) {
 	st.TurnError = limitErr(time.Time{}, true)
 	h := Head{Item: Item{State: Queued}}
 	for _, after := range []time.Duration{0, time.Hour, 7 * 24 * time.Hour} {
-		if d := Decide(h, st, now.Add(after), idle); d.Send || !d.Held || d.Why != LimitHeldNoReset || !d.ResumeAt.IsZero() {
-			t.Fatalf("%s later: Decide = %+v; want held, saying %q", after, d, LimitHeldNoReset)
+		if d := Decide(h, st, now.Add(after), idle); d.Send || !d.Held || d.Why != "Held — usage limit; no reset time given. Resumes once Claude Code answers a message, or tap Send now." || !d.ResumeAt.IsZero() {
+			t.Fatalf("%s later: Decide = %+v; want held, saying so", after, d)
 		}
 	}
 	st.TurnError = nil
@@ -231,7 +231,7 @@ func TestTheHostsLimitHoldsAWindowWhoseOwnTurnSaysNothing(t *testing.T) {
 		t.Fatalf("its own error another kind: %+v; want held on the host's limit", d)
 	}
 	st.TurnError, st.HostLimit = nil, &mirror.HostLimit{At: 1}
-	if d := Decide(h, st, now.Add(48*time.Hour), idle); d.Send || d.Why != LimitHeldNoReset {
+	if d := Decide(h, st, now.Add(48*time.Hour), idle); d.Send || d.Why != LimitHeldNoReset("Claude Code") {
 		t.Fatalf("a host limit with no reset: %+v; want held", d)
 	}
 }

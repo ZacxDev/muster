@@ -182,6 +182,14 @@ func (h *hostSide) subagentTail(m mirror.Msg) {
 	}
 	ctx, cancel := context.WithTimeout(h.ctx, 3*time.Second)
 	defer cancel()
+	if t, ours, err := h.agentSubagentTail(ctx, m); ours {
+		if err != nil {
+			reply(nil, err)
+			return
+		}
+		reply(&t, nil)
+		return
+	}
 	p, ok := h.claudePaneOf(cb, m)(ctx)
 	if !ok {
 		reply(nil, errNotClaudeNow)

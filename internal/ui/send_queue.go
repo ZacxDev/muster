@@ -726,7 +726,7 @@ const SendQueueLabel = "Queue for when idle"
 // and a submit with its own formaction, so the browser posts the composer's
 // form (the window's address and the text) to the queue route when no script
 // runs. Disabled (and saying why under the list) when the host cannot tell
-// when Claude Code is idle.
+// when the session is idle.
 func sendQueueButton(q *ComposerQueue, off bool) g.Node {
 	if q == nil || off {
 		return nil
@@ -737,8 +737,8 @@ func sendQueueButton(q *ComposerQueue, off bool) g.Node {
 		g.Attr("role", "menuitem"),
 		g.Attr("formaction", ownerPath(SendQueuePath, q.Owner)),
 		g.If(q.Disabled != "", g.Attr("disabled", "")),
-		g.Attr("aria-label", "Queue: send when Claude Code is idle"),
-		g.If(q.Disabled == "", g.Attr("title", "Send when Claude Code has been idle for a while — even after this page is closed")),
+		g.Attr("aria-label", "Queue: send when the session is idle"),
+		g.If(q.Disabled == "", g.Attr("title", "Send when the session has been idle for a while — even after this page is closed")),
 		g.If(q.Disabled != "", g.Attr("title", q.Disabled)),
 		Class(sendQueueButtonClass),
 		g.Text(SendQueueLabel),

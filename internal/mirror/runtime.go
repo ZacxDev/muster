@@ -61,7 +61,7 @@ type RuntimeSpec struct {
 	// transcript, opencode's session messages, or Codex's session file.
 	TurnErrors bool
 	// LastMessage: its host reports when the window's conversation last had a
-	// message (Window.LastMessage), read from the transcript.
+	// message (Window.LastMessage), read from the conversation itself.
 	LastMessage bool
 	// Answers reads, from a host's hello, whether it answers this runtime's
 	// asks itself. nil: it answers none.
@@ -121,6 +121,10 @@ type RuntimeSpec struct {
 	// that tool asks reaches the owner in muster. "": it does not, so its
 	// sessions are told to ask with attention_ask.
 	QuestionTool string
+	// SubagentTool is the tool whose row starts a subagent, when its host reports what
+	// the subagent does (subagents.go); "" when it does not, and for Claude Code, whose
+	// own names are ccsubagents'.
+	SubagentTool string
 	// Wakes: muster types its own line (an answer that came while nobody waited
 	// for it, a decision on a draft) into an idle session of it
 	// (internal/sessionwake), through the send queue and, where it has one, the
@@ -140,6 +144,9 @@ type RuntimeSpec struct {
 	// has no menu (catalog_runtime.go).
 	HostMenu    bool
 	BuiltinMenu []CatalogEntry
+	// MenuSigil is what an entry of its menu is typed with; "" is "/". MenuNote is a
+	// sentence the page shows under the menu, "" for none.
+	MenuSigil, MenuNote string
 }
 
 // RuntimeOpenCode: opencode v2 (docs/design/opencode.md). A host whose pane
@@ -191,8 +198,8 @@ var runtimes = []RuntimeSpec{
 	{
 		Name: RuntimeOpenCode, Kind: KindOpenCode,
 		Caps:   Capabilities{View: true, Send: true, Prompts: true},
-		OnWire: true, KeyPrefix: RuntimeOpenCode + ":", ViewNeedsSession: true, TurnErrors: true,
-		HostMenu: true,
+		OnWire: true, KeyPrefix: RuntimeOpenCode + ":", ViewNeedsSession: true, TurnErrors: true, LastMessage: true,
+		HostMenu: true, SubagentTool: "subagent",
 		// It answers asks (OpenCodeAnswer), and sends through its API
 		// (OpenCodeSend), never keys.
 		Answers:      func(m Msg) bool { return m.OpenCodeAnswer },
@@ -249,6 +256,10 @@ var runtimes = []RuntimeSpec{
 		// so a call that names it is bound whatever the title says.
 		CallSession: CodexCallSession, CallSessionField: "params._meta." + CodexThreadMeta,
 		DefaultWait: codexDefaultWait, Wakes: true,
+		SubagentTool: "spawn_agent",
+		// Its skills, which a message names in its text. Its own commands run only
+		// from its terminal's box: queued, they are text for the model.
+		HostMenu: true, MenuSigil: "$", MenuNote: "Codex's own commands, like /compact, work only in its terminal.",
 		Spawns: &SpawnSpec{ReadsReply: true, NamesSessionLate: true},
 	},
 }

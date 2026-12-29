@@ -916,8 +916,9 @@ title by its start.
 each finished command, patch, MCP call and web search, and the errors a turn
 ended in. What Codex is running this moment is listed under the conversation
 ("Running now"): its file does not say which finished command an earlier call
-became. A subagent shows as the calls that started and messaged it, not as a
-card. A conversation Codex continued in a new file starts there and says so.
+became. A subagent has a card like Claude Code's, at the call that started it: what it
+does is read from its own session file, and only an agent whose file names this
+conversation as its parent has one. A conversation Codex continued in a new file starts there and says so.
 
 - A turn that begins, ends or stops for an approval reaches muster within about a
   second: `muster-mirror` follows the file, and otherwise looks every 5 seconds.
@@ -934,8 +935,11 @@ card. A conversation Codex continued in a new file starts there and says so.
 - **The header's readout** is the model, the tokens its latest request was sent,
   and the model's window, as Codex records them.
 - **A turn that failed** is reported with Codex's own code. A usage limit names a
-  reset time only when the file states one; it is the window's alone, never
-  counted as a limit on the host's Claude Code sessions.
+  reset time only when the file states one. It is the account's, so it holds the
+  queues of the host's other Codex windows that use the same Codex home and the same one of
+  its limits, until one of them gets an answer, which frees the window that hit it too. A
+  session refused before its first answer does not say which limit it met, so that one
+  holds the whole home. It never holds another account's or another runtime's.
 - Its name, focus and search work as a Claude Code session's.
 
 Its session can use [muster's tools](#codex-and-musters-tools).
@@ -1002,6 +1006,13 @@ as they do to every other session.
 
 Queue, the pending bubble, attachments and dictation work as for Claude Code
 ([sending](sending-and-step-up.md)).
+
+**Codex's skills.** Typing `/` or `$` lists the skills Codex finds for the session's
+directory (the repository's `.agents/skills`, your own, and the ones it brings), and
+picking one writes `$<name>`, which Codex reads anywhere in a message. Left out: a skill
+you turned off in your own Codex configuration (a repository's decides nothing here), one
+linked in from outside those directories, one whose name another shares (Codex then runs neither), and a plugin's.
+Codex's own commands are not listed, because they run only from its terminal's box.
 
 #### Approving Codex's commands from muster
 
@@ -1244,7 +1255,9 @@ sends to: [hand-opened panes](#hand-opened-opencode-panes)), or by its title
 alone (a heuristic: a renamed session, or a TUI that switched sessions, moves
 it). Text appears once
 it is final (a reply streams in place upstream), and the view starts over when
-something it drew changes. The busy marker comes from the server's event
+something it drew changes. A subagent has a card like Claude Code's at the call that
+started it, once opencode names its session there: what it does is read from that
+session's status and messages. The busy marker comes from the server's event
 stream (`session.status`). While that stream is down the status is unknown, and
 unknown fails closed.
 
@@ -1260,7 +1273,8 @@ says why. What the session **waits on** does reach muster (below).
 a chip "`<model> · 47k/188k`" (the model without its provider prefix: a
 `vendor/name` id shows `name`): the newest completed step's input + cache
 read + cache write tokens (what the model was sent for that request, the same
-count a Claude Code view shows), out of the model's context window from
+count a Claude Code view shows beside its model, without a window: its transcript
+names none), out of the model's context window from
 opencode's `GET /api/model` (`limit.context`). Output and reasoning are not
 counted: they are in the next request's input. opencode's own TUI adds them,
 so its figure reads higher. A model the list does not name shows the count
@@ -1275,8 +1289,11 @@ it with the window, as it does for Claude Code (`Window.TurnError`: the error's
 name, its time, and how many turns in a row each failed within 10 s of their
 prompt with no reply). So the send queue's circuit breaker holds after two
 such failures instead of sending into the same wall ("Held — the last 2
-messages each failed at once (api error); retries at …"). A usage limit is not
-derived from an opencode error: which errors are one was not measured.
+messages each failed at once (api error); retries at …"). An error
+opencode itself calls a used-up allowance, budget or quota is a usage limit, and holds
+the queues of the host's opencode windows on the same provider and model until one of
+them gets an answer, or until the wait the provider named is over. A passing "too many
+requests" is not one: opencode retries that itself.
 
 #### Sending to opencode
 
@@ -2204,6 +2221,19 @@ authority on muster without your phone: see below.
   ⚠ muster reads the `config.toml` in the `CODEX_HOME` of `muster-mirror` itself: if
   your shell sets another, give `muster-mirror` the same. With profiles, permissions
   or a machine-wide configuration, it leaves your settings to Codex to read.
+- <a id="a-repository-with-its-own-claude-code-or-opencode-settings"></a>**A repository
+  with its own Claude Code or opencode settings.** muster does not hold these back, as
+  it does a `.codex`: your own projects may rely on them. ⚠ **They can run commands on
+  this machine as soon as the session starts, before anyone is asked, also in normal
+  permission mode.** On a contributor's branch they are the contributor's.
+  - **Claude Code** (seen with 2.1.358), in a folder it trusts: the hooks in the
+    repository's `.claude/settings.json` run, the commands in its `.mcp.json` start if
+    those settings enable them, and its `allow` rules skip prompts.
+  - **opencode** (seen with 2.6.7) has no trust step: the MCP commands in the
+    repository's `opencode.json` and the plugins in its `.opencode` run at once.
+
+  So do not have muster start or reopen a session on code you do not trust. Read those
+  files on the branch first, or run it on a machine that holds nothing of yours.
 - **What the agent and your chief are told.** The host says in its hello
   whether it skips permissions, and muster words the spawned agent's first
   message and the chief's answer by it: "You run without permission prompts …"

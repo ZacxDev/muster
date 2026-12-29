@@ -38,6 +38,56 @@ func TestTheLargestWindowListWithAgentWindowsFitsOneFrame(t *testing.T) {
 	largestAgentList(t, mirror.RuntimeOpenCode)
 }
 
+// TestTheLargestCodexWindowListIsSentWhole: a Codex window can fill every field, its
+// last message's time included, and such a list is past what one frame holds. It reaches
+// muster all the same, every window in it, as the hello and as a later listing.
+func TestTheLargestCodexWindowListIsSentWhole(t *testing.T) {
+	var ws []WindowInfo
+	codenames := map[string]string{}
+	for i := range mirror.MaxWindows {
+		name, id := strings.Repeat("<", 128-len(itoa(i)))+itoa(i), itoa(i)+"h"
+		codenames[name] = strings.Repeat("&", mirror.MaxLabel-len(":1048576"))
+		ap := &AgentPane{Runtime: mirror.RuntimeCodex, Status: mirror.StatusIdle, StatusSince: math.MaxInt64, LastMessage: math.MaxInt64, Gen: id + strings.Repeat("a", 128-len(id)),
+			Note: strings.Repeat("&", mirror.MaxAgentNote), Bind: mirror.AgentBindTitleUnknown, LimitScope: "h" + itoa(i%4) + "\x00codex",
+			TurnError: &mirror.TurnError{Kind: mirror.TurnErrorLimit, At: math.MaxInt64, ResetsAt: math.MaxInt64 / 2}}
+		if i < mirror.MaxPendingWindows {
+			ap.Status, ap.TurnError = mirror.StatusWaiting, nil
+			ap.Pending = &mirror.Pending{Summary: strings.Repeat("<", mirror.MaxPendingSummary), Tool: strings.Repeat("&", mirror.MaxPendingTool), Last: strings.Repeat(">", mirror.MaxPendingLast)}
+		}
+		ws = append(ws, WindowInfo{Session: name, ID: "@" + strings.Repeat("9", 10), Index: 1 << 20, Active: true, Pane: "%1", PanePID: 1, Activity: 1791903960,
+			Command: strings.Repeat(">", mirror.MaxCommand), Others: otherClaudeAtBound(i), Agent: ap})
+	}
+	whole, _ := (&hostSide{c: &Client{cfg: Config{Backend: &windowsBackend{windows: ws}, Codenames: codenames}, log: log.New(io.Discard, "", 0)},
+		ctx: context.Background(), version: mirror.ProtocolVersion}).read()
+	b, _ := json.Marshal(whole.msg(mirror.TypeSessions))
+	if len(b) <= mirror.MaxFrame {
+		t.Fatalf("instrument check: the whole list is %d bytes, which fits", len(b))
+	}
+	check := func(what string, m mirror.Msg) {
+		t.Helper()
+		b, _ := json.Marshal(m)
+		if len(b) > mirror.MaxFrame || len(m.Windows) != mirror.MaxWindows {
+			t.Errorf("%s: %d windows in %d bytes, want all %d within %d", what, len(m.Windows), len(b), mirror.MaxWindows, mirror.MaxFrame)
+		}
+		for _, w := range m.Windows {
+			if len(w.AgentSession) != 128 || w.StatusSince == 0 || w.Label == "" {
+				t.Fatalf("%s: more than a program's name was given up: %+v", what, w)
+			}
+		}
+	}
+	wb := &windowsBackend{windows: ws}
+	d := newDrivenMuster(t)
+	d.run(t, wb, codenames, false)
+	check("the hello", d.of(mirror.TypeHello)[0])
+	moved := append([]WindowInfo(nil), ws...)
+	ap := *ws[20].Agent
+	ap.StatusSince--
+	moved[20].Agent = &ap
+	wb.set(moved...)
+	waitUntil(t, "the next listing", func() bool { return len(d.of(mirror.TypeSessions)) > 0 })
+	check("a later listing", d.of(mirror.TypeSessions)[0])
+}
+
 // largestAgentList is the frame-budget check with every non-pending window
 // one of runtime rt's.
 func largestAgentList(t *testing.T, rt string) {
@@ -57,7 +107,10 @@ func largestAgentList(t *testing.T, rt string) {
 				w.Agent = &AgentPane{Runtime: rt, Status: mirror.StatusWaiting, StatusSince: math.MaxInt64,
 					Gen: id + strings.Repeat("a", 128-len(id)), Note: strings.Repeat("&", mirror.MaxAgentNote),
 					// The longest AgentBind code (a hand-opened pane's why).
-					Bind: mirror.AgentBindArgv}
+					Bind: mirror.AgentBindArgv,
+					// And each held by a limit, over as many accounts as the list names.
+					LimitScope: itoa(i % mirror.MaxAgentLimits),
+					TurnError:  &mirror.TurnError{Kind: mirror.TurnErrorLimit, At: math.MaxInt64, ResetsAt: math.MaxInt64}}
 			}
 			out = append(out, w)
 		}

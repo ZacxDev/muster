@@ -1,6 +1,6 @@
 # Codex as a first-class runtime, and one feature set for all three
 
-**Status: phases 1 to 5 are built; subagent cards are left for later.** Each phase changes this line when it lands,
+**Status: phases 1 to 6 are built.** Each phase changes this line when it lands,
 and moves its as-built facts into [mirroring.md](../mirroring.md).
 
 **Goal:** a Codex CLI window gets what a Claude Code window gets, and the gaps
@@ -167,7 +167,8 @@ Each phase is its own pull request, with tests from synthetic session files
    [Starting, reopening, routing](#starting-reopening-routing), and for the person
    [mirroring.md](../mirroring.md#starting-agents-for-the-chief--agent-spawn).
 6. **Close the remaining gaps** in opencode and Claude Code: the slash menu,
-   tool input and output, model name, usage limits, suggested replies.
+   tool input and output, model name, usage limits, suggested replies. *As built:*
+   [Closing the gaps](#closing-the-gaps).
 7. **Containers and the chief.**
 8. **Setup.** Install steps and `muster doctor` checks for all three. Every
    earlier phase documents itself; this one makes the path whole.
@@ -319,6 +320,43 @@ muster.
 (phase 7). A content-author token is given to Claude Code alone. Nothing reports a
 Codex or opencode session's pull requests by itself: a hook of theirs can, with the
 session's key ([plugins.md](../plugins.md#a-pull-request-review-mail)).
+
+## Closing the gaps
+
+**The menu** offers a Codex window its skills and nothing else. A queued message is a
+turn's text, in which Codex looks for `$<skill>` (upstream,
+`codex-rs/skills/src/selection.rs`); its commands are the terminal's, and it reads no
+custom prompt files any more. The host reads the skills from the directories Codex does
+(`internal/mirrorhost/codex_catalog.go`), and offers none when it cannot tell which are
+turned off. A plugin's skills are left out: which are on is spread over the
+configuration, the plugin's cache and its versions.
+
+**Suggested replies** need a turn's end that names the status time the window list has
+for it, so the opencode and Codex views send one with every message, as Claude Code's
+does. They are offered where muster sends (`mirror.SendBlocked`).
+
+**A usage limit** is one account's, so each window names the limit that holds it
+(`Window.AgentLimit`, `Msg.AgentLimits`; `internal/mirrorhost/limits.go`). A Codex
+account is its home directory, with the limit's own id beside it, because one model can
+have a limit of its own; an opencode one is the provider and model. A window whose
+account is not known is held by its own failed turn alone. The host remembers a limit
+while the window that hit it says nothing of it, until its reset or a later answer. A reset time is only what the
+session file states or, for opencode, the wait the provider named.
+
+**Subagent cards** read each agent's own record: for Codex the session file whose first
+record names the window's conversation as its parent, for opencode the child session. The
+word of the parent is not needed, and an agent's own agents have no card, as in Claude
+Code.
+
+**Still different, on purpose or for want of a source.**
+
+- Arc links: Cairn records Claude Code's session ids alone.
+- A message that a limit refused is marked failed for Claude Code only. For the others
+  the queue holds, and the refused message stays Sent.
+- The count of running subagents and shells on a session's card is Claude Code's: it
+  comes from that CLI's own files, and the others' agents are read only for an open view.
+- The warning that another copy of a conversation is running is Claude Code's.
+- Claude Code's readout has no context window: its transcript names none.
 
 ## Decisions
 

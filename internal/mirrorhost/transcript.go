@@ -270,17 +270,19 @@ func (h *hostSide) viewSend(m mirror.Msg, gen func() string) func([]mirror.Msg) 
 	}
 }
 
-// sendBusy sends a busy marker at off when nb differs from *busy.
-func sendBusy(busy *bool, nb bool, off int64, send func([]mirror.Msg) error) error {
-	if nb == *busy {
-		return nil
+// stampStatus is send with the time of the status every message was sent in
+// (Msg.StatusSince).
+func stampStatus(send func([]mirror.Msg) error, since *int64) func([]mirror.Msg) error {
+	return func(ms []mirror.Msg) error {
+		for i := range ms {
+			ms[i].StatusSince = *since
+		}
+		return send(ms)
 	}
-	*busy = nb
-	return send([]mirror.Msg{{Offset: off, Busy: nb}})
 }
 
-// sendStatus is sendBusy for a Claude Code view, which also carries the
-// status's time (Msg.StatusSince): a marker at off when the busy flag OR the
+// sendStatus sends a busy marker at off, with the status's time
+// (Msg.StatusSince), when the busy flag OR the
 // time moved — a turn that started and ended between two re-resolves moves
 // only the time. nudge, when set, is called first: the host's window list
 // (which muster checks the status against) is then re-sent now, not at the

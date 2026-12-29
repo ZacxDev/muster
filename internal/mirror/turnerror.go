@@ -63,6 +63,9 @@ type TurnError struct {
 	// record within QuickTurnMS of their prompt with no real reply between:
 	// the send queue's circuit breaker. 0 when this turn was not one.
 	Quick int `json:"quick,omitempty"`
+	// Lifted: Kind is TurnErrorLimit and the account has had an answer since, in this
+	// window or another, so it holds nothing any more. An older muster ignores it.
+	Lifted bool `json:"lifted,omitempty"`
 }
 
 // The turn error kinds muster names; any other is the CLI's own code.
@@ -117,6 +120,7 @@ func CleanTurnError(e *TurnError) *TurnError {
 	if out.Kind != TurnErrorLimit || out.ResetsAt < 0 {
 		out.ResetsAt = 0
 	}
+	out.Lifted = out.Lifted && out.Kind == TurnErrorLimit
 	out.Quick = min(max(out.Quick, 0), MaxTurnErrorQuick)
 	if !out.Rejected || !promptDigest.MatchString(out.Prompt) || out.PrevAt < 0 {
 		out.Rejected, out.Prompt, out.PrevAt = false, "", 0
@@ -161,6 +165,29 @@ type HostLimit struct {
 	At int64 `json:"at"`
 	// ResetsAt is the reset it names, Unix ms (absolute); 0 for none.
 	ResetsAt int64 `json:"resetsAt,omitempty"`
+}
+
+// AgentLimit is a usage limit the windows of another runtime than Claude Code are under
+// (Msg.AgentLimits): one entry for each account a limit was hit on, and each window it
+// holds names it by its place in the list (Window.AgentLimit), so a limit reaches the
+// windows of one account and no others.
+type AgentLimit struct {
+	// Runtime is the runtime whose limit it is.
+	Runtime string `json:"runtime"`
+	HostLimit
+}
+
+// MaxAgentLimits bounds the list; a window that names a later one is held by none.
+const MaxAgentLimits = 8
+
+// limitOf is the limit that holds w, of the list its host sent: 🔴 only one of w's own
+// runtime.
+func limitOf(w Window, list []AgentLimit) *HostLimit {
+	i := w.AgentLimit - 1
+	if i < 0 || i >= min(len(list), MaxAgentLimits) || w.Runtime == "" || list[i].Runtime != w.Runtime {
+		return nil
+	}
+	return CleanHostLimit(&list[i].HostLimit)
 }
 
 // CleanHostLimit is l as muster keeps it: nil for none or no time, no

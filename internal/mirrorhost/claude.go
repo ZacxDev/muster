@@ -120,7 +120,8 @@ type ClaudePane struct {
 	Pending *mirror.Pending
 	// LastMessage is the Unix time of the transcript's last message
 	// (lastmsg.go: read from its tail by the host's listing, not by the
-	// locator; a Codex pane's by codex_state.go); 0 when unknown.
+	// locator; a Codex pane's by codex_state.go, an opencode one's by
+	// opencode_turnerror.go); 0 when unknown.
 	LastMessage int64
 	// TurnError is how the latest turn ended when it ended in an error the CLI
 	// wrote itself (turnend.go: read from the transcript's tail by the host's
@@ -128,8 +129,13 @@ type ClaudePane struct {
 	TurnError *mirror.TurnError
 	// ReplyAt is, for an idle window whose latest turn ended in a real answer,
 	// that answer's time (Unix ms, host clock; turnend.go); 0 otherwise. Not
-	// on the wire: the host's limit reads it (hostLimitOf).
+	// on the wire: the host's limit reads it (hostLimitOf, limitBook).
 	ReplyAt int64
+	// LimitScope is, for a pane of another runtime, whose usage limit counts for it
+	// (limits.go); "" when that is not known. Limit is the one that holds it
+	// (mirror.Window.AgentLimit). LimitScope is not on the wire.
+	LimitScope string
+	Limit      int
 	// LiveCopy is the session id of another transcript of this conversation,
 	// in the same project directory, that is still running elsewhere
 	// (livecopy.go: set by Tmux.Windows when its LiveCopies is set); "" for

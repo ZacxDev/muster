@@ -1087,7 +1087,7 @@ func (t *MirrorTranscript) TakeContext() *ContextView {
 		return contextView(c.Tokens, c.Limit, c.Model, AgentContextTitle)
 	case t.usage != nil:
 		t.fresh = false
-		return contextView(t.usage.Tokens, 0, "", ClaudeContextTitle)
+		return contextView(t.usage.Tokens, 0, t.usage.Model, ClaudeContextTitle)
 	}
 	return nil
 }

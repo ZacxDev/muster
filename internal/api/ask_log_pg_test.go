@@ -507,12 +507,13 @@ type plainFixture struct {
 	msgs []chiefnudge.Msg
 	err  error
 	cwd  string
+	key  string // the session the window shows
 }
 
 func newPlainFixture(t *testing.T, store func(*pgxpool.Pool) asklog.Store, more ...func(*Extensions, *pgxpool.Pool)) *plainFixture {
 	t.Helper()
 	pool := askLogPool(t)
-	f := &plainFixture{pool: pool, cwd: "/work/widgets",
+	f := &plainFixture{pool: pool, cwd: "/work/widgets", key: focusSID,
 		m: &fakeMirror{online: true, interactive: true, statusReport: true, v2: &fakeMirrorV2{},
 			windows: []mirror.Window{{Session: "main", ID: "@1", Index: 1, Active: true, Claude: true, ClaudeSession: focusSID,
 				Status: mirror.StatusBusy, StatusSince: 1}}}}
@@ -524,7 +525,7 @@ func newPlainFixture(t *testing.T, store func(*pgxpool.Pool) asklog.Store, more 
 	}
 	f.s.UseExtensions(ext)
 	f.s.askLog.readHook = func(ctx context.Context, c chiefnudge.Session) (askRead, error) {
-		if c.Host != "ws" || c.Key != focusSID || c.TmuxSession != "main" || c.Window != "@1" {
+		if c.Host != "ws" || c.Key != f.key || c.TmuxSession != "main" || c.Window != "@1" {
 			t.Errorf("the capture read %+v, not the window's transcript", c)
 		}
 		f.m.mu.Lock()
@@ -635,6 +636,50 @@ func TestAPlainTextQuestionIsLoggedAtTurnEndAndItsReplyLinked(t *testing.T) {
 	f2.s.AskLogMirrorChanged(1)
 	if rows := asksOf(t, f2.s, 1); len(rows) != 0 {
 		t.Fatalf("a window first seen idle was captured: %+v", rows)
+	}
+}
+
+// TestAPlainTextQuestionOfAnotherRuntimeIsLoggedAsIts: an opencode window's turn and a
+// Codex one's that end on a question in prose are rows under their own runtime and
+// session key, answered by the next message; the next conversation in the window ends an
+// open one, and a window that names no conversation writes nothing.
+func TestAPlainTextQuestionOfAnotherRuntimeIsLoggedAsIts(t *testing.T) {
+	for _, c := range []struct{ runtime, session, key string }{
+		{"opencode", "ses_0fixture1a2b", "opencode:ses_0fixture1a2b"},
+		{"codex", codexThread, "codex:" + codexThread},
+	} {
+		f := newPlainFixture(t, pgAskStore)
+		show := func(session, status string) {
+			f.m.mu.Lock()
+			f.m.windows = []mirror.Window{{Session: "main", ID: "@1", Index: 1, Active: true, Runtime: c.runtime, AgentSession: session, Status: status, StatusSince: 1}}
+			f.m.mu.Unlock()
+			f.s.AskLogMirrorChanged(1)
+			flushAsks(t, f.s)
+		}
+		f.key = c.key
+		show(c.session, mirror.StatusBusy)
+		f.say("assistant", "All green.\n\nShall I merge #12?", time.Time{})
+		f.status(t, mirror.StatusIdle, 2)
+		a := one(t, asksOf(t, f.s, 1), asklog.KindPlainText)
+		if a.Runtime != c.runtime || a.ClaudeSession != c.key || a.Question != "All green.\n\nShall I merge #12?" || a.Outcome != "" {
+			t.Fatalf("%s: the question's row: %+v", c.runtime, a)
+		}
+		f.say("user", "yes", time.Now().Add(time.Minute))
+		f.status(t, mirror.StatusBusy, 3)
+		if a = one(t, asksOf(t, f.s, 1), asklog.KindPlainText); a.Outcome != asklog.OutcomeAnswered || a.Answer != "yes" {
+			t.Fatalf("%s: the answered question: %+v", c.runtime, a)
+		}
+		f.say("assistant", "Should I tag it too?", time.Time{})
+		f.status(t, mirror.StatusIdle, 4)
+		show("another1", mirror.StatusBusy)
+		if rows := asksOf(t, f.s, 1); len(rows) != 2 || rows[1].Outcome != asklog.OutcomeGone {
+			t.Fatalf("%s: after another conversation took the window: %+v", c.runtime, rows)
+		}
+		show("", mirror.StatusBusy)
+		show("", mirror.StatusIdle)
+		if rows := asksOf(t, f.s, 1); len(rows) != 2 {
+			t.Fatalf("%s: a window with no conversation wrote a row: %+v", c.runtime, rows)
+		}
 	}
 }
 

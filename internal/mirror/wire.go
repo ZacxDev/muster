@@ -298,10 +298,10 @@ type Msg struct {
 	// Reset (events): drop what was drawn; Events starts the transcript Gen
 	// over (a fresh backfill, a /clear, a rotated or truncated file).
 	Reset bool `json:"reset,omitempty"`
-	// Busy (events): Claude Code reports a turn running (its session status).
+	// Busy (events): the session has a turn running.
 	Busy bool `json:"busy,omitempty"`
-	// StatusSince (events) is the time Claude Code wrote the status Busy was
-	// read from (its statusUpdatedAt, Unix ms on the HOST's clock): the same
+	// StatusSince (events) is the time of the status Busy was read from (Claude Code's
+	// statusUpdatedAt; Unix ms on the HOST's clock): the same
 	// number the host lists as Window.StatusSince. So a turn end on the stream
 	// names the exact status token of the turn's own idle, and muster can tell
 	// it from the idle BEFORE the turn without guessing (suggested replies,
@@ -583,6 +583,10 @@ type Msg struct {
 	// most MaxTurnErrorWindows of them. nil when none (turnerror.go).
 	// Backward-compatible both ways, like Windows' TurnError.
 	HostLimit *HostLimit `json:"hostLimit,omitempty"`
+	// AgentLimits (hello, sessions) are the usage limits the host's windows of other
+	// runtimes are under, each named by the windows it holds (turnerror.go). An older
+	// muster ignores them, and an older host sends none.
+	AgentLimits []AgentLimit `json:"agentLimits,omitempty"`
 	// TmuxServer (hello, sessions) is the identity of the tmux SERVER the
 	// listing came from, "<pid>:<start time>" (CleanTmuxServer), "" when the
 	// host does not say. 🔴 tmux numbers window ids from @0 again in a new
@@ -743,6 +747,11 @@ type Window struct {
 	// (TestTheLargestWindowListFitsOneFrame encodes it at its bound).
 	// Backward-compatible both ways, like ClaudeSession.
 	OtherClaude []string `json:"otherClaude,omitempty"`
+	// AgentLimit is the usage limit that holds the window, by its place in
+	// Msg.AgentLimits counted from 1; 0 for none, and for a Claude Code window
+	// (Msg.HostLimit is its own). Its name on the wire is short because every window
+	// of a full list can carry it, and that list barely fits a frame.
+	AgentLimit int `json:"lim,omitempty"`
 	// Pending is what a WAITING Claude session waits on (pending.go): nil
 	// unless Claude and StatusWaiting, and on at most MaxPendingWindows windows
 	// of a list. Backward-compatible both ways, like ClaudeSession.
@@ -812,7 +821,7 @@ type Window struct {
 	// older host never sets it.
 	AgentBind string `json:"agentBind,omitempty"`
 	// LastMessage is when the conversation in the window, of a runtime whose
-	// host reads it (RuntimeSpec.LastMessage: Claude Code, Codex), last had
+	// host reads it (RuntimeSpec.LastMessage), last had
 	// a MESSAGE — the newest timestamp of a user or assistant row in its
 	// transcript that is not meta (mirrorhost's lastMessageReader) — Unix
 	// seconds, floored to ActivityBucket; 0 when the window has none or the
@@ -1325,6 +1334,9 @@ func NormalizeWindows(in []Window, now int64) []Window {
 		if !onWire || !r.GatedSend || w.AgentSession == "" {
 			w.AgentSend = false
 		}
+		if !onWire || w.AgentLimit < 0 || w.AgentLimit > MaxAgentLimits {
+			w.AgentLimit = 0
+		}
 		w.AgentBind = cleanAgentBind(w, onWire && r.GatedSend)
 		// A note says why a window has no rendered view (or what its runtime's
 		// credential needs): a window of a runtime on the wire, or a window
@@ -1584,7 +1596,7 @@ func (w Window) Equal(o Window) bool {
 		w.Activity == o.Activity && w.Claude == o.Claude && w.Command == o.Command && w.Status == o.Status &&
 		w.StatusSince == o.StatusSince && w.ClaudeSession == o.ClaudeSession && slices.Equal(w.OtherClaude, o.OtherClaude) &&
 		pendingEqual(w.Pending, o.Pending) && w.Runtime == o.Runtime && w.AgentSession == o.AgentSession && w.AgentSend == o.AgentSend &&
-		w.AgentBind == o.AgentBind &&
+		w.AgentBind == o.AgentBind && w.AgentLimit == o.AgentLimit &&
 		w.AgentNote == o.AgentNote && w.AgentNoteCode == o.AgentNoteCode && w.LastMessage == o.LastMessage && turnErrorEqual(w.TurnError, o.TurnError) &&
 		w.LiveCopy == o.LiveCopy && w.Dispatch == o.Dispatch && w.Started == o.Started
 }

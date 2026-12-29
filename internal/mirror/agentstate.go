@@ -71,9 +71,9 @@ type AgentState struct {
 	// error Claude Code wrote itself (Window.TurnError); nil otherwise, and
 	// whenever Status is not idle.
 	TurnError *TurnError
-	// HostLimit is a usage limit the window's HOST reports for all its Claude
-	// windows (Msg.HostLimit), set on a Claude window whenever the host
-	// reports one; nil otherwise.
+	// HostLimit is a usage limit the window's HOST reports for the window's account:
+	// for all its Claude windows (Msg.HostLimit) on a Claude window, for the windows
+	// that name it (Msg.AgentLimits) on another; nil otherwise.
 	HostLimit *HostLimit
 	// Session is the Claude Code session id of the conversation in the window
 	// (Window.ClaudeSession), "" when the host does not say.
@@ -138,6 +138,7 @@ func (h *Hub) AgentState(owner int64, host, session, window string) AgentState {
 			return AgentState{Runtime: runtime, Unknown: fmt.Errorf("%w (host %q, session %q)", ErrNoStatusSince, host, session)}
 		}
 		st := AgentState{Runtime: runtime, Status: w.Status, Since: w.StatusSince, TurnError: w.TurnError}
+		st.HostLimit = limitOf(w, hc.agentLimits)
 		if runtime == RuntimeClaude {
 			st.HostLimit, st.Session = hc.hostLimit, w.ClaudeSession
 		}

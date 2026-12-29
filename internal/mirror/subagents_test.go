@@ -189,3 +189,27 @@ func TestAnOlderHostReportsNoSubagents(t *testing.T) {
 		t.Fatalf("tail of an older host: %v, want ErrSubagentsUnsupported", err)
 	}
 }
+
+// TestAnotherRuntimesSubagentIsAskedOfItsHost: a window of another runtime whose
+// conversation is known has its agents' steps asked for like a Claude Code one's; one
+// with no conversation, and a shell, are refused here.
+func TestAnotherRuntimesSubagentIsAskedOfItsHost(t *testing.T) {
+	r := newRig(t)
+	tok, _ := r.store.mint(t, 1, "ws")
+	m := winHello("ws", true,
+		mirror.Window{Session: "main", ID: "@1", Active: true, Runtime: "codex", AgentSession: "a1"},
+		mirror.Window{Session: "main", ID: "@2", Runtime: "codex"},
+		mirror.Window{Session: "main", ID: "@3", Command: "zsh"})
+	m.SubagentReport = true
+	if _, err := r.rawConnect(t, tok, m); err != nil {
+		t.Fatal(err)
+	}
+	r.online(t, 1, "ws", "main")
+	for id, want := range map[string]error{"@1": context.DeadlineExceeded, "@2": mirror.ErrNotClaude, "@3": mirror.ErrNotClaude} {
+		ctx, cancel := context.WithTimeout(asUser(1), 100*time.Millisecond)
+		if _, err := r.svc.SubagentTail(ctx, "ws", "main", id, "a77"); !errors.Is(err, want) {
+			t.Errorf("%s: %v, want %v", id, err, want)
+		}
+		cancel()
+	}
+}

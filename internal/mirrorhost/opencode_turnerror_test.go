@@ -127,3 +127,61 @@ func TestAnIdleOpenCodeWindowCarriesItsTurnErrorOnTheWire(t *testing.T) {
 		return false
 	})
 }
+
+// TestAnOpenCodeWindowsLastMessage, on the wire: the newest prompt's or answer's time of an
+// idle window, whatever tmux says of its pane; now for one at work.
+func TestAnOpenCodeWindowsLastMessage(t *testing.T) {
+	if got := openCodeLastMessage(ocMsgs(t, teUser1, ocTeReply, teFail2)); got != 1700000200200 {
+		t.Errorf("the last message at %d, want the answer's end", got)
+	}
+	srv, src := ocServer(t, map[string]string{"ses_fixtureA": "One", "ses_fixtureB": "Two"})
+	for _, id := range []string{"ses_fixtureA", "ses_fixtureB"} {
+		srv.PutMessage(id, ocUser("msg_"+id, 1700000100000, "go"))
+	}
+	_ = src.state()
+	waitUntil(t, "the event stream", func() bool { s, _ := src.status("x"); return s != "" })
+	srv.SetStatus("ses_fixtureB", "busy")
+	waitUntil(t, "the busy session", func() bool { s, _ := src.status("ses_fixtureB"); return s == mirror.StatusBusy })
+	raw := []WindowInfo{ocWindowInfo(src, "OC | One"), ocWindowInfo(src, "OC | Two")}
+	raw[1].ID = "@8"
+	src.attachTurnErrors(raw)
+	now := time.Unix(1700009999, 0)
+	for _, w := range WireWindows(raw, nil, true, now) {
+		want := map[string]int64{"@7": 1700000100, "@8": 1700009999}[w.ID]
+		if want -= want % mirror.ActivityBucket; w.LastMessage != want {
+			t.Errorf("%s: last message %d, want %d", w.ID, w.LastMessage, want)
+		}
+	}
+}
+
+// TestAnOpenCodePromptNamesItsDirectoryOnlySinceTheSessionMoved: where it was before is
+// not known.
+func TestAnOpenCodePromptNamesItsDirectoryOnlySinceTheSessionMoved(t *testing.T) {
+	const sid = "ses_fixtureA"
+	srv, src := ocServer(t, nil)
+	srv.PutSessionIn(sid, "One", "", "/work/new")
+	srv.PutMessage(sid, ocUser("msg_01", 1700000000001, "before"))
+	srv.PutMessage(sid, map[string]any{"id": "msg_02", "type": "location-switched", "time": map[string]any{"created": 1700000000002}})
+	srv.PutMessage(sid, ocUser("msg_03", 1700000000003, "after"))
+	_ = src.state()
+	waitUntil(t, "the event stream", func() bool { s, _ := src.status("x"); return s != "" })
+	d := newDrivenMuster(t)
+	d.run(t, NoShrink(ocBackend{&windowsBackend{windows: []WindowInfo{ocWindowInfo(src, "OC | One")}}, src}), nil, true)
+	d.send(t, mirror.Msg{Type: mirror.TypeWatch, ID: 4, Session: "o", Window: "@7"})
+	cwds := func() map[string]string {
+		evs, _, _ := watchEvents(d, 4)
+		out := map[string]string{}
+		for _, e := range evs {
+			if e.Kind == "prompt" {
+				out[e.Text] = e.Cwd
+			}
+		}
+		return out
+	}
+	waitUntil(t, "the backfill", func() bool { return len(cwds()) == 2 })
+	srv.PutMessage(sid, ocUser("msg_04", 1700000000004, "live"))
+	waitUntil(t, "the live prompt", func() bool { return len(cwds()) == 3 })
+	if got := cwds(); got["before"] != "" || got["after"] != "/work/new" || got["live"] != "/work/new" {
+		t.Errorf("the prompts' directories: %v", got)
+	}
+}
