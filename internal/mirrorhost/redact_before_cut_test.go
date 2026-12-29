@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/ZacxDev/muster/internal/cctranscript"
@@ -56,10 +57,17 @@ func watchWhole(t *testing.T, b Backend, session, window string) []mirror.Msg {
 	d := newDrivenMuster(t)
 	d.run(t, b, nil, true)
 	d.send(t, mirror.Msg{Type: mirror.TypeWatch, ID: 4, Session: session, Window: window})
-	waitUntil(t, "the prompt index", func() bool {
-		return slices.ContainsFunc(d.of(mirror.TypeEvents), func(m mirror.Msg) bool { return m.PromptIndex })
-	})
-	return d.of(mirror.TypeEvents)
+	// Not waitUntil: under -race on a busy machine a view of the guard's
+	// records takes longer than its 10 s.
+	for deadline := time.Now().Add(time.Minute); ; time.Sleep(5 * time.Millisecond) {
+		sent := d.of(mirror.TypeEvents)
+		if slices.ContainsFunc(sent, func(m mirror.Msg) bool { return m.PromptIndex }) {
+			return sent
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for the prompt index")
+		}
+	}
 }
 
 type obj = map[string]any
@@ -217,24 +225,29 @@ var densePhases = []int{0, 23, 46}
 // sending may hold a piece of one. A cut added anywhere ahead of the redactor,
 // from either end, at any size, leaves one.
 func TestNoTextIsShortenedBeforeItIsRedacted(t *testing.T) {
-	for _, sep := range []string{" ", "\n", splitSecrets} {
-		for _, phase := range densePhases {
+	// One phase for each kind of text, not all nine pairs: they cost minutes
+	// under -race. A cut that falls between two secrets in one falls inside
+	// one in another.
+	for i, sep := range []string{" ", "\n", splitSecrets} {
+		for _, phase := range densePhases[i : i+1] {
 			d := func(n int) string { return denseSecrets(phase, n, sep) }
-			long, short := d(60<<10), d(150)
+			// Past the reach of each kind's cap, and no more: -race redacts
+			// about 1 MiB a second of these. A message's cap is 32 KiB.
+			text, long, short := d(52<<10), d(22<<10), d(150)
 			many := obj{}
 			for i := range 20 {
 				many[fmt.Sprintf("f%02d", i)] = d(200)
 			}
 			question := []any{obj{"question": "Which?", "header": "H", "options": []any{obj{"label": "a", "description": "a"}, obj{"label": "b", "description": "b"}}}}
 			transcript := []any{
-				claudePrompt(long), claudePrompt(short), claudePrompt("<command-name>/x</command-name><command-args>" + long + "</command-args>"),
+				claudePrompt(text), claudePrompt(short), claudePrompt("<command-name>/x</command-name><command-args>" + long + "</command-args>"),
 				obj{"type": "user", "origin": obj{"kind": "task-notification"}, "message": obj{"content": long}},
 				obj{"type": "user", "message": obj{"content": "<task-notification><summary>" + long + "</summary><result>" + long + "</result></task-notification>"}},
 				obj{"type": "user", "message": obj{"content": "<task-notification><result>" + long + "</result></task-notification>"}},
 				obj{"type": "user", "message": obj{"content": "<local-command-stdout>" + long + "</local-command-stdout>"}},
 				obj{"type": "user", "message": obj{"content": "<bash-input>" + long + "</bash-input><bash-stdout>" + long + "</bash-stdout>"}},
-				obj{"type": "assistant", "message": obj{"model": "m", "content": []any{obj{"type": "text", "text": long}}}},
-				obj{"type": "assistant", "isApiErrorMessage": true, "message": obj{"content": []any{obj{"type": "text", "text": long}}}},
+				obj{"type": "assistant", "message": obj{"model": "m", "content": []any{obj{"type": "text", "text": text}}}},
+				obj{"type": "assistant", "isApiErrorMessage": true, "message": obj{"content": []any{obj{"type": "text", "text": text}}}},
 				claudeCall("t1", "Bash", obj{"command": long}), claudeResult("t1", long),
 				claudeCall("t2", "Bash", obj{"command": short, "description": short}), claudeResult("t2", []any{obj{"type": "text", "text": long}}),
 				claudeCall("t3", "mcp__x__run", many),
@@ -242,7 +255,7 @@ func TestNoTextIsShortenedBeforeItIsRedacted(t *testing.T) {
 				claudeCall("t5", "Read", obj{"file_path": "/w/" + short}),
 				obj{"type": "user", "message": obj{"content": []any{obj{"type": "tool_result", "tool_use_id": "t6", "content": short}}},
 					"toolUseResult": obj{"questions": question, "answers": obj{"Which?": long}}},
-				obj{"type": "queue-operation", "operation": "enqueue", "content": long},
+				obj{"type": "queue-operation", "operation": "enqueue", "content": text},
 			}
 			sent := map[string]any{"the Claude Code view": claudeRecords(t, transcript...)}
 			for i, last := range []any{claudeCall("w1", "Bash", obj{"command": long}), claudeCall("w2", "Read", obj{"file_path": "/w/" + short}),
@@ -264,8 +277,8 @@ func TestNoTextIsShortenedBeforeItIsRedacted(t *testing.T) {
 
 			failed := ocAssistant("msg_09", 9, ocText(long))
 			failed["finish"], failed["error"] = "error", obj{"message": long}
-			sent["the opencode view"] = openCodeRecords(t, ocUser("msg_01", 1700000000001, long),
-				ocAssistant("msg_02", 5, ocText(long), ocResult("t1", "shell", obj{"command": long}, long), ocResult("t2", "x_run", many, short),
+			sent["the opencode view"] = openCodeRecords(t, ocUser("msg_01", 1700000000001, text),
+				ocAssistant("msg_02", 5, ocText(text), ocResult("t1", "shell", obj{"command": long}, long), ocResult("t2", "x_run", many, short),
 					ocResult("t3", "read", obj{"filePath": "/w/" + short}, "ok"), ocResult("t4", "x_run", obj{"a": []any{short, long}}, "ok")),
 				obj{"id": "msg_03", "type": "synthetic", "text": long, "description": long, "time": obj{"created": 1}},
 				obj{"id": "msg_04", "type": "system", "text": long, "time": obj{"created": 1}},

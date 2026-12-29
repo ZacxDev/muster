@@ -101,17 +101,19 @@ func (c Shortener) Input(raw string) string {
 	out := make(map[string]any, len(m))
 	for k, e := range m {
 		var s string
+		name := c.Text(k, MaxInput) // a name can be a secret too
+		changed = changed || name != k
 		switch {
 		case json.Unmarshal(e, &s) == nil && string(e) != "null":
 			t := c.field(k, s, max)
-			out[k], changed = t, changed || t != s
+			out[name], changed = t, changed || t != s
 		case !whole && len(e) > maxInputField:
-			out[k] = "…"
+			out[name] = "…"
 		default:
-			out[k] = e
+			out[name] = e
 			v, _ := decodeJSON(string(e))
 			if v, ch := c.value(v, c.namesSecret(k)); ch {
-				out[k], changed = v, true
+				out[name], changed = v, true
 			}
 		}
 	}
@@ -140,7 +142,7 @@ func (c Shortener) field(key, s string, max int) string {
 	return c.Text(s, max)
 }
 
-// value is decoded JSON with every string in it cleaned, and whether any
+// value is decoded JSON with every string in it, names too, cleaned, and whether any
 // changed; secret says it is held under a credential's name.
 func (c Shortener) value(v any, secret bool) (any, bool) {
 	changed := false
@@ -152,11 +154,13 @@ func (c Shortener) value(v any, secret bool) (any, bool) {
 		}
 		return s, s != x
 	case map[string]any:
+		out := make(map[string]any, len(x))
 		for k, e := range x {
-			if r, ch := c.value(e, secret || c.namesSecret(k)); ch {
-				x[k], changed = r, true
-			}
+			name := c.Text(k, MaxInput)
+			r, ch := c.value(e, secret || c.namesSecret(k))
+			out[name], changed = r, changed || ch || name != k
 		}
+		return out, changed
 	case []any:
 		for i, e := range x {
 			if r, ch := c.value(e, secret); ch {
