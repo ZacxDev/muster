@@ -976,21 +976,26 @@ func (s *Server) withRetryOpen(ctx context.Context, cards []plugins.DraftCard) {
 		if !draftRetryBase(d, now) {
 			continue
 		}
-		if s.officerStore == nil || d.Officer == nil {
-			cards[i].RetryOpen = true // no officer: nothing was handed back
-			continue
-		}
-		var item int64
-		if d.OfficerItemID != nil {
-			item = *d.OfficerItemID
-		}
-		taken, err := s.officerStore.RetryRedraftedNow(ctx, d.OwnerID, d.ChainRoot(), item)
+		taken, err := s.officerTookDraftBack(ctx, d)
 		if err != nil {
 			s.logger.Printf("plugins: draft %d: whether its officer took up its hand-back: %v", d.ID, err)
 			continue
 		}
 		cards[i].RetryOpen = !taken
 	}
+}
+
+// officerTookDraftBack reports whether d's officer has taken up its chain's
+// hand-back; false for a draft of no officer (nothing was handed back).
+func (s *Server) officerTookDraftBack(ctx context.Context, d plugins.Draft) (bool, error) {
+	if s.officerStore == nil || d.Officer == nil {
+		return false, nil
+	}
+	var item int64
+	if d.OfficerItemID != nil {
+		item = *d.OfficerItemID
+	}
+	return s.officerStore.RetryRedraftedNow(ctx, d.OwnerID, d.ChainRoot(), item)
 }
 
 // withDraftOfficerNames sets each officer card's OfficerDisplay

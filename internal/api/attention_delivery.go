@@ -152,7 +152,7 @@ func renderAttentionAnswer(a attention.Ask) string {
 //
 // ⚠ THE SHAPE RE-CHECK IS DELIBERATE, NOT DEAD CODE. While 0034's CHECK holds,
 // no row reaches here with a host or session id outside the wire's shapes, so
-// the fallback ("a mirrored Claude Code session", nothing named) does not run
+// the fallback ("a mirrored session", nothing named) does not run
 // on stored data. It stays because this text is written OUTSIDE the fence in
 // muster's own voice, and a CHECK is one ALTER (or a restore without it) away;
 // TestAnsweredViaLineNamesOnlyWireShapedIDs reaches it directly.
@@ -166,13 +166,13 @@ func answeredViaLine(src attention.AnswerSource) string {
 // mcpAnswerFrom names where an MCP answer came from, for text written OUTSIDE
 // a fence in muster's voice (the delivered answer's preface, a dispatched
 // agent's instructions preface): "<host>/<session>, their mirrored Claude Code
-// session" when both have the mirror wire's shapes, else "a mirrored Claude
-// Code session" (see answeredViaLine on why the re-check stays).
+// session" when both have the mirror wire's shapes, else "a mirrored
+// session" (see answeredViaLine on why the re-check stays).
 func mcpAnswerFrom(src attention.AnswerSource) string {
-	if mirror.ValidHost(src.Host) == nil && mirror.ValidClaudeSession(src.Session) {
-		return src.Host + "/" + src.Session + ", their mirrored Claude Code session"
+	if mirror.ValidHost(src.Host) == nil && mirror.ValidMCPCaller(src.Session) {
+		return src.Host + "/" + src.Session + ", their mirrored " + sessionRuntimeWord(src.Session) + " session"
 	}
-	return "a mirrored Claude Code session"
+	return "a mirrored session"
 }
 
 // answerSession is the session an answer to agent a goes to: the session an

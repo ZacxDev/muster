@@ -155,37 +155,36 @@ func (s *Server) attentionInstructionFor(a agents.Agent) string {
 // mirrorAttentionInstruction is a MIRRORED session's paragraph, per runtime
 // (mirrorAttentionInstructionFor): muster never types into a mirrored window
 // unasked, so an attention_ask answer is NOT pushed and the session must wait
-// for it. Both runtimes' built-in question tools (Claude Code's
-// AskUserQuestion, opencode's question) already reach the owner's Attention
-// view, so the paragraph sends an owner's decision there first. A turn that
+// for it. A runtime whose own question tool already reaches the owner's
+// Attention view (questionTool: Claude Code's AskUserQuestion, opencode's
+// question) is sent there first; any other to attention_ask. A turn that
 // ends on an offer or a question typed into the chat reaches muster only as
 // "Session waiting", which says nothing about what is asked.
 func mirrorAttentionInstruction(questionTool string) string {
-	return "If work remains that you are authorized to do, keep going. If a decision is your owner's — a choice, an approval, a missing fact — " +
-		"ask it with your " + questionTool + " tool: it reaches your owner in muster's Attention view and on their phone. " +
+	const decision = "If work remains that you are authorized to do, keep going. If a decision is your owner's — a choice, an approval, a missing fact — "
+	if questionTool == "" {
+		return decision + "call attention_ask{question, options?}: it reaches your owner in muster's Attention view and on their phone. " +
+			"Then call attention_wait{id} (repeat it while it answers \"pending\") until it returns the answer, then continue. " +
+			"A question your own tools put in the terminal does not reach them there. " +
+			"Never end your turn on an offer, a menu of next steps, or a question typed into the chat."
+	}
+	return decision + "ask it with your " + questionTool + " tool: it reaches your owner in muster's Attention view and on their phone. " +
 		"If you do not have that tool, call attention_ask{question, options?} and then attention_wait{id} (repeat it while it answers \"pending\") " +
 		"until it returns the answer, then continue. Never end your turn on an offer, a menu of next steps, or a question typed into the chat."
 }
 
-// The built-in question tool each mirrored runtime has, by its own name.
-const (
-	claudeCodeQuestionTool = "AskUserQuestion"
-	openCodeQuestionTool   = "question"
-)
+// claudeCodeQuestionTool is Claude Code's built-in question tool.
+const claudeCodeQuestionTool = "AskUserQuestion"
 
 // mirrorAttentionInstructionFor is the paragraph a mirrored session of the
-// given runtime reads: opencode's names its question tool, Claude Code's its.
+// runtime rt reads.
 //
 // Each also carries the attention_ask context sentence (askMediaInstruction),
-// and — files: uploads are on — how to show files: both runtimes' hosts upload
+// and — files: uploads are on — how to show files: every runtime's host uploads
 // a session's attachment paths from its working directory (internal/mirrorhost
 // mcpproxy_attach.go).
-func mirrorAttentionInstructionFor(openCode, files bool) string {
-	tool := claudeCodeQuestionTool
-	if openCode {
-		tool = openCodeQuestionTool
-	}
-	out := mirrorAttentionInstruction(tool) + " When you call attention_ask: " + askMediaInstruction
+func mirrorAttentionInstructionFor(rt mirror.RuntimeSpec, files bool) string {
+	out := mirrorAttentionInstruction(rt.QuestionTool) + " When you call attention_ask: " + askMediaInstruction
 	if files {
 		out += " To show files (a screenshot, a log), pass attachments: [paths in your working directory]."
 	}
@@ -230,6 +229,9 @@ type toolCaller struct {
 	// hostStepUpGate gates its owner-authority tools whatever this muster's
 	// own officer registry says.
 	remote bool
+	// unproven: its host says the call did not come from the process of the
+	// Claude Code session it names (mirror.MCPUnprovenHeader).
+	unproven bool
 }
 
 // callerOfAgent is agent a as a tool caller.
@@ -265,21 +267,18 @@ func (c toolCaller) refOrigin() refOrigin {
 	return o
 }
 
-// mirroredSession reports whether c is one of the owner's mirrored Claude Code
-// sessions — the caller mirror_mcp.go builds from a mirror host's token and a
-// session that host lists — and not a dispatched agent, muster itself, or a
-// mirrored OPENCODE session (openCodeSession), which acts as no operator. It is
+// mirroredSession reports whether c is one of the owner's mirrored sessions, of
+// any runtime — the caller mirror_mcp.go builds from a mirror host's token and a
+// session that host lists — and not a dispatched agent or muster itself. It is
 // attention_answer's caller-kind rule, and ownersOwnSession's.
 func (c toolCaller) mirroredSession() bool {
-	return c.agent == nil && c.asker.AgentID == 0 && !c.asker.System && c.asker.MirrorHost != "" && c.asker.MirrorSession != "" &&
-		!c.openCodeSession()
+	return c.agent == nil && c.asker.AgentID == 0 && !c.asker.System && c.asker.MirrorHost != "" && c.asker.MirrorSession != ""
 }
 
-// openCodeSession reports whether c is a mirrored opencode session: THE ONE
-// predicate the door's opencode tool set (openCodeMirrorTools) and the
-// operator rules (mirroredSession) refuse it by.
-func (c toolCaller) openCodeSession() bool {
-	return mirror.OpenCodeMCPCaller(c.asker.MirrorSession)
+// notClaudeCode reports whether c is a mirrored session of another runtime.
+func (c toolCaller) notClaudeCode() bool {
+	_, _, ok := mirror.AgentMCPCaller(c.asker.MirrorSession)
+	return ok
 }
 
 // askerKey names the caller for the wait bounds.
@@ -302,8 +301,8 @@ func (s *Server) attentionToolDefs() []agents.ToolDef {
 
 // mirrorAttentionInstructionFor is a mirrored session's paragraph as this
 // server offers it now: the attachment line only while uploads are on.
-func (s *Server) mirrorAttentionInstructionFor(openCode bool) string {
-	return mirrorAttentionInstructionFor(openCode, s.askUploadsOff() == "")
+func (s *Server) mirrorAttentionInstructionFor(rt mirror.RuntimeSpec) string {
+	return mirrorAttentionInstructionFor(rt, s.askUploadsOff() == "")
 }
 
 // askHeadlineProp is the `headline` argument of every muster ask tool
@@ -323,7 +322,7 @@ func attentionToolDefs(files bool) []agents.ToolDef {
 			Description: "Ask your owner a question and get their answer. It appears in muster's Attention view and as a notification on their phone. " +
 				"Offer options when the answer is a choice (they can still type a free answer); set multi: true to let them pick more than one. Returns the ask's id. A dispatched agent (the chief included) " +
 				"gets the answer delivered as a new message in its default session, so it need not wait (it MAY call attention_wait to block on it); " +
-				"a mirrored Claude Code session gets it ONLY through attention_wait, so it must call attention_wait with the id." + attentionToolNote,
+				"a mirrored session gets it ONLY through attention_wait, so it must call attention_wait with the id." + attentionToolNote,
 			Parameters: objSchema(map[string]any{
 				"question": strProp("The question, self-contained: your owner may read it on a lock screen without context."),
 				"headline": askHeadlineProp,
@@ -368,7 +367,7 @@ func taskToolDefs() []agents.ToolDef {
 	id := intProp("The task's id.", 1, 1<<53)
 	return []agents.ToolDef{
 		{Type: "function", Name: tasksListTool,
-			Description: "List your tasks — a dispatched agent: the one it was dispatched for; one of your owner's own mirrored Claude Code or opencode sessions: your owner's whole board, the tasks you are linked to first (mine: true); a session muster started: the ones it created with `muster task create` and its own dispatch's; an officer: the ones it filed with officer_task_create; the chief: the whole board — newest activity first, at most 50: id, title, status, gate (the gate reason, only on a gated task).",
+			Description: "List your tasks — a dispatched agent: the one it was dispatched for; one of your owner's own mirrored sessions: your owner's whole board, the tasks you are linked to first (mine: true); a session muster started: the ones it created with `muster task create` and its own dispatch's; an officer: the ones it filed with officer_task_create; the chief: the whole board — newest activity first, at most 50: id, title, status, gate (the gate reason, only on a gated task).",
 			Parameters: objSchema(map[string]any{
 				"status": map[string]any{"type": "string", "enum": taskstatus.All(), "description": "Only tasks in this status."},
 			})},
@@ -417,7 +416,7 @@ func attentionAnswerToolDef() agents.ToolDef {
 
 // attentionAnswerMirrorOnly is attention_answer's refusal of any caller that is
 // not a mirrored session.
-const attentionAnswerMirrorOnly = "attention_answer is available only to your owner's own mirrored Claude Code sessions; only your owner answers an ask"
+const attentionAnswerMirrorOnly = "attention_answer is available only to your owner's own mirrored sessions; only your owner answers an ask"
 
 // toolAttentionAnswer is attention_answer: the operator's answer to ask id,
 // given through their mirrored session c — through answerAskFrom, the ONE path
@@ -929,6 +928,9 @@ func (s *Server) toolAttentionWait(ctx context.Context, c toolCaller, arguments 
 		return toolErr("arguments are {id, wait_seconds?}")
 	}
 	d := attentionDefaultWait
+	if rt, _, ok := mirror.AgentMCPCaller(c.asker.MirrorSession); ok && rt.DefaultWait > 0 {
+		d = rt.DefaultWait
+	}
 	if in.WaitSeconds != nil {
 		d = time.Duration(*in.WaitSeconds) * time.Second
 	}
@@ -1017,7 +1019,7 @@ func (sc taskScope) has(id int64) bool { return sc.all || sc.ids[id] }
 
 // taskScopeOf is c's task scope: the ACTING chief's whole board (chiefActing:
 // a chief its owner turned off reaches no task); one of the owner's OWN
-// mirrored sessions' — Claude Code or opencode, never one muster started
+// mirrored sessions' — of any runtime, never one muster started
 // (ownerBoardSession) — the owner's whole board; a builtin officer instance's,
 // the tasks its officer filed (officerTaskScope); a dispatched agent's own
 // task (its NoteID); any other mirrored session's (one muster started for the
@@ -1083,7 +1085,7 @@ func (s *Server) taskScopeOf(ctx context.Context, c toolCaller) (taskScope, erro
 }
 
 // ownerBoardSession is the owner c acts for, and true, when c is one of that
-// owner's OWN mirrored sessions — Claude Code or opencode — reaching its board:
+// owner's OWN mirrored sessions, of any runtime, reaching its board:
 // a session (never an agent, never muster's own asker) on the mirror door
 // (ViaMirrorHost) of a PERSON (never a team host's token: a team's board is
 // not widened), which muster did not start (notASpawnedSession: neither its
@@ -1332,13 +1334,9 @@ func (s *Server) toolTaskSetStatus(ctx context.Context, c toolCaller, arguments 
 	n, err := s.setNoteStatus(notes.ForAgent(withRefOrigin(ctx, c.refOrigin())), writerTaskTool, in.ID, in.Status)
 	if err == nil || errors.Is(err, errQueuedUpstream) {
 		// A mirrored session picking the task up claims it (task_claims.go;
-		// open's release is setNoteStatus's). An opencode session claims
-		// nothing: a claim ends when its CLAUDE session's window goes
-		// (sessionEnded), which an opencode session never has.
-		if !c.openCodeSession() {
-			s.claimOnStatus(ctx, in.ID, in.Status,
-				claimant{session: c.asker.MirrorSession, name: c.asker.Label, host: c.asker.MirrorHost})
-		}
+		// open's release is setNoteStatus's).
+		s.claimOnStatus(ctx, in.ID, in.Status,
+			claimant{session: c.asker.MirrorSession, name: c.asker.Label, host: c.asker.MirrorHost})
 	}
 	if errors.Is(err, errQueuedUpstream) {
 		return toolJSON(map[string]any{"queued": true, "task_id": n.ID, "message": refQueuedText})

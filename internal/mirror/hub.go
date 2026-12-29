@@ -125,6 +125,10 @@ type HostView struct {
 	// -opencode-send, an opencode token): a message can be sent to its
 	// launcher-bound opencode windows (Window.AgentSend).
 	OpenCodeSend bool
+	// CodexSend: the host advertised Msg.CodexSend (-interactive, v2,
+	// -codex-send): a message can be sent to its Codex windows whose binding it
+	// verified (Window.AgentBind).
+	CodexSend bool
 	// OpenCodeForms: the host advertised Msg.OpenCodeForms — it sends a
 	// pending opencode question's whole form and takes its answer
 	// (opencode_form.go).
@@ -573,7 +577,7 @@ type hostConn struct {
 	// v2 and is -interactive.
 	runtimeAnswers map[string]bool
 	// gatedSends: per runtime with a gated send (RuntimeSpec.Sends), whether
-	// the host advertised it (Msg.OpenCodeSend), speaks v2 and is
+	// the host advertised it (Msg.OpenCodeSend, Msg.CodexSend), speaks v2 and is
 	// -interactive.
 	gatedSends map[string]bool
 
@@ -686,7 +690,7 @@ func (h *Hub) Hosts(owner int64) []HostView {
 			Claude: append([]string(nil), hc.claude...), Labels: maps.Clone(hc.labels), Activity: maps.Clone(hc.activity), Repos: maps.Clone(hc.repos), GitHubRepos: maps.Clone(hc.githubRepos), Work: maps.Clone(hc.work), Previews: maps.Clone(hc.previews), Colors: maps.Clone(hc.colors), CairnArcs: maps.Clone(hc.fleetArcs), Rendered: hc.version >= 2, Online: true, Interactive: hc.interactive, PanePaste: hc.panePaste, PaneScroll: hc.paneScroll,
 			StatusReport: hc.statusReport, AskAnswer: hc.askAnswer, AskCancel: hc.askCancel, ResumeSpawn: hc.resumeSpawn, AgentSpawn: slices.Clone(hc.agentSpawn), AgentSpawnSkipPermissions: hc.agentSpawnSkip, AgentSpawnClones: hc.agentSpawnClones, AgentClose: hc.agentClose,
 			SpawnReady:     hc.spawnReady.clone(),
-			OpenCodeAnswer: hc.runtimeAnswers[RuntimeOpenCode], OpenCodeSend: hc.gatedSends[RuntimeOpenCode],
+			OpenCodeAnswer: hc.runtimeAnswers[RuntimeOpenCode], OpenCodeSend: hc.gatedSends[RuntimeOpenCode], CodexSend: hc.gatedSends[RuntimeCodex],
 			OpenCodeForms: hc.openCodeForms && hc.version >= 2, TmuxServer: hc.tmuxServer, Build: hc.mirrorVersion})
 		hc.mu.Unlock()
 	}

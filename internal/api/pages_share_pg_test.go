@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/pages"
@@ -630,5 +631,80 @@ func TestAStepUpCoveredCallerIsAlwaysAsked(t *testing.T) {
 	out := f.toolAs(t, ctx, c, pageCreateTool, map[string]any{"title": "Uncovered", "blocks": json.RawMessage(`[{"type":"markdown","text":"x"}]`)})
 	if r := f.toolAs(t, ctx, c, pageShareRequestTool, map[string]any{"page_id": pnum(out["page_id"])}); r["status"] != "live" {
 		t.Fatalf("control: an uncovered host, switch on: %v, want live", r)
+	}
+}
+
+// TestAnotherRuntimesNewLinkIsAlwaysAsked: with the owner's switch ON and on a machine
+// the step-up gate does not cover, an opencode or Codex session, or a caller that is not
+// the Claude Code session it names, gets a pending link that opens nothing and an ask.
+// A link the OWNER made live is handed to opencode and Codex as it is, and once revoked
+// it is not remade. Claude Code's own request is live at once, as before.
+func TestAnotherRuntimesNewLinkIsAlwaysAsked(t *testing.T) {
+	f := newPageFixture(t).keyed(t)
+	f.optIn(t, f.owner, true)
+	ctx := context.WithValue(f.as(f.owner, authz.ViaMirrorHost), mirrorHostCtxKey{}, mirror.Token{ID: 10, OwnerID: f.owner, Host: "host-plain"})
+	unproven := mirrorCaller("host-plain", "0d1e2f3a-aaaa-4bbb-8ccc-000000000201")
+	unproven.unproven = true
+	for name, c := range map[string]toolCaller{
+		"opencode": mirrorCaller("host-plain", "opencode:ses_share"),
+		"Codex":    mirrorCaller("host-plain", "codex:0d1e2f3a-aaaa-4bbb-8ccc-000000000202"),
+		"unproven": unproven,
+	} {
+		share := func(id int64) map[string]any {
+			return f.toolAs(t, ctx, c, pageShareRequestTool, map[string]any{"page_id": id})
+		}
+		out := f.toolAs(t, ctx, c, pageCreateTool, map[string]any{"title": "Notes " + name, "blocks": json.RawMessage(`[{"type":"markdown","text":"x"}]`)})
+		id := pnum(out["page_id"])
+		if n, _ := out["next"].(string); id <= 0 || !strings.Contains(n, "your owner is asked") {
+			t.Fatalf("%s: page_create: %v", name, out)
+		}
+		before := f.asksOf(t, f.owner)
+		req := share(id)
+		if req["status"] != "pending" || pnum(req["ask_id"]) <= 0 || f.asksOf(t, f.owner) != before+1 {
+			t.Fatalf("%s: a new link: %v, want pending with an ask", name, req)
+		}
+		if w := f.get(t, pages.LinkPath(tokenOf(t, req["url"])), nil); w.Code != http.StatusNotFound {
+			t.Fatalf("%s: the pending link serves: %d", name, w.Code)
+		}
+		a, err := attention.NewPG(f.pool).Get(f.as(f.owner, authz.ViaSession), pnum(req["ask_id"]))
+		if err != nil || strings.Contains(a.Question, "muster could not confirm who asks") != c.unproven {
+			t.Fatalf("%s: the ask says %q (%v)", name, a.Question, err)
+		}
+		f.toolAs(t, ctx, c, pageCapsRequestTool, map[string]any{"page_id": id, "capabilities": []string{"downloads"}, "reason": "to save a file"})
+		var asked string
+		if err := f.pool.QueryRow(authz.System(f.ctx), `SELECT question FROM attention_asks WHERE owner_id = $1 ORDER BY id DESC LIMIT 1`, f.owner).Scan(&asked); err != nil ||
+			!strings.Contains(asked, "to save a file") || strings.Contains(asked, "a program muster could not identify") != c.unproven {
+			t.Fatalf("%s: the capability ask says %q (%v)", name, asked, err)
+		}
+		// The owner's own live link.
+		l, _, err := f.pages.ShareLink(f.as(f.owner, authz.ViaSession), id, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := "live"
+		if c.unproven {
+			want = "pending"
+		}
+		if req := share(id); req["status"] != want || (want == "live" && pnum(req["link_id"]) != l.ID) {
+			t.Fatalf("%s, a page its owner shared: %v, want %s", name, req, want)
+		}
+		if _, err := f.pages.RevokeLink(f.as(f.owner, authz.ViaSession), id, l.ID); err != nil {
+			t.Fatal(err)
+		}
+		if req := share(id); req["status"] != "pending" {
+			t.Fatalf("%s, after the owner revoked it: %v", name, req)
+		}
+		// A live link an agent made is no approval of the owner's.
+		if _, _, err := f.pages.ShareLink(f.as(f.owner, authz.ViaSession), id, "an agent", true); err != nil {
+			t.Fatal(err)
+		}
+		if req := share(id); req["status"] != "pending" {
+			t.Fatalf("%s, a link an agent made live: %v", name, req)
+		}
+	}
+	c := mirrorCaller("host-plain", "0d1e2f3a-aaaa-4bbb-8ccc-000000000203")
+	out := f.toolAs(t, ctx, c, pageCreateTool, map[string]any{"title": "Claude's", "blocks": json.RawMessage(`[{"type":"markdown","text":"x"}]`)})
+	if r := f.toolAs(t, ctx, c, pageShareRequestTool, map[string]any{"page_id": pnum(out["page_id"])}); r["status"] != "live" {
+		t.Fatalf("control: Claude Code: %v, want live", r)
 	}
 }

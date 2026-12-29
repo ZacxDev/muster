@@ -1,6 +1,6 @@
 # Codex as a first-class runtime, and one feature set for all three
 
-**Status: phase 1 is built; subagent cards are left for later.** Each phase changes this line when it lands,
+**Status: phases 1, 2 and 3 are built; subagent cards are left for later.** Each phase changes this line when it lands,
 and moves its as-built facts into [mirroring.md](../mirroring.md).
 
 **Goal:** a Codex CLI window gets what a Claude Code window gets, and the gaps
@@ -63,6 +63,15 @@ One open root file binds the view. With several, the window's title
 before it) and the thread names (`session_index.jsonl`) must agree on one, or
 the window is view-only and says why. A send is never aimed by a guess.
 
+**Which threads the process has loaded** is exact: it holds
+`$CODEX_HOME/thread-writer-locks/<thread id>.lock` open for each, until it ends
+(seen on 0.177.4 and 0.180.0; upstream `codex-rs/rollout/src/writer_lock.rs`). On
+0.180.0, `/new` locks the new thread at once, before it has a file or a name; `/rename`
+before the first message creates its file; `/resume` locks and opens at once. So a
+title is checked against the names of the locked threads alone, and a closed
+thread with the same name does not stand in the way. The title cuts a name to 48
+characters, the last three being `...`.
+
 ### Sending
 
 `codex queue --thread <id> --message <text>` is Codex's own command. Measured:
@@ -73,7 +82,15 @@ the window is view-only and says why. A send is never aimed by a guess.
 - a quote, a `$NAME` and a line break arrived unchanged;
 - it prints the queued message's id. It takes no id from the caller, so a
   retry is **not** deduplicated: an unconfirmed send is reported as
-  unconfirmed and never retried by muster on its own.
+  unconfirmed and never retried by muster on its own;
+- it has no form that reads the message from its input (`--message -` queues a
+  dash), so the text is on a command line for as long as it runs;
+- `--message "--help me"` is read as an option, `--message=--help me` is not;
+- a command such as `/compact` is queued as text;
+- an unknown thread fails with "no rollout found for thread id", exit status 1; a
+  wrong option exits 2;
+- the turn it starts says `turn_trigger: "queue"`, and its `UserMessage` follows
+  at once: that message in the file is what muster calls sent.
 
 ### Identity over MCP
 
@@ -117,7 +134,11 @@ Each phase is its own pull request, with tests from synthetic session files
 2. **Talk to it.** The gated send through `codex queue`, behind a host flag as
    opencode's is; the send queue, attachments and pending bubbles follow.
 3. **Give it tools.** The MCP caller identity from `_meta.threadId`, bound to
-   the listed window, and the whole tool set for every runtime.
+   the listed window, and the whole tool set for every runtime. *As built:*
+   [attention.md](../attention.md#mirrored-opencode-and-codex-sessions). Codex is
+   recognised by a header in its config, not by its client's name: only `initialize`
+   carries the name, and the tool list is asked for without it. A late answer goes
+   through phase 2's send and the send queue (`RuntimeSpec.Wakes`).
 4. **Answer it.** Approvals through the `PermissionRequest` hook, and
    questions, from the Rendered view and Attention.
 5. **Start, reopen, route.** Host agents, a task page's start, reopening a
@@ -130,9 +151,12 @@ Each phase is its own pull request, with tests from synthetic session files
 
 ## Decisions
 
-- **One tool set.** opencode has a smaller one because its set was left to the
+- **One tool set.** opencode had a smaller one because its set was left to the
   owner to widen. The owner asked for parity: every runtime gets the same
-  tools, under the same step-up rules.
+  tools, but the few that could never work there. The owner then decided that opencode
+  and Codex need a confirming tap, on every machine, for the tools that act for them
+  ([attention.md](../attention.md#what-needs-your-tap)); Claude Code keeps its rule. The
+  rule is a field of the runtime table (`RuntimeSpec.ActsUnasked`), strict by default.
 - **The session files, not the app server.** A TUI runs its own server inside
   its process and opens no socket, so an app-server client would see only
   sessions started for it. The files and `codex queue` reach every session.

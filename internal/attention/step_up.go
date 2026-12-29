@@ -391,8 +391,8 @@ func CleanStepUp(c *StepUpCard) (*StepUpCard, error) {
 	}
 	// The raising session: both or neither, each in the mirror wire's shape.
 	if c.RaisedByHost != "" || c.RaisedBySession != "" {
-		if mirror.ValidHost(c.RaisedByHost) != nil || !mirror.ValidClaudeSession(c.RaisedBySession) {
-			return nil, fmt.Errorf("%w: a step-up card's raising session is not a mirrored Claude Code session", ErrInvalid)
+		if mirror.ValidHost(c.RaisedByHost) != nil || !mirror.ValidMCPCaller(c.RaisedBySession) {
+			return nil, fmt.Errorf("%w: a step-up card's raising session is not a mirrored session", ErrInvalid)
 		}
 		out.RaisedByHost, out.RaisedBySession = c.RaisedByHost, c.RaisedBySession
 	}

@@ -25,7 +25,9 @@ func stepUpRelayCard(tool string) attention.Ask {
 // ledger fails when hostStepUpTools grows (a new tool must be audited) or
 // shrinks (a stale entry). Every entry says why.
 func TestStepUpRefusalRelayIsALedger(t *testing.T) {
-	gated := slices.Sorted(maps.Keys(hostStepUpTools))
+	all := maps.Clone(hostStepUpTools)
+	maps.Copy(all, tapTools)
+	gated := slices.Sorted(maps.Keys(all))
 	classified := slices.Sorted(maps.Keys(stepUpRefusalRelay))
 	if !slices.Equal(gated, classified) {
 		t.Fatalf("stepUpRefusalRelay classifies %v; hostStepUpTools is %v: audit the new tool's refusals and classify it", classified, gated)

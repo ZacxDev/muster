@@ -272,7 +272,7 @@ func TestAnUnknownSessionIsAnsweredAsExpired(t *testing.T) {
 	if w = postBody(t, off, caller("%7"), callBody("agents_list", nil)); w.Code != http.StatusOK || len(primary.calls()) != 2 {
 		t.Fatalf("CONTROL: the watch off: %d %s", w.Code, w.Body)
 	}
-	if w = postBody(t, after, map[string]string{"Authorization": "Bearer " + proxySecret, MCPClientHeader: MCPClientOpenCode}, listBody); w.Code != http.StatusOK {
+	if w = postBody(t, after, map[string]string{"Authorization": "Bearer " + proxySecret, MCPClientHeader: "opencode"}, listBody); w.Code != http.StatusOK {
 		t.Fatalf("CONTROL: an opencode caller: %d %s", w.Code, w.Body)
 	}
 }

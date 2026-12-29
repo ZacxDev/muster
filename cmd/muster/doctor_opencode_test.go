@@ -205,7 +205,7 @@ func TestStripJSONC(t *testing.T) {
 		_ = stripJSONC([]byte(bad)) // must not run past the end
 	}
 	s, err := openCodeMCPServers([]byte(`{"mcp": {"muster": {"type": "remote", "url": "http://127.0.0.1:47823/mcp"}, "timeout": 5}}`))
-	if err != nil || len(s) != 1 || s[0].URL != "http://127.0.0.1:47823/mcp" {
+	if err != nil || len(s) != 1 || s[0].url != "http://127.0.0.1:47823/mcp" {
 		t.Fatalf("opencode 1's shape: %+v, %v", s, err)
 	}
 }

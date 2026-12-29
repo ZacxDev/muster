@@ -194,8 +194,11 @@ drew your message at once; they are unchanged.
 An opencode window started with `muster-mirror opencode`, on a host that runs
 with `-opencode-send`, has the same Send and Queue: its messages go through
 opencode's API instead of being pasted, and wait for opencode's own idle
-status ([sending to opencode](mirroring.md#sending-to-opencode)). What
-follows says Claude Code; for such a window read opencode.
+status ([sending to opencode](mirroring.md#sending-to-opencode)). So has a Codex
+window on a host that runs with `-codex-send`: its messages go through Codex's own
+queue command once Codex is idle ([sending to
+Codex](mirroring.md#sending-to-codex)). What follows says Claude Code; for such a
+window read opencode or Codex.
 
 Beside **Send**, a mirrored Claude Code window's **Rendered view** has
 **Queue**. A queued message is kept by the server (`send_queue`, migration
@@ -690,7 +693,9 @@ an owner-authority tool reached through that machine's MCP door is confirmed
 on the owner's paired phone, one decision per signed action, or on its card in
 muster with a passkey ceremony made for that one decision
 ([mirroring.md](mirroring.md#confirming-a-card-in-the-browser-with-a-passkey)) —
-never by this window: a fresh sign-in alone decides no card. One tool is the exception on every machine: `chief_restart` runs at
+never by this window: a fresh sign-in alone decides no card. An opencode or Codex session is asked like this on **every** machine, for a wider set of
+tools ([what needs your tap](attention.md#what-needs-your-tap)); what follows is about
+Claude Code sessions. One tool is the exception on every machine: `chief_restart` runs at
 once, `force` included, and asks no phone, like the browser's Stop and Start
 ([mirroring.md](mirroring.md#chief_restart-is-not-gated)). And one answer is
 the exception by your own switch: with **Let sessions answer routed requests

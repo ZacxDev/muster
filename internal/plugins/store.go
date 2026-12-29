@@ -156,6 +156,8 @@ type Store interface {
 	// RetryDraft is the owner's manual retry of an outbound draft's chain
 	// (draft_retry.go): a successor of its latest attempt, claimable now.
 	RetryDraft(ctx context.Context, id int64, via DraftDecisionSource) (Draft, error)
+	// RetryCheck is what RetryDraft would answer now, writing nothing.
+	RetryCheck(ctx context.Context, id int64) (Draft, error)
 	// DraftsAwaitingCheck is pluginID's drafts awaiting its pre-approval check
 	// (CapDraftChecks), oldest first; CheckDraft records its verdict on one.
 	DraftsAwaitingCheck(ctx context.Context, pluginID int64, limit int) ([]AwaitingCheck, error)

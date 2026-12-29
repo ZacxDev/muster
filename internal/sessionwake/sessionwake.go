@@ -309,11 +309,11 @@ func (n New) Valid() error {
 	if err := mirror.ValidHost(n.Host); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
-	if !mirror.ValidClaudeSession(n.Session) {
-		return fmt.Errorf("%w: not a Claude Code session id", ErrInvalid)
+	if !mirror.ValidMCPCaller(n.Session) {
+		return fmt.Errorf("%w: not a mirrored session", ErrInvalid)
 	}
 	if (n.ViaHost == "") != (n.ViaSession == "") ||
-		(n.ViaHost != "" && (mirror.ValidHost(n.ViaHost) != nil || !mirror.ValidClaudeSession(n.ViaSession))) {
+		(n.ViaHost != "" && (mirror.ValidHost(n.ViaHost) != nil || !mirror.ValidMCPCaller(n.ViaSession))) {
 		return fmt.Errorf("%w: not a mirrored session to have decided it", ErrInvalid)
 	}
 	if n.LinkID != 0 && n.Kind != KindPageFeedback {
@@ -442,8 +442,8 @@ func (s *PGStore) AddPageResponses(ctx context.Context, pageID int64, host, sess
 	if err := mirror.ValidHost(host); err != nil {
 		return Wake{}, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
-	if !mirror.ValidClaudeSession(session) {
-		return Wake{}, fmt.Errorf("%w: not a Claude Code session id", ErrInvalid)
+	if !mirror.ValidMCPCaller(session) {
+		return Wake{}, fmt.Errorf("%w: not a mirrored session", ErrInvalid)
 	}
 	return scan(s.pool.QueryRow(ctx, `INSERT INTO session_wakes (kind, page_id, response_count, mirror_host, mirror_session)
 		VALUES ('page_responses', $1, $2, $3, $4)

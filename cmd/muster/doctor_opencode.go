@@ -212,14 +212,6 @@ func (d *doctorRun) checkOpenCodeSend(o openCodeSetup) {
 	}
 }
 
-// openCodeMCPEntry is one MCP server of an opencode config.
-type openCodeMCPEntry struct {
-	URL      string            `json:"url"`
-	Headers  map[string]string `json:"headers"`
-	Disabled bool              `json:"disabled"`
-	Enabled  *bool             `json:"enabled"` // opencode 1's spelling
-}
-
 // openCodeConfigFiles is where opencode reads its config for a session in dir:
 // its user config, then the project's.
 func (d *doctorRun) openCodeConfigFiles(dir string) []string {
@@ -240,7 +232,7 @@ func (d *doctorRun) openCodeConfigFiles(dir string) []string {
 
 // openCodeMCPServers is the MCP servers an opencode config names: mcp.servers,
 // or opencode 1's shape, directly under mcp.
-func openCodeMCPServers(raw []byte) ([]openCodeMCPEntry, error) {
+func openCodeMCPServers(raw []byte) ([]mcpEntry, error) {
 	var cfg struct {
 		MCP map[string]json.RawMessage `json:"mcp"`
 	}
@@ -258,11 +250,18 @@ func openCodeMCPServers(raw []byte) ([]openCodeMCPEntry, error) {
 			return nil, err
 		}
 	}
-	var out []openCodeMCPEntry
+	var out []mcpEntry
 	for _, v := range servers {
-		var e openCodeMCPEntry
+		var e struct {
+			URL      string            `json:"url"`
+			Headers  map[string]string `json:"headers"`
+			Disabled bool              `json:"disabled"`
+			Enabled  *bool             `json:"enabled"` // opencode 1's spelling
+		}
 		if json.Unmarshal(v, &e) == nil && e.URL != "" {
-			out = append(out, e)
+			en := mcpEntry{url: e.URL, headers: e.Headers, off: e.Disabled || e.Enabled != nil && !*e.Enabled}
+			en.secret = en.header("Authorization") != ""
+			out = append(out, en)
 		}
 	}
 	return out, nil
@@ -270,7 +269,7 @@ func openCodeMCPServers(raw []byte) ([]openCodeMCPEntry, error) {
 
 // checkOpenCodeMCP: opencode is configured to use muster's tools, through
 // muster-mirror's endpoint, as an opencode session must (docs/attention.md,
-// "Mirrored opencode sessions").
+// "Mirrored opencode and Codex sessions").
 func (d *doctorRun) checkOpenCodeMCP(missing missingStep) {
 	const name = "opencode-mcp"
 	listen := d.mcpListen()
@@ -293,7 +292,7 @@ func (d *doctorRun) checkOpenCodeMCP(missing missingStep) {
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
-		var servers []openCodeMCPEntry
+		var servers []mcpEntry
 		if err == nil {
 			servers, err = openCodeMCPServers(raw)
 		}
@@ -302,7 +301,7 @@ func (d *doctorRun) checkOpenCodeMCP(missing missingStep) {
 			continue
 		}
 		for _, e := range servers {
-			if !mcpURLMatches(e.URL, listen) {
+			if !mcpURLMatches(e.url, listen) {
 				continue
 			}
 			why := d.openCodeMCPProblem(e)
@@ -325,27 +324,13 @@ func (d *doctorRun) checkOpenCodeMCP(missing missingStep) {
 
 var openCodeFileRef = regexp.MustCompile(`\{file:([^}]+)\}`)
 
-// openCodeMCPProblem is why e, which names muster's endpoint, does not work;
-// "" when nothing here says so. It never quotes a header: one can hold the
-// secret itself.
-func (d *doctorRun) openCodeMCPProblem(e openCodeMCPEntry) string {
-	var auth, client string
-	for k, v := range e.Headers {
-		switch {
-		case strings.EqualFold(k, "Authorization"):
-			auth = v
-		case strings.EqualFold(k, "X-Muster-Client"):
-			client = v
-		}
+// openCodeMCPProblem is mcpEntryProblem, and a secret opencode is to read from a
+// file that is not there.
+func (d *doctorRun) openCodeMCPProblem(e mcpEntry) string {
+	if why := mcpEntryProblem(e, "opencode"); why != "" {
+		return why
 	}
-	switch {
-	case e.Disabled || e.Enabled != nil && !*e.Enabled:
-		return "is turned off"
-	case client != "opencode":
-		return "lacks the header X-Muster-Client: opencode, so muster cannot tell which session is calling"
-	case auth == "":
-		return "sends no secret (its Authorization header is missing), so every call is refused"
-	}
+	auth := e.header("Authorization")
 	if m := openCodeFileRef.FindStringSubmatch(auth); m != nil {
 		// A relative path is opencode's to resolve, not checked here.
 		if p := expandHome(strings.TrimSpace(m[1]), d.a.homeDir); filepath.IsAbs(p) {

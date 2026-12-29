@@ -148,7 +148,7 @@ func (t *sessionTable) markNotified(id, h string) {
 // Code caller (the guard has already sent an outsider elsewhere) with the
 // watch on.
 func (p *MCPProxy) sessionsOn(r *http.Request) bool {
-	return p.listChangedOn() && !OpenCodeCaller(r)
+	return p.listChangedOn() && !NamesItsSession(r)
 }
 
 // minRecoveringClaudeCode is the first Claude Code version known to treat

@@ -90,6 +90,13 @@ type Config struct {
 	// default. 🔴 It lets muster prompt an agent here: whatever that agent may
 	// run, a message from muster can ask it to.
 	OpenCodeSend bool
+	// CodexSend lets muster SEND a message to a Codex conversation on this host
+	// through Codex's own queue command (muster-mirror's -codex-send), with
+	// Interactive: only to a window whose conversation the host verified
+	// (docs/design/codex-first-class.md). Off by default. 🔴 It lets muster prompt
+	// an agent here: whatever that agent may run, a message from muster can ask
+	// it to.
+	CodexSend bool
 	// Codenames is session name → codename (LoadCodenames). A listed session
 	// with one is shown in muster as "<codename>:<active window index>"
 	// (BuildLabels); nil labels nothing, and then no window index is read.
@@ -249,6 +256,8 @@ type Client struct {
 	log *log.Logger
 	// catalog outlives each connection, so its cache does too.
 	catalog *CatalogScanner
+	// codexSending is the Codex conversations a send is under way to.
+	codexSending codexSending
 	// cairn answers arc reads (cfg.Cairn, or an off reader).
 	cairn *CairnReader
 	// arcs is the arcs this host last read for its windows (cairnpush.go);
@@ -558,6 +567,10 @@ func (c *Client) runOnce(ctx context.Context, version int) error {
 		conn.sessWatch = newSessionsWatch(conn.nudge, c.log.Printf, &c.watchLogged)
 		defer conn.sessWatch.start(ctx)()
 	}
+	if s, ok := capabilityOf[CodexSourcer](c.cfg.Backend); ok && s.CodexSource() != nil {
+		conn.codexWatch = newCodexWatch(s.CodexSource(), conn.nudge)
+		defer conn.codexWatch.start(ctx)()
+	}
 
 	first, ok := conn.read()
 	if !ok {
@@ -582,6 +595,7 @@ func (c *Client) runOnce(ctx context.Context, version int) error {
 	// The same gate: the whole form is sent to a muster that can answer it.
 	hello.OpenCodeForms = conn.openCodeAnswer()
 	hello.OpenCodeSend = conn.openCodeSend()
+	hello.CodexSend = conn.codexSend()
 	hello.ResumeSpawn = conn.resumeSpawn()
 	hello.AgentSpawn = conn.agentSpawnRuntimes()
 	// Claude Code's mode only (ClaudeSkipsPermissions: off as root): the one
@@ -874,6 +888,9 @@ type hostSide struct {
 	// sessions file changes (sessionwatch.go); nil for a backend that runs
 	// no Claude Code.
 	sessWatch *sessionsWatch
+	// codexWatch follows the Codex windows' session files (codex_watch.go); nil
+	// without a CodexSource.
+	codexWatch *codexWatch
 	// opens is each stream's open until its first reply (trace.go), by
 	// stream id: *openTrace.
 	opens sync.Map
@@ -981,6 +998,9 @@ func (h *hostSide) read() (listing, bool) {
 	}
 	if h.sessWatch != nil {
 		h.sessWatch.want(claudeConfigDirs(h.defaultClaudeConfigDir(), raw))
+	}
+	if h.codexWatch != nil {
+		h.codexWatch.want(raw)
 	}
 	h.pending.attachPending(raw)
 	h.lastMsg.attach(raw)

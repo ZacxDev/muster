@@ -1513,8 +1513,8 @@ func (s *PGStore) answerFromSession(ctx context.Context, q string, id int64, ans
 	if err := mirror.ValidHost(host); err != nil {
 		return Ask{}, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
-	if !mirror.ValidClaudeSession(session) {
-		return Ask{}, fmt.Errorf("%w: not a Claude session id", ErrInvalid)
+	if !mirror.ValidMCPCaller(session) {
+		return Ask{}, fmt.Errorf("%w: not a mirrored session", ErrInvalid)
 	}
 	a, err := ownerDoorRefused(noticeRefused(s.settle(ctx, id, q, id, answer, ByOperator, ViaMCP, host, session, ChannelMCP)))
 	// Only a STILL-OPEN ask is refused for its host: one already answered,

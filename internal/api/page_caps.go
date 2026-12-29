@@ -140,7 +140,11 @@ func (s *Server) toolPageCapsRequest(ctx context.Context, c toolCaller, creator 
 	if err != nil {
 		return pageToolRefusal("read", in.PageID, err)
 	}
-	out, refusal := s.requestPageCaps(ctx, c.asker, c, p, creator.Label, in.pageCapsInput)
+	by := creator.Label
+	if c.unproven {
+		by = unprovenAsker
+	}
+	out, refusal := s.requestPageCaps(ctx, c.asker, c, p, by, in.pageCapsInput)
 	if refusal != "" {
 		return toolErr("%s", refusal)
 	}

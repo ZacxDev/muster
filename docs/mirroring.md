@@ -906,6 +906,9 @@ first message, so the window still shows the earlier one. When the pane's title
 names another conversation, or none though this one has a name, the view says it
 may be out of date.
 
+Codex shortens a long name in the title to 48 characters; the host reads such a
+title by its start.
+
 **The Rendered view** follows that session file: your messages, the replies,
 each finished command, patch, MCP call and web search, and the errors a turn
 ended in. What Codex is running this moment is listed under the conversation
@@ -913,6 +916,8 @@ ended in. What Codex is running this moment is listed under the conversation
 became. A subagent shows as the calls that started and messaged it, not as a
 card. A conversation Codex continued in a new file starts there and says so.
 
+- A turn that begins, ends or stops for an approval reaches muster within about a
+  second: `muster-mirror` follows the file, and otherwise looks every 5 seconds.
 - **Busy, idle** and since when come from the file. A turn left open by a Codex
   that was killed counts as idle once another one runs in the pane. ⚠ Resumed
   from inside a Codex that was already running, it reads busy until its next turn.
@@ -927,11 +932,116 @@ card. A conversation Codex continued in a new file starts there and says so.
   counted as a limit on the host's Claude Code sessions.
 - Its name, focus and search work as a Claude Code session's.
 
-muster does not send to Codex yet: the view's message box is off. The Terminal
-view's box types into it as into any program, and muster refuses every other way
-of typing into one, a Claude Code send into a pane with Codex in front of it
-included: "Not sent from here: Codex runs in this pane…". On a host with no
-`/proc` (macOS), Codex is not recognised.
+Its session can use [muster's tools](#codex-and-musters-tools).
+
+The Rendered view's message box sends to Codex when its host turned that on
+([below](#sending-to-codex)). The Terminal view's box types into it as into any
+program, and muster refuses every other way of typing into one, a Claude Code
+send into a pane with Codex in front of it included: "Not sent from here: Codex
+runs in this pane…". On a host with no `/proc` (macOS), Codex is not recognised.
+
+#### Sending to Codex
+
+A message is handed to Codex's own queue (`codex queue`), never typed, and the
+Codex in the window takes it as its next turn, whether you started that Codex by
+hand or not. It is sent when all of these hold, each checked by the host at the
+moment of sending (most by muster too, before):
+
+- the host's muster-mirror runs with `-interactive` and `-codex-send`
+  (`MUSTER_MIRROR_CODEX_SEND`, off by default);
+- the window shows the conversation the message was **written for**: the one your
+  Rendered view showed when you typed or queued it;
+- the host is **sure** the window shows it: the window's title names it, and no
+  other conversation that Codex has loaded has the same name. The host knows
+  which are loaded from the locks Codex holds on them, so a closed conversation
+  with the same name does not matter. (A Codex that holds no such locks is judged
+  against every conversation it ever named);
+- Codex is idle, and not waiting on an approval;
+- your sign-in is fresh, as for every send.
+
+What is refused, and what you read:
+
+| when | "Not sent: …" |
+|---|---|
+| the host did not turn it on | replying to Codex from muster is not turned on for this computer |
+| after `/new`, until the new conversation's first message; or the title names another conversation | this Codex window seems to be showing a newer conversation than this one |
+| the title does not name the conversation: it has no name yet, your Codex's title leaves the name out, or a loaded one has the same name | muster can't be sure this Codex window still shows this conversation |
+| the window moved to another conversation since you wrote it | this Codex window shows another conversation now |
+| Codex is working, or waiting for you | Codex is working. Queue it instead / Codex is waiting for you |
+| the message starts like a Codex command (`/compact`, `/review`) | that starts like a Codex command. Codex would hand it to the model as text. A path (`/etc/hosts`, or a directory such as `/tmp`) is no command |
+| the message holds what looks like a password or a key | other users of that computer could read it on its way to Codex |
+| the window's Codex has no queue command | the Codex running in this window does not take messages from muster |
+| the host could not read the window's process, or it is not its own user's | muster could not check the Codex running in this window |
+
+⚠ **`codex queue` takes a message only on its command line**, which every user of
+that machine can read while it runs (under a second). Leave `-codex-send` off
+where others you do not trust have accounts. An attachment's link is on that line
+too: it opens that one file until it expires.
+
+The host runs the very program the window's process runs, so a Codex started
+before an update gets the message from its own version; nothing is looked up on
+the `PATH`.
+
+**Sent** means Codex took the message *and* it is in the conversation. When either
+is missing after 15 seconds the message is **Not confirmed**: Codex may still hold
+it and run it later. ⚠ Unlike opencode, Codex cannot tell a repeat from a new
+message, so muster never tries again by itself, and **Send again** can make it run
+twice: look at the conversation first.
+
+**A busy Codex.** Codex would keep a message for its next turn itself. muster
+keeps it in its own queue instead and hands it over once Codex is idle, so you can
+still edit or cancel it here, and the queue's usage-limit and failure holds apply
+as they do to every other session.
+
+Queue, the pending bubble, attachments and dictation work as for Claude Code
+([sending](sending-and-step-up.md)).
+
+### Codex and muster's tools
+
+A Codex session can use muster's tools (ask you a question and wait, read and work
+your tasks, publish a page) through this machine's `muster-mirror`, as a Claude Code
+session does. First turn the endpoint on ([features.md](features.md#agent-ask-tool),
+step 1). Then add this to Codex's `config.toml` (`~/.codex/config.toml`, or under
+`CODEX_HOME`), with `<path>` the secret's path
+([Where the MCP secret is](features.md#where-the-mcp-secret-is)), and start Codex
+again. `muster doctor` prints it with your address and path filled in, and checks it.
+
+```toml
+[mcp_servers.muster]
+url = "http://127.0.0.1:47823/mcp"
+http_headers = { "X-Muster-Client" = "codex" }
+http_headers_helper = "printf '{\"Authorization\":\"Bearer %s\"}' \"$(cat '<path>')\""
+tool_timeout_sec = 660
+```
+
+- **`http_headers`** is how muster knows the caller is Codex, and so reads which
+  session is calling. Without it muster refuses the connection, and Codex reports that
+  the server is unavailable.
+- **`http_headers_helper`** reads the secret when Codex connects, so it is never in
+  `config.toml` nor on a command line. It needs a POSIX shell.
+- **`tool_timeout_sec`** lets a session wait up to ten minutes for your answer in one
+  call. Without it Codex gives up on a call after 60 seconds; muster then answers
+  "pending" at 50, and the session asks again.
+
+Codex asks in the terminal before it runs these tools, by its own approval setting.
+A question for you is no use if you must be at the terminal to let it be asked, so
+allow at least these:
+
+```toml
+[mcp_servers.muster.tools]
+attention_ask = { approval_mode = "approve" }
+attention_wait = { approval_mode = "approve" }
+track_task = { approval_mode = "approve" }
+notify_owner = { approval_mode = "approve" }
+```
+
+A tool that acts for you (starting an agent, deciding a draft, writing to your other
+sessions) waits for your tap on every machine, whatever Codex is set to
+([what needs your tap](attention.md#what-needs-your-tap)).
+
+A call works only from a Codex session shown in a mirrored window: one that
+`codex exec` runs is refused, saying so. When a window has several conversations open
+and its title does not say which it shows, its calls are refused until it does.
 
 ### opencode's token (`muster-mirror opencode-pair`)
 
@@ -1848,10 +1958,8 @@ is gone **only** when it is clean and its branch has no commit the remote lacks;
 anything else stays, logged.
 
 **How a spawned agent says it finished.** A Claude Code agent calls
-`agent_report_done` on the mirror MCP. An opencode agent is not offered it (its
-muster tools are the attention and task tools and `notify_owner` only:
-[attention.md](attention.md#mirrored-opencode-sessions)), so the host reads it
-instead: for each idle window carrying `@muster-dispatch` and
+`agent_report_done` on the mirror MCP. An opencode agent may have no entry for that
+server, so the host reads its reply, whether or not it also called the tool: for each idle window carrying `@muster-dispatch` and
 running a launcher-bound opencode session, it reads that session's final reply
 from the opencode server (once per change of the session) and sends its last
 three lines on an `outcomes` message. muster records **done** only when the
@@ -1997,8 +2105,10 @@ answer Confirm on your paired phone (a signed action) —
 or on the card in muster with a fresh passkey ceremony
 ([in the browser](#confirming-a-card-in-the-browser-with-a-passkey)). An
 ordinary browser answer is refused. It is the same gate a machine running a
-[host officer](design/officers-on-hosts.md) has. A call counts as coming from
-such a machine when:
+[host officer](design/officers-on-hosts.md) has. An opencode
+or Codex session is asked the same way on **every** machine, for these tools and a few
+more ([what needs your tap](attention.md#what-needs-your-tap)). A call counts as coming
+from such a machine when:
 
 - the **host token** it came with is marked as a spawning host's: muster marks
   a token, in its database, the first time its host's mirror advertises

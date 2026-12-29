@@ -44,7 +44,7 @@ import (
 //   - the paste names the session the message was WRITTEN FOR
 //     (Msg.AgentSession): the sender's view's when it was typed, or the one a
 //     queued row was stored with, which muster's hub has already required its
-//     window list to name (mirror.ShownSessionCheck) — and the pane, read
+//     window list to name (mirror.Window.ShownSessionRefusal) — and the pane, read
 //     NOW, still resolves to exactly it (PasteRefusalOpenCodeMoved otherwise;
 //     a paste naming none — an older muster — is refused for such a pane);
 //   - a fresh read of that session through opencode's API (GET

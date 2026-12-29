@@ -337,12 +337,12 @@ const pageAssetWrongDest = "This file is read by its page, not opened directly."
 
 // handleMirrorPageAsset is POST /mirror/pages/{id}/assets?filename=<name>: a
 // mirror host's muster-mirror sends one file of the calling session's
-// (X-Muster-Claude-Session, which this host must list running now) as one of
+// (mirrorUploadSession: one this host must list running now) as one of
 // page id's assets — a page made from this HOST.
 func (s *Server) handleMirrorPageAsset(w http.ResponseWriter, r *http.Request) {
 	t, _ := r.Context().Value(mirrorHostCtxKey{}).(mirror.Token)
-	if _, ok := s.mirrorSessionOf(r.Context(), t.Host, strings.TrimSpace(r.Header.Get(mirrorSessionHeader))); !ok {
-		s.writeJSON(w, http.StatusForbidden, map[string]any{"error": "name the calling session (" + mirrorSessionHeader + "): one this host lists running now"})
+	if !s.mirrorUploadSession(r) {
+		s.writeJSON(w, http.StatusForbidden, map[string]any{"error": mirrorUploadSessionRefusal})
 		return
 	}
 	// The label is only the asset row's created_by (scoping is the host's):

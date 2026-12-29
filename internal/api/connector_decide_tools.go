@@ -271,7 +271,7 @@ func (s *Server) toolConnectorRequestDecide(ctx context.Context, c toolCaller, a
 	via := connectors.DecisionSource{Via: connectors.DecidedViaMCP, Host: c.asker.MirrorHost, Session: c.asker.MirrorSession}
 	// The binding already proved both shapes (mirrorSessionOf, the host's token);
 	// re-checked here so a caller built any other way cannot reach the CHECK.
-	if mirror.ValidHost(via.Host) != nil || !mirror.ValidClaudeSession(via.Session) {
+	if mirror.ValidHost(via.Host) != nil || !mirror.ValidMCPCaller(via.Session) {
 		return toolErr("this session's host or session id is not one the mirror wire accepts")
 	}
 	g, shared, err := s.decideConnectorGrantTTL(ctx, in.ID, approve, via, ttl)

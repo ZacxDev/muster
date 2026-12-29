@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"strings"
 
@@ -32,7 +31,7 @@ import (
 // pageBlocksFile is body with page_create's or page_update's blocks_path read
 // into blocks, or the refusal; body unchanged for any other call, or one
 // naming no blocks_path.
-func (p *MCPProxy) pageBlocksFile(body []byte, root func() (string, string), openCode bool) ([]byte, string) {
+func (p *MCPProxy) pageBlocksFile(body []byte, root func() (string, string)) ([]byte, string) {
 	call, ok := parseCall(body)
 	if !ok || (call.name != mirror.MCPPageCreateTool && call.name != mirror.MCPPageUpdateTool) {
 		return body, ""
@@ -48,9 +47,6 @@ func (p *MCPProxy) pageBlocksFile(body []byte, root func() (string, string), ope
 	if b, given := call.args["blocks"]; given && string(b) != "null" {
 		return nil, "give blocks or blocks_path, not both"
 	}
-	if openCode {
-		return nil, "blocks_path from an opencode session is not supported (only a Claude Code session's files are read); send blocks"
-	}
 	dir, why := root()
 	if why != "" {
 		return nil, why
@@ -63,23 +59,6 @@ func (p *MCPProxy) pageBlocksFile(body []byte, root func() (string, string), ope
 	delete(call.args, "blocks_path")
 	call.args["blocks"] = data
 	return call.body(), ""
-}
-
-// callerRoot is the working directory of the Claude Code session calling r
-// (bound to sid), or why it cannot be read.
-func (p *MCPProxy) callerRoot(r *http.Request, sid string) (string, string) {
-	c, _, err := p.callerClaude(r.Context(), r)
-	if err != nil {
-		return "", err.Error()
-	}
-	if sid != "" && c.Gen != sid {
-		return "", "the calling session changed while the call was bound; call again"
-	}
-	root, ok := p.cwdOf(c.PID)
-	if !ok || root == "" {
-		return "", fmt.Sprintf("cannot read the working directory of this session's Claude Code process (%d), so the file cannot be found", c.PID)
-	}
-	return root, ""
 }
 
 // readBlocksFile is file p, resolved inside root, as a JSON value of at most

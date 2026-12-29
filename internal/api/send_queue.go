@@ -1240,6 +1240,10 @@ func sendQueueFailure(err error) sendqueue.Outcome {
 			// its Retry asks first.
 			return sendqueue.Outcome{Pasted: true, MayHaveDelivered: true, Detail: pr.Why}
 		}
+		if _, ok := mirror.GatedRefusalTexts[pr.Refusal]; ok {
+			// A gated send's own words, which say "Not sent: ".
+			return sendqueue.Outcome{Detail: pr.Why}
+		}
 	}
 	if may {
 		return sendqueue.Outcome{MayHaveDelivered: true,

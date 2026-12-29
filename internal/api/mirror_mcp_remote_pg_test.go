@@ -184,8 +184,8 @@ func TestARemoteCallIsRefusedWhenItCouldBeBound(t *testing.T) {
 		"a host mirrored here":          {remoteAs(f.ws, remoteSID), "mirrors its sessions to this muster"},
 		"a host mirrored here, offline": {remoteAs(gone, remoteSID), "mirrors its sessions to this muster"},
 		"a bound session too":           {both, "never beside"},
-		"no session":                    {remoteAs(remote, ""), "not a Claude session id"},
-		"a malformed session":           {remoteAs(remote, "../etc"), "not a Claude session id"},
+		"no session":                    {remoteAs(remote, ""), "is not a session id"},
+		"a malformed session":           {remoteAs(remote, "../etc"), "is not a session id"},
 	} {
 		code, r, body := f.mirrorRPC(t, c.hdr, mcpToolCall(attentionAnswerTool, map[string]any{"id": id, "answer": "dispatch it"}))
 		if code != http.StatusOK || r == nil {

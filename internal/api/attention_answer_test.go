@@ -25,7 +25,7 @@ func TestAnsweredViaLineNamesOnlyWireShapedIDs(t *testing.T) {
 		"a session with a newline":    {Via: attention.ViaMCP, Host: "ws", Session: "a\nb"},
 	} {
 		got := answeredViaLine(src)
-		if got != " — answered by the operator via MCP from a mirrored Claude Code session, not on the Attention view" || strings.Contains(got, "ignore") {
+		if got != " — answered by the operator via MCP from a mirrored session, not on the Attention view" || strings.Contains(got, "ignore") {
 			t.Errorf("%s: %q", name, got)
 		}
 	}

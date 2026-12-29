@@ -337,7 +337,8 @@ type Msg struct {
 	// relays it through opencode's API (OpenCodeReply); "" is Claude Code's
 	// picker. A host never trusts it to OPEN anything: it re-checks what runs
 	// in the pane NOW. On a PASTE it names a runtime's gated send
-	// (RuntimeSpec.GatedSend: "opencode", through its API), with Since and
+	// (RuntimeSpec.GatedSend: "opencode", through its API; "codex", through
+	// its queue command), with Since and
 	// MessageID; an older host, which never advertised that send, is never
 	// sent one.
 	Runtime string `json:"runtime,omitempty"`
@@ -347,11 +348,12 @@ type Msg struct {
 	Since int64 `json:"since,omitempty"`
 	// MessageID (paste, with Runtime "opencode") is the id the message is
 	// posted under (OpenCodeMessageID): the same send retried posts the same
-	// id, and opencode admits it once.
+	// id, and opencode admits it once. Codex takes no id from its caller: a
+	// "codex" paste's is ignored, and a repeat is a second message.
 	MessageID string `json:"messageID,omitempty"`
 	// AgentSession (paste, with Runtime) is the session the message was
 	// written for — the sender's view's, or a queued row's — which the hub has
-	// checked is the one its window list names now (ShownSessionCheck); so
+	// checked is the one its window list names now (ShownSessionRefusal); so
 	// the ONLY session the host may post to: it refuses
 	// (PasteRefusalOpenCodeMoved) when the pane resolves to any other now,
 	// and refuses a pane bound by verification (Window.AgentBind) when the
@@ -433,6 +435,14 @@ type Msg struct {
 	// an older muster ignores it; an older host never sets it, so muster sends
 	// it no opencode message and the composer says why.
 	OpenCodeSend bool `json:"openCodeSend,omitempty"`
+	// CodexSend (hello) is the host ADVERTISING that it sends a message to a
+	// Codex conversation through Codex's own queue command (a paste with Runtime
+	// "codex", docs/design/codex-first-class.md): an -interactive v2 host started
+	// with -codex-send. Only to a window it lists as AgentBind verified.
+	// 🔴 NO VERSION BUMP, BACKWARD-COMPATIBLE BOTH WAYS, like OpenCodeSend: an
+	// older muster ignores it and sends Codex nothing; an older host never sets
+	// it, so muster sends it no Codex message and the composer says why.
+	CodexSend bool `json:"codexSend,omitempty"`
 	// OpenCodeForms (hello) is the host ADVERTISING that it sends a pending
 	// opencode question's whole form (TypeOpenCodeForm → TypeOpenCodeFormed,
 	// Form) and takes its answer as OpenCodeReply.Picks (opencode_form.go):
@@ -1591,8 +1601,9 @@ const (
 	// a pane. Nothing was typed.
 	PasteRefusalOpenCode = "opencode"
 	// PasteRefusalCodex: a rendered-view message for a pane the Codex TUI runs
-	// in. muster does not send to Codex yet, and never as keys from there; the
-	// Terminal view's box still types into it. Nothing was typed.
+	// in, sent as keys. muster sends to Codex through its queue command only (the
+	// gated send), never as keys from there; the Terminal view's box still types
+	// into it. Nothing was typed.
 	PasteRefusalCodex = "codex"
 	// PasteRefusalClaudeWaiting: the Claude prompt guard — the Claude Code
 	// pane is waiting on the person (its session status is waiting, or its

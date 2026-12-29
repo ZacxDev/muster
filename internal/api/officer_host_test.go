@@ -558,6 +558,18 @@ func TestAHostInstanceIsNotItsOwnersSession(t *testing.T) {
 			t.Errorf("%s from the instance: %v %s, want refused", tool, ok, out)
 		}
 	}
+	// A caller that names the instance and is not its Claude Code runs nothing as it.
+	r.hq.Charters[offB] = "# Triage\nLook at each one."
+	if out, ok := r.s.hostOfficerMirrorTool(ctx, hostOffHost, inst, officers.ToolBrief, ``); !ok || isToolErr(out) {
+		t.Fatalf("CONTROL: the instance's own brief: %v %s", ok, out)
+	}
+	inst.unproven = true
+	for _, tool := range []string{officers.ToolBrief, "connector_request", attentionAskTool, tasksListTool, "plugin_draft_decide", chiefAskTool} {
+		out, ok := r.s.hostOfficerMirrorTool(ctx, hostOffHost, inst, tool, `{}`)
+		if !ok || !isToolErr(out) || !strings.Contains(out, "could not confirm that its Claude Code made it") {
+			t.Errorf("%s from a program naming the instance: %v %s, want refused", tool, ok, out)
+		}
+	}
 	user := toolCaller{asker: attention.Asker{MirrorHost: hostOffHost, MirrorSession: "44444444-5555-4666-8777-888888888888"}, mirrorWindow: "@7"}
 	if out, ok := r.s.hostOfficerMirrorTool(ctx, hostOffHost, user, "connector_request", `{"name":"pg-example"}`); !ok || !isToolErr(out) {
 		t.Errorf("an unbound session's connector_request: %v %s, want refused", ok, out)

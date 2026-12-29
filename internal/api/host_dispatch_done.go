@@ -129,8 +129,13 @@ func (s *Server) toolHostReportDone(ctx context.Context, host, sid, window, argu
 		return toolJSON(map[string]any{"ok": false, "next": "Nothing was recorded: your dispatch is no longer running as this session. Tell your owner in your reply."})
 	}
 	s.hostDispatchDone(ctx, h, summary)
-	return toolJSON(map[string]any{"ok": true, "outcome": agentoutcome.Done,
-		"next": "Recorded: your owner is told you finished. Your window stays open; your owner closes it to end the dispatch."})
+	next := "Recorded: your owner is told you finished. Your window stays open; your owner closes it to end the dispatch."
+	if h.Runtime == mirror.SpawnRuntimeOpenCode {
+		// Its host reads its final reply too, and one that does not say it is done
+		// is recorded as waiting (host_dispatch_outcome.go).
+		next += " End your final reply with a line \"" + agentoutcome.DoneSentinel + " <summary>\", or it is read as waiting for your owner."
+	}
+	return toolJSON(map[string]any{"ok": true, "outcome": agentoutcome.Done, "next": next})
 }
 
 // hostDispatchDone tells the owner host dispatch h finished — by either path

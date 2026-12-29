@@ -95,8 +95,10 @@ import (
 // another session.
 //
 // A TEAM's sessions get no wakes in this phase (their queue is the team's, gated
-// on who queued; a wake has no person behind it), and neither does an opencode
-// window (its relayed answers have their own path).
+// on who queued; a wake has no person behind it), and neither does a
+// session of a runtime reached by its host's own gated send (opencode, Codex)
+// while its host has that send off (wakeSends): it reads the answer itself, with
+// attention_wait, and the card says so.
 // ---------------------------------------------------------------------------
 
 // wakeGiveUp is how long a wake may wait for its window (since it was queued
@@ -143,13 +145,32 @@ func (s *Server) wakesOn() bool {
 // The constructors: the only writers of a wake's OperatorText.
 // ---------------------------------------------------------------------------
 
-// wakeClaudeTarget is (host, session) when they name a mirrored Claude Code
-// session, ok false otherwise (an opencode window, a dispatched agent, none).
-func wakeClaudeTarget(host, session string) (string, string, bool) {
-	if mirror.ValidHost(host) != nil || !mirror.ValidClaudeSession(session) {
+// mirrorCallerRef is (host, session) when they name a mirrored session of any
+// runtime (a Claude session id, or another runtime's key), ok false otherwise.
+func mirrorCallerRef(host, session string) (string, string, bool) {
+	if mirror.ValidHost(host) != nil || !mirror.ValidMCPCaller(session) {
 		return "", "", false
 	}
 	return host, session, true
+}
+
+// wakeTarget is mirrorCallerRef for a session muster types its own lines into
+// (mirror.RuntimeSpec.Wakes), ok false otherwise. Whether its host sends there
+// at all is wakeSends'.
+func wakeTarget(host, session string) (string, string, bool) {
+	rt, _, named := mirror.AgentMCPCaller(session)
+	if named && !rt.Wakes {
+		return "", "", false
+	}
+	return mirrorCallerRef(host, session)
+}
+
+// sessionRuntimeWord is what a sentence calls the runtime of session key.
+func sessionRuntimeWord(key string) string {
+	if rt, _, ok := mirror.AgentMCPCaller(key); ok {
+		return rt.Kind
+	}
+	return mirror.KindClaudeCode
 }
 
 // wakeForAnswer is the wake an answered ask owes the mirrored session that
@@ -157,7 +178,7 @@ func wakeClaudeTarget(host, session string) (string, string, bool) {
 // answer transition) — never the chief's answer to a question put to it,
 // never an answer typed into the session itself (answered_in_session).
 func wakeForAnswer(a attention.Ask) (sessionwake.New, bool) {
-	host, sess, ok := wakeClaudeTarget(a.Asker.MirrorHost, a.Asker.MirrorSession)
+	host, sess, ok := wakeTarget(a.Asker.MirrorHost, a.Asker.MirrorSession)
 	if !ok || a.Kind == attention.KindNotice || a.Status != attention.Answered || a.AnsweredBy != attention.ByOperator {
 		return sessionwake.New{}, false
 	}
@@ -173,7 +194,7 @@ func wakeForAnswer(a attention.Ask) (sessionwake.New, bool) {
 // wakeForDismiss is the wake an ask the owner dismissed owes its session: no
 // text, only that no answer is coming.
 func wakeForDismiss(a attention.Ask) (sessionwake.New, bool) {
-	host, sess, ok := wakeClaudeTarget(a.Asker.MirrorHost, a.Asker.MirrorSession)
+	host, sess, ok := wakeTarget(a.Asker.MirrorHost, a.Asker.MirrorSession)
 	if !ok || a.Kind == attention.KindNotice || a.Status != attention.Cancelled {
 		return sessionwake.New{}, false
 	}
@@ -187,7 +208,7 @@ func wakeDraftTarget(r plugins.Route) (string, string, bool) {
 	if r.TargetKind != plugins.RouteTargetMirror {
 		return "", "", false
 	}
-	return wakeClaudeTarget(r.TargetHost, r.TargetKey)
+	return wakeTarget(r.TargetHost, r.TargetKey)
 }
 
 // wakeForDraftDecision is the wake the owner's decision on draft d owes the
@@ -240,7 +261,7 @@ func wakeForDraftOutcome(d plugins.Draft, r plugins.Route) (sessionwake.New, boo
 // own view — else (a viewer through a link, a team member) only a count, which
 // the caller files with AddPageResponses and which carries no text.
 func pageWake(pg pages.Page, r pages.Response) (n sessionwake.New, own, ok bool) {
-	host, sess, ok := wakeClaudeTarget(pg.Creator.MirrorHost, pg.Creator.MirrorSession)
+	host, sess, ok := wakeTarget(pg.Creator.MirrorHost, pg.Creator.MirrorSession)
 	if !ok || r.PageID != pg.ID {
 		return sessionwake.New{}, false, false
 	}
@@ -514,17 +535,17 @@ func renderWake(w sessionwake.Wake) string {
 
 // wakeViaFrom names, for text written OUTSIDE the fence in muster's voice, the
 // mirrored session w's decision was made from: "<host>/<session>" when both
-// have the mirror wire's shapes, "a mirrored Claude Code session" when they do
+// have the mirror wire's shapes, "a mirrored session" when they do
 // not (re-checked here although 0177's CHECKs hold them: mcpAnswerFrom's
 // reason), "" for a decision made on muster's own pages or the phone.
 func wakeViaFrom(w sessionwake.Wake) string {
 	if w.ViaHost == "" && w.ViaSession == "" {
 		return ""
 	}
-	if mirror.ValidHost(w.ViaHost) == nil && mirror.ValidClaudeSession(w.ViaSession) {
+	if mirror.ValidHost(w.ViaHost) == nil && mirror.ValidMCPCaller(w.ViaSession) {
 		return w.ViaHost + "/" + w.ViaSession
 	}
-	return "a mirrored Claude Code session"
+	return "a mirrored session"
 }
 
 // wakeCutNote is the line a cut text ends with: where to read it whole, or
@@ -590,7 +611,7 @@ func (s *Server) fileWake(ctx context.Context, owner int64, n sessionwake.New) b
 
 // fileWakeRow is fileWake, with the row it filed.
 func (s *Server) fileWakeRow(ctx context.Context, owner int64, n sessionwake.New) (sessionwake.Wake, bool) {
-	if !s.wakeReaches(ctx, owner, n.Host) {
+	if !s.wakeReaches(ctx, owner, n.Host, n.Session) {
 		return sessionwake.Wake{}, false
 	}
 	octx := s.queuedPrincipal(context.WithoutCancel(ctx), owner)
@@ -611,8 +632,8 @@ func (s *Server) fileWakeRow(ctx context.Context, owner int64, n sessionwake.New
 
 // wakeReaches reports whether a wake for owner's session on host would be
 // filed at all (fileWake's first rule): this server delivers wakes, owner is a
-// user (not a team), and host mirrors here.
-func (s *Server) wakeReaches(ctx context.Context, owner int64, host string) bool {
+// user (not a team), host mirrors here and sends to a session of that runtime.
+func (s *Server) wakeReaches(ctx context.Context, owner int64, host, session string) bool {
 	if !s.wakesOn() || owner <= 0 {
 		return false
 	}
@@ -620,7 +641,24 @@ func (s *Server) wakeReaches(ctx context.Context, owner int64, host string) bool
 	if team, err := s.sendQueueOwnerIsTeam(octx, owner); err != nil || team {
 		return false
 	}
-	return s.wakeHostHere(octx, host)
+	return s.wakeHostHere(octx, host) && s.wakeSends(octx, host, session)
+}
+
+// wakeSends reports whether host sends messages to a session of session's
+// runtime: any host to Claude Code, and to a runtime with a gated send only one
+// that turned it on. A host that is offline is not known to have it off, so its
+// wake is filed and waits, saying why (wakeWindow).
+func (s *Server) wakeSends(ctx context.Context, host, session string) bool {
+	rt, _, named := mirror.AgentMCPCaller(session)
+	if !named || !rt.GatedSend {
+		return true
+	}
+	for _, h := range s.ext.Mirror.Hosts(ctx) {
+		if h.Host == host && h.Online {
+			return h.SendsOn(rt)
+		}
+	}
+	return true
 }
 
 // wakeHostHere reports whether host mirrors its sessions to THIS muster: it
@@ -802,11 +840,11 @@ const (
 	wakeWaitNoWindow = "no window shows the session now"
 	wakeWaitOffline  = "the session's host is offline"
 	wakeWaitReadOnly = "the session's host takes no messages from muster (it runs without -interactive)"
-	wakeWaitNoStatus = "the session's host cannot tell muster whether Claude Code is busy"
+	wakeWaitNoStatus = "the session's host cannot tell muster whether it is busy"
 	wakeWaitQueue    = "it could not be queued"
 )
 
-// wakeWindow is the window of w's host that runs w's Claude Code session now,
+// wakeWindow is the window of w's host that runs w's session now,
 // or why there is none. Only the owner's own hosts (ctx is the owner's).
 func (s *Server) wakeWindow(ctx context.Context, w sessionwake.Wake) (mirror.SessionView, string) {
 	for _, h := range s.ext.Mirror.Hosts(ctx) {
@@ -817,7 +855,7 @@ func (s *Server) wakeWindow(ctx context.Context, w sessionwake.Wake) (mirror.Ses
 			return mirror.SessionView{}, wakeWaitOffline
 		}
 		for _, e := range h.Entries() {
-			if !e.Claude || e.ClaudeSession != w.Session {
+			if e.SessionKey() != w.Session {
 				continue
 			}
 			switch {
@@ -825,6 +863,11 @@ func (s *Server) wakeWindow(ctx context.Context, w sessionwake.Wake) (mirror.Ses
 				return mirror.SessionView{}, wakeWaitReadOnly
 			case !h.StatusReport:
 				return mirror.SessionView{}, wakeWaitNoStatus
+			}
+			// The gated send's own rule, in its words: the host has it off, or
+			// cannot be sure which conversation the window shows.
+			if why := mirror.SendBlocked(h, e); why != "" {
+				return mirror.SessionView{}, strings.TrimSuffix(strings.TrimPrefix(why, "Not sent: "), ".")
 			}
 			return e, ""
 		}
@@ -952,7 +995,7 @@ func (s *Server) handWake(ctx context.Context, w sessionwake.Wake) string {
 		stepUpAt = w.StepUpAt
 	}
 	it, err := s.ext.SendQueue.Enqueue(ctx, sendqueue.Item{Target: target, Body: renderWake(w), StepUpAt: stepUpAt,
-		AfterSince: as.Pasted, AgentSession: w.Session, SessionWakeID: w.ID})
+		AfterSince: as.Pasted, AgentSession: mirror.SessionIDOf(w.Session), SessionWakeID: w.ID})
 	if err != nil {
 		var pe *pgconn.PgError
 		if errors.As(err, &pe) && pe.Code == "23505" {

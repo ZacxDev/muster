@@ -496,7 +496,7 @@ session (`composer_pending.go`, `p.shown`). A queued row stores it
 person's, or a queued row's, which then fails rather than waiting — when its
 window list names another session now, and refuses a hand-opened pane's send
 that names none (an older page or row); a launcher-bound pane's send naming
-none still goes, its record naming the session (`mirror.ShownSessionCheck`).
+none still goes, its record naming the session (`mirror.Window.ShownSessionRefusal`).
 The paste then carries that session as `Msg.AgentSession`. The host
 re-resolves the pane, re-reading its title, and refuses
 (`opencode-moved`) when the pane resolves to any other session, and refuses a

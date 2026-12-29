@@ -1249,8 +1249,8 @@ claude-code agent — whenever muster has a database.
 | `attention_ask {question, headline, options?, timeout_seconds?, context?, attachments?, attachment_ids?}` | Files a question. `headline` is one plain line (at most 80 characters, cut with "…" past that) saying what you need decided — shown in bold above the options on the card and as the first line of the notification ([The headline](#the-headline)). The schema marks it required; a call without one is still filed, and muster stands in with the question's first sentence or its summary. `options` (at most 10) become buttons; you can still answer in free text. Open for 24 hours by default (60 s to 7 days), then it expires. `context` is one short line on why the agent asks (at most 500 characters, one line, refused past that); without it muster shows the session's focus title and its last message instead. `attachments` are file paths (a mirrored Claude Code session: its host uploads them) and `attachment_ids` files already uploaded (`ccd ask-attach` in a dispatched pod): at most 4 in all, 10 MiB each, images, PDF, text, XML/SVG or ZIP — see [Attachments and context](#attachments-and-context). Returns `{id, status: "pending", next}` (and `attachments`, their count, when there are any). A dispatched agent's answer is [delivered to it](#delivery) as a new message, so it need not wait; a mirrored session must call `attention_wait`. |
 | `attention_wait {id, wait_seconds?}` | Blocks until the ask is answered (`status: "answered"`, `answer`), answered in the session (`status: "answered_in_session"`, `answer` — see [Answering](#answering)), cancelled (muster also withdraws a chief's question about a session once the chief proposed something for that session — [chief.md](chief.md#asking-the-chief-from-a-sessions-view)) or expired, or `wait_seconds` (default 240, at most 600) pass — then answers `status: "pending"` and the agent calls it again. `wait_seconds: 0` reads it without waiting. At most 2 waits per agent and 20 per owner are open at once; past that a wait is refused at once. |
 | `attention_cancel {id}` | Withdraws an open ask. |
-| `notify_owner {title, body?, url?}` | Sends the owner a notification that opens `url` (a muster path, or an `https` address on an allowed host) when tapped, labelled with the sender. With muster's own push on. At most 6 per 10 minutes per sender. Returns `status`: `delivered`, `suppressed` (with `reason`), `no_device`, `failed` or `not_configured`. See [push.md](push.md#an-agent-notifies-you). Also offered to mirrored Claude Code and opencode sessions. |
-| `tasks_list {status?}`, `task_get {id}`, `task_comment {id, body}`, `task_set_status {id, status}` | The agent's OWN task: the one it was dispatched for. The chief's, while it is on: the owner's whole board (a chief its owner turned off reaches what any agent reaches, its own task only, even while it still runs). One of the owner's own mirrored sessions' (Claude Code or opencode): the owner's whole board too, whatever the chief's state ([below](#mirrored-claude-code-sessions)). A built-in officer's instance's: the tasks its officer filed with [`officer_task_create`](officers-builtin.md#when-it-needs-a-person-or-a-shell-officer_task_create). Any other task answers exactly what a task that does not exist answers. An agent may set `open`, `in_progress` or `ready_for_review` — never `complete`, and never on a task that is already complete (checked in the update itself). The same rule holds on `PATCH /api/tasks/{id}/status` when the caller is an agent (the chief asserting its name through the service credential); the operator's tokens are unchanged. |
+| `notify_owner {title, body?, url?}` | Sends the owner a notification that opens `url` (a muster path, or an `https` address on an allowed host) when tapped, labelled with the sender. With muster's own push on. At most 6 per 10 minutes per sender. Returns `status`: `delivered`, `suppressed` (with `reason`), `no_device`, `failed` or `not_configured`. See [push.md](push.md#an-agent-notifies-you). Also offered to mirrored sessions of every runtime. |
+| `tasks_list {status?}`, `task_get {id}`, `task_comment {id, body}`, `task_set_status {id, status}` | The agent's OWN task: the one it was dispatched for. The chief's, while it is on: the owner's whole board (a chief its owner turned off reaches what any agent reaches, its own task only, even while it still runs). One of the owner's own mirrored sessions' (of any runtime): the owner's whole board too, whatever the chief's state ([below](#mirrored-claude-code-sessions)). A built-in officer's instance's: the tasks its officer filed with [`officer_task_create`](officers-builtin.md#when-it-needs-a-person-or-a-shell-officer_task_create). Any other task answers exactly what a task that does not exist answers. An agent may set `open`, `in_progress` or `ready_for_review` — never `complete`, and never on a task that is already complete (checked in the update itself). The same rule holds on `PATCH /api/tasks/{id}/status` when the caller is an agent (the chief asserting its name through the service credential); the operator's tokens are unchanged. |
 | `task_attach {id, attachment_ids?, attachments?}` | Files onto the ONE task the agent was started for (its own dispatched task, or a host-started session's running dispatch's task); never the chief's. See [Files on a task](tasks.md#files-on-a-task). |
 
 An ask belongs to the agent that raised it: another agent (even the same
@@ -1273,7 +1273,7 @@ their host's `muster-mirror` — [below](#mirrored-claude-code-sessions)):
 | `attention_answer {id \| task_id, answer}` | Answers one of the owner's OPEN asks as the operator: free text or one of its options, the same validation as the `/asks` form (blank refused, at most 8000 characters). The ask is named by **exactly one** of `id` (the ask's id) or `task_id` (the task it is about — the chief's *"Task #776 needs you"* is `{task_id: 776}`); `task_id` must have exactly one open ask of yours (*"task N has no open ask"* — also what another owner's task reads — or *"task N has K open asks (ids …): answer one by id"*). It takes the form's own answer path, so the notification is withdrawn, waiters wake and an agent's answer is [delivered](#delivery) exactly as a browser answer is. The row records where it came from (`answered_via = 'mcp'`, the calling host and the Claude session it named, migration 0034); `answered_by` is still `operator`. **It counts as your own words for `agent_dispatch` instructions**, exactly as a browser answer does (operator decision; see the risk [below](#mirrored-claude-code-sessions)); the started agent's first message and the `task.chief_dispatch` audit row then say it came via MCP from `<host>`/`<session>` ([chief.md](chief.md)). Refused: an open ask raised by **any mirrored session on the calling host** (*"was raised by a mirrored session on this host"*), an ask that is no longer open (*"is no longer open (it is …)"* — also for a same-host ask once it has closed), another owner's ask or a missing id (both *"no such ask: N"*), and an open **owner card** (a chief's card answered only through your own doors, such as one asking to start an agent: *"ask N is a card only your owner answers themselves …"*; it stays open). **The one exception: declining a start.** On a chief's *Start this agent?* card (its approval, repository or clone card), the card's own refusal option (*Don't start*) is taken — matched by the value its dispatch hold stored for that option (`decline`), never by its words — on every machine, with **no confirmation card** and no step-up: declining runs nothing, so it is the safe direction (operator decision). It is recorded at once as answered by the operator via MCP from `<host>`/`<session>`, the chief is told as for any answer, and the start can no longer be completed (*"your owner declined this dispatch on its card"*, read from any door). Declining a card that is no longer open is refused (*"is no longer open (it is …)"*) and files nothing. Approving, *Change repo* and any typed answer stay your own, unchanged. The accepted risk: on a machine that runs host officers or other agents as your user, one of them can name your pane and decline your pending start, and so can a session mirrored to another muster (a remote caller, whose machine this muster cannot see); a session muster started for the chief cannot. Only a call naming the card by `id` is taken this way: one naming it by `task_id` goes through the step-up as before. When an ask is settled on any door, a confirmation card still waiting to answer it with `attention_answer` (named by `id`) is withdrawn with it, since a confirmed one could only be refused. On a machine the [step-up](sending-and-step-up.md) covers, a call naming an open owner card (any other answer) is refused at once and files no confirmation card, since a confirmed one could only be refused; a card whose dispatch hold lapsed is withdrawn there instead and answered *"This request expired; ask your chief again."*, exactly as the tool answers it. On a machine the step-up does not cover, the tool itself answers the call. |
 | `agent_destroy {name \| id}` | Destroys one of the owner's agents through the agent page's own teardown ([provisioner.md](provisioner.md#destroying-an-agent)), named by **exactly one** of `name` (its slug) or `id`. The pod and the row go in the background; its open asks go with the row; a running turn is cut off. **The task is kept**: once the agent is gone, a task still `in_progress` with no other live agent is back to `open`, so the chief can `agent_dispatch` it — and if the chief started the destroyed agent, the chief may start **one** new agent on the task again (see [chief.md](chief.md); the browser's Delete releases it too). **No audit row** is written: where the call came from (the host the token proves, the session the caller named) is in muster's server log only. Find a name with `muster agent ls`. Refused: the chief (*"the chief agent cannot be deleted…; to replace the chief use `muster chief replace`"*), and another owner's agent, an unknown name or a missing id (all *"no such agent: X"*). Operator decision ("Build agent_destroy MCP": mirrored owner sessions only). |
 | `agents_list {worker_pool?}` | Lists the owner's agents, **only theirs**, read as `muster agent ls` reads them (`GET /api/agents`' store read, under the owner's row-level security, with the owner compared again as `agent_destroy` does), newest first: `{agents: [{id, name, display_name, kind, worker_pool, cc_account, status, task_id, created_at}], count}`. `name` is the slug `agent_destroy` takes; `worker_pool` is a machine-job worker's pool (`""` for none) and `cc_account` a claude-code agent's Claude account name (`""` otherwise). `worker_pool` filters to that pool's workers (and is echoed back). Read-only; **no audit row**. Refused: any argument but `worker_pool`. Listed with the agent store. Not offered, and unknown, to every dispatched agent, the chief included. |
-| `officer_item_enqueue {officer, kind, subject_key, payload?, tier?, priority?, not_before?, expect_session?}` | Queues an item for one of the owner's officers **as the owner**, the item `muster officer item enqueue` makes (an owner item: a spent daily budget does not hold it back unless its kind is routine; one live item per officer, kind and subject, `created: false` for the live one). It also **records this session as the item's requester** (migration 0178), so the owner's decision on a draft the officer files for it — and that draft's outcome — is [pasted into this session](#officer-items-a-session-enqueues). The requester is the session muster bound the call to, never an argument (any argument not listed is refused) or the payload; the first session to ask for a live item keeps it. `expect_session` only refuses: a call bound to any other session than the one it names queues and records nothing. Returns `{id, created, requested_by_this_session}`. Refused: an officer the owner does not define (*"your owner has no officer …"*). On a machine the step-up gate covers it is a card on the owner's phone. Listed with the built-in officer store. Not offered, and unknown, to every dispatched agent, the chief included; refused to an opencode session and a team host. |
+| `officer_item_enqueue {officer, kind, subject_key, payload?, tier?, priority?, not_before?, expect_session?}` | Queues an item for one of the owner's officers **as the owner**, the item `muster officer item enqueue` makes (an owner item: a spent daily budget does not hold it back unless its kind is routine; one live item per officer, kind and subject, `created: false` for the live one). It also **records this session as the item's requester** (migration 0178), so the owner's decision on a draft the officer files for it — and that draft's outcome — is [pasted into this session](#officer-items-a-session-enqueues). The requester is the session muster bound the call to, never an argument (any argument not listed is refused) or the payload; the first session to ask for a live item keeps it. `expect_session` only refuses: a call bound to any other session than the one it names queues and records nothing. Returns `{id, created, requested_by_this_session}`. Refused: an officer the owner does not define (*"your owner has no officer …"*). On a machine the step-up gate covers it is a card on the owner's phone. Listed with the built-in officer store. Not offered, and unknown, to every dispatched agent, the chief included; refused to a team host. |
 | `chief_restart {force?}` | Restarts the owner's **own chief** — the same as Stop then Start on its agent page ([chief.md](chief.md#restarting-the-chief)), typically after a muster release so it runs the new image and tool set. It takes **no agent**: the chief is the owner's lowest-id agent labelled `chief`, resolved among the owner's own agents only. Before anything is stopped it checks the Start would be allowed (the kind's credential). It then stops and starts the chief through the provisioner and **waits** (up to 4 minutes) for it to be running and ready on a **new** pod. Returns `{agent_id, agent, before:{status, pod, ready, image}, after:{…}, restarted: true}`, where `image` is the image the agent container runs, as the provisioner reports it. It **reports** the image and does not compare it with `MUSTER_AGENT_CC_IMAGE`; `muster-ops chief-restart` remains the check that the running image equals the configured one. Without a reading of the pod before the restart, a success also carries `new_pod_confirmed: false`. A tool error says what happened instead: not seen running on a new pod after the wait (with the time it really waited), a failed stop (*"it may be stopped"*), stopped but could not be started (*"start it from its agent page"*). **Refused while the chief is mid-turn** — a plugin message, kickoff or memo being delivered, or a chat turn running — unless `force: true`, which cuts that turn off exactly as the browser's Stop does. `force` never overrides another `chief_restart` or a chief replacement in progress. It asks **no phone confirmation**, from any machine, `force` included: a machine whose other owner-authority calls are step-up cards restarts the chief at once too ([mirroring.md](mirroring.md#chief_restart-is-not-gated)). Refused: an owner with no chief, a chief turned off, any argument but `force` (*"chief_restart takes no agent"*). **No audit row**, like `agent_destroy` and the browser's Stop/Start: the host, the session and the outcome are in muster's server log. Listed only with a provisioner wired. Not offered, and unknown, to every dispatched agent, the chief included. |
 | `dispatch_request {target, prompt, model?, repo?, base?, task_id?, worker_pool?, cc_account?, clone?}` | With the chief's dispatch on (`MUSTER_CHIEF_DISPATCH_OWNERS` names the owner): **holds** a start of a new agent on the owner's behalf, and starts **nothing** — the first of the two verbs of [dispatch from your own session](chief.md#starting-an-agent-from-your-own-session). It runs the checks `agent_dispatch` runs that need no chief: the opt-in and the deployment; `target` (required, no default: `pod/claude-code`, `pod/gateway` with `model`, or `host/<host>/claude` — a [mirrored start](chief.md#a-mirrored-start-from-your-own-session): a Claude Code window on one of the owner's hosts that can start one now, with `repo` (or the task's) connected and allowed by that host, `clone` when the host has several clones of it, and no `model`, `worker_pool` or `cc_account`; `mirrored` and a host target with a blank are refused naming the hosts that can start one, and `host/<host>/opencode` is refused); `model` only on `pod/gateway`, through `agent_dispatch`'s model check (a catalogue id or a display name naming exactly one model resolves to `openrouter/<id>`; anything else is refused with the closest ids); `prompt` (required without `task_id`, at most 8 KiB); `task_id` an open, ungated task of the owner's with no live agent; `repo` one of the owner's connected repositories; `worker_pool` and `cc_account` by `POST /api/agents`' own rules (`pod/claude-code` only, refused on `pod/gateway`; a pool name the create takes; an account among the owner's Claude accounts, omitted for muster's choice at the start); a `worker_pool` agent takes no `task_id` and **no `prompt`** (refused: it starts with no first turn, waiting for jobs, and a session may not give a pool's worker instructions — a pool may run its job turns without permission prompts or hold a private repository's mirror; it opens no pull request), and in a pool with a deploy key only that key's repository (the spec build's rule); and the owner's agent budget (the chief's caps). Returns `{hold_id, summary, expires_at, next}` (with `worker_pool` / `cc_account` when held): `summary` is the start in one sentence for the session to read back. The hold is a `chief.dispatch_held` audit row naming the host, the session, the target, the model, the worker pool and account when named, and the prompt's SHA-256. There is no idempotency key: the same request again files a second hold, which starts nothing and lapses after 15 minutes; any other argument (`request_key` included) is refused. Not offered, and unknown, to every dispatched agent, the chief included. |
 | `dispatch_approve {hold_id}` | (Both dispatch verbs are refused to a session while a `session_route` sent to it waits for its answer.) Starts **exactly** the start a `dispatch_request` held — once, within **15 minutes** of the request — through the same reservation, create and ledger as the chief's `agent_dispatch`, so the chief's caps apply and the start counts in its budget. A held mirrored start goes through `agent_dispatch`'s host start instead (its reservation, its `host_dispatches` row, the host's spawn): it answers the window, its worktree and branch and `host_dispatch_id`, or the host's refusal with its code's sentence (the row ended, the slot freed, the hold used), and the owner's one notification names the host. Any of the owner's mirrored sessions may approve (the requesting one or another, on any of the owner's hosts); a session of another owner's reads the hold as missing. The agent's first message is the held prompt, fenced and marked as relayed from one of the owner's sessions, then (on a task) the task, then muster's rules, last; a pool worker gets no first message (a hold naming a pool and a prompt is refused here, before it is spent). The agent is created in the held `worker_pool` on the held `cc_account` (or muster's choice when none was held), and the answer and the approval row name both. A `chief.dispatch_approved` audit row names who approved and requested, the target, the model, the prompt's SHA-256 and the agent; the owner gets **one** notification (*"&lt;session&gt; dispatched &lt;agent&gt; (&lt;target&gt;, &lt;model&gt;)"*). Nothing is written in the chief's chat: the start is a reservation on the chief's ledger, so its budget's `live_agents` names the agent. Refused, each with its own sentence and nothing started: a hold already approved (*"a hold starts one agent, once"*), an expired one, a missing or another owner's one (*"no held dispatch …"*), a full budget, and a hold that can no longer start as held (the kind turned off, the repository disconnected, the task taken, the held Claude account no longer the owner's). Not offered, and unknown, to every dispatched agent, the chief included. |
@@ -1388,27 +1388,17 @@ ask carries the upload's id:
   uploaded — a later file refused, or muster refusing the ask — the host takes
   those uploads back (`DELETE /mirror/ask-attachments/<id>`, best effort). An older `muster-mirror` forwards
   the paths unchanged, and muster refuses them saying to update it.
-- **A mirrored opencode session** names files by path the same way, with the
-  same confinement, limits, refusals and take-backs. Its host resolves them
-  against the directory **the host's opencode server records for the
-  session its call is bound to** (the session's `location.directory`, where
-  opencode runs that session's tools, read with the host's pair token). The
-  call is bound as every opencode call is
-  ([below](#mirrored-opencode-sessions)): by the session id it carries, to the
-  one window showing that session, or a subagent's root session. So a
-  subagent's child session gets its root's directory, never its own record.
-  Nothing else in the call is read for the directory, and neither is the
-  TUI's own working directory: a TUI started with a directory argument runs
-  its session there, not where the TUI was started. The uploads and the call
-  name the session by its key (`X-Muster-Agent-Session: opencode:<id>`), as
-  its call does. A host that cannot read that directory (opencode not paired,
-  the server unreachable, a session it records no absolute directory for)
-  refuses the attachments, and no ask is filed. The session id is the
-  caller's own claim, a selector and not a credential: a call that names
-  another of the host's bound opencode sessions acts as that session,
-  directory and all. That is the reach a Claude Code caller already has by
-  naming another pane. A `muster-mirror` older than this support refuses an
-  opencode session's attachments, saying so.
+- **A mirrored opencode or Codex session** names files by path the same way, with
+  the same confinement, limits, refusals and take-backs. Its host resolves them
+  against the directory recorded for **the session its call is bound to**
+  ([below](#mirrored-opencode-and-codex-sessions)): what the host's opencode server
+  records (the session's `location.directory`, read with the host's pair token), or
+  where the Codex session's own file says it started. A subagent's call gets its
+  root's directory, never its own record's. Nothing else in the call is read for the
+  directory, and neither is the program's working directory: both can run a session
+  elsewhere. The uploads and the call name the session by its key
+  (`X-Muster-Agent-Session`). A host that cannot read that directory refuses the
+  files, and no ask is filed.
 - **A dispatched claude-code agent** runs `ccd ask-attach <path>` in its pod
   (the same confinement and the same open, against its workspace), which sends
   the file to `POST /agent/ask-attachments` with the agent's own token and
@@ -1714,13 +1704,16 @@ names and server instructions load at startup",
 If muster sits behind an auth proxy, `POST /mirror/mcp` must bypass it, as
 `GET /mirror/connect` does.
 
-### Mirrored opencode sessions
+### Mirrored opencode and Codex sessions
 
-An opencode TUI in a mirrored window reaches `/mcp` too, through the same
-opencode caller path as the preview tools ([below](#opencode-sessions)): its
-entry, in opencode's config under `mcp.servers`, sends the secret and a static
-`X-Muster-Client: opencode`, never pane headers (`<path>` is the secret's
-path: [Where the MCP secret is](features.md#where-the-mcp-secret-is)).
+An opencode or Codex session in a mirrored window has the **same tools** as a
+Claude Code one, the operator's included. The owner decided that: opencode's set
+was smaller until they asked for parity between all three. Neither can name its
+pane, so its entry sends the secret and a static `X-Muster-Client` header with
+the runtime's name, never pane headers.
+
+**opencode**, in its config under `mcp.servers` (`<path>` is the secret's path: [Where the
+MCP secret is](features.md#where-the-mcp-secret-is)):
 
 ```json
 "muster": {
@@ -1734,39 +1727,113 @@ path: [Where the MCP secret is](features.md#where-the-mcp-secret-is)).
 }
 ```
 
+**Codex**: [mirroring.md](mirroring.md#codex-and-musters-tools).
+
 1. **The host binds the call.** A request carrying the header skips the
-   tmux-server check; the secret, `Origin` and POST checks apply as before.
-   `initialize` and `tools/list` are forwarded with no session, marked as
-   opencode's. A `tools/call` is bound by the session id the call carries
-   (`params._meta["ai.opencode/sessionID"]`), by the **same** rule as the
-   preview tools: the one window whose active pane shows that session (or its
-   nearest ancestor), through a binding muster sends on. Anything else is a
-   tool error the model reads, and nothing is forwarded: no session id, an id
-   no window shows, an unverified title match, two windows. Pane headers on
-   such a request are ignored.
+   tmux-server check; the secret, `Origin` and POST checks apply as before. A
+   `tools/call` is bound by the session it carries, `_meta["ai.opencode/sessionID"]`
+   or Codex's `_meta.threadId`, to the **one** window whose active pane shows that
+   session, or its nearest ancestor (a subagent calls with its own id). For
+   opencode the window must be one muster sends to (launcher-bound, or a verified
+   title); for Codex the session is the one whose file the window's own process
+   holds open. Anything else is a tool error the model reads, and nothing is
+   forwarded: no session id, an id no window shows (a `codex exec` run), two
+   windows. Pane headers on such a request are ignored.
 2. **The host forwards the bound session's key**, `X-Muster-Agent-Session:
-   opencode:<id>`, and **no** Claude session. muster runs the call only if that
-   host lists **exactly one** window showing that session in its active pane
-   that it sends to (launcher-bound, or a verified title binding). A key beside
-   a Claude session, a Claude session in its place, or no key is refused.
-3. **It gets a narrower tool set.** The list it is shown, and the only names
-   it can call, are the ones below (`muster_help` too). Every other tool of
-   this door is explained as a tool error when named, and does not run.
+   opencode:<id>` or `codex:<id>`, and **no** Claude session. muster runs the call
+   only if that host lists **exactly one** window running that session. A key
+   beside a Claude session, or in its place, or another runtime's key, is refused.
+3. **Every gate is a Claude Code session's.** The [step-up
+   cards](officers-builtin.md), the refusal of a session muster started for the
+   chief, a team host's set, the per-host rules and the audit rows, which name the
+   session by its key.
 
-| Tool | opencode | Why |
-|---|---|---|
-| `attention_ask`, `attention_wait`, `attention_cancel` | **offered** | The ask is the session's, filed under its key (`opencode:<id>`) and shown under its window. Its answer is left for its `attention_wait` (delivery `pull`), as every mirrored session's is: muster never types it into the pane. A message you type into the opencode session does **not** settle its open ask (that is a Claude Code pane's rule), so answer it in the Attention view. Its `attachments` are uploaded by its host from the session's directory, and its `context` (or, without one, the fallback) is stored, as a Claude Code session's are ([Attachments and context](#attachments-and-context)). |
-| `notify_owner` | **offered** | A notification to the owner, labelled as the session ([push.md](push.md#an-agent-notifies-you)): an opencode agent the chief started on a host can say it is done. It decides nothing. |
-| `tasks_list`, `task_get`, `task_comment`, `task_set_status` | **offered** | Over the owner's whole board, as for a Claude Code session (never `complete`; a session muster started keeps the tasks it created and its own running host dispatch's task). `in_progress` **claims nothing**, because a claim ends when its Claude session's window goes, which an opencode session never has. |
-| `attention_answer`, `connector_requests_list`, `connector_request_decide`, `plugin_drafts_list`, `plugin_draft_decide`, `plugin_outbound_batch_get`, `plugin_outbound_batch_decide`, `plugin_messages_list`, `plugin_message_route`, `agent_destroy`, `agents_list`, `chief_restart`, `dispatch_request`, `dispatch_approve`, `session_route`, `session_route_answers`, `fleet_view`, `fleet_search`, `fleet_focus_history`, `officer_item_enqueue` | refused | Each acts **as the operator**. Extending them to another runtime's sessions, often on other models, is a decision for the operator, not a default. |
-| `chief_ask` | refused | It hands the chief the session as a `mirror:` subject, and the chief's tools that act on one are built for Claude Code sessions. |
-| `route_reply` | refused | A route to an opencode session is refused before the queue, so no route can be one's. |
-| `agent_report_done` | refused | An opencode host dispatch reports through its reply's done line ([mirroring.md](mirroring.md)). |
+🔴 The session id is the client's own claim, so it **selects**; it does not
+authenticate. It can only pick among this host owner's own windows, which is what a
+Claude Code caller can already do by naming another pane.
 
-The `initialize` instructions name a mirrored opencode session, and say only
-to ask with `attention_ask` and wait with `attention_wait`. A muster that
-predates this ignores the key, so every call from an opencode caller is
-refused (no Claude session is named), and it lists the full set.
+Not offered to them, each refused by name with its reason:
+
+| Tool | Why |
+|---|---|
+| `route_reply` | It answers a message muster routed into the session, and muster routes messages into Claude Code sessions only. |
+| The `officer_*` tools of an officer's instance, `connectors_list`, `connector_request`, `connector_status`, `postgres_query`, `internal_http_request` | An officer on a host is a Claude Code window muster started. |
+| The chief's own tools, on the host your chief runs on | That window is Claude Code too. |
+
+What differs otherwise:
+
+- **A late answer**, one that comes after the session stopped waiting, is sent to it as
+  a message once it is idle, as a Claude Code session's is, through the send queue and
+  the host's own send ([opencode](mirroring.md#sending-to-opencode),
+  [Codex](mirroring.md#sending-to-codex)). So is a decision on a draft or on a step-up
+  card. It goes only to the conversation that asked. One the host could not confirm is
+  marked so and never sent again by itself. On a host with that send **off**, the
+  answer is not sent: its card says so, and the session gets it from `attention_wait`
+  whenever it calls it. A message you type into the session does not settle its ask.
+- **`attention_wait` with no `wait_seconds`** answers `pending` after 50 seconds for
+  Codex (240 for the others), because Codex gives up on a call after 60 unless its
+  config says more.
+- **Files a call names** (`attachments`, `page_asset_upload`'s `path`,
+  `blocks_path`) are read in the bound session's own directory
+  ([Attachments and context](#attachments-and-context)).
+
+#### What needs your tap
+
+A session fed outside text (a web page, a message) can call these tools in your name.
+So **on every machine**, a call by an opencode or Codex session of a tool that acts for
+you, on others or outside muster files a **confirmation card** and does nothing until
+you confirm it, on your paired phone or with your passkey
+([how](mirroring.md#a-machine-that-starts-agents-is-step-up-gated)). A Claude Code
+session is asked only on a machine that rule covers, as before.
+
+| opencode or Codex calls | Your tap |
+|---|---|
+| `attention_answer`, `connector_request_decide`, `plugin_draft_decide`, `plugin_draft_retry`, `plugin_outbound_batch_decide`, `plugin_content_set_decide`, `plugin_request_decide`, `plugin_message_route`, `dispatch_approve`, `agent_destroy`, `officer_item_enqueue`, `session_route`, `chief_restart`, `plugin_content_entry_veto`, `plugin_content_set_suspend`, `plugin_content_template_suspend` | **always** |
+| `task_comment`, `task_set_status` | on a task **an outside tracker owns**, because the write is passed on to it (the card names the task and the tracker from muster's own record); none on muster's own tasks |
+| `page_share_request` | for every **new public link**, whatever your sharing setting says: you get the [link's own card](pages.md#when-an-agent-shares). None for a link you made live yourself, while that setting is on and the machine is not one the rule above covers |
+| The rest: its asks and waits, `chief_ask`, `track_task`, `notify_owner`, `agent_report_done`, `task_attach`, the other tools for its own pages (a change to a page you already shared shows on its link), previews, `dispatch_request` (it starts nothing), and every read | none |
+
+One exception, as on a covered machine: declining a *Start this agent?* card with its
+own refusal option is recorded at once, since it starts nothing. 🔴 **With no paired
+phone that can confirm and no passkeys on the server, every opencode or Codex call that
+needs your tap is refused**, saying so, on every machine: pair a phone, or do it yourself in muster (a
+link's card is the exception: you can answer it in muster). `plugin_draft_retry` is
+refused, with no card, unless you approved that draft and its last try failed having
+sent nothing. A runtime muster learns later follows this rule unless you decide
+otherwise, and so does a new tool.
+
+**Who is calling** is muster's own reading, not the call's word:
+
+- opencode's and Codex's calls are bound by session, so they are always known as theirs.
+  One that arrives **without** its `X-Muster-Client` header is refused, never taken for
+  the Claude Code window its other headers may name.
+- A call that names a **Claude Code** window is checked on Linux against the kernel: the
+  connection must come from that window's Claude Code or a process still under it, and
+  not from an opencode or Codex under it. Any other call is **not confirmed**:
+  - it gets the strict rule above, and its card opens by saying muster could not confirm
+    who asks. The session it names is not told the outcome;
+  - it is never served as your chief or as a host officer: those tools are refused
+    outright, with no card;
+  - its `route_reply` always needs your tap.
+
+🔴 **What still gets around it.** This stops a steered session's tool calls. It does not
+stop a program that runs commands as you, which an opencode or Codex session does
+unless it is sandboxed. Such a program can:
+
+- read this machine's mirror token and call muster itself, naming a Claude Code session;
+- type into a Claude Code window (`tmux send-keys`), or start a Claude Code of its own;
+- use any other credential of yours it can read (a personal access key, the hook token);
+- on **macOS**, name a Claude Code window with the endpoint's secret: nothing is checked
+  there. A `muster-mirror` older than this checks nothing either.
+
+**A real Claude Code can fail the check too**, and then all of the above applies to it:
+
+- one that reaches the endpoint through a local HTTP proxy. A chief or a host officer on
+  that machine loses its own tools until you exempt `127.0.0.1` from the proxy;
+- a program it started that has since left its process tree (a daemon, or a command
+  detached with `setsid` or `nohup` whose parent has ended).
+
+A `muster-mirror` or muster that predates Codex here answers it with no tools.
 
 ### The preview tools (`/preview-mcp`)
 
@@ -1816,6 +1883,10 @@ Its `initialize` also carries server instructions (`serverInstructions` in
 `internal/previewhost/mcp.go`). A caller from another tmux server still gets
 no instructions and no tools.
 
+Codex's entry is the same as for muster's own tools, with this path and no
+`tool_timeout_sec` ([mirroring.md](mirroring.md#codex-and-musters-tools)); its calls
+are bound by the same rule.
+
 #### opencode sessions
 
 opencode reaches the same server, but cannot name its pane: its MCP headers
@@ -1859,7 +1930,7 @@ behind the same per-host secret, so a forged id can at most bind a preview
 to **another of the same owner's windows on this host**, which is what a
 Claude Code caller can already do by naming another pane. `/mcp` (muster's
 own tools) binds an opencode caller by the same rule
-([above](#mirrored-opencode-sessions)). On a host with one `muster-mirror` per tmux server, register the
+([above](#mirrored-opencode-and-codex-sessions)). On a host with one `muster-mirror` per tmux server, register the
 endpoint of the one whose tmux server runs the opencode TUIs. A call to
 another one finds no window (`no_window`).
 

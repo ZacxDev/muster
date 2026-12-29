@@ -43,9 +43,18 @@ type wakeMirror struct {
 	remote bool
 	since  int64
 	pastes []wakePaste
+	// runtime: the window runs it, bound to sid; "" is Claude Code. sends: the
+	// host turned its gated send on. unconfirmed: a paste of it is taken and
+	// never confirmed.
+	runtime            string
+	sends, unconfirmed bool
 }
 
 func (m *wakeMirror) window() mirror.Window {
+	if m.runtime != "" {
+		return mirror.Window{Session: "work", ID: "@4", Index: 1, Active: true, Runtime: m.runtime, AgentSession: m.sid,
+			AgentBind: mirror.AgentBindVerified, Status: m.status(), StatusSince: m.since}
+	}
 	return mirror.Window{Session: "work", ID: "@4", Index: 1, Active: true, Claude: true, ClaudeSession: m.sid,
 		Status: m.status(), StatusSince: m.since}
 }
@@ -68,7 +77,8 @@ func (m *wakeMirror) Hosts(ctx context.Context) []mirror.HostView {
 		raw = append(raw, m.window())
 	}
 	ws := mirror.NormalizeWindows(raw, 0)
-	h := mirror.HostView{Host: "tower", Windows: ws, Online: true, Rendered: true, Interactive: true, PanePaste: true, StatusReport: true}
+	h := mirror.HostView{Host: "tower", Windows: ws, Online: true, Rendered: true, Interactive: true, PanePaste: true, StatusReport: true,
+		OpenCodeSend: m.sends, CodexSend: m.sends}
 	h.Sessions, h.Claude, h.Labels, h.Activity = mirror.SessionsOf(ws)
 	return []mirror.HostView{h}
 }
@@ -76,7 +86,11 @@ func (m *wakeMirror) Hosts(ctx context.Context) []mirror.HostView {
 func (m *wakeMirror) AgentState(ctx context.Context, host, session, window string) mirror.AgentState {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return mirror.AgentState{Runtime: mirror.RuntimeClaude, Status: m.status(), Since: m.since,
+	runtime := mirror.RuntimeClaude
+	if m.runtime != "" {
+		runtime = m.runtime
+	}
+	return mirror.AgentState{Runtime: runtime, Status: m.status(), Since: m.since,
 		Observed: time.Now().Add(-time.Hour), Session: m.sid}
 }
 
@@ -97,6 +111,9 @@ func (m *wakeMirror) PasteWindow(ctx context.Context, host, session, window, tex
 	// The turn the paste starts ends: a newer status time, so the next
 	// queued message is not held behind it.
 	m.since++
+	if m.unconfirmed {
+		return mirror.ErrPasteUnconfirmed
+	}
 	return nil
 }
 

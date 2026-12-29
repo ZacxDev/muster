@@ -323,7 +323,7 @@ func (s *Server) dispatchContentSetTool(ctx context.Context, c toolCaller, name,
 			return toolErr("decision is approve or reject"), true
 		}
 		via := plugins.DraftDecisionSource{Via: plugins.DraftViaMCP, Host: c.asker.MirrorHost, Session: c.asker.MirrorSession}
-		if mirror.ValidHost(via.Host) != nil || !mirror.ValidClaudeSession(via.Session) {
+		if mirror.ValidHost(via.Host) != nil || !mirror.ValidMCPCaller(via.Session) {
 			return toolErr("this session's host or session id is not one the mirror wire accepts"), true
 		}
 		cs, refused := s.decideContentSetAs(ctx, in.SetID, plugins.ContentSetDecision{Approve: in.Decision == "approve",

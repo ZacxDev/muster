@@ -39,8 +39,7 @@ import (
 //
 //   - LISTED ONLY on the mirror door (mirrorTools) and dispatched there by
 //     name, never in dispatchCallerTool, so no dispatched agent — the chief
-//     included — can name it; refused to a mirrored opencode session and to a
-//     team host (owner authority);
+//     included — can name it; refused to a team host (owner authority);
 //   - STEP-UP GATED (hostStepUpTools): what it enqueues is the owner's item
 //     (officers.OriginOwner, which a spent daily budget does not hold back),
 //     so on a machine the gate covers it is a confirmation card on the
@@ -99,8 +98,8 @@ func expectSessionRefusal(c toolCaller, expect string) string {
 	if expect == "" || expect == c.asker.MirrorSession {
 		return ""
 	}
-	return toolErr("this call is bound to Claude Code session %s (the one muster-mirror lists in the calling pane), not to %s, "+
-		"the one expect_session names: nothing was queued or recorded", orNoneSession(c.asker.MirrorSession), strconv.Quote(expect))
+	return toolErr("this call is bound to %s session %s (the one muster-mirror lists in the calling pane), not to %s, "+
+		"the one expect_session names: nothing was queued or recorded", sessionRuntimeWord(c.asker.MirrorSession), orNoneSession(c.asker.MirrorSession), strconv.Quote(expect))
 }
 
 // toolOfficerItemEnqueue is officer_item_enqueue (see the header).
@@ -152,9 +151,9 @@ func (s *Server) toolOfficerItemEnqueue(ctx context.Context, c toolCaller, argum
 		return toolErr("the item could not be queued; try again later")
 	}
 	// 🔴 THE BOUND CALLER, AND ONLY IT (ownersOwnSession above: one of the
-	// owner's own mirrored Claude Code sessions, not a remote or opencode one).
+	// owner's own mirrored sessions, not a remote one).
 	mine := false
-	if host, sess, ok := wakeClaudeTarget(c.asker.MirrorHost, c.asker.MirrorSession); ok && !c.remote {
+	if host, sess, ok := mirrorCallerRef(c.asker.MirrorHost, c.asker.MirrorSession); ok && !c.remote {
 		if mine, err = s.officerStore.SetItemRequester(ctx, p.UserID, id, host, sess); err != nil {
 			s.logger.Printf("officer_item_enqueue: item %d: record its requester %s/%s: %v", id, host, sess, err)
 		}
@@ -169,5 +168,10 @@ func (s *Server) toolOfficerItemEnqueue(ctx context.Context, c toolCaller, argum
 		s.logger.Printf("officers: user %d enqueued item %d (%s %s) for %s from session %s/%s", p.UserID, id, in.Kind, in.SubjectKey,
 			in.Officer, c.asker.MirrorHost, c.asker.MirrorSession)
 	}
-	return toolJSON(map[string]any{"id": id, "created": created, "requested_by_this_session": mine})
+	out := map[string]any{"id": id, "created": created, "requested_by_this_session": mine}
+	if mine && !s.wakeSends(ctx, c.asker.MirrorHost, c.asker.MirrorSession) {
+		out["next"] = "This host does not send messages to " + sessionRuntimeWord(c.asker.MirrorSession) + " sessions, so muster will not tell this one how " +
+			"your owner decides: read plugin_drafts_list, and the officer hears the decision as usual."
+	}
+	return toolJSON(out)
 }

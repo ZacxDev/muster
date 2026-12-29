@@ -160,8 +160,14 @@ func sessionEnded(hs []mirror.HostView, host, sid string) bool {
 		if !h.Online || !h.StatusReport || len(h.Windows) == 0 {
 			return false
 		}
+		rt, id, named := mirror.AgentMCPCaller(sid)
 		for _, w := range h.Windows {
-			if (w.Claude && w.ClaudeSession == sid) || slices.Contains(w.OtherClaude, sid) {
+			switch {
+			case named && !w.Claude && w.Runtime == rt.Name && (w.AgentSession == id || w.AgentSession == ""):
+				// A window of its runtime whose session the host cannot name now
+				// may be showing it.
+				return false
+			case (w.Claude && w.ClaudeSession == sid) || slices.Contains(w.OtherClaude, sid):
 				return false
 			}
 		}
@@ -302,8 +308,8 @@ func (s *Server) RunClaimSweep(ctx context.Context, interval time.Duration) {
 // owner's online hosts lists now, with its host and the name muster shows for
 // it.
 func (s *Server) knownMirrorSession(ctx context.Context, sid string) (host, name string, ok bool) {
-	// A CLAUDE session only: mirrorSessionOf also binds an opencode caller's
-	// key, which no claimant names.
+	// A CLAUDE session only: mirrorSessionOf also binds another runtime's key,
+	// which no claimant names.
 	if s.ext.Mirror == nil || !mirror.ValidClaudeSession(sid) {
 		return "", "", false
 	}

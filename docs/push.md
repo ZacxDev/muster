@@ -198,7 +198,7 @@ A tap on the replaced notification still opens the ask.
 ### An agent notifies you
 
 Any of your agents can send you a notification of its own with the MCP tool
-`notify_owner {title, body?, url?}`: your mirrored Claude Code and opencode
+`notify_owner {title, body?, url?}`: your mirrored
 sessions (`POST /mirror/mcp`), your chief and your dispatched agents (their
 gateway turns and `POST /mcp`), and an agent the chief started on one of your
 hosts. It is offered while muster's own push is on (the `push` feature), and

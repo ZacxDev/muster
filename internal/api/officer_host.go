@@ -552,21 +552,27 @@ func isAgentConnectorTool(name string) bool {
 // instance, run on EVERY call while a host officer is declared: a call bound
 // to an instance (officerHostCaller) runs only hostInstanceTool's set, as that
 // instance's agent row; an unbound call to an instance-only tool (an officer or
-// agent connector tool) is refused. ok false: not this rule's — the door
+// agent connector tool) is refused, and so is every call that names an instance
+// and did not come from it. ok false: not this rule's — the door
 // routes it as before.
 func (s *Server) hostOfficerMirrorTool(ctx context.Context, host string, c toolCaller, name, arguments string) (string, bool) {
 	if !s.hostOfficersOn() {
 		return "", false
 	}
 	instanceOnly := isOfficerTool(name) || isAgentConnectorTool(name)
-	if c.openCodeSession() {
+	if rt, _, ok := mirror.AgentMCPCaller(c.asker.MirrorSession); ok {
+		// No instance is another runtime's window (claudeCodeOnly).
 		if instanceOnly {
-			return toolErr("%s", openCodeToolRefusal(name)), true
+			return toolErr("%s", runtimeToolRefusal(rt, name)), true
 		}
 		return "", false
 	}
 	a, bound := s.officerHostCaller(ctx, host, c.asker.MirrorSession, c.mirrorWindow)
 	switch {
+	case bound && c.unproven:
+		// 🔴 NOT THE INSTANCE'S OWN CLAUDE CODE (toolCaller.unproven): nothing is
+		// served as the instance, and nothing falls through as its owner's session.
+		return toolErr("this call names host officer instance %s, but muster could not confirm that its Claude Code made it, so %s is refused", a.Name, name), true
 	case !bound && instanceOnly:
 		return toolErr(officerHostToolRefusal, name), true
 	case !bound:
