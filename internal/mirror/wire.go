@@ -1615,8 +1615,8 @@ const (
 	// muster decided on (busy, waiting on an ask, or newer). A queued message is
 	// decided on again (Hub.PasteWindow turns it into ErrSuperseded).
 	PasteRefusalOpenCodeNotIdle = "opencode-not-idle"
-	// PasteRefusalOpenCodeSlash: the message starts with one of opencode's
-	// slash commands, which a prompt would hand the model as text.
+	// PasteRefusalOpenCodeSlash: the message is one of opencode's slash
+	// commands, or may be, and the host could not run it. Nothing ran.
 	PasteRefusalOpenCodeSlash = "opencode-slash"
 	// PasteRefusalOpenCodeGone: opencode has no such session any more.
 	PasteRefusalOpenCodeGone = "opencode-gone"
@@ -1656,8 +1656,8 @@ const (
 	PasteRefusedOpenCodeBusyText    = "Not sent: opencode is working. Queue it instead."
 	PasteRefusedOpenCodeWaitingText = "Not sent: opencode is waiting for you (a permission request or a question). Answer it first."
 	PasteRefusedOpenCodeUnknownText = "Not sent: muster cannot tell whether opencode is idle right now. Try again in a moment."
-	PasteRefusedOpenCodeSlashText   = "Not sent: that is an opencode slash command, and muster cannot run opencode's " +
-		"commands yet (sent as a message, the model would read it as text). Type it in the terminal."
+	PasteRefusedOpenCodeSlashText   = "Not sent: this looks like an opencode slash command, and muster could not run it " +
+		"just now. Try again in a moment, or type it in the terminal."
 	PasteRefusedOpenCodeGoneText     = "Not sent: that opencode session no longer exists."
 	PasteRefusedOpenCodeConflictText = "Not sent: opencode already has this message in another session " +
 		"(the pane was started on another session since the first try). Send it again to send it as a new message."

@@ -7,7 +7,8 @@
 // makes is a GET (Client.get, Client.stream), except: the two calls that mint
 // a token — POST /api/pair and the unauthenticated GET /auth/connect/{code} —
 // which only Pair and Credentials.Renew make (Client.mint); the answer to an
-// ask (Client.reply); the API send (Client.prompt, from Prompt only); and the
+// ask (Client.reply); the API send (Client.prompt, from Prompt only, and
+// Client.command, from RunCommand only); and the
 // launcher's session create (Client.createSession, from CreateSession only).
 // A test in this package reads its source and fails when any other request is
 // spelled

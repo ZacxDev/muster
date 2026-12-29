@@ -328,6 +328,8 @@ func (s *Server) serveSend(w http.ResponseWriter, r *http.Request, path string) 
 			cmds = nil
 		}
 		writeJSON(w, map[string]any{"location": map[string]any{"directory": dir}, "data": nonNilCmds(cmds)})
+	case r.Method == http.MethodPost && strings.HasPrefix(path, "/api/session/") && strings.HasSuffix(path, "/command"):
+		s.runCommand(w, r, strings.TrimSuffix(strings.TrimPrefix(path, "/api/session/"), "/command"))
 	case r.Method == http.MethodPost && strings.HasPrefix(path, "/api/session/") && strings.HasSuffix(path, "/prompt"):
 		s.prompt(w, r, strings.TrimSuffix(strings.TrimPrefix(path, "/api/session/"), "/prompt"))
 	case r.Method == http.MethodGet && strings.HasPrefix(path, "/api/session/") && !strings.Contains(strings.TrimPrefix(path, "/api/session/"), "/") &&

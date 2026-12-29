@@ -82,6 +82,8 @@ type Server struct {
 	promptDelayOnce time.Duration
 	refusePrompts   bool
 	promptHang      time.Duration
+	// command is the command route's (commands.go).
+	command commandState
 }
 
 // FailEvents makes the event stream answer 503 (on) — a server whose stream

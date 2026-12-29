@@ -1015,9 +1015,21 @@ Send, Queue and the optimistic pending bubble work as for Claude Code
 ([sending](sending-and-step-up.md)), and so do attachments (each a line with a
 signed link, as for Claude Code) and dictation. A message muster could not
 confirm is **Not confirmed**, and its **Send again** posts the same opencode
-message id, which opencode admits once. A message whose first word is one of
-opencode's slash commands (`/review`, `/init`, …) is refused: sent as a
-message, the model would read it as text. Type it in the terminal.
+message id, which opencode admits once.
+
+**opencode's slash commands** (`/review`, `/init`, your own) work from the
+message box. Typing `/` lists the commands opencode itself has for the
+session's directory, never Claude Code's; one in a sub-directory
+(`/git/commit`) is not listed but runs when typed. A message whose first word
+is one of them runs that command, with the rest as its arguments, after the
+same checks as any message. The session then shows the prompt the command
+wrote, not the words you typed. 🔴 A command has no id opencode could recognise
+a repeat by, so one that opencode did not confirm, or that failed part way, is
+**Not confirmed** and muster never runs it again by itself: check the session
+first, because **Send again** runs it a second time. While opencode's command
+list cannot be read, a message starting with `/` is refused rather than handed
+to the model as text (a path, `/etc/hosts …`, is still sent). A host whose
+muster-mirror predates this shows no list and refuses the command.
 
 **`muster-mirror opencode [flags] [<directory>]`** starts the opencode TUI
 inside tmux on a session it names: a new one it creates first (so you can send
