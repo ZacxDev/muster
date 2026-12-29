@@ -93,10 +93,10 @@ func TestDoctorCodexNeverPrintsASecretFromItsConfig(t *testing.T) {
 	}
 }
 
-// TestTheCodexEntryIsTheOneTheDocsHave: what doctor prints is what INSTALL.md and
-// docs/mirroring.md tell a person to write, and
-// it holds no secret.
-func TestTheCodexEntryIsTheOneTheDocsHave(t *testing.T) {
+// TestTheCodexEntry: what doctor prints, which holds no secret. INSTALL.md and
+// docs/mirroring.md having the same entry is tests/install_guide_test.py's, which reads
+// `want` from here: the nix build of this package carries no docs.
+func TestTheCodexEntry(t *testing.T) {
 	const want = `[mcp_servers.muster]
 url = "http://127.0.0.1:47823/mcp"
 http_headers = { "X-Muster-Client" = "codex" }
@@ -104,15 +104,5 @@ http_headers_helper = "printf '{\"Authorization\":\"Bearer %s\"}' \"$(cat '<path
 tool_timeout_sec = 660`
 	if got := codexMCPEntry("127.0.0.1:47823", "<path>"); got != want {
 		t.Errorf("doctor's entry:\n%s\nwant\n%s", got, want)
-	}
-	// INSTALL.md leaves the address to doctor, which knows it.
-	for f, want := range map[string]string{"INSTALL.md": strings.Replace(want, "127.0.0.1:47823", "<address>", 1), filepath.Join("docs", "mirroring.md"): want} {
-		b, err := os.ReadFile(filepath.Join("..", "..", f))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(string(b), want) {
-			t.Errorf("%s does not have the entry doctor prints", f)
-		}
 	}
 }

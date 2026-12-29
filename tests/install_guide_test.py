@@ -1592,6 +1592,20 @@ class Prose(unittest.TestCase):
         self.assertNotEqual(code(src.replace('"ask-hook",', '"ask-hook", "officers",', 1)), table(md),
                             "control: a check added to the code")
 
+    def test_the_codex_entry_is_the_one_doctor_prints(self) -> None:
+        # INSTALL.md and docs/mirroring.md give the entry `muster doctor` prints
+        # for Codex's config.toml. TestTheCodexEntry holds codexMCPEntry to the
+        # literal read here. INSTALL.md leaves the address to doctor. (Here, not
+        # in Go: the nix build of cmd/muster carries no docs.)
+        src = (ROOT / "cmd/muster/doctor_codex_test.go").read_text()
+        m = re.search(r"(?s)func TestTheCodexEntry\(.*?const want = `([^`]*)`", src)
+        self.assertIsNotNone(m, "TestTheCodexEntry pins no entry")
+        entry = m.group(1)
+        self.assertTrue(entry.startswith("[mcp_servers.muster]\n"), entry)
+        self.assertIn("127.0.0.1:47823", entry)
+        self.assertIn(entry, (ROOT / "docs/mirroring.md").read_text(), "docs/mirroring.md does not have the entry doctor prints")
+        self.assertIn(entry.replace("127.0.0.1:47823", "<address>"), GUIDE.read_text(), "INSTALL.md does not have the entry doctor prints")
+
     def test_the_release_publishes_the_guide(self) -> None:
         # The prompt downloads .../releases/latest/download/INSTALL.md, so a
         # release must attach it. scripts/release-build.sh's own self-check
