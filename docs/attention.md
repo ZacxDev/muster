@@ -1712,7 +1712,7 @@ was smaller until they asked for parity between all three. Neither can name its
 pane, so its entry sends the secret and a static `X-Muster-Client` header with
 the runtime's name, never pane headers.
 
-**opencode**, in its config under `mcp` (`<path>` is the secret's path: [Where the
+**opencode**, in its config under `mcp.servers` (`<path>` is the secret's path: [Where the
 MCP secret is](features.md#where-the-mcp-secret-is)):
 
 ```json
@@ -1762,16 +1762,27 @@ Not offered to them, each refused by name with its reason:
 
 What differs otherwise:
 
-- **An ask's answer** is left for `attention_wait`, whenever the session calls it: a
-  session that has moved on is not told by itself, because muster does not type its
-  own lines into these runtimes yet. The same holds for a decision on a draft or on a
-  step-up card. A message you type into the session does not settle its ask.
+- **A late answer**, one that comes after the session stopped waiting, is sent to it as
+  a message once it is idle, as a Claude Code session's is, through the send queue and
+  the host's own send ([opencode](mirroring.md#sending-to-opencode),
+  [Codex](mirroring.md#sending-to-codex)). So is a decision on a draft or on a step-up
+  card. It goes only to the conversation that asked. One the host could not confirm is
+  marked so and never sent again by itself. On a host with that send **off**, the
+  answer is not sent: its card says so, and the session gets it from `attention_wait`
+  whenever it calls it. A message you type into the session does not settle its ask.
 - **`attention_wait` with no `wait_seconds`** answers `pending` after 50 seconds for
   Codex (240 for the others), because Codex gives up on a call after 60 unless its
   config says more.
 - **Files a call names** (`attachments`, `page_asset_upload`'s `path`,
   `blocks_path`) are read in the bound session's own directory
   ([Attachments and context](#attachments-and-context)).
+
+⚠ **What this widens.** A session fed outside text (a web page, a message) can call
+these tools in your name, as a Claude Code session already could, and it may run
+another vendor's model. On a machine [the step-up covers](officers-builtin.md), each
+tool that decides for you is a card you confirm. On any other machine it is not: there
+only the program's own approval prompt stands before the call, so leave the deciding
+tools on ask. `session_route`, `chief_restart` and the task tools never file a card.
 
 A `muster-mirror` or muster that predates Codex here answers it with no tools.
 
@@ -1835,7 +1846,7 @@ opencode TUI on the host is a client of, so `X-Muster-Pane` would name the
 service's pane for every session. What opencode sends per session is the
 calling session's id, in every `tools/call`'s
 `params._meta["ai.opencode/sessionID"]`. So its entry (in opencode's config,
-under `mcp`) sends a static `X-Muster-Client: opencode` instead of the pane
+under `mcp.servers`) sends a static `X-Muster-Client: opencode` instead of the pane
 headers (`<path>` is the secret's path:
 [Where the MCP secret is](features.md#where-the-mcp-secret-is)):
 

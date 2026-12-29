@@ -299,6 +299,7 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	openCodeTokenFile := fs.String("opencode-token-file", openCodeTokenFileDefault(getenv), "the opencode pair token, {url, token}, mode 0600, written by `muster-mirror opencode-pair` and renewed by this daemon before it expires; missing = no opencode access ("+envOpenCodeTokenFile+")")
 	openCodeReadOnly := fs.Bool("opencode-read-only", envBool(envOpenCodeReadOnly), "read the opencode token file, and re-read it when it changes, but NEVER renew it: another muster-mirror on this host (tenant default's) renews it. Set on every muster-mirror@<tenant> instance, so exactly one daemon renews the token ("+envOpenCodeReadOnly+")")
 	openCodeSend := fs.Bool("opencode-send", envBool(envOpenCodeSend), "with -interactive: let muster SEND messages to opencode sessions on this host through the opencode server's API — only to a pane started with `muster-mirror opencode`, only while its session is idle, behind a fresh sign-in. OFF by default: whatever the agent there may run, a message from muster can ask it to ("+envOpenCodeSend+")")
+	codexSend := fs.Bool("codex-send", envBool(envCodexSend), "with -interactive: let muster SEND messages to Codex sessions on this host through Codex's own `codex queue` command — only to a window whose conversation this host confirmed, only while it is idle, behind a fresh sign-in. The message is on that command's line while it runs (under a second), where other users of this machine could read it; one that looks like it holds a secret is refused. OFF by default: whatever the agent there may run, a message from muster can ask it to ("+envCodexSend+")")
 	agentSpawn := fs.Bool("agent-spawn", envBool(envAgentSpawn), "with -interactive, on the DEFAULT tmux server (or, with -agent-spawn-tenant-server, on the tenant tmux server this mirror mirrors): let your chief START a Claude Code agent (or an opencode one, with -opencode-send and a token too) on this host — a fresh git worktree of a repository on -agent-spawn-repos, cut from origin, and a window in tmux session `agents`, in normal permission mode unless -agent-spawn-skip-permissions. OFF by default: it starts a process here. The host enforces its own allow-list, rate limit and audit log whatever muster sends ("+envAgentSpawn+")")
 	// OFF BY DEFAULT (opt-in: a spawned agent without prompts can act through
 	// any of the owner's sessions on this host), so unset is false; a value
@@ -561,7 +562,7 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	}
 	c, err := newMirrorClient(mirrorhost.Config{
 		URL: *url, Token: token, AttemptCode: attemptCode, Host: *host, Backend: backend, Codenames: codenames,
-		Interactive: *interactive, OpenCodeSend: *openCodeSend, AllowHTTP: *allowHTTP, Logger: logger,
+		Interactive: *interactive, OpenCodeSend: *openCodeSend, CodexSend: *codexSend, AllowHTTP: *allowHTTP, Logger: logger,
 		ResumeSpawn: *resumeSpawn, ResumeSession: *resumeSession, ResumeClaude: *resumeClaude,
 		AgentSpawn:    spawnCfg,
 		NoPromptIndex: e2eNoPromptIndex != nil && e2eNoPromptIndex(),
@@ -668,6 +669,12 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		logger.Printf("muster-mirror: -opencode-send has no effect without -interactive: muster sends nothing to opencode here")
 	case *openCodeSend:
 		logger.Printf("muster-mirror: SENDING TO OPENCODE IS ON (-opencode-send): muster may post a message to an opencode session here started with `muster-mirror opencode`, through the opencode server's API")
+	}
+	switch {
+	case *codexSend && !*interactive:
+		logger.Printf("muster-mirror: -codex-send has no effect without -interactive: muster sends nothing to Codex here")
+	case *codexSend:
+		logger.Printf("muster-mirror: SENDING TO CODEX IS ON (-codex-send): muster may hand a message to a Codex session here through `codex queue`")
 	}
 	// Record where muster is for `muster-mirror ask` (hookconfig.go), whose
 	// Claude Code hook does not inherit this service's environment — only when

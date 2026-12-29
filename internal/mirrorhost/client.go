@@ -90,6 +90,13 @@ type Config struct {
 	// default. 🔴 It lets muster prompt an agent here: whatever that agent may
 	// run, a message from muster can ask it to.
 	OpenCodeSend bool
+	// CodexSend lets muster SEND a message to a Codex conversation on this host
+	// through Codex's own queue command (muster-mirror's -codex-send), with
+	// Interactive: only to a window whose conversation the host verified
+	// (docs/design/codex-first-class.md). Off by default. 🔴 It lets muster prompt
+	// an agent here: whatever that agent may run, a message from muster can ask
+	// it to.
+	CodexSend bool
 	// Codenames is session name → codename (LoadCodenames). A listed session
 	// with one is shown in muster as "<codename>:<active window index>"
 	// (BuildLabels); nil labels nothing, and then no window index is read.
@@ -249,6 +256,8 @@ type Client struct {
 	log *log.Logger
 	// catalog outlives each connection, so its cache does too.
 	catalog *CatalogScanner
+	// codexSending is the Codex conversations a send is under way to.
+	codexSending codexSending
 	// cairn answers arc reads (cfg.Cairn, or an off reader).
 	cairn *CairnReader
 	// arcs is the arcs this host last read for its windows (cairnpush.go);
@@ -582,6 +591,7 @@ func (c *Client) runOnce(ctx context.Context, version int) error {
 	// The same gate: the whole form is sent to a muster that can answer it.
 	hello.OpenCodeForms = conn.openCodeAnswer()
 	hello.OpenCodeSend = conn.openCodeSend()
+	hello.CodexSend = conn.codexSend()
 	hello.ResumeSpawn = conn.resumeSpawn()
 	hello.AgentSpawn = conn.agentSpawnRuntimes()
 	// Claude Code's mode only (ClaudeSkipsPermissions: off as root): the one

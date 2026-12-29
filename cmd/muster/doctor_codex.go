@@ -89,11 +89,8 @@ func (d *doctorRun) codexMCPServers(ctx context.Context, bin string) ([]mcpEntry
 	for _, s := range list {
 		e := mcpEntry{where: s.Name, url: s.Transport.URL, headers: s.Transport.Fixed, off: s.Enabled != nil && !*s.Enabled,
 			secret: s.Transport.Bearer != nil || s.Transport.FromTool != nil}
-		for _, hs := range []map[string]string{s.Transport.Fixed, s.Transport.FromEnv} {
-			for k := range hs {
-				e.secret = e.secret || strings.EqualFold(k, "Authorization")
-			}
-		}
+		fromEnv := mcpEntry{headers: s.Transport.FromEnv}
+		e.secret = e.secret || e.header("Authorization") != "" || fromEnv.header("Authorization") != ""
 		entries = append(entries, e)
 	}
 	return entries, nil
@@ -120,11 +117,11 @@ func (d *doctorRun) checkCodexMCP(ctx context.Context, bin string) {
 		if !mcpURLMatches(e.url, listen) {
 			continue
 		}
-		if why := mcpEntryProblem(e, "Codex", "codex"); why != "" {
+		if why := mcpEntryProblem(e, "codex"); why != "" {
 			problem = "Codex's MCP server " + strconv.Quote(e.where) + " is muster's, but it " + why
 			continue
 		}
-		if fi, err := os.Stat(file); err == nil && fi.Mode().Perm()&0o077 != 0 && fixedSecret(e) {
+		if fi, err := os.Stat(file); err == nil && d.sys.goos != "windows" && fi.Mode().Perm()&0o077 != 0 && e.header("Authorization") != "" {
 			d.add(name, statusFail, "Codex's MCP server "+strconv.Quote(e.where)+" has muster's secret written in "+file+", which others on this machine can read",
 				"`chmod 600 "+shSingleQuote(file)+"`, or "+fix)
 			return
@@ -151,14 +148,4 @@ func (d *doctorRun) checkCodexMCP(ctx context.Context, bin string) {
 		return
 	}
 	d.add(name, statusSkip, "Codex is not set up to use muster's tools, so its sessions cannot ask you questions or read your tasks", fix)
-}
-
-// fixedSecret reports whether e's own text holds an Authorization header.
-func fixedSecret(e mcpEntry) bool {
-	for k := range e.headers {
-		if strings.EqualFold(k, "Authorization") {
-			return true
-		}
-	}
-	return false
 }

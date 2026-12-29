@@ -169,8 +169,8 @@ func (s *Server) toolOfficerItemEnqueue(ctx context.Context, c toolCaller, argum
 			in.Officer, c.asker.MirrorHost, c.asker.MirrorSession)
 	}
 	out := map[string]any{"id": id, "created": created, "requested_by_this_session": mine}
-	if _, _, told := wakeTarget(c.asker.MirrorHost, c.asker.MirrorSession); mine && !told {
-		out["next"] = "muster cannot message a " + sessionRuntimeWord(c.asker.MirrorSession) + " session yet, so it will not tell this one how " +
+	if mine && !s.wakeSends(ctx, c.asker.MirrorHost, c.asker.MirrorSession) {
+		out["next"] = "This host does not send messages to " + sessionRuntimeWord(c.asker.MirrorSession) + " sessions, so muster will not tell this one how " +
 			"your owner decides: read plugin_drafts_list, and the officer hears the decision as usual."
 	}
 	return toolJSON(out)

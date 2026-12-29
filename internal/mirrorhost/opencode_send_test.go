@@ -299,12 +299,7 @@ func TestTheHostRefusesAGatedSendItCannotMake(t *testing.T) {
 			srv.SetStatus("ses_fixtureS", "busy")
 			waitUntil(t, "busy", func() bool { s, _ := src.status("ses_fixtureS"); return s == mirror.StatusBusy })
 		}},
-		{"a slash command", "/review the branch", mirror.PasteRefusalOpenCodeSlash, mirror.PasteRefusedOpenCodeSlashText, true, nil, nil},
-		// Any leading whitespace, and any whitespace after the command.
-		{"a slash command after a space", " /review", mirror.PasteRefusalOpenCodeSlash, mirror.PasteRefusedOpenCodeSlashText, true, nil, nil},
-		{"a slash command after a newline and a tab", "\n\t/review now", mirror.PasteRefusalOpenCodeSlash, mirror.PasteRefusedOpenCodeSlashText, true, nil, nil},
-		{"a slash command after a no-break space", "\u00a0/review now", mirror.PasteRefusalOpenCodeSlash, mirror.PasteRefusedOpenCodeSlashText, true, nil, nil},
-		{"a slash command followed by a tab", "/review\tx", mirror.PasteRefusalOpenCodeSlash, mirror.PasteRefusedOpenCodeSlashText, true, nil, nil},
+		// (A command it can read is run: opencode_command_test.go.)
 		{"a slash command while the commands cannot be read", "/review", mirror.PasteRefusalOpenCodeSlash, "", true, nil, func(srv *opencodetest.Server, _ *OpenCodeSource) {
 			srv.FailCommands(true)
 		}},

@@ -100,7 +100,7 @@ func TestAnOpenCodeSendIsRefusedBeforeTheHost(t *testing.T) {
 	}{
 		{"the host did not advertise it", false, true, "@1", nil, mirror.ErrOpenCodeSendOff, mirror.PasteRefusalOpenCodeOff},
 		{"a title-matched window", true, true, "@2", nil, mirror.ErrOpenCodeUnbound, mirror.PasteRefusalOpenCodeUnbound},
-		{"a busy window", true, true, "@3", nil, mirror.ErrOpenCodeNotIdle, ""},
+		{"a busy window", true, true, "@3", nil, mirror.ErrGatedNotIdle, ""},
 		{"a stale sign-in", true, true, "@1", func() context.Context { return asStaleUser(1) }, mirror.ErrStepUpRequired, ""},
 		{"a read-only host", true, false, "@1", nil, mirror.ErrInteractiveRefused, ""},
 	} {

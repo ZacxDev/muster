@@ -59,6 +59,7 @@ type fakeSystem struct {
 	codexMCP  string // `codex mcp list --json`'s; "" = it fails
 	codexSees int    // how many tools the local endpoint gives Codex
 	claude    bool   // a `claude` on PATH
+	opencode  string // `opencode --version`'s stdout; "" = no `opencode` on PATH
 	who       string // `who`'s stdout (this user is "me")
 	whoErr    bool   // ... and whether it fails
 
@@ -91,6 +92,8 @@ func (f *fakeSystem) sys() doctorSystem {
 				return "/usr/bin/qrencode", nil
 			case name == "claude" && f.claude:
 				return "/usr/bin/claude", nil
+			case name == "opencode" && f.opencode != "":
+				return "/usr/bin/opencode", nil
 			case name == "codex" && f.codex != "":
 				return "/usr/bin/codex", nil
 			case name == "systemctl" && !f.noSystemctl:
@@ -123,6 +126,8 @@ func (f *fakeSystem) sys() doctorSystem {
 					return "", errors.New("exit status 113")
 				}
 				return f.launchctl, nil
+			case "/usr/bin/opencode":
+				return f.opencode + "\n", nil
 			case "/usr/bin/tmux":
 				if f.tmuxV != "" {
 					return f.tmuxV, nil

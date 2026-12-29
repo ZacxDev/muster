@@ -119,10 +119,10 @@ func summarizeRaw(tool, input string, ask *cctranscript.Ask) string {
 		}
 	case askq.ToolName:
 		if ask != nil && len(ask.Questions) > 0 {
-			return firstNonBlankLine(ask.Questions[0].Question)
+			return firstNonBlankLine(redact.Secrets(ask.Questions[0].Question))
 		}
 		if qs, err := askq.ParseInput(json.RawMessage(input)); err == nil && len(qs) > 0 {
-			return firstNonBlankLine(qs[0].Question)
+			return firstNonBlankLine(redact.Secrets(qs[0].Question))
 		}
 	}
 	return toolName(tool)
@@ -178,7 +178,7 @@ func (r *pendingReader) of(path string) *mirror.Pending {
 		return e.p
 	}
 	r.mu.Unlock()
-	lines, _, err := cctranscript.Backfill(f, st.Size(), pendingWindow, mirror.MaxBackfillEvents)
+	lines, _, err := hostText.Backfill(f, st.Size(), pendingWindow, mirror.MaxBackfillEvents)
 	if err != nil {
 		return nil
 	}

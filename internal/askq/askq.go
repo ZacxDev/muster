@@ -368,7 +368,10 @@ type Result struct {
 // outcome: ok only when it has a valid question set and an answers object.
 // Answers are capped, not refused — this is drawing history, not accepting
 // input — and answers to questions the set does not have are dropped.
-func ParseResult(raw json.RawMessage) (Result, bool) {
+func ParseResult(raw json.RawMessage) (Result, bool) { return ParseResultWith(raw, capText) }
+
+// ParseResultWith is ParseResult with each answer cut to MaxAnswer by shorten.
+func ParseResultWith(raw json.RawMessage, shorten func(s string, n int) string) (Result, bool) {
 	var r struct {
 		Questions json.RawMessage   `json:"questions"`
 		Answers   map[string]string `json:"answers"`
@@ -383,7 +386,7 @@ func ParseResult(raw json.RawMessage) (Result, bool) {
 	out := Result{Questions: qs, Answers: map[string]string{}}
 	for _, q := range qs {
 		if a, ok := r.Answers[q.Question]; ok {
-			out.Answers[q.Question] = capText(a, MaxAnswer)
+			out.Answers[q.Question] = shorten(a, MaxAnswer)
 		}
 	}
 	return out, true

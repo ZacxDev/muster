@@ -63,7 +63,22 @@ type Content struct {
 
 // ToolState is a tool call's state: streaming (Input is the raw text so far),
 // running, completed or error (Input an object).
+//
+// Content and Error are its result: what the model was shown (completed; an
+// error may have some too), and why it failed. Checked at v2.6.7
+// (packages/schema/src/session-message.ts, tool.ts).
 type ToolState struct {
-	Status string          `json:"status,omitempty"`
-	Input  json.RawMessage `json:"input,omitempty"`
+	Status  string          `json:"status,omitempty"`
+	Input   json.RawMessage `json:"input,omitempty"`
+	Content []ToolContent   `json:"content,omitempty"`
+	Error   json.RawMessage `json:"error,omitempty"`
+}
+
+// ToolContent is one item of a tool's result: text, or a file (its uri often
+// a data: URL holding the file itself).
+type ToolContent struct {
+	Type string `json:"type"`
+	Text string `json:"text,omitempty"`
+	URI  string `json:"uri,omitempty"`
+	Mime string `json:"mime,omitempty"`
 }

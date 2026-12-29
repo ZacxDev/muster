@@ -3210,6 +3210,11 @@ func answerDeliveryText(a attention.Ask, who string, proposal bool) (string, boo
 	case attention.DeliveryUnconfirmed:
 		return "Delivery failed: " + firstNonBlank(a.DeliveryDetail, "unknown") + ".", true
 	case attention.DeliveryPull:
+		if rt, _, named := mirror.AgentMCPCaller(a.Asker.MirrorSession); named {
+			// With a wake the card has the wake's line instead (session_wake.go).
+			return "Not sent to " + who + ": sending messages to " + rt.Kind + " from muster is not turned on for its computer. " +
+				"It gets your answer when it next checks for it.", false
+		}
 		return "Waiting for " + who + " to read it: a mirrored session reads its answer itself (attention_wait); muster does not type into it.", false
 	}
 	if a.Asker.System {

@@ -25,23 +25,26 @@ type mcpEntry struct {
 	secret bool
 }
 
-// mcpEntryProblem is why e, which names muster's endpoint, does not work for the
-// CLI called name, whose X-Muster-Client value is client; "" when nothing here says
-// so. It never quotes a header: one can hold the secret itself.
-func mcpEntryProblem(e mcpEntry, name, client string) string {
-	got := ""
+// header is e's fixed header name, "" for none.
+func (e mcpEntry) header(name string) string {
 	for k, v := range e.headers {
-		if strings.EqualFold(k, "X-Muster-Client") {
-			got = strings.TrimSpace(v)
+		if strings.EqualFold(k, name) {
+			return strings.TrimSpace(v)
 		}
 	}
+	return ""
+}
+
+// mcpEntryProblem is why e, which names muster's endpoint, does not work for the
+// CLI whose X-Muster-Client value is client; "" when nothing here says so. It never quotes a header: one can hold the secret itself.
+func mcpEntryProblem(e mcpEntry, client string) string {
 	switch {
 	case e.off:
 		return "is turned off"
-	case !strings.EqualFold(got, client):
-		return "lacks the header X-Muster-Client: " + client + ", so muster cannot tell which " + name + " session is calling"
+	case !strings.EqualFold(e.header("X-Muster-Client"), client):
+		return "lacks the header X-Muster-Client: " + client + ", so muster cannot tell which session is calling"
 	case !e.secret:
-		return "sends no secret (an Authorization header), so every call is refused"
+		return "sends no secret (its Authorization header is missing), so every call is refused"
 	}
 	return ""
 }

@@ -20,7 +20,9 @@ import (
 // Several session files (a subagent's beside its root's) are parted by a ";".
 // The fake plays tmux and the process (the pane, its title, the session file the
 // TUI holds open). The binding, the status and the rendered view are the host's
-// own, over the synthetic session file the spec writes.
+// own, over the synthetic session file the spec writes. MUSTER_MIRROR_E2E_CODEX_PROC
+// is a proc filesystem root whose process 1 is that TUI (its exe and environ): what
+// a send to it runs.
 var (
 	e2eCodexOnce sync.Once
 	e2eCodex     *mirrorhost.CodexSource
@@ -50,6 +52,7 @@ func codexWindowsE2E() []mirrorhost.WindowInfo {
 		}
 		pane := windowFakePane(f[0], f[1])
 		ap := mirrorhost.ResolveCodexPane(e2eCodex, pane, 0, f[6], files)
+		ap.Codex.Proc = os.Getenv("MUSTER_MIRROR_E2E_CODEX_PROC")
 		out = append(out, mirrorhost.WindowInfo{Session: f[0], ID: f[1], Index: index, Active: f[3] == "1", Command: "codex",
 			Activity: activity, Pane: pane, PanePID: 1, Agent: &ap})
 	}

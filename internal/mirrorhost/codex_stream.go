@@ -139,7 +139,7 @@ func (h *hostSide) codexTail(ctx context.Context, m mirror.Msg) error {
 		if resumeGen != "" && resumeGen == p.Gen && resumeOff > 0 && resumeOff <= st.Size() {
 			// The state is read up to the resume point alone: poll folds what
 			// follows, and folding a line twice would count it twice.
-			w = codexhost.NewFollower(meta)
+			w = codexhost.NewFollower(meta, redactText)
 			_, next, err := w.Backfill(f, resumeOff, mirror.BackfillWindow, mirror.MaxBackfillEvents)
 			if err != nil {
 				return err
@@ -153,7 +153,7 @@ func (h *hostSide) codexTail(ctx context.Context, m mirror.Msg) error {
 			}
 			// Not a line end of this file: the offset is another's.
 		}
-		w = codexhost.NewFollower(meta)
+		w = codexhost.NewFollower(meta, redactText)
 		lines, next, err := w.Backfill(f, st.Size(), mirror.BackfillWindow, mirror.MaxBackfillEvents)
 		if err != nil {
 			return err
@@ -164,7 +164,8 @@ func (h *hostSide) codexTail(ctx context.Context, m mirror.Msg) error {
 			lines = append([]cctranscript.Line{{Events: []cctranscript.Event{{Kind: cctranscript.KindNotice, Notice: cctranscript.NoticeCodex,
 				Text: CodexContinuedText}}}}, lines...)
 		}
-		// 🔴 Redacted before it is framed (redact_stream.go).
+		// 🔴 Redacted by codexhost before it was cut, and again here as every
+		// view's lines are.
 		redactLines(lines)
 		o.mark("redact")
 		batches := mirror.BatchLines(lines, next)
@@ -184,7 +185,7 @@ func (h *hostSide) codexTail(ctx context.Context, m mirror.Msg) error {
 			return err
 		}
 		// ⚠ A FAILED SCAN COSTS THE INDEX, NOT THE VIEW, as for Claude Code.
-		refs, err := codexhost.Prompts(f, next, meta)
+		refs, err := codexhost.Prompts(f, next, meta, redactText)
 		if err != nil {
 			h.c.log.Printf("muster-mirror: watch %q: index the prompts: %v", m.Session, err)
 			return nil
@@ -222,7 +223,8 @@ func (h *hostSide) codexTail(ctx context.Context, m mirror.Msg) error {
 			if next == off {
 				break // a partial line: the rest arrives on a later poll
 			}
-			// 🔴 Redacted before it is framed (redact_stream.go).
+			// 🔴 Redacted by codexhost before it was cut, and again here as every
+			// view's lines are.
 			redactLines(lines)
 			batches := mirror.BatchLines(lines, off)
 			off = next

@@ -106,8 +106,8 @@ type doctorCheck struct {
 }
 
 // doctorChecks is the checks every machine gets, in the order they run and
-// print; codexChecks (doctor_codex.go) follow on one with Codex. The names are
-// what --skip takes.
+// print; openCodeChecks (doctor_opencode.go) and codexChecks (doctor_codex.go)
+// follow on one with opencode or Codex. The names are what --skip takes.
 var doctorChecks = []string{
 	"server", "manifest", "hook-token", "database", "mirror-hosts", "this-host",
 	"mirror-service", "tmux", "sign-in", "push", "dictation", "features", "officers",
@@ -270,6 +270,7 @@ never fails the run. The human report and the QR code go to stderr; stdout is
 one JSON document of the checks (send it to /dev/null to read only the report).
 
 Checks: ` + strings.Join(doctorChecks, ", ") + `.
+On a machine with opencode, also: ` + strings.Join(openCodeChecks, ", ") + `.
 On a machine with Codex, also: ` + strings.Join(codexChecks, ", ") + `.
 
 On the machine running the server, pass --deploy-env with the compose .env
@@ -291,7 +292,7 @@ server, with that token, whether it holds a connection from this machine.`,
 	cmd.Flags().StringVar(&unit, "mirror-unit", defaultMirrorUnit, "the systemd user unit muster-mirror runs as (Linux)")
 	cmd.Flags().StringVar(&label, "mirror-label", defaultMirrorLabel, "the launchd label muster-mirror runs as (macOS)")
 	cmd.Flags().StringVar(&mirrorEnv, "mirror-env", defaultMirrorEnv, "muster-mirror's settings file (INSTALL.md writes it): where its token file is")
-	cmd.Flags().StringSliceVar(&skip, "skip", nil, "checks to skip, comma-separated (one of: "+strings.Join(slices.Concat(doctorChecks, codexChecks), ", ")+")")
+	cmd.Flags().StringSliceVar(&skip, "skip", nil, "checks to skip, comma-separated (one of: "+strings.Join(slices.Concat(doctorChecks, openCodeChecks, codexChecks), ", ")+")")
 	return cmd
 }
 
@@ -300,7 +301,7 @@ func (a *app) runDoctor(ctx context.Context, deployEnv, unit, label, mirrorEnv s
 	for _, s := range skip {
 		s = strings.TrimSpace(s)
 		if !isDoctorCheck(s) {
-			return failf(exitUsage, "--skip %q: not a check (one of: %s)", s, strings.Join(slices.Concat(doctorChecks, codexChecks), ", "))
+			return failf(exitUsage, "--skip %q: not a check (one of: %s)", s, strings.Join(slices.Concat(doctorChecks, openCodeChecks, codexChecks), ", "))
 		}
 		d.skip[s] = true
 	}
@@ -337,6 +338,7 @@ func (a *app) runDoctor(ctx context.Context, deployEnv, unit, label, mirrorEnv s
 	d.checkAskHook()
 	d.checkUsagePing()
 	d.checkErrorReports()
+	d.checkOpenCode(ctx)
 	d.checkCodex(ctx)
 
 	failed := d.print()
@@ -353,7 +355,7 @@ func (a *app) runDoctor(ctx context.Context, deployEnv, unit, label, mirrorEnv s
 }
 
 func isDoctorCheck(name string) bool {
-	return slices.Contains(doctorChecks, name) || slices.Contains(codexChecks, name)
+	return slices.Contains(slices.Concat(doctorChecks, openCodeChecks, codexChecks), name)
 }
 
 // resolve is the CLI's own config resolution, with the deploy env file ABOVE

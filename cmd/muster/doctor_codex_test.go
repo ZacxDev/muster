@@ -47,7 +47,7 @@ func TestDoctorCodexsEntry(t *testing.T) {
 	}{
 		"all set up":              {codexServers(codexURL, "true", codexGoodHeaders), 28, statusPass, `Codex has muster's tools (its MCP server "muster")`},
 		"the secret from the env": {codexServers("http://localhost:47823/mcp", "true", `"http_headers":{"x-muster-client":"codex"},"bearer_token_env_var":"S"`), 28, statusPass, "Codex has muster's tools"},
-		"no marker":               {codexServers(codexURL, "true", `"http_headers_helper":"<redacted>"`), 28, statusFail, "lacks the header X-Muster-Client: codex, so muster cannot tell which Codex session is calling"},
+		"no marker":               {codexServers(codexURL, "true", `"http_headers_helper":"<redacted>"`), 28, statusFail, "lacks the header X-Muster-Client: codex, so muster cannot tell which session is calling"},
 		"opencode's marker":       {codexServers(codexURL, "true", `"http_headers":{"X-Muster-Client":"opencode"},"http_headers_helper":"<redacted>"`), 28, statusFail, "lacks the header X-Muster-Client: codex"},
 		"no secret":               {codexServers(codexURL, "true", `"http_headers":{"X-Muster-Client":"codex"}`), 28, statusFail, "sends no secret"},
 		"turned off":              {codexServers(codexURL, "false", codexGoodHeaders), 28, statusFail, "is turned off"},
@@ -94,7 +94,7 @@ func TestDoctorCodexNeverPrintsASecretFromItsConfig(t *testing.T) {
 }
 
 // TestTheCodexEntryIsTheOneTheDocsHave: what doctor prints is what INSTALL.md and
-// docs/mirroring.md tell a person to write, for the same address and secret file, and
+// docs/mirroring.md tell a person to write, and
 // it holds no secret.
 func TestTheCodexEntryIsTheOneTheDocsHave(t *testing.T) {
 	const want = `[mcp_servers.muster]
@@ -105,7 +105,8 @@ tool_timeout_sec = 660`
 	if got := codexMCPEntry("127.0.0.1:47823", "<path>"); got != want {
 		t.Errorf("doctor's entry:\n%s\nwant\n%s", got, want)
 	}
-	for _, f := range []string{"INSTALL.md", filepath.Join("docs", "mirroring.md")} {
+	// INSTALL.md leaves the address to doctor, which knows it.
+	for f, want := range map[string]string{"INSTALL.md": strings.Replace(want, "127.0.0.1:47823", "<address>", 1), filepath.Join("docs", "mirroring.md"): want} {
 		b, err := os.ReadFile(filepath.Join("..", "..", f))
 		if err != nil {
 			t.Fatal(err)

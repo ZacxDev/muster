@@ -76,6 +76,13 @@ func (f *fakeProc) open(pid, n int, path string) {
 	must(f.t, os.Symlink(path, filepath.Join(dir, fmt.Sprint(n))))
 }
 
+// stopped marks pid, on pts ctty, as stopped by Ctrl-Z.
+func (f *fakeProc) stopped(pid, ppid int, comm string, ctty int) {
+	f.t.Helper()
+	stat := fmt.Sprintf("%d (%s) T %d %d %d %d -1 4194560 0 0 0 0 0 0 0 0 20 0 1 0 100 0 0", pid, comm, ppid, pid, pid, ttyNrOf(ctty))
+	must(f.t, os.WriteFile(filepath.Join(f.root, fmt.Sprint(pid), "stat"), []byte(stat), 0o644))
+}
+
 // locateCodex is what codexRuntime finds in the one pane %1 (root process 10
 // on pts 1) whose title is title.
 func locateCodex(proc *fakeProc, title string) map[string]AgentPane {
@@ -397,6 +404,15 @@ func TestTheGuardMatchesACodexTUIOnThePanesTerminal(t *testing.T) {
 			f.term(42, 41, "codex", 1, "pipe:[7]", "codex", "mcp-server")
 			f.term(43, 41, "codex", 1, "/dev/null", "codex", "exec", "x")
 		}, 0, ""},
+		{"a TUI stopped at the shell, Claude Code started after it", func(f *fakeProc) {
+			f.term(71, 10, "codex", 1, ptsOf(1), "codex")
+			f.stopped(71, 10, "codex", 1)
+			f.term(72, 10, "claude", 1, ptsOf(1), "claude")
+		}, 0, ""},
+		{"an opencode stopped at the shell still refuses", func(f *fakeProc) {
+			f.term(81, 10, "opencode", 1, ptsOf(1), "opencode")
+			f.stopped(81, 10, "opencode", 1)
+		}, 81, "opencode"},
 		{"a multiplexer below the TUI", func(f *fakeProc) {
 			f.term(51, 10, "codex", 1, ptsOf(1), "codex")
 			f.term(52, 51, "tmux: client", 1, ptsOf(1), "tmux", "attach")
@@ -454,7 +470,9 @@ func TestOnlyTheTerminalViewTypesIntoACodexPane(t *testing.T) {
 		{mirror.Msg{Type: mirror.TypePaste, Window: "@2", Text: "terminal", AnyPane: true}, "", ""},
 		{mirror.Msg{Type: mirror.TypePaste, Window: "@3", Text: "rendered"}, "", ""},
 		{mirror.Msg{Type: mirror.TypePaste, Window: "@1", Text: "no"}, refused, "codex"},
-		{mirror.Msg{Type: mirror.TypePaste, Window: "@1", Text: "no", Runtime: "codex"}, refused, "codex"},
+		// The gated send, on a host that did not turn it on.
+		{mirror.Msg{Type: mirror.TypePaste, Window: "@1", Text: "no", Runtime: "codex"},
+			"Not sent: replying to Codex from muster is not turned on for this computer. Type it in the terminal.", "codex-off"},
 		{mirror.Msg{Type: mirror.TypePaste, Window: "@2", Text: "no"}, refused, "codex"},
 		{mirror.Msg{Type: mirror.TypeAnswer, Window: "@2", Ask: ask}, refused, ""},
 	} {

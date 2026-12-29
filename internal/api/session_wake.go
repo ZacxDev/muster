@@ -96,7 +96,9 @@ import (
 //
 // A TEAM's sessions get no wakes in this phase (their queue is the team's, gated
 // on who queued; a wake has no person behind it), and neither does a
-// session of another runtime until its RuntimeSpec.Wakes is on (wakeTarget).
+// session of a runtime reached by its host's own gated send (opencode, Codex)
+// while its host has that send off (wakeSends): it reads the answer itself, with
+// attention_wait, and the card says so.
 // ---------------------------------------------------------------------------
 
 // wakeGiveUp is how long a wake may wait for its window (since it was queued
@@ -153,9 +155,8 @@ func mirrorCallerRef(host, session string) (string, string, bool) {
 }
 
 // wakeTarget is mirrorCallerRef for a session muster types its own lines into
-// (mirror.RuntimeSpec.Wakes: Claude Code), ok false otherwise. A session it does
-// not reach learns its answer from attention_wait, which returns it whenever it
-// is called.
+// (mirror.RuntimeSpec.Wakes), ok false otherwise. Whether its host sends there
+// at all is wakeSends'.
 func wakeTarget(host, session string) (string, string, bool) {
 	rt, _, named := mirror.AgentMCPCaller(session)
 	if named && !rt.Wakes {
@@ -610,7 +611,7 @@ func (s *Server) fileWake(ctx context.Context, owner int64, n sessionwake.New) b
 
 // fileWakeRow is fileWake, with the row it filed.
 func (s *Server) fileWakeRow(ctx context.Context, owner int64, n sessionwake.New) (sessionwake.Wake, bool) {
-	if !s.wakeReaches(ctx, owner, n.Host) {
+	if !s.wakeReaches(ctx, owner, n.Host, n.Session) {
 		return sessionwake.Wake{}, false
 	}
 	octx := s.queuedPrincipal(context.WithoutCancel(ctx), owner)
@@ -631,8 +632,8 @@ func (s *Server) fileWakeRow(ctx context.Context, owner int64, n sessionwake.New
 
 // wakeReaches reports whether a wake for owner's session on host would be
 // filed at all (fileWake's first rule): this server delivers wakes, owner is a
-// user (not a team), and host mirrors here.
-func (s *Server) wakeReaches(ctx context.Context, owner int64, host string) bool {
+// user (not a team), host mirrors here and sends to a session of that runtime.
+func (s *Server) wakeReaches(ctx context.Context, owner int64, host, session string) bool {
 	if !s.wakesOn() || owner <= 0 {
 		return false
 	}
@@ -640,7 +641,24 @@ func (s *Server) wakeReaches(ctx context.Context, owner int64, host string) bool
 	if team, err := s.sendQueueOwnerIsTeam(octx, owner); err != nil || team {
 		return false
 	}
-	return s.wakeHostHere(octx, host)
+	return s.wakeHostHere(octx, host) && s.wakeSends(octx, host, session)
+}
+
+// wakeSends reports whether host sends messages to a session of session's
+// runtime: any host to Claude Code, and to a runtime with a gated send only one
+// that turned it on. A host that is offline is not known to have it off, so its
+// wake is filed and waits, saying why (wakeWindow).
+func (s *Server) wakeSends(ctx context.Context, host, session string) bool {
+	rt, _, named := mirror.AgentMCPCaller(session)
+	if !named || !rt.GatedSend {
+		return true
+	}
+	for _, h := range s.ext.Mirror.Hosts(ctx) {
+		if h.Host == host && h.Online {
+			return h.SendsOn(rt)
+		}
+	}
+	return true
 }
 
 // wakeHostHere reports whether host mirrors its sessions to THIS muster: it
@@ -822,7 +840,7 @@ const (
 	wakeWaitNoWindow = "no window shows the session now"
 	wakeWaitOffline  = "the session's host is offline"
 	wakeWaitReadOnly = "the session's host takes no messages from muster (it runs without -interactive)"
-	wakeWaitNoStatus = "the session's host cannot tell muster whether Claude Code is busy"
+	wakeWaitNoStatus = "the session's host cannot tell muster whether it is busy"
 	wakeWaitQueue    = "it could not be queued"
 )
 
@@ -845,6 +863,11 @@ func (s *Server) wakeWindow(ctx context.Context, w sessionwake.Wake) (mirror.Ses
 				return mirror.SessionView{}, wakeWaitReadOnly
 			case !h.StatusReport:
 				return mirror.SessionView{}, wakeWaitNoStatus
+			}
+			// The gated send's own rule, in its words: the host has it off, or
+			// cannot be sure which conversation the window shows.
+			if why := mirror.SendBlocked(h, e); why != "" {
+				return mirror.SessionView{}, strings.TrimSuffix(strings.TrimPrefix(why, "Not sent: "), ".")
 			}
 			return e, ""
 		}

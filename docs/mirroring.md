@@ -906,6 +906,9 @@ first message, so the window still shows the earlier one. When the pane's title
 names another conversation, or none though this one has a name, the view says it
 may be out of date.
 
+Codex shortens a long name in the title to 48 characters; the host reads such a
+title by its start.
+
 **The Rendered view** follows that session file: your messages, the replies,
 each finished command, patch, MCP call and web search, and the errors a turn
 ended in. What Codex is running this moment is listed under the conversation
@@ -914,7 +917,8 @@ became. A subagent shows as the calls that started and messaged it, not as a
 card. A conversation Codex continued in a new file starts there and says so.
 
 - **Busy, idle** and since when come from the file. A turn left open by a Codex
-  that was killed counts as idle once another one runs in the pane.
+  that was killed counts as idle once another one runs in the pane. ⚠ Resumed
+  from inside a Codex that was already running, it reads busy until its next turn.
 - **Waiting** comes from the pane's title (`[ ! ] Action Required`). It is in
   Asks and pushed as a Claude Code prompt is, with the command and the reason
   Codex gave on the page, and only "Command" in the push. Answer it in the
@@ -928,11 +932,67 @@ card. A conversation Codex continued in a new file starts there and says so.
 
 Its session can use [muster's tools](#codex-and-musters-tools).
 
-muster does not send to Codex yet: the view's message box is off. The Terminal
-view's box types into it as into any program, and muster refuses every other way
-of typing into one, a Claude Code send into a pane with Codex in front of it
-included: "Not sent from here: Codex runs in this pane…". On a host with no
-`/proc` (macOS), Codex is not recognised.
+The Rendered view's message box sends to Codex when its host turned that on
+([below](#sending-to-codex)). The Terminal view's box types into it as into any
+program, and muster refuses every other way of typing into one, a Claude Code
+send into a pane with Codex in front of it included: "Not sent from here: Codex
+runs in this pane…". On a host with no `/proc` (macOS), Codex is not recognised.
+
+#### Sending to Codex
+
+A message is handed to Codex's own queue (`codex queue`), never typed, and the
+Codex in the window takes it as its next turn, whether you started that Codex by
+hand or not. It is sent when all of these hold, each checked by the host at the
+moment of sending (most by muster too, before):
+
+- the host's muster-mirror runs with `-interactive` and `-codex-send`
+  (`MUSTER_MIRROR_CODEX_SEND`, off by default);
+- the window shows the conversation the message was **written for**: the one your
+  Rendered view showed when you typed or queued it;
+- the host is **sure** the window shows it: the window's title names it, and no
+  other conversation that Codex has loaded has the same name. The host knows
+  which are loaded from the locks Codex holds on them, so a closed conversation
+  with the same name does not matter. (A Codex that holds no such locks is judged
+  against every conversation it ever named);
+- Codex is idle, and not waiting on an approval;
+- your sign-in is fresh, as for every send.
+
+What is refused, and what you read:
+
+| when | "Not sent: …" |
+|---|---|
+| the host did not turn it on | replying to Codex from muster is not turned on for this computer |
+| after `/new`, until the new conversation's first message; or the title names another conversation | this Codex window seems to be showing a newer conversation than this one |
+| the title does not name the conversation: it has no name yet, your Codex's title leaves the name out, or a loaded one has the same name | muster can't be sure this Codex window still shows this conversation |
+| the window moved to another conversation since you wrote it | this Codex window shows another conversation now |
+| Codex is working, or waiting for you | Codex is working. Queue it instead / Codex is waiting for you |
+| the message starts like a Codex command (`/compact`, `/review`) | that starts like a Codex command. Codex would hand it to the model as text. A path (`/etc/hosts`, or a directory such as `/tmp`) is no command |
+| the message holds what looks like a password or a key | other users of that computer could read it on its way to Codex |
+| the window's Codex has no queue command | the Codex running in this window does not take messages from muster |
+| the host could not read the window's process, or it is not its own user's | muster could not check the Codex running in this window |
+
+⚠ **`codex queue` takes a message only on its command line**, which every user of
+that machine can read while it runs (under a second). Leave `-codex-send` off
+where others you do not trust have accounts. An attachment's link is on that line
+too: it opens that one file until it expires.
+
+The host runs the very program the window's process runs, so a Codex started
+before an update gets the message from its own version; nothing is looked up on
+the `PATH`.
+
+**Sent** means Codex took the message *and* it is in the conversation. When either
+is missing after 15 seconds the message is **Not confirmed**: Codex may still hold
+it and run it later. ⚠ Unlike opencode, Codex cannot tell a repeat from a new
+message, so muster never tries again by itself, and **Send again** can make it run
+twice: look at the conversation first.
+
+**A busy Codex.** Codex would keep a message for its next turn itself. muster
+keeps it in its own queue instead and hands it over once Codex is idle, so you can
+still edit or cancel it here, and the queue's usage-limit and failure holds apply
+as they do to every other session.
+
+Queue, the pending bubble, attachments and dictation work as for Claude Code
+([sending](sending-and-step-up.md)).
 
 ### Codex and muster's tools
 
@@ -1041,7 +1101,9 @@ with `--standalone` or `--server` runs on another server and is never matched.
 
 The window opens a **rendered view**: the session's prompts,
 the agent's replies, and each tool call by its name and target (the command,
-the file). It never shows a tool's input or output, nor the model's reasoning.
+the file). Opening a tool's row shows its input and output, cut to the same
+sizes as in a Claude Code view (2 KiB and 4 KiB) and with anything that looks
+like a secret replaced on the host first. The model's reasoning is never shown.
 The view opens with a row naming the session in plain words: "muster started
 this opencode session" for a pane the launcher bound, or "Showing “<its
 title>”" for a pane found by its title. Opening the row says how it was found:
@@ -1111,9 +1173,21 @@ Send, Queue and the optimistic pending bubble work as for Claude Code
 ([sending](sending-and-step-up.md)), and so do attachments (each a line with a
 signed link, as for Claude Code) and dictation. A message muster could not
 confirm is **Not confirmed**, and its **Send again** posts the same opencode
-message id, which opencode admits once. A message whose first word is one of
-opencode's slash commands (`/review`, `/init`, …) is refused: sent as a
-message, the model would read it as text. Type it in the terminal.
+message id, which opencode admits once.
+
+**opencode's slash commands** (`/review`, `/init`, your own) work from the
+message box. Typing `/` lists the commands opencode itself has for the
+session's directory, never Claude Code's; one in a sub-directory
+(`/git/commit`) is not listed but runs when typed. A message whose first word
+is one of them runs that command, with the rest as its arguments, after the
+same checks as any message. The session then shows the prompt the command
+wrote, not the words you typed. 🔴 A command has no id opencode could recognise
+a repeat by, so one that opencode did not confirm, or that failed part way, is
+**Not confirmed** and muster never runs it again by itself: check the session
+first, because **Send again** runs it a second time. While opencode's command
+list cannot be read, a message starting with `/` is refused rather than handed
+to the model as text (a path, `/etc/hosts …`, is still sent). A host whose
+muster-mirror predates this shows no list and refuses the command.
 
 **`muster-mirror opencode [flags] [<directory>]`** starts the opencode TUI
 inside tmux on a session it names: a new one it creates first (so you can send

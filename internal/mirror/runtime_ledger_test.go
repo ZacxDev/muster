@@ -150,8 +150,11 @@ func TestEveryPlaceThatNamesARuntimeIsListed(t *testing.T) {
 		"internal/api/view_chief.go Server.sessionSubject ×1",
 		"internal/cmd/host/opencode_list.go printOpenCode ×1",
 		"internal/mirror/agentstate.go Hub.AgentState ×1",
-		// The host view's opencode flags: OpenCodeAnswer and OpenCodeSend.
-		"internal/mirror/hub.go Hub.Hosts ×2",
+		// The `/` menu of an entry that names no runtime is Claude Code's, which
+		// the wire never names; every other runtime's comes from its spec.
+		"internal/mirror/catalog_runtime.go SessionView.MenuSpec ×1",
+		// The host view's flags: OpenCodeAnswer, OpenCodeSend and CodexSend.
+		"internal/mirror/hub.go Hub.Hosts ×3",
 		"internal/mirror/hub.go hostConn.target ×1",
 		"internal/mirror/hub.go hostConn.targetRuntime ×1",
 		"internal/mirror/opencode_answer.go Hub.AnswerOpenCodeAsk ×2",
@@ -177,6 +180,8 @@ func TestEveryPlaceThatNamesARuntimeIsListed(t *testing.T) {
 		// checking the window is Codex's NOW (codex_stream.go).
 		"internal/mirrorhost/codex.go CodexSource.resolve ×1",
 		"internal/mirrorhost/codex.go codexRuntime.Name ×1",
+		// The gated send checking the window is Codex's NOW (codex_send.go).
+		"internal/mirrorhost/codex_send.go hostSide.deliverCodex ×1",
 		"internal/mirrorhost/codex_stream.go hostSide.codexWindow ×1",
 		"internal/mirrorhost/opencode.go ResolveOpenCodePaneStarted ×1",
 		"internal/mirrorhost/opencode.go openCodeRuntime.LocatePanes ×1",

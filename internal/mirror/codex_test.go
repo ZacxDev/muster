@@ -2,7 +2,6 @@ package mirror_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -11,18 +10,21 @@ import (
 
 const cxThread = "01900000-0000-7000-8000-00000000000a"
 
-// TestCodexsRuntimeEntry pins what muster says of Codex today: viewed, and what
-// it waits on read, but never sent to, and no ask of it answered. The wiring
-// that adds one changes this with it.
+// TestCodexsRuntimeEntry pins what muster says of Codex today: viewed, sent to
+// through its host's gated send alone, and what it waits on read, but no ask of
+// it answered. The wiring that adds one changes this with it.
 func TestCodexsRuntimeEntry(t *testing.T) {
 	r, ok := mirror.LookupRuntime("codex")
 	if !ok || r.Name != "codex" || r.Kind != "Codex" || !r.OnWire || r.KeyPrefix != "codex:" || !r.ViewNeedsSession {
 		t.Fatalf("Codex's entry: %+v", r)
 	}
-	if r.Caps != (mirror.Capabilities{View: true, Prompts: true}) || !r.TurnErrors || !r.LastMessage || r.NoSend == nil {
+	if r.Caps != (mirror.Capabilities{View: true, Send: true, Prompts: true}) || !r.TurnErrors || !r.LastMessage {
 		t.Fatalf("Codex's capabilities: %+v", r)
 	}
-	if r.GatedSend || r.PendingNamesAsk || r.Answers != nil || r.Sends != nil || r.ShownRefusal != nil {
+	if !r.GatedSend || r.PasteTimeout <= 0 || !r.Sends(mirror.Msg{CodexSend: true}) || r.Sends(mirror.Msg{OpenCodeSend: true, Interactive: true, PanePaste: true}) {
+		t.Fatalf("Codex's send is not its host's own, read from CodexSend alone: %+v", r)
+	}
+	if r.PendingNamesAsk || r.Answers != nil {
 		t.Fatalf("Codex claims something muster cannot do yet: %+v", r)
 	}
 	for key, want := range map[string]bool{"codex:" + cxThread: true, "codex:": false, "codex:a b": false, "Codex:" + cxThread: false} {
@@ -36,12 +38,12 @@ func TestCodexsRuntimeEntry(t *testing.T) {
 }
 
 // TestACodexWindowOnTheList: a Codex window keeps its runtime, session, status,
-// turn error, last message and what it waits on, in words. A send is stripped. It
-// is its session's MCP caller, is listed as "Codex", and opens in its rendered view once its session
+// turn error, last message and what it waits on, in words, and how it is
+// bound. It is its session's MCP caller, is listed as "Codex", and opens in its rendered view once its session
 // is known, else in the terminal, which says why.
 func TestACodexWindowOnTheList(t *testing.T) {
 	ws := mirror.NormalizeWindows([]mirror.Window{
-		{Session: "s", ID: "@1", Command: "codex", Runtime: "codex", AgentSession: cxThread, AgentSend: true, AgentBind: mirror.AgentBindVerified,
+		{Session: "s", ID: "@1", Command: "codex", Runtime: "codex", AgentSession: cxThread, AgentBind: mirror.AgentBindVerified,
 			Claude: true, ClaudeSession: "abc", Status: "waiting", StatusSince: 5, LastMessage: 1767225661, AgentNote: "beside its view",
 			Pending: &mirror.Pending{Summary: "Command: ls", Tool: "Command", Last: "Why."}},
 		{Session: "s", ID: "@2", Index: 1, Command: "codex", Runtime: "codex", AgentNote: "why not"},
@@ -53,7 +55,7 @@ func TestACodexWindowOnTheList(t *testing.T) {
 		t.Fatalf("%+v", ws)
 	}
 	w := ws[0]
-	if w.Claude || w.ClaudeSession != "" || w.AgentRuntime() != "codex" || w.SessionKey() != "codex:"+cxThread || w.AgentSend || w.AgentBind != "" ||
+	if w.Claude || w.ClaudeSession != "" || w.AgentRuntime() != "codex" || w.SessionKey() != "codex:"+cxThread || w.AgentSend || w.AgentBind != "verified" ||
 		w.Status != "waiting" || w.StatusSince != 5 || w.CardActivity() != 1767225660 {
 		t.Errorf("bound: %+v", w)
 	}
@@ -88,10 +90,9 @@ func TestACodexWindowOnTheList(t *testing.T) {
 	}
 }
 
-// TestARenderedSendToCodexIsRefusedBeforeTheHost: the hub refuses a
-// rendered-view send to a Codex window in the Codex words, asking the host
-// nothing, while the Terminal view's paste reaches it.
-func TestARenderedSendToCodexIsRefusedBeforeTheHost(t *testing.T) {
+// TestATerminalPasteReachesACodexWindow: the Terminal view's box is no gated
+// send: it goes to any host that takes one, whatever runs in the window.
+func TestATerminalPasteReachesACodexWindow(t *testing.T) {
 	r := newRig(t)
 	ctx, cancel := context.WithTimeout(asUser(1), 5*time.Second)
 	defer cancel()
@@ -100,18 +101,10 @@ func TestARenderedSendToCodexIsRefusedBeforeTheHost(t *testing.T) {
 		`{"session":"work","id":"@1","index":0,"active":true,"command":"codex","runtime":"codex","agentSession":"`+cxThread+`"}]}`,
 		func(mirror.Msg) mirror.Msg { return mirror.Msg{} })
 	r.online(t, 1, "ws", "work")
-	err := r.svc.PasteWindow(ctx, "ws", "work", "@1", "no", mirror.PasteClaude)
-	var pr *mirror.PasteRefusedError
-	if !errors.As(err, &pr) || !errors.Is(err, mirror.ErrCodexNoSend) || mirror.PasteGuardRefusal(err) != "codex" || pr.Why != mirror.PasteRefusedCodexText {
-		t.Fatalf("a rendered send = %v; want the Codex refusal", err)
-	}
-	if n := len(h.got()); n != 0 {
-		t.Fatalf("the refused send reached the host (%d pastes)", n)
-	}
 	if err := r.svc.PasteWindow(ctx, "ws", "work", "@1", "yes", mirror.PasteActivePane); err != nil {
 		t.Fatalf("the Terminal view's paste: %v", err)
 	}
-	if ms := h.got(); len(ms) != 1 || !ms[0].AnyPane || ms[0].Text != "yes" || ms[0].Window != "@1" {
+	if ms := h.got(); len(ms) != 1 || !ms[0].AnyPane || ms[0].Runtime != "" || ms[0].Text != "yes" || ms[0].Window != "@1" {
 		t.Fatalf("the host was sent %+v", ms)
 	}
 }

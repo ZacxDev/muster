@@ -231,8 +231,7 @@ func TestACodexCallIsBoundToItsOwnHostsOneWindow(t *testing.T) {
 
 // TestACodexSessionsAskIsShownUnderItAndItsWaitGetsTheAnswer: the ask is filed
 // under the session's key and shown under its window; the answer comes back
-// through attention_wait, and is never typed into the session. Another session of
-// the host cannot read it.
+// through attention_wait. Another session of the host cannot read it.
 func TestACodexSessionsAskIsShownUnderItAndItsWaitGetsTheAnswer(t *testing.T) {
 	f := newCodexMirrorFixture(t)
 	ws := f.ws
@@ -254,10 +253,6 @@ func TestACodexSessionsAskIsShownUnderItAndItsWaitGetsTheAnswer(t *testing.T) {
 	rd, hdr := form(url.Values{"option": {"yes"}})
 	if w := f.call(t, http.MethodPost, "/asks/asks/"+strconv.FormatInt(out.ID, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
 		t.Fatalf("answer: %d", w.Code)
-	}
-	a, _ = f.attn.Get(asUser(1), out.ID)
-	if n, ok := wakeForAnswer(a); ok {
-		t.Fatalf("the answer would be typed into a Codex session, which muster does not send to: %+v", n)
 	}
 	wait := mcpToolCall("attention_wait", map[string]any{"id": out.ID, "wait_seconds": 5})
 	_, r, _ = f.mirrorRPC(t, mirrorAs(ws, focusSID), wait)
