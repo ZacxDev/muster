@@ -18,8 +18,9 @@ import (
 // holds a Codex TUI on the pane's terminal is a Codex window, and the session
 // it shows is read from the session files that very process holds open (resolve).
 // What the session does now (its status, its latest turn) is read from the same
-// file (codex_state.go), and its rendered view follows it (codex_stream.go).
-// muster types into it from the Terminal view only.
+// file (codex_state.go), its rendered view follows it (codex_stream.go), and a
+// message reaches it through Codex's queue (codex_send.go). muster types into it
+// from the Terminal view only.
 
 // SourceOpenFile: a Codex pane whose session is the one root session file its
 // process holds open.
@@ -49,6 +50,8 @@ type CodexPane struct {
 	// Started is when the process started, Unix ms; 0 when unknown. A turn the
 	// file leaves open from before it died with an earlier process.
 	Started int64
+	// Proc is the proc filesystem root its process was found in, "" for /proc.
+	Proc string
 }
 
 // codexRuntime is Codex behind the runtime interface: it DETECTS a Codex TUI on
@@ -158,14 +161,17 @@ func (r codexRuntime) LocatePanes(panes []pane, procs map[int]procInfo, children
 			title, _ = r.title(p.ID)
 		}
 		files, err := codexOpenFiles(r.proc, pid)
-		out[p.ID] = r.src.resolve(p.ID, pid, codexStarted(r.proc, procs[pid].start), title, files, err)
+		ap := r.src.resolve(p.ID, pid, codexStarted(r.proc, procs[pid].start), title, files, err)
+		ap.Codex.Proc = r.proc
+		out[p.ID] = ap
 	}
 	r.src.keep(out)
 	return out
 }
 
 // ResolveCodexPane is what the locator makes of a pane whose Codex process
-// (started at, Unix ms) holds files open under title: the browser suite's fake
+// (started at, Unix ms) holds files (session files, thread locks) open under
+// title: the browser suite's fake
 // host, which has no process to read, asks it.
 func ResolveCodexPane(src *CodexSource, paneID string, started int64, title string, files []string) AgentPane {
 	return src.resolve(paneID, 1, started, title, files, nil)
@@ -191,8 +197,12 @@ func (s *CodexSource) resolve(paneID string, pid int, started int64, title strin
 	if ap.Codex.Waiting {
 		ap.Status = mirror.StatusWaiting // known from the title alone
 	}
-	roots := map[string]codexFile{}
+	roots, locked := map[string]codexFile{}, map[string]bool{}
 	for _, f := range files {
+		if l := codexThreadLock.FindStringSubmatch(f); l != nil {
+			locked[l[1]] = true
+			continue
+		}
 		m, merr := s.meta(f)
 		switch {
 		case errors.Is(merr, codexhost.ErrIncomplete):
@@ -215,7 +225,7 @@ func (s *CodexSource) resolve(paneID string, pid int, started int64, title strin
 	if len(roots) == 0 {
 		return ap
 	}
-	says := s.titleSays(title, roots)
+	says := s.titleSays(title, roots, locked)
 	switch {
 	case len(roots) == 1:
 		for _, f := range roots {
@@ -236,34 +246,53 @@ func (s *CodexSource) resolve(paneID string, pid int, started int64, title strin
 
 // codexSays is what a pane's title says of the root sessions its process holds
 // open: id, the one it names, "" for none or several; and bind:
-// mirror.AgentBindVerified when it names that one and no other known thread has
-// the name (names repeat), AgentBindTitleOther when it names another known
+// mirror.AgentBindVerified when it names that one and no other thread the window
+// could be showing has the name, AgentBindTitleOther when it names another known
 // thread, or none though this one has a name, else AgentBindTitleUnknown.
+//
+// 🔴 WHICH THREADS THE WINDOW COULD BE SHOWING. Names repeat, so a title alone
+// proves nothing. But Codex locks every thread it loads, for as long as it has it
+// (<home>/thread-writer-locks/<id>.lock), so with the named thread's own lock
+// among them the locks this process holds are ALL it can show, and only they
+// compete for the name: a closed thread with the same one does not. Measured on
+// 0.180.0 (0.177.4 was seen to hold them, no more):
+//
+//   - /new locks the new thread at once, long before it has a file. It has no
+//     name, so the title then names none;
+//   - /rename before the first message gives it its file with its name;
+//   - /resume locks the thread and opens its file at once;
+//   - a thread left behind stays locked until the process ends.
+//
+// A Codex that holds no such lock is judged against every known thread.
 type codexSays struct{ id, bind string }
 
-func (s *CodexSource) titleSays(title string, roots map[string]codexFile) codexSays {
+func (s *CodexSource) titleSays(title string, roots map[string]codexFile, locked map[string]bool) codexSays {
 	shown := codexTitleName(title)
 	out := codexSays{bind: mirror.AgentBindTitleUnknown}
 	matches := 0
 	for id, f := range roots {
 		names := s.names(filepath.Join(codexSessionFile.FindStringSubmatch(f.path)[1], "session_index.jsonl"))
-		named := 0
-		for _, n := range names {
-			if n == shown {
-				named++
+		named, rivals := 0, 0
+		for other, n := range names {
+			if !codexTitled(shown, n) {
+				continue
+			}
+			named++
+			if other != id && (!locked[id] || locked[other]) {
+				rivals++
 			}
 		}
 		switch {
-		case shown != "" && names[id] == shown:
+		case codexTitled(shown, names[id]):
 			out.id, out.bind = id, mirror.AgentBindVerified
-			if matches++; named > 1 {
+			if matches++; rivals > 0 {
 				out.bind = mirror.AgentBindTitleUnknown
 			}
 		case names[id] != "" && title != "" && shown == "" && !strings.HasPrefix(title, codexActionRequired):
 			// (What waits on the person has had a message, so it is the
 			// conversation whose file is open.)
 			out.bind = mirror.AgentBindTitleOther
-		case shown != "" && named > 0 && matches == 0:
+		case named > 0 && matches == 0:
 			out.bind = mirror.AgentBindTitleOther
 		}
 	}
@@ -272,6 +301,21 @@ func (s *CodexSource) titleSays(title string, roots map[string]codexFile) codexS
 	}
 	return out
 }
+
+// codexTitled reports whether a title showing name shown can be a thread's called
+// name: the same, or its start when Codex cut it (at 48 characters, "..." being
+// the last three).
+func codexTitled(shown, name string) bool {
+	if shown == "" || name == "" {
+		return false
+	}
+	if start, cut := strings.CutSuffix(shown, "..."); cut && len([]rune(shown)) == codexTitleMax && strings.HasPrefix(name, start) {
+		return true
+	}
+	return shown == name
+}
+
+const codexTitleMax = 48
 
 // codexStarted is when a process whose stat start time is ticks (clock ticks
 // since boot) started, Unix ms; 0 when it cannot be told.
@@ -300,8 +344,11 @@ func codexStarted(proc, ticks string) int64 {
 // wherever the process has it): <home>/sessions/YYYY/MM/DD/rollout-*.jsonl.
 var codexSessionFile = regexp.MustCompile(`^(/.*)/sessions/[0-9]{4}/[0-9]{2}/[0-9]{2}/rollout-[^/]*\.jsonl$`)
 
-// codexOpenFiles is every session file process pid holds open, each once, in
-// a fixed order.
+// codexThreadLock is the lock Codex holds on a thread it has loaded.
+var codexThreadLock = regexp.MustCompile(`^/.*/thread-writer-locks/([0-9A-Za-z-]+)\.lock$`)
+
+// codexOpenFiles is every session file and thread lock process pid holds open,
+// each once, in a fixed order.
 func codexOpenFiles(proc string, pid int) ([]string, error) {
 	dir := filepath.Join(proc, strconv.Itoa(pid), "fd")
 	fds, err := os.ReadDir(dir)
@@ -313,7 +360,7 @@ func codexOpenFiles(proc string, pid int) ([]string, error) {
 	for _, fd := range fds {
 		// An fd closed since the listing is no longer open.
 		p, err := os.Readlink(filepath.Join(dir, fd.Name()))
-		if err == nil && !seen[p] && codexSessionFile.MatchString(p) {
+		if err == nil && !seen[p] && (codexSessionFile.MatchString(p) || codexThreadLock.MatchString(p)) {
 			seen[p] = true
 			out = append(out, p)
 		}

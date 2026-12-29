@@ -79,21 +79,20 @@ type RuntimeSpec struct {
 	// not advertise its gated send; Unbound the refusal of one to a window its
 	// host does not send to (not launcher-bound). nil without a gated send.
 	SendOff, Unbound func() error
+	// Gated is how its gated send refuses: kinds and words.
+	Gated GatedRefusals
 	// PendingNamesAsk: a window of it waits on a NAMED ask (Pending.Kind,
 	// PromptID, Choices), and a Pending that names none is none. false: the
 	// ask fields are not its own and are stripped.
 	PendingNamesAsk bool
-	// NoSend is the refusal of a rendered-view message to a window of a
-	// runtime muster does not send to (Caps.Send false). nil: the hub's plain
-	// "not a Claude Code window".
-	NoSend func() error
 	// AskKinds are the asks (Pending.Kind) a window of it may name, when
 	// PendingNamesAsk: a Pending naming another runtime's kind is none.
 	AskKinds []string
 	// ShownRefusal is its half of the session-pin rule (session_pin.go): the
 	// refusal of a rendered-view message naming shown (the session it was
-	// written for, "" none) to window w of it, nil when it may go. nil: its
-	// messages are never pinned.
+	// written for, "" none) to window w of it, nil when it may go. nil: a
+	// gated-send runtime's is gatedShownRefusal, any other's messages are never
+	// pinned.
 	ShownRefusal func(w Window, shown string) error
 }
 
@@ -118,9 +117,12 @@ const RuntimeOpenCode = "opencode"
 // window's note why it cannot, and draws its rendered view, status and readouts
 // from that file. What it WAITS ON reaches muster (Caps.Prompts) as the window's
 // Pending, in words only: it names no ask (PendingNamesAsk is off) and nothing
-// answers one (Answers is nil), so it is answered in the terminal. No send yet:
-// the Terminal view types into it as into any program, and a rendered-view
-// message is refused (NoSend, and the host's paste guard).
+// answers one (Answers is nil), so it is answered in the terminal. A
+// rendered-view message reaches it only through Codex's own queue command
+// (GatedSend; internal/mirrorhost's codex_send.go), on a host that advertised it
+// (Msg.CodexSend), to a window whose binding its host verified
+// (Window.AgentBind), while it is idle; the host's paste guard still refuses
+// keys. The Terminal view types into it as into any program.
 const RuntimeCodex = "codex"
 
 // runtimes is every runtime muster knows, Claude Code first.
@@ -149,18 +151,33 @@ var runtimes = []RuntimeSpec{
 		Unbound: func() error {
 			return &PasteRefusedError{Why: PasteRefusedOpenCodeUnboundText, Refusal: PasteRefusalOpenCodeUnbound, Cause: ErrOpenCodeUnbound}
 		},
+		Gated: GatedRefusals{
+			NotIdle: PasteRefusalOpenCodeNotIdle, Moved: PasteRefusalOpenCodeMoved, Unconfirmed: PasteRefusalOpenCodeUnconfirmed,
+			Busy: PasteRefusedOpenCodeBusyText, Waiting: PasteRefusedOpenCodeWaitingText, Unknown: PasteRefusedOpenCodeUnknownText,
+			MovedText: PasteRefusedOpenCodeMovedText, UnnamedText: PasteRefusedOpenCodeUnnamedText,
+			BindWords: AgentBindWords, Setting: OpenCodeSendSetting,
+		},
 		PendingNamesAsk: true,
 		AskKinds:        []string{PendingPermission, PendingQuestion},
-		// Its session is Window.AgentSession; a hand-opened pane's message
-		// naming none is refused (ShownSessionCheck).
-		ShownRefusal: func(w Window, shown string) error { return ShownSessionCheck(shown, w.AgentSession, w.AgentSend) },
 	},
 	{
 		Name: RuntimeCodex, Kind: KindCodex,
-		Caps:   Capabilities{View: true, Prompts: true},
+		Caps:   Capabilities{View: true, Send: true, Prompts: true},
 		OnWire: true, KeyPrefix: RuntimeCodex + ":", ViewNeedsSession: true, TurnErrors: true, LastMessage: true,
-		NoSend: func() error {
-			return &PasteRefusedError{Why: PasteRefusedCodexText, Refusal: PasteRefusalCodex, Cause: ErrCodexNoSend}
+		GatedSend:    true,
+		PasteTimeout: codexPasteTimeout,
+		Sends:        func(m Msg) bool { return m.CodexSend },
+		SendOff: func() error {
+			return &PasteRefusedError{Why: PasteRefusedCodexOffText, Refusal: PasteRefusalCodexOff, Cause: ErrCodexSendOff}
+		},
+		Unbound: func() error {
+			return &PasteRefusedError{Why: PasteRefusedCodexUnboundText, Refusal: PasteRefusalCodexUnbound, Cause: ErrCodexUnbound}
+		},
+		Gated: GatedRefusals{
+			NotIdle: PasteRefusalCodexNotIdle, Moved: PasteRefusalCodexMoved, Unconfirmed: PasteRefusalCodexUnconfirmed,
+			Busy: PasteRefusedCodexBusyText, Waiting: PasteRefusedCodexWaitingText, Unknown: PasteRefusedCodexUnknownText,
+			MovedText: PasteRefusedCodexMovedText, UnnamedText: PasteRefusedCodexUnnamedText,
+			BindWords: codexBindWords, Setting: CodexSendSetting,
 		},
 	},
 }

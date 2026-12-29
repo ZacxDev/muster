@@ -194,8 +194,11 @@ drew your message at once; they are unchanged.
 An opencode window started with `muster-mirror opencode`, on a host that runs
 with `-opencode-send`, has the same Send and Queue: its messages go through
 opencode's API instead of being pasted, and wait for opencode's own idle
-status ([sending to opencode](mirroring.md#sending-to-opencode)). What
-follows says Claude Code; for such a window read opencode.
+status ([sending to opencode](mirroring.md#sending-to-opencode)). So has a Codex
+window on a host that runs with `-codex-send`: its messages go through Codex's own
+queue command once Codex is idle ([sending to
+Codex](mirroring.md#sending-to-codex)). What follows says Claude Code; for such a
+window read opencode or Codex.
 
 Beside **Send**, a mirrored Claude Code window's **Rendered view** has
 **Queue**. A queued message is kept by the server (`send_queue`, migration

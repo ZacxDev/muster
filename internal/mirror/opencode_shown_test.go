@@ -10,7 +10,7 @@ import (
 )
 
 // ONLY THE SESSION THE MESSAGE WAS WRITTEN FOR (mirror.ShownSession, the
-// hub's ShownSessionCheck): a gated send — typed now, or a queued row
+// hub's ShownSessionRefusal): a gated send — typed now, or a queued row
 // delivered later — names the session its view showed, and the hub refuses
 // it, before anything reaches the host, when the window's list names another
 // now. A hand-opened (verified) pane's send that names none is refused; a
@@ -47,7 +47,7 @@ func TestASendWrittenForAnotherSessionNeverReachesTheHost(t *testing.T) {
 			}
 			err := r.svc.PasteWindow(ctx, "h", "work", c.window, "hello", mirror.PasteClaude, opts...)
 			var pr *mirror.PasteRefusedError
-			if !errors.Is(err, mirror.ErrOpenCodeMoved) || errors.Is(err, mirror.ErrSuperseded) || !errors.As(err, &pr) || pr.Why != c.why ||
+			if !errors.Is(err, mirror.ErrGatedMoved) || errors.Is(err, mirror.ErrSuperseded) || !errors.As(err, &pr) || pr.Why != c.why ||
 				mirror.PasteGuardRefusal(err) != mirror.PasteRefusalOpenCodeMoved {
 				t.Fatalf("err = %v; want the moved refusal %q, never superseded", err, c.why)
 			}

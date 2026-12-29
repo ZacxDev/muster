@@ -100,14 +100,6 @@ const (
 	noticeUnchecked   = "unchecked"
 	noticeOpenCode    = "opencode"
 	noticeCodex       = "codex"
-	// The opencode gated send (mirror.PasteRefusalOpenCode*).
-	noticeOpenCodeOff     = "opencode-off"
-	noticeOpenCodeUnbound = "opencode-unbound"
-	noticeOpenCodeNotIdle = "opencode-not-idle"
-	noticeOpenCodeSlash   = "opencode-slash"
-	noticeOpenCodeGone    = "opencode-gone"
-	noticeOpenCodeConflict = "opencode-conflict"
-	noticeOpenCodeMoved    = "opencode-moved"
 	// A queued message's Edit (send_queue_edit.go).
 	noticeEditing           = "editing"
 	noticeEdited            = "edited"
@@ -124,9 +116,6 @@ const (
 	noticeEditedAnswered = "edited-answered"
 )
 
-// CodexReadOnlyNote is what a Codex view's disabled message box says.
-const CodexReadOnlyNote = "muster shows this Codex session but cannot send to it from here yet. Type in the terminal."
-
 // pasteGuardNotices is the notice for each kind of paste-guard refusal a host
 // names. A kind not here (an older host's "hermes…") is a plain refusal in the
 // host's own words.
@@ -135,14 +124,15 @@ var pasteGuardNotices = map[string]string{
 	mirror.PasteRefusalUnchecked:   noticeUnchecked,
 	mirror.PasteRefusalOpenCode:    noticeOpenCode,
 	mirror.PasteRefusalCodex:       noticeCodex,
-	// The opencode gated send's (the hub's or the host's).
-	mirror.PasteRefusalOpenCodeOff:     noticeOpenCodeOff,
-	mirror.PasteRefusalOpenCodeUnbound: noticeOpenCodeUnbound,
-	mirror.PasteRefusalOpenCodeNotIdle: noticeOpenCodeNotIdle,
-	mirror.PasteRefusalOpenCodeSlash:   noticeOpenCodeSlash,
-	mirror.PasteRefusalOpenCodeGone:    noticeOpenCodeGone,
-	mirror.PasteRefusalOpenCodeConflict: noticeOpenCodeConflict,
-	mirror.PasteRefusalOpenCodeMoved:    noticeOpenCodeMoved,
+}
+
+// Each refusal of a gated send (the hub's or the host's) is its own notice
+// code, in the words of its kind (mirror.GatedRefusalTexts).
+func init() {
+	for kind, text := range mirror.GatedRefusalTexts {
+		pasteGuardNotices[kind] = kind
+		composerNotices[kind] = composerNoticeText{text, false}
+	}
 }
 
 // claudeGuardNotices is the notice for each kind of Claude prompt guard
@@ -161,11 +151,13 @@ const ComposerNoticeAgain = "You were signed in again on the way, so that messag
 // message.
 const AgentNotRunningNotice = "This agent is not running, so it cannot be sent a message. Start it first."
 
-// composerNotices is each code's text, and whether it is good news.
-var composerNotices = map[string]struct {
+type composerNoticeText struct {
 	text string
 	ok   bool
-}{
+}
+
+// composerNotices is each code's text, and whether it is good news.
+var composerNotices = map[string]composerNoticeText{
 	noticeSent:              {"Sent.", true},
 	noticeEmpty:             {ui.MirrorComposeEmpty, false},
 	noticeAgain:             {ComposerNoticeAgain, false},
@@ -207,13 +199,6 @@ var composerNotices = map[string]struct {
 	noticeUnchecked:         {mirror.PasteRefusedUncheckedText, false},
 	noticeOpenCode:          {mirror.PasteRefusedOpenCodeText, false},
 	noticeCodex:             {mirror.PasteRefusedCodexText, false},
-	noticeOpenCodeOff:       {mirror.PasteRefusedOpenCodeOffText, false},
-	noticeOpenCodeUnbound:   {mirror.PasteRefusedOpenCodeUnboundText, false},
-	noticeOpenCodeNotIdle:   {"Not sent: opencode is not idle right now (working, or waiting for you). Queue it instead.", false},
-	noticeOpenCodeSlash:     {mirror.PasteRefusedOpenCodeSlashText, false},
-	noticeOpenCodeGone:      {mirror.PasteRefusedOpenCodeGoneText, false},
-	noticeOpenCodeConflict:  {mirror.PasteRefusedOpenCodeConflictText, false},
-	noticeOpenCodeMoved:     {mirror.PasteRefusedOpenCodeMovedText, false},
 	noticeEditing:           {SendQueueEditingText, true},
 	noticeEdited:            {SendQueueEditedText, true},
 	noticeEditCancelled:     {SendQueueEditCancelledText, true},

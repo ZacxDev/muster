@@ -208,6 +208,30 @@ func (n *needs) see(rec record, cs []change, evs []cctranscript.Event) {
 	}
 }
 
+// Messages is the text of every message the person sent, whole, on the complete
+// lines of a session file between off and size, and the offset after them.
+func Messages(r io.ReaderAt, off, size int64) (out []string, next int64, err error) {
+	for {
+		data, next, err := wholeLines(r, off, size, 1<<20)
+		if err != nil || next == off {
+			return out, off, err
+		}
+		eachLine(data, off, func(line []byte, _ int64) {
+			if !bytes.Contains(line, []byte(`"UserMessage"`)) {
+				return
+			}
+			rec, ok := decode(line)
+			if !ok || rec.Type != "event_msg" {
+				return
+			}
+			if it, _, _, ok := itemOf(rec); ok && it.Type == "UserMessage" {
+				out = append(out, it.promptText())
+			}
+		})
+		off = next
+	}
+}
+
 // Prompts is every prompt of the whole file, each named by the Line its event
 // has: the message index (cctranscript.Prompts).
 func Prompts(r io.ReaderAt, size int64, meta Meta) ([]cctranscript.PromptRef, error) {

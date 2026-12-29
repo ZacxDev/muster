@@ -454,7 +454,9 @@ func TestOnlyTheTerminalViewTypesIntoACodexPane(t *testing.T) {
 		{mirror.Msg{Type: mirror.TypePaste, Window: "@2", Text: "terminal", AnyPane: true}, "", ""},
 		{mirror.Msg{Type: mirror.TypePaste, Window: "@3", Text: "rendered"}, "", ""},
 		{mirror.Msg{Type: mirror.TypePaste, Window: "@1", Text: "no"}, refused, "codex"},
-		{mirror.Msg{Type: mirror.TypePaste, Window: "@1", Text: "no", Runtime: "codex"}, refused, "codex"},
+		// The gated send, on a host that did not turn it on.
+		{mirror.Msg{Type: mirror.TypePaste, Window: "@1", Text: "no", Runtime: "codex"},
+			"Not sent: replying to Codex from muster is not turned on for this computer. Type it in the terminal.", "codex-off"},
 		{mirror.Msg{Type: mirror.TypePaste, Window: "@2", Text: "no"}, refused, "codex"},
 		{mirror.Msg{Type: mirror.TypeAnswer, Window: "@2", Ask: ask}, refused, ""},
 	} {

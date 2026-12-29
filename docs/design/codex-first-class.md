@@ -1,6 +1,6 @@
 # Codex as a first-class runtime, and one feature set for all three
 
-**Status: phase 1 is built; subagent cards are left for later.** Each phase changes this line when it lands,
+**Status: phases 1 and 2 are built; subagent cards are left for later.** Each phase changes this line when it lands,
 and moves its as-built facts into [mirroring.md](../mirroring.md).
 
 **Goal:** a Codex CLI window gets what a Claude Code window gets, and the gaps
@@ -63,6 +63,15 @@ One open root file binds the view. With several, the window's title
 before it) and the thread names (`session_index.jsonl`) must agree on one, or
 the window is view-only and says why. A send is never aimed by a guess.
 
+**Which threads the process has loaded** is exact: it holds
+`$CODEX_HOME/thread-writer-locks/<thread id>.lock` open for each, until it ends
+(seen on 0.177.4 and 0.180.0; upstream `codex-rs/rollout/src/writer_lock.rs`). On
+0.180.0, `/new` locks the new thread at once, before it has a file or a name; `/rename`
+before the first message creates its file; `/resume` locks and opens at once. So a
+title is checked against the names of the locked threads alone, and a closed
+thread with the same name does not stand in the way. The title cuts a name to 48
+characters, the last three being `...`.
+
 ### Sending
 
 `codex queue --thread <id> --message <text>` is Codex's own command. Measured:
@@ -73,7 +82,15 @@ the window is view-only and says why. A send is never aimed by a guess.
 - a quote, a `$NAME` and a line break arrived unchanged;
 - it prints the queued message's id. It takes no id from the caller, so a
   retry is **not** deduplicated: an unconfirmed send is reported as
-  unconfirmed and never retried by muster on its own.
+  unconfirmed and never retried by muster on its own;
+- it has no form that reads the message from its input (`--message -` queues a
+  dash), so the text is on a command line for as long as it runs;
+- `--message "--help me"` is read as an option, `--message=--help me` is not;
+- a command such as `/compact` is queued as text;
+- an unknown thread fails with "no rollout found for thread id", exit status 1; a
+  wrong option exits 2;
+- the turn it starts says `turn_trigger: "queue"`, and its `UserMessage` follows
+  at once: that message in the file is what muster calls sent.
 
 ### Identity over MCP
 

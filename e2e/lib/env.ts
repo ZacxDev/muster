@@ -858,6 +858,10 @@ export const navInPlacePort = port + 940;
 // server (mirror plugin on) and one mirrored host reading a session file the
 // spec writes. +950: clear of the blocks above.
 export const codexViewPort = port + 950;
+// tests/codex-send.spec.ts: sending to a Codex window through its queue — its own
+// server (mirror plugin on, a 1 s send-queue idle) and one mirrored host opted in
+// to it. +960: clear of the blocks above.
+export const codexSendPort = port + 960;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.

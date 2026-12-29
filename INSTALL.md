@@ -828,6 +828,14 @@ and pair this machine: `muster-mirror opencode-pair`
 ([docs/mirroring.md](docs/mirroring.md), "opencode's token"). The pair
 command says which of these is missing.
 
+**Codex: replying from muster is off until this machine opts in.** Its sessions
+show in muster as they are. To let the person send to them from the conversation
+view, start muster-mirror with `MUSTER_MIRROR_CODEX_SEND=1` beside
+`MUSTER_MIRROR_INTERACTIVE=1`. Ask first: a message can have that Codex do
+whatever it may do, and it stands for under a second on a command line that other
+users of the machine can read
+([docs/mirroring.md](docs/mirroring.md#sending-to-codex)).
+
 **The chief.** muster's *chief* is an agent that reports on the rest of the
 fleet. It runs on one of the person's machines that may start agents (Step 1's
 question 4), and nothing starts it until the person chooses one: tell them it

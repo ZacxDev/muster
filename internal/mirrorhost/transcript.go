@@ -673,8 +673,8 @@ func (h *hostSide) paste(m mirror.Msg) {
 	}
 	if r, ok := runtimeNamed(m.Runtime); ok && !m.AnyPane {
 		if gs, ok := r.(gatedSender); ok {
-			// The runtime's gated send (opencode's, opencode_send.go): its own
-			// checks, replies and refusal kinds, through its API — the one
+			// The runtime's gated send (opencode_send.go, codex_send.go): its own
+			// checks, replies and refusal kinds, through its API or queue — the one
 			// deliberate exception to typeInto, which still refuses its panes.
 			gs.gatedSend(h, m)
 			return

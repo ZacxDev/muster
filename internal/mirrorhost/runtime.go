@@ -18,7 +18,9 @@ import (
 //     own (opencode's asks, by Msg.Runtime);
 //   - the PASTE GUARD: pasteGuard, a runtime whose panes the host's one
 //     typing path (typeInto) refuses (opencode; Codex, but not to the
-//     Terminal view's box).
+//     Terminal view's box);
+//   - the GATED SEND: gatedSender, a runtime's own way to take a message
+//     (opencode's API, Codex's queue command).
 //
 // The server's half is mirror.RuntimeSpec; what muster may do with a
 // runtime's windows is its Caps there (mirror.LookupRuntime), and tests pin

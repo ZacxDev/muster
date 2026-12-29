@@ -62,7 +62,7 @@ test.beforeAll(async ({ browser }) => {
     MUSTER_MIRROR_E2E_WINDOWS_FILE: windows,
     MUSTER_MIRROR_E2E_CODEX_WINDOWS_FILE: path.join(rig.dir, 'codex-windows'),
     MUSTER_MIRROR_E2E_REFRESH: '200ms',
-    // Interactive: the message box is off because of the runtime, not the host.
+    // Interactive, without -codex-send: the message box is off because of that.
     MUSTER_MIRROR_INTERACTIVE: '1',
   });
   const ctx = await browser.newContext({ storageState: { cookies: [], origins: [] } });
@@ -100,9 +100,9 @@ test('a Codex window opens a read-only rendered view of its session, live', asyn
   await expect(page.locator('#mv-context')).toContainText('fixture-model');
   await expect(page.locator('#mv-context')).toContainText('27k/200k');
 
-  // muster does not send to Codex: the box is off and says so.
+  // This host did not turn sending to Codex on: the box is off and says so.
   await expect(page.locator('#mv-input')).toBeDisabled();
-  await expect(page.locator('#mv-readonly')).toContainText('cannot send to it from here yet');
+  await expect(page.locator('#mv-readonly')).toContainText('replying to Codex from muster is not turned on for this computer');
   await expect(page.locator('#mv-queue, #mv-queue-send')).toHaveCount(0);
 
   // A turn arrives without a reload: the prompt, the command while it runs, the

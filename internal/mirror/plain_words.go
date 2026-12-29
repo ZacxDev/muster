@@ -85,7 +85,7 @@ const ViewOnlySetting = "-interactive"
 const OpenCodeSendSetting = "-interactive -opencode-send"
 
 // SendOffSetting is the setting e's host lacks for muster to send to it
-// through its runtime's gated send (OpenCodeSendSetting for opencode), "" when
+// through its runtime's gated send (GatedRefusals.Setting), "" when
 // that is not why the send is blocked (SendBlocked): an unbound pane, a
 // runtime with no gated send, or one the host sends to.
 func SendOffSetting(h HostView, e SessionView) string {
@@ -93,5 +93,5 @@ func SendOffSetting(h HostView, e SessionView) string {
 	if !ok || !r.GatedSend || h.SendsOn(r) {
 		return ""
 	}
-	return OpenCodeSendSetting
+	return r.Gated.Setting
 }

@@ -10,8 +10,8 @@ import "errors"
 // when the window no longer holds that session. The runtime decides only
 // which of the window's ids is "its session" and the words of the refusal:
 //
-//   - a gated-send runtime (opencode): Window.AgentSession, and a hand-opened
-//     pane's message naming none is refused too (ShownSessionCheck);
+//   - a gated-send runtime (opencode, Codex): Window.AgentSession, and a hand-opened
+//     pane's message naming none is refused too (gatedShownRefusal);
 //   - Claude Code: Window.ClaudeSession (the host's ClaudePane.Gen), and a
 //     message naming none goes as before (claudeShownSessionCheck) — a row
 //     queued before muster recorded the session, a person's own Send (which
@@ -50,7 +50,12 @@ func claudeShownSessionCheck(shown, listed string) error {
 // none), nil when it may go. A window of no agent runtime has no session to
 // hold: nil (the paste's other checks refuse it).
 func (w Window) ShownSessionRefusal(shown string) error {
-	if r, ok := w.Spec(); ok && r.ShownRefusal != nil {
+	r, ok := w.Spec()
+	switch {
+	case !ok:
+	case r.GatedSend:
+		return gatedShownRefusal(r.Gated, w, shown)
+	case r.ShownRefusal != nil:
 		return r.ShownRefusal(w, shown)
 	}
 	return nil

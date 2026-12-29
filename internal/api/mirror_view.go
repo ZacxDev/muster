@@ -114,12 +114,9 @@ func (s *Server) handleMirrorViewPage(w http.ResponseWriter, r *http.Request) {
 		switch why := mirror.SendBlocked(h, e); {
 		case !rt.Caps.Send:
 			v.ViewOnly = rt.Kind
-			if rt.NoSend != nil {
-				v.ViewOnlyWhy = CodexReadOnlyNote
-			}
 		case why != "":
-			// 🔴 A GATED SEND THAT CANNOT GO (opencode: the host did not opt in,
-			// or the pane is not launcher-bound) is drawn disabled, saying why,
+			// 🔴 A GATED SEND THAT CANNOT GO (the host did not opt in, or it
+			// cannot confirm which session the pane shows) is drawn disabled, saying why,
 			// with no queue; the hub and the host refuse it again.
 			v.ViewOnly, v.ViewOnlyWhy, v.ViewOnlySetting = rt.Kind, why, mirror.SendOffSetting(h, e)
 		default:
@@ -864,6 +861,7 @@ func (s *Server) mirrorDeliver(ctx context.Context, w http.ResponseWriter, r *ht
 		// the log line below, never on the page).
 		status, notice, msg := http.StatusBadGateway, noticeFailed, ""
 		var pr *mirror.PasteRefusedError
+		var ni *mirror.GatedNotIdleError
 		// 🔴 A send that MAY have landed offers "Send again" (a new nonce): the
 		// same nonce is never delivered again (claim's nonceUnconfirmed).
 		if errors.Is(err, errUnconfirmedRepeat) || errors.Is(err, mirror.ErrPasteUnconfirmed) {
@@ -886,16 +884,10 @@ func (s *Server) mirrorDeliver(ctx context.Context, w http.ResponseWriter, r *ht
 			var pr *mirror.PasteRefusedError
 			errors.As(err, &pr)
 			status, notice, msg = http.StatusConflict, pasteGuardNotices[pr.Refusal], pr.Why
-		case errors.Is(err, mirror.ErrOpenCodeNotIdle):
-			// The hub's idle gate for opencode: its own words.
-			// Its own words (busy, or waiting on the person) when it is the
-			// hub's *OpenCodeNotIdleError — plain text, never the wrapped
-			// error's; else the notice's.
-			status, notice = http.StatusConflict, noticeOpenCodeNotIdle
-			var ni *mirror.OpenCodeNotIdleError
-			if errors.As(err, &ni) {
-				msg = ni.Error()
-			}
+		case errors.As(err, &ni):
+			// The hub's idle gate for a gated send: its own words (busy, or
+			// waiting on the person), never the wrapped error's.
+			status, notice, msg = http.StatusConflict, pasteGuardNotices[ni.Refusal()], ni.Error()
 		case errors.Is(err, mirror.ErrBadPaste):
 			status, notice = http.StatusBadRequest, noticeBadText
 		case errors.Is(err, mirror.ErrInteractiveRefused):

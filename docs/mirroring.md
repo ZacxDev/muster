@@ -906,6 +906,9 @@ first message, so the window still shows the earlier one. When the pane's title
 names another conversation, or none though this one has a name, the view says it
 may be out of date.
 
+Codex shortens a long name in the title to 48 characters; the host reads such a
+title by its start.
+
 **The Rendered view** follows that session file: your messages, the replies,
 each finished command, patch, MCP call and web search, and the errors a turn
 ended in. What Codex is running this moment is listed under the conversation
@@ -926,11 +929,67 @@ card. A conversation Codex continued in a new file starts there and says so.
   counted as a limit on the host's Claude Code sessions.
 - Its name, focus and search work as a Claude Code session's.
 
-muster does not send to Codex yet: the view's message box is off. The Terminal
-view's box types into it as into any program, and muster refuses every other way
-of typing into one, a Claude Code send into a pane with Codex in front of it
-included: "Not sent from here: Codex runs in this pane…". On a host with no
-`/proc` (macOS), Codex is not recognised.
+The Rendered view's message box sends to Codex when its host turned that on
+([below](#sending-to-codex)). The Terminal view's box types into it as into any
+program, and muster refuses every other way of typing into one, a Claude Code
+send into a pane with Codex in front of it included: "Not sent from here: Codex
+runs in this pane…". On a host with no `/proc` (macOS), Codex is not recognised.
+
+#### Sending to Codex
+
+A message is handed to Codex's own queue (`codex queue`), never typed, and the
+Codex in the window takes it as its next turn, whether you started that Codex by
+hand or not. It is sent when all of these hold, each checked by the host at the
+moment of sending (most by muster too, before):
+
+- the host's muster-mirror runs with `-interactive` and `-codex-send`
+  (`MUSTER_MIRROR_CODEX_SEND`, off by default);
+- the window shows the conversation the message was **written for**: the one your
+  Rendered view showed when you typed or queued it;
+- the host is **sure** the window shows it: the window's title names it, and no
+  other conversation that Codex has loaded has the same name. The host knows
+  which are loaded from the locks Codex holds on them, so a closed conversation
+  with the same name does not matter. (A Codex that holds no such locks is judged
+  against every conversation it ever named);
+- Codex is idle, and not waiting on an approval;
+- your sign-in is fresh, as for every send.
+
+What is refused, and what you read:
+
+| when | "Not sent: …" |
+|---|---|
+| the host did not turn it on | replying to Codex from muster is not turned on for this computer |
+| after `/new`, until the new conversation's first message; or the title names another conversation | this Codex window seems to be showing a newer conversation than this one |
+| the title does not name the conversation: it has no name yet, your Codex's title leaves the name out, or a loaded one has the same name | muster can't be sure this Codex window still shows this conversation |
+| the window moved to another conversation since you wrote it | this Codex window shows another conversation now |
+| Codex is working, or waiting for you | Codex is working. Queue it instead / Codex is waiting for you |
+| the message starts like a Codex command (`/compact`, `/review`) | that starts like a Codex command. Codex would hand it to the model as text. A path (`/etc/hosts`, or a directory such as `/tmp`) is no command |
+| the message holds what looks like a password or a key | other users of that computer could read it on its way to Codex |
+| the window's Codex has no queue command | the Codex running in this window does not take messages from muster |
+| the host could not read the window's process, or it is not its own user's | muster could not check the Codex running in this window |
+
+⚠ **`codex queue` takes a message only on its command line**, which every user of
+that machine can read while it runs (under a second). Leave `-codex-send` off
+where others you do not trust have accounts. An attachment's link is on that line
+too: it opens that one file until it expires.
+
+The host runs the very program the window's process runs, so a Codex started
+before an update gets the message from its own version; nothing is looked up on
+the `PATH`.
+
+**Sent** means Codex took the message *and* it is in the conversation. When either
+is missing after 15 seconds the message is **Not confirmed**: Codex may still hold
+it and run it later. ⚠ Unlike opencode, Codex cannot tell a repeat from a new
+message, so muster never tries again by itself, and **Send again** can make it run
+twice: look at the conversation first.
+
+**A busy Codex.** Codex would keep a message for its next turn itself. muster
+keeps it in its own queue instead and hands it over once Codex is idle, so you can
+still edit or cancel it here, and the queue's usage-limit and failure holds apply
+as they do to every other session.
+
+Queue, the pending bubble, attachments and dictation work as for Claude Code
+([sending](sending-and-step-up.md)).
 
 ### opencode's token (`muster-mirror opencode-pair`)
 
