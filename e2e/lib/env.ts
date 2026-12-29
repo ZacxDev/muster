@@ -857,7 +857,7 @@ export const navInPlacePort = port + 940;
 // tests/codex-view.spec.ts: a Codex window's read-only rendered view — its own
 // server (mirror plugin on) and one mirrored host reading a session file the
 // spec writes. +950: clear of the blocks above.
-export const codexViewPort = port + 950;
+export const codexViewPort = port + 958;
 export const versionA = 'e2e-a';
 export const versionB = 'e2e-b';
 // A third build: the update spec's "a newer build after a dismissal" case.
