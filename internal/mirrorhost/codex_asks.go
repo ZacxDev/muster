@@ -236,6 +236,10 @@ func (s *CodexSource) inTerminal(pid int, session string, shows bool) *codexAppr
 		return nil
 	case shows:
 		f.seen = true
+	case f.a.form.Approval.Blocked != "" && !f.seen && time.Since(f.at) <= codexFellSettle:
+		// Never held, so never said to wait: it does once the prompt shows. Codex may
+		// refuse it without one (a granular policy, its own reviewer).
+		return nil
 	case f.seen || time.Since(f.at) > codexFellSettle:
 		delete(s.fallen, pid)
 		return nil

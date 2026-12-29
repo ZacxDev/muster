@@ -332,30 +332,45 @@ func TestAnAnswerCountsOnceAndForItsOwnCommand(t *testing.T) {
 	}
 }
 
-// TestACommandMusterCannotShowCannotBeAllowed: its form offers Reject alone, and an
-// answer that would allow it is refused, by index and from the list.
-func TestACommandMusterCannotShowCannotBeAllowed(t *testing.T) {
-	r := newHookRig(t, true, nil)
+// TestWhatMusterCannotAllowIsLeftToTheTerminal: a hook is not held for something
+// muster could only refuse. The window waits on it once Codex's prompt shows, and not
+// before: Codex may refuse it without a prompt.
+func TestWhatMusterCannotAllowIsLeftToTheTerminal(t *testing.T) {
 	long := "echo " + strings.Repeat("a", 2000)
-	a := r.asks(long)
-	p := r.pending(long[:119] + "…")
-	if p.Choices != "" || p.PromptID == "" {
-		t.Fatalf("the list offers %+v", p)
+	tool := func(name, input string) string {
+		return `{"session_id":"` + cxRoot + `","turn_id":"t2","cwd":"/work/a","hook_event_name":"PermissionRequest","permission_mode":"default","tool_name":"` + name + `","tool_input":` + input + `}`
 	}
-	f := r.form(1, p.PromptID).Form
-	if f == nil || f.Approval.Blocked != "long" || len(f.Questions[0].Options) != 1 || f.Questions[0].Options[0].Label != "Reject" {
-		t.Fatalf("the form: %+v", f)
-	}
-	for i, reply := range []mirror.OpenCodeReply{pick(p.PromptID, "decision", 1), {PromptID: p.PromptID, Choice: "once"}} {
-		if m := r.answer(uint32(10+i), reply); m.Refusal != "opencode-refused" {
-			t.Fatalf("an answer it does not offer: %+v", m)
-		}
-	}
-	if m := r.answer(20, pick(p.PromptID, "decision", 0)); m.Error != "" {
-		t.Fatalf("Reject is refused: %+v", m)
-	}
-	if got := a.ended(t); got != denied {
-		t.Fatalf("the hook printed %q", got)
+	for name, c := range map[string]struct{ in, summary string }{
+		"a long command": {hookInput(cxRoot, long), long[:119] + "…"},
+		"an MCP tool":    {tool("mcp__lab__wipe", `{"name":"x"}`), `mcp__lab__wipe {"name":"x"}`},
+		"a file edit":    {tool("apply_patch", `{"command":"x"}`), `apply_patch {"command":"x"}`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newHookRig(t, true, nil)
+			start := time.Now()
+			a := r.ask(c.in, mirror.TokenPrefix+"t", "%1")
+			if got := a.ended(t); got != "" || a.why == nil {
+				t.Fatalf("the hook printed %q (%v)", got, a.why)
+			}
+			if d := time.Since(start); d > 5*time.Second {
+				t.Fatalf("it was held for %s", d)
+			}
+			ws, _ := r.Windows(context.Background())
+			if ag := ws[0].Agent; ag.Status != "busy" || ag.Pending != nil {
+				t.Fatalf("before any prompt: %s, %+v", ag.Status, ag.Pending)
+			}
+			r.setTitle("[ ! ] Action Required | Fix the build | a")
+			ws, _ = r.Windows(context.Background())
+			ag := ws[0].Agent
+			if ag.Status != "waiting" || ag.Pending == nil || ag.Pending.Summary != c.summary || ag.Pending.PromptID != "" || ag.Pending.Choices != "" {
+				t.Fatalf("with the prompt up: %s, %+v", ag.Status, ag.Pending)
+			}
+			r.setTitle("Fix the build | a")
+			ws, _ = r.Windows(context.Background())
+			if ag := ws[0].Agent; ag.Status != "busy" || ag.Pending != nil {
+				t.Fatalf("answered there: %s, %+v", ag.Status, ag.Pending)
+			}
+		})
 	}
 }
 
@@ -415,8 +430,8 @@ func TestWhatOfACommandCanBeAllowed(t *testing.T) {
 
 // TestACommandInTheSandboxIsAllowedOnlyAsTheSessionShowsIt. Codex's hook says nothing
 // of extra permissions (with_additional_permissions): the call in the session file
-// does. One that asks for them, that cannot be read, or that is not there, can only be
-// refused. A command that leaves the sandbox asks for more than any of them.
+// does. One that asks for them, that cannot be read, or that is not there, is left to
+// the terminal. A command that leaves the sandbox asks for more than any of them.
 func TestACommandInTheSandboxIsAllowedOnlyAsTheSessionShowsIt(t *testing.T) {
 	for name, c := range map[string]struct {
 		script, agent string
@@ -444,13 +459,29 @@ func TestACommandInTheSandboxIsAllowedOnlyAsTheSessionShowsIt(t *testing.T) {
 			if c.agent != "" {
 				in = strings.Replace(in, `"turn_id"`, `"agent_id":"`+c.agent+`","turn_id"`, 1)
 			}
-			r.ask(in, mirror.TokenPrefix+"t", "%1")
+			a := r.ask(in, mirror.TokenPrefix+"t", "%1")
+			if c.want != "" {
+				if got := a.ended(t); got != "" || a.why == nil {
+					t.Fatalf("not held, the hook printed %q (%v)", got, a.why)
+				}
+				r.src.mu.Lock()
+				defer r.src.mu.Unlock()
+				if len(r.src.held) != 0 || len(r.src.fallen) != 1 {
+					t.Fatalf("held %d, in the terminal %d", len(r.src.held), len(r.src.fallen))
+				}
+				for _, f := range r.src.fallen {
+					if f.a.form.Approval.Blocked != c.want {
+						t.Fatalf("blocked for %q, want %q", f.a.form.Approval.Blocked, c.want)
+					}
+				}
+				return
+			}
 			p := r.pending("make x")
 			f := r.form(1, p.PromptID).Form
-			if f == nil || f.Approval.Blocked != c.want || (len(f.Questions[0].Options) == 2) != (c.want == "") || (p.Choices != "") != (c.want == "") {
+			if f == nil || f.Approval.Blocked != "" || len(f.Questions[0].Options) != 2 || p.Choices == "" {
 				t.Fatalf("the list %+v, the form %+v", p, f)
 			}
-			if f.Approval.Unsandboxed != c.escalated || (c.want == "" && (p.Dir != "/work/a" || p.Escalated != c.escalated)) {
+			if f.Approval.Unsandboxed != c.escalated || p.Dir != "/work/a" || p.Escalated != c.escalated {
 				t.Fatalf("says of the sandbox %v, the list %+v", f.Approval.Unsandboxed, p)
 			}
 		})

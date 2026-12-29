@@ -1008,6 +1008,11 @@ Queue, the pending bubble, attachments and dictation work as for Claude Code
 Codex can ask muster before its own terminal: `muster-mirror codex-hook` is a hook
 for it. Without the hook every approval is asked in the terminal, as before.
 
+⚠ **With `approval_policy = "never"` in Codex's configuration there is nothing to
+approve from your phone: Codex never asks.** What would need your approval fails at
+once, with the hook as without it. To be asked, set `approval_policy = "on-request"`.
+`muster doctor` says so when it finds `never`.
+
 You need a `muster-mirror` that runs as this machine's service with `-interactive`,
 and Codex in a tmux window it lists. Then:
 
@@ -1035,6 +1040,7 @@ line says "Answer in muster, or press a key to answer here".
 |---|---|
 | you used this pane in the last 30 seconds | it asks at once; muster is not asked |
 | you come to the pane, or press a key in it | it asks within about a second |
+| it is something you [cannot allow from muster](#what-you-cannot-allow-from-muster) | it asks within about a second; muster says that Codex waits there |
 | muster is not connected, is too old, or this window shows another conversation | it asks at once |
 | muster goes away and stays away for 15 seconds | it asks then |
 | nobody answers for 9 minutes | it asks then |
@@ -1057,7 +1063,10 @@ muster isn't told the address. The card and the row say so.
 ⚠ For a command Codex runs on another computer (its remote environments) that folder is
 Codex's own here. Codex does not tell its hook which it is.
 
-**What you cannot allow from muster**, only refuse:
+##### What you cannot allow from muster
+
+muster does not hold these. Codex asks in its terminal, muster says that it waits, and
+you allow or refuse it there, also from muster's Terminal view:
 
 - a command longer than 2000 characters;
 - one of which muster hides a part, because it looks like a password or a key;

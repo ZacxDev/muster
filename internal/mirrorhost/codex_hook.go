@@ -36,6 +36,9 @@ import (
 //   - muster not connected, or one too old to show the approval; a window not listed,
 //     or that shows another conversation: released at once;
 //   - somebody typed in, or moved to, this pane within codexAttended: at once;
+//   - something muster could only refuse (CodexApproval.Blocked): at once. Codex's own
+//     prompt can be allowed too, also from muster's Terminal view, and where Codex would
+//     ask nobody it goes on without a wait;
 //   - the pane is typed in or moved to while the hook waits: within codexLookEvery;
 //   - muster goes away and stays away for codexMusterGrace;
 //   - at the latest after codexHold, inside the hook's own limit in Codex.
@@ -285,6 +288,11 @@ func (c *Client) codexHookConn(ctx context.Context, conn *net.UnixConn) error {
 	if c.attended(ctx, a.pane, start) {
 		src.fell(a)
 		return errors.New("somebody is at that terminal")
+	}
+	if a.form.Approval.Blocked != "" {
+		src.fell(a)
+		time.AfterFunc(codexFellSettle/2, c.nudgeCurrent)
+		return errors.New("muster cannot allow it")
 	}
 	if !src.hold(a) {
 		src.fell(a)

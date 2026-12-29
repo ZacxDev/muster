@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"net"
 	"os"
@@ -37,6 +38,7 @@ func TestDoctorCodexsHook(t *testing.T) {
 	hook := func(rest string) string { return `"command":"muster-mirror codex-hook",` + rest }
 	for name, c := range map[string]struct {
 		answer  string
+		policy  string
 		env     string
 		noSock  bool
 		noBin   bool
@@ -45,8 +47,10 @@ func TestDoctorCodexsHook(t *testing.T) {
 		fixSays string
 		not     string
 	}{
-		"all set up":       {answer: hooksAnswer("", ""), env: on, status: statusPass, says: "Codex asks muster before its terminal"},
-		"by its full path": {answer: hooksAnswer(`"command":"env A=b '/opt/x/muster-mirror' codex-hook","enabled":true,"trustStatus":"managed"`, ""), env: on, status: statusPass, says: "Codex asks muster"},
+		"all set up":              {answer: hooksAnswer("", ""), env: on, status: statusPass, says: "Codex asks muster before its terminal"},
+		"a Codex that never asks": {answer: hooksAnswer("", ""), policy: "never", env: on, status: statusPass, says: `approval_policy is "never" (`},
+		"one that asks":           {answer: hooksAnswer("", ""), policy: "on-request", env: on, status: statusPass, says: "and you trust them", not: "never asks"},
+		"by its full path":        {answer: hooksAnswer(`"command":"env A=b '/opt/x/muster-mirror' codex-hook","enabled":true,"trustStatus":"managed"`, ""), env: on, status: statusPass, says: "Codex asks muster"},
 		"beside another that decides": {answer: beside(`"command":"env TOKEN=hunter2 /opt/x/auto-ok --key hunter2","enabled":true,"trustStatus":"trusted"`), env: on, status: statusPass,
 			says: `You also trust another hook that can allow a command without you: "auto-ok"`},
 		"beside one you do not trust": {answer: beside(`"command":"auto-ok","enabled":true,"trustStatus":"untrusted"`), env: on, status: statusPass, says: "and you trust them", not: "another hook"},
@@ -81,7 +85,7 @@ func TestDoctorCodexsHook(t *testing.T) {
 			}
 			fs := healthySystem()
 			fs.codex, fs.codexMCP, fs.codexSees = "codex-cli 0.180.0", codexServers(codexURL, "true", codexGoodHeaders), 28
-			fs.codexHooks, fs.noMirrorBin = c.answer, c.noBin
+			fs.codexHooks, fs.codexPolicy, fs.noMirrorBin = c.answer, c.policy, c.noBin
 			r := runDoctorAgainst(t, healthyMuster(), fs, doctorOpts{mirrorEnvExtra: c.env + "MUSTER_MIRROR_HOOK_CONFIG=" + dir + "/hook.json\n"})
 			if got := r.status("codex-hook"); got != c.status || !strings.Contains(r.stderr, c.says) || !strings.Contains(strings.Join(strings.Fields(r.stderr), " "), strings.Join(strings.Fields(c.fixSays), " ")) ||
 				strings.Contains(r.stderr, "hunter2") || c.not != "" && strings.Contains(r.stderr, c.not) {
@@ -102,6 +106,58 @@ func TestCodexsHooksAreReadFromItsAnswerAlone(t *testing.T) {
 	h, done, err := codexHooksIn([]byte(hooksAnswer("", "")))
 	if !done || err != nil || len(h) != 3 || h[1] != (codexHook{Event: "permissionRequest", Command: "muster-mirror codex-hook", Timeout: 600, Enabled: true, Trust: "trusted"}) {
 		t.Fatalf("%+v %v %v", h, done, err)
+	}
+}
+
+// TestCodexsPolicyIsReadFromItsAnswerAlone: one with parts is none of the named ones,
+// and a Codex that will not say answers all the same.
+func TestCodexsPolicyIsReadFromItsAnswerAlone(t *testing.T) {
+	for line, want := range map[string]struct {
+		policy string
+		done   bool
+	}{
+		`{"id":3,"result":{"config":{"approval_policy":"never","model":"x"},"origins":{}}}`: {"never", true},
+		`{"id":3,"result":{"config":{"approval_policy":{"granular":{"rules":true}}}}}`:      {"", true},
+		`{"id":3,"result":{"config":{"approval_policy":null}}}`:                             {"", true},
+		`{"id":3,"error":{"code":-32601,"message":"x"}}`:                                    {"", true},
+		`{"id":2,"result":{"config":{"approval_policy":"never"}}}`:                          {"", false},
+		`{"method":"x","params":{}}`:                                                        {"", false},
+	} {
+		if p, done := codexPolicyIn([]byte(line)); p != want.policy || done != want.done {
+			t.Errorf("%s: %q %v", line, p, done)
+		}
+	}
+}
+
+// TestDoctorAsksCodexForItsHooksAndItsPolicy: both answers count, whichever comes first.
+func TestDoctorAsksCodexForItsHooksAndItsPolicy(t *testing.T) {
+	const policy = `{"id":3,"result":{"config":{"approval_policy":"never"}}}`
+	for name, lines := range map[string]string{
+		"the policy first":    policy + "\n" + hooksAnswer("", ""),
+		"the hooks first":     hooksAnswer("", "") + "\n" + policy,
+		"no word of a policy": hooksAnswer("", ""),
+	} {
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "answers"), []byte(lines+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		bin := filepath.Join(dir, "codex")
+		// It reads what it is asked, as Codex does, before it answers and ends.
+		if err := os.WriteFile(bin, []byte("#!/bin/sh\nread a; read b; read c; read d\necho \"$c$d\" > '"+dir+"/asked'\ncat '"+dir+"/answers'\n"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		says, err := probeCodexHooks(context.Background(), bin, "/w")
+		want := "never"
+		if name == "no word of a policy" {
+			want = ""
+		}
+		if err != nil || len(says.hooks) != 3 || says.policy != want {
+			t.Errorf("%s: %+v, %v", name, says, err)
+		}
+		asked, _ := os.ReadFile(filepath.Join(dir, "asked"))
+		if string(asked) != `{"id":3,"method":"config/read","params":{"cwd":"/w"}}{"id":2,"method":"hooks/list","params":{"cwds":["/w"]}}`+"\n" {
+			t.Errorf("%s: asked %s", name, asked)
+		}
 	}
 }
 

@@ -30,6 +30,12 @@ import (
 // status 2 with a message for a refusal, which is also how a Go program dies: so a
 // panic is caught, and everything that goes wrong leaves the question to the terminal.
 
+// codexAsksNobody is the permission_mode Codex 0.180.0 gives its hooks under
+// approval_policy "never", and "default" under every other (measured). Codex then runs
+// this hook before it refuses by itself what needs approval, so waiting would only
+// hold that up.
+const codexAsksNobody = "bypassPermissions"
+
 func runCodexHook(args []string, getenv func(string) string, in io.Reader, out, stderr io.Writer) (code int) {
 	logf := func(f string, a ...any) { fmt.Fprintf(stderr, "muster-mirror codex-hook: "+f+"\n", a...) }
 	defer func() {
@@ -50,9 +56,14 @@ func runCodexHook(args []string, getenv func(string) string, in io.Reader, out, 
 	var ev struct {
 		Name    string `json:"hook_event_name"`
 		Session string `json:"session_id"`
+		Mode    string `json:"permission_mode"`
 	}
 	if err := json.Unmarshal(input, &ev); err != nil {
 		logf("the event is not JSON: %v", err)
+		return 0
+	}
+	if ev.Name == "PermissionRequest" && ev.Mode == codexAsksNobody {
+		logf("nothing to ask: this session's approval policy is never")
 		return 0
 	}
 	rec, err := chooseHookConfig(getenv, os.Getuid(), logf)
