@@ -2003,7 +2003,8 @@ with no repository starts in a private scratch directory with `-agent-spawn` alo
 | `-agent-spawn-officer-rate` | `MUSTER_MIRROR_AGENT_SPAWN_OFFICER_RATE` | `20/10m,400/24h` | this host's own ceiling on every officer spawn together ([below](#officer-spawns-have-their-own-ceiling)) |
 | `-claude-path` | `MUSTER_MIRROR_CLAUDE_PATH` | (the tmux server's PATH) | the absolute path of the `claude` a spawn runs, when the tmux server's PATH does not reach it |
 | `-agent-spawn-log` | `MUSTER_MIRROR_AGENT_SPAWN_LOG` | `$XDG_STATE_HOME/muster-mirror/agent-spawn.jsonl` | the append-only audit log |
-| `-agent-spawn-skip-permissions` | `MUSTER_MIRROR_AGENT_SPAWN_SKIP_PERMISSIONS` | **off** | opt-in: start each spawned agent **without permission prompts** ([below](#permission-prompts-in-a-spawned-agent)). Unset, each starts in its normal permission mode; set it (env `1` or `true`) to skip them; a value that is not a bool stops the daemon |
+| `-agent-spawn-skip-permissions` | `MUSTER_MIRROR_AGENT_SPAWN_SKIP_PERMISSIONS` | **off** | opt-in: start each spawned agent **without permission prompts** ([below](#permission-prompts-in-a-spawned-agent)). Unset, each starts in its normal permission mode; set it (env `1` or `true`) to skip them, for Claude Code and opencode; a value that is not a bool stops the daemon |
+| `-agent-spawn-codex-no-sandbox` | `MUSTER_MIRROR_AGENT_SPAWN_CODEX_NO_SANDBOX` | **off** | opt-in: start each spawned Codex with no approvals **and no sandbox** ([below](#permission-prompts-in-a-spawned-agent)). Unset, it has what your own Codex settings say |
 
 **What the host decides, whatever muster sends.** muster names a runtime, a
 repository, a base branch, the prompt and a display name. The host:
@@ -2162,7 +2163,7 @@ authority on muster without your phone: see below.
 | runtime | by default | with `-agent-spawn-skip-permissions` |
 |---|---|---|
 | Claude Code | normal permission mode: each tool use your settings do not allow waits for you in the Terminal view | `--permission-mode bypassPermissions` (Claude Code's own flag, the same mode as `--dangerously-skip-permissions`) |
-| Codex | what your own Codex settings say (`approval_policy`, `sandbox_mode`): muster passes neither. An approval waits in the window, and [in muster](#approving-codexs-commands-from-muster) with the hook | `--dangerously-bypass-approvals-and-sandbox`: no question **and no sandbox** |
+| Codex | what your own Codex settings say (`approval_policy`, `sandbox_mode`): muster passes neither. An approval waits in the window, and [in muster](#approving-codexs-commands-from-muster) with the hook | the same: this setting leaves Codex alone, because Codex's flag would take away its sandbox too. That is its own opt-in, `-agent-spawn-codex-no-sandbox` (below) |
 | opencode | opencode's own default: it already runs without asking unless a rule of yours says `ask`, and such an ask reaches the [Attention view](attention.md) | `--auto` ("Auto-approve permissions that are not explicitly denied", `opencode --help`): your `deny` rules still hold, your `ask` rules are approved. ⚠ Unverified against a live opencode: that the TUI's `--auto` also approves asks raised by a prompt muster posted through the API (the launcher passes the flag on; `internal/cmd/host/opencode_launch.go`) |
 
 - **Turning it on.** Start the mirror with `-agent-spawn-skip-permissions`, or
@@ -2170,6 +2171,13 @@ authority on muster without your phone: see below.
   restart it. A running agent keeps the mode it was started with. ⚠ A host
   that relied on the old default (on) now starts its agents with permission
   prompts until you set it.
+- **Codex without its sandbox** is `-agent-spawn-codex-no-sandbox`
+  (`MUSTER_MIRROR_AGENT_SPAWN_CODEX_NO_SANDBOX=1`), off by default. It starts
+  each spawned Codex with `--dangerously-bypass-approvals-and-sandbox`: no
+  question, and no sandbox around its commands. A host that already had
+  `-agent-spawn-skip-permissions` on when it began to start Codex keeps Codex's
+  approvals and sandbox: you see each approval wait for you, and the daemon's
+  startup line says which of the two is in force.
 - **What the agent and your chief are told.** The host says in its hello
   whether it skips permissions, and muster words the spawned agent's first
   message and the chief's answer by it: "You run without permission prompts …"

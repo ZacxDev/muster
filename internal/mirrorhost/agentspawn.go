@@ -119,14 +119,20 @@ type AgentSpawnConfig struct {
 	TenantServer string
 	// SkipPermissionPrompts is -agent-spawn-skip-permissions: start each
 	// spawned agent WITHOUT permission prompts (the permission words below) —
-	// claude in bypassPermissions mode, opencode with --auto, Codex with its
-	// approvals and sandbox off (codexBypass). 🔴 OPT-IN: the
+	// claude in bypassPermissions mode, opencode with --auto. It says nothing
+	// to Codex (CodexNoSandbox). 🔴 OPT-IN: the
 	// zero value, the default, starts each in its CLI's normal permission
 	// mode, so a tool call the owner did not expect (naming another pane,
 	// clearing its window's dispatch tag, reading the mirror's token) is a
 	// permission prompt the owner sees (docs/mirroring.md, "Permission
 	// prompts").
 	SkipPermissionPrompts bool
+	// CodexNoSandbox is -agent-spawn-codex-no-sandbox: start each spawned Codex
+	// with its approvals AND its sandbox off (codexBypass). 🔴 ITS OWN OPT-IN,
+	// which SkipPermissionPrompts never implies: that one was given for agents
+	// that lose their questions, before muster started Codex, and Codex would
+	// lose its sandbox too.
+	CodexNoSandbox bool
 	// Geteuid is the mirror's effective uid (nil = os.Geteuid). 🔴 AS ROOT,
 	// CLAUDE KEEPS ITS PROMPTS: Claude Code exits 1 on bypassPermissions when
 	// it runs as root outside a sandbox of its own, so a root mirror starts
@@ -200,11 +206,11 @@ func (c AgentSpawnConfig) Root() bool {
 	return euid() == 0
 }
 
-// spawnSkips is whether a spawn of the runtime gets the permission words:
-// opencode's --auto and Codex's flag follow the setting alone (other); claude's
-// also needs a mirror that is not root (ClaudeSkipsPermissions).
-func (c AgentSpawnConfig) spawnSkips(other bool) bool {
-	if other {
+// spawnSkips is whether a claude or opencode spawn gets the permission words:
+// opencode's --auto follows the setting alone; claude's also needs a mirror that
+// is not root (ClaudeSkipsPermissions). Codex's is CodexNoSandbox.
+func (c AgentSpawnConfig) spawnSkips(opencode bool) bool {
+	if opencode {
 		return c.SkipPermissionPrompts
 	}
 	return c.ClaudeSkipsPermissions()
@@ -1796,7 +1802,7 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 	}
 	argv := spawnArgv(shell, promptFile, bin, sid, mcp, offCtx, opencode, ocBin, sc.spawnSkips(opencode), launcherArgs...)
 	if codex {
-		argv = codexSpawnArgv(shell, promptFile, bin, dir, codexTools, sc.spawnSkips(true))
+		argv = codexSpawnArgv(shell, promptFile, bin, dir, codexTools, sc.CodexNoSandbox)
 	}
 	if tokenFile != "" {
 		if argv, err = withContentTokenFile(argv, tokenFile); err != nil {

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -116,6 +117,27 @@ func TestTmuxASpawnedCodexIsBoundAndReportsItsEnd(t *testing.T) {
 	}
 	if got := r.tm.Codex.codexOutcomes(ws)[wi.ID]; got.Mark != "t1" || !slices.Equal(got.Lines, []string{"MUSTER-DONE: fixed the typo"}) {
 		t.Fatalf("its end: %+v", got)
+	}
+}
+
+// TestTmuxOnlyItsOwnOptInTakesCodexsSandboxAway: -agent-spawn-skip-permissions, which a
+// host may have had before muster started Codex, passes Codex nothing.
+func TestTmuxOnlyItsOwnOptInTakesCodexsSandboxAway(t *testing.T) {
+	r := newCXRig(t)
+	const bypass = "\x00--dangerously-bypass-approvals-and-sandbox\x00--\x00"
+	for i, c := range []struct{ skip, noSandbox, want bool }{{true, false, false}, {false, true, true}, {true, true, true}} {
+		r.c.cfg.AgentSpawn.SkipPermissionPrompts, r.c.cfg.AgentSpawn.CodexNoSandbox = c.skip, c.noSandbox
+		d := int64(20 + i)
+		if _, e := r.spawn(t, d, codexWidgets(cxPrompt)); e != nil {
+			t.Fatalf("%+v: refused: %+v", c, e)
+		}
+		b, err := os.ReadFile(filepath.Join(r.recs, "cx-"+strconv.FormatInt(d, 10)))
+		if err != nil || !strings.Contains(string(b), cxPrompt) {
+			t.Fatalf("%+v: codex was given %q, %v", c, b, err)
+		}
+		if got := strings.Contains(string(b), bypass); got != c.want || strings.Contains(string(b), "sandbox") != c.want {
+			t.Errorf("%+v: codex was given %q", c, b)
+		}
 	}
 }
 

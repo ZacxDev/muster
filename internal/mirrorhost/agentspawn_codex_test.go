@@ -60,9 +60,6 @@ func TestACodexSpawnsWholeCommandLine(t *testing.T) {
 			t.Errorf("%+v was put on a command line: %q", ep, got)
 		}
 	}
-	if (AgentSpawnConfig{}).spawnSkips(true) {
-		t.Error("a host that opted in to nothing would skip Codex's approvals")
-	}
 }
 
 // TestACodexSpawnRefusedFromTheRequestAlone: what the host refuses before any git

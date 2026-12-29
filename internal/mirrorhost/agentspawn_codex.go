@@ -28,9 +28,10 @@ import (
 //     the session of a dispatch, it has none of the owner's powers there.
 
 // codexBypass is the permission word of a Codex spawn
-// (-agent-spawn-skip-permissions, OFF by default): Codex's own flag for no approval
-// and no sandbox. 🔴 WITHOUT THE OPT-IN NEITHER IT NOR ANY OTHER sandbox or approval
-// word is passed: the run has what the owner's own Codex configuration says.
+// (-agent-spawn-codex-no-sandbox, OFF by default, and never implied by
+// -agent-spawn-skip-permissions): Codex's own flag for no approval and no sandbox.
+// 🔴 WITHOUT THE OPT-IN NEITHER IT NOR ANY OTHER sandbox or approval word is passed:
+// the run has what the owner's own Codex configuration says.
 const codexBypass = "--dangerously-bypass-approvals-and-sandbox"
 
 // codexNoUpdateScreen keeps "Update available", which waits for a key, from standing
@@ -81,12 +82,12 @@ func codexMCP(ep *spawnMCPEndpoint) ([]string, error) {
 // codexSpawnArgv is the argv a started Codex window runs: claudeWrapper reads the
 // prompt from promptFile and appends it after `--`, so the prompt is never an option
 // nor a subcommand. mcp is codexMCP's words.
-func codexSpawnArgv(shell, promptFile, bin, dir string, mcp []string, skip bool) []string {
+func codexSpawnArgv(shell, promptFile, bin, dir string, mcp []string, noSandbox bool) []string {
 	argv := []string{shell, "-l", "-c", claudeWrapper, shell, promptFile, bin}
 	argv = append(argv, codexNoUpdateScreen...)
 	argv = append(argv, codexTrust(dir)...)
 	argv = append(argv, mcp...)
-	if skip {
+	if noSandbox {
 		argv = append(argv, codexBypass)
 	}
 	return append(argv, "--")

@@ -260,6 +260,11 @@ same window shows, and never one from another window that carries the tag.
 the runtime: every tool that acts with the owner's authority refuses it, its window's
 tag cleared or not.
 
+🔴 **Codex's sandbox is its own opt-in** (`-agent-spawn-codex-no-sandbox`). Without it
+muster passes no approval or sandbox word, whatever `-agent-spawn-skip-permissions`
+says: a host set that before muster started Codex, for agents that lose their questions
+and nothing else.
+
 **How a turn ended** is the last message in `task_complete`, read by the listing. A
 session that said it is done with `agent_report_done` is done until its next turn,
 whatever its last message says.

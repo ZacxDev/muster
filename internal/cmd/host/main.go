@@ -177,6 +177,8 @@ const (
 	// set to a true value (what strconv.ParseBool reads as true: 1, t, T,
 	// TRUE, true, True); any other non-bool value stops the daemon.
 	envAgentSpawnSkipPermissions = "MUSTER_MIRROR_AGENT_SPAWN_SKIP_PERMISSIONS"
+	// envAgentSpawnCodexNoSandbox: -agent-spawn-codex-no-sandbox, read the same way.
+	envAgentSpawnCodexNoSandbox = "MUSTER_MIRROR_AGENT_SPAWN_CODEX_NO_SANDBOX"
 
 	// envAgentSpawnTenantServer: the one non-default tmux server a tenant's
 	// mirror may spawn on — it must name the server the mirror mirrors.
@@ -309,11 +311,20 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	// OFF BY DEFAULT (opt-in: a spawned agent without prompts can act through
 	// any of the owner's sessions on this host), so unset is false; a value
 	// that is not a bool stops the daemon below rather than guess.
-	skipPermsDefault, skipPermsErr := false, error(nil)
-	if v := getenv(envAgentSpawnSkipPermissions); v != "" {
-		skipPermsDefault, skipPermsErr = strconv.ParseBool(v)
+	var notBool, notBoolValue string
+	optIn := func(name string) bool {
+		v := getenv(name)
+		if v == "" {
+			return false
+		}
+		on, err := strconv.ParseBool(v)
+		if err != nil && notBool == "" {
+			notBool, notBoolValue = name, v
+		}
+		return on
 	}
-	agentSpawnSkipPermissions := fs.Bool("agent-spawn-skip-permissions", skipPermsDefault, "with -agent-spawn: start each spawned agent WITHOUT permission prompts — Claude Code with `--permission-mode bypassPermissions`, opencode with `--auto`, Codex with `--dangerously-bypass-approvals-and-sandbox` (which turns its sandbox off too) — so it runs its tools without asking anyone, including a command that names another of your sessions or reads this mirror's token (muster answers no permission prompt itself). OFF by default: each spawned agent starts in its CLI's normal permission mode and asks you before it runs a tool. As root, claude starts in normal permission mode whatever this says: Claude Code refuses bypassPermissions as root ("+envAgentSpawnSkipPermissions+")")
+	agentSpawnSkipPermissions := fs.Bool("agent-spawn-skip-permissions", optIn(envAgentSpawnSkipPermissions), "with -agent-spawn: start each spawned agent WITHOUT permission prompts — Claude Code with `--permission-mode bypassPermissions`, opencode with `--auto` (Codex is not changed by it: -agent-spawn-codex-no-sandbox) — so it runs its tools without asking anyone, including a command that names another of your sessions or reads this mirror's token (muster answers no permission prompt itself). OFF by default: each spawned agent starts in its CLI's normal permission mode and asks you before it runs a tool. As root, claude starts in normal permission mode whatever this says: Claude Code refuses bypassPermissions as root ("+envAgentSpawnSkipPermissions+")")
+	agentSpawnCodexNoSandbox := fs.Bool("agent-spawn-codex-no-sandbox", optIn(envAgentSpawnCodexNoSandbox), "with -agent-spawn: start each spawned Codex with `--dangerously-bypass-approvals-and-sandbox`: it asks nothing AND runs outside its sandbox, so it can change any file of yours and use the network. OFF by default, and -agent-spawn-skip-permissions does not turn it on: a spawned Codex runs with the approvals and sandbox your own Codex settings give it ("+envAgentSpawnCodexNoSandbox+")")
 	agentSpawnRoots := fs.String("agent-spawn-roots", or(getenv(envAgentSpawnRoots), "~/src"), "colon-separated directories whose DIRECT children are the clones a spawned agent's worktree may be cut from ("+envAgentSpawnRoots+")")
 	agentSpawnDir := fs.String("agent-spawn-dir", or(getenv(envAgentSpawnDir), defaultAgentSpawnDir(getenv)), "where spawned agents' worktrees go, <dir>/<owner>__<repo>/<dispatch> ("+envAgentSpawnDir+")")
 	agentSpawnRepos := fs.String("agent-spawn-repos", getenv(envAgentSpawnRepos), "comma-separated <owner>/<repo> this host will spawn agents in. EMPTY BY DEFAULT: with none listed, -agent-spawn starts nothing ("+envAgentSpawnRepos+")")
@@ -514,8 +525,8 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	// that refusal reaches the owner's Attention. Mirroring goes on.
 	jobs, jobsErr := loadJobs(*jobsFile, logger)
 
-	if skipPermsErr != nil {
-		fmt.Fprintf(stderr, "muster-mirror: %s=%q is not a bool (1, t, T, TRUE, true, True, 0, f, F, FALSE, false or False)\n", envAgentSpawnSkipPermissions, getenv(envAgentSpawnSkipPermissions))
+	if notBool != "" {
+		fmt.Fprintf(stderr, "muster-mirror: %s=%q is not a bool (1, t, T, TRUE, true, True, 0, f, F, FALSE, false or False)\n", notBool, notBoolValue)
 		return 2
 	}
 	spawnRepos, err := mirrorhost.ParseAgentSpawnRepos(*agentSpawnRepos)
@@ -552,7 +563,7 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	spawnCfg := mirrorhost.AgentSpawnConfig{Enabled: *agentSpawn, Roots: spawnRoots, Dir: expandHome(*agentSpawnDir),
 		Repos: spawnRepos, Rate: *agentSpawnRate, OfficerRate: *agentSpawnOfficerRate, ClaudeBin: expandHome(*claudePath),
 		Log: expandHome(*agentSpawnLog), Server: *url, RuntimeDir: getenv("XDG_RUNTIME_DIR"),
-		TenantServer: *agentSpawnTenantServer, SkipPermissionPrompts: *agentSpawnSkipPermissions, Geteuid: geteuid,
+		TenantServer: *agentSpawnTenantServer, SkipPermissionPrompts: *agentSpawnSkipPermissions, CodexNoSandbox: *agentSpawnCodexNoSandbox, Geteuid: geteuid,
 		LauncherArgs: launcherArgs}
 	// The attempt code is this PROCESS's: drawn once, so every reconnect of
 	// this process presents the same one, and a restart a new one.
@@ -772,15 +783,20 @@ var geteuid = os.Geteuid
 // start, read from the config the host spawns by — so the line cannot say
 // what the host does not do. As root, claude keeps its prompts whatever the
 // setting says (AgentSpawnConfig.ClaudeSkipsPermissions), and the line says why.
+// Codex's own part comes last: its setting is apart (CodexNoSandbox).
 func spawnPermissionsLog(sc mirrorhost.AgentSpawnConfig) string {
+	codex := "; codex with the approvals and sandbox of your own Codex settings (without -agent-spawn-codex-no-sandbox)"
+	if sc.CodexNoSandbox {
+		codex = "; codex WITHOUT approvals and WITHOUT its sandbox (-agent-spawn-codex-no-sandbox)"
+	}
 	switch {
 	case !sc.SkipPermissionPrompts:
-		return "in normal permission mode (without -agent-spawn-skip-permissions)"
+		return "in normal permission mode (without -agent-spawn-skip-permissions)" + codex
 	case !sc.ClaudeSkipsPermissions():
 		return "claude in normal permission mode because this mirror runs as root (effective uid 0) and Claude Code refuses " +
-			"bypassPermissions as root, codex and opencode WITHOUT permission prompts (-agent-spawn-skip-permissions)"
+			"bypassPermissions as root, opencode WITHOUT permission prompts (-agent-spawn-skip-permissions)" + codex
 	}
-	return "WITHOUT permission prompts (-agent-spawn-skip-permissions): they run their tools without asking"
+	return "claude and opencode WITHOUT permission prompts (-agent-spawn-skip-permissions): they run their tools without asking" + codex
 }
 
 // runContext is the daemon's life: until SIGINT or SIGTERM. A test replaces it
