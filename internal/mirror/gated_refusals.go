@@ -1,6 +1,9 @@
 package mirror
 
-import "errors"
+import (
+	"errors"
+	"slices"
+)
 
 // THE WORDS AND KINDS OF EVERY GATED SEND'S REFUSALS (RuntimeSpec.GatedSend),
 // one GatedRefusals per runtime, so the hub, the pages and the queue ask the
@@ -13,6 +16,9 @@ type GatedRefusals struct {
 	// not idle since the status decided on; the window shows another session;
 	// the message was handed over and nothing confirmed it.
 	NotIdle, Moved, Unconfirmed string
+	// ForGood are the kinds that refuse the message itself: the same text is refused
+	// however often it is sent.
+	ForGood []string
 	// Busy, Waiting and Unknown are what a send to a window that is not idle
 	// is told, by its status.
 	Busy, Waiting, Unknown string
@@ -106,6 +112,21 @@ func codexBindWords(code string) string {
 		return PasteRefusedCodexNewerText
 	}
 	return PasteRefusedCodexUnboundText
+}
+
+// GatedRefusedForGood reports whether err is a gated send's refusal of the message
+// itself (GatedRefusals.ForGood): queueing it again could only hold up what is behind it.
+func GatedRefusedForGood(err error) bool {
+	var pr *PasteRefusedError
+	if !errors.As(err, &pr) {
+		return false
+	}
+	for _, r := range runtimes {
+		if slices.Contains(r.Gated.ForGood, pr.Refusal) {
+			return true
+		}
+	}
+	return false
 }
 
 // GatedRefusalTexts is what each refusal kind of a gated send says when only

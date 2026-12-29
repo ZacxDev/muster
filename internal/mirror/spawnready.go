@@ -1,6 +1,7 @@
 package mirror
 
 import (
+	"maps"
 	"regexp"
 	"slices"
 	"strings"
@@ -86,6 +87,12 @@ type SpawnReadiness struct {
 	ClaudeDetail string `json:"claudeDetail,omitempty"`
 	// Login is LoginYes, LoginNo or LoginUnknown.
 	Login string `json:"login"`
+	// Standing is each runtime beside Claude Code that the host starts the
+	// chief, an officer's instance or an update agent as (SpawnSpec.Kinds), by
+	// name, and its login: LoginYes, LoginNo or LoginUnknown. A muster-mirror
+	// that starts Codex for the chief's own agents alone sends none. The chief
+	// needs Chief beside it, whatever it runs as.
+	Standing map[string]string `json:"standing,omitempty"`
 }
 
 // readyRepoRE is an allow-list entry's shape as muster keeps it: an
@@ -111,12 +118,24 @@ func CleanSpawnReady(r *SpawnReadiness) *SpawnReadiness {
 	if out.Claude != ClaudeFound {
 		out.Claude = ClaudeMissing
 	}
-	switch out.Login {
-	case LoginYes, LoginNo:
-	default:
-		out.Login = LoginUnknown
+	out.Login = cleanLogin(out.Login)
+	for name, login := range r.Standing {
+		if spec, ok := SpawnSpecOf(name); ok && name != SpawnRuntimeClaude && len(spec.Kinds) > 0 {
+			if out.Standing == nil {
+				out.Standing = map[string]string{}
+			}
+			out.Standing[name] = cleanLogin(login)
+		}
 	}
 	return &out
+}
+
+// cleanLogin is a host's word on a login as muster keeps it.
+func cleanLogin(s string) string {
+	if s == LoginYes || s == LoginNo {
+		return s
+	}
+	return LoginUnknown
 }
 
 // capText is s, trimmed, at most n bytes on a rune boundary.
@@ -150,7 +169,7 @@ func (r *SpawnReadiness) clone() *SpawnReadiness {
 		return nil
 	}
 	c := *r
-	c.Repos = slices.Clone(r.Repos)
+	c.Repos, c.Standing = slices.Clone(r.Repos), maps.Clone(r.Standing)
 	return &c
 }
 
@@ -160,5 +179,5 @@ func (r *SpawnReadiness) Same(o *SpawnReadiness) bool {
 		return r == nil && o == nil
 	}
 	return r.Unavailable == o.Unavailable && slices.Equal(r.Repos, o.Repos) && r.Scratch == o.Scratch && r.Chief == o.Chief && r.ChiefNoMCP == o.ChiefNoMCP && r.Update == o.Update &&
-		r.Claude == o.Claude && r.ClaudeDetail == o.ClaudeDetail && r.Login == o.Login
+		r.Claude == o.Claude && r.ClaudeDetail == o.ClaudeDetail && r.Login == o.Login && maps.Equal(r.Standing, o.Standing)
 }

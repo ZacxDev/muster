@@ -56,6 +56,13 @@ func (h *hostSide) spawnReadiness() *mirror.SpawnReadiness {
 	if r.Repos == nil {
 		r.Repos = []string{}
 	}
+	// Codex, for the chief, an officer or an update agent: where this host starts one
+	// and sends to it, since muster's turns reach it only so.
+	if r.Unavailable == "" && h.codexSend() && h.c.codexOff(h.ctx) == "" {
+		if bin, err := h.c.codexBinary(h.ctx); err == nil {
+			r.Standing = map[string]string{mirror.SpawnRuntimeCodex: h.c.codexLogin(h.ctx, bin)}
+		}
+	}
 	// The PATH read bounds itself (tmuxServerPath); claudeAuthTimeout is the
 	// login check's alone.
 	bin, err := h.c.claudeBinary(h.ctx)

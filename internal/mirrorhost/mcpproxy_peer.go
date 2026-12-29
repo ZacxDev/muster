@@ -25,6 +25,11 @@ import (
 // to the window, and marked unproven (mirror.MCPUnprovenHeader), and muster treats
 // it as it treats a runtime that must ask.
 //
+// Codex names its thread in the call, which anything holding the secret can write too,
+// and makes its calls from the window's own process: the same question, asked of that
+// process (callNamer.callProcess). A Codex window can be the chief or an officer, and
+// muster never takes an unproven call for one.
+//
 // 🔴 WHAT THIS DOES NOT STOP is said in docs/attention.md: a process that reads this
 // host's mirror token calls muster itself, without this proxy; and one that types
 // into a Claude Code window, or runs inside it, IS that session as far as anything

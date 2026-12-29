@@ -731,7 +731,7 @@ func (p *MCPProxy) primaryRequest(w http.ResponseWriter, r *http.Request, method
 	// expanded from its environment by its --mcp-config): passed on as the
 	// one constant value, so muster words its instructions for an officer.
 	// Wording only — muster never reads it as who the caller is.
-	if !named && strings.TrimSpace(r.Header.Get(mirror.MCPSpawnKindHeader)) == mirror.SpawnKindOfficer {
+	if strings.TrimSpace(r.Header.Get(mirror.MCPSpawnKindHeader)) == mirror.SpawnKindOfficer {
 		req.Header.Set(mirror.MCPSpawnKindHeader, mirror.SpawnKindOfficer)
 	}
 	req.Header.Set("Content-Type", "application/json")

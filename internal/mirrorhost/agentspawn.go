@@ -256,7 +256,7 @@ var spawnConstantWords = []string{claudeWrapper, claudeMCPWrapper, contentTokenP
 	officerLeanEnvPrefix + contentTokenPrefix + claudeWrapper, officerLeanEnvPrefix + contentTokenPrefix + claudeMCPWrapper,
 	spawnMCPConfigFlag, spawnMCPStrictFlag, loginScript, "-l", "-c", "--session-id", "--", "opencode", "--opencode-bin", "-s",
 	claudeSkipPermissions[0], claudeSkipPermissions[1], claudeBypassAccepted[0], claudeBypassAccepted[1], openCodeSkipPermissions, codexBypass,
-	codexNoUpdateScreen[0], codexNoUpdateScreen[1],
+	codexNoUpdateScreen[0], codexNoUpdateScreen[1], codexNoDaemon, codexEnvCommand, codexNoExtras[0], codexNoExtras[1], codexNoExtras[3], codexNoExtras[5],
 	"new-window", "new-session", "-d", "-P", "-F", "#{window_id} #{pane_id}", "-n", "-t", "-s", mirror.AgentSpawnSession,
 	"set-option", "-w", "automatic-rename", "off", mirror.DispatchOption, spawnNoConfig[0], spawnNoConfig[1]}
 
@@ -720,7 +720,9 @@ func pathWithin(p, root string) bool {
 }
 
 // promptDir is where prompt files go.
-func promptDir(runtimeDir string) string { return filepath.Join(runtimeDir, "muster-mirror", "prompts") }
+func promptDir(runtimeDir string) string {
+	return filepath.Join(runtimeDir, "muster-mirror", "prompts")
+}
 
 // agentSpawnRuntimes is what this host advertises in its hello (Msg.AgentSpawn):
 // claude, when spawning is available and its binary resolves; opencode, when
@@ -1402,6 +1404,11 @@ func (c *Client) spawnAgentSteps(ctx context.Context, h *hostSide, m mirror.Msg,
 		return w, false, true, refuseSpawn(mirror.SpawnUnavailable, "%s", why)
 	}
 	// 3. The request, field by field.
+	if spec, known := mirror.SpawnSpecOf(req.Runtime); known {
+		if kind, ok := mirror.SpawnKindOf(req.Prompt); ok && !spec.Starts(kind) {
+			return w, false, true, refuseSpawn(mirror.SpawnFailed, "muster asked for %s as %s, which no host starts (a muster bug)", spawnKindWords[kind], req.Runtime)
+		}
+	}
 	switch req.Runtime {
 	case mirror.SpawnRuntimeClaude:
 		if req.Model != "" {
@@ -1456,8 +1463,8 @@ func (c *Client) spawnAgentSteps(ctx context.Context, h *hostSide, m mirror.Msg,
 		if kind != mirror.SpawnKindOfficer && kind != mirror.SpawnKindChief && kind != mirror.SpawnKindUpdate {
 			return w, false, true, refuseSpawn(mirror.SpawnNoRepo, "only an officer instance, the chief or an update agent starts with no repository")
 		}
-		if req.Repo != "" || req.Base != "" || req.Clone != "" || req.Runtime != mirror.SpawnRuntimeClaude {
-			return w, false, true, refuseSpawn(mirror.SpawnFailed, "a scratch spawn names no repository, base or clone, and runs claude (a muster bug)")
+		if req.Repo != "" || req.Base != "" || req.Clone != "" {
+			return w, false, true, refuseSpawn(mirror.SpawnFailed, "a scratch spawn names no repository, base or clone (a muster bug)")
 		}
 	case !validRepoName(req.Repo):
 		return w, false, true, refuseSpawn(mirror.SpawnNoRepo, "%q is not <owner>/<repo>", req.Repo)
@@ -1472,7 +1479,7 @@ func (c *Client) spawnAgentSteps(ctx context.Context, h *hostSide, m mirror.Msg,
 	// chief starts) and keep the chief "rate limited" for up to a day after
 	// the endpoint is fixed. The endpoint read here is the one the spawn uses.
 	mcpEP := c.spawnMCP.Load()
-	if kind == mirror.SpawnKindChief && req.Runtime == mirror.SpawnRuntimeClaude && mcpEP == nil {
+	if kind == mirror.SpawnKindChief && mcpEP == nil {
 		c.log.Printf("muster-mirror: spawn for dispatch %d refused: %s", m.Dispatch, spawnChiefNoMCP)
 		return w, false, true, refuseSpawn(mirror.SpawnUnavailable, "%s", spawnChiefNoMCP)
 	}
@@ -1513,6 +1520,9 @@ func (c *Client) spawnAgentSteps(ctx context.Context, h *hostSide, m mirror.Msg,
 	return w, admitted, true, err
 }
 
+// spawnKindWords names each kind of spawn muster starts for itself, for a refusal.
+var spawnKindWords = map[string]string{mirror.SpawnKindChief: "the chief", mirror.SpawnKindOfficer: "an officer", mirror.SpawnKindUpdate: "an update agent"}
+
 // spawnRuntimeOf is the runtime m asks for, for a log line.
 func spawnRuntimeOf(m mirror.Msg) string {
 	if m.Spawn == nil {
@@ -1525,8 +1535,8 @@ func spawnRuntimeOf(m mirror.Msg) string {
 // where they differ: the clone, the worktree, then claude's trust entry, claude's
 // or codex's prompt file, or opencode's session, the window, and for opencode the
 // bind and the first prompt through its API, for codex the conversation it opened. mcpEP is this mirror's MCP endpoint as
-// spawnAgentSteps read it (nil when not up; never nil for the chief's claude,
-// which it refused).
+// spawnAgentSteps read it (nil when not up; never nil for the chief, which it
+// refused).
 func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, req mirror.AgentSpawnReq, mcpEP *spawnMCPEndpoint, deadline time.Time) (mirror.AgentSpawned, error) {
 	sc := c.cfg.AgentSpawn
 	git := sc.git()
@@ -1562,7 +1572,8 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 	claude := !opencode && !codex
 	var bin string
 	var oc *openCodeSpawn
-	var codexTools []string
+	var codexTools, codexCmd []string
+	kind, _ := mirror.SpawnKindOf(req.Prompt)
 	switch {
 	case opencode:
 		// opencode's own preconditions and the model, against the host's
@@ -1579,8 +1590,24 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 		if bin, err = c.codexBinary(ctx); err != nil {
 			return mirror.AgentSpawned{}, refuseSpawn(mirror.SpawnUnavailable, "codex not found")
 		}
-		if codexTools, err = codexMCP(mcpEP); err != nil {
+		if codexTools, err = codexMCP(mcpEP, kind); err != nil {
 			return mirror.AgentSpawned{}, refuseSpawn(mirror.SpawnUnavailable, "%s", err)
+		}
+		codexCmd = []string{bin}
+		if kind != mirror.SpawnKindAgent {
+			codexCmd = append(codexCmd, codexNoDaemon)
+		}
+		// muster's server alone, as Claude Code's --strict-mcp-config: the chief
+		// always, an officer unless its type grants the full context, and, as
+		// there, only with this mirror's own endpoint.
+		if mcpEP != nil && (kind == mirror.SpawnKindChief || officerContextOf(kind, req.FullContext) == officerLean) {
+			if codexTools, err = c.codexMusterAlone(ctx, bin, codexTools); err != nil {
+				c.log.Printf("muster-mirror: spawn for dispatch %d: %v", dispatch, err)
+				return mirror.AgentSpawned{}, refuseSpawn(mirror.SpawnUnavailable, "%s", errCodexServers)
+			}
+			// The configuration that was asked is the one the window reads, whatever
+			// the login shell's profile says.
+			codexCmd = append([]string{codexEnvCommand, "CODEX_HOME=" + c.codexHome()}, codexCmd...)
 		}
 	default:
 		if bin, err = c.claudeBinary(ctx); err != nil {
@@ -1644,6 +1671,7 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 	if !codex {
 		words = append(words, sid)
 	}
+	words = append(words, codexCmd...)
 	if opencode {
 		words = append(words, oc.openCodeBin)
 	}
@@ -1653,10 +1681,9 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 	// chief was refused before admission (spawnAgentSteps): never started on
 	// the user's own servers.
 	var mcp spawnMCPWords
-	kind, _ := mirror.SpawnKindOf(req.Prompt)
 	chief := kind == mirror.SpawnKindChief && claude
-	// An officer's context (officerContext): lean unless its type grants the
-	// full one. Only a claude spawn is ever an officer (scratch is claude only).
+	// A claude officer's context (officerContext): lean unless its type grants the
+	// full one. (Codex's is codexMusterAlone, above.)
 	offCtx := notOfficer
 	if claude {
 		offCtx = officerContextOf(kind, req.FullContext)
@@ -1812,7 +1839,7 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 			trust = codexTrust("untrusted", dirs...)
 			warning = strings.TrimPrefix(warning+"; "+codexAsksFirst, "; ")
 		}
-		argv = codexSpawnArgv(shell, promptFile, bin, trust, codexTools, codexLimits(c.codexHome(), codexSystemDir, !own), sc.CodexNoSandbox)
+		argv = codexSpawnArgv(shell, promptFile, codexCmd, trust, codexTools, codexLimits(c.codexHome(), codexSystemDir, !own), sc.CodexNoSandbox)
 	}
 	if tokenFile != "" {
 		if argv, err = withContentTokenFile(argv, tokenFile); err != nil {

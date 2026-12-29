@@ -179,6 +179,65 @@ func TestTmuxOnlyItsOwnOptInTakesCodexsSandboxAway(t *testing.T) {
 	}
 }
 
+// TestTmuxTheChiefAndAnOfficerRunAsCodex: in a private directory of its own, trusted,
+// with muster's server alone and the home that was asked about it, without Codex's
+// shared server; an officer that is granted the whole context keeps the owner's servers.
+// The conversation is found and the window tagged as any started Codex's is.
+func TestTmuxTheChiefAndAnOfficerRunAsCodex(t *testing.T) {
+	r := newCXRig(t)
+	bin := r.c.cfg.AgentSpawn.CodexBin
+	stub, err := os.ReadFile(bin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Asked which servers it would load, it answers as Codex does.
+	writeExec(t, bin, strings.Replace(string(stub), "\n", "\ncase \"$*\" in *'mcp list --json')\n"+
+		"case \"$*\" in *'browser={enabled=false}'*) on=false;; *) on=true;; esac\n"+
+		"echo '[{\"name\":\"muster\",\"enabled\":true},{\"name\":\"browser\",\"enabled\":'$on'}]'; exit;; esac\n"+
+		"printf '%s' \"$CODEX_HOME\" > "+r.recs+"/home-$(basename \"$PWD\")\n", 1))
+	secret := filepath.Join(r.tmp, "mcp-secret")
+	if err := os.WriteFile(secret, []byte("s"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r.c.SetSpawnMCP("http://127.0.0.1:47000/mcp", secret)
+	for i, c := range []struct {
+		name, preface string
+		full, alone   bool
+	}{
+		{"the chief", mirror.ChiefSpawnPreface, false, true},
+		{"an officer", mirror.OfficerSpawnPreface, false, true},
+		{"an officer with the whole context", mirror.OfficerSpawnPreface, true, false},
+		{"an update agent", mirror.UpdateSpawnPreface, false, false},
+	} {
+		d := int64(60 + i)
+		prompt := c.preface + ".\n\nReport."
+		w, e := r.spawn(t, d, mirror.AgentSpawnReq{Runtime: "codex", Prompt: prompt, Name: "x", Scratch: true, FullContext: c.full})
+		if e != nil {
+			t.Fatalf("%s: refused: %+v", c.name, e)
+		}
+		if w.AgentSession != cxStubThread || !strings.HasSuffix(w.Worktree, "/scratch/"+strconv.FormatInt(d, 10)) || w.Warning != "" || w.Branch != "" {
+			t.Errorf("%s: answered %+v", c.name, w)
+		}
+		b, _ := os.ReadFile(filepath.Join(r.recs, "cx-"+strconv.FormatInt(d, 10)))
+		args := strings.Split(string(b), "\x00")
+		if len(args) < 6 || args[0] != "--no-daemon" || args[len(args)-2] != prompt || args[len(args)-3] != "--" ||
+			!slices.Contains(args, `projects={"`+w.Worktree+`"={trust_level="trusted"}}`) {
+			t.Errorf("%s: codex was given %q", c.name, args)
+		}
+		if alone := slices.Contains(args, "mcp_servers={browser={enabled=false}}") && slices.Contains(args, "plugins"); alone != c.alone {
+			t.Errorf("%s: muster's server alone %v, want %v: %q", c.name, alone, c.alone, args)
+		}
+		home, _ := os.ReadFile(filepath.Join(r.recs, "home-"+strconv.FormatInt(d, 10)))
+		if pinned := string(home) == r.codexDir; pinned != c.alone {
+			t.Errorf("%s: ran with the home %q", c.name, home)
+		}
+		if wi, _ := r.window(t, d); wi.Agent == nil || wi.Agent.Runtime != "codex" || !strings.Contains(string(b), `X-Muster-Client`) {
+			t.Errorf("%s: listed as %+v", c.name, wi.Agent)
+		}
+		r.tmux(t, "kill-window", "-t", w.Window)
+	}
+}
+
 // TestTmuxAnAnswerLostWithItsConnectionIsSentAgain: muster goes away while Codex is
 // starting. The next connection is told the window, its worktree and its dispatch, in
 // answer to nothing it asked; a window whose tag is another's by then is not named.
