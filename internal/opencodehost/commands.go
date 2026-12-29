@@ -10,6 +10,9 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+
+	"github.com/ZacxDev/muster/internal/cctranscript"
+	"github.com/ZacxDev/muster/internal/redact"
 )
 
 // RUNNING ONE OF OPENCODE'S SLASH COMMANDS (docs/design/opencode-first-class.md,
@@ -88,7 +91,7 @@ func (c *Client) command(ctx context.Context, path string, body any) error {
 		return fmt.Errorf("%w: %s", ErrPromptRefused, strings.TrimSpace(string(msg[:min(len(msg), 512)])))
 	}
 	if e.Message != "" {
-		return fmt.Errorf("opencode answered HTTP %d: %s", resp.StatusCode, oneLine(e.Message))
+		return fmt.Errorf("opencode answered HTTP %d: %s", resp.StatusCode, cctranscript.Redacting(redact.Secrets).Line(e.Message))
 	}
 	return fmt.Errorf("opencode answered HTTP %d", resp.StatusCode)
 }

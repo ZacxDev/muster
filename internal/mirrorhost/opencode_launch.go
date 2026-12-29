@@ -11,6 +11,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/opencodehost"
 	"github.com/ZacxDev/muster/internal/procstat"
+	"github.com/ZacxDev/muster/internal/redact"
 )
 
 // LAUNCHER-BOUND OPENCODE PANES (docs/design/opencode-first-class.md): a pane
@@ -32,9 +33,10 @@ import (
 const SourceLauncher = "launcher"
 
 // TitleMismatchWarning is the bound window's note while its pane's title
-// shows another session than the recorded one (title, as the pane shows it).
+// shows another session than the recorded one (title, as the pane shows it,
+// redacted: it reaches the window's note).
 func TitleMismatchWarning(title string) string {
-	return "This pane's title shows a different opencode session (" + title +
+	return "This pane's title shows a different opencode session (" + redact.Secrets(title) +
 		") than the one muster sends to; messages still go to the session shown here."
 }
 
