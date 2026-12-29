@@ -66,6 +66,7 @@ const (
 	taskStartDailyFull   = "You've started as many agents today as you're allowed. Try again tomorrow."
 	taskStartRepoMissing = "That GitHub project isn't connected to muster. Connect it, or pick another one."
 	taskStartNoTarget    = "Pick where the agent runs."
+	taskStartNoModel     = "Name the AI model for opencode, like maker/model."
 	taskStartBusy        = "Muster is busy starting another agent. Try again in a moment."
 	taskStartFailed      = "The agent couldn't be started."
 	taskStartTaskChanged = "The task changed since this card was raised."
@@ -89,20 +90,17 @@ func (s *Server) taskStartAllowed(ctx context.Context, owner int64) bool {
 }
 
 // taskStartTargets is the targets the form offers now: each enabled pod kind
-// of dispatchTargetsNow and each host that can start Claude Code now — the
+// of dispatchTargetsNow and each runtime each host can start now — the
 // same list the checks read, so the form and the refusal cannot disagree.
-// opencode on a host is left out (it needs a model the form does not take
-// for a host).
 //
-// Claude Code in the cloud first (the default: it needs no model), then each
-// host, then another model in the cloud.
+// Claude Code in the cloud first (the default: it needs no model), then what each
+// host starts, then another model in the cloud.
 func (s *Server) taskStartTargets(ctx context.Context) []ui.TaskStartTarget {
 	var pod, hosts, gateway []ui.TaskStartTarget
 	for _, c := range s.dispatchTargetsNow(ctx).Choices {
 		if t, ok := parseHostTarget(c.Target); ok {
-			if t.Runtime == mirror.SpawnRuntimeClaude {
-				hosts = append(hosts, ui.TaskStartTarget{Value: c.Target, Label: "Claude Code on " + t.Host})
-			}
+			hosts = append(hosts, ui.TaskStartTarget{Value: c.Target, Label: hostRuntimeName(t.Runtime) + " on " + t.Host,
+				NeedsModel: spawnNeedsModel(t.Runtime)})
 			continue
 		}
 		switch c.Target {
@@ -171,9 +169,14 @@ func (s *Server) handleTaskStartAgent(w http.ResponseWriter, r *http.Request) {
 	}
 	in := dispatchRequestIn{Target: strings.TrimSpace(r.FormValue("target")), Model: strings.TrimSpace(r.FormValue("model")),
 		Repo: strings.TrimSpace(r.FormValue("repo")), TaskID: id}
-	// The model field is the gateway target's only: any other target runs its
-	// own (a Claude Code agent its account's default, a host its own).
-	if in.Target != "pod/gateway" {
+	// The model field is for a target that needs one (another model in the cloud,
+	// opencode on a host): any other runs its own (a Claude Code agent its account's
+	// default, a host its own).
+	switch t, host := parseHostTarget(in.Target); {
+	case host && spawnNeedsModel(t.Runtime):
+		// Named as an OpenRouter model is named elsewhere in muster.
+		in.Model = strings.TrimPrefix(in.Model, mirror.SpawnModelProvider+"/")
+	case host || in.Target != "pod/gateway":
 		in.Model = ""
 	}
 	problem, detail, agentName := s.startTaskAgent(ctx, owner, n, in)
@@ -214,6 +217,9 @@ func (s *Server) startTaskAgentThrough(ctx context.Context, door dispatchDoor, o
 	}
 	if s.ext.ChiefDispatch == nil {
 		return taskStartNoServer, "", ""
+	}
+	if t, ok := parseHostTarget(in.Target); ok && spawnNeedsModel(t.Runtime) && !mirror.ValidSpawnModel(in.Model) {
+		return taskStartNoModel, "", ""
 	}
 	held := s.requestHold(ctx, door, owner, in)
 	var h struct {

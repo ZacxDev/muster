@@ -72,8 +72,8 @@ func TestAWaitingCodexWindowIsAnAttentionItem(t *testing.T) {
 }
 
 // TestACodexWindowIsJudgedLikeAnOpenCodeOne: its stop opens an episode under its
-// own key and it is never nudged, only noticed; one that names no session is
-// not judged.
+// own key, and where its host does not send to it it is noticed, never nudged; one
+// that names no session is not judged.
 func TestACodexWindowIsJudgedLikeAnOpenCodeOne(t *testing.T) {
 	key, runtime := stateWindowKey(mirror.Window{Session: "s", ID: "@1", Runtime: "codex", AgentSession: codexThread})
 	if key != "codex:"+codexThread || runtime != "codex" {
@@ -84,8 +84,11 @@ func TestACodexWindowIsJudgedLikeAnOpenCodeOne(t *testing.T) {
 	}
 	c := nudgeCandidate{}
 	c.Kind, c.Runtime = "mirror", runtime
-	if !viewOnly(c) {
-		t.Error("a Codex window could be nudged: muster cannot type into it")
+	if viewOnly(c) {
+		t.Error("a Codex window its host sends to is only noticed")
+	}
+	if c.noSend = "Not sent: no."; !viewOnly(c) {
+		t.Error("a Codex window its host does not send to could be nudged")
 	}
 }
 

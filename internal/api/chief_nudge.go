@@ -340,6 +340,10 @@ type nudgeCandidate struct {
 	// episode as read then (zero with it off, and in the stall facts).
 	episodeID int64
 	episode   sessionstate.Episode
+	// noSend: why muster cannot send to a mirrored window whose runtime has a
+	// gated send (mirror.SendBlocked), "" when it can. Such a session gets the
+	// notice, never a nudge.
+	noSend string
 }
 
 // sweepOwnerNudges decides octx's owner's candidates, while the pass has
@@ -536,7 +540,8 @@ func (s *Server) stallFacts(octx context.Context, inFlight map[string]bool, hs [
 				if c.StreakKey = windowStreakKey(st); c.StreakKey != "" {
 					c.IdleSince, c.IdleFor = st.Observed, now.Sub(st.Observed)
 				}
-				all = append(all, nudgeCandidate{Session: c})
+				all = append(all, nudgeCandidate{Session: c, noSend: mirror.SendBlocked(h,
+					mirror.SessionView{Runtime: w.Runtime, AgentSession: w.AgentSession, AgentSend: w.AgentSend, AgentBind: w.AgentBind})})
 			}
 		}
 	}
@@ -636,9 +641,10 @@ func windowStreakKey(st mirror.AgentState) string {
 //     key ("opencode:<id>", mirror.Window.SessionKey). Its status and status
 //     time are on the window list like Claude Code's (the host's opencode event
 //     stream, internal/mirrorhost/opencode.go), and its transcript is the
-//     rendered view's backfill (nudgeTranscript) — but it is VIEW ONLY: muster
-//     cannot type into it, so a nudge for it becomes a notice (decideNudge);
-//   - a CODEX window naming its session, the same way and as view only: the
+//     rendered view's backfill (nudgeTranscript). A nudge goes through its
+//     host's gated send, and becomes a notice where the host does not send to it
+//     (nudgeCandidate.noSend);
+//   - a CODEX window naming its session, the same way: the
 //     owner asked that a Codex window get what a Claude Code one does.
 //
 // Every other window — a plain shell, a runtime muster does not know — is not
@@ -976,9 +982,9 @@ func (s *Server) decideNudge(octx context.Context, o chiefnudge.Owner, chief age
 	return false, false, ""
 }
 
-// viewOnly reports whether c is a session muster cannot type into (an
-// opencode or Codex pane).
-func viewOnly(c nudgeCandidate) bool { return c.Kind == chiefnudge.KindMirror && c.Runtime != "" }
+// viewOnly reports whether c is a session muster cannot send to now (an opencode or
+// Codex pane its host does not send to).
+func viewOnly(c nudgeCandidate) bool { return c.Kind == chiefnudge.KindMirror && c.noSend != "" }
 
 // actViewOnly is a nudge to a view-only session: 🔴 NEVER NUDGED — a queued
 // nudge could only fail at its paste. It becomes the notice (a notify with
@@ -986,7 +992,8 @@ func viewOnly(c nudgeCandidate) bool { return c.Kind == chiefnudge.KindMirror &&
 func (s *Server) actViewOnly(octx context.Context, c nudgeCandidate, d chiefnudge.Decision) bool {
 	d.Decision = chiefnudge.DecisionAsk
 	d.Question = chiefnudge.EscalationViewOnly(c.Title)
-	d.Reason = "view_only: muster cannot type into a " + c.Runtime + " session, so no nudge is sent; " + d.Reason
+	d.Reason = "view_only: muster cannot send to this " + c.Runtime + " session (" + strings.TrimSuffix(strings.TrimPrefix(c.noSend, "Not sent: "), ".") +
+		"), so no nudge is sent; " + d.Reason
 	return s.actAsk(octx, c, d, "", false)
 }
 
@@ -1519,7 +1526,7 @@ func (s *Server) queueNudgeText(ctx context.Context, d chiefnudge.Decision, text
 	target := sendqueue.Target{Host: d.Host, Session: d.TmuxSession, Window: d.Window}
 	st := s.ext.Mirror.AgentState(ctx, d.Host, d.TmuxSession, d.Window)
 	it, err := s.ext.SendQueue.Enqueue(ctx, sendqueue.Item{Target: target, Body: text, StepUpAt: s.sendQueueNow(),
-		ChiefNudgeID: d.ID, AfterSince: st.Pasted})
+		ChiefNudgeID: d.ID, AfterSince: st.Pasted, AgentSession: sendPin(d.Key)})
 	if err != nil {
 		s.failNudge(ctx, d, state, "it could not be queued: "+err.Error())
 		return

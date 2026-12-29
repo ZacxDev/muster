@@ -48,11 +48,18 @@ import (
 
 // hostOutcomeSeq is the reconciler's ordering state: the hub's hook runs on
 // its own goroutine, so a snapshot can arrive after a newer one; the newest
-// applied number per owner and host is kept, and an older snapshot dropped.
+// applied per owner and host is kept, and an older snapshot dropped.
 // mu also serializes the reconciler (one snapshot at a time).
 type hostOutcomeSeq struct {
 	mu   sync.Mutex
-	last map[string]uint64
+	last map[string]hostSnapshot
+}
+
+// hostSnapshot is one snapshot as the hub numbered it.
+type hostSnapshot struct {
+	seq      uint64
+	windows  []mirror.Window
+	outcomes map[string]mirror.WindowOutcome
 }
 
 // HostDispatchOutcomes is the hub's outcomes hook (mirror.Hub.SetOutcomesNotify).
@@ -63,28 +70,54 @@ func (s *Server) HostDispatchOutcomes(owner int64, host string, seq uint64, wind
 }
 
 // reconcileOutcomes applies one snapshot of owner's host: its windows and the
-// outcomes of its idle opencode dispatch windows.
+// outcomes of its idle dispatch windows whose reply it reads (readsReply).
 func (s *Server) reconcileOutcomes(ctx context.Context, owner int64, host string, seq uint64, windows []mirror.Window, outcomes map[string]mirror.WindowOutcome) {
 	st := s.hostDispatches()
 	if st == nil || !s.outcomesOn() {
 		return
 	}
+	s.hostOutcomes.mu.Lock()
+	defer s.hostOutcomes.mu.Unlock()
+	key := hostOutcomeKey(owner, host)
+	if seq <= s.hostOutcomes.last[key].seq {
+		return // older than a snapshot already applied
+	}
+	if s.hostOutcomes.last == nil {
+		s.hostOutcomes.last = map[string]hostSnapshot{}
+	}
+	x := hostSnapshot{seq: seq, windows: windows, outcomes: outcomes}
+	s.hostOutcomes.last[key] = x
+	s.applyOutcomes(ctx, st, owner, host, x)
+}
+
+func hostOutcomeKey(owner int64, host string) string {
+	return strconv.FormatInt(owner, 10) + "\x00" + host
+}
+
+// outcomesAgain applies the newest snapshot of owner's host once more, after one of
+// its rows began to run or got its session: an agent whose first turn is short can end
+// it before that is recorded, and an idle window sends nothing more. Applying one twice
+// changes nothing (each reply is recorded once).
+func (s *Server) outcomesAgain(ctx context.Context, owner int64, host string) {
+	st := s.hostDispatches()
+	if st == nil || !s.outcomesOn() {
+		return
+	}
+	s.hostOutcomes.mu.Lock()
+	defer s.hostOutcomes.mu.Unlock()
+	s.applyOutcomes(ctx, st, owner, host, s.hostOutcomes.last[hostOutcomeKey(owner, host)])
+}
+
+// applyOutcomes applies snapshot x of owner's host to its rows. The caller holds
+// hostOutcomes.mu.
+func (s *Server) applyOutcomes(ctx context.Context, st hostDispatchStore, owner int64, host string, x hostSnapshot) {
+	outcomes := x.outcomes
 	tagged := map[int64][]mirror.Window{}
-	for _, w := range windows {
+	for _, w := range x.windows {
 		if w.Dispatch > 0 {
 			tagged[w.Dispatch] = append(tagged[w.Dispatch], w)
 		}
 	}
-	s.hostOutcomes.mu.Lock()
-	defer s.hostOutcomes.mu.Unlock()
-	key := strconv.FormatInt(owner, 10) + "\x00" + host
-	if seq <= s.hostOutcomes.last[key] {
-		return // older than a snapshot already applied
-	}
-	if s.hostOutcomes.last == nil {
-		s.hostOutcomes.last = map[string]uint64{}
-	}
-	s.hostOutcomes.last[key] = seq
 	if len(tagged) == 0 {
 		return
 	}
@@ -95,15 +128,19 @@ func (s *Server) reconcileOutcomes(ctx context.Context, owner int64, host string
 		return
 	}
 	for _, r := range rows {
-		if r.Status != plugins.HostDispatchRunning || r.AgentSession == "" {
+		if r.Status != plugins.HostDispatchRunning {
 			continue
 		}
 		w, present := dispatchWindow(r, tagged[r.ID])
 		if !present {
 			continue
 		}
+		// The listing's own hook records it too; either may come first.
+		if r.AgentSession = s.recordLateSession(pctx, st, r, w); r.AgentSession == "" {
+			continue
+		}
 		o, hasOutcome := outcomes[w.ID]
-		if r.Runtime != mirror.SpawnRuntimeOpenCode {
+		if !readsReply(r.Runtime) {
 			if hasOutcome {
 				s.logger.Printf("host dispatch %d: host %s sent a reply outcome for a %s dispatch's window %s: refused (it reports done with agent_report_done)",
 					r.ID, host, r.Runtime, w.ID)
@@ -111,12 +148,20 @@ func (s *Server) reconcileOutcomes(ctx context.Context, owner int64, host string
 			s.claudeHostTurn(pctx, st, r, w)
 			continue
 		}
-		// The window must run the row's OWN opencode session (the session the
-		// spawn reply recorded), not merely carry its tag.
+		// The window must run the row's OWN session (the one the spawn reply
+		// recorded, or its window first showed), not merely carry its tag.
 		if w.AgentSession != r.AgentSession {
 			continue
 		}
+		// It may have said that it is done with agent_report_done instead, which names
+		// no reply: the turn it said so in is neither a later one nor, at its end, news.
+		reporting := !r.DoneAt.IsZero() && r.OutcomeMark == "" && !r.DoneSettled
 		switch {
+		case reporting && w.Status == mirror.StatusIdle && hasOutcome:
+			if _, err := st.SettleHostDispatchDone(pctx, r.ID, r.Host, r.AgentSession, o.Mark); err != nil {
+				s.logger.Printf("host dispatch %d: settle its done: %v", r.ID, err)
+			}
+		case reporting:
 		case w.Status == mirror.StatusBusy || w.Status == mirror.StatusWaiting:
 			s.rearmHostDispatch(pctx, st, r)
 		case w.Status == mirror.StatusIdle && hasOutcome && o.Mark != r.OutcomeMark:
@@ -134,7 +179,7 @@ func (s *Server) claudeHostTurn(pctx context.Context, st hostDispatchStore, r pl
 	}
 	switch {
 	case !r.DoneSettled && w.Status == mirror.StatusIdle:
-		if _, err := st.SettleHostDispatchDone(pctx, r.ID, r.Host, r.AgentSession); err != nil {
+		if _, err := st.SettleHostDispatchDone(pctx, r.ID, r.Host, r.AgentSession, ""); err != nil {
 			s.logger.Printf("host dispatch %d: settle its done: %v", r.ID, err)
 		}
 	case r.DoneSettled && (w.Status == mirror.StatusBusy || w.Status == mirror.StatusWaiting):

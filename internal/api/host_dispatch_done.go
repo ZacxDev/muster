@@ -74,6 +74,14 @@ func (s *Server) callerHostDispatch(ctx context.Context, host, sid, window strin
 	return h, nil
 }
 
+// tagsDispatch reports whether host lists window as one started for a dispatch. A
+// quick agent can call before its row names its session (mirror.SpawnSpec.
+// NamesSessionLate).
+func (s *Server) tagsDispatch(ctx context.Context, host, window string) bool {
+	h, ok := s.hostView(ctx, host)
+	return ok && windowDispatch(h, window) > 0
+}
+
 // hostDoneSummary is the summary as recorded and pushed: its first line, cut
 // to the push title's length, with every control, format and invisible code
 // point made visible (fence.Sanitize, as a relayed prompt is). A host dispatch
@@ -103,6 +111,9 @@ func (s *Server) toolHostReportDone(ctx context.Context, host, sid, window, argu
 	}
 	h, err := s.callerHostDispatch(ctx, host, sid, window)
 	if errors.Is(err, plugins.ErrHostDispatchNotFound) {
+		if s.tagsDispatch(ctx, host, window) {
+			return toolErr("muster has not recorded this session as the one it started here yet; try again in a few seconds")
+		}
 		return toolJSON(map[string]any{"ok": false, "next": hostReportDoneNotDispatched})
 	}
 	if err != nil {
@@ -130,11 +141,6 @@ func (s *Server) toolHostReportDone(ctx context.Context, host, sid, window, argu
 	}
 	s.hostDispatchDone(ctx, h, summary)
 	next := "Recorded: your owner is told you finished. Your window stays open; your owner closes it to end the dispatch."
-	if h.Runtime == mirror.SpawnRuntimeOpenCode {
-		// Its host reads its final reply too, and one that does not say it is done
-		// is recorded as waiting (host_dispatch_outcome.go).
-		next += " End your final reply with a line \"" + agentoutcome.DoneSentinel + " <summary>\", or it is read as waiting for your owner."
-	}
 	return toolJSON(map[string]any{"ok": true, "outcome": agentoutcome.Done, "next": next})
 }
 

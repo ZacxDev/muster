@@ -15,7 +15,6 @@ import (
 	"github.com/ZacxDev/muster/internal/agentspec"
 	"github.com/ZacxDev/muster/internal/fence"
 	"github.com/ZacxDev/muster/internal/focus"
-	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/plugins"
 )
 
@@ -63,7 +62,7 @@ func routeManyReconcileText() string { return agentspec.ReconcileRequestText(tra
 
 func routeManyToolDef() agents.ToolDef {
 	return agents.ToolDef{Type: "function", Name: routeManyToolName,
-		Description: "Send ONE request your owner typed to you in this chat to several of their mirrored Claude Code sessions " +
+		Description: "Send ONE request your owner typed to you in this chat to several of their mirrored sessions " +
 			"at once (subjects: \"mirror:<claude session id>\", as fleet_list returns them; at most " + strconv.Itoa(routeManyMaxTargets) +
 			"; a dispatched agent or an opencode session is skipped, not routed, and listed in skipped" +
 			"), with text in your words and owner_asked: true — route_to_session's text route, with the same owner check, made " +
@@ -130,9 +129,9 @@ func (s *Server) toolRouteMany(ctx context.Context, chief agents.Agent, argument
 	routed := []map[string]any{}
 	var routeIDs []string
 	refused := []routeManyRefused{}
-	// skipped: subjects that are not a mirrored CLAUDE CODE session (an agent,
-	// an opencode session) — never a route target (resolveRouteTarget), so
-	// they are left out up front rather than routed and refused one by one.
+	// skipped: subjects that are not a mirrored session (an agent) — never a
+	// route target (resolveRouteTarget), so they are left out up front rather
+	// than routed and refused one by one.
 	skipped := []routeManyRefused{}
 	seen := map[string]bool{}
 	deadline := time.Time{}
@@ -148,9 +147,9 @@ func (s *Server) toolRouteMany(ctx context.Context, chief agents.Agent, argument
 			continue
 		}
 		seen[sub.String()] = true
-		if sub.Kind != focus.KindMirror || !mirror.ValidClaudeSession(sub.Key) {
+		if sub.Kind != focus.KindMirror {
 			skipped = append(skipped, routeManyRefused{Subject: sub.String(), Refused: RefusedUnsupported,
-				Error: "not a mirrored Claude Code session: route_many reaches those alone"})
+				Error: "not a mirrored session: route_many reaches those alone"})
 			continue
 		}
 		it := routedItem{req: &routedRequest{text: text, owner: msg, batchID: batch, timeout: time.Duration(minutes) * time.Minute}}

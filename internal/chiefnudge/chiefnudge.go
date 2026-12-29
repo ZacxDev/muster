@@ -161,8 +161,8 @@ type Session struct {
 	Kind string
 	Key  string // Claude session id or "opencode:<id>" (mirror), or agent id (agent)
 	// Runtime is a mirrored window's agent runtime when it is not Claude Code
-	// (mirror.RuntimeOpenCode), "" for Claude Code and for an agent. A
-	// runtime window is VIEW ONLY: it is never nudged (the sweep raises the
+	// (mirror.RuntimeOpenCode, RuntimeCodex), "" for Claude Code and for an
+	// agent. One its host does not send to is never nudged (the sweep raises the
 	// notice instead).
 	Runtime string
 	// Dispatched (KindMirror): the window is an agent muster spawned for the
@@ -668,13 +668,13 @@ func EscalationNoTimes(title string) string {
 }
 
 // EscalationViewOnly is the ask raised in place of a nudge for a session muster
-// cannot type into (an opencode pane: view only).
+// cannot send to (an opencode or Codex pane whose host does not).
 func EscalationViewOnly(title string) string {
 	t := strings.TrimSpace(title)
 	if t == "" {
 		t = "This session"
 	}
-	return t + " stopped, and muster cannot type into this kind of session. Is it waiting on you?"
+	return t + " stopped, and muster cannot send messages to this session. Is it waiting on you?"
 }
 
 // NudgeLabel opens every nudge: the session reads a labelled message from the

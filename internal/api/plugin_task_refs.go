@@ -239,7 +239,7 @@ func (ref pluginRefIn) snapshot(key string) notes.RefSnapshot {
 	}
 	for _, c := range ref.Claimants {
 		cl := notes.RefClaimant{Agent: plainLabel(c.Agent, maxRefAuthorRunes), Name: plainLabel(c.Name, maxRefAuthorRunes)}
-		if mirror.ValidClaudeSession(c.AgentSession) {
+		if mirror.ValidMCPCaller(c.AgentSession) {
 			cl.AgentSession = c.AgentSession
 		}
 		if cl.AgentSession == "" {

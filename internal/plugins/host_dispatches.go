@@ -39,8 +39,8 @@ import (
 //   - RearmHostDispatch (0099): a later turn clears done/waiting back to
 //     working — a Claude row only once settled. Called only by the outcome
 //     reconciler;
-//   - SettleHostDispatchDone (0099): done_settled, on a Claude row reported
-//     done that has since been listed idle. Called only by the outcome
+//   - SettleHostDispatchDone (0099): done_settled, on a row its own session
+//     reported done that has since been listed idle, and that turn's reply. Called only by the outcome
 //     reconciler.
 
 // Host dispatch statuses.
@@ -419,7 +419,8 @@ func (s *PGStore) HostDispatchForSession(ctx context.Context, host, session stri
 
 // MarkHostDispatchDone records that the principal's host dispatch id is done,
 // with summary — ONLY while it is running, on host, its agent_session is
-// session, and it is not done already. It never ends the row. It reports
+// session, and it is not done already. It never ends the row. It names no reply
+// (outcome_mark), which is what tells it from a done read from one. It reports
 // whether it wrote.
 func (s *PGStore) MarkHostDispatchDone(ctx context.Context, id int64, host, session, summary string) (bool, error) {
 	owner, err := hostDispatchOwner(ctx, "a host dispatch")
@@ -432,7 +433,7 @@ func (s *PGStore) MarkHostDispatchDone(ctx context.Context, id int64, host, sess
 	if r := []rune(summary); len(r) > 300 {
 		summary = string(r[:300])
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE host_dispatches SET done_at = now(), done_summary = $5, done_settled = false
+	tag, err := s.pool.Exec(ctx, `UPDATE host_dispatches SET done_at = now(), done_summary = $5, done_settled = false, outcome_mark = ''
 		WHERE id = $1 AND owner_id = $2 AND host = $3 AND agent_session = $4 AND status = 'running' AND done_at IS NULL`,
 		id, owner, host, session, summary)
 	if err != nil {
@@ -509,9 +510,10 @@ func (s *PGStore) RearmHostDispatch(ctx context.Context, id int64, host, session
 
 // SettleHostDispatchDone records that the principal's host dispatch id,
 // reported done, has been listed idle since — ONLY while it is running, on
-// host, its agent_session is session, done and not settled. It reports
-// whether it wrote.
-func (s *PGStore) SettleHostDispatchDone(ctx context.Context, id int64, host, session string) (bool, error) {
+// host, its agent_session is session, done and not settled. mark is the reply
+// that turn ended with, "" for a runtime whose replies are not read: it says
+// nothing more. It reports whether it wrote.
+func (s *PGStore) SettleHostDispatchDone(ctx context.Context, id int64, host, session, mark string) (bool, error) {
 	owner, err := hostDispatchOwner(ctx, "a host dispatch")
 	if err != nil {
 		return false, err
@@ -519,10 +521,10 @@ func (s *PGStore) SettleHostDispatchDone(ctx context.Context, id int64, host, se
 	if session == "" {
 		return false, nil
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE host_dispatches SET done_settled = true
+	tag, err := s.pool.Exec(ctx, `UPDATE host_dispatches SET done_settled = true, outcome_mark = $5
 		WHERE id = $1 AND owner_id = $2 AND host = $3 AND agent_session = $4 AND status = 'running'
 		  AND done_at IS NOT NULL AND NOT done_settled`,
-		id, owner, host, session)
+		id, owner, host, session, cutRunes(mark, 128))
 	if err != nil {
 		return false, err
 	}

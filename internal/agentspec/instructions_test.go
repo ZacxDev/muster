@@ -382,7 +382,7 @@ func TestNoTextReachesTheSupervisorPromptWithoutAPin(t *testing.T) {
 		{
 			name: "chiefPluginSection",
 			text: chiefPluginSection,
-			want: "5902f6e826000cb4aa923c7931f9e9ed8bd5da0738ba8db7c6d49f01e0326b5e",
+			want: "7ee4c7e84c3ed0034ef0e43925ff32065a7f0dab331a28d2d6a7f4a2fdbcc6ec",
 			min:  1000,
 		},
 		{
@@ -394,7 +394,7 @@ func TestNoTextReachesTheSupervisorPromptWithoutAPin(t *testing.T) {
 		{
 			name: "chiefPluginSectionClaudeCode",
 			text: chiefPluginSectionClaudeCode,
-			want: "5365026d5188e8a43f05a37ed3a8f02c179e76afc322d3373a8b4a0450ac8ed4",
+			want: "17634fd680ea7886af8b24199dfe94b5e3d3ef49c6313abcda875272f8b30c52",
 			min:  1000,
 		},
 		{
@@ -788,7 +788,8 @@ func TestThePluginSectionShipsOnlyWhenPluginsAreOn(t *testing.T) {
 		"\"mirrored on <host> with Claude\" → `host/<host>/claude` (no model);",
 		"\"mirrored on <host> with\" any other model → `host/<host>/opencode` with model its OpenRouter id (<vendor>/<model>;",
 		"not sure of the id → `host/<host>/?`, no model);",
-		"no host named → `host/?/claude` or `host/?/opencode`;",
+		"\"mirrored on <host> with Codex\" → `host/<host>/codex` (no model);",
+		"no host named → `host/?/claude`, `host/?/codex` or `host/?/opencode`;",
 		"muster asks your owner with a card and starts nothing;",
 		"call again with the same request_key, the same arguments and exactly the target they chose.",
 		"Never start a cluster agent instead of a mirrored one.",

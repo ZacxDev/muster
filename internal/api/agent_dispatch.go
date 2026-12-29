@@ -82,7 +82,7 @@ const (
 	agentDispatchMirroredSoon = "mirrored dispatch (an agent in one of your owner's own tmux sessions) is not available yet: it " +
 		"is coming in a later muster release. Nothing was started, and no cluster agent was started in its place. Tell your " +
 		"owner so, and ask them with ask_owner whether to run it in the cluster instead."
-	agentDispatchUnknownTarget = "target %q is not one of: pod/claude-code, pod/gateway, mirrored, host/<host>/claude, host/<host>/opencode"
+	agentDispatchUnknownTarget = "target %q is not one of: pod/claude-code, pod/gateway, mirrored, host/<host>/claude, host/<host>/opencode, host/<host>/codex"
 	agentDispatchPodKindOff    = "pod kind %q is not enabled on this deployment (MUSTER_AGENT_KINDS)"
 	agentDispatchHostOff       = "host %q cannot start agents now (offline, read-only, or its muster-mirror lacks -agent-spawn); nothing was queued"
 
@@ -118,9 +118,12 @@ const (
 
 var (
 	podTargetRE  = regexp.MustCompile(`^pod/(claude-code|gateway)$`)
-	hostTargetRE = regexp.MustCompile(`^host/([^/]+)/(claude|opencode)$`)
+	hostTargetRE = regexp.MustCompile(`^host/([^/]+)/(` + spawnRuntimePattern + `)$`)
 	requestKeyRE = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,64}$`)
 )
+
+// spawnRuntimePattern is any runtime a host starts, in a target's pattern.
+var spawnRuntimePattern = strings.Join(mirror.SpawnRuntimes(nil), "|")
 
 // chiefPromptMax is the cap, in bytes, on agent_dispatch's prompt, measured on
 // the input as given (cleanInstructions).
@@ -144,8 +147,9 @@ const agentDispatchDescription = "Start a new agent, only with your owner's opt-
 	"words to it: \"with Claude\", or any Claude model (opus, sonnet, haiku, claude-opus-5-5) → the Claude Code target, with the Claude " +
 	"model they named as model (none for the account's default); any " +
 	"other model they name → the gateway target with that model: give its OpenRouter model id or name; muster resolves it; \"mirrored\" → a host: " +
-	"\"mirrored on <host> with Claude\" → host/<host>/claude; \"mirrored on <host> with\" any other model → host/<host>/opencode with model " +
-	"its OpenRouter id (<vendor>/<model>; not sure of the id → host/<host>/?, no model); no host named → host/?/claude or " +
+	"\"mirrored on <host> with Claude\" → host/<host>/claude; \"mirrored on <host> with Codex\" → host/<host>/codex (no model); " +
+	"\"mirrored on <host> with\" any other model → host/<host>/opencode with model " +
+	"its OpenRouter id (<vendor>/<model>; not sure of the id → host/<host>/?, no model); no host named → host/?/claude, host/?/codex or " +
 	"host/?/opencode, \"mirrored\" alone → mirrored, with repo, " +
 	"a request_key and owner_asked: true; a blank host or model makes muster ask your owner with a card and start nothing — when their " +
 	"answer arrives call again with the same request_key and arguments and exactly the target they chose. Never start a cluster agent " +
@@ -352,10 +356,14 @@ func (s *Server) dispatchTargetsNow(ctx context.Context) dispatchTargets {
 				ht.Targets = append(ht.Targets, t)
 				out.Choices = append(out.Choices, dispatchChoice{Target: t, Label: "Claude Code, mirrored on " + v.Host,
 					When: "your owner said mirrored (on " + v.Host + ") with Claude; pass no model"})
+			case mirror.SpawnRuntimeCodex:
+				ht.Targets = append(ht.Targets, t)
+				out.Choices = append(out.Choices, dispatchChoice{Target: t, Label: "Codex, mirrored on " + v.Host,
+					When: "your owner said mirrored (on " + v.Host + ") with Codex; pass no model"})
 			case mirror.SpawnRuntimeOpenCode:
 				ht.Targets = append(ht.Targets, t)
 				out.Choices = append(out.Choices, dispatchChoice{Target: t, Label: "opencode with an OpenRouter model, mirrored on " + v.Host,
-					When: "your owner said mirrored (on " + v.Host + ") with a model other than Claude; pass its OpenRouter id as model " +
+					When: "your owner said mirrored (on " + v.Host + ") with a model other than Claude or Codex; pass its OpenRouter id as model " +
 						"(<vendor>/<model>), or leave the runtime blank (host/" + v.Host + "/?) for muster to ask them"})
 			}
 		}

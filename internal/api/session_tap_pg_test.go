@@ -38,6 +38,9 @@ var (
 	tapAlways = []string{
 		"attention_answer", "agent_destroy", "connector_request_decide", "dispatch_approve", "officer_item_enqueue",
 		"plugin_draft_decide", "plugin_message_route", "plugin_request_decide", "plugin_outbound_batch_decide", "plugin_content_set_decide",
+		// But for an answer that stays with the owner's own sessions, and the owner's
+		// switch for one that stays in muster (routeReplySpared).
+		"route_reply",
 	}
 	// Claude Code sessions never ask for these.
 	tapOthersOnly = []string{

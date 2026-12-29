@@ -26,16 +26,16 @@ func (s *Server) handlePluginThreadBind(w http.ResponseWriter, r *http.Request) 
 		ClaudeSession string `json:"claude_session"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&in); err != nil || !plugins.ValidThread(in.Thread) {
-		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": `the body is {"thread": "<thread id>", "claude_session": "<claude session id>"}`})
+		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": `the body is {"thread": "<thread id>", "claude_session": "<claude session id>, codex:<id> or opencode:<id>"}`})
 		return
 	}
 	sub, err := focus.ParseSubject(string(focus.KindMirror) + ":" + in.ClaudeSession)
 	if err != nil {
-		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": "claude_session is not a Claude session id"})
+		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": "claude_session is not a session id"})
 		return
 	}
-	if _, ok := s.mirrorEntryForSession(r.Context(), sub.Key); !ok {
-		s.writeJSON(w, http.StatusConflict, map[string]any{"error": "no online mirrored window shows Claude session " + sub.Key + " now, so the thread is not bound"})
+	if _, ok := s.mirrorFocusEntryFor(r.Context(), sub.Key); !ok {
+		s.writeJSON(w, http.StatusConflict, map[string]any{"error": "no online mirrored window shows session " + sub.Key + " now, so the thread is not bound"})
 		return
 	}
 	created, err := s.ext.Routes.BindThread(r.Context(), in.Thread, sub.Key)

@@ -54,7 +54,8 @@ import (
 // (notifyDraftAwaiting), an officer's post or reply draft.
 //
 //	route_to_session (chief) ──▶ a route, and the message INJECTED into the
-//	   mirrored Claude Code window through the SEND QUEUE
+//	   mirrored window through the SEND QUEUE (an opencode or Codex one
+//	   through its host's gated send)
 //	reply_to_chief (the session: the route_reply MCP tool, bound to the
 //	   route's target session — route_reply_tool.go — or, as a fallback,
 //	   `muster route reply`, POST /api/routes/{id}/reply) ──▶ the answer,
@@ -227,13 +228,13 @@ func routeToolDefFor(request bool) agents.ToolDef {
 			"to that agent once it is idle, nothing comes back, and a message or task is refused (task_forward reaches it for its task). "
 	}
 	return agents.ToolDef{Type: "function", Name: routeToSessionToolName,
-		Description: "Hand one of your owner's MIRRORED Claude Code sessions (find it with focus_search or fleet_list; its id " +
+		Description: "Hand one of your owner's MIRRORED sessions, whichever program it runs (find it with focus_search or fleet_list; its id " +
 			"is \"mirror:<claude session id>\") " + what + "A message's answer comes back as the reply: sent at once when " +
 			"your owner has allowlisted the sender, otherwise after your owner approves it — except a message that cannot be replied to (no_reply), " +
 			"or one you pass with heads_up: true: it goes as a one-way heads-up, and its answer comes back to you, never to the sender. A task's answer is added to the " +
 			"task as a comment. " + answer + "If the session does not answer within the deadline, it comes back to you. " +
 			"Refused for a session that cannot take it now (an offline or read-only host, a window that is gone or does not " +
-			"report Claude Code's status), saying why. A message or task goes ONLY to the one live session an exact " +
+			"report the session's status, or does not send to that program), saying why. A message or task goes ONLY to the one live session an exact " +
 			"identifier names — a pull request or branch it names that the session created or pushed, or (a task) a " +
 			"session muster linked to it as working or creating it, or, naming none of those, the one live session on a " +
 			"repository it names as owner/name or its URL — never one chosen by words; with none or several, " +
@@ -375,17 +376,12 @@ func (s *Server) resolveRouteTarget(ctx context.Context, sub focus.Subject) (rou
 	t := routeTarget{sub: sub}
 	switch sub.Kind {
 	case focus.KindMirror:
-		// 🔴 A ROUTED MESSAGE REACHES A CLAUDE CODE SESSION ONLY, and this
-		// lookup is what keeps it so: it finds Claude windows alone
-		// (mirrorClaudeEntries), so an opencode subject is "window gone" here
-		// even though the send queue now takes a launcher-bound opencode
-		// window (mirrorQueueOff). A route pins its window by Claude session
-		// (routeHolds) and its reply path is Claude Code's; routing into
-		// opencode is a later phase (docs/design/opencode-first-class.md).
-		// TestARouteToAnOpenCodeSessionIsRefusedBeforeTheQueue pins it.
-		e, ok := s.mirrorEntryForSession(ctx, sub.Key)
+		// Any runtime's session: whether its window can be sent to is the send
+		// queue's own rule below (mirrorQueueOff), with its reason, and the route is
+		// pinned to the session's key.
+		e, ok := s.mirrorFocusEntryFor(ctx, sub.Key)
 		if !ok {
-			return t, routeRefusal(RefusedWindowGone, "no online mirrored window shows Claude session "+sub.Key+" now (the window is gone, or its host is offline)")
+			return t, routeRefusal(RefusedWindowGone, "no online mirrored window shows session "+sub.Key+" now (the window is gone, or its host is offline)")
 		}
 		for _, h := range s.ext.Mirror.Hosts(ctx) {
 			if h.Host == e.Host {
@@ -416,9 +412,9 @@ func (s *Server) resolveRouteTarget(ctx context.Context, sub focus.Subject) (rou
 		// technical bar. An agent needs its own reply path (reply_to_chief as an
 		// agent tool, checked against the route's target) and a delivery that is
 		// not the send queue (a gateway turn, guarded the way deliverToChief guards
-		// its own). That is a follow-up; this change routes into mirrored Claude
-		// Code sessions only, through the send queue.
-		return t, routeRefusal(RefusedUnsupported, "only a mirrored Claude Code session (mirror:<claude session id>) can take a routed message; answer it yourself with reply_draft")
+		// its own). That is a follow-up; routes go into mirrored
+		// sessions only, through the send queue.
+		return t, routeRefusal(RefusedUnsupported, "only a mirrored session (mirror:<session id>) can take a routed message; answer it yourself with reply_draft")
 	default:
 		return t, routeRefusal(RefusedBadArguments, focus.ErrBadSubject.Error())
 	}
@@ -435,7 +431,7 @@ func (s *Server) forwardIfChiefDispatched(ctx context.Context, chief agents.Agen
 	if sub.Kind != focus.KindMirror || s.ext.Mirror == nil {
 		return "", false
 	}
-	e, ok := s.mirrorEntryForSession(ctx, sub.Key)
+	e, ok := s.mirrorFocusEntryFor(ctx, sub.Key)
 	if !ok {
 		return "", false
 	}
@@ -904,7 +900,7 @@ func (s *Server) injectRoute(ctx context.Context, r plugins.Route, p plugins.Plu
 		text = renderRoutedMessageBy(by, r, p, item.msg, fence.NewNonce())
 	}
 	target := sendqueue.Target{Host: t.window.Host, Session: t.window.Session, Window: t.window.Window}
-	it := sendqueue.Item{Target: target, Body: text, StepUpAt: s.sendQueueNow(), RouteID: r.RouteID,
+	it := sendqueue.Item{Target: target, Body: text, StepUpAt: s.sendQueueNow(), RouteID: r.RouteID, AgentSession: sendPin(t.window.SessionKey()),
 		AfterSince: s.ext.Mirror.AgentState(ctx, target.Host, target.Session, target.Window).Pasted}
 	stored, err := s.ext.SendQueue.Enqueue(ctx, it)
 	switch {
@@ -1922,7 +1918,7 @@ func (s *Server) routedPastePass(ctx context.Context) {
 		case it.State != sendqueue.Queued || p.TargetKind != plugins.RouteTargetMirror:
 			continue
 		default:
-			if _, ok := s.mirrorEntryForSession(octx, p.TargetKey); ok {
+			if _, ok := s.mirrorFocusEntryFor(octx, p.TargetKey); ok {
 				continue
 			}
 			since, seen := prev[p.RouteID]

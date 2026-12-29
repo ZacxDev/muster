@@ -10,7 +10,7 @@ import (
 // TaskStartTarget is one place an agent can start, as the form offers it.
 type TaskStartTarget struct {
 	// Value is the target the server takes (pod/claude-code, pod/gateway,
-	// host/<host>/claude); Label is it in plain words.
+	// host/<host>/<runtime>); Label is it in plain words.
 	Value, Label string
 	// NeedsModel: this target runs the AI model named in the form's model field.
 	NeedsModel bool
@@ -43,7 +43,7 @@ const (
 	TaskStartAgentLabel  = "Start agent"
 	TaskStartWhereLabel  = "Where it runs"
 	TaskStartModelLabel  = "AI model"
-	TaskStartModelHint   = "Only for \"Another AI model\"."
+	TaskStartModelHint   = "Only for \"Another AI model\" and opencode."
 	TaskStartRepoLabel   = "GitHub project"
 	TaskStartSubmitLabel = "Start"
 )

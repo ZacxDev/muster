@@ -161,7 +161,7 @@ func (s *Server) prAuthorHint(ctx context.Context, m plugins.Message) *plugins.A
 	}
 	a := &plugins.AuthorHint{ID: focus.MirrorSubject(hit.ClaudeSession).String(), Host: hit.Host, Kind: string(hit.Kind),
 		Repo: hit.Repo, PR: hit.PR, HeadRef: hit.HeadRef, LastSeen: hit.LastSeen}
-	e, online := s.mirrorEntryForSession(ctx, hit.ClaudeSession)
+	e, online := s.mirrorFocusEntryFor(ctx, hit.ClaudeSession)
 	if online {
 		a.Online, a.Host, a.Name, a.Where = true, e.Host, e.CodeTitle(), e.Where()
 	}
@@ -185,7 +185,7 @@ func (s *Server) prAuthorHint(ctx context.Context, m plugins.Message) *plugins.A
 
 // prSessionBadRequest is the 400 body for every refused report.
 const prSessionBadRequest = `the body is {"repo": "<owner>/<repo>", "pr": <positive integer> | null, "head_ref": "<branch>" | null, ` +
-	`"claude_session": "<claude session id>", "kind": "gh-pr-create" | "git-push"}: a create names its pr (and may name ` +
+	`"claude_session": "<claude session id>, codex:<id> or opencode:<id>", "kind": "gh-pr-create" | "git-push"}: a create names its pr (and may name ` +
 	`its head_ref), a push names its head_ref and no pr`
 
 // handlePRSessionBind is POST /api/pr-sessions: a session's PostToolUse hook
@@ -224,15 +224,15 @@ func (s *Server) handlePRSessionBind(w http.ResponseWriter, r *http.Request) {
 		}
 		sig.HeadRef = *in.HeadRef
 	}
-	// A Claude session id, exactly as the thread bind takes one — and never a
-	// runtime-qualified key ("opencode:<id>"): only a Claude Code hook reports.
+	// A session's key, exactly as the thread bind takes one: a Claude session id, or
+	// another runtime's ("codex:<id>", "opencode:<id>").
 	sub, err := focus.ParseSubject(string(focus.KindMirror) + ":" + in.ClaudeSession)
-	if err != nil || strings.Contains(sub.Key, ":") || !sig.Valid() {
+	if err != nil || !sig.Valid() {
 		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": prSessionBadRequest})
 		return
 	}
 	host := ""
-	if e, ok := s.mirrorEntryForSession(r.Context(), sub.Key); ok {
+	if e, ok := s.mirrorFocusEntryFor(r.Context(), sub.Key); ok {
 		host = e.Host
 	}
 	created, err := s.ext.PRSessions.RecordPRSession(r.Context(), sub.Key, host, sig)

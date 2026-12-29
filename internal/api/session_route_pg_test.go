@@ -187,8 +187,8 @@ func TestASessionRoutesARequestToAnotherSessionAndReadsTheAnswer(t *testing.T) {
 // muster started for the chief (dispatched_window: the chief's own window on a
 // host carries a dispatch too), a session no window shows (window_gone), the
 // calling session itself, a malformed subject and a repeat are refused by
-// subject with route_to_session's reason codes; an agent and an opencode
-// session are skipped; nothing of them is routed or queued. With every target
+// subject with route_to_session's reason codes; an agent
+// is skipped; nothing of them is routed or queued. With every target
 // refused there is no batch.
 func TestSessionRouteRefusesWhatRouteToSessionRefuses(t *testing.T) {
 	f, tok := sessionRouteFixture(t, true)
@@ -208,7 +208,7 @@ func TestSessionRouteRefusesWhatRouteToSessionRefuses(t *testing.T) {
 		got[r.Subject+" "+r.Refused] = r.Error
 	}
 	for _, want := range []string{"mirror:" + routeSID + " " + RefusedDispatchedWindow, gone + " " + RefusedWindowGone,
-		"mirror:" + otherRouteSID + " " + RefusedBadArguments, "bogus " + RefusedBadArguments} {
+		"mirror:opencode:ses_launch " + RefusedWindowGone, "mirror:" + otherRouteSID + " " + RefusedBadArguments, "bogus " + RefusedBadArguments} {
 		if _, ok := got[want]; !ok {
 			t.Errorf("no refusal %q in %v", want, got)
 		}
@@ -216,14 +216,14 @@ func TestSessionRouteRefusesWhatRouteToSessionRefuses(t *testing.T) {
 	if got["mirror:"+otherRouteSID+" "+RefusedBadArguments] != sessionRouteSelf {
 		t.Errorf("the calling session is refused %q, want %q", got["mirror:"+otherRouteSID+" "+RefusedBadArguments], sessionRouteSelf)
 	}
-	if len(res.Refused) != 5 {
-		t.Errorf("%d refusals, want 5 (the repeat included): %s", len(res.Refused), out)
+	if len(res.Refused) != 6 {
+		t.Errorf("%d refusals, want 6 (the repeat included): %s", len(res.Refused), out)
 	}
 	var skipped []string
 	for _, r := range res.Skipped {
 		skipped = append(skipped, r.Subject)
 	}
-	if !slices.Equal(skipped, []string{"agent:7", "mirror:opencode:ses_launch"}) {
+	if !slices.Equal(skipped, []string{"agent:7"}) {
 		t.Errorf("skipped %v", skipped)
 	}
 	if r2, q2 := f.ownersRoutesAndRows(t); r2 != routes || q2 != rows {
