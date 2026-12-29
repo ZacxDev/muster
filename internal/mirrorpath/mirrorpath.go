@@ -8,6 +8,7 @@ package mirrorpath
 import (
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // MCPSecretFileName is the local MCP endpoint's secret, in muster-mirror's
@@ -97,3 +98,11 @@ func AskLastRunFile(getenv func(string) string, home string) string {
 	}
 	return filepath.Join(home, ".local", "state", "muster-mirror", AskLastRunFileName)
 }
+
+// CodexHookDir is where Codex's hook (`muster-mirror codex-hook`) and the running
+// muster-mirror meet: a directory beside record, the hook settings that process wrote
+// (MUSTER_MIRROR_HOOK_CONFIG, else ~/.muster/mirror-hook.json), one per record.
+func CodexHookDir(record string) string { return strings.TrimSuffix(record, ".json") + "-codex" }
+
+// CodexHookSocket is the socket muster-mirror answers the hook on, in that directory.
+func CodexHookSocket(dir string) string { return filepath.Join(dir, "hook.sock") }

@@ -1,6 +1,6 @@
 # Codex as a first-class runtime, and one feature set for all three
 
-**Status: phases 1, 2 and 3 are built; subagent cards are left for later.** Each phase changes this line when it lands,
+**Status: phases 1 to 4 are built; subagent cards are left for later.** Each phase changes this line when it lands,
 and moves its as-built facts into [mirroring.md](../mirroring.md).
 
 **Goal:** a Codex CLI window gets what a Claude Code window gets, and the gaps
@@ -69,7 +69,9 @@ the window is view-only and says why. A send is never aimed by a guess.
 0.180.0, `/new` locks the new thread at once, before it has a file or a name; `/rename`
 before the first message creates its file; `/resume` locks and opens at once. So a
 title is checked against the names of the locked threads alone, and a closed
-thread with the same name does not stand in the way. The title cuts a name to 48
+thread with the same name does not stand in the way. Taking a lock sets its file's
+modification time, on every `/new` and `/resume` (measured), so a lock newer than the
+hook's record says that another conversation was opened since. The title cuts a name to 48
 characters, the last three being `...`.
 
 ### Sending
@@ -102,14 +104,17 @@ is configured with `url` and `http_headers`, or a header helper command.
 
 ### Waiting
 
-- **An approval:** the title starts `[ ! ] Action Required`; the file's last
+- **An approval:** the title starts `[ ! ] Action Required`, and every other second
+  `[ . ] Action Required`; a question posted while the turn runs does the same. The file's last
   call holds the command and its justification. No record says that an approval
   is pending.
 - **Hooks** (measured for `SessionStart`, `PermissionRequest` and `Stop`): a
   command hook gets `session_id`, `transcript_path`, `cwd`, `model` and
   `permission_mode` on standard input, and `turn_id` once a turn runs.
-  - Its environment has `TMUX` and `TMUX_PANE`, so a `SessionStart` hook binds
-    a pane to its session exactly, after `/new` included (not measured there).
+  - Its environment has `TMUX` and `TMUX_PANE`, and it is a child of the TUI.
+  - `SessionStart` runs at a conversation's **first message**, not when it is opened:
+    after `/new` it says `startup` once something is sent, and after `/resume` to a
+    conversation still loaded it does not run at all.
   - `PermissionRequest` adds `tool_name` and `tool_input` (`command`,
     `description`) and runs **before** the terminal's own prompt. Answering
     `{"hookSpecificOutput": {"hookEventName": "PermissionRequest",
@@ -117,10 +122,19 @@ is configured with `url` and `http_headers`, or a header helper command.
     leaves the terminal's prompt to appear (upstream).
   - ⚠ While it waits, the terminal shows no prompt and the title no "Action
     Required". The wait must be bounded and end in "no decision".
+    Its `statusMessage` is on the terminal's status line meanwhile. Esc stops the
+    turn and kills the hook (SIGKILL).
+  - Exit status 2 with something on standard error is a **refusal** (upstream), and any
+    other failure no decision. A Go program that panics exits with 2.
   - A user's hook runs only after its owner trusts it in Codex; an edited
-    one needs trusting again. Install must say so.
+    one needs trusting again. The app server's `hooks/list` says which are trusted.
 - **Questions:** `request_user_input_async` posts questions without stopping
-  the turn.
+  the turn; they are on an `AgentMessage` item (`questions`: `title`, `options`). The
+  terminal takes them down when the turn ends. An answer is a `UserMessage` whose text
+  is `<send_user_message_question_reply>` around a JSON list of `answer`, `question` and
+  `questionItemId`, the last being `["request_user_input_async", <item id>, <index>]`
+  as a string. The same text sent through `codex queue` is shown by the terminal as the
+  answer to that question (measured).
 
 ## Phases
 
@@ -140,7 +154,9 @@ Each phase is its own pull request, with tests from synthetic session files
    carries the name, and the tool list is asked for without it. A late answer goes
    through phase 2's send and the send queue (`RuntimeSpec.Wakes`).
 4. **Answer it.** Approvals through the `PermissionRequest` hook, and
-   questions, from the Rendered view and Attention.
+   questions, from the Rendered view and Attention. *As built:*
+   [Approvals and questions](#approvals-and-questions), and for the person
+   [mirroring.md](../mirroring.md#approving-codexs-commands-from-muster).
 5. **Start, reopen, route.** Host agents, a task page's start, reopening a
    closed session, reviews, mail and nudges, for Codex and opencode alike.
 6. **Close the remaining gaps** in opencode and Claude Code: the slash menu,
@@ -148,6 +164,47 @@ Each phase is its own pull request, with tests from synthetic session files
 7. **Containers and the chief.**
 8. **Setup.** Install steps and `muster doctor` checks for all three. Every
    earlier phase documents itself; this one makes the path whole.
+
+## Approvals and questions
+
+**The path.** Codex runs `muster-mirror codex-hook`; it asks the local `muster-mirror`
+over a Unix socket and prints the owner's answer or nothing. `muster-mirror` lists the
+command as what the window waits on, and muster shows and answers it with the messages
+opencode's asks use (`Msg.Runtime` says whose). The hook never speaks to muster.
+
+**Who may ask.** The socket is in a directory only this user can enter; the caller
+shows the host's mirror token, as the Claude Code ask hook does to muster; and the
+kernel's word for the calling process must lead up to the Codex in the pane it names,
+about the conversation that window shows.
+
+**How long.** The terminal shows nothing while the hook waits, so the wait is only for
+when it is of use. Nobody could answer in muster: none. Somebody is at the terminal
+(tmux knows when a client last used the pane): none, and a wait under way ends about a
+second after they come back. Otherwise nine minutes, inside Codex's own limit of ten.
+A short wait for everybody would have been too short on a phone and still a delay at
+the desk.
+
+**No answer to the terminal's own prompt.** There is no way in: the TUI's server opens
+no socket, `codex queue` takes messages only, and a hook has ended by then. Keys were
+rejected although the screen can be read. The prompt has no id, two for one command
+look alike, and between the reading and the key it can be replaced: a stray `/new`
+typed at one in a test cancelled the command, by its `n`.
+
+**What can be allowed** is what can be shown: a shell command of at most 2000
+characters, nothing hidden, every character printable, every field known. The host
+decides that and offers no Allow otherwise, and muster checks the form again.
+
+**One answer, one command.** The host makes an id for each hook that asks, and forgets
+it with the answer. The reply names a hash of what the hook was given, which the hook
+compares. The host reports success once the hook says that it printed the decision.
+
+**The record.** At `SessionStart` the hook writes the conversation's id in a file named
+for the Codex process, with that process's start time and pane. It needs no running
+`muster-mirror`. It binds the window before the title does, while that process still
+holds the conversation's lock and no other conversation's lock is newer.
+
+**Questions** go through `codex queue` in Codex's own envelope. Turns still running get
+the answer when they end: the queue has no way to steer one.
 
 ## Decisions
 

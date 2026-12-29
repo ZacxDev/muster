@@ -79,10 +79,11 @@ var (
 )
 
 // openCodeAnswerTimeout bounds one answer end to end: the host makes one POST
-// to a loopback server.
+// to a loopback server. A runtime whose gated send takes longer has that long
+// (Codex: an answer to its question is one).
 const openCodeAnswerTimeout = 20 * time.Second
 
-// AnswerOpenCodeAsk answers the opencode ask promptID in one WINDOW of owner's
+// AnswerOpenCodeAsk answers the ask promptID (opencode's, or Codex's: codex_asks.go) in one WINDOW of owner's
 // host's session with choice, through the host, and waits for the host's
 // outcome. nil means opencode took the answer.
 func (h *Hub) AnswerOpenCodeAsk(ctx context.Context, owner int64, host, session, window, promptID, choice string) (err error) {
@@ -98,10 +99,11 @@ func (h *Hub) AnswerOpenCodeAsk(ctx context.Context, owner int64, host, session,
 	if err != nil {
 		return fmt.Errorf("%w: %w", ErrAskNotSent, err)
 	}
-	if runtime != RuntimeOpenCode {
-		return fmt.Errorf("%w: %w (the window does not run opencode)", ErrAskNotSent, ErrOpenCodeAskGone)
+	spec, ok := LookupRuntime(runtime)
+	if !ok || !spec.PendingNamesAsk {
+		return fmt.Errorf("%w: %w (the window runs nothing muster answers for)", ErrAskNotSent, ErrOpenCodeAskGone)
 	}
-	if !hc.runtimeAnswers[RuntimeOpenCode] || !hc.interactive || hc.version < 2 {
+	if !hc.runtimeAnswers[spec.Name] || !hc.interactive || hc.version < 2 {
 		return fmt.Errorf("%w: %w (host %q)", ErrAskNotSent, ErrOpenCodeAnswerUnsupported, host)
 	}
 	if !stepup.Fresh(ctx, h.now()) {
@@ -110,12 +112,12 @@ func (h *Hub) AnswerOpenCodeAsk(ctx context.Context, owner int64, host, session,
 	if p := hc.pendingOf(session, windowID); p == nil || (p.Kind != PendingPermission && p.Kind != PendingQuestion) || p.PromptID != promptID || !p.Offers(choice) {
 		return fmt.Errorf("%w: %w", ErrAskNotSent, ErrOpenCodeAskGone)
 	}
-	return h.relayOpenCodeAnswer(ctx, hc, session, windowID, OpenCodeReply{PromptID: promptID, Choice: choice})
+	return h.relayOpenCodeAnswer(ctx, hc, spec, session, windowID, OpenCodeReply{PromptID: promptID, Choice: choice})
 }
 
-// relayOpenCodeAnswer sends answer r to the opencode window (session,
-// windowID) of hc and waits for the host's outcome.
-func (h *Hub) relayOpenCodeAnswer(ctx context.Context, hc *hostConn, session, windowID string, r OpenCodeReply) error {
+// relayOpenCodeAnswer sends answer r to the window (session, windowID) of hc,
+// which runs spec, and waits for the host's outcome.
+func (h *Hub) relayOpenCodeAnswer(ctx context.Context, hc *hostConn, spec RuntimeSpec, session, windowID string, r OpenCodeReply) error {
 	hc.mu.Lock()
 	hc.next++
 	id := hc.next
@@ -127,12 +129,12 @@ func (h *Hub) relayOpenCodeAnswer(ctx context.Context, hc *hostConn, session, wi
 		delete(hc.answers, id)
 		hc.mu.Unlock()
 	}()
-	m := Msg{Type: TypeAnswer, ID: id, Session: session, Window: windowID, Runtime: RuntimeOpenCode,
+	m := Msg{Type: TypeAnswer, ID: id, Session: session, Window: windowID, Runtime: spec.Name,
 		OpenCodeReply: &r}
 	if err := writeJSON(ctx, hc.ws, m); err != nil {
 		return fmt.Errorf("%w: %w", ErrOpenCodeAnswerUnknown, err)
 	}
-	t := time.NewTimer(openCodeAnswerTimeout)
+	t := time.NewTimer(max(openCodeAnswerTimeout, spec.PasteTimeout))
 	defer t.Stop()
 	select {
 	case err := <-ch:

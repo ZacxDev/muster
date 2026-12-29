@@ -90,6 +90,14 @@ type RuntimeSpec struct {
 	// AskKinds are the asks (Pending.Kind) a window of it may name, when
 	// PendingNamesAsk: a Pending naming another runtime's kind is none.
 	AskKinds []string
+	// AskID is what a PromptID of its asks looks like.
+	AskID func(id string) bool
+	// AsksAsForms: every ask of it, a permission request too, is read and answered
+	// whole as a form (opencode_form.go), by any host that answers it.
+	AsksAsForms bool
+	// WaitsUnnamed: a window of it can also wait on what its host names no ask for,
+	// in words only, answered in its terminal. false: such a Pending is none.
+	WaitsUnnamed bool
 	// ShownRefusal is its half of the session-pin rule (session_pin.go): the
 	// refusal of a rendered-view message naming shown (the session it was
 	// written for, "" none) to window w of it, nil when it may go. nil: a
@@ -151,8 +159,9 @@ const RuntimeOpenCode = "opencode"
 // (Window.AgentSession; internal/mirrorhost's codex.go), or says in the
 // window's note why it cannot, and draws its rendered view, status and readouts
 // from that file. What it WAITS ON reaches muster (Caps.Prompts) as the window's
-// Pending, in words only: it names no ask (PendingNamesAsk is off) and nothing
-// answers one (Answers is nil), so it is answered in the terminal. A
+// Pending: an approval its hook holds for the owner, or the questions it posted, each
+// named and answered through the host (codex_asks.go; Msg.CodexAnswer); or, in words
+// only, what its own terminal is asking (WaitsUnnamed), answered there. A
 // rendered-view message reaches it only through Codex's own queue command
 // (GatedSend; internal/mirrorhost's codex_send.go), on a host that advertised it
 // (Msg.CodexSend), to a window whose binding its host verified
@@ -200,6 +209,7 @@ var runtimes = []RuntimeSpec{
 		},
 		PendingNamesAsk: true,
 		AskKinds:        []string{PendingPermission, PendingQuestion},
+		AskID:           ValidOpenCodeAskID,
 		CallSession:     OpenCodeCallSession, CallSessionField: `params._meta["` + OpenCodeSessionMeta + `"]`, QuestionTool: "question", Wakes: true,
 		// A title match its host does not send to binds no call either.
 		BindsCalls: func(w Window) bool { return w.AgentSend || w.AgentBind == AgentBindVerified },
@@ -208,9 +218,15 @@ var runtimes = []RuntimeSpec{
 		Name: RuntimeCodex, Kind: KindCodex,
 		Caps:   Capabilities{View: true, Send: true, Prompts: true},
 		OnWire: true, KeyPrefix: RuntimeCodex + ":", ViewNeedsSession: true, TurnErrors: true, LastMessage: true,
-		GatedSend:    true,
-		PasteTimeout: codexPasteTimeout,
-		Sends:        func(m Msg) bool { return m.CodexSend },
+		Answers:         func(m Msg) bool { return m.CodexAnswer },
+		PendingNamesAsk: true,
+		AskKinds:        []string{PendingPermission, PendingQuestion},
+		AskID:           ValidCodexAskID,
+		AsksAsForms:     true,
+		WaitsUnnamed:    true,
+		GatedSend:       true,
+		PasteTimeout:    codexPasteTimeout,
+		Sends:           func(m Msg) bool { return m.CodexSend },
 		SendOff: func() error {
 			return &PasteRefusedError{Why: PasteRefusedCodexOffText, Refusal: PasteRefusalCodexOff, Cause: ErrCodexSendOff}
 		},
@@ -257,7 +273,15 @@ func (h HostView) AnswersOn(r RuntimeSpec) bool {
 	if r.Answers == nil {
 		return false
 	}
-	return r.Answers(Msg{OpenCodeAnswer: h.OpenCodeAnswer})
+	return r.Answers(Msg{OpenCodeAnswer: h.OpenCodeAnswer, CodexAnswer: h.CodexAnswer})
+}
+
+// FormsOn reports whether h's host sends the forms of r's asks.
+func (h HostView) FormsOn(r RuntimeSpec) bool {
+	if r.AsksAsForms {
+		return h.AnswersOn(r)
+	}
+	return h.OpenCodeForms
 }
 
 // HasView reports whether a window of r whose host names agentSession has a
@@ -291,12 +315,14 @@ func (r RuntimeSpec) cleanPending(p *Pending) *Pending {
 	p = CleanPending(p)
 	switch {
 	case p == nil:
-	case !r.PendingNamesAsk:
+	case !r.PendingNamesAsk || (r.WaitsUnnamed && p.Kind == ""):
 		// The named ask's fields are another runtime's: this one's Pending is
 		// what it always was.
 		c := *p
 		c.Kind, c.Detail, c.PromptID, c.Choices = "", "", "", ""
 		p = CleanPending(&c)
+	case p.PromptID != "" && !r.AskID(p.PromptID):
+		p = nil // another runtime's ask
 	case p.Kind == "" || !slices.Contains(r.AskKinds, p.Kind):
 		// A window of a runtime that names its asks, naming none of its own:
 		// none.

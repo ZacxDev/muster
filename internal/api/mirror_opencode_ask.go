@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -16,8 +18,9 @@ import (
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
-// AN OPENCODE WINDOW'S ASK, IN ITS RENDERED VIEW (docs/design/opencode.md,
-// "Asks"): the window's live question region (ui.MirrorAsksPath) draws what
+// AN OPENCODE OR CODEX WINDOW'S ASK, IN ITS RENDERED VIEW (docs/design/opencode.md,
+// "Asks"; Codex's: internal/mirror's codex_asks.go, whose words are ask_words.go's and
+// whose approval is a form too, with the command): the window's live question region (ui.MirrorAsksPath) draws what
 // an opencode window waits on — read LIVE from its host's listing (its
 // Pending), never stored — as the same card a Claude Code question gets:
 //
@@ -41,17 +44,8 @@ type openCodeFormer interface {
 	AnswerOpenCodeForm(ctx context.Context, host, session, window string, form mirror.OpenCodeForm, picks []mirror.OpenCodePick) error
 }
 
-// The opencode card's words.
-const (
-	openCodeAgentName = "opencode"
-	// openCodePermissionHeader heads a permission request's card.
-	openCodePermissionHeader = "Permission"
-	// openCodeCardNoForms: the host cannot send the form (an older or
-	// read-only muster-mirror).
-	openCodeCardNoForms = "This host's muster-mirror can't show this opencode question here — update it, or answer in the terminal."
-	// openCodeCardGone: the window no longer waits on that ask.
-	openCodeCardGone = "opencode is no longer waiting on that (it was answered in the terminal, or the turn ended). Nothing was answered here."
-)
+// openCodePermissionHeader heads a permission request's card.
+const openCodePermissionHeader = "Permission"
 
 // openCodePermissionOptions are a permission card's options, in order, and
 // the answer each relays.
@@ -67,7 +61,7 @@ func windowOfEntry(h mirror.HostView, e mirror.SessionView) (mirror.Window, bool
 	return mirror.Window{}, false
 }
 
-// openCodePending is what e's opencode window waits on that muster can name:
+// openCodePending is what e's opencode or Codex window waits on that muster can name:
 // its Pending when it is waiting on a permission request or a question with an
 // id; false otherwise.
 func openCodePending(h mirror.HostView, e mirror.SessionView) (*mirror.Pending, bool) {
@@ -80,6 +74,29 @@ func openCodePending(h mirror.HostView, e mirror.SessionView) (*mirror.Pending, 
 		return nil, false
 	}
 	return w.Pending, true
+}
+
+// terminalAskCard is the card of what e's window waits on without an ask muster can
+// answer (RuntimeSpec.WaitsUnnamed: the prompt in Codex's own terminal, or a question
+// its host cannot pass an answer to): what it is, and that it is answered there.
+func terminalAskCard(h mirror.HostView, e mirror.SessionView) (ui.MirrorAskLiveView, bool) {
+	rt, ok := e.Spec()
+	w, listed := windowOfEntry(h, e)
+	if !ok || !rt.WaitsUnnamed || !listed || w.Status != mirror.StatusWaiting {
+		return ui.MirrorAskLiveView{}, false
+	}
+	words := askWordsOf(rt.Name)
+	q, why := askq.Question{Question: words.agent + " is asking in its terminal."}, words.inTerminal
+	if p := w.Pending; p != nil {
+		if p.Summary != "" {
+			q.Question = p.Summary
+		}
+		if p.Kind == mirror.PendingQuestion {
+			why = words.questionInTerminal
+		}
+	}
+	return ui.MirrorAskLiveView{Ref: mirrorRef(e), ToolID: "terminal-" + strconv.FormatInt(w.StatusSince, 10), State: ui.AskStatePending,
+		Agent: words.agent, Questions: []askq.Question{q}, Unanswerable: why, TerminalNote: why}, true
 }
 
 // permissionQuestion is a permission request's card question.
@@ -166,22 +183,24 @@ func (s *Server) openCodeCard(ctx context.Context, h mirror.HostView, e mirror.S
 	// label (two options can read alike; the host maps an index to a value).
 	// No WindowName: it is drawn only in "Cancel question"'s dialog, which an
 	// opencode card never offers (CanCancel is a Claude picker's, questionCard).
-	v := ui.MirrorAskLiveView{Ref: mirrorRef(e), ToolID: p.PromptID, State: ui.AskStatePending, Agent: openCodeAgentName,
-		ByIndex: true}
+	rt, _ := e.Spec()
+	words := askWordsOf(rt.Name)
+	v := ui.MirrorAskLiveView{Ref: mirrorRef(e), ToolID: p.PromptID, State: ui.AskStatePending, Agent: words.agent,
+		TerminalNote: words.terminal(p.Kind), ByIndex: true}
 	var form mirror.OpenCodeForm
-	if p.Kind == mirror.PendingPermission {
+	if p.Kind == mirror.PendingPermission && !rt.AsksAsForms {
 		v.Questions, v.NoOther = []askq.Question{permissionQuestion(p)}, true
 		form = permissionForm(p)
 	} else {
 		f, err := s.openCodeFormOf(ctx, h, e, p.PromptID)
 		if err != nil {
 			v.Questions = []askq.Question{{Header: p.Tool, Question: p.Summary}}
-			v.Unanswerable = openCodeCardNoForms
+			v.Unanswerable = words.cardNoForms
 			if errors.Is(err, mirror.ErrOpenCodeAskGone) {
-				v.Unanswerable = openCodeCardGone
+				v.Unanswerable = words.gone
 			}
 		} else {
-			form, v.Questions = f, formQuestions(f)
+			form, v.Questions, v.Approval = f, formQuestions(f), approvalView(f.Approval)
 			// A question that takes no answer of one's own has no "Other" —
 			// that question only: the others keep theirs.
 			for _, q := range f.Questions {
@@ -194,17 +213,25 @@ func (s *Server) openCodeCard(ctx context.Context, h mirror.HostView, e mirror.S
 		v.Unanswerable = ui.MirrorReadOnlyNote(h.Host)
 	case !h.Online:
 		v.Unanswerable = "This host is offline — answer it in the terminal."
-	case !h.OpenCodeAnswer:
-		v.Unanswerable = unprefixed(mirror.ErrOpenCodeAnswerUnsupported)
+	case !h.AnswersOn(rt):
+		v.Unanswerable = words.noRelay
 	}
 	return v, form
+}
+
+// approvalView is a Codex approval's command as its card draws it.
+func approvalView(a *mirror.CodexApproval) *ui.AskApproval {
+	if a == nil {
+		return nil
+	}
+	return &ui.AskApproval{Command: a.Command, Reason: a.Reason, Dir: a.Dir, Unsandboxed: a.Unsandboxed, Blocked: a.BlockedWords()}
 }
 
 // openCodeFormOf is the form of question promptID of e's window, read from its
 // host.
 func (s *Server) openCodeFormOf(ctx context.Context, h mirror.HostView, e mirror.SessionView, promptID string) (mirror.OpenCodeForm, error) {
 	f, can := s.ext.Mirror.(openCodeFormer)
-	if !can || !h.OpenCodeForms {
+	if rt, _ := e.Spec(); !can || !h.FormsOn(rt) {
 		return mirror.OpenCodeForm{}, mirror.ErrOpenCodeFormsUnsupported
 	}
 	return f.OpenCodeForm(ctx, h.Host, e.Session, e.Window, promptID)
@@ -216,11 +243,13 @@ func (s *Server) openCodeFormOf(ctx context.Context, h mirror.HostView, e mirror
 // attempt (ask_attempts.go): every return here names its reason.
 func (s *Server) handleOpenCodeAskAnswer(w http.ResponseWriter, r *http.Request, h mirror.HostView, e mirror.SessionView, att *attempt) {
 	tool := r.PostFormValue("tool")
+	rt, _ := e.Spec()
+	words := askWordsOf(rt.Name)
 	p, waiting := openCodePending(h, e)
 	if !waiting || tool == "" || p.PromptID != tool {
 		// 🔴 Not the ask the window waits on now: nothing is sent.
 		att.end("not-waiting")
-		v := ui.MirrorAskLiveView{Ref: mirrorRef(e), ToolID: tool, State: ui.AskStateExpired, Note: openCodeCardGone, Agent: openCodeAgentName}
+		v := ui.MirrorAskLiveView{Ref: mirrorRef(e), ToolID: tool, State: ui.AskStateExpired, Note: words.gone, Agent: words.agent}
 		s.writeAskLive(w, http.StatusConflict, v)
 		return
 	}
@@ -259,7 +288,7 @@ func (s *Server) handleOpenCodeAskAnswer(w http.ResponseWriter, r *http.Request,
 	}
 	// The page is not the wait's owner: the hub bounds it.
 	ctx := context.WithoutCancel(r.Context())
-	if p.Kind == mirror.PendingPermission {
+	if p.Kind == mirror.PendingPermission && !rt.AsksAsForms {
 		a, can := s.ext.Mirror.(openCodeAnswerer)
 		if !can {
 			att.end("unsupported")
@@ -285,13 +314,13 @@ func (s *Server) handleOpenCodeAskAnswer(w http.ResponseWriter, r *http.Request,
 			refuseStale(w)
 			return
 		case errors.Is(err, mirror.ErrOpenCodeAskGone):
-			why = openCodeGoneText
+			why = words.gone
 		case errors.Is(err, mirror.ErrOpenCodeUnreachable):
-			why = openCodeUnreachText
+			why = words.unreach
 		case errors.Is(err, mirror.ErrOpenCodeAnswerUnknown):
-			why = openCodeUnknownText
+			why = words.unknown
 		case errors.Is(err, mirror.ErrOpenCodeAnswerRefused):
-			why = openCodeRefusedText
+			why = words.refused
 		}
 		v.Error = why
 		v.Record = answersCardPath(tool)
@@ -299,7 +328,11 @@ func (s *Server) handleOpenCodeAskAnswer(w http.ResponseWriter, r *http.Request,
 		return
 	}
 	s.logger.Printf("mirror: answered the opencode ask in %s/%s%s", h.Host, e.Session, e.Window)
-	s.ocAnswered.record(openCodeAnswerKey(r, h, e, tool), v.Questions, answers, time.Now())
+	s.ocAnswered.record(openCodeAnswerKey(r, h, e, tool), v, answers, time.Now())
+	if rt.AsksAsForms {
+		// The ask log: this card is where most of its asks are answered.
+		s.askLogOpenCodeAnswered(requestOwner(r.Context()), tool, strings.Join(slices.Sorted(maps.Values(answers)), "\n"))
+	}
 	v.State, v.Answers = ui.AskStateAnswered, answers
 	s.writeAskLive(w, http.StatusOK, v)
 }
@@ -322,9 +355,9 @@ type openCodeAnswerKeyT struct {
 }
 
 type openCodeAnsweredAsk struct {
-	questions []askq.Question
-	answers   map[string]string
-	at        time.Time
+	card    ui.MirrorAskLiveView // as it was answered
+	answers map[string]string
+	at      time.Time
 }
 
 // openCodeAnswers is the asks lately answered from a card.
@@ -339,7 +372,7 @@ func openCodeAnswerKey(r *http.Request, h mirror.HostView, e mirror.SessionView,
 	return openCodeAnswerKeyT{owner: windowOwner(r.Context()), host: h.Host, session: e.Session, window: e.Window, promptID: promptID}
 }
 
-func (a *openCodeAnswers) record(k openCodeAnswerKeyT, qs []askq.Question, answers map[string]string, now time.Time) {
+func (a *openCodeAnswers) record(k openCodeAnswerKeyT, card ui.MirrorAskLiveView, answers map[string]string, now time.Time) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.m == nil {
@@ -350,7 +383,7 @@ func (a *openCodeAnswers) record(k openCodeAnswerKeyT, qs []askq.Question, answe
 			delete(a.m, old)
 		}
 	}
-	a.m[k] = openCodeAnsweredAsk{questions: qs, answers: answers, at: now}
+	a.m[k] = openCodeAnsweredAsk{card: card, answers: answers, at: now}
 }
 
 func (a *openCodeAnswers) find(k openCodeAnswerKeyT, now time.Time) (openCodeAnsweredAsk, bool) {
@@ -370,8 +403,8 @@ func (s *Server) openCodeAnsweredCard(r *http.Request, h mirror.HostView, e mirr
 	if !ok {
 		return ui.MirrorAskLiveView{}, false
 	}
-	return ui.MirrorAskLiveView{Ref: mirrorRef(e), ToolID: promptID, State: ui.AskStateAnswered, Questions: x.questions, Answers: x.answers,
-		Agent: openCodeAgentName, ByIndex: true}, true
+	return ui.MirrorAskLiveView{Ref: mirrorRef(e), ToolID: promptID, State: ui.AskStateAnswered, Questions: x.card.Questions, Answers: x.answers,
+		Agent: x.card.Agent, Approval: x.card.Approval, ByIndex: true}, true
 }
 
 // openCodeLiveCard is the live region's card for the ask p of e's window: the

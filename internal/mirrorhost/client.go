@@ -379,6 +379,9 @@ func New(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	if s, ok := capabilityOf[CodexSourcer](cfg.Backend); ok && s.CodexSource() != nil {
+		s.CodexSource().setSends(cfg.Interactive && cfg.CodexSend)
+	}
 	cat := cfg.Catalog
 	if cat == nil {
 		cat = &CatalogScanner{}
@@ -596,6 +599,7 @@ func (c *Client) runOnce(ctx context.Context, version int) error {
 	hello.OpenCodeForms = conn.openCodeAnswer()
 	hello.OpenCodeSend = conn.openCodeSend()
 	hello.CodexSend = conn.codexSend()
+	hello.CodexAnswer = conn.codexAnswer()
 	hello.ResumeSpawn = conn.resumeSpawn()
 	hello.AgentSpawn = conn.agentSpawnRuntimes()
 	// Claude Code's mode only (ClaudeSkipsPermissions: off as root): the one
@@ -636,6 +640,7 @@ func (c *Client) runOnce(ctx context.Context, version int) error {
 	// muster takes this host's error reports (errreport.go): sent once the
 	// connection is published, below.
 	conn.errorReport = version >= 2 && welcome.ErrorReport
+	conn.codexAsks = welcome.CodexAsks
 	if first.windows != nil {
 		c.log.Printf("muster-mirror: connected to %s as host %s with %d window(s) in %d session(s)", c.url, c.cfg.Host, len(first.windows), len(first.sessions))
 	} else {
@@ -779,7 +784,7 @@ func (c *Client) runOnce(ctx context.Context, version int) error {
 				}
 			case mirror.TypeOpenCodeForm:
 				if conn.version >= 2 {
-					go traced(m, conn.openCodeForm)
+					go traced(m, conn.askForm)
 				}
 			case mirror.TypeSubagentTail:
 				if conn.subagentReport() {
@@ -841,6 +846,9 @@ type hostSide struct {
 	// errorReport: muster's welcome said it takes this host's error reports
 	// (errreport.go). Set before the connection is published; read only.
 	errorReport bool
+	// codexAsks: muster's welcome said it can answer a Codex approval
+	// (codex_hook.go). Set before the connection is published; read only.
+	codexAsks bool
 	// wire counts what the connection wrote to its socket (wire.go): read
 	// only for a traced open's first batch.
 	wire *wireCounter

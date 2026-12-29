@@ -57,6 +57,10 @@ func (w *Follower) Why() string {
 	return ""
 }
 
+// Questions is the questions the latest turn posted that nothing has answered,
+// oldest first, as Codex wrote them: NOT redacted, because an answer names them.
+func (w *Follower) Questions() []Question { return slices.Clone(w.f.asked) }
+
 // lineOf is a decoded record's line, false when it draws nothing.
 func lineOf(evs []cctranscript.Event, end, at int64) (cctranscript.Line, bool) {
 	for i := range evs {
@@ -259,7 +263,7 @@ func Messages(r io.ReaderAt, off, size int64) (out []string, next int64, err err
 				return
 			}
 			if it, _, _, ok := itemOf(rec); ok && it.Type == "UserMessage" {
-				out = append(out, it.promptText())
+				out = append(out, it.sentText())
 			}
 		})
 		off = next

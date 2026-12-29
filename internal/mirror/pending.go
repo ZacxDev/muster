@@ -90,9 +90,9 @@ func (p Pending) OptionList() []string {
 	return strings.Split(p.Options, "\n")
 }
 
-// The opencode asks a Pending names (docs/design/opencode.md, "Asks"): a
-// permission request, and a form its question tool raised. Only an opencode
-// window's (RuntimeSpec.AskKinds).
+// The asks a Pending names: a permission request, and a question. Only a window's
+// whose runtime names its asks (RuntimeSpec.AskKinds): opencode's
+// (docs/design/opencode.md, "Asks") and Codex's (codex_asks.go).
 const (
 	PendingPermission = "permission"
 	PendingQuestion   = "question"
@@ -151,8 +151,16 @@ func CleanPending(p *Pending) *Pending {
 		if p.Kind == PendingPermission {
 			out.Detail = cleanLine(p.Detail, MaxPendingDetail)
 		}
-		if ValidOpenCodeAskID(p.PromptID) {
+		if validAskID(p.PromptID) {
 			switch {
+			case p.Kind == PendingPermission && strings.HasPrefix(p.PromptID, codexApprovalPrefix):
+				// The id names the approval whatever it offers here: its card
+				// answers it as a form (codex_asks.go). It is offered in the
+				// list only when the line shown is the whole command.
+				out.PromptID = p.PromptID
+				if out.Summary == p.Summary && p.Offers("once") && p.Offers("reject") {
+					out.Choices = strings.Join(OpenCodePermissionChoices, " ")
+				}
 			case p.Kind == PendingPermission && strings.HasPrefix(p.PromptID, "per"):
 				var cs []string
 				for _, c := range OpenCodePermissionChoices {
@@ -163,7 +171,7 @@ func CleanPending(p *Pending) *Pending {
 				if len(cs) > 0 {
 					out.PromptID, out.Choices = p.PromptID, strings.Join(cs, " ")
 				}
-			case p.Kind == PendingQuestion && strings.HasPrefix(p.PromptID, "frm_"):
+			case p.Kind == PendingQuestion && (strings.HasPrefix(p.PromptID, "frm_") || strings.HasPrefix(p.PromptID, codexQuestionPrefix)):
 				// The id names the question whatever its options: the view
 				// answers the whole form by it (opencode_form.go). Its options
 				// ride along only when an Attention button can answer it.

@@ -24,7 +24,8 @@ import (
 //   - a turn began or ended;
 //   - a call has had no answer for codexCallWait: it may be waiting on the person,
 //     which only the pane's title says. Once per call;
-//   - that call was answered.
+//   - that call was answered;
+//   - the turn posted a question.
 //
 // So a turn of a hundred quick commands asks for two. The Refresh stays as the
 // backstop, and is all there is where the files cannot be watched.
@@ -46,6 +47,7 @@ const (
 type codexTurn struct {
 	busy bool
 	call string // the newest call with no answer
+	open int    // the questions nothing answered
 }
 
 // turn reads what was appended to the session file at path; ok false when no listing
@@ -69,7 +71,7 @@ func (s *CodexSource) turn(path string) (codexTurn, bool) {
 	if c.read(path, meta) != nil {
 		return codexTurn{}, false
 	}
-	t := codexTurn{busy: c.w.State().Busy}
+	t := codexTurn{busy: c.w.State().Busy, open: len(c.w.Questions())}
 	if run := c.w.Running(); len(run) > 0 {
 		t.call = run[len(run)-1].ToolID
 	}
@@ -191,7 +193,7 @@ func (w *codexWatch) run(ctx context.Context) {
 			for f, st := range files {
 				if dirty[f] {
 					if t, ok := w.src.turn(f); ok {
-						ask = ask || t.busy != st.last.busy || (st.asked && t.call != st.last.call)
+						ask = ask || t.busy != st.last.busy || t.open != st.last.open || (st.asked && t.call != st.last.call)
 						if t.call != st.last.call {
 							st.since, st.asked = now, false
 						}

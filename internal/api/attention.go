@@ -746,7 +746,7 @@ func (s *Server) waitingSessionsIn(ctx context.Context, hs []mirror.HostView) []
 		}
 		for _, w := range h.Windows {
 			k := sessionKey(h.Host, w.Session, w.ID)
-			if rt, ok := w.Spec(); ok && rt.PendingNamesAsk {
+			if rt, ok := w.Spec(); ok && rt.PendingNamesAsk && !(rt.WaitsUnnamed && (w.Pending == nil || w.Pending.Kind == "")) {
 				// A waiting window of a runtime that names its asks
 				// (opencode): what its host says it waits on (opencode's asks,
 				// attention_opencode.go). Its Pending names the ask; a host
@@ -757,9 +757,9 @@ func (s *Server) waitingSessionsIn(ctx context.Context, hs []mirror.HostView) []
 				continue
 			}
 			if !w.Claude {
-				// Another runtime whose host says what it waits on, without an
-				// ask muster can answer (Codex): one waiting session, answered
-				// in its terminal.
+				// A window whose host says what it waits on without naming an ask
+				// (the prompt in Codex's own terminal): one waiting session,
+				// answered there.
 				if rt, ok := w.Spec(); ok && rt.Caps.Prompts && w.Status == mirror.StatusWaiting {
 					waiting[k] = wait{since: w.StatusSince, pending: w.Pending, offline: !h.Online}
 				}

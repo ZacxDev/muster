@@ -241,6 +241,11 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	if len(args) > 0 && args[0] == "ask" {
 		return runAsk(args[1:], getenv, stdin, stdout, stderr)
 	}
+	// `muster-mirror codex-hook`: Codex's SessionStart and PermissionRequest hook
+	// (codexhook.go), short-lived too.
+	if len(args) > 0 && args[0] == "codex-hook" {
+		return runCodexHook(args[1:], getenv, stdin, stdout, stderr)
+	}
 	// `muster-mirror opencode-pair`: mint this host's opencode token
 	// (opencode.go). Run once per host.
 	if len(args) > 0 && args[0] == "opencode-pair" {
@@ -687,7 +692,8 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 	// that is not tenant default's own overwrite the legacy record when it
 	// names another tmux server, and to write a per-tenant record
 	// without a token file; each refusal is logged and never fatal.
-	if *writeHook && e2eBackend == nil {
+	// (A browser-test build records only where the test says.)
+	if *writeHook && (e2eBackend == nil || getenv(envHookConfig) != "") {
 		hc := hookConfig{URL: *url, AllowHTTP: *allowHTTP}
 		if *tokenFile != "" {
 			if abs, err := filepath.Abs(expandHome(*tokenFile)); err == nil {
@@ -704,6 +710,14 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 			logger.Printf("muster-mirror: could not record %s for `muster-mirror ask` (the hook then fails open for this daemon's sessions): %v", p, err)
 		} else {
 			logger.Printf("muster-mirror: recorded %s for `muster-mirror ask`: tmux server %s", p, sock)
+			// Codex's hook finds this process beside that record (codexhook.go).
+			dir := mirrorpath.CodexHookDir(p)
+			mirrorhost.UseCodexHook(backend, dir)
+			if *interactive {
+				if err := c.ServeCodexHook(ctx, dir); err != nil {
+					logger.Printf("muster-mirror: Codex's approvals are asked in its terminal only: %v", err)
+				}
+			}
 		}
 	}
 	// A muster-mirror that was killed between creating a viewer session and

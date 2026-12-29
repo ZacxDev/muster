@@ -49,6 +49,9 @@ type OpenCodeForm struct {
 	PromptID  string             `json:"promptId"`
 	Title     string             `json:"title,omitempty"`
 	Questions []OpenCodeQuestion `json:"questions"`
+	// Approval is the command a Codex approval asks about (codex_asks.go); nil for
+	// every other form.
+	Approval *CodexApproval `json:"approval,omitempty"`
 }
 
 // OpenCodeQuestion is one question of a form: Key is the field's key
@@ -104,10 +107,21 @@ var ErrOpenCodeFormInvalid = errors.New("mirror: not an answer this question tak
 // question with no options it does not let the person answer themselves, a
 // key that is empty, too long or repeated. Applied by BOTH halves.
 func NormalizeOpenCodeForm(f OpenCodeForm) (OpenCodeForm, bool) {
-	if !ValidOpenCodeAskID(f.PromptID) || len(f.Questions) == 0 || len(f.Questions) > MaxFormQuestions {
+	if !validAskID(f.PromptID) || len(f.Questions) == 0 || len(f.Questions) > MaxFormQuestions {
 		return OpenCodeForm{}, false
 	}
 	out := OpenCodeForm{PromptID: f.PromptID, Title: cleanLine(f.Title, MaxFormHeader)}
+	// 🔴 An approval is never drawn without its command, nor a command as a question.
+	if strings.HasPrefix(f.PromptID, codexApprovalPrefix) != (f.Approval != nil) {
+		return OpenCodeForm{}, false
+	}
+	if f.Approval != nil {
+		a, ok := normalizeApproval(*f.Approval, approvalAllows(f))
+		if !ok {
+			return OpenCodeForm{}, false
+		}
+		out.Approval = &a
+	}
 	keys := map[string]bool{}
 	for _, q := range f.Questions {
 		if q.Key == "" || len(q.Key) > MaxFormKey || keys[q.Key] || cleanLine(q.Key, MaxFormKey) != q.Key ||
@@ -202,31 +216,37 @@ var (
 	ErrOpenCodeFormTimeout = errors.New("mirror: the host did not send the opencode question in time")
 )
 
-// openCodeAskWindow is owner's host and the opencode window (session,
-// window) on it — window "" the session's active one — when the host speaks
-// opencode forms and lists that window waiting on a QUESTION whose id is
-// promptID; else why not (ErrAskNotSent wrapping the reason).
-func (h *Hub) openCodeAskWindow(owner int64, host, session, window, promptID string) (*hostConn, string, error) {
+// openCodeAskWindow is owner's host, the window (session, window) on it — window
+// "" the session's active one — and its runtime, when the host sends that
+// runtime's forms and lists that window waiting on a QUESTION whose id is
+// promptID (or any ask, of a runtime that answers each as a form:
+// RuntimeSpec.AsksAsForms); else why not (ErrAskNotSent wrapping the reason).
+func (h *Hub) openCodeAskWindow(owner int64, host, session, window, promptID string) (*hostConn, string, RuntimeSpec, error) {
 	h.mu.Lock()
 	hc := h.hosts[hostKey{owner, host}]
 	h.mu.Unlock()
 	if hc == nil {
-		return nil, "", fmt.Errorf("%w: %w (host %q)", ErrAskNotSent, ErrHostOffline, host)
+		return nil, "", RuntimeSpec{}, fmt.Errorf("%w: %w (host %q)", ErrAskNotSent, ErrHostOffline, host)
 	}
 	windowID, runtime, err := hc.targetRuntime(session, window)
 	if err != nil {
-		return nil, "", fmt.Errorf("%w: %w", ErrAskNotSent, err)
+		return nil, "", RuntimeSpec{}, fmt.Errorf("%w: %w", ErrAskNotSent, err)
 	}
-	if runtime != RuntimeOpenCode {
-		return nil, "", fmt.Errorf("%w: %w (the window does not run opencode)", ErrAskNotSent, ErrOpenCodeAskGone)
+	spec, ok := LookupRuntime(runtime)
+	if !ok || !spec.PendingNamesAsk {
+		return nil, "", RuntimeSpec{}, fmt.Errorf("%w: %w (the window runs nothing muster answers for)", ErrAskNotSent, ErrOpenCodeAskGone)
 	}
-	if !hc.openCodeForms || hc.version < 2 {
-		return nil, "", fmt.Errorf("%w: %w (host %q)", ErrAskNotSent, ErrOpenCodeFormsUnsupported, host)
+	forms := hc.openCodeForms
+	if spec.AsksAsForms {
+		forms = hc.runtimeAnswers[runtime]
 	}
-	if p := hc.pendingOf(session, windowID); p == nil || p.Kind != PendingQuestion || p.PromptID == "" || p.PromptID != promptID {
-		return nil, "", fmt.Errorf("%w: %w", ErrAskNotSent, ErrOpenCodeAskGone)
+	if !forms || hc.version < 2 {
+		return nil, "", RuntimeSpec{}, fmt.Errorf("%w: %w (host %q)", ErrAskNotSent, ErrOpenCodeFormsUnsupported, host)
 	}
-	return hc, windowID, nil
+	if p := hc.pendingOf(session, windowID); p == nil || (p.Kind != PendingQuestion && !spec.AsksAsForms) || p.PromptID == "" || p.PromptID != promptID {
+		return nil, "", RuntimeSpec{}, fmt.Errorf("%w: %w", ErrAskNotSent, ErrOpenCodeAskGone)
+	}
+	return hc, windowID, spec, nil
 }
 
 // OpenCodeForm asks owner's host for the whole form of question promptID that
@@ -234,7 +254,7 @@ func (h *Hub) openCodeAskWindow(owner int64, host, session, window, promptID str
 func (h *Hub) OpenCodeForm(ctx context.Context, owner int64, host, session, window, promptID string) (_ OpenCodeForm, err error) {
 	ctx, done := hubOp(ctx, "opencode_form")
 	defer func() { done(err) }()
-	hc, windowID, err := h.openCodeAskWindow(owner, host, session, window, promptID)
+	hc, windowID, spec, err := h.openCodeAskWindow(owner, host, session, window, promptID)
 	if err != nil {
 		return OpenCodeForm{}, err
 	}
@@ -249,7 +269,7 @@ func (h *Hub) OpenCodeForm(ctx context.Context, owner int64, host, session, wind
 		delete(hc.forms, id)
 		hc.mu.Unlock()
 	}()
-	m := Msg{Type: TypeOpenCodeForm, ID: id, Session: session, Window: windowID, Runtime: RuntimeOpenCode,
+	m := Msg{Type: TypeOpenCodeForm, ID: id, Session: session, Window: windowID, Runtime: spec.Name,
 		OpenCodeReply: &OpenCodeReply{PromptID: promptID}}
 	if err := writeJSON(ctx, hc.ws, m); err != nil {
 		return OpenCodeForm{}, fmt.Errorf("mirror: ask the host for the opencode question: %w", err)
@@ -306,17 +326,17 @@ func (h *Hub) AnswerOpenCodeForm(ctx context.Context, owner int64, host, session
 	if err := CheckOpenCodePicks(form, picks); err != nil {
 		return fmt.Errorf("%w: %w", ErrAskNotSent, err)
 	}
-	hc, windowID, err := h.openCodeAskWindow(owner, host, session, window, form.PromptID)
+	hc, windowID, spec, err := h.openCodeAskWindow(owner, host, session, window, form.PromptID)
 	if err != nil {
 		return err
 	}
-	if !hc.runtimeAnswers[RuntimeOpenCode] || !hc.interactive {
+	if !hc.runtimeAnswers[spec.Name] || !hc.interactive {
 		return fmt.Errorf("%w: %w (host %q)", ErrAskNotSent, ErrOpenCodeAnswerUnsupported, host)
 	}
 	if !stepup.Fresh(ctx, h.now()) {
 		return fmt.Errorf("%w: %w", ErrAskNotSent, ErrStepUpRequired)
 	}
-	return h.relayOpenCodeAnswer(ctx, hc, session, windowID, OpenCodeReply{PromptID: form.PromptID, Picks: picks})
+	return h.relayOpenCodeAnswer(ctx, hc, spec, session, windowID, OpenCodeReply{PromptID: form.PromptID, Picks: picks})
 }
 
 // OpenCodeForm is Hub.OpenCodeForm for the viewing principal's host. No

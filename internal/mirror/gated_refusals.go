@@ -72,7 +72,7 @@ const (
 		"Send its first message in the terminal; it then appears here."
 	PasteRefusedCodexUncheckedText = "Not sent: muster could not check the Codex running in this window. Type it in the terminal."
 	PasteRefusedCodexBusyText      = "Not sent: Codex is working. Queue it instead."
-	PasteRefusedCodexWaitingText   = "Not sent: Codex is waiting for you (an approval or a question). Answer it in the terminal first."
+	PasteRefusedCodexWaitingText   = "Not sent: Codex is waiting for you (an approval or a question). Answer that first."
 	PasteRefusedCodexUnknownText   = "Not sent: muster cannot tell whether Codex is idle right now. Try again in a moment."
 	PasteRefusedCodexMovedText     = "Not sent: this Codex window shows another conversation now than the one this " +
 		"message was written for. To send it there, write it again while viewing the conversation shown now."

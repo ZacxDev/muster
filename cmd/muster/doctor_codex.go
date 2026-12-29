@@ -21,7 +21,7 @@ import (
 // prints is shown but the entry's name.
 
 // codexChecks is the checks, in the order they run and print.
-var codexChecks = []string{"codex", "codex-mcp"}
+var codexChecks = []string{"codex", "codex-mcp", "codex-hook"}
 
 // codexConfigFile is Codex's own config file.
 func (d *doctorRun) codexConfigFile() string {
@@ -60,6 +60,9 @@ func (d *doctorRun) checkCodex(ctx context.Context) {
 	}
 	if !d.skipped("codex-mcp") {
 		d.checkCodexMCP(ctx, bin)
+	}
+	if !d.skipped("codex-hook") {
+		d.checkCodexHook(ctx, bin)
 	}
 }
 

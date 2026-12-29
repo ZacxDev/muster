@@ -229,6 +229,12 @@ type MirrorAskLiveView struct {
 	// Agent names who asks ("" is Claude): an opencode window's card says
 	// "opencode" (internal/api's opencode cards).
 	Agent string
+	// Approval is the command the question is about (Codex), drawn above it; nil for
+	// every other question.
+	Approval *AskApproval
+	// TerminalNote is what the terminal shows meanwhile, "" for the usual line (that
+	// it shows this question too).
+	TerminalNote string
 	// NoOther: the card offers no answer of one's own (an opencode
 	// permission request: Allow once or Reject only); NoOtherFor the same for
 	// question i alone (an opencode question that takes only its options).
@@ -248,6 +254,52 @@ type MirrorAskLiveView struct {
 	// Dictate is the microphone path (TranscribePath) every "Other" box of the
 	// card's form carries, "" for none (no speech-to-text service).
 	Dictate string
+}
+
+// AskApproval is a command an agent asks to run.
+type AskApproval struct {
+	Command string
+	// Reason is the agent's own words, Dir where the command runs.
+	Reason, Dir string
+	// Unsandboxed: it would run outside the agent's sandbox.
+	Unsandboxed bool
+	// Blocked is why it can't be allowed from here, "" when it can.
+	Blocked string
+}
+
+// askApproval draws v's command WHOLE: never clipped or folded, its line breaks kept
+// and every long line wrapped, since the person allows exactly what they read.
+func askApproval(v MirrorAskLiveView) g.Node {
+	a := v.Approval
+	if a == nil {
+		return nil
+	}
+	return Div(g.Attr("data-ask-approval", ""), Class("flex min-w-0 flex-col gap-2"),
+		Pre(g.Attr("data-ask-command", ""), Dir("ltr"),
+			Class("whitespace-pre-wrap break-all rounded-lg bg-s2 px-3 py-2 font-mono text-xs text-fg"), g.Text(a.Command)),
+		g.If(a.Dir != "", P(Class("break-all text-xs text-muted"), g.Text("In "+a.Dir))),
+		g.If(a.Unsandboxed, P(g.Attr("data-ask-unsandboxed", ""), Class("text-xs text-fg"),
+			g.Text("It asks to run outside "+v.agent()+"'s sandbox: with everything you can reach on that computer."))),
+		g.If(a.Reason != "", P(g.Attr("data-ask-reason", ""), Class("break-words text-xs text-fg2"),
+			Span(Class("text-muted"), g.Text(v.agent()+" says: ")), g.El("bdi", g.Text(a.Reason)))),
+		g.If(a.Blocked != "", P(g.Attr("data-ask-blocked", ""), Class("break-words rounded-lg bg-danger/15 px-3 py-2 text-xs text-fg"), g.Text(a.Blocked))),
+	)
+}
+
+// terminalNote is the card's line on the terminal, usual unless v has its own.
+func (v MirrorAskLiveView) terminalNote(usual string) string {
+	if v.TerminalNote != "" {
+		return v.TerminalNote
+	}
+	return usual
+}
+
+// whyNotHere is what an unanswerable card says of its answer.
+func (v MirrorAskLiveView) whyNotHere() string {
+	if v.TerminalNote != "" {
+		return v.Unanswerable
+	}
+	return v.Unanswerable + " The terminal shows this question too."
 }
 
 // agent is who asks, as the card names it.
@@ -273,7 +325,7 @@ func MirrorAskLive(v MirrorAskLiveView) g.Node {
 	switch v.State {
 	case AskStatePending:
 		if v.Unanswerable != "" {
-			body = g.Group{askReadOnly(v.Questions, nil), status("text-muted", v.Unanswerable+" The terminal shows this question too.", true)}
+			body = g.Group{askReadOnly(v.Questions, nil), status("text-muted", v.whyNotHere(), true)}
 		} else {
 			body = askForm(v)
 		}
@@ -344,7 +396,7 @@ func MirrorAskLive(v MirrorAskLiveView) g.Node {
 		g.Attr("aria-label", v.agent()+" is asking"),
 		Class(askCardClass),
 		askCardHead(label),
-		Div(Class("flex flex-col gap-3 px-3 pb-3"), body),
+		Div(Class("flex flex-col gap-3 px-3 pb-3"), askApproval(v), body),
 	)
 }
 
@@ -469,7 +521,7 @@ func askForm(v MirrorAskLiveView) g.Node {
 		Div(Class("flex flex-wrap items-center gap-2"),
 			g.Group(arrows),
 			Button(Type("submit"), g.Attr("data-ask-submit", ""), Class(composerSendClass), ID(submitID), g.Text(submit)),
-			Span(Class("text-xs text-muted"), g.Text("The terminal shows this question too — whichever is answered first counts."))),
+			Span(Class("text-xs text-muted"), g.Text(v.terminalNote("The terminal shows this question too — whichever is answered first counts.")))),
 	)
 }
 
@@ -588,7 +640,7 @@ func askScript() g.Node {
   // with the next poll.
   function drawn(card) {
     var row = log && document.getElementById(card.getAttribute('data-ask-row'));
-    return !!(row && log.contains(row) && row.getAttribute('data-ask-state') === '`+AskStateHistory+`');
+    return !!(row && log.contains(row) && row.getAttribute('data-ask-state') === '` + AskStateHistory + `');
   }
   // A card that shows for the first time is scrolled into view in the
   // conversation it ends (mirrorAsksRegion): wholly, when it fits — the
@@ -602,7 +654,7 @@ func askScript() g.Node {
   // for it hides it (drawn); revealing that one instead marked the pending
   // question shown, and it never was (measured in the e2e suite: question 1
   // 400 px above the screen at 412×915).
-  function pending(card) { return card.getAttribute('data-ask-state') === '`+AskStatePending+`'; }
+  function pending(card) { return card.getAttribute('data-ask-state') === '` + AskStatePending + `'; }
   //
   // 🔴 THE CARD HOLDS THE CONVERSATION'S END UNTIL THE READER MOVES (held). A
   // view opened on a question already pending draws the card BEFORE the
@@ -647,7 +699,7 @@ func askScript() g.Node {
       if (!fresh || (!pending(fresh) && pending(c))) fresh = c;
     });
     region.hidden = !any;
-    if (log) log.querySelectorAll('[data-ask][data-ask-state="`+AskStateWaiting+`"]').forEach(function (row) {
+    if (log) log.querySelectorAll('[data-ask][data-ask-state="` + AskStateWaiting + `"]').forEach(function (row) {
       var hide = !!carded[row.id];
       if (row.hidden !== hide) row.hidden = hide;
     });
@@ -677,7 +729,7 @@ func askScript() g.Node {
   // A card drawn here is put in by this script, not by htmx: its "Other"
   // boxes' mics are shown by the dictation script's reveal event (dictate.go
   // DictateRevealEvent), which also lets go of a recording whose card went.
-  function revealMics() { try { region.dispatchEvent(new Event('`+DictateRevealEvent+`', { bubbles: true })); } catch (e) {} }
+  function revealMics() { try { region.dispatchEvent(new Event('` + DictateRevealEvent + `', { bubbles: true })); } catch (e) {} }
   function poll() {
     if (busy || document.hidden) return;
     busy = true;

@@ -16,7 +16,7 @@ import { binDir, dsn, repoRoot, versionTerm } from './env';
 import { serverBinary, startServer, Running } from './server';
 import { signIn } from './signin';
 
-const mirrorBin = path.join(binDir, 'muster-mirror-e2e');
+export const mirrorBin = path.join(binDir, 'muster-mirror-e2e');
 
 // A Claude Code transcript record, as the CLI writes it.
 const rec = (o: object) => JSON.stringify(o) + '\n';
@@ -70,6 +70,14 @@ export class MirrorRig {
       .toString()
       .trim();
     expect(this.token.startsWith('mmt_'), 'a mirror token was minted').toBe(true);
+  }
+
+  // tokenFile is a file holding the host's token (MUSTER_MIRROR_TOKEN_FILE): what a
+  // hook of this host reads it from.
+  tokenFile(): string {
+    const p = path.join(this.dir, 'token');
+    fs.writeFileSync(p, this.token, { mode: 0o600 });
+    return p;
   }
 
   // transcript writes a Claude Code transcript file and returns its path.

@@ -1009,6 +1009,26 @@ They start Codex again, and `muster doctor` then says `Codex has muster's tools`
 What each line does, and which tools to let run without asking, is in
 <https://github.com/ZacxDev/muster/blob/main/docs/mirroring.md#codex-and-musters-tools>.
 
+**Per machine: approving Codex's commands from muster.** Only if the person uses
+Codex, and ask first: it changes their own Codex configuration, and whoever is signed
+in to their muster can then let a command run. It needs
+`MUSTER_MIRROR_INTERACTIVE=1` here. Add this to `~/.codex/config.toml`:
+
+```toml
+[[hooks.SessionStart]]
+hooks = [{ type = "command", command = "muster-mirror codex-hook", timeout = 10 }]
+
+[[hooks.PermissionRequest]]
+hooks = [{ type = "command", command = "muster-mirror codex-hook", timeout = 600, statusMessage = "Answer in muster, or press a key to answer here" }]
+```
+
+**The person trusts it, not you.** They start Codex; it says "Hooks need review"; they
+choose "Review hooks", check that the command is `muster-mirror codex-hook`, and trust
+it. Until they do, Codex does not run it, and every change to the entry needs trusting
+again. `muster doctor` then says `Codex asks muster before its terminal`. What the
+terminal does meanwhile, and what can't be allowed from a phone:
+<https://github.com/ZacxDev/muster/blob/main/docs/mirroring.md#approving-codexs-commands-from-muster>.
+
 **If this fails:**
 - `up --wait` fails with the new profile: `mi_logs --tail=80 <service>`.
   Each one names the `.env` line it is missing.

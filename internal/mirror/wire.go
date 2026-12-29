@@ -443,6 +443,14 @@ type Msg struct {
 	// older muster ignores it and sends Codex nothing; an older host never sets
 	// it, so muster sends it no Codex message and the composer says why.
 	CodexSend bool `json:"codexSend,omitempty"`
+	// CodexAnswer (hello) is the host ADVERTISING that it takes the owner's answer to
+	// a Codex ask (codex_asks.go) and sends its form: an -interactive v2 host.
+	// 🔴 NO VERSION BUMP, BACKWARD-COMPATIBLE BOTH WAYS: an older muster ignores it.
+	CodexAnswer bool `json:"codexAnswer,omitempty"`
+	// CodexAsks (welcome) is muster saying it shows a Codex approval and can answer
+	// it. 🔴 A host holds an approval for the owner only on a connection that said so:
+	// an older muster would show nothing to answer, while Codex's terminal waited.
+	CodexAsks bool `json:"codexAsks,omitempty"`
 	// OpenCodeForms (hello) is the host ADVERTISING that it sends a pending
 	// opencode question's whole form (TypeOpenCodeForm → TypeOpenCodeFormed,
 	// Form) and takes its answer as OpenCodeReply.Picks (opencode_form.go):

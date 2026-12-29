@@ -440,6 +440,39 @@ func TestAnOpenCodeAskIsLoggedWhenItArrivesAndWhenAnswered(t *testing.T) {
 	}
 }
 
+// TestACodexAskIsLoggedAsCodexsAndAnsweredFromItsCard: an approval answered in the
+// view (where opencode's log records only the Asks page's answers) is answered, by the
+// owner; the question that follows it, answered in the terminal, moved on.
+func TestACodexAskIsLoggedAsCodexsAndAnsweredFromItsCard(t *testing.T) {
+	m, s, ts := cxAskServer(t, nil, nil)
+	s.UseExtensions(Extensions{Mirror: m, Notes: stubNotesStore{}, Agents: mirrorAgents{}, SessionLiveness: stubLiveness{}, Provisioner: newFakeTerminal(),
+		Attention: emptyAttention{}, AskLog: &AskLog{Store: asklog.NewPG(askLogPool(t))}})
+	m.windows[0].Pending, m.custom = cxApprovalAsk(mirror.CodexApproval{Command: "npm publish", Reason: "to release"})
+	s.AskLogMirrorChanged(1)
+	if resp, body := answerReq(t, s, ts, answerForm(cxAskApproval, "a0", "0"), "", ""); resp.StatusCode != http.StatusOK {
+		t.Fatalf("answer = %d:\n%s", resp.StatusCode, body)
+	}
+	set := func(status string, p *mirror.Pending) {
+		m.fakeMirror.mu.Lock()
+		m.windows[0].Status, m.windows[0].Pending = status, p
+		m.fakeMirror.mu.Unlock()
+		s.AskLogMirrorChanged(1)
+	}
+	set("waiting", &mirror.Pending{Kind: "question", Tool: "question", Summary: "Which?", PromptID: cxAskQuestion, Options: "red\nblue"})
+	set("busy", nil)
+	rows := asksOf(t, s, 1)
+	if len(rows) != 2 {
+		t.Fatalf("%d rows: %+v", len(rows), rows)
+	}
+	p, q := one(t, rows, "codex_permission"), one(t, rows, "codex_question")
+	if p.Runtime != "codex" || p.ClaudeSession != "codex:"+cxAskThread || p.SourceRef != cxAskApproval || p.Outcome != "answered" || p.AnsweredBy != "owner" || p.Answer != "Allow once" {
+		t.Errorf("the approval: %+v", p)
+	}
+	if q.Runtime != "codex" || q.Question != "Which?" || string(q.Options) != `["red", "blue"]` || q.Outcome != "moved_on" {
+		t.Errorf("the question: %+v", q)
+	}
+}
+
 // TestAnOpenCodeAnswerWithTheLogDownStillRelaysAndCountsTheFailure.
 func TestAnOpenCodeAnswerWithTheLogDownStillRelaysAndCountsTheFailure(t *testing.T) {
 	m, s, ts := askLogOpenCodeServer(t, downStore(t))

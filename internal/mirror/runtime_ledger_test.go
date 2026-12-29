@@ -131,6 +131,8 @@ func TestEveryPlaceThatNamesARuntimeIsListed(t *testing.T) {
 	want := []string{
 		// The chief's stall nudges judge opencode's and Codex's panes — and only
 		// those of the non-Claude runtimes — by the owner's choice (chief_nudge.go).
+		// What muster says of a named ask, by who asks: opencode's words and Codex's.
+		"internal/api/ask_words.go (declarations) ×2",
 		"internal/api/chief_nudge.go nudgeWindowKey ×2",
 		// A caller of the mirror door that names no runtime is Claude Code's: its
 		// wording.
@@ -156,17 +158,12 @@ func TestEveryPlaceThatNamesARuntimeIsListed(t *testing.T) {
 		// The `/` menu of an entry that names no runtime is Claude Code's, which
 		// the wire never names; every other runtime's comes from its spec.
 		"internal/mirror/catalog_runtime.go SessionView.MenuSpec ×1",
-		// The host view's flags: OpenCodeAnswer, OpenCodeSend and CodexSend.
-		"internal/mirror/hub.go Hub.Hosts ×3",
+		// The host view's flags: OpenCodeAnswer, OpenCodeSend, CodexSend and
+		// CodexAnswer; and what the welcome tells a host that answers Codex.
+		"internal/mirror/hub.go Hub.Hosts ×4",
+		"internal/mirror/hub.go Hub.ServeConnMarking ×1",
 		"internal/mirror/hub.go hostConn.target ×1",
 		"internal/mirror/hub.go hostConn.targetRuntime ×1",
-		"internal/mirror/opencode_answer.go Hub.AnswerOpenCodeAsk ×2",
-		"internal/mirror/opencode_answer.go Hub.relayOpenCodeAnswer ×1",
-		// An opencode question's whole form (opencode_form.go): opencode's
-		// own wire, the window checked to be opencode's.
-		"internal/mirror/opencode_form.go Hub.AnswerOpenCodeForm ×1",
-		"internal/mirror/opencode_form.go Hub.OpenCodeForm ×1",
-		"internal/mirror/opencode_form.go Hub.openCodeAskWindow ×1",
 		// An opencode dispatch's final reply rides only an opencode window: it
 		// is opencode's own wire (outcomes.go), the runtime with no muster tool.
 		"internal/mirror/outcomes.go NormalizeOutcomes ×1",
@@ -183,6 +180,10 @@ func TestEveryPlaceThatNamesARuntimeIsListed(t *testing.T) {
 		// checking the window is Codex's NOW (codex_stream.go).
 		"internal/mirrorhost/codex.go CodexSource.resolve ×1",
 		"internal/mirrorhost/codex.go codexRuntime.Name ×1",
+		// An ask and its answer checking the same (codex_asks.go), and the hook that
+		// raises one (codex_hook.go).
+		"internal/mirrorhost/codex_asks.go hostSide.codexAsk ×1",
+		"internal/mirrorhost/codex_hook.go hostSide.codexApprovalOf ×1",
 		// The gated send checking the window is Codex's NOW (codex_send.go).
 		"internal/mirrorhost/codex_send.go hostSide.deliverCodex ×1",
 		"internal/mirrorhost/codex_stream.go hostSide.codexWindow ×1",
