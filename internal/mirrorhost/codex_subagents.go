@@ -34,15 +34,15 @@ const codexAgentStep = 4 * mirror.MaxSubagentTailSteps
 
 // codexAgents is one view's subagents. In memory, bounded, as long as the view.
 type codexAgents struct {
-	parent string // the session's thread
-	home   string
-	pane   CodexPane
-	calls  []codexAgentCall // oldest first
-	spawns map[string]bool  // the spawn rows seen with no result yet
-	files  map[string]*codexAgentFile
-	sent   []mirror.Subagent
-	once   bool
-	now    func() time.Time
+	parent    string // the session's thread
+	codexHome string
+	pane      CodexPane
+	calls     []codexAgentCall // oldest first
+	spawns    map[string]bool  // the spawn rows seen with no result yet
+	files     map[string]*codexAgentFile
+	sent      []mirror.Subagent
+	once      bool
+	now       func() time.Time
 }
 
 // codexAgentCall is a spawn's row and the agent it started.
@@ -58,7 +58,7 @@ type codexAgentFile struct {
 func newCodexAgents(ap AgentPane) *codexAgents {
 	a := &codexAgents{parent: ap.Gen, spawns: map[string]bool{}, files: map[string]*codexAgentFile{}, now: time.Now}
 	if m := codexSessionFile.FindStringSubmatch(ap.Transcript); m != nil {
-		a.home = m[1]
+		a.codexHome = m[1]
 	}
 	if ap.Codex != nil {
 		a.pane = *ap.Codex
@@ -103,7 +103,7 @@ func (a *codexAgents) changed() ([]mirror.Subagent, bool) {
 			}
 			f.looked = a.now()
 			var err error
-			if f.path, f.meta, err = codexAgentPath(a.home, a.parent, c.agent); err != nil {
+			if f.path, f.meta, err = codexAgentPath(a.codexHome, a.parent, c.agent); err != nil {
 				continue
 			}
 		}

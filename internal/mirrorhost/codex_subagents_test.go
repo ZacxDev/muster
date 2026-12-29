@@ -70,7 +70,7 @@ func TestACodexSessionsSubagentsAreItsCards(t *testing.T) {
 	}
 	a.exec("c2", "x({cmd:'go test ./x'})")
 	card("running", "Command: go test ./x")
-	a.execDone("c2").agent(strings.Repeat("word ", 33) + "postgres://app:" + secret + "@db.example/x").done("a1", "")
+	a.execDone("c2").agent(strings.Repeat("word ", 33)+"postgres://app:"+secret+"@db.example/x").done("a1", "")
 	waitUntil(t, "the agent's end", func() bool { return lastAgents(d)[0].State == "done" })
 	if got := lastAgents(d)[0]; strings.Contains(got.Last, "hunter2") || !strings.HasPrefix(got.Last, "word word") {
 		t.Errorf("the newest step shows a password: %q", got.Last)
