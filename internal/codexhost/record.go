@@ -1,8 +1,8 @@
 // Package codexhost reads the session files ("rollouts") the Codex CLI writes
 // under $CODEX_HOME/sessions, one JSON record a line, and turns them into the
 // rendered view's events (docs/design/codex-first-class.md). It is pure
-// decoding: which file a window shows is the caller's to find, and what leaves
-// the host is the caller's to redact.
+// decoding: which file a window shows is the caller's to find. Every text it
+// returns is redacted, before it is shortened (clean.go).
 //
 // Shapes measured on files of codex-cli 0.180.0. What it relies on:
 //

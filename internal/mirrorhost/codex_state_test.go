@@ -2,6 +2,7 @@ package mirrorhost
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"slices"
@@ -106,9 +107,15 @@ func TestCodexStatusFromItsFileAndTitle(t *testing.T) {
 		{name: "waiting, the script read as a template, no reason given", log: func(l *codexLog) {
 			l.start("t1").user("go").agent("Listing.").exec("c1", "text(await tools.exec_command({cmd:`ls -la\nwc`}))")
 		}, title: ask, status: "waiting", since: codexAt(5), pending: &mirror.Pending{Summary: "Command: ls -la", Tool: "Command", Last: "Listing."}},
-		{name: "waiting, a script naming no command", log: func(l *codexLog) {
+		{name: "waiting, another tool than a command", log: func(l *codexLog) {
 			l.start("t1").exec("c1", "await tools.apply_patch(p)")
-		}, title: ask, status: "waiting", since: codexAt(3), pending: &mirror.Pending{Summary: "Command: await tools.apply_patch(p)", Tool: "Command"}},
+		}, title: ask, status: "waiting", since: codexAt(3), pending: &mirror.Pending{Summary: "Command: apply_patch", Tool: "Command"}},
+		{name: "waiting, a script naming no command", log: func(l *codexLog) {
+			l.start("t1").exec("c1", "await tools.exec_command(options)")
+		}, title: ask, status: "waiting", since: codexAt(3), pending: &mirror.Pending{Summary: "Command", Tool: "Command"}},
+		{name: "waiting, two commands: both named, neither's reason given for the other", log: func(l *codexLog) {
+			l.start("t1").agent("Cleaning up.").exec("c1", `exec_command({cmd:"rm -rf /srv/data",justification:"delete data"}); exec_command({cmd:"ls"})`)
+		}, title: ask, status: "waiting", since: codexAt(4), pending: &mirror.Pending{Summary: "Command: 2 in one script: rm -rf /srv/data; ls", Tool: "Command", Last: "Cleaning up."}},
 		{name: "waiting on a second call: a new wait", log: func(l *codexLog) {
 			l.start("t1").exec("c1", "x({cmd:'one'})").execDone("c1").exec("c2", "x({cmd:'two'})")
 		}, title: ask, status: "waiting", since: codexAt(5), pending: &mirror.Pending{Summary: "Command: two", Tool: "Command"}},
@@ -385,5 +392,88 @@ func TestACodexWindowsActivityIsItsLastMessage(t *testing.T) {
 	l.agent("ok").done("t1", "")
 	if w := wire(); w.Status != "idle" || w.StatusSince != codexAt(5) || w.CardActivity() != codexT0/1000 {
 		t.Fatalf("idle: %q since %d active %d, want the minute of its last message", w.Status, w.StatusSince, w.CardActivity())
+	}
+}
+
+// codexSecretCase is a command a naive cut leaks a secret of: shown is its line
+// in the view and the pending ask, leaks what must be in nothing sent.
+type codexSecretCase struct{ name, cmd, shown, leaks string }
+
+// codexSecretCases: each secret stands across, or right before, the place an
+// 80-character line is cut.
+func codexSecretCases() []codexSecretCase {
+	token := "gh" + "p_" + strings.Repeat("a1B2", 9)
+	pad := strings.Repeat("cd /srv/app && ", 3)
+	return []codexSecretCase{
+		{"a quoted password", pad + "mysqldump --password 'correct horse battery' app > dump", pad + "mysqldump --password «redacted» ap…", "correct"},
+		{"a URL's credentials", pad + "psql postgres://admin:hunter2hunter2hunter2@db.example.test/app", pad + "psql postgres://«redacted»@db.exam…", "hunter2"},
+		{"a token on the first line, after a tab", "deploy\t" + token + "\nls", "deploy «redacted»", token[:12]},
+		{"a long header", pad[:30] + `curl -H "Authorization: Bearer ` + token + `" https://api.example.test`, pad[:30] + `curl -H "Authorization: «redacted»" https://api.e…`, token[:12]},
+	}
+}
+
+// TestACodexSecretIsRedactedBeforeItIsCut, through the host, for every text a
+// Codex window sends: the finished row (its line, input and output), the running
+// row, the prompt and its index entry, the reply, an error, an MCP call's
+// arguments, and the pending ask with its reason.
+func TestACodexSecretIsRedactedBeforeItIsCut(t *testing.T) {
+	for _, c := range codexSecretCases() {
+		t.Run(c.name, func(t *testing.T) {
+			l := newCodexLog(t, cxRoot).start("t0").user(strings.Repeat("Please run this for me. ", 8)+c.cmd).
+				item(fmt.Sprintf(`{"type":"CommandExecution","id":"x1","command":["/bin/bash","-lc",%q],"cwd":"/w","status":"completed","exit_code":0,"aggregated_output":%q}`, c.cmd, strings.Repeat("o", 4040)+" "+c.cmd)).
+				item(fmt.Sprintf(`{"type":"McpToolCall","id":"x2","server":"notes","tool":"run","arguments":{"script":%q},"status":"completed","result":{"content":[]}}`, strings.Repeat("s", 200)+" "+c.cmd)).
+				agent("I ran "+c.cmd).done("t0", fmt.Sprintf(`{"message":%q}`, "failed: "+c.cmd)).
+				start("t1").exec("c1", fmt.Sprintf("await tools.exec_command({cmd: %q, justification: %q})", c.cmd, "Because of "+c.cmd))
+			d, _, _ := watchCodex(t, NewCodexSource(), l, mirror.Msg{})
+			waitUntil(t, "the prompt index", func() bool {
+				return slices.ContainsFunc(d.of(mirror.TypeEvents), func(m mirror.Msg) bool { return m.PromptIndex })
+			})
+			sent, err := json.Marshal(d.of(mirror.TypeEvents))
+			must(t, err)
+			if strings.Contains(string(sent), c.leaks) {
+				i := strings.Index(string(sent), c.leaks)
+				t.Errorf("the view was sent the secret: …%s…", sent[max(0, i-80):i+20])
+			}
+			evs := codexEvents(d)
+			var kinds []string
+			for _, e := range evs {
+				kinds = append(kinds, e.Kind)
+			}
+			if !slices.Equal(kinds, []string{"prompt", "tool_call", "tool_result", "tool_call", "tool_result", "text", "error"}) {
+				t.Fatalf("instrument check: %q", kinds)
+			}
+			if evs[1].Target != c.shown {
+				t.Errorf("the finished row: %q, want %q", evs[1].Target, c.shown)
+			}
+			for _, m := range d.of(mirror.TypeEvents) {
+				if m.RunningList && (len(m.Running) != 1 || m.Running[0].Target != c.shown) {
+					t.Errorf("the running row: %+v, want %q", m.Running, c.shown)
+				}
+			}
+			p := ResolveCodexPane(NewCodexSource(), "%1", 0, "[ ! ] Action Required | a", []string{l.path}).Pending
+			if p == nil || p.Summary != "Command: "+c.shown || !strings.HasPrefix(p.Last, "Because of ") || strings.Contains(p.Last, c.leaks) {
+				t.Errorf("what it waits on: %+v, want %q", p, c.shown)
+			}
+		})
+	}
+}
+
+// TestAScriptThatNamesNoCommandShowsNoneOfItsCode: its escapes hide a token from
+// the redactor.
+func TestAScriptThatNamesNoCommandShowsNoneOfItsCode(t *testing.T) {
+	token := "gh" + "p_" + strings.Repeat("a1B2", 9)
+	l := newCodexLog(t, cxRoot).start("t1").exec("c1", `const env = "X=1\n`+token+`"; await tools.exec_command(build(env))`)
+	d, _, _ := watchCodex(t, NewCodexSource(), l, mirror.Msg{})
+	waitUntil(t, "the running call", func() bool {
+		return slices.ContainsFunc(d.of(mirror.TypeEvents), func(m mirror.Msg) bool { return m.RunningList })
+	})
+	for _, m := range d.of(mirror.TypeEvents) {
+		if m.RunningList && (len(m.Running) != 1 || m.Running[0].Tool != "Command" || m.Running[0].Target != "" || m.Running[0].Input != "") {
+			t.Errorf("the running row: %+v", m.Running)
+		}
+	}
+	p := ResolveCodexPane(NewCodexSource(), "%1", 0, "[ ! ] Action Required | a", []string{l.path}).Pending
+	if p == nil || *p != (mirror.Pending{Summary: "Command", Tool: "Command"}) {
+		t.Errorf("what it waits on: %+v", p)
 	}
 }

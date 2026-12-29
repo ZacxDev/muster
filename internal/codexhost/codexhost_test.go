@@ -103,7 +103,7 @@ func backfill(t *testing.T, f *file) (*Follower, []cctranscript.Event) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := NewFollower(meta)
+	w := NewFollower(meta, nil)
 	lines, next, err := w.Backfill(r, size, 1<<20, 1000)
 	if err != nil {
 		t.Fatal(err)
@@ -172,7 +172,7 @@ func TestASubagentsInheritedRecordsAreNotItsOwn(t *testing.T) {
 	// Read from the start, forwards, it is the same.
 	r, size := f.reader()
 	m, _ := ReadMeta(r, size)
-	w = NewFollower(m)
+	w = NewFollower(m, nil)
 	lines, _, err := w.ReadLines(r, 0, size, 1<<20)
 	want(t, err, nil)
 	want(t, short(cctranscript.Flatten(lines)), []string{"text looking"})
@@ -197,7 +197,7 @@ func TestMessagesAreDrawnOnceAndInjectedOnesNever(t *testing.T) {
 	want(t, evs[0].Line, end)
 
 	r, size := f.reader()
-	refs, err := Prompts(r, size, Meta{})
+	refs, err := Prompts(r, size, Meta{}, nil)
 	want(t, err, nil)
 	start := int64(strings.Index(f.b.String(), `{"timestamp":"2026-01-01T00:00:06`))
 	want(t, refs, []cctranscript.PromptRef{{Line: end, Start: start, Text: "fix it", At: t0 + 6000}})
@@ -296,7 +296,7 @@ func TestALastLineStillBeingWrittenIsLeft(t *testing.T) {
 	text := f.b.String()
 	for _, cut := range []int64{whole + 1, whole + 60, int64(len(text)) - 1} {
 		r := strings.NewReader(text[:cut])
-		w := NewFollower(Meta{})
+		w := NewFollower(Meta{}, nil)
 		lines, next, err := w.Backfill(r, cut, 1<<20, 100)
 		want(t, err, nil)
 		want(t, next, whole)
@@ -315,7 +315,7 @@ func TestALastLineStillBeingWrittenIsLeft(t *testing.T) {
 func TestSmallReadsGiveTheSameEventsAsOne(t *testing.T) {
 	f := new(file).meta().start("t1").user("one").command("exec-1", "ls", "completed", 0, strings.Repeat("z", 3000)).agent("two").done("t1")
 	r, size := f.reader()
-	w := NewFollower(Meta{})
+	w := NewFollower(Meta{}, nil)
 	var evs []cctranscript.Event
 	for off := int64(0); off < size; {
 		lines, next, err := w.ReadLines(r, off, size, 700) // shorter than one line
@@ -336,7 +336,7 @@ func TestBackfillIsBounded(t *testing.T) {
 		f.agent(fmt.Sprint("m", i))
 	}
 	r, size := f.reader()
-	w := NewFollower(Meta{})
+	w := NewFollower(Meta{}, nil)
 	lines, _, err := w.Backfill(r, size, 1<<20, 3)
 	want(t, err, nil)
 	want(t, short(cctranscript.Flatten(lines)), []string{"text m47", "text m48", "text m49"})
@@ -366,7 +366,7 @@ func TestBackfillReadsOnlyTheTailItNeeds(t *testing.T) {
 	f.start("t2").user("new").tokens(100, 107, `{"primary":{"used_percent":1,"window_minutes":300,"resets_at":1767229200}}`).done("t2")
 	r, size := f.reader()
 	c := &countingReader{Reader: r}
-	w := NewFollower(Meta{})
+	w := NewFollower(Meta{}, nil)
 	if _, _, err := w.Backfill(c, size, 800, 10); err != nil {
 		t.Fatal(err)
 	}
@@ -378,13 +378,13 @@ func TestBackfillReadsOnlyTheTailItNeeds(t *testing.T) {
 
 func TestRunningCalls(t *testing.T) {
 	f := new(file).meta().start("t1")
-	f.exec("call_1", "// @exec: {\"yield_time_ms\":1}\nawait run('ls')")
+	f.exec("call_1", "// @exec: {\"yield_time_ms\":1}\nawait tools.exec_command({cmd:'ls'})")
 	f.call("call_2", "send_message", `{"target":"/root/check","message":"gAAAAsealed"}`)
 	f.command("exec-1", "ls", "completed", 0, "a") // of call_1, which goes on
 	w, evs := backfill(t, f)
 	want(t, short(evs), []string{"call exec_command ls", "result ok=true a"})
 	run := w.Running()
-	want(t, short(run), []string{"call exec await run('ls')", "call send_message /root/check"})
+	want(t, short(run), []string{"call exec ls", "call send_message /root/check"})
 	want(t, run[0].ToolID, "call_1")
 	want(t, run[0].CallAt, t0+3000)
 	want(t, run[1].Input, `{"target":"/root/check"}`)
@@ -392,7 +392,7 @@ func TestRunningCalls(t *testing.T) {
 	// An item with the call's id ends it; so does the call's answer.
 	f.item(`{"type":"SubAgentActivity","id":"call_2","kind":"interacted","agent_thread_id":"child","agent_path":"/root/check"}`)
 	w, evs = backfill(t, f)
-	want(t, short(w.Running()), []string{"call exec await run('ls')"})
+	want(t, short(w.Running()), []string{"call exec ls"})
 	want(t, short(evs[2:]), []string{"call send_message /root/check", "result ok=true "})
 	f.output("custom_tool_call", "call_1", "Script completed\nWall time 1 seconds")
 	w, _ = backfill(t, f)
@@ -400,16 +400,16 @@ func TestRunningCalls(t *testing.T) {
 }
 
 func TestAScriptThatAnswersStillRunningIsShownUntilItEnds(t *testing.T) {
-	f := new(file).meta().start("t1").exec("call_1", "await build()")
+	f := new(file).meta().start("t1").exec("call_1", "await tools.exec_command({cmd:'make'})")
 	f.output("custom_tool_call", "call_1", "Script running with cell ID 7\nWall time 10 seconds")
 	w, _ := backfill(t, f)
-	want(t, short(w.Running()), []string{"call exec await build()"})
+	want(t, short(w.Running()), []string{"call exec make"})
 	f.call("call_2", "wait", `{"cell_id":"7"}`)
 	w, _ = backfill(t, f)
-	want(t, short(w.Running()), []string{"call exec await build()"})
+	want(t, short(w.Running()), []string{"call exec make"})
 	f.output("function_call", "call_2", "Script running with cell ID 7\n").call("call_3", "wait", `{"cell_id":"7"}`)
 	w, _ = backfill(t, f)
-	want(t, short(w.Running()), []string{"call exec await build()"})
+	want(t, short(w.Running()), []string{"call exec make"})
 	f.output("function_call", "call_3", "Script completed\n")
 	w, _ = backfill(t, f)
 	want(t, len(w.Running()), 0)
@@ -489,4 +489,89 @@ func TestAFailedTurn(t *testing.T) {
 	w, _ = backfill(t, f)
 	turns := w.State().Turns
 	want(t, turns[len(turns)-1].Error, &TurnError{Code: "http_connection_failed", Message: "The turn failed."})
+}
+
+// The state a file may not hold is looked for only a little past the latest
+// turn: a session that reports no usage limit, or no model, is not read whole.
+func TestAReadingTheFileNeverHoldsIsNotLookedForToItsStart(t *testing.T) {
+	long := strings.Repeat("old ", 10<<10) // 200 of them: 8 MB
+	for name, latest := range map[string]func(f *file){
+		"no usage limit": func(f *file) { f.start("t2").user("new").tokens(100, 107, "null").done("t2") },
+		"no usage":       func(f *file) { f.start("t2").user("new").done("t2") },
+		"no turn context, so no directory for the prompt either": func(f *file) {
+			f.event(`{"type":"task_started","turn_id":"t2"}`).user("new").done("t2")
+		},
+	} {
+		f := new(file).meta()
+		f.event(`{"type":"task_started","turn_id":"t1"}`)
+		for range 200 {
+			f.agent(long)
+		}
+		f.done("t1")
+		latest(f)
+		r, size := f.reader()
+		c := &countingReader{Reader: r}
+		w := NewFollower(Meta{}, nil)
+		if _, _, err := w.Backfill(c, size, 800, 10); err != nil {
+			t.Fatal(err)
+		}
+		want(t, w.State().Turns[len(w.State().Turns)-1].ID, "t2")
+		want(t, w.State().Busy, false)
+		if c.n > 2<<20 {
+			t.Errorf("%s: read %d of %d bytes", name, c.n, size)
+		}
+	}
+
+	// One a little before the turn is still found.
+	f := new(file).meta().start("t1").tokens(9, 9, week).done("t1").start("t2").user("new")
+	w, _ := backfill(t, f)
+	want(t, w.State().Limits.Plan, "pro")
+}
+
+func TestWhatAScriptRuns(t *testing.T) {
+	for _, c := range []struct{ script, line, why string }{
+		{`await tools.exec_command({cmd: "npm publish", justification: "It needs the network."})`, "npm publish", "It needs the network."},
+		{"const r = await tools.exec_command({\"cmd\":`ls -la\nwc`, workdir:'/w'}); text(r)", "ls -la", ""},
+		{`exec_command({cmd:"rm -rf /srv/data",justification:"delete data"}); exec_command({cmd:"ls"})`, "2 in one script: rm -rf /srv/data; ls", ""},
+		{`exec_command({cmd:"ls"}); exec_command({cmd:"rm -rf /srv/data",justification:"delete data"})`, "2 in one script: ls; rm -rf /srv/data", ""},
+		{`await Promise.all([tools.exec_command({cmd:'a'}), tools.exec_command({cmd: b}), tools.apply_patch(p)])`, "3 in one script: a; a command; apply_patch", ""},
+		{`const run = tools.exec_command; await run({cmd: 'make', justification: 'why'})`, "make", "why"},
+		{"tools.exec_command({cmd: `rm ${dir}`})", "", ""},
+		{`tools.exec_command({cmd: 'rm ' + dir, justification: 'x'})`, "", "x"},
+		{`tools.exec_command(opts({cmd: 'inner'}))`, "2 in one script: a command; inner", ""},
+		{`tools.exec_command({cmd: 'say "it\'s" \u0041\x42 \u{43}'})`, `say "it's" AB C`, ""},
+		{`// cmd: "no"` + "\n" + `/* {cmd: "no"} */ const re = /["'{]/; tools.exec_command({cmd: "yes"})`, "yes", ""},
+		{`text("{cmd: 'no'}")`, "", ""},
+		{`tools.exec_command({cmd: "unfinished`, "", ""},
+		{`tools.exec_command({cmd: "a"}`, "", ""},
+		{``, "", ""},
+	} {
+		line, why := describe(scriptSteps(c.script), cleanerOf(nil))
+		if line != c.line || why != c.why {
+			t.Errorf("%s\n got %q (%q)\nwant %q (%q)", c.script, line, why, c.line, c.why)
+		}
+	}
+}
+
+// A credential is known by the name it stands under, and a word with a space
+// stays one word: neither is in the value alone.
+func TestSecretsKnownByWhatIsAroundThem(t *testing.T) {
+	_, evs := backfill(t, new(file).meta().
+		item(`{"type":"McpToolCall","id":"x1","server":"db","tool":"open","arguments":{"password":"correct horse","n":1},"status":"completed","result":{"content":[]}}`).
+		item(`{"type":"CommandExecution","id":"x2","command":["mysqldump","--password","correct horse","app"],"status":"completed","exit_code":0}`).
+		item(`{"type":"SubAgentActivity","id":"x3","kind":"token=hunter2hunter2","agent_path":"/root/check"}`))
+	want(t, evs[0].Input, `{"n":1,"password":"«redacted»"}`)
+	want(t, evs[0].Target, "«redacted»")
+	want(t, evs[2].Target, "mysqldump --password «redacted» app")
+	want(t, evs[4].Text, "subagent /root/check token=«redacted»")
+	want(t, evs[4].Status, "token=«redacted»")
+}
+
+func TestALongOutputIsCleanedPastItsCut(t *testing.T) {
+	c := cleanerOf(nil)
+	pem := "-----BEGIN " + "RSA PRIVATE KEY-----\n" + strings.Repeat("QUJD\n", 8000) + "-----END " + "RSA PRIVATE KEY-----"
+	want(t, c.text("key "+pem+" end", 20), "key «redacted» end")
+	// So much taken that what lay past the slack shows: the whole is cleaned.
+	many := strings.Repeat(pem+"\n", 3)
+	want(t, c.text(many+"password='correct horse' ok", 100), "«redacted»\n«redacted»\n«redacted»\npassword=«redacted» ok")
 }

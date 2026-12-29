@@ -914,7 +914,8 @@ became. A subagent shows as the calls that started and messaged it, not as a
 card. A conversation Codex continued in a new file starts there and says so.
 
 - **Busy, idle** and since when come from the file. A turn left open by a Codex
-  that was killed counts as idle once another one runs in the pane.
+  that was killed counts as idle once another one runs in the pane. ⚠ Resumed
+  from inside a Codex that was already running, it reads busy until its next turn.
 - **Waiting** comes from the pane's title (`[ ! ] Action Required`). It is in
   Asks and pushed as a Claude Code prompt is, with the command and the reason
   Codex gave on the page, and only "Command" in the push. Answer it in the
