@@ -1,10 +1,6 @@
 package cctranscript
 
-import (
-	"encoding/json"
-	"sort"
-	"strings"
-)
+import "strings"
 
 // MaxTarget bounds a tool row's one-line summary, in runes.
 const MaxTarget = 80
@@ -38,40 +34,7 @@ var fallbackKeys = []string{"command", "file_path", "path", "pattern", "url", "q
 // ONE function for every surface that draws a tool row: the mirrored rendered
 // view (computed on the host, where the full input is), and the agent chat's
 // persisted and live rows (computed from the stored args).
-func ToolTarget(tool, input string) string {
-	var m map[string]json.RawMessage
-	if json.Unmarshal([]byte(strings.TrimSpace(input)), &m) != nil {
-		return ""
-	}
-	str := func(k string) string {
-		raw, ok := m[k]
-		if !ok {
-			return ""
-		}
-		var s string
-		if json.Unmarshal(raw, &s) != nil {
-			return ""
-		}
-		return s
-	}
-	keys := append(append([]string(nil), targetKeys[tool]...), fallbackKeys...)
-	for _, k := range keys {
-		if s := oneLine(str(k)); s != "" {
-			return s
-		}
-	}
-	names := make([]string, 0, len(m))
-	for k := range m {
-		names = append(names, k)
-	}
-	sort.Strings(names)
-	for _, k := range names {
-		if s := oneLine(str(k)); s != "" {
-			return s
-		}
-	}
-	return ""
-}
+func ToolTarget(tool, input string) string { return Shortener{}.Target(tool, input) }
 
 // OneLine is oneLine, for a caller that picks its own field (ui.ToolRowTarget,
 // for muster's own tools).

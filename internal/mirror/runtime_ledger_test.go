@@ -148,6 +148,9 @@ func TestEveryPlaceThatNamesARuntimeIsListed(t *testing.T) {
 		"internal/api/view_chief.go Server.sessionSubject ×1",
 		"internal/cmd/host/opencode_list.go printOpenCode ×1",
 		"internal/mirror/agentstate.go Hub.AgentState ×1",
+		// The `/` menu of an entry that names no runtime is Claude Code's, which
+		// the wire never names; every other runtime's comes from its spec.
+		"internal/mirror/catalog_runtime.go SessionView.MenuSpec ×1",
 		// The host view's opencode flags: OpenCodeAnswer and OpenCodeSend.
 		"internal/mirror/hub.go Hub.Hosts ×2",
 		"internal/mirror/hub.go hostConn.target ×1",

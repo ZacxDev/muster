@@ -221,14 +221,33 @@ test('a message queued while opencode works is sent once it is idle', async ({ p
   await expect(rowsOf(page, text), 'delivered once idle').toHaveCount(1, { timeout: 30_000 });
 });
 
-test('each refusal says why: a slash command, a hand-opened pane a subagent shares the title of, a host that did not opt in', async ({ page }) => {
+test('/ lists opencode’s own commands, never Claude Code’s, and a chosen one runs', async ({ page }) => {
   await openBound(page);
+  await page.locator('#mv-input').click();
+  await page.keyboard.type('/');
+  await expect(page.locator('#mv-complete-box')).toBeVisible({ timeout: 20_000 });
+  const names = await page.locator('#mv-complete [data-name]').evaluateAll((els) => els.map((e) => e.getAttribute('data-name')));
+  expect(names.sort()).toEqual(['init', 'review']);
+  await page.keyboard.type('rev');
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#mv-input')).toHaveValue('/review ');
+  const args = `the fixture branch ${Date.now()}`;
+  await page.keyboard.type(args);
+  await page.locator('#mv-send').click();
+  // The session shows the prompt the command wrote, once.
+  await expect(rowsOf(page, `Template of review: ${args}`)).toHaveCount(1, { timeout: 20_000 });
+});
+
+test('each refusal says why: a slash command that cannot be looked up, a hand-opened pane a subagent shares the title of, a host that did not opt in', async ({ page }) => {
+  await openBound(page);
+  op({ op: 'failcommands', on: true });
   const text = '/review the fixture branch';
   await send(page, text);
   const p = pendingOf(page, text);
   await expect(p).toHaveAttribute('data-pending-send', 'failed', { timeout: 20_000 });
-  await expect(p).toContainText('that is an opencode slash command');
+  await expect(p).toContainText('this looks like an opencode slash command, and muster could not run it');
   await expect(rowsOf(page, text)).toHaveCount(0);
+  op({ op: 'failcommands', on: false });
 
   // A hand-opened pane is sent to only when its binding is verified: @4's cut
   // title is also the start of a subagent's session's, so it stays refused.

@@ -1718,7 +1718,7 @@ If muster sits behind an auth proxy, `POST /mirror/mcp` must bypass it, as
 
 An opencode TUI in a mirrored window reaches `/mcp` too, through the same
 opencode caller path as the preview tools ([below](#opencode-sessions)): its
-entry, in opencode's config under `mcp`, sends the secret and a static
+entry, in opencode's config under `mcp.servers`, sends the secret and a static
 `X-Muster-Client: opencode`, never pane headers (`<path>` is the secret's
 path: [Where the MCP secret is](features.md#where-the-mcp-secret-is)).
 
@@ -1824,7 +1824,7 @@ opencode TUI on the host is a client of, so `X-Muster-Pane` would name the
 service's pane for every session. What opencode sends per session is the
 calling session's id, in every `tools/call`'s
 `params._meta["ai.opencode/sessionID"]`. So its entry (in opencode's config,
-under `mcp`) sends a static `X-Muster-Client: opencode` instead of the pane
+under `mcp.servers`) sends a static `X-Muster-Client: opencode` instead of the pane
 headers (`<path>` is the secret's path:
 [Where the MCP secret is](features.md#where-the-mcp-secret-is)):
 

@@ -7,7 +7,8 @@
 // makes is a GET (Client.get, Client.stream), except: the two calls that mint
 // a token — POST /api/pair and the unauthenticated GET /auth/connect/{code} —
 // which only Pair and Credentials.Renew make (Client.mint); the answer to an
-// ask (Client.reply); the API send (Client.prompt, from Prompt only); and the
+// ask (Client.reply); the API send (Client.prompt, from Prompt only, and
+// Client.command, from RunCommand only); and the
 // launcher's session create (Client.createSession, from CreateSession only).
 // A test in this package reads its source and fails when any other request is
 // spelled
@@ -22,14 +23,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/atomicfile"
@@ -85,8 +84,8 @@ func Fingerprint(token string) string {
 // that is not a regular file, and a file group or others can read: the token
 // reaches the whole opencode API.
 func ReadTokenFile(path string) (TokenFile, error) {
-	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-	if errors.Is(err, syscall.ELOOP) {
+	f, err := openPrivate(path)
+	if isSymlinkErr(err) {
 		return TokenFile{}, fmt.Errorf("%s is a symlink; the opencode token file must be a regular file", path)
 	}
 	if err != nil {

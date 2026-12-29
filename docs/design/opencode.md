@@ -125,8 +125,11 @@ Issuing a token takes two HTTP calls. This is what `opencode pair` does
 - **Messages**: `GET /api/session/{id}/message` (newest first, reversed),
   re-read when the event stream names the session, and every tenth poll
   regardless. Rendered by `opencodehost.Render`: prompts, final text, tool
-  calls by name and target, results by ok/error; never reasoning, a tool's
-  input, or its output.
+  calls with their target and input, results with ok/error and their output (a
+  failure's message first; a file as `[image]` or `[file]`, never its data);
+  never reasoning. Input and output are capped at `cctranscript`'s `MaxInput`
+  and `MaxOutput` and redacted by `redactLines`, as Claude Code's are. The
+  shapes were checked at v2.6.7 (`packages/schema/src/session-message.ts`).
 - **Status**: `session.status` on `GET /api/event`, seeded on each connect
   from `GET /api/session/active`; unknown while the stream is down.
 - **What the person sees when there is no view**: the window's card carries
@@ -298,7 +301,8 @@ and the frames `prompt-v2.0.32.sse` (location directories replaced).
   "Not confirmed" posts the same id, and opencode admits it at most once.
   Upstream orders a session's messages by sequence, not by id.
 - A message whose first word is `/<name>`, for a command the session's
-  directory lists, is refused: a prompt would hand the model the command as
+  directory lists, is run as that command
+  ([below](#slash-commands)): a prompt would hand the model the command as
   text. A path (`/etc/hosts …`) is sent.
 - Outcomes: 200 is sent; 404 "no longer exists"; a refused or unreachable
   post "not sent"; a post with no answer (a timeout, a dropped connection) is
@@ -313,7 +317,30 @@ and the frames `prompt-v2.0.32.sse` (location directories replaced).
   `Msg.OpenCodeAnswer`, is part of the hello, so a host paired AFTER its
   muster-mirror connected advertises the send only from its next connection:
   restart muster-mirror after `muster-mirror opencode-pair`.
-- `internal/opencodehost`'s request ledger now names its four writes: mint,
-  reply, prompt (from `Prompt` only) and createSession (from `CreateSession`
-  only).
+- `internal/opencodehost`'s request ledger names its writes: mint, reply,
+  prompt (from `Prompt` only), command (from `RunCommand` only), createSession
+  and removeSession.
+
+### Slash commands
+
+- **List:** `GET /api/command?location[directory]=<the session's directory>`,
+  `{data: [{name, description?}]}`. The host answers muster's catalog request
+  for an opencode window with it (`internal/mirrorhost/catalog_runtime.go`),
+  each entry of source `runtime`, and names the runtime in `Catalog.Runtime`.
+  muster uses a catalog only for a window of the runtime it names: a
+  muster-mirror from before the field answers with Claude Code's files and
+  names none, so its opencode windows have an empty menu.
+- **Which menu a window has** is its runtime's entry in the runtime table
+  (`RuntimeSpec.HostMenu`, `BuiltinMenu`; `internal/mirror/catalog_runtime.go`).
+  A runtime that sets neither has none.
+- **Run:** `POST /api/session/{id}/command {name, text, delivery: "queue"}`,
+  read in upstream's source at v2.6.7 and **not measured**. 204 with no body is
+  success. 404 is `CommandNotFoundError` or `SessionNotFoundError`: nothing ran.
+  500 `CommandExecutionError` means it started and failed.
+- 🔴 **No idempotency key.** The post is made once. No answer, or a 500, is
+  unconfirmed; muster never repeats it, and a person's Send again runs it again.
+- A command from opencode's config builds its prompt from a template, which can
+  run shell commands, before the 204. One that takes longer than the host's 12 s
+  is therefore unconfirmed.
+- On v2.6.7 the list without a directory was not empty, unlike v2.0.32's.
 

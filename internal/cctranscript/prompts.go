@@ -57,7 +57,10 @@ const maxPromptLine = 16 << 20
 // neither token, and JSON's own spacing cannot split one); the rest is scanned
 // past. Like every reader here, a trailing line with no newline
 // is not consumed.
-func Prompts(r io.ReaderAt, size int64) ([]PromptRef, error) {
+func Prompts(r io.ReaderAt, size int64) ([]PromptRef, error) { return Shortener{}.Prompts(r, size) }
+
+// Prompts is the package's Prompts, its text shortened by c.
+func (c Shortener) Prompts(r io.ReaderAt, size int64) ([]PromptRef, error) {
 	br := bufio.NewReaderSize(io.NewSectionReader(r, 0, size), 64<<10)
 	var (
 		out   []PromptRef
@@ -90,7 +93,7 @@ func Prompts(r io.ReaderAt, size int64) ([]PromptRef, error) {
 		}
 		if !long && bytes.Contains(line, []byte(`"user"`)) && !bytes.Contains(line, []byte(`"tool_result"`)) {
 			if rec, ok := DecodeLine(line[:len(line)-1]); ok {
-				for _, ev := range Events(rec) {
+				for _, ev := range c.Events(rec) {
 					if ev.Kind == KindPrompt {
 						out = append(out, PromptRef{Line: pos, Text: Cap(firstLine(PastedPlainText(ev.Text)), MaxPromptRefText), Start: start, At: ev.PromptAt})
 					}

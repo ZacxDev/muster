@@ -46,13 +46,14 @@ const (
 type QueueOp struct {
 	Op string
 	// Content is the message an enqueue, remove or popAll names, capped at
-	// MaxText like a prompt's text; "" on a dequeue.
+	// MaxText like a prompt's text (and shortened by the same Shortener, so the
+	// two still compare equal); "" on a dequeue.
 	Content string
 }
 
 // queueOpOf is rec's queue operation, or nil when rec is not a queue-operation
 // record this reader knows.
-func queueOpOf(rec Record) *QueueOp {
+func (c Shortener) queueOpOf(rec Record) *QueueOp {
 	if rec.Type != "queue-operation" || rec.IsSidechain {
 		return nil
 	}
@@ -68,7 +69,7 @@ func queueOpOf(rec Record) *QueueOp {
 	if rec.Operation == QueueEnqueue && strings.TrimSpace(content) == "" {
 		return nil
 	}
-	return &QueueOp{Op: rec.Operation, Content: Cap(content, MaxText)}
+	return &QueueOp{Op: rec.Operation, Content: c.Text(content, MaxText)}
 }
 
 // Drawn is lines without the ones that carry no events (a queue operation's):

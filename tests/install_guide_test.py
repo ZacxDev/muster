@@ -1565,8 +1565,13 @@ class Prose(unittest.TestCase):
         # static check here, not a Go test: the nix build of cmd/muster
         # carries no docs/.)
         def code(src: str) -> list[str]:
-            m = re.search(r"(?s)var doctorChecks = \[\]string\{(.*?)\}", src)
-            return re.findall(r'"([a-z-]+)"', m.group(1)) if m else []
+            # Every machine's checks, then the ones only an opencode machine gets.
+            out: list[str] = []
+            for name in ("doctorChecks", "openCodeChecks"):
+                m = re.search(r"(?s)var " + name + r" = \[\]string\{(.*?)\}", src)
+                self.assertIsNotNone(m, f"cmd/muster has no {name} list")
+                out += re.findall(r'"([a-z-]+)"', m.group(1))
+            return out
 
         def table(md: str) -> list[str]:
             i = md.find("## `muster doctor`")
@@ -1577,7 +1582,7 @@ class Prose(unittest.TestCase):
             sec = sec if j < 0 else sec[:j]
             return re.findall(r"(?m)^\| `([a-z-]+)` \|", sec)
 
-        src = (ROOT / "cmd/muster/doctor.go").read_text()
+        src = "\n".join((ROOT / "cmd/muster" / f).read_text() for f in ("doctor.go", "doctor_opencode.go"))
         md = (ROOT / "docs/cli.md").read_text()
         checks = code(src)
         self.assertGreater(len(checks), 5, "positive control: doctorChecks was parsed")
