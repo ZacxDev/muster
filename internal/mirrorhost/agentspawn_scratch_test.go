@@ -45,9 +45,9 @@ func TestAScratchSpawnIsAnOfficersOnAPlainAgentSpawnHost(t *testing.T) {
 	}{
 		{"an agent the chief starts", scratchReq(testPrompt), mirror.SpawnNoRepo, "only an officer instance, the chief or an update agent starts with no repository"},
 		{"a scratch spawn naming a repo", func() mirror.AgentSpawnReq { r := scratchReq(officerPrompt); r.Repo = "acme/widgets"; return r }(),
-			mirror.SpawnFailed, "a scratch spawn names no repository, base or clone, and runs claude (a muster bug)"},
+			mirror.SpawnFailed, "a scratch spawn names no repository, base or clone (a muster bug)"},
 		{"a scratch spawn naming a base", func() mirror.AgentSpawnReq { r := scratchReq(officerPrompt); r.Base = "main"; return r }(),
-			mirror.SpawnFailed, "a scratch spawn names no repository, base or clone, and runs claude (a muster bug)"},
+			mirror.SpawnFailed, "a scratch spawn names no repository, base or clone (a muster bug)"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			u := newSpawnUnit(t)
