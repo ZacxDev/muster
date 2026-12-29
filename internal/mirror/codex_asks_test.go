@@ -30,8 +30,8 @@ func cxAskHost(t *testing.T, mod func(m *mirror.Msg)) (*rig, *rawHost) {
 	r := newRig(t)
 	tok, _ := r.store.mint(t, 1, "h")
 	m := winHello("h", true,
-		w("@1", 0, mirror.Pending{Kind: "permission", Tool: "Command", Summary: "npm publish", Detail: "why", PromptID: cxApproval, Choices: "once reject"}),
-		w("@2", 1, mirror.Pending{Kind: "question", Tool: "question", Summary: "Which?", PromptID: cxQuestion, Options: "a\nb"}),
+		w("@1", 0, mirror.Pending{Kind: "permission", Tool: "Command", Summary: "npm publish", Detail: "why", PromptID: cxApproval, Choices: "once reject", Dir: "/w", Escalated: true}),
+		w("@2", 1, mirror.Pending{Kind: "question", Tool: "question", Summary: "Which?", PromptID: cxQuestion, Choices: "answer", Options: "a\nb"}),
 		w("@3", 2, mirror.Pending{Tool: "Command", Summary: "Command: ls", Last: "because"}))
 	m.StatusReport, m.CodexAnswer = true, true
 	if mod != nil {
@@ -56,8 +56,8 @@ func TestACodexApprovalIsReadAndAnsweredAsAForm(t *testing.T) {
 		t.Fatalf("the host's answers: %+v", hv)
 	}
 	want := []mirror.Pending{
-		{Kind: "permission", Tool: "Command", Summary: "npm publish", Detail: "why", PromptID: cxApproval, Choices: "once reject"},
-		{Kind: "question", Tool: "question", Summary: "Which?", PromptID: cxQuestion, Options: "a\nb"},
+		{Kind: "permission", Tool: "Command", Summary: "npm publish", Detail: "why", PromptID: cxApproval, Choices: "once reject", Dir: "/w", Escalated: true},
+		{Kind: "question", Tool: "question", Summary: "Which?", PromptID: cxQuestion, Choices: "answer", Options: "a\nb"},
 		{Tool: "Command", Summary: "Command: ls", Last: "because"},
 	}
 	for i, w := range hv.Windows {
@@ -70,7 +70,7 @@ func TestACodexApprovalIsReadAndAnsweredAsAForm(t *testing.T) {
 	go func() {
 		eventually(t, "the form request", func() bool { return len(raw.of(mirror.TypeOpenCodeForm)) == 1 })
 		m := raw.of(mirror.TypeOpenCodeForm)[0]
-		f := mirror.CodexApprovalForm(m.OpenCodeReply.PromptID, mirror.CodexApproval{Command: "npm publish", Reason: "why"})
+		f := mirror.CodexApprovalForm(m.OpenCodeReply.PromptID, mirror.CodexApproval{Command: "npm publish", Reason: "why", Dir: "/w"})
 		raw.write(t, mirror.Msg{Type: mirror.TypeOpenCodeFormed, ID: m.ID, Form: &f})
 		eventually(t, "the answer", func() bool { return len(raw.of(mirror.TypeAnswer)) == 1 })
 		raw.write(t, mirror.Msg{Type: mirror.TypeAnswered, ID: raw.of(mirror.TypeAnswer)[0].ID})
@@ -139,12 +139,17 @@ func TestAHostHoldsAnApprovalOnlyForAMusterThatShowsIt(t *testing.T) {
 // TestAnApprovalIsNeverOfferedWithoutItsWholeCommand: muster's own check of a form,
 // whatever the host did.
 func TestAnApprovalIsNeverOfferedWithoutItsWholeCommand(t *testing.T) {
-	good := mirror.CodexApproval{Command: "ls"}
+	good := mirror.CodexApproval{Command: "ls", Dir: "/w"}
 	allow := mirror.CodexApprovalForm(cxApproval, good)
 	with := func(a *mirror.CodexApproval) mirror.OpenCodeForm {
 		f := allow
 		f.Approval = a
 		return f
+	}
+	bad := func(mod func(a *mirror.CodexApproval)) mirror.OpenCodeForm {
+		a := good
+		mod(&a)
+		return with(&a)
 	}
 	for name, c := range map[string]struct {
 		f  mirror.OpenCodeForm
@@ -152,10 +157,14 @@ func TestAnApprovalIsNeverOfferedWithoutItsWholeCommand(t *testing.T) {
 	}{
 		"the whole command":               {allow, true},
 		"rejected only, though blocked":   {mirror.CodexApprovalForm(cxApproval, mirror.CodexApproval{Command: strings.Repeat("a", 5000), Blocked: "long"}), true},
-		"allowed, though blocked":         {with(&mirror.CodexApproval{Command: "ls", Blocked: "hidden"}), false},
-		"allowed, and cut":                {with(&mirror.CodexApproval{Command: strings.Repeat("a", 2001)}), false},
-		"allowed, with something unseen":  {with(&mirror.CodexApproval{Command: "ls\u202e"}), false},
-		"allowed, with no command":        {with(&mirror.CodexApproval{Command: " "}), false},
+		"allowed, though blocked":         {bad(func(a *mirror.CodexApproval) { a.Blocked = "hidden" }), false},
+		"allowed, and cut":                {bad(func(a *mirror.CodexApproval) { a.Command = strings.Repeat("a", 2001) }), false},
+		"allowed, with something unseen":  {bad(func(a *mirror.CodexApproval) { a.Command = "ls\ufe0f" }), false},
+		"allowed, with no command":        {bad(func(a *mirror.CodexApproval) { a.Command = " " }), false},
+		"allowed, with no folder":         {bad(func(a *mirror.CodexApproval) { a.Dir = "" }), false},
+		"allowed, its folder cut":         {bad(func(a *mirror.CodexApproval) { a.Dir = "/" + strings.Repeat("a", 300) }), false},
+		"allowed, its folder changed":     {bad(func(a *mirror.CodexApproval) { a.Dir = "/a\u200b" }), false},
+		"allowed, its reason cut":         {bad(func(a *mirror.CodexApproval) { a.Reason = strings.Repeat("a", 601) }), false},
 		"an approval without its command": {with(nil), false},
 		"a question with a command": {mirror.OpenCodeForm{PromptID: cxQuestion, Approval: &good,
 			Questions: []mirror.OpenCodeQuestion{{Key: "q0", Question: "?", Custom: true}}}, false},
@@ -164,12 +173,89 @@ func TestAnApprovalIsNeverOfferedWithoutItsWholeCommand(t *testing.T) {
 			t.Errorf("%s: %v, want %v", name, ok, c.ok)
 		}
 	}
-	// The list offers a button only beside the whole command.
-	for summary, want := range map[string]string{"npm publish": "once reject", strings.Repeat("a", 121): ""} {
-		p := mirror.CleanPending(&mirror.Pending{Kind: "permission", Tool: "Command", Summary: summary, PromptID: cxApproval, Choices: "once reject"})
-		if p.Choices != want || p.PromptID != cxApproval {
-			t.Errorf("%.20q: %+v", summary, p)
+}
+
+// TestTheListOffersOnlyWhatItSaysWhole: the buttons ride beside a command only when its
+// folder and its reason are there too, uncut, in plain characters. Else the list names
+// the ask alone, and its card says the rest.
+func TestTheListOffersOnlyWhatItSaysWhole(t *testing.T) {
+	whole := mirror.Pending{Kind: "permission", Tool: "Command", Summary: "npm publish", Detail: "to release", PromptID: cxApproval, Choices: "once reject", Dir: "/srv/x", Escalated: true}
+	for name, c := range map[string]struct {
+		mod  func(p *mirror.Pending)
+		want bool
+	}{
+		"all of it":                  {func(*mirror.Pending) {}, true},
+		"no reason given":            {func(p *mirror.Pending) { p.Detail = "" }, true},
+		"120 characters":             {func(p *mirror.Pending) { p.Summary = strings.Repeat("a", 120) }, true},
+		"a command cut":              {func(p *mirror.Pending) { p.Summary = strings.Repeat("a", 121) }, false},
+		"of two lines":               {func(p *mirror.Pending) { p.Summary = "a\nb" }, false},
+		"a reason cut":               {func(p *mirror.Pending) { p.Detail = strings.Repeat("a", 121) }, false},
+		"no folder":                  {func(p *mirror.Pending) { p.Dir = "" }, false},
+		"a folder cut":               {func(p *mirror.Pending) { p.Dir = "/" + strings.Repeat("a", 60) }, false},
+		"a letter that looks like a": {func(p *mirror.Pending) { p.Summary = "npm publish \u0430" }, false},
+		"in the folder":              {func(p *mirror.Pending) { p.Dir = "/\u0430" }, false},
+		"in the reason":              {func(p *mirror.Pending) { p.Detail = "\u0430" }, false},
+	} {
+		p := whole
+		c.mod(&p)
+		got := mirror.CleanPending(&p)
+		if c.want && *got != p {
+			t.Errorf("%s: %+v, want %+v", name, got, p)
 		}
+		if !c.want && (got.Choices != "" || got.Dir != "" || got.PromptID != cxApproval) {
+			t.Errorf("%s: %+v", name, got)
+		}
+	}
+}
+
+// TestAQuestionLeftByAFinishedTurnHoldsUpNoMessage: the window waits, and a message
+// goes to it as to one idle since the turn ended; while the turn runs it does not.
+func TestAQuestionLeftByAFinishedTurnHoldsUpNoMessage(t *testing.T) {
+	for _, over := range []int64{0, 222} {
+		r, raw := cxAskHost(t, func(m *mirror.Msg) { m.CodexSend, m.PanePaste, m.Windows[1].Pending.TurnOver = true, true, over })
+		ctx, cancel := context.WithTimeout(asUser(1), 5*time.Second)
+		defer cancel()
+		st := r.svc.AgentState(ctx, "h", "work", "@2")
+		if st.Status != "waiting" || st.Since != 112 || st.TurnOver != over || st.Observed.IsZero() {
+			t.Fatalf("over %d: %+v", over, st)
+		}
+		if over > 0 {
+			answerPaste(t, raw, mirror.Msg{})
+		}
+		err := r.svc.PasteWindow(ctx, "h", "work", "@2", "hello", mirror.PasteClaude, mirror.ShownSession(cxThread))
+		if over == 0 {
+			var ni *mirror.GatedNotIdleError
+			if !errors.As(err, &ni) || len(raw.of(mirror.TypePaste)) != 0 {
+				t.Fatalf("while it runs: %v", err)
+			}
+			continue
+		}
+		if m := raw.of(mirror.TypePaste); err != nil || len(m) != 1 || m[0].Since != 222 {
+			t.Fatalf("over: %v, sent %+v", err, m)
+		}
+	}
+}
+
+// TestACodexQuestionIsDismissedWithoutAFreshSignIn: nothing reaches Codex. An approval,
+// and an ask the window does not wait on, are not.
+func TestACodexQuestionIsDismissedWithoutAFreshSignIn(t *testing.T) {
+	r, raw := cxAskHost(t, nil)
+	ctx, cancel := context.WithTimeout(asStaleUser(1), 5*time.Second)
+	defer cancel()
+	for window, prompt := range map[string]string{"@1": cxApproval, "@2": "cxq_" + strings.Repeat("0c", 16)} {
+		if err := r.svc.DismissCodexQuestion(ctx, "h", "work", window, prompt); !errors.Is(err, mirror.ErrOpenCodeAskGone) {
+			t.Fatalf("%s: %v", window, err)
+		}
+	}
+	go func() {
+		eventually(t, "the dismissal", func() bool { return len(raw.of(mirror.TypeAnswer)) == 1 })
+		raw.write(t, mirror.Msg{Type: mirror.TypeAnswered, ID: raw.of(mirror.TypeAnswer)[0].ID})
+	}()
+	if err := r.svc.DismissCodexQuestion(ctx, "h", "work", "@2", cxQuestion); err != nil {
+		t.Fatal(err)
+	}
+	if m := raw.of(mirror.TypeAnswer); len(m) != 1 || !m[0].OpenCodeReply.Dismiss || m[0].OpenCodeReply.PromptID != cxQuestion || m[0].OpenCodeReply.Choice != "" || m[0].OpenCodeReply.Picks != nil {
+		t.Fatalf("sent %+v", m)
 	}
 }
 

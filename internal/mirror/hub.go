@@ -10,6 +10,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -483,7 +484,8 @@ func waitingWindows(ws []Window) []string {
 				k += "\x00" + p.Summary + "\x00" + p.Tool + "\x00" + p.Last
 				// And which ask it is: a new opencode question or permission in the
 				// same window, or one that became answerable, moves the queue.
-				k += "\x00" + p.Kind + "\x00" + p.PromptID + "\x00" + p.Options + "\x00" + p.Choices
+				k += "\x00" + p.Kind + "\x00" + p.PromptID + "\x00" + p.Options + "\x00" + p.Choices +
+					"\x00" + p.Dir + "\x00" + strconv.FormatInt(p.TurnOver, 10)
 			}
 			out = append(out, k)
 		}

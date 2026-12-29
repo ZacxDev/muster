@@ -178,6 +178,9 @@ func (s *Server) sendQueueSendNow(w http.ResponseWriter, r *http.Request, ctx co
 	// for the turn this paste starts (0 when the host cannot say; the hub's own
 	// record of the paste still holds it).
 	since := st.Since
+	if st.TurnOver > 0 {
+		since = st.TurnOver
+	}
 	sent, o, err := s.sendQueueDispatcher().SendNow(ctx, ctx, id, since, func(octx context.Context, it sendqueue.Item, _ sendqueue.AgentState) sendqueue.Outcome {
 		// No turn expected: a person's Send now is pasted like a Send.
 		return s.sendQueueDeliver(octx, it)
@@ -236,7 +239,7 @@ func (s *Server) sendQueueSendNow(w http.ResponseWriter, r *http.Request, ctx co
 //   - Claude Code: busy, idle, its "shell" (idle) and unknown are pasted into
 //     like a Send — it queues typed input itself.
 func sendNowRefusal(st mirror.AgentState) (msg, notice string) {
-	if st.Unknown == nil && st.Status == mirror.StatusWaiting {
+	if st.Unknown == nil && st.Status == mirror.StatusWaiting && st.TurnOver == 0 {
 		return SendQueueWaitingNow, noticeWaitingNow
 	}
 	return "", ""

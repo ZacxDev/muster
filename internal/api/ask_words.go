@@ -25,6 +25,8 @@ type askWords struct {
 	// inTerminal and questionInTerminal: why what the terminal shows is answered
 	// there (RuntimeSpec.WaitsUnnamed).
 	inTerminal, questionInTerminal string
+	// folder, sandboxed and unsandboxed: what a command's row says beside its buttons.
+	folder, sandboxed, unsandboxed string
 
 	attempt                                string // askattempt's runtime
 	logRuntime, logQuestion, logPermission string // asklog's
@@ -67,7 +69,7 @@ var runtimeAskWords = map[string]askWords{
 	mirror.RuntimeCodex: {
 		agent:       "Codex",
 		noRelay:     "This host's muster-mirror is read-only (not -interactive), so this can't be answered from here: answer it in the terminal.",
-		cardNoForms: "muster can't show this whole, so it can't be answered here: answer it in the terminal.",
+		cardNoForms: "muster can't show this whole, so it can't be answered here.",
 		answered:    "Answered here: Codex has your answer.",
 		gone:        "Codex is no longer waiting on that here (its terminal asks now, it was answered there, or the turn ended). Nothing was answered here.",
 		unreach:     "muster could not reach that Codex, so nothing was answered: answer it in the terminal.",
@@ -78,10 +80,13 @@ var runtimeAskWords = map[string]askWords{
 			"Press any key there (not Esc, which stops the turn) and it asks in the terminal instead.",
 		questionNote: "Codex reads your answer when it next takes a message. Its terminal may show this question too.",
 		inTerminal:   "Codex is asking this in its terminal now, and only the terminal can answer it.",
-		questionInTerminal: "muster can't pass an answer to this Codex: replying to Codex is off on that computer, " +
-			"or muster can't be sure which conversation the window shows. Answer it in the terminal.",
-		attempt:    askattempt.RuntimeCodex,
-		logRuntime: asklog.RuntimeCodex, logQuestion: asklog.KindCodexQuestion, logPermission: asklog.KindCodexPermission,
+		questionInTerminal: "muster has no form for an answer to this question. " +
+			"Write your answer as a message to this session: in its terminal, or here if this computer lets muster reply to Codex.",
+		folder:      "Folder, as Codex gives it: ",
+		sandboxed:   "Codex doesn't ask to leave its sandbox for it.",
+		unsandboxed: "It would run outside Codex's sandbox, with everything the user it runs as can reach.",
+		attempt:     askattempt.RuntimeCodex,
+		logRuntime:  asklog.RuntimeCodex, logQuestion: asklog.KindCodexQuestion, logPermission: asklog.KindCodexPermission,
 	},
 }
 

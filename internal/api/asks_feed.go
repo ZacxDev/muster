@@ -66,7 +66,7 @@ func asksCardContextInner(it attentionItem, now time.Time) string {
 		inner = ui.AskContextInline(w)
 	case textplain.Title(it.Focus) != "":
 		inner = attentionFocusHTML(textplain.Title(it.Focus), ui.FocusAgeOf(it.focusAt, now))
-	case it.Detail != "" && it.Kind != attentionKindAsk:
+	case it.Detail != "" && it.Kind != attentionKindAsk && !it.saysAll():
 		inner = `<span data-attention-detail>` + itemDetailHTML(it) + `</span>`
 	case it.Kind == attentionKindTask:
 		inner = `<span>` + taskToRouteWhy + `</span>`
@@ -230,7 +230,7 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 	if readMore {
 		m.WriteString(`<div class="` + ui.AskFullQuestionClass + `" data-ask-full-question data-attention-text>` + text + `</div>`)
 	}
-	if it.Detail != "" && textplain.Title(it.Focus) != "" || it.Detail != "" && it.Kind == attentionKindAsk {
+	if it.Detail != "" && !it.saysAll() && textplain.Title(it.Focus) != "" || it.Detail != "" && it.Kind == attentionKindAsk {
 		// The second line the context slot did not draw.
 		m.WriteString(`<p class="break-words text-sm text-fg2"><span data-attention-detail>` + itemDetailHTML(it) + `</span></p>`)
 	}
@@ -475,7 +475,11 @@ func askCardQuestionHTML(it attentionItem, text string) string {
 		return `<div class="` + cls + `" data-attention-text>` + body + `</div>
 `
 	case it.openCode != nil:
-		return `<p class="` + ui.AsksCardQuestionClass + `" data-attention-text><bdi dir="ltr">` + plainTextHTML(it.Text) + `</bdi></p>
+		cls := ui.AsksCardQuestionClass
+		if it.saysAll() {
+			cls = ui.AsksTextClass // whole: never clamped beside its buttons
+		}
+		return `<p class="` + cls + `" data-attention-text><bdi dir="ltr">` + plainTextHTML(it.Text) + `</bdi></p>
 `
 	case it.Kind == attentionKindAsk && it.stepUp != nil:
 		// A step-up card: its title, why and a compact mock of the post

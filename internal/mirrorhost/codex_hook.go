@@ -12,6 +12,7 @@ import (
 	"io"
 	"net"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/mirror"
@@ -39,6 +40,11 @@ import (
 //   - the pane is typed in or moved to while the hook waits: within codexLookEvery;
 //   - muster goes away and stays away for codexMusterGrace;
 //   - at the latest after codexHold, inside the hook's own limit in Codex.
+//
+// 🔴 A PROCESS THAT IS THERE AND DOES NOTHING IS NOT ONE THAT WAITS. Suspended, this
+// process still accepts a connection and could hold the terminal for as long as the
+// hook lives, whatever key is pressed. So it says at once that it heard, then every
+// codexHookBeat that it is still there, and the hook leaves by itself when that stops.
 //
 // Released, the prompt is Codex's and is answered in the terminal. muster does not
 // answer that one: nothing outside the terminal can (Codex opens no socket for it, and
@@ -70,6 +76,11 @@ var (
 	codexMusterGrace = 15 * time.Second
 	// codexHookAck bounds the hook saying that it printed the decision.
 	codexHookAck = 3 * time.Second
+	// codexHookBeat is how often this process says that it is there; the hook hears
+	// the first within codexHookHeard and leaves after codexHookSilent without one.
+	codexHookBeat   = time.Second
+	codexHookHeard  = 2 * time.Second
+	codexHookSilent = 4 * time.Second
 )
 
 // hookAsk is what the hook sends, one line.
@@ -82,9 +93,11 @@ type hookAsk struct {
 	Input json.RawMessage `json:"input"`
 }
 
-// hookReply is this process's answer, one line. The hook answers a decision with one
-// more line once it printed it.
+// hookReply is a line of this process's: that it is there (Held), any number of times,
+// and last its answer. The hook says one thing back: hookPrinted once it printed a
+// decision, or hookLeft when it heard nothing for too long.
 type hookReply struct {
+	Held     bool   `json:"held,omitempty"`
 	Decision string `json:"decision"` // hookAllow, hookDeny, or "" for none
 	// Input names the hookAsk.Input decided on (hookInputID).
 	Input string `json:"input"`
@@ -93,6 +106,9 @@ type hookReply struct {
 const (
 	hookAllow = "allow"
 	hookDeny  = "deny"
+
+	hookPrinted = "printed\n"
+	hookLeft    = "left\n"
 )
 
 func hookInputID(input []byte) string {
@@ -101,7 +117,7 @@ func hookInputID(input []byte) string {
 }
 
 // codexDenied is what Codex tells the model of a command the owner refused.
-const codexDenied = "The owner refused this command, from muster. Do not try it another way without asking them."
+const codexDenied = "The owner refused this, from muster. Do not try it another way without asking them."
 
 // AskCodexHook is the hook's half: it asks the muster-mirror at dir about input and
 // writes the owner's decision to out as Codex takes it, or nothing. why is for the
@@ -123,13 +139,22 @@ func AskCodexHook(ctx context.Context, dir, token, pane string, input []byte, ou
 	if _, err := c.Write(append(b, '\n')); err != nil {
 		return err
 	}
-	line, err := bufio.NewReader(io.LimitReader(c, 4<<10)).ReadBytes('\n')
-	if err != nil {
-		return fmt.Errorf("muster-mirror ended without an answer: %w", err)
-	}
-	var r hookReply
-	if err := json.Unmarshal(line, &r); err != nil {
-		return err
+	rd := bufio.NewReaderSize(c, 4<<10)
+	r := hookReply{Held: true}
+	for quiet := codexHookHeard; r.Held; quiet = codexHookSilent {
+		_ = c.SetReadDeadline(time.Now().Add(quiet))
+		line, err := rd.ReadSlice('\n')
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			_, _ = c.Write([]byte(hookLeft))
+			return fmt.Errorf("muster-mirror said nothing for %s", quiet)
+		}
+		if err != nil {
+			return fmt.Errorf("muster-mirror ended without an answer: %w", err)
+		}
+		r = hookReply{}
+		if err := json.Unmarshal(line, &r); err != nil {
+			return err
+		}
 	}
 	if r.Decision == "" {
 		return errors.New("no answer from muster")
@@ -153,7 +178,7 @@ func AskCodexHook(ctx context.Context, dir, token, pane string, input []byte, ou
 	if _, err := out.Write(append(p, '\n')); err != nil {
 		return err
 	}
-	_, _ = c.Write([]byte("printed\n"))
+	_, _ = c.Write([]byte(hookPrinted))
 	return nil
 }
 
@@ -202,7 +227,9 @@ func (c *Client) ServeCodexHook(ctx context.Context, dir string) error {
 				}
 				return
 			}
+			c.codexHooks.Add(1)
 			go func() {
+				defer c.codexHooks.Done()
 				defer conn.Close()
 				if err := c.codexHookConn(ctx, conn.(*net.UnixConn)); err != nil {
 					c.log.Printf("muster-mirror: a Codex approval is asked in its terminal: %v", err)
@@ -239,6 +266,9 @@ func (c *Client) codexHookConn(ctx context.Context, conn *net.UnixConn) error {
 	if subtle.ConstantTimeCompare([]byte(ask.Token), []byte(c.cfg.Token)) != 1 {
 		return errors.New("the caller does not hold this host's mirror token")
 	}
+	out := &hookWriter{conn: conn}
+	out.beat()
+	defer out.last(hookReply{})
 	h := c.codexAsker()
 	if h == nil {
 		return errors.New("muster is not connected, or cannot show it")
@@ -263,10 +293,10 @@ func (c *Client) codexHookConn(ctx context.Context, conn *net.UnixConn) error {
 	c.nudgeCurrent()
 	// The hook says one thing, after it printed a decision; before one, a read that
 	// ends is its end.
-	said := make(chan error, 1)
+	said := make(chan string, 1)
 	go func() {
-		_, err := rd.ReadString('\n')
-		said <- err
+		s, _ := rd.ReadString('\n')
+		said <- s
 	}()
 	answer, why := c.waitCodex(ctx, said, a, start)
 	src.release(a.id)
@@ -276,18 +306,18 @@ func (c *Client) codexHookConn(ctx context.Context, conn *net.UnixConn) error {
 		time.AfterFunc(codexFellSettle/2, c.nudgeCurrent)
 	}
 	defer c.nudgeCurrent()
-	b, err := json.Marshal(hookReply{Decision: answer, Input: hookInputID(ask.Input)})
-	if err == nil {
-		_, err = conn.Write(append(b, '\n'))
-	}
 	if answer == "" {
 		return why
 	}
+	err = out.last(hookReply{Decision: answer, Input: hookInputID(ask.Input)})
 	if err == nil {
 		// What the hook printed is what Codex acts on.
+		word := ""
 		select {
-		case err = <-said:
+		case word = <-said:
 		case <-time.After(codexHookAck):
+		}
+		if word != hookPrinted {
 			err = errors.New("the hook did not say that it passed the answer on")
 		}
 	}
@@ -295,12 +325,50 @@ func (c *Client) codexHookConn(ctx context.Context, conn *net.UnixConn) error {
 	return nil
 }
 
+// hookWriter says that this process is there until its last line.
+type hookWriter struct {
+	conn net.Conn
+	mu   sync.Mutex
+	done bool
+}
+
+func (w *hookWriter) say(r hookReply) error {
+	b, err := json.Marshal(r)
+	if err != nil {
+		return err
+	}
+	_ = w.conn.SetWriteDeadline(time.Now().Add(codexHookAck))
+	_, err = w.conn.Write(append(b, '\n'))
+	return err
+}
+
+// beat says so now, and then every codexHookBeat until last.
+func (w *hookWriter) beat() {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.done || w.say(hookReply{Held: true}) != nil {
+		return
+	}
+	time.AfterFunc(codexHookBeat, w.beat)
+}
+
+// last says r and nothing after it; a second last says nothing.
+func (w *hookWriter) last(r hookReply) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.done {
+		return nil
+	}
+	w.done = true
+	return w.say(r)
+}
+
 // errHookStopped: Codex ended the hook itself (Esc, or its limit).
 var errHookStopped = errors.New("Codex stopped the hook")
 
 // waitCodex waits for the owner's answer to a, as long as it is useful: the answer,
 // or why there is none. said is the hook's word, or its end.
-func (c *Client) waitCodex(ctx context.Context, said <-chan error, a *codexApproval, start time.Time) (string, error) {
+func (c *Client) waitCodex(ctx context.Context, said <-chan string, a *codexApproval, start time.Time) (string, error) {
 	none := func(why error) (string, error) {
 		// An answer that came as the wait ended counts: the owner was told nothing
 		// else yet.
@@ -318,7 +386,10 @@ func (c *Client) waitCodex(ctx context.Context, said <-chan error, a *codexAppro
 		select {
 		case d := <-a.answer:
 			return d, nil
-		case <-said:
+		case word := <-said:
+			if word == hookLeft {
+				return none(errors.New("the hook heard nothing from this process for a while"))
+			}
 			return none(errHookStopped)
 		case <-ctx.Done():
 			return none(errors.New("muster-mirror is stopping"))
@@ -418,7 +489,12 @@ func (h *hostSide) codexApprovalOf(ctx context.Context, pid int, ask hookAsk) (*
 		if ag.Gen == "" || !ag.Codex.speaksFor(ag.Gen, in.Session, in.Agent) {
 			return nil, errors.New("that window shows another conversation than the one asking")
 		}
-		return newCodexApproval(*ag, in), nil
+		plainly := func(command string) bool {
+			// A subagent's calls are in its own file, not in the one shown.
+			src, ok := h.codexSource()
+			return ok && in.Agent == "" && in.Session == ag.Gen && src.asksPlainly(ag.Transcript, command)
+		}
+		return newCodexApproval(*ag, in, plainly), nil
 	}
 	return nil, errors.New("no Codex window of this host is in that pane")
 }

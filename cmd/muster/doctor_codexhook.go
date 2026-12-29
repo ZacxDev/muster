@@ -63,6 +63,23 @@ func (h codexHook) runsMusterHook() (program string, ok bool) {
 	return "", false
 }
 
+// decidesToo reports whether h is another program's hook that Codex lets allow or
+// refuse a command.
+func (h codexHook) decidesToo() bool {
+	_, ours := h.runsMusterHook()
+	return !ours && h.Event == "permissionRequest" && h.Enabled && (h.Trust == "trusted" || h.Trust == "managed")
+}
+
+// name is h's program: never its whole command, which can carry a credential.
+func (h codexHook) name() string {
+	for _, f := range strings.Fields(h.Command) {
+		if f = strings.Trim(f, `'"`); f != "env" && !strings.Contains(f, "=") {
+			return strconv.Quote(filepath.Base(f))
+		}
+	}
+	return "one with no command"
+}
+
 // probeCodexHooks asks bin's app server which hooks Codex runs in dir.
 func probeCodexHooks(ctx context.Context, bin, dir string) ([]codexHook, error) {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
@@ -139,7 +156,11 @@ func (d *doctorRun) checkCodexHook(ctx context.Context, bin string) {
 	add := "add this to " + file + ", then " + codexTrustFix + ":\n" + codexHookEntry
 	found := map[string]codexHook{}
 	program := ""
+	var others []string
 	for _, h := range hooks {
+		if h.decidesToo() {
+			others = append(others, h.name())
+		}
 		if p, ok := h.runsMusterHook(); ok {
 			// One that runs counts before one that does not.
 			if old, had := found[h.Event]; !had || old.Trust != "trusted" {
@@ -204,5 +225,10 @@ func (d *doctorRun) checkCodexHook(ctx context.Context, bin string) {
 	} else {
 		_ = c.Close()
 	}
-	d.add(name, statusPass, "Codex asks muster before its terminal: its hooks run `muster-mirror codex-hook`, and you trust them", "")
+	says := "Codex asks muster before its terminal: its hooks run `muster-mirror codex-hook`, and you trust them"
+	if len(others) > 0 {
+		// Codex runs them all: any refusal refuses, and else any of them allows.
+		says += ". You also trust another hook that can allow a command without you: " + strings.Join(others, ", ")
+	}
+	d.add(name, statusPass, says, "")
 }

@@ -8,11 +8,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/atomicfile"
 	"github.com/ZacxDev/muster/internal/codexhost"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/redact"
@@ -68,21 +71,31 @@ func (a *codexApproval) close() bool {
 	return !was
 }
 
-func newCodexApproval(ap AgentPane, in codexHookInput) *codexApproval {
+func newCodexApproval(ap AgentPane, in codexHookInput, plainly func(string) bool) *codexApproval {
 	var rnd [16]byte
 	_, _ = rand.Read(rnd[:])
 	id := mirror.CodexApprovalID(hex.EncodeToString(rnd[:]))
 	return &codexApproval{id: id, pid: ap.PID, pane: ap.Pane, session: ap.Gen, since: time.Now().UnixMilli(),
-		form: mirror.CodexApprovalForm(id, codexApprovalText(in)), answer: make(chan string, 1), took: make(chan error, 1)}
+		form: mirror.CodexApprovalForm(id, codexApprovalText(in, plainly)), answer: make(chan string, 1), took: make(chan error, 1)}
 }
 
 // codexApprovalText is what the owner reads of in, and whether it can be allowed from
-// muster (Blocked).
+// muster (Blocked). plainly is whether the session's own record shows a call for that
+// command which asks for no permission of its own (codexhost's AsksPlainly).
 //
 // 🔴 WHAT IS NOT KNOWN IS NOT ALLOWED. Only a command of Codex's shell tool, every
 // field of which this code knows, can be: any other tool, a field added since, or a
 // kind of permission not listed here may ask for more than the command shows.
-func codexApprovalText(in codexHookInput) mirror.CodexApproval {
+//
+// Two things Codex asks for look like a shell command to its hook (upstream
+// codex-rs/core/src/tools/approvals.rs, rust-v0.180.0, read, not measured):
+//
+//   - a network connection of its managed network: the command that wants it, and
+//     "network-access <target>" as the reason. The model writes a command's reason, so
+//     those words prove nothing in either direction: whatever starts so is not allowed;
+//   - extra permissions inside the sandbox: said nowhere in what the hook gets.
+//     Leaving the sandbox is said, and is more than any of them.
+func codexApprovalText(in codexHookInput, plainly func(command string) bool) mirror.CodexApproval {
 	var f struct {
 		Command     string `json:"command"`
 		Description string `json:"description"`
@@ -91,34 +104,67 @@ func codexApprovalText(in codexHookInput) mirror.CodexApproval {
 	dec := json.NewDecoder(strings.NewReader(string(in.Input)))
 	dec.DisallowUnknownFields()
 	known := dec.Decode(&f) == nil && in.Tool == "Bash" && strings.TrimSpace(f.Command) != "" &&
-		(f.Sandbox == "" || f.Sandbox == "use_default" || f.Sandbox == "require_escalated")
+		(f.Sandbox == "" || f.Sandbox == "require_escalated")
+	command := f.Command
 	if !known {
-		f.Command = strings.TrimSpace(in.Tool + "\n" + string(in.Input))
+		command = strings.TrimSpace(in.Tool + "\n" + string(in.Input))
 	}
-	shown := redact.Secrets(f.Command)
-	a := mirror.CodexApproval{Command: shown, Reason: redact.Secrets(f.Description), Dir: redact.Secrets(in.Cwd),
+	a := mirror.CodexApproval{Command: redact.Secrets(command), Reason: redact.Secrets(f.Description), Dir: redact.Secrets(in.Cwd),
 		Unsandboxed: f.Sandbox == "require_escalated"}
 	switch {
 	case !known:
 		a.Blocked = mirror.CodexBlockedOther
-	case shown != f.Command || redact.HasSecretValue(f.Command):
+	case saysNetwork(f.Description) || saysNetwork(f.Command):
+		a.Blocked = mirror.CodexBlockedNetwork
+	case a.Command != f.Command || redact.HasSecretValue(f.Command):
 		a.Blocked = mirror.CodexBlockedHidden
-	case !mirror.ShownFaithfully(f.Command):
-		a.Blocked = mirror.CodexBlockedUnseen
-	case len([]rune(f.Command)) > mirror.MaxApprovalCommand:
-		a.Blocked = mirror.CodexBlockedLong
+	case a.Dir != in.Cwd:
+		a.Blocked = mirror.CodexBlockedDir
+	case mirror.CodexApprovalBlock(a) != "":
+		a.Blocked = mirror.CodexApprovalBlock(a)
+	case !a.Unsandboxed && !plainly(f.Command):
+		a.Blocked = mirror.CodexBlockedPermissions
 	}
 	return a
 }
 
-// pending is a as its window's Pending. Its answers ride along only when the line
-// shows the whole command, which an Asks card then answers with a button; the
-// session's view answers the others.
+// saysNetwork reports whether s starts as Codex starts a request for a network
+// connection.
+func saysNetwork(s string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(s)), "network-access")
+}
+
+// codexCallSettle is how long the session file may take to show the call the hook asks
+// about.
+const codexCallSettle = time.Second
+
+// asksPlainly reports whether the session file at path shows command running by a call
+// that asks for no permission of its own. A call that never shows is a no.
+func (s *CodexSource) asksPlainly(path, command string) bool {
+	for end := time.Now().Add(codexCallSettle); ; time.Sleep(codexCallSettle / 10) {
+		if meta, err := s.meta(path); err == nil {
+			c := s.followed(path)
+			c.mu.Lock()
+			ok := c.read(path, meta) == nil && c.w.AsksPlainly(command)
+			c.mu.Unlock()
+			if ok {
+				return true
+			}
+		}
+		if time.Now().After(end) {
+			return false
+		}
+	}
+}
+
+// pending is a as its window's Pending. Its answers ride along only when the list then
+// says all that the card does (mirror's wholeInList): the session's view answers the
+// others.
 func (a *codexApproval) pending() *mirror.Pending {
 	ap := a.form.Approval
 	p := &mirror.Pending{Kind: mirror.PendingPermission, PromptID: a.id, Tool: codexCommandTool, Summary: ap.Command, Detail: ap.Reason}
-	if ap.Blocked == "" && mirror.OneLine(ap.Command, mirror.MaxPendingSummary) == ap.Command {
-		p.Choices = strings.Join(mirror.OpenCodePermissionChoices, " ")
+	if ap.Blocked == "" {
+		p.Choices, p.Dir, p.Escalated = strings.Join(mirror.OpenCodePermissionChoices, " "), ap.Dir, ap.Unsandboxed
 	}
 	return mirror.CleanPending(p)
 }
@@ -275,10 +321,10 @@ func codexQuestionsOf(qs []codexhost.Question) codexQuestions {
 // codexQuestionTool is what a question's Pending names as its tool.
 const codexQuestionTool = "question"
 
-// pending is c as its window's Pending. It names itself (and so can be answered) only
-// when answerable.
-func (c codexQuestions) pending(answerable bool) *mirror.Pending {
-	p := &mirror.Pending{Kind: mirror.PendingQuestion, Tool: codexQuestionTool, Summary: redact.Secrets(c.qs[0].Title)}
+// pending is c as its window's Pending, with an answer only when answerable. over is
+// when the turn that posted them ended, 0 while it runs.
+func (c codexQuestions) pending(answerable bool, over int64) *mirror.Pending {
+	p := &mirror.Pending{Kind: mirror.PendingQuestion, Tool: codexQuestionTool, Summary: redact.Secrets(c.qs[0].Title), PromptID: c.id, TurnOver: over}
 	if n := len(c.qs) - 1; n > 0 {
 		more := " (and 1 more question)"
 		if n > 1 {
@@ -287,7 +333,7 @@ func (c codexQuestions) pending(answerable bool) *mirror.Pending {
 		p.Summary = mirror.OneLine(p.Summary, mirror.MaxPendingSummary-len([]rune(more))) + more
 	}
 	if answerable && c.ok {
-		p.PromptID = c.id
+		p.Choices = mirror.CodexAnswerChoice
 		if len(c.qs) == 1 {
 			p.Options = strings.Join(labelsOf(c.form.Questions[0]), "\n")
 		}
@@ -319,7 +365,7 @@ func (s *CodexSource) asks(ap *AgentPane, qs []codexhost.Question, why string) {
 		// The same wait, so since the same moment; nothing in muster answers it now.
 		ap.Status, ap.StatusSince, ap.Busy, ap.TurnError = mirror.StatusWaiting, a.since, false, nil
 		ap.Pending = a.pending()
-		ap.Pending.PromptID, ap.Pending.Choices = "", ""
+		ap.Pending.PromptID, ap.Pending.Choices, ap.Pending.Dir, ap.Pending.Escalated = "", "", "", false
 		return
 	}
 	if qs = s.unanswered(ap.Gen, qs); len(qs) == 0 || (ap.Status == mirror.StatusWaiting && why != "") {
@@ -329,8 +375,14 @@ func (s *CodexSource) asks(ap *AgentPane, qs []codexhost.Question, why string) {
 	s.mu.Lock()
 	sends := s.sends
 	s.mu.Unlock()
+	// 🔴 A question stops nothing: once its turn is over the window takes a message as
+	// an idle one does, and that closes it.
+	over := int64(0)
+	if ap.Status == mirror.StatusIdle {
+		over = ap.StatusSince
+	}
 	ap.Status, ap.StatusSince, ap.Busy, ap.TurnError = mirror.StatusWaiting, qs[len(qs)-1].At, false, nil
-	ap.Pending = c.pending(sends && ap.Bind == mirror.AgentBindVerified)
+	ap.Pending = c.pending(sends && ap.Bind == mirror.AgentBindVerified, over)
 }
 
 // openQuestions is the open questions of the session file at path, read to its end.
@@ -354,27 +406,40 @@ func (s *CodexSource) openQuestions(path string) (codexQuestions, bool) {
 
 // codexQuestionKey is question q of conversation session.
 func codexQuestionKey(session string, q codexhost.Question) string {
-	return fmt.Sprintf("%s\x00%s\x00%d", session, q.Item, q.Index)
+	return fmt.Sprintf("%s %s %d", session, q.Item, q.Index)
 }
 
-// questionsAnswered notes that Codex holds the answers to qs of session: it takes them
-// when the turn that posted them ends, and until then the file calls them open.
-func (s *CodexSource) questionsAnswered(session string, qs []codexhost.Question) {
+// maxSettled bounds the questions remembered as settled.
+const maxSettled = 256
+
+func settledFile(dir string) string { return filepath.Join(dir, "questions.json") }
+
+// settle notes that qs of session need nobody any more, though their file calls them
+// open: Codex holds an answer, which it takes when the turn that posted them ends, or
+// the owner dismissed them. Kept beside the hook's records, so that a restart does not
+// ask again; best effort.
+func (s *CodexSource) settle(session string, qs []codexhost.Question) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.answered == nil || len(s.answered) > maxCodexMetas {
-		s.answered = map[string]bool{}
-	}
 	for _, q := range qs {
-		s.answered[codexQuestionKey(session, q)] = true
+		s.settled = append(s.settled, codexQuestionKey(session, q))
+	}
+	if n := len(s.settled) - maxSettled; n > 0 {
+		s.settled = slices.Delete(s.settled, 0, n)
+	}
+	if s.hookDir == "" {
+		return
+	}
+	if b, err := json.Marshal(s.settled); err == nil && os.MkdirAll(s.hookDir, 0o700) == nil {
+		_ = atomicfile.Write(settledFile(s.hookDir), b)
 	}
 }
 
-// unanswered is qs of session without those Codex holds an answer to.
+// unanswered is qs of session without the settled ones.
 func (s *CodexSource) unanswered(session string, qs []codexhost.Question) []codexhost.Question {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return slices.DeleteFunc(qs, func(q codexhost.Question) bool { return s.answered[codexQuestionKey(session, q)] })
+	return slices.DeleteFunc(qs, func(q codexhost.Question) bool { return slices.Contains(s.settled, codexQuestionKey(session, q)) })
 }
 
 // codexSource is the backend's CodexSource, if it has one.
@@ -499,6 +564,15 @@ func (h *hostSide) answerCodex(m mirror.Msg) error {
 	if err != nil {
 		return err
 	}
+	if r.Dismiss {
+		qs, ok := src.openQuestions(ag.Transcript)
+		if ag.Pending.Kind != mirror.PendingQuestion || r.Choice != "" || len(r.Picks) > 0 || !ok || qs.id != r.PromptID {
+			return fmt.Errorf("%w: only a question that is open is dismissed", errCodexGone)
+		}
+		src.settle(ag.Gen, qs.qs)
+		h.c.log.Printf("muster-mirror: the owner dismissed a question of Codex conversation %s in %q%s", ag.Gen, m.Session, windowSuffix(m.Window))
+		return nil
+	}
 	f, qs, err := src.askForm(ag)
 	if err != nil {
 		return err
@@ -536,7 +610,7 @@ func (h *hostSide) answerCodex(m mirror.Msg) error {
 	if err := h.queueCodexAnswer(ctx, ag, qs, answers); err != nil {
 		return err
 	}
-	src.questionsAnswered(ag.Gen, qs.qs)
+	src.settle(ag.Gen, qs.qs)
 	h.c.log.Printf("muster-mirror: sent the owner's answer to a question of Codex conversation %s in %q%s", ag.Gen, m.Session, windowSuffix(m.Window))
 	return nil
 }

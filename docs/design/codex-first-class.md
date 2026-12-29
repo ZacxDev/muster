@@ -191,8 +191,25 @@ look alike, and between the reading and the key it can be replaced: a stray `/ne
 typed at one in a test cancelled the command, by its `n`.
 
 **What can be allowed** is what can be shown: a shell command of at most 2000
-characters, nothing hidden, every character printable, every field known. The host
-decides that and offers no Allow otherwise, and muster checks the form again.
+characters, nothing hidden, its folder whole, every field known, and no character that
+shows as nothing. The host decides that and offers no Allow otherwise, and muster checks
+the form again. Characters outside ASCII are named on the card, up to ten: one can pass
+for a letter, but refusing them all would refuse every commit message with a dash. The
+Asks row has the buttons only when it says all that the card does.
+
+**What the hook is not told** (read in `codex-rs/core/src/tools/approvals.rs`,
+`rust-v0.180.0`; not measured). A request to open a network connection comes as the
+shell command that wants it, with `network-access <target>` as its reason, and the model
+writes reasons: so whatever starts so can only be refused. A command that asks for more
+permissions inside the sandbox (`with_additional_permissions`, off by default) comes like
+any other. Its call is in the session file, in a script the model wrote. So a command
+that does not leave the sandbox is allowed only when that script is read to its end, every
+use of a tool in it is a plain call, and one of them is this command, asking for nothing
+(`internal/codexhost/plain.go`). A remote environment's command comes with Codex's local
+folder and nothing that says so, so the folder is shown as Codex's word.
+
+**A process that hangs.** `muster-mirror` says every second that it is there. The hook
+leaves after 2 seconds without the first word, or 4 without the next.
 
 **One answer, one command.** The host makes an id for each hook that asks, and forgets
 it with the answer. The reply names a hash of what the hook was given, which the hook
@@ -204,7 +221,9 @@ for the Codex process, with that process's start time and pane. It needs no runn
 holds the conversation's lock and no other conversation's lock is newer.
 
 **Questions** go through `codex queue` in Codex's own envelope. Turns still running get
-the answer when they end: the queue has no way to steer one.
+the answer when they end: the queue has no way to steer one. Once the turn is over a
+question holds up no message, and the owner can dismiss it; the host remembers which are
+answered or dismissed across a restart.
 
 ## Decisions
 

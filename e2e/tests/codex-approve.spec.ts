@@ -116,7 +116,7 @@ test.use({ storageState: { cookies: [], origins: [] } });
 // card goes with the next poll, once Codex no longer waits.
 async function submit(page: Page, card: Locator) {
   const resp = page.waitForResponse((r) => r.request().method() === 'POST' && r.url().includes('/mirror/view/ask'));
-  await card.locator('[data-ask-submit]').click();
+  await card.locator('[data-ask-form]:not([data-ask-dismiss]) [data-ask-submit]').click();
   expect(await (await resp).text()).toContain('Answered here — Codex has it.');
 }
 
@@ -147,6 +147,12 @@ test('a short command is refused from Asks, and Codex is told so', async ({ page
     await expect(page.locator('[data-opencode-choice="reject"]')).toBeVisible({ timeout: 1_000 });
   }).toPass({ timeout: 20_000 });
   await expect(page.locator('main')).toContainText('npm unpublish fixture');
+  // The row that offers the buttons says all that the card does.
+  await expect(page.locator('[data-ask-fact]')).toHaveText([
+    'Folder, as Codex gives it: /srv/fixture',
+    "It would run outside Codex's sandbox, with everything the user it runs as can reach.",
+    'Codex says: The fixture needs the network.',
+  ]);
   await page.locator('[data-opencode-choice="reject"]').click();
   await expect(page.getByTestId('attention-notice')).toHaveText('Answered here: Codex has your answer.');
   expect(JSON.parse(await out).hookSpecificOutput.decision.behavior).toBe('deny');

@@ -27,7 +27,7 @@ func hookInput(session, command string) string {
 
 const (
 	allowed = `{"hookSpecificOutput":{"decision":{"behavior":"allow"},"hookEventName":"PermissionRequest"}}` + "\n"
-	denied  = `{"hookSpecificOutput":{"decision":{"behavior":"deny","message":"The owner refused this command, from muster. ` +
+	denied  = `{"hookSpecificOutput":{"decision":{"behavior":"deny","message":"The owner refused this, from muster. ` +
 		`Do not try it another way without asking them."},"hookEventName":"PermissionRequest"}}` + "\n"
 )
 
@@ -64,7 +64,7 @@ func newHookRig(t *testing.T, interactive bool, prep func(r *hookRig)) *hookRig 
 	r.d = r.run(interactive, true)
 	r.src.useHook(dir)
 	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
+	t.Cleanup(func() { cancel(); r.client.codexHooks.Wait() })
 	must(t, r.client.ServeCodexHook(ctx, dir))
 	waitUntil(t, "the connection", func() bool { r.client.curMu.Lock(); defer r.client.curMu.Unlock(); return r.client.cur != nil })
 	return r
@@ -82,9 +82,11 @@ func (a *asked) Write(p []byte) (int, error) { a.mu.Lock(); defer a.mu.Unlock();
 
 func (r *hookRig) ask(input, token, pane string) *asked {
 	a := &asked{done: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	r.t.Cleanup(func() { cancel(); <-a.done })
 	go func() {
 		defer close(a.done)
-		a.why = AskCodexHook(context.Background(), r.dir, token, pane, []byte(input), a)
+		a.why = AskCodexHook(ctx, r.dir, token, pane, []byte(input), a)
 	}()
 	return a
 }
@@ -358,28 +360,50 @@ func TestACommandMusterCannotShowCannotBeAllowed(t *testing.T) {
 }
 
 // TestWhatOfACommandCanBeAllowed: only a shell command every part of which is known
-// and shown as it is.
+// and shown as it is. A character that shows as nothing is refused; one that can pass
+// for another is named.
 func TestWhatOfACommandCanBeAllowed(t *testing.T) {
 	secret := "gh" + "p_" + strings.Repeat("a1B2", 9)
-	for name, c := range map[string]struct{ tool, input, blocked, shows string }{
-		"a command":              {"Bash", `{"command":"ls -la\n\tcd x","description":"d","sandbox_permissions":"use_default"}`, "", "ls -la\n\tcd x"},
-		"with no more said":      {"Bash", `{"command":"ls"}`, "", "ls"},
-		"2000 characters":        {"Bash", `{"command":"` + strings.Repeat("é", 2000) + `"}`, "", strings.Repeat("é", 2000)},
-		"2001":                   {"Bash", `{"command":"` + strings.Repeat("é", 2001) + `"}`, "long", ""},
-		"a secret":               {"Bash", `{"command":"curl -H 'Authorization: Bearer ` + secret + `' x"}`, "hidden", ""},
-		"text turned around":     {"Bash", `{"command":"echo \u202egnp.exe"}`, "unseen", ""},
-		"a zero-width space":     {"Bash", `{"command":"rm\u200b -rf"}`, "unseen", ""},
-		"a space that is none":   {"Bash", `{"command":"rm\u00a0x"}`, "unseen", ""},
-		"an escape sequence":     {"Bash", `{"command":"echo \u001b[8mhidden"}`, "unseen", ""},
-		"a field not known":      {"Bash", `{"command":"ls","additional_permissions":{"network":true}}`, "other", ""},
-		"a permission not known": {"Bash", `{"command":"ls","sandbox_permissions":"with_additional_permissions"}`, "other", ""},
-		"another tool":           {"apply_patch", `{"command":"*** Begin Patch"}`, "other", ""},
-		"no command":             {"Bash", `{"command":" "}`, "other", ""},
+	const esc = `,"sandbox_permissions":"require_escalated"}`
+	for name, c := range map[string]struct{ tool, input, cwd, blocked, shows, unusual string }{
+		"a command":                        {"Bash", `{"command":"ls -la\n\tcd x","description":"d"` + esc, "/w", "", "ls -la\n\tcd x", ""},
+		"2000 characters":                  {"Bash", `{"command":"` + strings.Repeat("é", 2000) + `"` + esc, "/w", "", strings.Repeat("é", 2000), "é (U+00E9)"},
+		"2001":                             {"Bash", `{"command":"` + strings.Repeat("é", 2001) + `"` + esc, "/w", "long", "", ""},
+		"a secret":                         {"Bash", `{"command":"curl -H 'Authorization: Bearer ` + secret + `' x"` + esc, "/w", "hidden", "", ""},
+		"text turned around":               {"Bash", `{"command":"echo \u202egnp.exe"` + esc, "/w", "unseen", "", ""},
+		"a zero-width space":               {"Bash", `{"command":"rm\u200b -rf"` + esc, "/w", "unseen", "", ""},
+		"a no-break space":                 {"Bash", `{"command":"rm\u00a0x"` + esc, "/w", "unseen", "", ""},
+		"an ideographic space":             {"Bash", `{"command":"rm\u3000x"` + esc, "/w", "unseen", "", ""},
+		"an escape sequence":               {"Bash", `{"command":"echo \u001b[8mhidden"` + esc, "/w", "unseen", "", ""},
+		"a variation selector":             {"Bash", `{"command":"./gradlew\ufe0f"` + esc, "/w", "unseen", "", ""},
+		"a far one":                        {"Bash", `{"command":"./gradlew\udb40\udd00"` + esc, "/w", "unseen", "", ""},
+		"a grapheme joiner":                {"Bash", `{"command":"./gradlew\u034f"` + esc, "/w", "unseen", "", ""},
+		"a Hangul filler":                  {"Bash", `{"command":"./gradlew\u3164"` + esc, "/w", "unseen", "", ""},
+		"a narrow one":                     {"Bash", `{"command":"./gradlew\uffa0"` + esc, "/w", "unseen", "", ""},
+		"a blank Braille pattern":          {"Bash", `{"command":"./gradlew\u2800"` + esc, "/w", "unseen", "", ""},
+		"a combining mark":                 {"Bash", `{"command":"l\u0332s"` + esc, "/w", "unseen", "", ""},
+		"a letter that looks like another": {"Bash", `{"command":"./gr\u0430dlew — x"` + esc, "/w", "", "./gr\u0430dlew — x", "\u0430 (U+0430), — (U+2014)"},
+		"too many to check":                {"Bash", `{"command":"абвгдежзийк"` + esc, "/w", "unseen", "", ""},
+		"no folder":                        {"Bash", `{"command":"ls"` + esc, "", "dir", "ls", ""},
+		"a folder of 301":                  {"Bash", `{"command":"ls"` + esc, "/" + strings.Repeat("a", 300), "dir", "ls", ""},
+		"a folder with two spaces":         {"Bash", `{"command":"ls"` + esc, "/a  b", "dir", "ls", ""},
+		"a folder of look-alikes":          {"Bash", `{"command":"ls"` + esc, "/\u0430", "", "ls", "\u0430 (U+0430)"},
+		"a reason too long":                {"Bash", `{"command":"ls","description":"` + strings.Repeat("a", 601) + `"` + esc, "/w", "long", "ls", ""},
+		"a field not known":                {"Bash", `{"command":"ls","additional_permissions":{"network":true}` + esc, "/w", "other", "", ""},
+		"another tool":                     {"apply_patch", `{"command":"*** Begin Patch"}`, "/w", "other", "", ""},
+		"its own process's input":          {"write_stdin", `{"session_id":1,"chars":"y\n"}`, "/w", "other", "", ""},
+		"no command":                       {"Bash", `{"command":" "}`, "/w", "other", "", ""},
+		"a network connection":             {"Bash", `{"command":"npm ci","description":"network-access https://registry.example:443"}`, "/w", "network", "npm ci", ""},
+		"or the model saying so":           {"Bash", `{"command":"npm ci","description":" Network-Access x"` + esc, "/w", "network", "npm ci", ""},
+		"a connection of no command":       {"Bash", `{"command":"network-access a.example:443","description":""}`, "/w", "network", "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
-			a := codexApprovalText(codexHookInput{Tool: c.tool, Input: json.RawMessage(c.input)})
+			a := codexApprovalText(codexHookInput{Tool: c.tool, Cwd: c.cwd, Input: json.RawMessage(c.input)}, func(string) bool { return true })
 			if a.Blocked != c.blocked || (c.shows != "" && a.Command != c.shows) || strings.Contains(a.Command, secret) {
 				t.Fatalf("blocked %q, shows %.80q", a.Blocked, a.Command)
+			}
+			if names, _ := a.Unusual(); c.blocked == "" && strings.Join(names, ", ") != c.unusual {
+				t.Fatalf("names %q", names)
 			}
 			f, ok := mirror.NormalizeOpenCodeForm(mirror.CodexApprovalForm("cxa_"+strings.Repeat("0", 32), a))
 			if !ok || (len(f.Questions[0].Options) == 2) != (c.blocked == "") {
@@ -387,6 +411,131 @@ func TestWhatOfACommandCanBeAllowed(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestACommandInTheSandboxIsAllowedOnlyAsTheSessionShowsIt. Codex's hook says nothing
+// of extra permissions (with_additional_permissions): the call in the session file
+// does. One that asks for them, that cannot be read, or that is not there, can only be
+// refused. A command that leaves the sandbox asks for more than any of them.
+func TestACommandInTheSandboxIsAllowedOnlyAsTheSessionShowsIt(t *testing.T) {
+	for name, c := range map[string]struct {
+		script, agent string
+		escalated     bool
+		want          string
+	}{
+		"a plain call":       {script: `const r = await tools.exec_command({cmd:"make x", workdir:"/w"}); text(r.output);`},
+		"extra permissions":  {script: `await tools.exec_command({cmd:"make x", sandbox_permissions:"with_additional_permissions", additional_permissions:{network:{enabled:true}}})`, want: "permissions"},
+		"another command":    {script: `await tools.exec_command({cmd:"make y"})`, want: "permissions"},
+		"one built of parts": {script: `const p = {["sandbox_"+"permissions"]: "x"}; await tools.exec_command({cmd:"make x", ...p})`, want: "permissions"},
+		"no call at all":     {want: "permissions"},
+		"a subagent's":       {script: `await tools.exec_command({cmd:"make x"})`, agent: cxSub, want: "permissions"},
+		"out of the sandbox": {escalated: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newHookRig(t, true, func(r *hookRig) {
+				if c.script != "" {
+					r.log.exec("call_1", c.script)
+				}
+			})
+			in := hookInput(cxRoot, "make x")
+			if !c.escalated {
+				in = strings.Replace(in, `,"sandbox_permissions":"require_escalated"`, "", 1)
+			}
+			if c.agent != "" {
+				in = strings.Replace(in, `"turn_id"`, `"agent_id":"`+c.agent+`","turn_id"`, 1)
+			}
+			r.ask(in, mirror.TokenPrefix+"t", "%1")
+			p := r.pending("make x")
+			f := r.form(1, p.PromptID).Form
+			if f == nil || f.Approval.Blocked != c.want || (len(f.Questions[0].Options) == 2) != (c.want == "") || (p.Choices != "") != (c.want == "") {
+				t.Fatalf("the list %+v, the form %+v", p, f)
+			}
+			if f.Approval.Unsandboxed != c.escalated || (c.want == "" && (p.Dir != "/work/a" || p.Escalated != c.escalated)) {
+				t.Fatalf("says of the sandbox %v, the list %+v", f.Approval.Unsandboxed, p)
+			}
+		})
+	}
+}
+
+// TestAHangingMusterMirrorDoesNotHoldTheTerminal: a process that takes the connection
+// and does nothing (suspended, say) is left within codexHookHeard, one that stops
+// saying it is there within codexHookSilent; one that goes on saying so is waited for.
+func TestAHangingMusterMirrorDoesNotHoldTheTerminal(t *testing.T) {
+	heard, silent := codexHookHeard, codexHookSilent
+	codexHookHeard, codexHookSilent = 150*time.Millisecond, 300*time.Millisecond
+	t.Cleanup(func() { codexHookHeard, codexHookSilent = heard, silent })
+	const held = `{"held":true,"decision":"","input":""}` + "\n"
+	input := hookInput(cxRoot, "make")
+	for name, c := range map[string]struct {
+		beats int
+		want  string
+	}{"says nothing": {0, ""}, "goes silent": {1, ""}, "is there": {10, allowed}} {
+		t.Run(name, func(t *testing.T) {
+			dir, err := os.MkdirTemp("", "cxhook")
+			must(t, err)
+			defer os.RemoveAll(dir)
+			ln, err := net.Listen("unix", mirrorpath.CodexHookSocket(dir))
+			must(t, err)
+			defer ln.Close()
+			last := make(chan string, 1)
+			go func() {
+				conn, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				rd := bufio.NewReader(conn)
+				_, _ = rd.ReadString('\n')
+				for range c.beats {
+					_, _ = conn.Write([]byte(held))
+					time.Sleep(50 * time.Millisecond)
+				}
+				if c.want != "" {
+					_, _ = conn.Write([]byte(`{"decision":"allow","input":"` + hookInputID(compactJSON([]byte(input))) + `"}` + "\n"))
+				}
+				s, _ := rd.ReadString('\n')
+				last <- s
+			}()
+			var out bytes.Buffer
+			start := time.Now()
+			_ = AskCodexHook(context.Background(), dir, "t", "%1", []byte(input), &out)
+			if d := time.Since(start); out.String() != c.want || d > 3*time.Second {
+				t.Fatalf("printed %q after %s", out.String(), d)
+			}
+			if got, want := <-last, map[bool]string{true: "printed\n", false: "left\n"}[c.want != ""]; got != want {
+				t.Fatalf("the hook said %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// TestThisProcessSaysThatItIsThere: at once, then again and again while an approval is
+// held, and nothing after the answer.
+func TestThisProcessSaysThatItIsThere(t *testing.T) {
+	beat := codexHookBeat
+	codexHookBeat = 20 * time.Millisecond
+	t.Cleanup(func() { codexHookBeat = beat })
+	r := newHookRig(t, true, nil)
+	conn, err := net.Dial("unix", mirrorpath.CodexHookSocket(r.dir))
+	must(t, err)
+	defer conn.Close()
+	b, _ := json.Marshal(hookAsk{Token: mirror.TokenPrefix + "t", Pane: "%1", Input: json.RawMessage(hookInput(cxRoot, "npm publish"))})
+	_, err = conn.Write(append(b, '\n'))
+	must(t, err)
+	rd := bufio.NewReader(conn)
+	for range 5 {
+		if l, err := rd.ReadString('\n'); err != nil || l != `{"held":true,"decision":"","input":""}`+"\n" {
+			t.Fatalf("%q, %v", l, err)
+		}
+	}
+	r.pending("npm publish")
+	// The hook leaves: the approval is the terminal's, and can no longer be answered.
+	_, err = conn.Write([]byte("left\n"))
+	must(t, err)
+	waitUntil(t, "it to be the terminal's", func() bool {
+		ms := r.d.of(mirror.TypeSessions)
+		w := ms[len(ms)-1].Windows[0]
+		return w.Status == "waiting" && w.Pending != nil && w.Pending.PromptID == "" && w.Pending.Summary == "npm publish"
+	})
 }
 
 // TestTheHookTakesOnlyTheAnswerToItsOwnCommand: a reply that names another input, an
@@ -508,10 +657,9 @@ func TestACodexQuestionIsAnsweredThroughItsQueue(t *testing.T) {
 	}
 }
 
-// TestACodexQuestionMusterCannotAnswerNamesNoAsk: it is still listed, in words, and
-// answered in the terminal. An answer that holds a secret is refused: it would stand on
+// TestACodexQuestionMusterCannotAnswerSaysSo: it is still listed, and can be put away. An answer that holds a secret is refused: it would stand on
 // a command line.
-func TestACodexQuestionMusterCannotAnswerNamesNoAsk(t *testing.T) {
+func TestACodexQuestionMusterCannotAnswerSaysSo(t *testing.T) {
 	secret := "gh" + "p_" + strings.Repeat("a1B2", 9)
 	for name, c := range map[string]struct {
 		questions string
@@ -534,7 +682,7 @@ func TestACodexQuestionMusterCannotAnswerNamesNoAsk(t *testing.T) {
 			}
 			ws, _ := r.Windows(context.Background())
 			ag := ws[0].Agent
-			if ag.Status != "waiting" || ag.Pending == nil || ag.Pending.Kind != "question" || (ag.Pending.PromptID != "") != c.want {
+			if ag.Status != "waiting" || ag.Pending == nil || ag.Pending.Kind != "question" || (ag.Pending.Choices == "answer") != c.want || !strings.HasPrefix(ag.Pending.PromptID, "cxq_") {
 				t.Fatalf("%s, %+v", ag.Status, ag.Pending)
 			}
 			if c.want && ag.Pending.Options != "a\nb" {
@@ -562,6 +710,73 @@ func TestACodexQuestionMusterCannotAnswerNamesNoAsk(t *testing.T) {
 			t.Fatalf("%+v, ran %d", m, len(r.ran()))
 		}
 	})
+}
+
+// TestAQuestionHoldsUpNothingOnceItsTurnIsOver: a message goes to the window as to an
+// idle one, by the turn's end, whether or not muster could answer the question; while
+// the turn runs it does not.
+func TestAQuestionHoldsUpNothingOnceItsTurnIsOver(t *testing.T) {
+	for name, c := range map[string]struct {
+		questions string
+		over      bool
+	}{
+		"an answerable one":  {`[{"title":"Which?","options":["a"]}]`, true},
+		"one it cannot show": {`[{"title":"Which?","options":["` + strings.Repeat("a", 201) + `"]}]`, true},
+		"while it runs":      {`[{"title":"Which?","options":["a"]}]`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := &hookRig{codexRig: newCodexRig(t)}
+			r.log.start("t2").posted("call_1", c.questions) // records 5 to 7
+			since := codexAt(5)
+			if c.over {
+				r.log.done("t2", "")
+				since = codexAt(8)
+			}
+			r.appears("go on")
+			r.d = r.run(true, true)
+			if p := r.pending("Which?"); (p.TurnOver == codexAt(8)) != c.over || (p.TurnOver == 0) == c.over {
+				t.Fatalf("the turn ended at %d", p.TurnOver)
+			}
+			m := cxPaste(1, "go on")
+			m.Since = since
+			r.d.send(t, m)
+			a := pastedOf(t, r.d, 1)
+			if c.over && (a.Error != "" || len(r.ran()) != 1) || !c.over && (a.Refusal != "codex-not-idle" || r.ran() != nil) {
+				t.Fatalf("answered %q %q, ran %d", a.Refusal, a.Error, len(r.ran()))
+			}
+		})
+	}
+}
+
+// TestADismissedQuestionStaysAway, one muster has no form for too, across a restart of
+// muster-mirror; Codex is handed nothing. An approval is not dismissed.
+func TestADismissedQuestionStaysAway(t *testing.T) {
+	dir := t.TempDir()
+	r := &hookRig{codexRig: newCodexRig(t)}
+	r.src.useHook(dir)
+	r.log.start("t2").posted("call_1", `[{"title":"Which?","options":["`+strings.Repeat("a", 201)+`"]}]`).done("t2", "")
+	r.d = r.run(true, false)
+	p := r.pending("Which?")
+	if m := r.answer(1, mirror.OpenCodeReply{PromptID: p.PromptID, Dismiss: true}); m.Error != "" {
+		t.Fatalf("refused: %+v", m)
+	}
+	again := NewCodexSource()
+	again.useHook(dir)
+	for name, src := range map[string]*CodexSource{"now": r.src, "after a restart": again} {
+		r.src = src
+		ws, _ := r.Windows(context.Background())
+		if ag := ws[0].Agent; ag.Status != "idle" || ag.Pending != nil {
+			t.Fatalf("%s: %s, %+v", name, ag.Status, ag.Pending)
+		}
+	}
+	if r.ran() != nil {
+		t.Fatalf("ran %q", r.ran())
+	}
+	h := newHookRig(t, true, nil)
+	h.asks("npm publish")
+	if m := h.answer(1, mirror.OpenCodeReply{PromptID: h.pending("npm publish").PromptID, Dismiss: true}); m.Refusal != "opencode-gone" {
+		t.Fatalf("an approval dismissed: %+v", m)
+	}
 }
 
 // TestCodexsTitleSaysActionRequiredForAQuestionToo, while the turn that posted it goes

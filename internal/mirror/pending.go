@@ -68,7 +68,20 @@ type Pending struct {
 	// cleaning — an answer is the label itself, so a cut one could not be
 	// sent back). "" otherwise: the question is then the terminal's.
 	Options string `json:"options,omitempty"`
+	// Dir and Escalated are, of a Codex approval offered in the list (Choices), the
+	// folder Codex gives and that it asks to leave the sandbox: with Summary and
+	// Detail, everything its card would say.
+	Dir       string `json:"dir,omitempty"`
+	Escalated bool   `json:"escalated,omitempty"`
+	// TurnOver is, of a Codex question, when the turn that posted it ended (Unix ms),
+	// 0 while it runs. The question then holds up nothing: a message goes to the
+	// window as to an idle one (Window.turn).
+	TurnOver int64 `json:"turnOver,omitempty"`
 }
+
+// CodexAnswerChoice is Pending.Choices of a Codex question muster can answer. Without
+// it the question is only shown, and can be dismissed.
+const CodexAnswerChoice = "answer"
 
 // Offers reports whether p offers choice as an answer: one of its Choices,
 // or — for an opencode question — one of its Options.
@@ -133,7 +146,17 @@ const (
 	// TestTheLargestWindowListFitsOneFrame).
 	MaxPendingOptions = 4
 	MaxPendingOption  = 40
+	// MaxPendingDir bounds Pending.Dir. A longer one is read in the approval's card.
+	MaxPendingDir = 60
 )
+
+// wholeInList reports whether p, a Codex approval cleaned to out, says in the list all
+// that its card would: the command, the folder and the reason, uncut and unchanged, in
+// characters that cannot be taken for others.
+func wholeInList(p, out *Pending) bool {
+	return out.Summary == p.Summary && out.Detail == p.Detail && p.Dir != "" && cleanLine(p.Dir, MaxPendingDir) == p.Dir &&
+		!strings.ContainsFunc(p.Summary+p.Detail+p.Dir, func(r rune) bool { return r < 0x20 || r > 0x7e })
+}
 
 // CleanPending is p as the wire carries it: each field through cleanLine and
 // capped at its rune bound (a cut ends "…"). nil when nothing is left of any
@@ -156,10 +179,10 @@ func CleanPending(p *Pending) *Pending {
 			case p.Kind == PendingPermission && strings.HasPrefix(p.PromptID, codexApprovalPrefix):
 				// The id names the approval whatever it offers here: its card
 				// answers it as a form (codex_asks.go). It is offered in the
-				// list only when the line shown is the whole command.
+				// list only when the list says all that the card does.
 				out.PromptID = p.PromptID
-				if out.Summary == p.Summary && p.Offers("once") && p.Offers("reject") {
-					out.Choices = strings.Join(OpenCodePermissionChoices, " ")
+				if p.Offers("once") && p.Offers("reject") && wholeInList(p, &out) {
+					out.Choices, out.Dir, out.Escalated = strings.Join(OpenCodePermissionChoices, " "), p.Dir, p.Escalated
 				}
 			case p.Kind == PendingPermission && strings.HasPrefix(p.PromptID, "per"):
 				var cs []string
@@ -178,6 +201,12 @@ func CleanPending(p *Pending) *Pending {
 				out.PromptID = p.PromptID
 				if opts, ok := cleanOptions(p.OptionList()); ok {
 					out.Options = strings.Join(opts, "\n")
+				}
+				if strings.HasPrefix(p.PromptID, codexQuestionPrefix) {
+					out.TurnOver = max(p.TurnOver, 0)
+					if out.Choices = p.Choices; out.Choices != CodexAnswerChoice {
+						out.Choices, out.Options = "", ""
+					}
 				}
 			}
 		}
@@ -265,6 +294,16 @@ func boundPending(out []Window) {
 	for _, i := range with[MaxPendingWindows:] {
 		out[i].Pending = nil
 	}
+}
+
+// turn is what w's agent does as a message to it sees it, and since when: its status,
+// but idle since the turn ended for a window that waits only on a question a finished
+// turn left (Pending.TurnOver).
+func (w Window) turn() (status string, since int64) {
+	if w.Status == StatusWaiting && w.Pending != nil && w.Pending.TurnOver > 0 {
+		return StatusIdle, w.Pending.TurnOver
+	}
+	return w.Status, w.StatusSince
 }
 
 // pendingEqual reports whether a and b carry the same Pending.

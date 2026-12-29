@@ -56,7 +56,20 @@ type openCodeAsk struct {
 	promptID string
 	choices  []string
 	why      string
+	// facts is, beside the buttons for a Codex command, everything its card says that
+	// the row's first line does not: the folder, the sandbox, and Codex's whole reason.
+	// 🔴 NEVER FOLDED: a tap here allows what is read here.
+	facts []askFact
+	// dismiss is a Codex question's id: it can be put away from here.
+	dismiss string
 }
+
+// askFact is one line of openCodeAsk.facts: quoted is somebody else's words.
+type askFact struct{ says, quoted string }
+
+// saysAll reports whether it's answer area says what its Detail says, which is then not
+// drawn a second time.
+func (it attentionItem) saysAll() bool { return it.openCode != nil && len(it.openCode.facts) > 0 }
 
 // openCodeItem fills it — a waiting opencode window e's item — from what it
 // waits on (p, nil for nothing named) and whether its host relays answers
@@ -109,6 +122,8 @@ func (s *Server) openCodeItem(it *attentionItem, e mirror.SessionView, p *mirror
 		ask.why = openCodeViewText
 		if p.Kind == mirror.PendingPermission {
 			ask.why = askViewCommandText
+		} else if rt.AsksAsForms && p.Choices != mirror.CodexAnswerChoice {
+			ask.why = words.questionInTerminal
 		}
 	case len(offered) == 0:
 		ask.why = openCodeTerminalText
@@ -118,6 +133,20 @@ func (s *Server) openCodeItem(it *attentionItem, e mirror.SessionView, p *mirror
 		ask.why = words.noRelay
 	default:
 		ask.promptID, ask.choices = p.PromptID, offered
+		if rt.AsksAsForms && p.Kind == mirror.PendingPermission {
+			ask.facts = append(ask.facts, askFact{words.folder, p.Dir})
+			sandbox := words.sandboxed
+			if p.Escalated {
+				sandbox = words.unsandboxed
+			}
+			ask.facts = append(ask.facts, askFact{says: sandbox})
+			if p.Detail != "" {
+				ask.facts = append(ask.facts, askFact{words.reason, p.Detail})
+			}
+		}
+	}
+	if rt.AsksAsForms && p.Kind == mirror.PendingQuestion && p.PromptID != "" && answers && !it.Offline {
+		ask.dismiss = p.PromptID
 	}
 }
 
@@ -140,19 +169,35 @@ func openCodeAskHTML(it attentionItem) string {
 	if ask.kind == "" {
 		return ""
 	}
-	if ask.promptID == "" || len(ask.choices) == 0 {
-		return note(ask.why)
-	}
 	ref := it.card.ref
+	where := `<input type="hidden" name="host" value="` + esc(ref.Host) + `">
+<input type="hidden" name="session" value="` + esc(ref.Session) + `">
+<input type="hidden" name="window" value="` + esc(ref.Window) + `">
+`
+	dismiss := ""
+	if ask.dismiss != "" {
+		dismiss = `<form method="POST" action="` + attentionOpenCodePath + `" data-codex-dismiss>
+` + where + `<input type="hidden" name="prompt" value="` + esc(ask.dismiss) + `">
+<button type="submit" name="dismiss" value="1" class="` + flowsQuietButton + `">Dismiss</button>
+</form>
+`
+	}
+	if ask.promptID == "" || len(ask.choices) == 0 {
+		return note(ask.why) + dismiss
+	}
 	var b strings.Builder
+	for _, f := range ask.facts {
+		b.WriteString(`<p class="break-words text-sm text-fg" data-ask-fact>` + esc(f.says))
+		if f.quoted != "" {
+			b.WriteString(`<bdi dir="ltr">` + esc(f.quoted) + `</bdi>`)
+		}
+		b.WriteString("</p>\n")
+	}
 	// Relaying an answer types into the window: step-up gated
 	// (handleAttentionOpenCodeAnswer), so the form confirms in place.
 	b.WriteString(`<form method="POST" action="` + attentionOpenCodePath + `" class="flex flex-col gap-2" data-opencode-answer data-step-up-form data-step-up-why="` +
 		esc(OpenCodeAnswerWhy()) + `">
-<input type="hidden" name="host" value="` + esc(ref.Host) + `">
-<input type="hidden" name="session" value="` + esc(ref.Session) + `">
-<input type="hidden" name="window" value="` + esc(ref.Window) + `">
-<input type="hidden" name="prompt" value="` + esc(ask.promptID) + `">
+` + where + `<input type="hidden" name="prompt" value="` + esc(ask.promptID) + `">
 <div class="flex flex-wrap gap-2">`)
 	for _, c := range ask.choices {
 		label, class := c, flowsQuietButton
@@ -171,7 +216,7 @@ func openCodeAskHTML(it attentionItem) string {
 	b.WriteString(`</div>
 </form>
 `)
-	return b.String()
+	return b.String() + dismiss
 }
 
 // openCodeAnswerer relays an answer to an opencode ask; *mirror.Service
@@ -215,6 +260,16 @@ func (s *Server) handleAttentionOpenCodeAnswer(w http.ResponseWriter, r *http.Re
 	rt, _ := e.Spec()
 	words := askWordsOf(rt.Name)
 	att.a.Runtime = words.attempt
+	if r.PostFormValue("dismiss") != "" {
+		att.a.Action = askattempt.ActionDismiss
+		code, text := s.dismissCodexQuestion(r, h, e, r.PostFormValue("prompt"), att)
+		if code != http.StatusOK {
+			s.renderAttentionPage(w, r, code, text)
+			return
+		}
+		http.Redirect(w, r, attentionPath, http.StatusSeeOther)
+		return
+	}
 	if !stepup.Admit(r.Context(), s.stepUpNow()) {
 		att.end("step-up")
 		w.Header().Set("X-Muster-Step-Up", "required")

@@ -189,6 +189,9 @@ func (s *CodexSource) useHook(dir string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.hookDir = dir
+	if b, err := os.ReadFile(settledFile(dir)); err == nil && len(s.settled) == 0 {
+		_ = json.Unmarshal(b, &s.settled)
+	}
 }
 
 // setSends says whether this host hands Codex an answer to a question it posted

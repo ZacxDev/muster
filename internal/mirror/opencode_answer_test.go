@@ -200,6 +200,17 @@ func TestAnOpenCodePendingIsNoLargerThanAClaudeOne(t *testing.T) {
 		PromptID: "frm_" + strings.Repeat("a", 124), Options: strings.Join(opts, "\n")}))
 	p := size(oc(mirror.Pending{Kind: "permission", Summary: long, Tool: long, Last: long, Detail: long,
 		PromptID: "per" + strings.Repeat("a", 125), Choices: "once reject"}))
+	cx := func(p mirror.Pending) mirror.Window {
+		return mirror.Window{Session: "s", ID: "@1", Runtime: mirror.RuntimeCodex, AgentSession: "c", Status: mirror.StatusWaiting, Pending: &p}
+	}
+	full := func(n int) string { return strings.Repeat("<", n) }
+	ca := size(cx(mirror.Pending{Kind: "permission", Summary: full(120), Tool: "Command", Detail: full(120), Dir: full(60), Escalated: true,
+		PromptID: "cxa_" + strings.Repeat("a", 32), Choices: "once reject"}))
+	cq := size(cx(mirror.Pending{Kind: "question", Summary: long, Tool: "question", TurnOver: 1 << 50,
+		PromptID: "cxq_" + strings.Repeat("a", 32), Choices: "answer", Options: strings.Join(opts, "\n")}))
+	if ca > claude || cq > claude {
+		t.Fatalf("a Codex Pending at its bounds is larger than a Claude one: approval %d, question %d, Claude %d bytes", ca, cq, claude)
+	}
 	if q > claude || p > claude {
 		t.Fatalf("an opencode Pending at its bounds is larger than a Claude one: question %d, permission %d, Claude %d bytes", q, p, claude)
 	}

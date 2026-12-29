@@ -1,6 +1,7 @@
 package mirror
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"unicode"
@@ -46,7 +47,9 @@ type CodexApproval struct {
 	Command string `json:"command"`
 	// Reason is Codex's own words for why it asks, "" for none.
 	Reason string `json:"reason,omitempty"`
-	// Dir is where it runs.
+	// Dir is the folder Codex gives for it. ⚠ For a command Codex runs on another
+	// computer (a remote environment) it is Codex's own folder here, and nothing in
+	// what the hook is told says which it is: so it is shown as Codex's word.
 	Dir string `json:"dir,omitempty"`
 	// Unsandboxed: it asks to run outside Codex's sandbox.
 	Unsandboxed bool `json:"unsandboxed,omitempty"`
@@ -66,14 +69,25 @@ const (
 	// CodexBlockedOther: not a plain command, or one that asks for more than muster
 	// knows how to say.
 	CodexBlockedOther = "other"
+	// CodexBlockedNetwork: it may be a network connection that is asked for, not the
+	// command.
+	CodexBlockedNetwork = "network"
+	// CodexBlockedPermissions: it may ask for permissions Codex does not tell of.
+	CodexBlockedPermissions = "permissions"
+	// CodexBlockedDir: which folder it runs in is not known, or not shown as it is.
+	CodexBlockedDir = "dir"
 )
 
 // codexBlockedWords is what the card says of each.
 var codexBlockedWords = map[string]string{
 	CodexBlockedLong:   "This command is too long to show here in full, so it can't be allowed from muster.",
 	CodexBlockedHidden: "Part of this command looks like a password or a key and is hidden here, so it can't be allowed from muster.",
-	CodexBlockedUnseen: "This command holds characters that can't be shown faithfully here, so it can't be allowed from muster.",
-	CodexBlockedOther:  "This isn't a plain command, and muster can't show everything it asks for, so it can't be allowed from muster.",
+	CodexBlockedUnseen: "This command holds characters that are invisible or can't be shown faithfully here, so it can't be allowed from muster.",
+	CodexBlockedNetwork: "Codex may be asking to open a network connection here (its reason starts with \"network-access\"), not to run this command. " +
+		"muster can't tell which, so it can't be allowed from muster.",
+	CodexBlockedPermissions: "This command may ask for more than Codex tells muster, such as extra permissions, so it can't be allowed from muster.",
+	CodexBlockedDir:         "muster can't show which folder this command would run in, so it can't be allowed from muster.",
+	CodexBlockedOther:       "This isn't a plain command, and muster can't show everything it asks for, so it can't be allowed from muster.",
 }
 
 // BlockedWords is why a can't be allowed here, "" when it can.
@@ -101,20 +115,51 @@ const (
 	CodexRejectLabel = "Reject"
 )
 
-// ShownFaithfully reports whether a page shows every character of command as it is:
-// printable ones, a plain space, a tab and a line break. Everything else is invisible,
-// reorders its neighbours, or looks like a space and is none.
-func ShownFaithfully(command string) bool {
-	return utf8.ValidString(command) && !strings.ContainsFunc(command, func(r rune) bool {
-		return r != '\n' && r != '\t' && !unicode.IsPrint(r)
-	})
+// blank are characters that are printable by name and show nothing, beside those
+// Unicode calls ignorable (unseen): the blank Braille pattern, the object replacement
+// character and the null note head.
+var blank = map[rune]bool{0x2800: true, 0xFFFC: true, 0x1D159: true}
+
+// unseen reports whether a page shows r as nothing, as something else, or as part of
+// its neighbour: control and format characters, every space but the plain one, the
+// default-ignorable ones (the Hangul fillers and the grapheme joiner among them),
+// variation selectors, and combining marks, which change the letter before them.
+func unseen(r rune) bool {
+	return !unicode.IsPrint(r) || blank[r] || unicode.Is(unicode.M, r) ||
+		unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r) || unicode.Is(unicode.Variation_Selector, r)
+}
+
+// ShownFaithfully reports whether a page shows every character of s as something of
+// its own. A line break and a tab are fine. It does not say that each can be told from
+// every other: Unusual does.
+func ShownFaithfully(s string) bool {
+	return utf8.ValidString(s) && !strings.ContainsFunc(s, func(r rune) bool { return r != '\n' && r != '\t' && unseen(r) })
+}
+
+// maxUnusual bounds the characters a person is asked to check.
+const maxUnusual = 10
+
+// Unusual is the characters of a's command and folder outside ASCII, each once, as
+// "а (U+0430)": one can look exactly like an ASCII letter. They are named, not
+// refused, because an honest command holds them too (a dash or an accent in a
+// message); with more than maxUnusual nobody would check them, and ok is false.
+func (a CodexApproval) Unusual() (names []string, ok bool) {
+	seen := map[rune]bool{}
+	for _, r := range a.Command + a.Dir {
+		if r < utf8.RuneSelf || seen[r] {
+			continue
+		}
+		seen[r] = true
+		names = append(names, fmt.Sprintf("%c (U+%04X)", r, r))
+	}
+	return names, len(names) <= maxUnusual
 }
 
 // cleanCommand is command as a page may show it: every character it cannot show
 // drawn as "�", cut to MaxApprovalCommand.
 func cleanCommand(command string) string {
 	command = strings.Map(func(r rune) rune {
-		if r != '\n' && r != '\t' && !unicode.IsPrint(r) {
+		if r != '\n' && r != '\t' && unseen(r) {
 			return utf8.RuneError
 		}
 		return r
@@ -131,10 +176,25 @@ func cleanCommand(command string) string {
 func normalizeApproval(a CodexApproval, allows bool) (CodexApproval, bool) {
 	out := CodexApproval{Command: cleanCommand(a.Command), Reason: cleanLine(a.Reason, MaxApprovalReason), Dir: cleanLine(a.Dir, maxApprovalDir),
 		Unsandboxed: a.Unsandboxed, Blocked: cleanLine(a.Blocked, 20)}
-	if allows && (out.Blocked != "" || out.Command != a.Command || strings.TrimSpace(a.Command) == "") {
+	if allows && (out.Blocked != "" || strings.TrimSpace(a.Command) == "" || CodexApprovalBlock(a) != "") {
 		return CodexApproval{}, false
 	}
 	return out, true
+}
+
+// CodexApprovalBlock is why a's command, or its folder or reason, cannot be allowed
+// from muster as a says it, "" when it can: the one rule, asked by the host.
+func CodexApprovalBlock(a CodexApproval) string {
+	_, few := a.Unusual()
+	switch {
+	case !ShownFaithfully(a.Command) || !few:
+		return CodexBlockedUnseen
+	case utf8.RuneCountInString(a.Command) > MaxApprovalCommand, utf8.RuneCountInString(a.Reason) > MaxApprovalReason:
+		return CodexBlockedLong
+	case a.Dir == "" || !ShownFaithfully(a.Dir) || cleanLine(a.Dir, maxApprovalDir) != a.Dir:
+		return CodexBlockedDir
+	}
+	return ""
 }
 
 // CodexApprovalForm is approval a, asked under promptID, as the form that answers it.
@@ -143,7 +203,7 @@ func CodexApprovalForm(promptID string, a CodexApproval) OpenCodeForm {
 	if a.Blocked == "" {
 		q.Options = append(q.Options, OpenCodeOption{Label: CodexAllowLabel})
 	} else {
-		q.Question = "Codex wants to run this command."
+		q.Question = "Codex asks for your permission."
 	}
 	q.Options = append(q.Options, OpenCodeOption{Label: CodexRejectLabel})
 	return OpenCodeForm{PromptID: promptID, Approval: &a, Questions: []OpenCodeQuestion{q}}

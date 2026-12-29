@@ -56,8 +56,13 @@ type AgentState struct {
 	// Since is when Claude Code wrote Status (its statusUpdatedAt), in Unix
 	// milliseconds ON THE HOST'S CLOCK. 0 when unknown.
 	Since int64
-	// Observed is when the hub first saw this (Status, Since) pair, on
-	// MUSTER's clock: what an idle duration is measured from.
+	// TurnOver is, for a window that waits only on a question a finished turn left
+	// (Codex; Pending.TurnOver), when that turn ended: a message to it goes as to one
+	// idle since then. 0 otherwise.
+	TurnOver int64
+	// Observed is when the hub first saw this (Status, Since) pair (of a window with
+	// TurnOver: idle since then), on MUSTER's clock: what an idle duration is measured
+	// from.
 	Observed time.Time
 	// Pasted is the Since the window held at its latest paste through this
 	// hub (a Send or a queued message), on the host's clock; 0 for none.
@@ -137,7 +142,11 @@ func (h *Hub) AgentState(owner int64, host, session, window string) AgentState {
 			st.HostLimit, st.Session = hc.hostLimit, w.ClaudeSession
 		}
 		t := h.turn(owner, host, session, id)
-		if t.since == w.StatusSince && t.status == w.Status {
+		status, since := w.turn()
+		if status == StatusIdle && w.Status == StatusWaiting {
+			st.TurnOver = since
+		}
+		if t.since == since && t.status == status {
 			st.Observed = t.observed
 		}
 		st.Pasted = t.pasted

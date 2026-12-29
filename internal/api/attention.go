@@ -2545,7 +2545,7 @@ func attentionItemHTML(it attentionItem, now time.Time, returnTo string) string 
 		b.WriteString(`<p class="` + ui.AsksTextClass + `" data-attention-text>` + text + `</p>
 `)
 	}
-	if it.Detail != "" {
+	if it.Detail != "" && !it.saysAll() {
 		b.WriteString(`<p class="break-words text-sm text-fg2" data-attention-detail>` + detail + `</p>
 `)
 	}

@@ -134,16 +134,21 @@ func (h *hostSide) deliverCodex(m mirror.Msg) (thread, queued string, err error)
 	}
 	// 🔴 ONLY A VERIFIED BINDING, AND ONLY THE CONVERSATION MUSTER NAMED.
 	r, _ := mirror.LookupRuntime(ag.Runtime)
+	// A question whose turn is over holds up nothing (CodexSource.asks).
+	status, since := ag.Status, ag.StatusSince
+	if ag.Pending != nil && ag.Pending.TurnOver > 0 {
+		status, since = mirror.StatusIdle, ag.Pending.TurnOver
+	}
 	switch {
 	case ag.Bind != mirror.AgentBindVerified:
 		return no(mirror.PasteRefusalCodexUnbound, r.Gated.BindWords(ag.Bind))
 	case m.AgentSession != ag.Gen:
 		return no(mirror.PasteRefusalCodexMoved, mirror.PasteRefusedCodexMovedText)
-	case ag.Status == mirror.StatusWaiting || ag.Pending != nil:
+	case status == mirror.StatusWaiting || (ag.Pending != nil && ag.Pending.TurnOver == 0):
 		return no(mirror.PasteRefusalCodexNotIdle, mirror.PasteRefusedCodexWaitingText)
-	case ag.Status == mirror.StatusBusy:
+	case status == mirror.StatusBusy:
 		return no(mirror.PasteRefusalCodexNotIdle, mirror.PasteRefusedCodexBusyText)
-	case ag.Status != mirror.StatusIdle || ag.StatusSince <= 0 || ag.StatusSince != m.Since:
+	case status != mirror.StatusIdle || since <= 0 || since != m.Since:
 		return no(mirror.PasteRefusalCodexNotIdle, mirror.PasteRefusedCodexUnknownText)
 	case codexCommand(text):
 		return no(mirror.PasteRefusalCodexSlash, mirror.PasteRefusedCodexSlashText)

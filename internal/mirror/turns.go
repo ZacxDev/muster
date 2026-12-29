@@ -122,7 +122,8 @@ func (h *Hub) observe(owner int64, host string, windows []Window, now time.Time)
 	for _, w := range windows {
 		k := turnKey{owner, host, w.Session, w.ID}
 		listed[k] = true
-		if w.Status == "" || w.StatusSince <= 0 {
+		status, since := w.turn()
+		if status == "" || since <= 0 {
 			continue
 		}
 		t := h.turns[k]
@@ -130,8 +131,8 @@ func (h *Hub) observe(owner int64, host string, windows []Window, now time.Time)
 			t = &turnState{}
 			h.turns[k] = t
 		}
-		if t.status != w.Status || t.since != w.StatusSince || t.observed.IsZero() {
-			t.status, t.since, t.observed = w.Status, w.StatusSince, now
+		if t.status != status || t.since != since || t.observed.IsZero() {
+			t.status, t.since, t.observed = status, since, now
 			// A new status (the prompt answered, a turn ran): the guard's hold
 			// and its backoff start over.
 			t.guardWhy, t.guardUntil, t.guardN = "", time.Time{}, 0

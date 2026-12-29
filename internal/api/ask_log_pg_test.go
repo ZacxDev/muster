@@ -447,7 +447,7 @@ func TestACodexAskIsLoggedAsCodexsAndAnsweredFromItsCard(t *testing.T) {
 	m, s, ts := cxAskServer(t, nil, nil)
 	s.UseExtensions(Extensions{Mirror: m, Notes: stubNotesStore{}, Agents: mirrorAgents{}, SessionLiveness: stubLiveness{}, Provisioner: newFakeTerminal(),
 		Attention: emptyAttention{}, AskLog: &AskLog{Store: asklog.NewPG(askLogPool(t))}})
-	m.windows[0].Pending, m.custom = cxApprovalAsk(mirror.CodexApproval{Command: "npm publish", Reason: "to release"})
+	m.windows[0].Pending, m.custom = cxApprovalAsk(mirror.CodexApproval{Command: "npm publish", Reason: "to release", Dir: "/srv/x"})
 	s.AskLogMirrorChanged(1)
 	if resp, body := answerReq(t, s, ts, answerForm(cxAskApproval, "a0", "0"), "", ""); resp.StatusCode != http.StatusOK {
 		t.Fatalf("answer = %d:\n%s", resp.StatusCode, body)
@@ -458,7 +458,7 @@ func TestACodexAskIsLoggedAsCodexsAndAnsweredFromItsCard(t *testing.T) {
 		m.fakeMirror.mu.Unlock()
 		s.AskLogMirrorChanged(1)
 	}
-	set("waiting", &mirror.Pending{Kind: "question", Tool: "question", Summary: "Which?", PromptID: cxAskQuestion, Options: "red\nblue"})
+	set("waiting", &mirror.Pending{Kind: "question", Tool: "question", Summary: "Which?", PromptID: cxAskQuestion, Choices: "answer", Options: "red\nblue"})
 	set("busy", nil)
 	rows := asksOf(t, s, 1)
 	if len(rows) != 2 {
