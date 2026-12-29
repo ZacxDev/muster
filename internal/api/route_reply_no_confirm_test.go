@@ -222,6 +222,27 @@ func TestTheSwitchNeverSparesWhatLeavesMusterOrAnotherCaller(t *testing.T) {
 	r := newSpareRig(t)
 	remote := spareCaller(spareSID)
 	remote.remote = true
+	// A caller that is not the session it names is spared by no rule: not the switch,
+	// not "no agent runs here", not a session's own route.
+	unproven := spareCaller(spareSID)
+	unproven.unproven = true
+	session := r.s.ext.Routes.(spareRoutes).m[spareReq.RouteID]
+	session.RouteID = "rt_" + strings.Repeat("5e", 12)
+	session.FromSession = "mirror:x"
+	r.s.ext.Routes.(spareRoutes).m[session.RouteID] = session
+	for _, officers := range []bool{true, false} {
+		for what, rt := range map[string]plugins.Route{"a request": spareReq, "a session's route": session} {
+			if got := r.s.routeReplySpared(r.ctx, unproven, spareArgs(rt), officers); got != routeCarded {
+				t.Errorf("an unproven caller, %s, officers %v: %v, want the card", what, officers, got)
+			}
+		}
+	}
+	if got := r.s.routeReplySpared(r.ctx, spareCaller(spareSID), spareArgs(session), true); got != routeSparedSessionRoute {
+		t.Errorf("CONTROL: a session's own route: %v", got)
+	}
+	if got := r.s.routeReplySpared(r.ctx, spareCaller(spareSID), spareArgs(spareReq), false); got != routeSparedNoAgentRunning {
+		t.Errorf("CONTROL: no agent running: %v", got)
+	}
 	for _, c := range []struct {
 		what string
 		c    toolCaller

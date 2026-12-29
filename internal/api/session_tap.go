@@ -44,8 +44,10 @@ func (c toolCaller) asksBeforeActing() bool {
 var noTapTools = map[string]bool{
 	attentionAskTool: true, attentionWaitTool: true, attentionCancelTool: true, chiefAskTool: true, notifyOwnerTool: true,
 	trackTaskTool: true, agentReportDoneTool: true, taskAttachTool: true, tasksListTool: true, taskGetTool: true,
-	// Its own pages. A link still follows the owner's sharing rule
-	// (pageShareGoesLive), and a capability always asks.
+	// Its own pages. A NEW public link always asks the owner (pageShareGoesLive),
+	// with the link's own card, and so does a capability; a change to a page
+	// already shared does not. A shared page shows another page only if that one has
+	// a live link of its own (embedView.linkTo), so linking one publishes nothing.
 	pageCreateTool: true, pageUpdateTool: true, pageGetTool: true, pageListTool: true, pageDataPutTool: true, pageResponsesTool: true,
 	pageShareRequestTool: true, pageCapsRequestTool: true, pageLinkRevokeTool: true, pageAssetUploadTool: true, pageAssetDeleteTool: true,
 	// Reads.
@@ -70,7 +72,7 @@ var upstreamTaskTools = map[string]string{
 var tapTools = map[string]string{
 	sessionRouteTool:                 "send a request to your other sessions as you",
 	chiefRestartTool:                 "restart your chief",
-	pluginDraftRetryTool:             "send again a draft you approved, whose first try sent nothing",
+	pluginDraftRetryTool:             "send again a draft you approved, whose last try sent nothing",
 	pluginContentEntryVetoTool:       "stop one of your scheduled posts",
 	pluginContentSetSuspendTool:      "suspend one of your content sets",
 	pluginContentTemplateSuspendTool: "suspend one of your message templates",
@@ -131,7 +133,7 @@ func (s *Server) tapOnTaskWrite(ctx context.Context, c toolCaller, name, args st
 func (s *Server) tapNobodyCanGive(ctx context.Context, c toolCaller, name string) string {
 	who := aRuntimesSession(c.asker.MirrorSession)
 	if c.unproven {
-		who = "a caller that is not the Claude Code session it names"
+		who = "a caller muster could not match to the Claude Code session it names"
 	}
 	if p, _ := authz.From(ctx); p.Team {
 		return name + " from " + who + " needs a person's confirmation, and a team's machine has nobody to give it: do it in muster's web UI"

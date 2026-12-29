@@ -220,9 +220,56 @@ func (s *Server) stepUpCardFor(ctx context.Context, host string, c toolCaller, n
 		if name == pluginOutboundBatchDecideTool {
 			card.Projects = s.stepUpBatchProjects(ctx, args)
 		}
+		if _, taskWrite := upstreamTaskTools[name]; taskWrite {
+			card.About = s.stepUpTaskWhere(ctx, args)
+		}
+	}
+	if c.unproven {
+		// 🔴 THE WARNING IS THE CARD'S WHY, on every face, and the session the call
+		// names is never "who asked". A draft's own why moves to the where line.
+		if card.About == "" || card.About == stepUpAskedByPrefix+asker {
+			card.About = ""
+			if card.Why != stepUpAskedByPrefix+asker {
+				card.About = card.Why
+			}
+		}
+		card.Why, card.Asker = unprovenCallerWarning(asker), unprovenAsker
 	}
 	stepUpCutPreview(card)
 	return card
+}
+
+// unprovenAsker is who asked, on the card of a call muster could not match to the
+// Claude Code session it names (toolCaller.unproven).
+const unprovenAsker = "a program muster could not identify"
+
+// unprovenCallerWarning is what an ask of such a call says first; label is the
+// session it names.
+func unprovenCallerWarning(label string) string {
+	return "⚠ muster could not confirm who asks: the call names your Claude Code session " + fence.Cut(strings.TrimSpace(label), 80) +
+		", but another program on that machine may have made it"
+}
+
+// stepUpTaskWhere is an outside tracker's task on its card: its number, the title
+// muster last had from the tracker, and the tracker's name in muster. 🔴 READ FROM
+// MUSTER'S OWN RECORD, never from the call.
+func (s *Server) stepUpTaskWhere(ctx context.Context, args string) string {
+	var in struct {
+		ID int64 `json:"id"`
+	}
+	_ = json.Unmarshal([]byte(orEmptyJSON(args)), &in)
+	where := "Task #" + strconv.FormatInt(in.ID, 10)
+	n, err := s.ext.Notes.Get(ctx, in.ID)
+	if err != nil || !n.IsReference() {
+		return where + " (muster could not read its title)"
+	}
+	tracker := "an outside tracker"
+	if s.ext.Plugins != nil {
+		if p, err := s.ext.Plugins.Plugin(ctx, n.Ref.PluginID); err == nil && strings.TrimSpace(p.Label) != "" {
+			tracker = fence.Cut(textplain.Title(fence.Sanitize(p.Label)), 40)
+		}
+	}
+	return where + " in " + tracker + ". Its title, from muster's record: “" + fence.Cut(textplain.Title(fence.Sanitize(n.Ref.Snapshot.Title)), 90) + "”"
 }
 
 // stepUpExcerptRefuse ends every excerpt line (attention.StepUpCard.Excerpt).
@@ -348,7 +395,7 @@ func stepUpToolSummary(name, args, what, held, route string) (title, preview, wh
 		}
 		return "Restart your chief?", "Stop your chief and start it again.", ""
 	case pluginDraftRetryTool:
-		return "Send this draft again?", "Try draft #" + in.ID.String() + " again: you approved it, and its first try sent nothing.", ""
+		return "Send this draft again?", "Try draft #" + in.ID.String() + " again, exactly as you approved it: its last try failed and sent nothing.", ""
 	case pluginContentEntryVetoTool:
 		return "Stop a scheduled post?", "Never post content entry #" + in.ID.String() + ".", ""
 	case pluginContentSetSuspendTool:

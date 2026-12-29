@@ -231,7 +231,7 @@ func TestEveryToolThatActsForTheOwnerFilesACard(t *testing.T) {
 			return f.srv.hostStepUpGate(ctx, "ws", c, tool, a)
 		}
 		for _, tool := range slices.Concat(tapAlways, tapOthersOnly) {
-			if tool == "dispatch_approve" || tool == "attention_answer" {
+			if tool == "dispatch_approve" || tool == "attention_answer" || tool == "plugin_draft_retry" {
 				continue // each reads what it names first: their own tests, below and above
 			}
 			for name, c := range map[string]struct {
@@ -360,6 +360,11 @@ func TestAWriteToAnOutsideTrackersTaskNeedsATapAndALocalOneDoesNot(t *testing.T)
 			}
 			text, _ := f.as(t, hdr, tool, args(outside))
 			card := stepUpCardOf(t, text)
+			// The task by its title and tracker, from muster's own record.
+			about := "Task #" + strconv.FormatInt(outside, 10) + " in Example tracker. Its title, from muster's record: “Upstream bug”"
+			if a, err := f.attn.Get(asUser(1), card); err != nil || a.StepUp.About != about || !strings.Contains(a.Question, about) {
+				t.Errorf("%s, %s: the card says %+v (%v), want %q", name, tool, a.StepUp, err, about)
+			}
 			if writes() != 0 {
 				t.Fatalf("%s, %s reached the outside tracker with no tap", name, tool)
 			}
@@ -416,5 +421,54 @@ func TestACardSaysWhoAsksAndWhat(t *testing.T) {
 	}
 	if n, ok := wakeForStepUp(a, "refused", ""); !ok || n.Session != "codex:"+cxHere {
 		t.Errorf("the session would not hear how it was decided: %+v %v", n, ok)
+	}
+}
+
+// TestAnUnprovenCallsCardSaysSoFirst: the card of a call that names a Claude Code
+// session and did not come from it warns in its why, never says that session asked, and
+// its outcome is told to nobody. The proven control names the session and is told.
+func TestAnUnprovenCallsCardSaysSoFirst(t *testing.T) {
+	f := newTapFixture(t)
+	declareHostOfficerOn(t, f.srv, 1, "ws")
+	ctx := authz.WithPrincipal(context.Background(), authz.Principal{UserID: 1, Role: authz.RoleAdmin, Via: authz.ViaMirrorHost})
+	const warn = "⚠ muster could not confirm who asks: the call names your Claude Code session work:1, but another program on that machine may have made it"
+	for _, tool := range []string{"connector_request_decide", "plugin_draft_decide"} {
+		for _, unproven := range []bool{true, false} {
+			c := toolCaller{asker: attention.Asker{MirrorHost: "ws", MirrorSession: focusSID, Label: "work:1 @ ws"}, mirrorWindow: "@1", unproven: unproven}
+			text, _ := f.srv.hostStepUpGate(ctx, "ws", c, tool, `{"id":7,"decision":"approve"}`)
+			a, err := f.attn.Get(asUser(1), stepUpCardOf(t, text))
+			if err != nil {
+				t.Fatal(err)
+			}
+			html := stepUpCardHTML(a.StepUp)
+			_, wakes := wakeForStepUp(a, "refused", "")
+			if (a.StepUp.Why == warn) != unproven || strings.Contains(a.Question, warn) != unproven {
+				t.Errorf("%s, unproven %v: why %q, question %q", tool, unproven, a.StepUp.Why, a.Question)
+			}
+			if strings.Contains(html+a.Question, "Asked by work:1") == unproven || strings.Contains(html, "Asked by a program muster could not identify") != unproven {
+				t.Errorf("%s, unproven %v: who asked: %s", tool, unproven, html)
+			}
+			if wakes == unproven || (a.StepUp.RaisedBySession == "") != unproven || (a.StepUp.RaisedByHost == "") != unproven {
+				t.Errorf("%s, unproven %v: raised by %q on %q, wakes it: %v", tool, unproven, a.StepUp.RaisedBySession, a.StepUp.RaisedByHost, wakes)
+			}
+			if strings.Contains(a.StepUp.Details, "(not confirmed; it names work:1 @ ws)") != unproven {
+				t.Errorf("%s, unproven %v: details %q", tool, unproven, a.StepUp.Details)
+			}
+			if tool == "plugin_draft_decide" && unproven && a.StepUp.About == "" {
+				t.Errorf("the draft's own why is lost: %+v", a.StepUp)
+			}
+		}
+	}
+	// Off a covered machine the reason is that, and with nobody to confirm so is the refusal.
+	f = newTapFixture(t)
+	c := toolCaller{asker: attention.Asker{MirrorHost: "ws", MirrorSession: focusSID, Label: "work:1 @ ws"}, mirrorWindow: "@1", unproven: true}
+	text, _ := f.srv.hostStepUpGate(ctx, "ws", c, "chief_restart", `{}`)
+	a, err := f.attn.Get(asUser(1), stepUpCardOf(t, text))
+	if err != nil || !strings.Contains(a.StepUp.Details, "names a Claude Code session, and muster could not confirm it came from there") {
+		t.Errorf("details %q (%v)", a.StepUp.Details, err)
+	}
+	f.srv.ext.Devices = phoneStore{}
+	if text, _ := f.srv.hostStepUpGate(ctx, "ws", c, "chief_restart", `{}`); !strings.Contains(text, "from a caller muster could not match to the Claude Code session it names needs") {
+		t.Errorf("with nobody to confirm: %s", text)
 	}
 }

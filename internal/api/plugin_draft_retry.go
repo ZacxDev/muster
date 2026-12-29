@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -185,6 +186,39 @@ func (s *Server) retryAs(ctx context.Context, id int64, via plugins.DraftDecisio
 	// Retried on any door: the phone's "Retry now" on the ended attempt goes.
 	s.settlePhoneDecisions(ctx, owner, strconv.FormatInt(id, 10), phoneDecideRetryEnded)
 	return d, nil
+}
+
+// draftRetryRefused is why a plugin_draft_retry call with args files no confirmation
+// card: the retry would be refused as things stand, or that could not be read. "" when
+// the owner approved the draft and its last try failed having sent nothing.
+func (s *Server) draftRetryRefused(ctx context.Context, args string) string {
+	if !s.pluginDraftToolsOn() {
+		return "plugins are not configured on this server"
+	}
+	var in struct {
+		ID int64 `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(orEmptyJSON(args)), &in); err != nil || in.ID <= 0 {
+		return "arguments are {id}: an outbound draft's id (a positive number)"
+	}
+	d, err := s.ext.Plugins.RetryCheck(ctx, in.ID)
+	taken := false
+	if err == nil {
+		taken, err = s.officerTookDraftBack(ctx, d)
+	}
+	var rr plugins.RetryRefusal
+	switch {
+	case errors.As(err, &rr):
+		return fmt.Sprintf("draft %d is not retried: %s. Your owner was not asked", in.ID, rr.Why)
+	case errors.Is(err, plugins.ErrNotFound):
+		return fmt.Sprintf("draft %d: no such draft", in.ID)
+	case err != nil:
+		s.logger.Printf("plugins: draft %d: whether it can be retried: %v", in.ID, err)
+		return fmt.Sprintf("draft %d could not be read, so your owner was not asked; try again", in.ID)
+	case taken:
+		return fmt.Sprintf("draft %d is not retried: it went back to its officer, which has taken it up. Your owner was not asked", in.ID)
+	}
+	return ""
 }
 
 // handleDraftRetry is POST /plugins/drafts/{id}/retry: the Asks card's Retry
