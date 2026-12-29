@@ -403,6 +403,7 @@ func TestASuccessWithdrawsTheJobsOpenItems(t *testing.T) {
 	f.tick(due(0))
 	f.settled(t, j, 1)
 	f.settled(t, j2, 1)
+	f.noticesSettled(t, "flaky", host2, 1) // its next run is the success that withdraws it
 	f.tick(due(1))
 	f.settled(t, j, 2)
 	ns := f.noticesSettled(t, "flaky", f.host, 2)
