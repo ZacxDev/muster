@@ -169,10 +169,12 @@ func (s *Server) taskCardView(ctx context.Context, n notes.Note) ui.TaskCardView
 }
 
 // withStartAgent is v with its detail shape's Start agent form
-// (task_start_agent.go), read only for the detail shape: the board draws none.
+// (task_start_agent.go) and where the chief sent it (taskChiefSent), read only
+// for the detail shape: the board draws neither.
 func (s *Server) withStartAgent(ctx context.Context, v ui.TaskCardView) ui.TaskCardView {
 	if v.Detail {
 		v.StartAgent = s.taskStartAgentView(ctx, v.Note, v.Agent != nil)
+		v.ChiefSent = s.taskChiefSent(ctx, v.Note)
 	}
 	return v
 }

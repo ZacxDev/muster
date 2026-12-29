@@ -73,6 +73,13 @@ func newTriageFixture(t *testing.T, dispatch bool) *triageFixture {
 	return f
 }
 
+// noSessionToJudge leaves the owner no session that can take a route (its host
+// is read-only), so a task nothing exact places is the board's, not the chief's
+// to judge (task_judged_route_pg_test.go has those).
+func (f *triageFixture) noSessionToJudge() {
+	f.mirror.set(func(m *routeMirror) { m.interactive = false })
+}
+
 // assign files a new task through the plugin route (not routed), gates it
 // when gated, binds bind (an agent id, 0 for none) to it, then posts its
 // "assigned" notice routed to the chief; the task and its event.
@@ -142,6 +149,7 @@ func (f *triageFixture) authoredBy(t *testing.T, ctx context.Context, sid string
 // chat and records task_board.
 func TestAnAssignmentNobodyIsOnGoesToTheBoardWithNoChiefTurn(t *testing.T) {
 	f := newTriageFixture(t, false)
+	f.noSessionToJudge()
 	id, m := f.assign(t, "Rotate the build key", "Rotate it before Friday.", false, 0)
 	if n := f.turns.count(); n != 0 {
 		t.Fatalf("the chief took %d turn(s); the board needs none", n)
@@ -174,33 +182,19 @@ func TestAnAssignmentNobodyIsOnGoesToTheBoardWithNoChiefTurn(t *testing.T) {
 	}
 }
 
-// TestAWordOnlyMatchGoesToTheBoardWithNoChiefTurn (REGRESSION): routeSID's
-// focus shares the task's words and the window's repository is named in it,
-// but no pull request, branch or task link names any session. Words are never
-// a target, so the chief's turn could only end in the owner's card: muster
-// raises that card itself, and no chief turn is spent.
-func TestAWordOnlyMatchGoesToTheBoardWithNoChiefTurn(t *testing.T) {
+// TestAWordOnlyMatchIsTheChiefsToJudgeNeverMustersToRoute: routeSID's focus
+// shares the task's words, but no pull request, branch or task link names any
+// session. muster routes nothing on words and raises no card: the chief gets
+// the turn (CHANGED: it used to go straight to the owner's card, which left
+// every task people write in plain words unrouted).
+func TestAWordOnlyMatchIsTheChiefsToJudgeNeverMustersToRoute(t *testing.T) {
 	f := newTriageFixture(t, false)
 	if _, err := f.focus.Upsert(f.asOwner, focus.MirrorSubject(routeSID), focus.Write{Title: "rotating the gizmo-9x signing key in probe-42",
 		Source: focus.SourceSummarizer}); err != nil {
 		t.Fatal(err)
 	}
 	id, m := f.assign(t, "Rotate the gizmo-9x signing key in probe-42", "Rotate it before the release.", false, 0)
-	if n := f.turns.count(); n != 0 {
-		t.Fatalf("the chief took %d turn(s) for a word-only match; the owner's card needs none", n)
-	}
-	asks := f.asksAbout(t, id)
-	if len(asks) != 1 || !strings.HasPrefix(asks[0].Question, "Task #"+strconv.FormatInt(id, 10)+" needs you: Rotate the gizmo-9x signing key in probe-42") {
-		t.Fatalf("the owner's card: %+v", asks)
-	}
-	if h := f.handled(t, m); h != "task_board" {
-		t.Fatalf("handled by %q, want task_board", h)
-	}
-	var routes int
-	if err := f.pool.QueryRow(authz.System(context.Background()), `SELECT count(*) FROM session_routes WHERE owner_id = $1 AND task_id = $2`,
-		f.owner, id).Scan(&routes); err != nil || routes != 0 {
-		t.Fatalf("a word-only match was routed: %d (%v)", routes, err)
-	}
+	f.mustBeTheChiefs(t, id, m)
 }
 
 // TestTheBoardAsksOptionsAreTheChiefsOwn: muster's board ask is the chief's
@@ -212,6 +206,7 @@ func TestAWordOnlyMatchGoesToTheBoardWithNoChiefTurn(t *testing.T) {
 func TestTheBoardAsksOptionsAreTheChiefsOwn(t *testing.T) {
 	for _, gated := range []bool{false, true} {
 		f := newTriageFixture(t, true)
+		f.noSessionToJudge()
 		id, _ := f.assign(t, "Ship the gizmo", "Ship it.", gated, 0)
 		mine := f.asksAbout(t, id)
 		if len(mine) != 1 || f.turns.count() != 0 {
@@ -378,6 +373,7 @@ func TestTheTriageNeedsTheChiefTurnItReplaces(t *testing.T) {
 // it, and exactly one card and one handling come of it.
 func TestARetryDuringTheTriageDeliversNothingTwice(t *testing.T) {
 	f := newTriageFixture(t, false)
+	f.noSessionToJudge()
 	asPlugin := authz.WithPrincipal(context.Background(), authz.Principal{UserID: f.owner, Role: authz.RoleMember, Via: authz.ViaPlugin})
 	retried := 0
 	f.srv.triageClaimed = func() {

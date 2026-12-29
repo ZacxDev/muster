@@ -203,8 +203,9 @@ to a routed request became a phone confirmation.
   `route_reply` files no card when all of these hold: the route was sent to
   this very session on this very host (`SentToMirrorSessionOn`); its answer is
   internal — a request or one-way route, answered to the chief's chat
-  (`AnswersToChief`), or a task route whose task is not a reference (a task
-  synced from a tracker queues its comment upstream); and the caller is not a
+  (`AnswersToChief`), a task route whose task is not a reference (a task
+  synced from a tracker queues its comment upstream), or a task handed back
+  (`decline`: it reaches only the owner's card, whatever the task is); and the caller is not a
   session mirrored to another muster. On a covered machine of any kind.
 - **What is never skipped.** A reply to an outside sender's plugin message
   (where it goes is still the allowlist's rule), a comment on a reference

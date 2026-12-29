@@ -18,7 +18,15 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// THE CHIEF ROUTES A TASK OR A MESSAGE BY AN EXACT IDENTIFIER, NEVER BY WORDS.
+// THE CHIEF ROUTES A MESSAGE BY AN EXACT IDENTIFIER, NEVER BY WORDS — AND A
+// TASK BY ONE FIRST.
+//
+// 🔴 A TASK HAS ONE WAY ROUND THIS RULE, AND ONLY WHERE IT NAMES NOBODY: a
+// task whose event the chief was handed, that names no pull request and that
+// no single exact target places, may go to a session the chief JUDGES to be on
+// that work, chosen from muster's own list (task_judged_route.go, whose banner
+// says why and what bounds it). Everything below is unchanged for a message,
+// for a task naming a pull request, and for a task with one exact target.
 //
 // route_to_session used to take whichever session the chief named, and the
 // chief named one by reading focus titles and the session hint: topic words.
@@ -267,8 +275,8 @@ func (s *Server) exactIDTargets(ctx context.Context, q exactQuery) exactTargets 
 // trace once its name is cleared: its link reads like one that never claimed,
 // and a worked one still owns the task.
 func taskLinkOwns(l notes.SessionLink, claimedNow bool) bool {
-	completed := l.ClaimedAt == nil && l.ClaimedBy != ""
-	if !claimedNow && (l.UpstreamReleasedRev != "" || (l.ClaimHost != "" && !completed)) {
+	completed := linkCompleted(l)
+	if taskLinkDropped(l, claimedNow) {
 		return false
 	}
 	switch l.Role {
@@ -278,6 +286,16 @@ func taskLinkOwns(l notes.SessionLink, claimedNow bool) bool {
 		return claimedNow || completed
 	}
 	return false
+}
+
+// linkCompleted reports whether l's session ended its claim by completing the
+// task (taskLinkOwns).
+func linkCompleted(l notes.SessionLink) bool { return l.ClaimedAt == nil && l.ClaimedBy != "" }
+
+// taskLinkDropped reports whether l's session claimed its task and let the
+// claim go without completing it (taskLinkOwns says what records it).
+func taskLinkDropped(l notes.SessionLink, claimedNow bool) bool {
+	return !claimedNow && (l.UpstreamReleasedRev != "" || (l.ClaimHost != "" && !linkCompleted(l)))
 }
 
 // exactRouteSubject is the session a chief's route of task or message it goes

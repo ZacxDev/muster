@@ -41,7 +41,8 @@ func newRouteCmd(a *app) *cobra.Command {
 }
 
 type routeReplyBody struct {
-	Body string `json:"body"`
+	Body    string `json:"body"`
+	Decline bool   `json:"decline,omitempty"`
 }
 
 func newRouteReplyCmd(a *app) *cobra.Command {
@@ -55,7 +56,11 @@ func newRouteReplyCmd(a *app) *cobra.Command {
 		Long: `Answer the plugin message the chief routed to this session, by its route_id
 (rt_…, in the routed block). The answer is sent to the sender as written — at
 once when your owner allowlisted the sender, otherwise after your owner approves
-it. The same answer again is a no-op; a different second answer is refused.`,
+it. The same answer again is a no-op; a different second answer is refused.
+
+--decline hands back a TASK the chief judged to be this session's work and that
+is not (the routed block says so): the text is why, and your owner gets the task
+with it. Nothing is added to the task.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := strings.TrimSpace(args[0])
@@ -87,6 +92,7 @@ it. The same answer again is a no-op; a different second answer is refused.`,
 		},
 	}
 	cmd.Flags().StringVar(&b.Body, "body", "", "the answer, exactly as it should be sent")
+	cmd.Flags().BoolVar(&b.Decline, "decline", false, "hand back a task that is not this session's work, saying why")
 	cmd.Flags().StringVar(&bodyFile, "body-file", "", "read the answer from a file, or - for stdin")
 	return cmd
 }

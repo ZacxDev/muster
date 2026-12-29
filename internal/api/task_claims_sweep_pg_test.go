@@ -42,6 +42,7 @@ func TestTheClaimSweepReleasesAnEndedSessionsClaim(t *testing.T) {
 // that claim at the snapshot's revision, and the next assignment gets its card.
 func TestTheClaimSweepReleasesAnEndedUpstreamClaimant(t *testing.T) {
 	f := newTriageFixture(t, false)
+	f.noSessionToJudge()
 	key := refKey()
 	snap := func() map[string]any {
 		return claimSnap("in_progress", "in progress", map[string]any{"rev": "5",
