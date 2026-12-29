@@ -85,6 +85,9 @@ func (r *cxRig) window(t *testing.T, d int64) (WindowInfo, []WindowInfo) {
 // where a Claude Code spawn writes its trust, is untouched.
 func TestTmuxASpawnedCodexIsBoundAndReportsItsEnd(t *testing.T) {
 	r := newCXRig(t)
+	if why := r.c.codexOff(context.Background()); why != "" {
+		t.Fatalf("Codex is not offered: %s", why)
+	}
 	prompt := mirror.SpawnPreface + "; it's \"$(id)\" `id`\n--help\n"
 	w, e := r.spawn(t, 7, codexWidgets(prompt))
 	if e != nil {
@@ -134,6 +137,12 @@ func TestTmuxASpawnedCodexAtAStartupScreenIsKept(t *testing.T) {
 // TestTmuxACodexThatEndsAtOnceIsRefusedAndLeavesNothing.
 func TestTmuxACodexThatEndsAtOnceIsRefusedAndLeavesNothing(t *testing.T) {
 	r := newCXRig(t)
+	bin := r.c.cfg.AgentSpawn.CodexBin
+	r.c.cfg.AgentSpawn.CodexBin = bin + "-gone"
+	if _, e := r.spawn(t, 6, codexWidgets(cxPrompt)); e == nil || e.code != mirror.SpawnUnavailable || r.c.codexOff(context.Background()) == "" {
+		t.Errorf("a host with no Codex: %+v", e)
+	}
+	r.c.cfg.AgentSpawn.CodexBin = bin
 	r.set(t, "ends")
 	_, e := r.spawn(t, 9, codexWidgets(cxPrompt))
 	if e == nil || e.code != mirror.SpawnFailed {

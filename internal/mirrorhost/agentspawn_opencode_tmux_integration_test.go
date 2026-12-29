@@ -57,6 +57,7 @@ func newOCRig(t *testing.T) *ocRig {
 	r.c.cfg.AgentSpawn.Rate = "100/10m"
 	r.c.cfg.AgentSpawn.OpenCodeBin = filepath.Join(r.bin, "opencode")
 	r.c.cfg.AgentSpawn.MirrorBin = filepath.Join(r.bin, "mm")
+	r.c.cfg.AgentSpawn.CodexBin = filepath.Join(r.bin, "no-codex") // never the one this machine may have
 	r.c.cfg.AgentSpawn.BindWait = 15 * time.Second
 	// The stub opencode: its version for --version (the fake's), else it stays
 	// — as a process named opencode on the pane's terminal.
