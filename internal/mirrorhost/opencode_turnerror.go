@@ -52,6 +52,8 @@ type turnErrorMemo struct {
 	// scope and replyAt are AgentPane.LimitScope and ReplyAt.
 	scope   string
 	replyAt int64
+	// lastMessage is the newest prompt or answer's time, Unix ms.
+	lastMessage int64
 }
 
 // openCodeLimits are opencode's error types for an account's usage limit (upstream,
@@ -219,7 +221,18 @@ func snakeCase(s string) string {
 	return strings.Trim(b.String(), "_")
 }
 
-// attachTurnErrors sets each IDLE opencode window's TurnError from its
+// openCodeLastMessage is when the newest prompt or answer of msgs came, Unix ms.
+func openCodeLastMessage(msgs []opencodehost.Message) int64 {
+	var at int64
+	for _, m := range msgs {
+		if m.Type == "user" || m.Type == "assistant" {
+			at = max(at, int64(m.Time.Created), int64(m.Time.Completed))
+		}
+	}
+	return at
+}
+
+// attachTurnErrors sets each IDLE opencode window's TurnError and LastMessage from its
 // session's newest messages (a copy of its AgentPane: the backend's value is
 // not changed), read once per change of the session; it forgets every
 // session no idle window shows.
@@ -227,13 +240,21 @@ func (s *OpenCodeSource) attachTurnErrors(windows []WindowInfo) {
 	listed := map[string]bool{}
 	for i := range windows {
 		a := windows[i].Agent
-		if a == nil || a.Runtime != mirror.RuntimeOpenCode || a.Gen == "" || a.Status != mirror.StatusIdle || a.TurnError != nil {
+		if a == nil || a.Runtime != mirror.RuntimeOpenCode || a.Gen == "" || a.TurnError != nil {
+			continue
+		}
+		if a.Status != mirror.StatusIdle {
+			// At work, or waiting on the person: the window counts as active now
+			// (WireWindows), so when that began is enough, and nothing is read.
+			cp := *a
+			cp.LastMessage = a.StatusSince / 1000
+			windows[i].Agent = &cp
 			continue
 		}
 		listed[a.Gen] = true
 		m := s.turnErrorOf(a.Gen)
 		cp := *a
-		cp.TurnError, cp.LimitScope, cp.ReplyAt = m.e, m.scope, m.replyAt
+		cp.TurnError, cp.LimitScope, cp.ReplyAt, cp.LastMessage = m.e, m.scope, m.replyAt, m.lastMessage/1000
 		windows[i].Agent = &cp
 	}
 	s.mu.Lock()
@@ -270,6 +291,7 @@ func (s *OpenCodeSource) turnErrorOf(id string) turnErrorMemo {
 	} else {
 		m.e = openCodeTurnError(msgs)
 		m.scope, m.replyAt = openCodeLimitScope(msgs)
+		m.lastMessage = openCodeLastMessage(msgs)
 	}
 	s.mu.Lock()
 	if s.turnErrs == nil {

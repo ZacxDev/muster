@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -201,8 +202,9 @@ func (h *hostSide) openCodeTail(ctx context.Context, src *OpenCodeSource, m mirr
 		}
 		return msgs, nil
 	}
-	// draw records msg as drawn and returns its events.
-	draw := func(msg opencodehost.Message, ks []opencodehost.Keyed) []cctranscript.Event {
+	// draw records msg as drawn and returns its events. here says that the session has
+	// not moved since: its prompt was written in the directory the session is in.
+	draw := func(msg opencodehost.Message, ks []opencodehost.Keyed, here bool) []cctranscript.Event {
 		if _, ok := drawn[msg.ID]; !ok {
 			drawn[msg.ID] = map[string]string{}
 			pos[msg.ID] = len(order)
@@ -211,6 +213,11 @@ func (h *hostSide) openCodeTail(ctx context.Context, src *OpenCodeSource, m mirr
 		evs := make([]cctranscript.Event, 0, len(ks))
 		for _, k := range ks {
 			drawn[msg.ID][k.Key] = fingerprint(k.Event)
+			if k.Event.Kind == cctranscript.KindPrompt && here {
+				if dir, ok := src.Directory(id); ok && len(dir) <= cctranscript.MaxCwd {
+					k.Event.Cwd = dir
+				}
+			}
 			evs = append(evs, k.Event)
 		}
 		return evs
@@ -251,9 +258,10 @@ func (h *hostSide) openCodeTail(ctx context.Context, src *OpenCodeSource, m mirr
 		}
 		lines = append(lines, line([]cctranscript.Event{openCodeMatchedNotice(p, h.openCodeSend())}))
 		var refs []cctranscript.PromptRef
+		here := openCodeSinceMove(msgs)
 		for _, msg := range msgs {
 			ks := opencodehost.Render(msg, hostText)
-			evs := draw(msg, ks)
+			evs := draw(msg, ks, here[msg.ID])
 			if len(evs) == 0 {
 				continue
 			}
@@ -342,8 +350,9 @@ func (h *hostSide) openCodeTail(ctx context.Context, src *OpenCodeSource, m mirr
 				return start()
 			}
 			var out []cctranscript.Line
+			here := openCodeSinceMove(msgs)
 			for _, l := range lines {
-				if evs := draw(l.msg, l.keys); len(evs) > 0 {
+				if evs := draw(l.msg, l.keys, here[l.msg.ID]); len(evs) > 0 {
 					out = append(out, line(evs))
 				}
 			}
@@ -376,6 +385,19 @@ func (h *hostSide) openCodeTail(ctx context.Context, src *OpenCodeSource, m mirr
 			return settle()
 		},
 	})
+}
+
+// openCodeSinceMove is the ids of msgs since the session last moved to another
+// directory. opencode does not say where it was before.
+func openCodeSinceMove(msgs []opencodehost.Message) map[string]bool {
+	here := map[string]bool{}
+	for _, m := range slices.Backward(msgs) {
+		if m.Type == "location-switched" {
+			break
+		}
+		here[m.ID] = true
+	}
+	return here
 }
 
 // openCodeNew is one message's events a poll adds.

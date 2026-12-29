@@ -61,7 +61,7 @@ type RuntimeSpec struct {
 	// transcript, opencode's session messages, or Codex's session file.
 	TurnErrors bool
 	// LastMessage: its host reports when the window's conversation last had a
-	// message (Window.LastMessage), read from the transcript.
+	// message (Window.LastMessage), read from the conversation itself.
 	LastMessage bool
 	// Answers reads, from a host's hello, whether it answers this runtime's
 	// asks itself. nil: it answers none.
@@ -198,7 +198,7 @@ var runtimes = []RuntimeSpec{
 	{
 		Name: RuntimeOpenCode, Kind: KindOpenCode,
 		Caps:   Capabilities{View: true, Send: true, Prompts: true},
-		OnWire: true, KeyPrefix: RuntimeOpenCode + ":", ViewNeedsSession: true, TurnErrors: true,
+		OnWire: true, KeyPrefix: RuntimeOpenCode + ":", ViewNeedsSession: true, TurnErrors: true, LastMessage: true,
 		HostMenu: true, SubagentTool: "subagent",
 		// It answers asks (OpenCodeAnswer), and sends through its API
 		// (OpenCodeSend), never keys.

@@ -3346,17 +3346,17 @@ func (s *Server) chiefCardAnswered(ctx context.Context, asker attention.Asker, i
 	s.askSettled(a)
 }
 
-// mirrorAddressed is askerAddressedCard for a mirrored window's Claude Code
-// session — ONLY for a message pasted into that session's CLAUDE PANE
-// (mirror.PasteClaude: the rendered view's Send, a queued message). A Terminal
-// send goes to the window's ACTIVE pane, which may be a shell beside Claude
-// Code, so it answers nothing. queueID is the send-queue row the message is,
-// 0 for a direct Send. Nothing for a window that runs no Claude Code.
+// mirrorAddressed is askerAddressedCard for a mirrored window's session, of any
+// runtime — ONLY for a message sent to that session (mirror.PasteClaude: the
+// rendered view's Send, a queued message). A Terminal send goes to the window's
+// ACTIVE pane, which may be a shell beside the agent, so it answers nothing. queueID is
+// the send-queue row the message is, 0 for a direct Send. Nothing for a window that
+// names no session.
 func (s *Server) mirrorAddressed(ctx context.Context, host string, e mirror.SessionView, target mirror.PasteTarget, message string, queueID int64) {
-	if target != mirror.PasteClaude || !e.Claude || e.ClaudeSession == "" {
+	if target != mirror.PasteClaude || e.SessionKey() == "" {
 		return
 	}
-	s.askerAddressedBy(ctx, attention.Asker{MirrorHost: host, MirrorSession: e.ClaudeSession}, message, queueID, 0)
+	s.askerAddressedBy(ctx, attention.Asker{MirrorHost: host, MirrorSession: e.SessionKey()}, message, queueID, 0)
 }
 
 // askerName names an asker in the log: its ids, never its label.

@@ -821,7 +821,7 @@ type Window struct {
 	// older host never sets it.
 	AgentBind string `json:"agentBind,omitempty"`
 	// LastMessage is when the conversation in the window, of a runtime whose
-	// host reads it (RuntimeSpec.LastMessage: Claude Code, Codex), last had
+	// host reads it (RuntimeSpec.LastMessage), last had
 	// a MESSAGE — the newest timestamp of a user or assistant row in its
 	// transcript that is not meta (mirrorhost's lastMessageReader) — Unix
 	// seconds, floored to ActivityBucket; 0 when the window has none or the

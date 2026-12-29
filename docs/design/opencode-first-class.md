@@ -86,13 +86,13 @@ feature; "—" means it stays out.
 | attention queue, push | yes | yes | unchanged | done |
 | slash/command menu | host catalog + CC built-ins | `GET /api/command`, sent through `session.command` | the same | 2, **built** |
 | context readout | "124k" (`contextView`, `internal/ui/mirror_view.go`; the exact count and how it is made on a tap) | none | context of the last step / model limit | 3, **built** |
-| model name | not shown | not shown | `model.id` from the assistant message | 3, **built** |
+| model name | `message.model` in the transcript | not shown | `model.id` from the assistant message | 3, **built** |
 | cost | not shown | not shown | session `cost` (USD), as opencode reports it | 3 |
 | per-tool context cost | measured | estimate (`internal/cctranscript/toolctx.go:83`) | unchanged (later: step tokens) | — |
-| turn errors held by the queue | `TurnError` (`internal/mirror/turnerror.go:134`) | none | `TurnError` from the session's messages (kind, time, quick count; never a usage limit) | **built** |
+| turn errors held by the queue | `TurnError` (`internal/mirror/turnerror.go:134`) | none | `TurnError` from the session's messages (kind, time, quick count, and opencode's own usage-limit types) | **built** |
 | chief nudges | queued paste | notice only (`internal/api/chief_nudge.go:926-936`) | queued API send, bound panes only | 4 |
 | interrupt / stop | not in muster | — | `session.interrupt` | later |
-| suggested replies | yes | blocked (`internal/api/suggest.go:343`) | — | later |
+| suggested replies | yes | blocked | yes, where muster sends | **built** |
 
 ## What opencode's API provides
 

@@ -1,6 +1,6 @@
 # Codex as a first-class runtime, and one feature set for all three
 
-**Status: phases 1 to 5 are built; subagent cards are left for later.** Each phase changes this line when it lands,
+**Status: phases 1 to 6 are built.** Each phase changes this line when it lands,
 and moves its as-built facts into [mirroring.md](../mirroring.md).
 
 **Goal:** a Codex CLI window gets what a Claude Code window gets, and the gaps
@@ -167,7 +167,8 @@ Each phase is its own pull request, with tests from synthetic session files
    [Starting, reopening, routing](#starting-reopening-routing), and for the person
    [mirroring.md](../mirroring.md#starting-agents-for-the-chief--agent-spawn).
 6. **Close the remaining gaps** in opencode and Claude Code: the slash menu,
-   tool input and output, model name, usage limits, suggested replies.
+   tool input and output, model name, usage limits, suggested replies. *As built:*
+   [Closing the gaps](#closing-the-gaps).
 7. **Containers and the chief.**
 8. **Setup.** Install steps and `muster doctor` checks for all three. Every
    earlier phase documents itself; this one makes the path whole.
@@ -322,6 +323,16 @@ session file states or, for opencode, the wait the provider named.
 record names the window's conversation as its parent, for opencode the child session. The
 word of the parent is not needed, and an agent's own agents have no card, as in Claude
 Code.
+
+**Still different, on purpose or for want of a source.**
+
+- Arc links: Cairn records Claude Code's session ids alone.
+- A message that a limit refused is marked failed for Claude Code only. For the others
+  the queue holds, and the refused message stays Sent.
+- The count of running subagents and shells on a session's card is Claude Code's: it
+  comes from that CLI's own files, and the others' agents are read only for an open view.
+- The warning that another copy of a conversation is running is Claude Code's.
+- Claude Code's readout has no context window: its transcript names none.
 
 ## Decisions
 
