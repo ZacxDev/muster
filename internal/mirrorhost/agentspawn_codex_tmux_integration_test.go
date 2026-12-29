@@ -4,6 +4,8 @@ package mirrorhost
 
 import (
 	"context"
+	"io"
+	"log"
 	"os"
 	"path/filepath"
 	"slices"
@@ -150,7 +152,7 @@ func TestTmuxARepositorysOwnCodexSettingsAreNotTrusted(t *testing.T) {
 	}
 	b, err := os.ReadFile(filepath.Join(r.recs, "cx-30"))
 	want := "-c\x00check_for_update_on_startup=false\x00-c\x00projects={\"" + w.Worktree + "\"={trust_level=\"untrusted\"},\"" + filepath.Dir(w.Worktree) +
-		"\"={trust_level=\"untrusted\"}}\x00-c\x00sandbox_mode=\"read-only\"\x00-c\x00approval_policy=\"on-request\"\x00--\x00" + cxPrompt + "\x00"
+		"\"={trust_level=\"untrusted\"}}\x00-c\x00sandbox_mode=\"read-only\"\x00--\x00" + cxPrompt + "\x00"
 	if err != nil || string(b) != want {
 		t.Errorf("codex was given\n%q\nwant\n%q (%v)", b, want, err)
 	}
@@ -174,6 +176,66 @@ func TestTmuxOnlyItsOwnOptInTakesCodexsSandboxAway(t *testing.T) {
 		if got := strings.Contains(string(b), bypass); got != c.want || strings.Contains(string(b), "sandbox") != c.want {
 			t.Errorf("%+v: codex was given %q", c, b)
 		}
+	}
+}
+
+// TestTmuxAnAnswerLostWithItsConnectionIsSentAgain: muster goes away while Codex is
+// starting. The next connection is told the window, its worktree and its dispatch, in
+// answer to nothing it asked; a window whose tag is another's by then is not named.
+func TestTmuxAnAnswerLostWithItsConnectionIsSentAgain(t *testing.T) {
+	r := newCXRig(t)
+	r.set(t, "screen")
+	sc := r.c.cfg.AgentSpawn
+	sc.BindWait = 3 * time.Second
+	d := newDrivenMuster(t)
+	c, err := New(Config{URL: d.srv.URL, Token: mirror.TokenPrefix + "t", Host: "laptop", Backend: r.tm, Interactive: true, CodexHome: r.codexDir,
+		AgentSpawn: sc, AllowHTTP: true, Refresh: 100 * time.Millisecond, Logger: log.New(io.Discard, "", 0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	connect := func(n int) context.CancelFunc {
+		ctx, cancel := context.WithCancel(context.Background())
+		t.Cleanup(cancel)
+		go func() { _ = c.RunOnce(ctx) }()
+		waitFor(t, "the hello", func() bool { return len(d.of(mirror.TypeHello)) == n })
+		return cancel
+	}
+	tagged := func() string {
+		ws, _ := r.tm.Windows(context.Background())
+		for _, w := range ws {
+			if w.Dispatch == 50 {
+				return w.ID
+			}
+		}
+		return ""
+	}
+	kept := func() int {
+		c.spawnedMu.Lock()
+		defer c.spawnedMu.Unlock()
+		return len(c.spawned)
+	}
+	cut := connect(1)
+	req := codexWidgets(cxPrompt)
+	d.send(t, mirror.Msg{Type: mirror.TypeAgentSpawn, ID: 900, Dispatch: 50, Spawn: &req})
+	waitForLong(t, "the window", func() bool { return tagged() != "" })
+	time.Sleep(500 * time.Millisecond) // past the landing check, into the wait for a conversation
+	cut()
+	waitForLong(t, "the answer to be kept", func() bool { return kept() == 1 })
+	if got := d.of(mirror.TypeAgentSpawned); len(got) != 0 {
+		t.Fatalf("control: the answer was not lost: %+v", got)
+	}
+	cut = connect(2)
+	waitForLong(t, "the answer", func() bool { return len(d.of(mirror.TypeAgentSpawned)) == 1 })
+	m := d.of(mirror.TypeAgentSpawned)[0]
+	if w, err := mirror.SpawnReplyResult(m); err != nil || m.ID != 0 || m.Dispatch != 50 || w.Window != tagged() || !strings.HasSuffix(w.Worktree, "/acme__widgets/50") {
+		t.Fatalf("answered %+v, %v", m, err)
+	}
+	cut()
+	r.tmux(t, "set-option", "-w", "-t", m.Spawned.Window, mirror.DispatchOption, "51")
+	connect(3)
+	waitForLong(t, "the answer to be forgotten", func() bool { return kept() == 0 })
+	if n := len(d.of(mirror.TypeAgentSpawned)); n != 1 {
+		t.Errorf("a window that is another's was named: %d answers", n)
 	}
 }
 

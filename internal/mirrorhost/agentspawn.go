@@ -1324,7 +1324,7 @@ func (h *hostSide) agentSpawn(m mirror.Msg) {
 	default:
 		ans.Refusal, ans.Error = mirror.SpawnFailed, err.Error()
 	}
-	_ = h.send(ans)
+	h.answerSpawn(ans)
 	if err == nil {
 		h.nudge()
 	}
@@ -1807,11 +1807,12 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 	if codex {
 		trust := codexTrust("trusted", dir)
 		// Read as late as can be: what is checked out here is what Codex would load.
-		if dirs, has := codexProject(c.spawnDir(), dir); has {
+		dirs, own := codexProject(c.spawnDir(), dir)
+		if own {
 			trust = codexTrust("untrusted", dirs...)
 			warning = strings.TrimPrefix(warning+"; "+codexAsksFirst, "; ")
 		}
-		argv = codexSpawnArgv(shell, promptFile, bin, trust, codexTools, codexLimits(c.codexHome(), codexSystemDir), sc.CodexNoSandbox)
+		argv = codexSpawnArgv(shell, promptFile, bin, trust, codexTools, codexLimits(c.codexHome(), codexSystemDir, !own), sc.CodexNoSandbox)
 	}
 	if tokenFile != "" {
 		if argv, err = withContentTokenFile(argv, tokenFile); err != nil {

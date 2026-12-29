@@ -304,6 +304,9 @@ type Client struct {
 	// asks for an immediate listing.
 	curMu sync.Mutex
 	cur   *hostSide
+	// spawned are the answers of spawns muster may not have (answerSpawn).
+	spawnedMu sync.Mutex
+	spawned   []mirror.Msg
 
 	// errs is this host's error reports waiting to be sent (errreport.go):
 	// they outlive each connection.
@@ -709,6 +712,7 @@ func (c *Client) runOnce(ctx context.Context, version int) error {
 	// What went wrong before this connection (its own failed connects among
 	// it), now that muster can hear it.
 	go conn.flushErrors()
+	go conn.resendSpawned()
 	defer func() {
 		c.curMu.Lock()
 		if c.cur == conn {
@@ -1023,6 +1027,7 @@ func (h *hostSide) read() (listing, bool) {
 	if src, ok := h.openCodeSource(); ok {
 		src.attachTurnErrors(raw) // opencode_turnerror.go
 	}
+	h.c.markStarted(raw)
 	windows := WireWindows(raw, h.c.cfg.Codenames, h.version >= 2, time.Now())
 	l := listing{windows: windows, tmuxServer: tmuxServerOf(raw)}
 	if h.version >= 2 {

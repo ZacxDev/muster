@@ -52,6 +52,9 @@ type CodexPane struct {
 	Started int64
 	// Proc is the proc filesystem root its process was found in, "" for /proc.
 	Proc string
+	// ProjectOff: it was started with its directory marked untrusted, so it loads no
+	// project's settings (codexTrust).
+	ProjectOff bool
 	// Cwd is where the bound session started, as its own file says.
 	Cwd string
 	// Parents is each subagent whose file the process holds open, and the thread
@@ -172,6 +175,7 @@ func (r codexRuntime) LocatePanes(panes []pane, procs map[int]procInfo, children
 		ap := r.src.resolve(p.ID, pid, codexStarted(r.proc, procs[pid].start), title, files, err,
 			r.src.record(pid, procs[pid].start, p.ID))
 		ap.Codex.Proc = r.proc
+		ap.Codex.ProjectOff = codexProjectOff(procs[pid].argv)
 		out[p.ID] = ap
 	}
 	r.src.keep(out)

@@ -138,7 +138,7 @@ func (codexRuntime) resumePlan(ctx context.Context, c *Client, sid string) (resu
 			}
 			argv = append(argv, codexTrust("untrusted", dirs...)...)
 		}
-		argv = append(argv, codexLimits(c.codexHome(), codexSystemDir)...)
+		argv = append(argv, codexLimits(c.codexHome(), codexSystemDir, false)...)
 	}
 	return resumePlan{cwd: cwd, argv: append(argv, "resume", sid)}, nil
 }

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ZacxDev/muster/internal/mirror"
 )
@@ -185,10 +186,10 @@ func TestAClosedCodexConversationIsReopenedWhereItWorked(t *testing.T) {
 	}{
 		{"the owner's directory", work, []string{work, "/bin/sh", "-c", "check_for_update_on_startup=false", "resume", cxRoot}},
 		{"a worktree this host made", own, []string{own, "/bin/sh", "-c", "check_for_update_on_startup=false",
-			"-c", `sandbox_mode="read-only"`, "-c", `approval_policy="on-request"`, "resume", cxRoot}},
+			"-c", `sandbox_mode="read-only"`, "resume", cxRoot}},
 		{"below a .codex checked out since", filepath.Join(theirs, "web"), []string{filepath.Join(theirs, "web"), "/bin/sh", "-c", "check_for_update_on_startup=false",
 			"-c", `projects={"` + theirs + `/web"={trust_level="untrusted"},"` + theirs + `"={trust_level="untrusted"},"` + filepath.Dir(theirs) + `"={trust_level="untrusted"}}`,
-			"-c", `sandbox_mode="read-only"`, "-c", `approval_policy="on-request"`, "resume", cxRoot}},
+			"-c", `sandbox_mode="read-only"`, "resume", cxRoot}},
 	} {
 		cx, proc := newFakeCodexHome(t), newFakeProc(t)
 		proc.open(1, 0, "/dev/null")
@@ -294,15 +295,21 @@ func TestCodexsLimitsAreItsOwnersOrTheDefaults(t *testing.T) {
 	} {
 		home := t.TempDir()
 		must(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(c.config), 0o644))
-		if got := codexLimits(home, filepath.Join(home, "none")); !slices.Equal(got, c.want) {
+		if got := codexLimits(home, filepath.Join(home, "none"), true); !slices.Equal(got, c.want) {
 			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
-		if got := codexLimits(home, home); got != nil {
+		if got := codexLimits(home, home, true); got != nil {
 			t.Errorf("%s, on a machine with its own Codex configuration: %q", name, got)
 		}
 	}
-	if got := codexLimits(t.TempDir(), "/nonexistent"); got != nil {
+	if got := codexLimits(t.TempDir(), "/nonexistent", true); got != nil {
 		t.Errorf("no file to read: %q", got)
+	}
+	// Where muster gives no trust, Codex's own default may be stricter: it is left alone.
+	home := t.TempDir()
+	must(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("sandbox_mode = \"read-only\"\n"), 0o644))
+	if got := codexLimits(home, "/nonexistent", false); !slices.Equal(got, []string{"-c", read}) {
+		t.Errorf("not trusted: %q", got)
 	}
 }
 
@@ -329,5 +336,65 @@ func TestADirectoryCodexWouldReadSettingsFrom(t *testing.T) {
 	}
 	if dirs, _ := codexProject(root, mk("a/1/web")); !slices.Equal(dirs, []string{root + "/a/1/web", root + "/a/1", root + "/a"}) {
 		t.Errorf("read %q", dirs)
+	}
+}
+
+// TestASessionInTheAgentsDirectoryIsAStartedOne: whatever its tag, and by either
+// directory a Codex has. One muster did not mark untrusted warns on its window once a
+// .codex is checked out there; the owner's own Codex elsewhere does neither.
+func TestASessionInTheAgentsDirectoryIsAStartedOne(t *testing.T) {
+	const warn = "The branch checked out here has its own Codex settings. Do not type /new in this window: " +
+		"it can run that branch's commands with no sandbox and no question. Close the window instead."
+	if len(warn) > mirror.MaxAgentNote {
+		t.Fatalf("the warning is cut: %d bytes", len(warn))
+	}
+	agents, mine := realOrClean(t.TempDir()), realOrClean(t.TempDir())
+	clean, theirs := filepath.Join(agents, "acme__widgets", "7"), filepath.Join(agents, "acme__widgets", "8")
+	for _, d := range []string{clean, filepath.Join(theirs, ".codex"), filepath.Join(mine, ".codex")} {
+		must(t, os.MkdirAll(d, 0o755))
+	}
+	codex := func(cwd string, off bool) *AgentPane {
+		return &AgentPane{Runtime: "codex", Note: "before", Codex: &CodexPane{Cwd: cwd, ProjectOff: off}}
+	}
+	c := &Client{cfg: Config{AgentSpawn: AgentSpawnConfig{Dir: agents}}}
+	for name, x := range map[string]struct {
+		w       WindowInfo
+		started bool
+		note    string
+	}{
+		"a clean worktree":         {WindowInfo{Cwd: clean, Agent: codex(clean, false)}, true, "before"},
+		"a branch with settings":   {WindowInfo{Cwd: theirs, Agent: codex(theirs, false)}, true, warn},
+		"by the session's alone":   {WindowInfo{Cwd: mine, Agent: codex(theirs, false)}, true, warn},
+		"by the process's alone":   {WindowInfo{Cwd: theirs, Agent: codex("", false)}, true, warn},
+		"started as untrusted":     {WindowInfo{Cwd: theirs, Agent: codex(theirs, true)}, true, "before"},
+		"the owner's own":          {WindowInfo{Cwd: mine, Agent: codex(mine, false)}, false, "before"},
+		"Claude Code, in one":      {WindowInfo{Cwd: clean, Claude: &ClaudePane{}}, true, ""},
+		"a directory not readable": {WindowInfo{Agent: codex("", false)}, false, "before"},
+	} {
+		before := x.w.Agent
+		x.w.Session, x.w.ID = "s", "@1"
+		ws := []WindowInfo{x.w}
+		c.markStarted(ws)
+		note := ""
+		if a := ws[0].Agent; a != nil {
+			note = a.Note
+		}
+		if ws[0].Started != x.started || note != x.note {
+			t.Errorf("%s: started %v, note %q", name, ws[0].Started, note)
+		}
+		if before != nil && before.Note != "before" {
+			t.Errorf("%s: the locator's own pane was written to", name)
+		}
+		if got := WireWindows(ws, nil, true, time.Now()); len(got) != 1 || got[0].Started != x.started {
+			t.Errorf("%s: sent as %+v", name, got)
+		}
+	}
+	for want, argv := range map[bool][]string{
+		true:  {"codex", "-c", `projects={"/w"={trust_level="untrusted"}}`, "--", "go"},
+		false: {"codex", "-c", `projects={"/w"={trust_level="trusted"}}`, "--", `projects={"/w"={trust_level="untrusted"}}`},
+	} {
+		if got := codexProjectOff(argv); got != want {
+			t.Errorf("%q: %v", argv, got)
+		}
 	}
 }

@@ -851,6 +851,11 @@ type Window struct {
 	// @muster-dispatch window option (DispatchOption), 0 for every window the
 	// chief did not start. An older muster ignores it.
 	Dispatch int64 `json:"dispatch,omitempty"`
+	// Started: the agent in this window works in the host's own agents directory, so
+	// muster started its session, also when the window has no Dispatch (a session
+	// reopened) and muster has no record of it. Such a session never has the owner's
+	// powers. Backward-compatible both ways, like Dispatch.
+	Started bool `json:"started,omitempty"`
 }
 
 // CardActivity is the window's activity as the sidebar and the switcher use
@@ -1581,7 +1586,7 @@ func (w Window) Equal(o Window) bool {
 		pendingEqual(w.Pending, o.Pending) && w.Runtime == o.Runtime && w.AgentSession == o.AgentSession && w.AgentSend == o.AgentSend &&
 		w.AgentBind == o.AgentBind &&
 		w.AgentNote == o.AgentNote && w.AgentNoteCode == o.AgentNoteCode && w.LastMessage == o.LastMessage && turnErrorEqual(w.TurnError, o.TurnError) &&
-		w.LiveCopy == o.LiveCopy && w.Dispatch == o.Dispatch
+		w.LiveCopy == o.LiveCopy && w.Dispatch == o.Dispatch && w.Started == o.Started
 }
 
 // AskTyping is an answer to type into an AskUserQuestion picker (Msg.Ask):

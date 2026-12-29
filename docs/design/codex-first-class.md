@@ -269,9 +269,12 @@ at a startup screen (signing in) is answered without one; its row takes the firs
 same window shows, and never one from another window that carries the tag. Only the
 host's answer says which window that is; until it comes the row names no session.
 
-🔴 **The restrictions of a started session** come from that id and the window, not from
-the runtime: every tool that acts with the owner's authority refuses it, its window's
-tag cleared or not.
+🔴 **The restrictions of a started session** come from that id, the window, and the
+directory it works in (`Window.Started`: the host's agents directory), not from the
+runtime: every tool that acts with the owner's authority refuses it, its window's tag
+cleared or not, and also when it was reopened and muster has no record of it. The host's
+answer to a start is sent again after a lost connection, until one has lasted; a restart
+of `muster-mirror` in between loses it.
 
 🔴 **Trust is not given to a repository's settings.** Trust makes Codex load `.codex` from
 the directory up to the repository's root, over the owner's configuration: `sandbox_mode`,
@@ -283,8 +286,14 @@ approvals, and ran the MCP command. So a worktree with any `.codex` on that path
 0.180.0 passes, and opened there it loads none of it, nor `AGENTS.md`. That cost is why a
 worktree without `.codex` is still trusted at a start: trust then lets in `AGENTS.md` alone.
 The owner's own sandbox and approval setting, or the default, is also on the command line,
-above a project's. Not closed: `/new` typed in that window later loads what is checked out
-by then; the sandbox and approvals on the command line still hold.
+above a project's. A default is passed only where muster gives trust: in an
+untrusted directory Codex's own default asks more.
+
+⚠ Not closed: `/new` in that window loads what is checked out by then, with the trust given
+at the start. Nothing on the command line contains it: a command rule in `.codex/rules` runs
+a command with no sandbox and no question, and `[sandbox_workspace_write]` adds directories
+and the network. The host warns on the window as soon as a `.codex` is there
+(`NoteCodexProject`); the person closes it.
 
 🔴 **Codex's sandbox is its own opt-in** (`-agent-spawn-codex-no-sandbox`), whatever
 `-agent-spawn-skip-permissions` says: a host set that before muster started Codex, for agents that lose their questions

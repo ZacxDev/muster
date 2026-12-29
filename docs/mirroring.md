@@ -2195,9 +2195,12 @@ authority on muster without your phone: see below.
   would read it is started as **untrusted**, even if you trust the repository, and
   Codex waits at *Folder access* in its window until you choose **Open restricted**.
   It then runs without that `.codex`, and also without the repository's `AGENTS.md`.
-  Your chief is told why it waits. Any other worktree starts at once. ⚠ muster looks
-  when Codex starts: `/new` typed later, after such a branch was checked out, starts
-  the commands its `.codex` names, though your sandbox and approvals still hold.
+  Your chief is told why it waits. Any other worktree starts at once.
+  ⚠ **Do not type `/new` in a window muster started once such a branch is checked out
+  there.** muster decided about the folder when Codex started, and `/new` loads what
+  is there now: it can run the branch's commands **with no sandbox and no question**,
+  whatever your own settings say. Close the window instead. muster shows a warning on
+  that window when it sees a `.codex` in it.
   ⚠ muster reads the `config.toml` in the `CODEX_HOME` of `muster-mirror` itself: if
   your shell sets another, give `muster-mirror` the same. With profiles, permissions
   or a machine-wide configuration, it leaves your settings to Codex to read.

@@ -104,12 +104,13 @@ var (
 )
 
 // codexLimits is the words that put the owner's sandbox and approval setting (home's
-// config.toml), or Codex's default for one they left unset, above any configuration a
-// project has. 🔴 NEVER LOOSER THAN THE OWNER'S: only a plain top-level line muster can
+// config.toml) above any configuration a project has, and for one they left unset, in a
+// directory muster trusts for the run, Codex's default there. In any other Codex's own
+// default can be stricter (it asks more in an untrusted one), so none is passed. 🔴 NEVER LOOSER THAN THE OWNER'S: only a plain top-level line muster can
 // read for certain is repeated, and only a setting named nowhere gets its default. For
 // anything else (a profile, permissions, a machine's own configuration, no file) no
 // word is passed, and Codex reads the owner's configuration itself.
-func codexLimits(home, system string) []string {
+func codexLimits(home, system string, trusted bool) []string {
 	if _, err := os.Lstat(system); !errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -135,7 +136,9 @@ func codexLimits(home, system string) []string {
 		v := ""
 		switch strings.Count(text, k.key) {
 		case 0:
-			v = k.unset
+			if trusted {
+				v = k.unset
+			}
 		case 1:
 			for _, l := range lines {
 				if strings.HasPrefix(strings.TrimSpace(l), "[") {

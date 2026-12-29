@@ -608,7 +608,7 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		// 🔴 AND NEVER IN THE WAY: it runs on its own goroutine, so however
 		// long setting it up takes, mirroring starts now.
 		proxy = &mirrorhost.MCPProxy{URL: *url, Token: token, AllowHTTP: *allowHTTP, Logger: logger, Refresh: c.RefreshNow, Version: buildRevision,
-			Primary: primaryName, Extras: mcpExtras, ExtrasIgnored: extrasIgnored, ToolsRefresh: toolsRefresh, Cwd: e2eProcCwd}
+			Primary: primaryName, Extras: mcpExtras, ExtrasIgnored: extrasIgnored, ToolsRefresh: toolsRefresh, Cwd: e2eProcCwd, AgentsDir: spawnCfg.Dir}
 		// A reconnect to muster (a muster restart or upgrade among them) has
 		// the tool watch re-read the lists at once, so connected sessions are
 		// told of a changed set within seconds, not at the next tick.

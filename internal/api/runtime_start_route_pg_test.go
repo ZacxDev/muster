@@ -226,6 +226,11 @@ func TestAStartedCodexHasNoneOfItsOwnersPowers(t *testing.T) {
 		t.Fatalf("its session is %q", r.AgentSession)
 	}
 	check("by the record of its session", win("@903", cxHere, 0), true)
+	// Reopened, and muster never had its host's answer: no record, no tag.
+	reopened := win("@904", "01900000-0000-7000-8000-00000000fa11", 0)
+	check("unknown to muster", reopened, false)
+	reopened.Started = true
+	check("by the directory it works in", reopened, true)
 }
 
 // TestATurnThatEndsBeforeItsDispatchRunsIsRecorded: the host's snapshot of a first turn
