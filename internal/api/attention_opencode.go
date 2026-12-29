@@ -262,7 +262,8 @@ func (s *Server) handleAttentionOpenCodeAnswer(w http.ResponseWriter, r *http.Re
 	att.a.Runtime = words.attempt
 	if r.PostFormValue("dismiss") != "" {
 		att.a.Action = askattempt.ActionDismiss
-		code, text := s.dismissCodexQuestion(r, h, e, r.PostFormValue("prompt"), att)
+		code, text, reason := s.dismissCodexQuestion(r, h, e, r.PostFormValue("prompt"))
+		att.end(reason)
 		if code != http.StatusOK {
 			s.renderAttentionPage(w, r, code, text)
 			return

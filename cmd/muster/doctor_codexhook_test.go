@@ -105,18 +105,4 @@ func TestCodexsHooksAreReadFromItsAnswerAlone(t *testing.T) {
 	}
 }
 
-// TestTheCodexHookEntryIsOneText: the entry doctor prints is the one INSTALL.md and
-// docs/mirroring.md tell to add.
-func TestTheCodexHookEntryIsOneText(t *testing.T) {
-	for _, f := range []string{"INSTALL.md", "docs/mirroring.md"} {
-		b, err := os.ReadFile(filepath.Join("..", "..", f))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if n := strings.Count(string(b), "```toml\n"+codexHookEntry+"\n```"); n != 1 {
-			t.Errorf("%s holds the entry %d times, want once", f, n)
-		}
-	}
-}
-
 var errNoHooks = errors.New("exit status 2")

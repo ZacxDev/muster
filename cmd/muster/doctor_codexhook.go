@@ -27,7 +27,7 @@ import (
 // nothing is sent to a model.
 
 // codexHookEntry is what to add to Codex's config.toml, as INSTALL.md and
-// docs/mirroring.md have it (TestTheCodexHookEntryIsOneText).
+// docs/mirroring.md have it (tests/install_guide_test.py holds the three equal).
 const codexHookEntry = `[[hooks.SessionStart]]
 hooks = [{ type = "command", command = "muster-mirror codex-hook", timeout = 10 }]
 

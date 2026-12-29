@@ -660,7 +660,8 @@ func (s *Server) handleMirrorAskCancel(w http.ResponseWriter, r *http.Request) {
 	}
 	if rt, ok := e.Spec(); ok && rt.AsksAsForms {
 		att.a.Runtime, att.a.Method = askWordsOf(rt.Name).attempt, askattempt.MethodRelayed
-		code, text := s.dismissCodexQuestion(r, h, e, tool, att)
+		code, text, reason := s.dismissCodexQuestion(r, h, e, tool)
+		att.end(reason)
 		v := ui.MirrorAskLiveView{Ref: mirrorRef(e), ToolID: tool, State: ui.AskStateExpired, Note: text, Agent: askWordsOf(rt.Name).agent}
 		s.writeAskLive(w, code, v)
 		return

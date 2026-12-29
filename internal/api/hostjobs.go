@@ -135,6 +135,8 @@ func (s *Server) HostJobsReported(owner int64, host string, r mirror.HostJobsRep
 		}
 		return
 	}
+	// Read before anything is recorded: the items of the time before this connection.
+	offline := s.hostJobOfflineItems(octx, host)
 	if err := s.hostJobs.Report(octx, host, r.Jobs, s.hostJobClock()); err != nil {
 		// 🔴 NEVER SILENT: the jobs as last recorded stand (Report is one
 		// transaction), and the owner is told — jobs_error in `job list`, and
@@ -144,8 +146,10 @@ func (s *Server) HostJobsReported(owner int64, host string, r mirror.HostJobsRep
 		return
 	}
 	s.hostJobReportOK(octx, owner, host)
-	// The host is connected: its jobs' open offline items are settled.
-	s.withdrawHostJobOffline(octx, host, 0)
+	// The host is connected: its jobs' open offline items are settled. 🔴 Only those
+	// read above: the host can be gone again by now, and an item filed for a fire since
+	// is news the owner has not had.
+	s.withdrawHostJobOffline(octx, offline)
 	s.logger.Printf("host jobs: %s (owner %d) declares %d job(s)", host, owner, len(r.Jobs))
 }
 
@@ -222,17 +226,21 @@ func (s *Server) hostJobReportError(owner int64, host string) string {
 	return s.hostJobReports.m[hostJobReportKey{owner, host}].err
 }
 
-// withdrawHostJobOffline withdraws the open offline items of host's jobs
-// (job 0) or of one job: the host is connected again, or a run succeeded.
-func (s *Server) withdrawHostJobOffline(octx context.Context, host string, job int64) {
+// hostJobOfflineItems is the items host's jobs' offline runs recorded.
+func (s *Server) hostJobOfflineItems(octx context.Context, host string) []int64 {
 	if s.ext.Attention == nil {
-		return
+		return nil
 	}
-	ids, err := s.hostJobs.OfflineNotices(octx, host, job)
+	ids, err := s.hostJobs.OfflineNotices(octx, host, 0)
 	if err != nil {
 		s.logger.Printf("host jobs: read %s's offline items: %v", host, err)
-		return
 	}
+	return ids
+}
+
+// withdrawHostJobOffline withdraws the open ones of offline items ids: their host is
+// connected again.
+func (s *Server) withdrawHostJobOffline(octx context.Context, ids []int64) {
 	for _, id := range ids {
 		if _, err := s.cancelAsk(octx, id); err != nil && !errors.Is(err, attention.ErrNotOpen) && !errors.Is(err, attention.ErrNotFound) {
 			s.logger.Printf("host jobs: withdraw offline item %d: %v", id, err)

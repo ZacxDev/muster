@@ -249,22 +249,18 @@ type codexDismisser interface {
 const codexDismissedText = "Dismissed here. Codex was told nothing: you can still answer it with a message."
 
 // dismissCodexQuestion puts question promptID of e's window away, unanswered: the HTTP
-// status and the words. No fresh sign-in is asked, as for "Cancel question": nothing
-// reaches the session.
-func (s *Server) dismissCodexQuestion(r *http.Request, h mirror.HostView, e mirror.SessionView, promptID string, att *attempt) (int, string) {
+// status, the words, and the attempt's reason. No fresh sign-in is asked, as for
+// "Cancel question": nothing reaches the session.
+func (s *Server) dismissCodexQuestion(r *http.Request, h mirror.HostView, e mirror.SessionView, promptID string) (code int, text, reason string) {
 	d, can := s.ext.Mirror.(codexDismisser)
 	if !can {
-		att.end("unsupported")
-		return http.StatusConflict, mirror.ErrOpenCodeAnswerUnsupported.Error()
+		return http.StatusConflict, mirror.ErrOpenCodeAnswerUnsupported.Error(), "unsupported"
 	}
-	err := d.DismissCodexQuestion(context.WithoutCancel(r.Context()), h.Host, e.Session, e.Window, promptID)
-	if err != nil {
-		att.end(openCodeAnswerResult(err))
+	if err := d.DismissCodexQuestion(context.WithoutCancel(r.Context()), h.Host, e.Session, e.Window, promptID); err != nil {
 		s.logger.Printf("mirror: dismissing a Codex question in %s/%s%s: %v", h.Host, e.Session, e.Window, err)
-		return http.StatusConflict, "It was not dismissed: " + mirror.OneLine(unprefixed(err), 200)
+		return http.StatusConflict, "It was not dismissed: " + mirror.OneLine(unprefixed(err), 200), openCodeAnswerResult(err)
 	}
-	att.end("dismissed")
-	return http.StatusOK, codexDismissedText
+	return http.StatusOK, codexDismissedText, "dismissed"
 }
 
 // handleOpenCodeAskAnswer is a card's submit for e's opencode window (the

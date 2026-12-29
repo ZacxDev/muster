@@ -133,6 +133,46 @@ func (f *jobsFixture) labelled(t *testing.T, label string) []attention.Ask {
 	return out
 }
 
+// TestAnItemFiledWhileAReportIsRecordedStays: a host that reports its jobs and is gone
+// at once can miss a fire before muster is done with the report. That fire's item is
+// news: the report withdraws the items from before it, not this one.
+func TestAnItemFiledWhileAReportIsRecordedStays(t *testing.T) {
+	f := newJobsFixture(t)
+	jobs := mirror.HostJobsReport{Jobs: []mirror.HostJob{{Name: "nightly", Cron: "0 6 * * *", Command: []string{"/usr/bin/env", "true"}}}}
+	f.setNow(due(0))
+	f.srv.HostJobsReported(f.owner, f.host, jobs)
+	j := f.job(t, f.host, "nightly")
+	miss := func() int64 {
+		r, err := f.srv.startHostJobRun(context.Background(), j, hostjobs.TriggerCron, due(0))
+		if err != nil || r.Status != hostjobs.StatusOffline {
+			t.Fatalf("run %+v, %v; want offline", r, err)
+		}
+		return f.noticeID(t, r.ID)
+	}
+	before := miss()
+	// The report reads the clock once, as it records the jobs.
+	clock, during := f.srv.hostJobsNow, int64(0)
+	f.srv.hostJobsNow = func() time.Time {
+		f.srv.hostJobsNow = clock
+		if _, err := f.srv.cancelAsk(f.ownerCtx(), before); err != nil {
+			t.Fatal(err)
+		}
+		during = miss()
+		return clock()
+	}
+	f.srv.HostJobsReported(f.owner, f.host, jobs)
+	if during == 0 || during == before {
+		t.Fatalf("item %d filed during the report, %d before it; want two", during, before)
+	}
+	if ns := f.notices(t, "nightly", f.host); len(ns) != 2 || openNotices(ns) != 1 || ns[1].Status != attention.Open {
+		t.Fatalf("%d items, %d open; want the later of 2 open", len(ns), openNotices(ns))
+	}
+	f.srv.HostJobsReported(f.owner, f.host, jobs)
+	if n := openNotices(f.notices(t, "nightly", f.host)); n != 0 {
+		t.Fatalf("%d open after the next report; want 0", n)
+	}
+}
+
 // TestConsecutiveOfflineFiresShareOneItem: three fires while the host is off
 // are three offline runs and ONE open Attention item, which each run records;
 // the host connecting again withdraws it. A run that succeeds withdraws an

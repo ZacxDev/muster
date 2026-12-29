@@ -122,6 +122,9 @@ func (h *hostSide) watchSpawnReady(sent *mirror.SpawnReadiness, offered bool, re
 		case <-t.C:
 		}
 		now := h.spawnReadiness()
+		if h.ctx.Err() != nil {
+			return // the connection ended during the read, which may have cut it short
+		}
 		if now == nil {
 			continue
 		}
