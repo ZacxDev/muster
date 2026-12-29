@@ -139,6 +139,51 @@ func TestACodexDispatchTakesItsSessionFromItsOwnWindow(t *testing.T) {
 	}
 }
 
+// TestTwoForgedListingsGiveADispatchNoSession: another window with a dispatch's tag,
+// listed alone twice before the host answers, gives the row its window but never its
+// session; the answer then names the window, and the row takes that one's. So does an
+// answer that says only that the window is not listed yet. The owner's notice of a
+// started Codex says it was started.
+func TestTwoForgedListingsGiveADispatchNoSession(t *testing.T) {
+	for _, late := range []bool{false, true} {
+		f := newHostOutcomeFixture(t)
+		f.m.hosts = append(f.m.hosts, ocHost("host-golf", "codex"))
+		win := func(id, session string, dispatch int64) mirror.Window {
+			return mirror.Window{Session: "agents", ID: id, Runtime: "codex", AgentSession: session, AgentBind: "verified", Dispatch: dispatch, Status: "idle"}
+		}
+		f.m.reply = func(_ string, dispatch int64, _ mirror.AgentSpawnReq) (mirror.AgentSpawned, error) {
+			for range 2 {
+				f.srv.reconcileListing(context.Background(), f.owner, "host-golf", []mirror.Window{win("@900", cxOther, dispatch)}, time.Now())
+			}
+			w := mirror.AgentSpawned{Session: "agents", Window: "@" + strconv.FormatInt(dispatch, 10), Worktree: "/w/cx", Branch: "muster/cx"}
+			if late {
+				f.srv.applySpawnReply(context.Background(), f.owner, "host-golf", mirror.Msg{Type: mirror.TypeAgentSpawned, Dispatch: dispatch,
+					Refusal: mirror.SpawnNotListed, Error: "not yet", Spawned: &w})
+				return mirror.AgentSpawned{}, &mirror.SpawnRefusedError{Code: mirror.SpawnNotListed, Detail: "not yet"}
+			}
+			return w, nil
+		}
+		f.ownerTurn(t, f.chief, f.owner, "Do it mirrored on host-golf with Codex.")
+		f.callRaw(f.chief, agentDispatchTool, ocCall("host/host-golf/codex", "", "cx-forged", true))
+		calls := f.m.spawnCalls()
+		id := calls[len(calls)-1].dispatch
+		own := "@" + strconv.FormatInt(id, 10)
+		if r := f.row(t, id); r.AgentSession != "" || r.Window != own {
+			t.Fatalf("late %v: after the forged listings and the answer: window %q, session %q", late, r.Window, r.AgentSession)
+		}
+		f.listOn("host-golf", win("@900", cxOther, id), win(own, cxHere, id))
+		f.srv.reconcileListing(context.Background(), f.owner, "host-golf", []mirror.Window{win("@900", cxOther, id), win(own, cxHere, id)}, time.Now())
+		if r := f.row(t, id); r.AgentSession != cxHere {
+			t.Fatalf("late %v: its session is %q", late, r.AgentSession)
+		}
+		c := toolCaller{mirrorWindow: own}
+		c.asker.MirrorHost, c.asker.MirrorSession = "host-golf", "codex:"+cxHere
+		if n, ok := f.srv.notifySenderOf(f.asOwner, c); !ok || n.kind != notifyKindSpawned {
+			t.Errorf("late %v: its notices are from %+v", late, n)
+		}
+	}
+}
+
 // TestAStartedCodexHasNoneOfItsOwnersPowers: every tool that acts for the owner refuses
 // a Codex muster started, and files no card, by each of the three things that say so
 // alone: its window's tag, muster's record of the window, muster's record of the
@@ -181,6 +226,11 @@ func TestAStartedCodexHasNoneOfItsOwnersPowers(t *testing.T) {
 		t.Fatalf("its session is %q", r.AgentSession)
 	}
 	check("by the record of its session", win("@903", cxHere, 0), true)
+	// Reopened, and muster never had its host's answer: no record, no tag.
+	reopened := win("@904", "01900000-0000-7000-8000-00000000fa11", 0)
+	check("unknown to muster", reopened, false)
+	reopened.Started = true
+	check("by the directory it works in", reopened, true)
 }
 
 // TestATurnThatEndsBeforeItsDispatchRunsIsRecorded: the host's snapshot of a first turn

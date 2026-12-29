@@ -324,7 +324,7 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		return on
 	}
 	agentSpawnSkipPermissions := fs.Bool("agent-spawn-skip-permissions", optIn(envAgentSpawnSkipPermissions), "with -agent-spawn: start each spawned agent WITHOUT permission prompts — Claude Code with `--permission-mode bypassPermissions`, opencode with `--auto` (Codex is not changed by it: -agent-spawn-codex-no-sandbox) — so it runs its tools without asking anyone, including a command that names another of your sessions or reads this mirror's token (muster answers no permission prompt itself). OFF by default: each spawned agent starts in its CLI's normal permission mode and asks you before it runs a tool. As root, claude starts in normal permission mode whatever this says: Claude Code refuses bypassPermissions as root ("+envAgentSpawnSkipPermissions+")")
-	agentSpawnCodexNoSandbox := fs.Bool("agent-spawn-codex-no-sandbox", optIn(envAgentSpawnCodexNoSandbox), "with -agent-spawn: start each spawned Codex with `--dangerously-bypass-approvals-and-sandbox`: it asks nothing AND runs outside its sandbox, so it can change any file of yours and use the network. OFF by default, and -agent-spawn-skip-permissions does not turn it on: a spawned Codex runs with the approvals and sandbox your own Codex settings give it ("+envAgentSpawnCodexNoSandbox+")")
+	agentSpawnCodexNoSandbox := fs.Bool("agent-spawn-codex-no-sandbox", optIn(envAgentSpawnCodexNoSandbox), "with -agent-spawn: start each spawned Codex with `--dangerously-bypass-approvals-and-sandbox`: it asks nothing AND runs outside its sandbox, so it can change any file of yours and use the network. OFF by default, and -agent-spawn-skip-permissions does not turn it on: a spawned Codex runs with the approvals and sandbox of your own Codex config.toml, or Codex's defaults, never the repository's ("+envAgentSpawnCodexNoSandbox+")")
 	agentSpawnRoots := fs.String("agent-spawn-roots", or(getenv(envAgentSpawnRoots), "~/src"), "colon-separated directories whose DIRECT children are the clones a spawned agent's worktree may be cut from ("+envAgentSpawnRoots+")")
 	agentSpawnDir := fs.String("agent-spawn-dir", or(getenv(envAgentSpawnDir), defaultAgentSpawnDir(getenv)), "where spawned agents' worktrees go, <dir>/<owner>__<repo>/<dispatch> ("+envAgentSpawnDir+")")
 	agentSpawnRepos := fs.String("agent-spawn-repos", getenv(envAgentSpawnRepos), "comma-separated <owner>/<repo> this host will spawn agents in. EMPTY BY DEFAULT: with none listed, -agent-spawn starts nothing ("+envAgentSpawnRepos+")")
@@ -608,7 +608,7 @@ func run(args []string, getenv func(string) string, stdout, stderr io.Writer) in
 		// 🔴 AND NEVER IN THE WAY: it runs on its own goroutine, so however
 		// long setting it up takes, mirroring starts now.
 		proxy = &mirrorhost.MCPProxy{URL: *url, Token: token, AllowHTTP: *allowHTTP, Logger: logger, Refresh: c.RefreshNow, Version: buildRevision,
-			Primary: primaryName, Extras: mcpExtras, ExtrasIgnored: extrasIgnored, ToolsRefresh: toolsRefresh, Cwd: e2eProcCwd}
+			Primary: primaryName, Extras: mcpExtras, ExtrasIgnored: extrasIgnored, ToolsRefresh: toolsRefresh, Cwd: e2eProcCwd, AgentsDir: spawnCfg.Dir}
 		// A reconnect to muster (a muster restart or upgrade among them) has
 		// the tool watch re-read the lists at once, so connected sessions are
 		// told of a changed set within seconds, not at the next tick.
@@ -785,7 +785,7 @@ var geteuid = os.Geteuid
 // setting says (AgentSpawnConfig.ClaudeSkipsPermissions), and the line says why.
 // Codex's own part comes last: its setting is apart (CodexNoSandbox).
 func spawnPermissionsLog(sc mirrorhost.AgentSpawnConfig) string {
-	codex := "; codex with the approvals and sandbox of your own Codex settings (without -agent-spawn-codex-no-sandbox)"
+	codex := "; codex with the approvals and sandbox of your own Codex config.toml or Codex's defaults, never a repository's (without -agent-spawn-codex-no-sandbox)"
 	if sc.CodexNoSandbox {
 		codex = "; codex WITHOUT approvals and WITHOUT its sandbox (-agent-spawn-codex-no-sandbox)"
 	}

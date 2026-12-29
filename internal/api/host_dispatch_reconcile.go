@@ -124,6 +124,14 @@ func (s *Server) applySpawnReply(ctx context.Context, owner int64, host string, 
 		}
 		s.broadcast(pctx, EventAgentChanged, "host-dispatch-"+strconv.FormatInt(row.ID, 10))
 	case errors.As(rerr, &refused) && refused.Code == mirror.SpawnNotListed:
+		// It still names the window it started, which is what a session named late is
+		// taken from (lateSession).
+		spec, _ := mirror.SpawnSpecOf(row.Runtime)
+		if sp := m.Spawned; spec.NamesSessionLate && sp != nil && mirror.ValidWindowID(sp.Window) == nil {
+			if _, err := st.UpdateHostDispatch(pctx, row.ID, plugins.HostDispatchUpdate{Window: &sp.Window, Worktree: &sp.Worktree, Branch: &sp.Branch, Warning: &sp.Warning}); err != nil {
+				s.logger.Printf("host dispatch %d: record its window: %v", row.ID, err)
+			}
+		}
 	case errors.As(rerr, &refused):
 		if _, err := s.endHostDispatch(ctx, owner, row.ID, refused.Code+": "+refused.Detail, true); err != nil {
 			s.logger.Printf("host dispatch %d: end the refused spawn: %v", row.ID, err)
@@ -237,9 +245,12 @@ func (s *Server) reconcileListing(ctx context.Context, owner int64, host string,
 // (mirror.SpawnSpec.NamesSessionLate), when the host's reply came before that. "" for
 // nothing to record. 🔴 ONLY INTO AN EMPTY ROW, AND ONLY FROM THE WINDOW THE HOST'S
 // REPLY NAMED: a tag alone, which any window can carry, never gives a row a session.
+// r.Window does not say that, for a listing before the reply fills it from a tag; the
+// worktree does, which only the reply writes. With no reply the row names no session:
+// it has no outcome, and its window keeps the restrictions of a started one.
 func lateSession(r plugins.HostDispatch, w mirror.Window) string {
 	spec, _ := mirror.SpawnSpecOf(r.Runtime)
-	if !spec.NamesSessionLate || r.AgentSession != "" || r.Window == "" || r.Window != w.ID || !spawnRuntimeRuns(r.Runtime, w) {
+	if !spec.NamesSessionLate || r.AgentSession != "" || r.Worktree == "" || r.Window == "" || r.Window != w.ID || !spawnRuntimeRuns(r.Runtime, w) {
 		return ""
 	}
 	return w.AgentSession

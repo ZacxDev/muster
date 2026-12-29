@@ -267,15 +267,37 @@ on 0.180.0, with a local stand-in for the model:
 
 The host answers with the conversation the window's own process opened. A window still
 at a startup screen (signing in) is answered without one; its row takes the first the
-same window shows, and never one from another window that carries the tag.
+same window shows, and never one from another window that carries the tag. Only the
+host's answer says which window that is; until it comes the row names no session.
 
-🔴 **The restrictions of a started session** come from that id and the window, not from
-the runtime: every tool that acts with the owner's authority refuses it, its window's
-tag cleared or not.
+🔴 **The restrictions of a started session** come from that id, the window, and the
+directory it works in (`Window.Started`: the host's agents directory), not from the
+runtime: every tool that acts with the owner's authority refuses it, its window's tag
+cleared or not, and also when it was reopened and muster has no record of it. The host's
+answer to a start is sent again after a lost connection, until one has lasted; a restart
+of `muster-mirror` in between loses it.
 
-🔴 **Codex's sandbox is its own opt-in** (`-agent-spawn-codex-no-sandbox`). Without it
-muster passes no approval or sandbox word, whatever `-agent-spawn-skip-permissions`
-says: a host set that before muster started Codex, for agents that lose their questions
+🔴 **Trust is not given to a repository's settings.** Trust makes Codex load `.codex` from
+the directory up to the repository's root, over the owner's configuration: `sandbox_mode`,
+`approval_policy`, permission profiles, `mcp_servers` (whose commands run at once), hooks,
+command rules. A worktree without an entry of its own has the trust the owner gave the
+repository. Measured, with a hostile `.codex`: a trusted start ran with no sandbox and no
+approvals, and ran the MCP command. So a worktree with any `.codex` on that path is marked
+`untrusted` for the run. Codex then waits at a "Folder access" screen, which no flag of
+0.180.0 passes, and opened there it loads none of it, nor `AGENTS.md`. That cost is why a
+worktree without `.codex` is still trusted at a start: trust then lets in `AGENTS.md` alone.
+The owner's own sandbox and approval setting, or the default, is also on the command line,
+above a project's. A default is passed only where muster gives trust: in an
+untrusted directory Codex's own default asks more.
+
+⚠ Not closed: `/new` in that window loads what is checked out by then, with the trust given
+at the start. Nothing on the command line contains it: a command rule in `.codex/rules` runs
+a command with no sandbox and no question, and `[sandbox_workspace_write]` adds directories
+and the network. The host warns on the window as soon as a `.codex` is there
+(`NoteCodexProject`); the person closes it.
+
+🔴 **Codex's sandbox is its own opt-in** (`-agent-spawn-codex-no-sandbox`), whatever
+`-agent-spawn-skip-permissions` says: a host set that before muster started Codex, for agents that lose their questions
 and nothing else.
 
 **How a turn ended** is the last message in `task_complete`, read by the listing. A
@@ -284,8 +306,9 @@ whatever its last message says.
 
 **A resume** names the runtime and the id. The host says which runtimes it reopens
 (`Msg.ResumeRuntimes`), so an older one is asked for Claude Code's alone. A
-conversation is live while any Codex process holds its lock or its file. Only a
-worktree this host made is trusted for the run; anywhere else Codex may ask first.
+conversation is live while any Codex process holds its lock or its file. muster
+trusts no directory for a resume, so Codex asks first where the owner's own trust does
+not reach; a worktree this host made that has a `.codex` by then is marked untrusted.
 
 **A route** goes to a session's key, whatever the runtime, where the send queue takes
 its window: Codex's and opencode's rows also name the session, which their gated send

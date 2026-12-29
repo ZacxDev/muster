@@ -124,11 +124,21 @@ func (codexRuntime) resumePlan(ctx context.Context, c *Client, sid string) (resu
 		return resumePlan{}, refuseResume(mirror.ResumeRefusalUnsupported, "%v", err)
 	}
 	argv := append([]string{bin}, codexNoUpdateScreen...)
-	// 🔴 ONLY A WORKTREE THIS HOST ITSELF MADE IS TRUSTED FOR THE RUN: it was when the
-	// agent started, by the same words. In any other directory Codex asks its owner, if
-	// they have not said yes already.
-	if d := c.cfg.AgentSpawn.Dir; d != "" && pathWithin(cwd, c.spawnDir()) && hostWordRE.MatchString(cwd) {
-		argv = append(argv, codexTrust(cwd)...)
+	// 🔴 A REOPENED CONVERSATION IS TRUSTED NOWHERE BY MUSTER: what is checked out by now
+	// may be anybody's branch. Without the owner's own trust Codex asks them. In a
+	// worktree this host made, which may have the owner's trust only through its
+	// repository, a .codex takes that away for the run (codexTrust). In the owner's own
+	// directories it is as if they had run the command.
+	if root := c.spawnDir(); c.cfg.AgentSpawn.Dir != "" && (pathWithin(cwd, root) || pathWithin(realOrClean(cwd), root)) {
+		if dirs, has := codexProject(root, cwd); has {
+			for _, d := range dirs {
+				if !hostWordRE.MatchString(d) {
+					return resumePlan{}, refuseResume(mirror.ResumeRefusalUnsupported, "%s holds Codex settings of its repository, and muster cannot keep Codex from loading them there; reopen it yourself with `codex resume %s`", cwd, sid)
+				}
+			}
+			argv = append(argv, codexTrust("untrusted", dirs...)...)
+		}
+		argv = append(argv, codexLimits(c.codexHome(), codexSystemDir, false)...)
 	}
 	return resumePlan{cwd: cwd, argv: append(argv, "resume", sid)}, nil
 }

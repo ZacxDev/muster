@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ZacxDev/muster/internal/mirror"
 )
@@ -21,7 +22,7 @@ func codexWidgets(prompt string) mirror.AgentSpawnReq {
 }
 
 // TestACodexSpawnsWholeCommandLine: every word, literally. Without the host's opt-in
-// there is no sandbox or approval word at all; with it, Codex's one bypass flag. The
+// it has the limits it is given; with it, Codex's one bypass flag in their place. The
 // trust is for the worktree alone, and neither the prompt nor the MCP secret is there.
 func TestACodexSpawnsWholeCommandLine(t *testing.T) {
 	const (
@@ -44,11 +45,11 @@ func TestACodexSpawnsWholeCommandLine(t *testing.T) {
 		skip  bool
 		want  []string
 	}{
-		{"as it ships", nil, false, append(slices.Clone(head), "--")},
-		{"with the endpoint", tools, false, append(slices.Clone(head), "-c", mcp, "--")},
+		{"as it ships", nil, false, append(slices.Clone(head), "-c", `sandbox_mode="workspace-write"`, "--")},
+		{"with the endpoint", tools, false, append(slices.Clone(head), "-c", mcp, "-c", `sandbox_mode="workspace-write"`, "--")},
 		{"with the opt-in", nil, true, append(slices.Clone(head), "--dangerously-bypass-approvals-and-sandbox", "--")},
 	} {
-		if got := codexSpawnArgv("/bin/sh", "/run/p/7", "/opt/codex", dir, c.tools, c.skip); !slices.Equal(got, c.want) {
+		if got := codexSpawnArgv("/bin/sh", "/run/p/7", "/opt/codex", codexTrust("trusted", dir), c.tools, []string{"-c", `sandbox_mode="workspace-write"`}, c.skip); !slices.Equal(got, c.want) {
 			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)
 		}
 	}
@@ -170,23 +171,31 @@ func codexMeta(id, cwd string) string {
 
 // TestAClosedCodexConversationIsReopenedWhereItWorked: found by its id in its file
 // (never by a name that holds another's), opened in its directory by exactly
-// `codex resume <id>`, trusted for the run only in a worktree this host made.
+// `codex resume <id>`, trusted nowhere: in a worktree this host made, with the owner's
+// limits, and marked untrusted, from its directory up, once a .codex is checked out.
 func TestAClosedCodexConversationIsReopenedWhereItWorked(t *testing.T) {
 	work, agents := realOrClean(t.TempDir()), realOrClean(t.TempDir())
-	own := filepath.Join(agents, "acme__widgets", "7")
+	own, theirs := filepath.Join(agents, "acme__widgets", "7"), filepath.Join(agents, "acme__widgets", "8")
 	must(t, os.MkdirAll(own, 0o755))
+	must(t, os.MkdirAll(filepath.Join(theirs, "web"), 0o755))
+	must(t, os.MkdirAll(filepath.Join(theirs, ".codex"), 0o755))
+	must(t, os.MkdirAll(filepath.Join(work, ".codex"), 0o755))
 	for _, c := range []struct {
 		name, cwd string
 		want      []string
 	}{
 		{"the owner's directory", work, []string{work, "/bin/sh", "-c", "check_for_update_on_startup=false", "resume", cxRoot}},
 		{"a worktree this host made", own, []string{own, "/bin/sh", "-c", "check_for_update_on_startup=false",
-			"-c", `projects={"` + own + `"={trust_level="trusted"}}`, "resume", cxRoot}},
+			"-c", `sandbox_mode="read-only"`, "resume", cxRoot}},
+		{"below a .codex checked out since", filepath.Join(theirs, "web"), []string{filepath.Join(theirs, "web"), "/bin/sh", "-c", "check_for_update_on_startup=false",
+			"-c", `projects={"` + theirs + `/web"={trust_level="untrusted"},"` + theirs + `"={trust_level="untrusted"},"` + filepath.Dir(theirs) + `"={trust_level="untrusted"}}`,
+			"-c", `sandbox_mode="read-only"`, "resume", cxRoot}},
 	} {
 		cx, proc := newFakeCodexHome(t), newFakeProc(t)
 		proc.open(1, 0, "/dev/null")
 		must(t, os.Symlink(filepath.Join(proc.root, "1"), filepath.Join(proc.root, "self")))
 		p := cx.file(1, codexMeta(cxRoot, c.cwd))
+		must(t, os.WriteFile(filepath.Join(cx.root, "config.toml"), []byte("sandbox_mode = \"read-only\"\n"), 0o644))
 		must(t, os.Rename(p, filepath.Join(filepath.Dir(p), "rollout-2026-01-02T03-04-01-"+cxRoot+".jsonl")))
 		// Another conversation's file whose name holds this one's id too.
 		p = cx.file(2, codexMeta(cxSecond, "/nowhere"))
@@ -262,6 +271,130 @@ func TestACodexConversationThatIsNotReopened(t *testing.T) {
 		_, err := cl.resume(context.Background(), c.runtime, c.id, c.offered)
 		if got := mirrorRefusal(err); got != c.kind || len(b.opened) != 0 {
 			t.Errorf("%s: refused %q (%v), %d windows; want %q and none", c.name, got, err, len(b.opened), c.kind)
+		}
+	}
+}
+
+// TestCodexsLimitsAreItsOwnersOrTheDefaults: what a start puts above a project's
+// configuration, and never anything looser than the owner's own file says.
+func TestCodexsLimitsAreItsOwnersOrTheDefaults(t *testing.T) {
+	write, ask, read := `sandbox_mode="workspace-write"`, `approval_policy="on-request"`, `sandbox_mode="read-only"`
+	for name, c := range map[string]struct {
+		config string
+		want   []string
+	}{
+		"nothing set":                 {"model = \"m\"\n", []string{"-c", write, "-c", ask}},
+		"read-only":                   {"sandbox_mode = \"read-only\" # mine\r\n", []string{"-c", read, "-c", ask}},
+		"only commented out":          {"# sandbox_mode = \"read-only\"\n", []string{"-c", write, "-c", ask}},
+		"the loosest is not repeated": {"sandbox_mode = \"danger-full-access\"\napproval_policy = \"never\"\n", nil},
+		"a finer approval policy":     {"approval_policy = { granular = { rules = true } }\n", []string{"-c", write}},
+		"only in a table":             {"[x]\nsandbox_mode = \"read-only\"\n", []string{"-c", ask}},
+		"said twice":                  {"sandbox_mode = \"workspace-write\"\n[x]\nsandbox_mode = \"read-only\"\n", []string{"-c", ask}},
+		"a permission profile":        {"default_permissions = \":read-only\"\n", nil},
+		"a profile":                   {"profile = \"careful\"\n", nil},
+	} {
+		home := t.TempDir()
+		must(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(c.config), 0o644))
+		if got := codexLimits(home, filepath.Join(home, "none"), true); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+		if got := codexLimits(home, home, true); got != nil {
+			t.Errorf("%s, on a machine with its own Codex configuration: %q", name, got)
+		}
+	}
+	if got := codexLimits(t.TempDir(), "/nonexistent", true); got != nil {
+		t.Errorf("no file to read: %q", got)
+	}
+	// Where muster gives no trust, Codex's own default may be stricter: it is left alone.
+	home := t.TempDir()
+	must(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte("sandbox_mode = \"read-only\"\n"), 0o644))
+	if got := codexLimits(home, "/nonexistent", false); !slices.Equal(got, []string{"-c", read}) {
+		t.Errorf("not trusted: %q", got)
+	}
+}
+
+// TestADirectoryCodexWouldReadSettingsFrom: a .codex of any kind, in the directory or
+// above it inside the agents directory, through a link or not.
+func TestADirectoryCodexWouldReadSettingsFrom(t *testing.T) {
+	root := realOrClean(t.TempDir())
+	mk := func(p string) string {
+		p = filepath.Join(root, p)
+		must(t, os.MkdirAll(p, 0o755))
+		return p
+	}
+	mk("a/1/.codex")
+	mk("a/3/web/.codex")
+	must(t, os.WriteFile(filepath.Join(mk("a/4"), ".codex"), nil, 0o644))
+	must(t, os.Symlink("/nonexistent", filepath.Join(mk("a/5"), ".codex")))
+	link := filepath.Join(mk("a/6"), "in")
+	must(t, os.Symlink(mk("a/1/web"), link))
+	for cwd, want := range map[string]bool{mk("a/1"): true, mk("a/1/web/x"): true, mk("a/2"): false, mk("a/3"): false, mk("a/3/web"): true,
+		mk("a/4"): true, mk("a/5"): true, link: true} {
+		if dirs, has := codexProject(root, cwd); has != want || !slices.Contains(dirs, cwd) {
+			t.Errorf("%s: %v in %q", cwd, has, dirs)
+		}
+	}
+	if dirs, _ := codexProject(root, mk("a/1/web")); !slices.Equal(dirs, []string{root + "/a/1/web", root + "/a/1", root + "/a"}) {
+		t.Errorf("read %q", dirs)
+	}
+}
+
+// TestASessionInTheAgentsDirectoryIsAStartedOne: whatever its tag, and by either
+// directory a Codex has. One muster did not mark untrusted warns on its window once a
+// .codex is checked out there; the owner's own Codex elsewhere does neither.
+func TestASessionInTheAgentsDirectoryIsAStartedOne(t *testing.T) {
+	const warn = "The branch checked out here has its own Codex settings. Do not type /new in this window: " +
+		"it can run that branch's commands with no sandbox and no question. Close the window instead."
+	if len(warn) > mirror.MaxAgentNote {
+		t.Fatalf("the warning is cut: %d bytes", len(warn))
+	}
+	agents, mine := realOrClean(t.TempDir()), realOrClean(t.TempDir())
+	clean, theirs := filepath.Join(agents, "acme__widgets", "7"), filepath.Join(agents, "acme__widgets", "8")
+	for _, d := range []string{clean, filepath.Join(theirs, ".codex"), filepath.Join(mine, ".codex")} {
+		must(t, os.MkdirAll(d, 0o755))
+	}
+	codex := func(cwd string, off bool) *AgentPane {
+		return &AgentPane{Runtime: "codex", Note: "before", Codex: &CodexPane{Cwd: cwd, ProjectOff: off}}
+	}
+	c := &Client{cfg: Config{AgentSpawn: AgentSpawnConfig{Dir: agents}}}
+	for name, x := range map[string]struct {
+		w       WindowInfo
+		started bool
+		note    string
+	}{
+		"a clean worktree":         {WindowInfo{Cwd: clean, Agent: codex(clean, false)}, true, "before"},
+		"a branch with settings":   {WindowInfo{Cwd: theirs, Agent: codex(theirs, false)}, true, warn},
+		"by the session's alone":   {WindowInfo{Cwd: mine, Agent: codex(theirs, false)}, true, warn},
+		"by the process's alone":   {WindowInfo{Cwd: theirs, Agent: codex("", false)}, true, warn},
+		"started as untrusted":     {WindowInfo{Cwd: theirs, Agent: codex(theirs, true)}, true, "before"},
+		"the owner's own":          {WindowInfo{Cwd: mine, Agent: codex(mine, false)}, false, "before"},
+		"Claude Code, in one":      {WindowInfo{Cwd: clean, Claude: &ClaudePane{}}, true, ""},
+		"a directory not readable": {WindowInfo{Agent: codex("", false)}, false, "before"},
+	} {
+		before := x.w.Agent
+		x.w.Session, x.w.ID = "s", "@1"
+		ws := []WindowInfo{x.w}
+		c.markStarted(ws)
+		note := ""
+		if a := ws[0].Agent; a != nil {
+			note = a.Note
+		}
+		if ws[0].Started != x.started || note != x.note {
+			t.Errorf("%s: started %v, note %q", name, ws[0].Started, note)
+		}
+		if before != nil && before.Note != "before" {
+			t.Errorf("%s: the locator's own pane was written to", name)
+		}
+		if got := WireWindows(ws, nil, true, time.Now()); len(got) != 1 || got[0].Started != x.started {
+			t.Errorf("%s: sent as %+v", name, got)
+		}
+	}
+	for want, argv := range map[bool][]string{
+		true:  {"codex", "-c", `projects={"/w"={trust_level="untrusted"}}`, "--", "go"},
+		false: {"codex", "-c", `projects={"/w"={trust_level="trusted"}}`, "--", `projects={"/w"={trust_level="untrusted"}}`},
+	} {
+		if got := codexProjectOff(argv); got != want {
+			t.Errorf("%q: %v", argv, got)
 		}
 	}
 }
