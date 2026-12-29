@@ -124,6 +124,9 @@ type MCPProxy struct {
 	// page_asset_upload's file (mcpproxy_pageasset.go) are resolved from. nil
 	// reads this host's own processes (/proc on Linux, lsof on macOS).
 	Cwd func(pid int) (string, bool)
+	// Proc is the proc filesystem a Claude Code caller's process is looked for in
+	// (mcpproxy_peer.go); "" checks nothing.
+	Proc string
 
 	// Primary is the primary instance's name (URL, Token): what a call naming
 	// no instance runs on; "" reads DefaultPrimaryName (mcpinstances.go).
@@ -1100,6 +1103,9 @@ func (p *MCPProxy) serveRoutedCall(w http.ResponseWriter, r *http.Request, id js
 		if req, err = p.extraRequest(r.Context(), e, c.key, body); err != nil {
 			mcpToolError(w, id, err.Error())
 			return
+		}
+		if c.unproven {
+			req.Header.Set(mirror.MCPUnprovenHeader, "1")
 		}
 	}
 	resp, ok := p.send(w, req)

@@ -916,6 +916,8 @@ ended in. What Codex is running this moment is listed under the conversation
 became. A subagent shows as the calls that started and messaged it, not as a
 card. A conversation Codex continued in a new file starts there and says so.
 
+- A turn that begins, ends or stops for an approval reaches muster within about a
+  second: `muster-mirror` follows the file, and otherwise looks every 5 seconds.
 - **Busy, idle** and since when come from the file. A turn left open by a Codex
   that was killed counts as idle once another one runs in the pane. ⚠ Resumed
   from inside a Codex that was already running, it reads busy until its next turn.
@@ -1033,9 +1035,9 @@ track_task = { approval_mode = "approve" }
 notify_owner = { approval_mode = "approve" }
 ```
 
-A tool that acts for you (starting an agent, deciding a draft) is best left to ask.
-muster's own checks on them apply either way
-([attention.md](attention.md#mirrored-opencode-and-codex-sessions)).
+A tool that acts for you (starting an agent, deciding a draft, writing to your other
+sessions) waits for your tap on every machine, whatever Codex is set to
+([what needs your tap](attention.md#what-needs-your-tap)).
 
 A call works only from a Codex session shown in a mirrored window: one that
 `codex exec` runs is refused, saying so. When a window has several conversations open
@@ -2103,8 +2105,10 @@ answer Confirm on your paired phone (a signed action) —
 or on the card in muster with a fresh passkey ceremony
 ([in the browser](#confirming-a-card-in-the-browser-with-a-passkey)). An
 ordinary browser answer is refused. It is the same gate a machine running a
-[host officer](design/officers-on-hosts.md) has. A call counts as coming from
-such a machine when:
+[host officer](design/officers-on-hosts.md) has. An opencode
+or Codex session is asked the same way on **every** machine, for these tools and a few
+more ([what needs your tap](attention.md#what-needs-your-tap)). A call counts as coming
+from such a machine when:
 
 - the **host token** it came with is marked as a spawning host's: muster marks
   a token, in its database, the first time its host's mirror advertises

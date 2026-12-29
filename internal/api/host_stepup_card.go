@@ -81,8 +81,12 @@ const (
 // is its preview now) — the call in words (stepUpCallWords), never its JSON,
 // and no hash of any kind (the operator: "dont show the mime, size, sha").
 func stepUpDetails(host, label, what, name, args, why string) string {
-	return fmt.Sprintf("A session on %s (%s) asks to %s.\nThe call: %s, %s.\n\n%s, and its sessions are named by a header "+
-		"any process there can set — so this needs you. Confirm on your paired phone to let it happen (a signed action; a browser answer is refused), "+
+	return stepUpDetailsWhy(host, label, what, name, args, why+", and its sessions are named by a header any process there can set")
+}
+
+// stepUpDetailsWhy is stepUpDetails for a why that is not about the machine.
+func stepUpDetailsWhy(host, label, what, name, args, why string) string {
+	return fmt.Sprintf("A session on %s (%s) asks to %s.\nThe call: %s, %s.\n\n%s — so this needs you. Confirm on your paired phone to let it happen (a signed action; a browser answer is refused), "+
 		"or decide it in muster's web UI instead.",
 		host, label, what, name, stepUpCallWords(args), why)
 }
@@ -324,10 +328,37 @@ func stepUpToolSummary(name, args, what, held, route string) (title, preview, wh
 		Kind         string      `json:"kind"`
 		SubjectKey   string      `json:"subject_key"`
 		SetID        json.Number `json:"set_id"`
+		Subjects     []string    `json:"subjects"`
+		Text         string      `json:"text"`
+		Status       string      `json:"status"`
+		Force        bool        `json:"force"`
 	}
 	_ = json.Unmarshal([]byte(orEmptyJSON(args)), &in)
 	approve := in.Decision == "approve"
 	switch name {
+	case sessionRouteTool:
+		to := make([]string, 0, len(in.Subjects))
+		for _, sub := range in.Subjects {
+			to = append(to, fence.Cut(strings.TrimSpace(sub), 100))
+		}
+		return "Send this to your other sessions?", in.Text, "To " + strconv.Itoa(len(to)) + ": " + fence.Cut(strings.Join(to, ", "), 300)
+	case chiefRestartTool:
+		if in.Force {
+			return "Restart your chief?", "Stop your chief and start it again, cutting off a turn it is in.", ""
+		}
+		return "Restart your chief?", "Stop your chief and start it again.", ""
+	case pluginDraftRetryTool:
+		return "Send this draft again?", "Try draft #" + in.ID.String() + " again: you approved it, and its first try sent nothing.", ""
+	case pluginContentEntryVetoTool:
+		return "Stop a scheduled post?", "Never post content entry #" + in.ID.String() + ".", ""
+	case pluginContentSetSuspendTool:
+		return "Suspend a content set?", "Content set #" + in.SetID.String() + " approves no more posts.", ""
+	case pluginContentTemplateSuspendTool:
+		return "Suspend a message template?", "Template #" + in.ID.String() + " approves no more messages.", ""
+	case taskCommentTool:
+		return "Post this comment to the outside tracker?", in.Body, "Task #" + in.ID.String()
+	case taskSetStatusTool:
+		return "Change this task in the outside tracker?", "Set it to " + strings.ReplaceAll(in.Status, "_", " ") + ".", "Task #" + in.ID.String()
 	case dispatchApproveTool:
 		return "Start this agent?", "The held start: " + held, ""
 	case routeReplyToolName:

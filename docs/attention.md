@@ -1777,12 +1777,48 @@ What differs otherwise:
   `blocks_path`) are read in the bound session's own directory
   ([Attachments and context](#attachments-and-context)).
 
-⚠ **What this widens.** A session fed outside text (a web page, a message) can call
-these tools in your name, as a Claude Code session already could, and it may run
-another vendor's model. On a machine [the step-up covers](officers-builtin.md), each
-tool that decides for you is a card you confirm. On any other machine it is not: there
-only the program's own approval prompt stands before the call, so leave the deciding
-tools on ask. `session_route`, `chief_restart` and the task tools never file a card.
+#### What needs your tap
+
+A session fed outside text (a web page, a message) can call these tools in your name.
+So **on every machine**, a call by an opencode or Codex session of a tool that acts for
+you, on others or outside muster files a **confirmation card** and does nothing until
+you confirm it, on your paired phone or with your passkey
+([how](mirroring.md#a-machine-that-starts-agents-is-step-up-gated)). A Claude Code
+session is asked only on a machine that rule covers, as before.
+
+| opencode or Codex calls | Your tap |
+|---|---|
+| `attention_answer`, `connector_request_decide`, `plugin_draft_decide`, `plugin_draft_retry`, `plugin_outbound_batch_decide`, `plugin_content_set_decide`, `plugin_request_decide`, `plugin_message_route`, `dispatch_approve`, `agent_destroy`, `officer_item_enqueue`, `session_route`, `chief_restart`, `plugin_content_entry_veto`, `plugin_content_set_suspend`, `plugin_content_template_suspend` | **always** |
+| `task_comment`, `task_set_status` | on a task **an outside tracker owns**, because the write is passed on to it; none on muster's own tasks |
+| The rest: its asks and waits, `chief_ask`, `track_task`, `notify_owner`, `agent_report_done`, `task_attach`, its pages (a public link keeps [its own rule](pages.md)), previews, `dispatch_request` (it starts nothing), and every read | none |
+
+One exception, as on a covered machine: declining a *Start this agent?* card with its
+own refusal option is recorded at once, since it starts nothing. With nobody to
+confirm (no paired phone that can, and no passkeys on the server), such a call is
+refused, saying so. A runtime muster learns later follows this rule unless you decide
+otherwise, and so does a new tool.
+
+**Who is calling** is muster's own reading, not the call's word:
+
+- opencode's and Codex's calls are bound by session, so they are always known as theirs.
+  One that arrives **without** its `X-Muster-Client` header is refused, never taken for
+  the Claude Code window its other headers may name.
+- A call that names a **Claude Code** window is checked on Linux against the kernel: the
+  connection must come from that window's Claude Code or something it started, and not
+  from an opencode or Codex under it. Any other gets the strict rule above.
+
+🔴 **What still gets around it.** This stops a steered session's tool calls. It does not
+stop a program that runs commands as you, which an opencode or Codex session does
+unless it is sandboxed. Such a program can:
+
+- read this machine's mirror token and call muster itself, naming a Claude Code session;
+- type into a Claude Code window (`tmux send-keys`), or start a Claude Code of its own;
+- use any other credential of yours it can read (a personal access key, the hook token);
+- on **macOS**, name a Claude Code window with the endpoint's secret: nothing is checked
+  there. A `muster-mirror` older than this checks nothing either.
+
+A Claude Code that reaches the endpoint through a local HTTP proxy is not recognised, so
+it is asked too: exempt `127.0.0.1` from the proxy.
 
 A `muster-mirror` or muster that predates Codex here answers it with no tools.
 

@@ -132,7 +132,8 @@ func TestEveryPlaceThatNamesARuntimeIsListed(t *testing.T) {
 		// The chief's stall nudges judge opencode's and Codex's panes — and only
 		// those of the non-Claude runtimes — by the owner's choice (chief_nudge.go).
 		"internal/api/chief_nudge.go nudgeWindowKey ×2",
-		// A caller of the mirror door that names no runtime is Claude Code's.
+		// A caller of the mirror door that names no runtime is Claude Code's: its
+		// wording.
 		"internal/api/mirror_mcp.go Server.handleMirrorMCP ×1",
 		// The queue's per-runtime words: Claude Code's, opencode's (the
 		// opencode API send, docs/design/opencode-first-class.md) and Codex's.
@@ -143,6 +144,8 @@ func TestEveryPlaceThatNamesARuntimeIsListed(t *testing.T) {
 		// the host could not match to its transcript (AgentNote) — is present;
 		// one that runs none is gone. It is nudgeWindowKey's runtime set.
 		"internal/api/session_state.go listedUnkeyed ×2",
+		// Its rule for acting without the owner's tap.
+		"internal/api/session_tap.go toolCaller.asksBeforeActing ×1",
 		// A chief subject's runtime LABEL (view_chief.go): a Claude Code window
 		// has no RuntimeSpec (Spec is false for it), so it is named "claude"
 		// here; every other runtime's name comes from its spec. It decides
@@ -183,6 +186,8 @@ func TestEveryPlaceThatNamesARuntimeIsListed(t *testing.T) {
 		// The gated send checking the window is Codex's NOW (codex_send.go).
 		"internal/mirrorhost/codex_send.go hostSide.deliverCodex ×1",
 		"internal/mirrorhost/codex_stream.go hostSide.codexWindow ×1",
+		// The session files its state is followed in (codex_watch.go).
+		"internal/mirrorhost/codex_watch.go codexWatch.want ×1",
 		"internal/mirrorhost/opencode.go ResolveOpenCodePaneStarted ×1",
 		"internal/mirrorhost/opencode.go openCodeRuntime.LocatePanes ×1",
 		"internal/mirrorhost/opencode_asks.go hostSide.answerOpenCode ×1",

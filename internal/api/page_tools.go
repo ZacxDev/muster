@@ -1097,7 +1097,8 @@ func (s *Server) pageShareGoesLive(ctx context.Context, c toolCaller, owner int6
 		return true
 	}
 	_, _, covered := s.stepUpCoverage(ctx, c.asker.MirrorHost, c)
-	return !covered
+	// Nor a caller that is not the session it names (toolCaller.unproven).
+	return !covered && !c.unproven
 }
 
 // pageAgentShareAllowed reports whether an agent's page_share_request for a

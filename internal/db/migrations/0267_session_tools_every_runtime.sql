@@ -21,7 +21,9 @@
 --
 -- Must apply after its predecessor (the contiguity test refuses a gap). It may
 -- need renumbering at merge. Not re-applied by db.RLSOn (it changes no policy,
--- grant or default). Idempotent anyway.
+-- grant or default), which re-applies 0043 with this file's pattern in it
+-- (rlsOnSQL, internal/db/rollback.go: renumber the constant there with the file).
+-- Idempotent.
 --
 -- ROLLBACK. An image from before this migration runs unchanged over it: it never
 -- writes such a value. To narrow the CHECKs again, first delete or re-key the rows

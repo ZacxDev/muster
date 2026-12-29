@@ -296,7 +296,7 @@ func wakeForStepUp(a attention.Ask, decision, toolRefusal string) (sessionwake.N
 	if !isStepUpCard(a) {
 		return sessionwake.New{}, false
 	}
-	if _, listed := hostStepUpTools[a.StepUp.Tool]; !listed {
+	if !stepUpCardTool(a.StepUp.Tool) {
 		return sessionwake.New{}, false
 	}
 	host, sess, ok := wakeTarget(a.StepUp.RaisedByHost, a.StepUp.RaisedBySession)
@@ -390,7 +390,7 @@ func (c stepUpRelayClass) relays() bool {
 
 // stepUpRefusalRelay is THE LEDGER of whether a confirmed step-up call's
 // refusal reaches its session (stepUpToolRefusal), for every tool in
-// hostStepUpTools (TestStepUpRefusalRelayIsALedger fails when that set
+// hostStepUpTools and tapTools (TestStepUpRefusalRelayIsALedger fails when that set
 // changes and this one does not).
 //
 // 🔴 THE RULE: a tool is relayed only when every "error" it can return is
@@ -433,6 +433,16 @@ var stepUpRefusalRelay = map[string]stepUpRelayClass{
 	pluginOutboundBatchDecideTool: {stepUpRelayAll, "fixed text, the session's own batch id and muster's own block reasons"},
 	officerItemEnqueueTool:        {stepUpRelayAll, "fixed text and the session's own arguments (a store refusal echoes the values it sent)"},
 	pluginContentSetDecideTool:    {stepUpRelayAll, "fixed text, ids, and the session's own arguments' decode error"},
+	// The tools only a session that asks on every machine files a card for
+	// (tapTools).
+	taskCommentTool:                  {stepUpRelayAll, "fixed text and the task's id"},
+	taskSetStatusTool:                {stepUpRelayAll, "fixed text, the task's id and status words"},
+	sessionRouteTool:                 {stepUpRelayAll, "fixed text; the per-session refusals are not errors, so they are not relayed"},
+	chiefRestartTool:                 {stepUpRelayNone, "a refusal can carry the provisioner's own words"},
+	pluginDraftRetryTool:             {stepUpRelayNone, "a refusal can carry the plugin's own words"},
+	pluginContentEntryVetoTool:       {stepUpRelayAll, "fixed text and ids"},
+	pluginContentSetSuspendTool:      {stepUpRelayAll, "fixed text and ids"},
+	pluginContentTemplateSuspendTool: {stepUpRelayAll, "fixed text and ids"},
 }
 
 // wakeStepUpsSettledBy files, for every step-up card about draft d that its

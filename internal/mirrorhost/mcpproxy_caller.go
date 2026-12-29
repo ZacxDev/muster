@@ -198,12 +198,18 @@ type mcpCaller struct {
 	// session key.
 	key    string
 	window WindowInfo
+	// unproven: it names a Claude Code session and is not in its process
+	// (mcpproxy_peer.go).
+	unproven bool
 }
 
 // header names c to muster on h.
 func (c mcpCaller) header(h http.Header) {
 	if c.client == "" {
 		h.Set(MCPSessionHeader, c.key)
+		if c.unproven {
+			h.Set(mirror.MCPUnprovenHeader, "1")
+		}
 		return
 	}
 	h.Set(MCPClientHeader, c.client)
@@ -213,15 +219,24 @@ func (c mcpCaller) header(h http.Header) {
 // caller binds the tools/call body to the window its caller is in: by the
 // session it names (a marked caller), or by its pane's Claude Code session.
 func (p *MCPProxy) caller(r *http.Request, body []byte) (mcpCaller, error) {
-	spec, rt, named := namedRuntime(r)
-	if !named {
-		sid, w, err := p.callerSession(r.Context(), r)
-		return mcpCaller{key: sid, window: w}, err
-	}
 	var call struct {
 		Params json.RawMessage `json:"params"`
 	}
 	_ = json.Unmarshal(body, &call)
+	spec, rt, named := namedRuntime(r)
+	if !named {
+		// 🔴 opencode or Codex, without its marker: its pane headers, if it has
+		// any, can be a Claude Code window's (opencode's one service can have been
+		// started in one), so it is refused, never taken for that session.
+		if spec, ok := mirror.NamedCallRuntime(call.Params); ok {
+			return mcpCaller{}, fmt.Errorf("this call is %s's, but its entry for muster does not say so: add the header %s: %s to it", spec.Kind, MCPClientHeader, spec.Name)
+		}
+		pane, w, err := p.callerClaude(r.Context(), r)
+		if err != nil {
+			return mcpCaller{}, err
+		}
+		return mcpCaller{key: pane.Gen, window: w, unproven: p.peerOf(r, pane.PID) == peerNotFound}, nil
+	}
 	w, err := p.bindNamed(r.Context(), spec, rt, spec.CallSession(call.Params))
 	if err != nil {
 		return mcpCaller{}, err

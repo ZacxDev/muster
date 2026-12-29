@@ -567,6 +567,10 @@ func (c *Client) runOnce(ctx context.Context, version int) error {
 		conn.sessWatch = newSessionsWatch(conn.nudge, c.log.Printf, &c.watchLogged)
 		defer conn.sessWatch.start(ctx)()
 	}
+	if s, ok := capabilityOf[CodexSourcer](c.cfg.Backend); ok && s.CodexSource() != nil {
+		conn.codexWatch = newCodexWatch(s.CodexSource(), conn.nudge)
+		defer conn.codexWatch.start(ctx)()
+	}
 
 	first, ok := conn.read()
 	if !ok {
@@ -884,6 +888,9 @@ type hostSide struct {
 	// sessions file changes (sessionwatch.go); nil for a backend that runs
 	// no Claude Code.
 	sessWatch *sessionsWatch
+	// codexWatch follows the Codex windows' session files (codex_watch.go); nil
+	// without a CodexSource.
+	codexWatch *codexWatch
 	// opens is each stream's open until its first reply (trace.go), by
 	// stream id: *openTrace.
 	opens sync.Map
@@ -991,6 +998,9 @@ func (h *hostSide) read() (listing, bool) {
 	}
 	if h.sessWatch != nil {
 		h.sessWatch.want(claudeConfigDirs(h.defaultClaudeConfigDir(), raw))
+	}
+	if h.codexWatch != nil {
+		h.codexWatch.want(raw)
 	}
 	h.pending.attachPending(raw)
 	h.lastMsg.attach(raw)

@@ -94,7 +94,8 @@ import (
 // ("Mirror tokens and session routing").
 //
 // 🔴 ONE TOOL SET FOR EVERY RUNTIME (operator decision: parity between Claude
-// Code, opencode and Codex, the operator tools included; docs/attention.md,
+// Code, opencode and Codex, the operator tools included (another runtime's session runs those only
+// on the owner's tap: session_tap.go); docs/attention.md,
 // "Mirrored opencode and Codex sessions"). A host forwards an opencode or Codex
 // session's call with the KEY of the session it bound the call to
 // (X-Muster-Agent-Session, "opencode:<id>", "codex:<id>") and NO Claude session,
@@ -687,6 +688,8 @@ func (s *Server) handleMirrorMCP(w http.ResponseWriter, r *http.Request) {
 				}
 				c = toolCaller{asker: attention.Asker{MirrorHost: t.Host, MirrorSession: sid, Label: s.mirrorLabel(ctx, e)}, mirrorWindow: e.Window, mirrorTmuxSession: e.Session}
 			}
+			// Only ever makes the rule stricter (asksBeforeActing).
+			c.unproven = r.Header.Get(mirror.MCPUnprovenHeader) != ""
 			// 🔴 A HOST OFFICER INSTANCE FIRST (officer_host.go), on every call
 			// while a host officer is declared: a session bound to one runs only
 			// the instance's tools, as its agent row — never an operator power —

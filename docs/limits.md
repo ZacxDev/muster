@@ -19,7 +19,8 @@ mirror being a shell on its host are under [Deployment](#deployment) and
   view: the chat view refuses to type into a waiting prompt, and there is no
   one-tap approve ([sending-and-step-up.md](sending-and-step-up.md)).
 - **A Codex session's approvals and questions are answered in the terminal.** It
-  has a Rendered view, a waiting push and a place in Asks, but no ask tool
+  has a Rendered view, a waiting push and a place in Asks, and can ask you through
+  [muster's tools](mirroring.md#codex-and-musters-tools)
   ([mirroring.md](mirroring.md#codex-windows)). **Gemini CLI is a terminal view
   only**, with no waiting push.
 - **The message box sends to opencode and to Codex only on an opted-in host**
@@ -221,7 +222,10 @@ mirror being a shell on its host are under [Deployment](#deployment) and
     operator decision): the host's mirror token decides as you
     ([auth.md](auth.md#machine-credentials), the accepted risk there). On a
     host that starts agents for the chief they file a confirmation card for
-    your paired phone instead;
+    your paired phone instead. An opencode or Codex session's always does. That rule
+    stops a steered session's tool calls, not a program that runs commands as you: one
+    can read the machine's mirror token, or type into a Claude Code window
+    ([what still gets around it](attention.md#what-needs-your-tap));
   - a paired phone's signed action (its step-up key is the proof);
   - a personal access key (`mst_`) or the hook token answering an ask over the
     machine API. A key minted now needs a fresh sign-in; one that already

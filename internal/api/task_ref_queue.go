@@ -98,12 +98,23 @@ func confirmedRefWriteFrom(ctx context.Context) *notes.RefWrite {
 	return nil
 }
 
+// errTaskWentUpstream: a task an outside tracker took over while a write meant to
+// stay in muster was on its way.
+var errTaskWentUpstream = errors.New("the task belongs to an outside tracker now; nothing was written")
+
 // queueIfReference is THE decision: when task w.NoteID is a live reference, w
 // is queued for its plugin and queued is true; otherwise nothing is written
 // and the caller writes locally. The store's INSERT is itself conditional on
 // the row being a reference (notes.PGStore.EnqueueRefWrite), so there is no
 // read-then-write gap for a task to stop or start being one in.
 func (s *Server) queueIfReference(ctx context.Context, w notes.RefWrite) (notes.RefWrite, bool, error) {
+	if ctx.Value(localTaskOnlyKey{}) != nil {
+		// A write its session may only make inside muster (tapOnTaskWrite).
+		if n, err := s.ext.Notes.Get(ctx, w.NoteID); err != nil || n.IsReference() {
+			return notes.RefWrite{}, false, errors.Join(err, errTaskWentUpstream)
+		}
+		return notes.RefWrite{}, false, nil
+	}
 	o := refOriginFrom(ctx)
 	if w.Author == "" {
 		w.Author = o.Author

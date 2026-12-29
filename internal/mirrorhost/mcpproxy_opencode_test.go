@@ -332,11 +332,12 @@ func TestTheOpenCodeMarkerOpensNothingElse(t *testing.T) {
 	if up.n() != 0 {
 		t.Fatalf("an unmarked outsider reached muster %d time(s)", up.n())
 	}
-	// A Claude Code pane naming an opencode session in _meta AND sending the
-	// proxy's own upstream header itself: bound by its pane, as before.
+	// A Claude Code pane sending the proxy's own upstream header itself: bound by
+	// its pane, as before. (One naming an opencode session in _meta is refused:
+	// TestAnotherRuntimesCallWithoutItsMarkerIsRefused.)
 	cc := caller("%7")
 	cc[MCPAgentSessionHeader] = "opencode:ses_launch"
-	if w := postTo(t, p, "/mcp", cc, ocMusterCall("ses_launch")); w.Code != http.StatusOK {
+	if w := postTo(t, p, "/mcp", cc, proxyCall); w.Code != http.StatusOK {
 		t.Fatalf("a Claude Code call: %d %s", w.Code, w.Body)
 	}
 	r := up.calls[up.n()-1]
@@ -346,7 +347,7 @@ func TestTheOpenCodeMarkerOpensNothingElse(t *testing.T) {
 	}
 	// And one with no pane header in this tmux server is refused here, as before.
 	noPane := map[string]string{"Authorization": "Bearer " + proxySecret, MCPTmuxHeader: proxyTMUX}
-	if text := toolErrorText(t, postTo(t, p, "/mcp", noPane, ocMusterCall("ses_launch"))); !strings.Contains(text, "name the calling session: send "+MCPPaneHeader) {
+	if text := toolErrorText(t, postTo(t, p, "/mcp", noPane, proxyCall)); !strings.Contains(text, "name the calling session: send "+MCPPaneHeader) {
 		t.Fatalf("a call with no pane: %s", text)
 	}
 	if up.n() != 1 {

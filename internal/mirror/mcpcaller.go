@@ -26,6 +26,23 @@ import (
 // remembered between them.
 const MCPClientHeader = "X-Muster-Client"
 
+// MCPUnprovenHeader marks a tools/call that names a Claude Code session by its pane
+// and did not come from that session's process, as its host's kernel tells it
+// (internal/mirrorhost's mcpproxy_peer.go). muster then asks the owner where it
+// would not ask for Claude Code. A host that cannot check sends nothing.
+const MCPUnprovenHeader = "X-Muster-Caller-Unproven"
+
+// NamedCallRuntime is the runtime whose own MCP client a tools/call's params show it
+// came from, whatever its headers say: one naming a session in them.
+func NamedCallRuntime(params json.RawMessage) (RuntimeSpec, bool) {
+	for _, r := range runtimes {
+		if r.CallSession != nil && r.CallSession(params) != "" {
+			return r, true
+		}
+	}
+	return RuntimeSpec{}, false
+}
+
 // OpenCodeSessionMeta is the key opencode puts the calling session's id under
 // in every tools/call's params._meta (packages/core/src/mcp/client.ts at
 // 6ec5682): the one per-session signal it sends.

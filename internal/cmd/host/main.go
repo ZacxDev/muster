@@ -881,6 +881,11 @@ func startMCP(ctx context.Context, listen, secretFile string, backend mirrorhost
 	proxy.Secret = secret
 	proxy.Windows, _ = mirrorhost.WindowListerOf(backend)
 	proxy.Socket, _ = mirrorhost.ServerSocketOf(backend)
+	if _, err := os.Stat("/proc/net/tcp"); err == nil && e2eBackend == nil {
+		// Who calls is checked against the kernel (mcpproxy_peer.go); the browser
+		// suite's fake windows have no process.
+		proxy.Proc = "/proc"
+	}
 	if src := mirrorhost.OpenCodeSourceOf(backend); src != nil {
 		proxy.OpenCodeAncestors = src.Ancestors
 		proxy.OpenCodeDirectory = src.Directory

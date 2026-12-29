@@ -119,6 +119,11 @@ type RuntimeSpec struct {
 	// host's gated send, so only on a host that turned that on. Off, the session
 	// reads its answer with attention_wait.
 	Wakes bool
+	// ActsUnasked: its sessions run the tools that act for the owner without the
+	// owner's tap, on a machine the step-up gate does not cover (internal/api's
+	// session_tap.go). 🔴 false, the zero value, is the strict rule: every machine
+	// asks. A runtime gets the looser one only by the owner's decision.
+	ActsUnasked bool
 	// HostMenu: the host lists the commands of a window of it for the `/`
 	// menu; BuiltinMenu are commands every window of it offers. Neither: it
 	// has no menu (catalog_runtime.go).
@@ -164,7 +169,7 @@ var runtimes = []RuntimeSpec{
 	{
 		Name: RuntimeClaude, Kind: KindClaudeCode,
 		Caps:       Capabilities{View: true, Send: true, Prompts: true},
-		TurnErrors: true, LastMessage: true, QuestionTool: "AskUserQuestion", Wakes: true,
+		TurnErrors: true, LastMessage: true, QuestionTool: "AskUserQuestion", Wakes: true, ActsUnasked: true,
 		HostMenu: true, BuiltinMenu: BuiltinCommands,
 		// Its session is Window.ClaudeSession; a message naming none (a
 		// person's Send, an older row) goes as before.

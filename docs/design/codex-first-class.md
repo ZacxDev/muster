@@ -153,7 +153,10 @@ Each phase is its own pull request, with tests from synthetic session files
 
 - **One tool set.** opencode had a smaller one because its set was left to the
   owner to widen. The owner asked for parity: every runtime gets the same
-  tools, under the same step-up rules, but the few that could never work there.
+  tools, but the few that could never work there. The owner then decided that opencode
+  and Codex need a confirming tap, on every machine, for the tools that act for them
+  ([attention.md](../attention.md#what-needs-your-tap)); Claude Code keeps its rule. The
+  rule is a field of the runtime table (`RuntimeSpec.ActsUnasked`), strict by default.
 - **The session files, not the app server.** A TUI runs its own server inside
   its process and opens no socket, so an app-server client would see only
   sessions started for it. The files and `codex queue` reach every session.

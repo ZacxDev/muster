@@ -229,6 +229,9 @@ type toolCaller struct {
 	// hostStepUpGate gates its owner-authority tools whatever this muster's
 	// own officer registry says.
 	remote bool
+	// unproven: its host says the call did not come from the process of the
+	// Claude Code session it names (mirror.MCPUnprovenHeader).
+	unproven bool
 }
 
 // callerOfAgent is agent a as a tool caller.

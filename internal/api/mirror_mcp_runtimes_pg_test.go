@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/url"
 	"slices"
@@ -283,15 +282,22 @@ func TestAWaitThatNamesNoTimeEndsBeforeCodexGivesUp(t *testing.T) {
 }
 
 // TestACodexSessionAnswersAsTheOperatorAndIsNamed: an operator's tool called by a
-// Codex session does what it does for a Claude Code one, is recorded with the
+// Codex session, once its owner confirmed it, does what it does for a Claude Code
+// one, is recorded with the
 // session that did it, and is told to the asker as a Codex session's. An ask of
 // its own host is still refused.
 func TestACodexSessionAnswersAsTheOperatorAndIsNamed(t *testing.T) {
-	f := newCodexMirrorFixture(t)
+	f := newTapFixture(t)
 	ask := f.askAs(t, attention.Asker{MirrorHost: "laptop", MirrorSession: laptopSID, Label: "lap:1 @ laptop"}, "Deploy the importer?")
-	if text, isErr := f.as(t, asCodex(f.ws, cxHere), "attention_answer", map[string]any{"id": ask.ID, "answer": "tonight"}); isErr {
-		t.Fatalf("answer: %s", text)
+	confirmed := func(id int64, answer string) attention.Ask {
+		t.Helper()
+		text, _ := f.as(t, asCodex(f.ws, cxHere), "attention_answer", map[string]any{"id": id, "answer": answer})
+		if _, err := f.srv.answerAskFrom(asDevice(1), stepUpCardOf(t, text), hostDecisionConfirm, attention.AnswerSource{}); err != nil {
+			t.Fatal(err)
+		}
+		return f.askStatus(t, id)
 	}
+	confirmed(ask.ID, "tonight")
 	a := f.askStatus(t, ask.ID)
 	if a.Answer != "tonight" || a.AnsweredVia.Host != "ws" || a.AnsweredVia.Session != "codex:"+cxHere {
 		t.Fatalf("%+v", a)
@@ -306,38 +312,8 @@ func TestACodexSessionAnswersAsTheOperatorAndIsNamed(t *testing.T) {
 		t.Errorf("the asker's line: %+v, %v, %v", n, ok, err)
 	}
 	own := f.askAs(t, attention.Asker{MirrorHost: "ws", MirrorSession: "codex:" + cxHere, Label: "cx:1 @ ws"}, "Mine to answer?")
-	if text, isErr := f.as(t, asCodex(f.ws, cxHere), "attention_answer", map[string]any{"id": own.ID, "answer": "yes"}); !isErr {
-		t.Fatalf("a session answered an ask of its own host: %s", text)
-	}
-}
-
-// TestEveryRuntimesOwnerDecisionStillNeedsTheOwnersTap: on a machine the step-up
-// covers, a connector decision by an opencode or a Codex session decides nothing
-// and files a card; the phone's confirm then runs it once, as that session.
-func TestEveryRuntimesOwnerDecisionStillNeedsTheOwnersTap(t *testing.T) {
-	for name, c := range map[string]struct{ client, key string }{
-		"opencode": {"opencode", "opencode:ses_launch"}, "Codex": {"codex", "codex:" + cxHere},
-	} {
-		t.Run(name, func(t *testing.T) {
-			f := newCodexMirrorFixture(t)
-			declareHostOfficerOn(t, f.srv, 1, "ws")
-			id := f.request(t, f.opTok, "svc", "to read the widget API")
-			hdr := map[string]string{"Authorization": "Bearer " + f.ws, "X-Muster-Client": c.client, "X-Muster-Agent-Session": c.key}
-			text, _ := f.as(t, hdr, "connector_request_decide", map[string]any{"id": id, "decision": "approve"})
-			card := stepUpCardOf(t, text)
-			if g := f.grantRow(t, id); g.status != "pending" {
-				t.Fatalf("decided with no tap: %+v", g)
-			}
-			if _, err := f.srv.answerAskFrom(asUser(1), card, hostDecisionConfirm, attention.AnswerSource{}); !errors.Is(err, errHostDecisionNeedsPhone) {
-				t.Fatalf("a browser's answer to the card: %v", err)
-			}
-			if _, err := f.srv.answerAskFrom(asDevice(1), card, hostDecisionConfirm, attention.AnswerSource{}); err != nil {
-				t.Fatalf("the phone's confirm: %v", err)
-			}
-			if g := f.grantRow(t, id); g.status != "approved" || g.via != "mcp" || g.host != "ws" || g.session != c.key {
-				t.Fatalf("after the confirm: %+v", g)
-			}
-		})
+	if got := confirmed(own.ID, "yes"); got.Status != attention.Open {
+		t.Fatalf("a session answered an ask of its own host: %+v", got)
 	}
 }
 

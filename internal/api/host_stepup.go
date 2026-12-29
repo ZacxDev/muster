@@ -516,20 +516,28 @@ func (s *Server) stepUpCoverage(ctx context.Context, host string, c toolCaller) 
 // hostStepUpGate is the mirror door's gate, run on every call after the host
 // instance rule: an owner-authority tool from a machine that runs a host
 // officer, from a machine that starts agents for the chief (hostSpawnStepUp),
-// or from a remote caller, files a confirmation card and runs nothing (ok
+// from a remote caller, or from a session that asks before it acts on every
+// machine (session_tap.go, with its wider set of tools), files a confirmation card and runs nothing (ok
 // true, the tool's answer is the card); any other call is not the gate's (ok
 // false). Which window the call names plays no part.
 func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, name, args string) (string, bool) {
-	what, gated := hostStepUpTools[name]
+	asks := c.asksBeforeActing()
+	what, gated := stepUpAsks(name, asks)
 	if !gated {
 		return "", false
+	}
+	_, taskWrite := upstreamTaskTools[name]
+	if taskWrite {
+		if text, ok := s.tapOnTaskWrite(ctx, c, name, args); ok {
+			return text, true
+		}
 	}
 	p, _ := authz.From(ctx)
 	// A call the tool itself refuses as a session muster started for the
 	// chief files no card: the owner is never asked to confirm a call that
 	// could only be refused (ownersOwnSession runs again inside the tool).
 	own := s.ownersOwnSession(ctx, c)
-	if own == ownerAuthoritySpawned {
+	if own == ownerAuthoritySpawned && !taskWrite {
 		return toolErr("%s", own), true
 	}
 	// Nor for an officer_item_enqueue whose expect_session is not the bound
@@ -545,8 +553,15 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 		}
 	}
 	ids, spawn, covered := s.stepUpCoverage(ctx, host, c)
-	if !covered {
+	if !covered && !asks {
 		return "", false
+	}
+	if asks {
+		// 🔴 NOBODY TO CONFIRM IS A REFUSAL, never a card nobody can answer and
+		// never a call that runs.
+		if why := s.tapNobodyCanGive(ctx, c, name); why != "" {
+			return toolErr("%s", why), true
+		}
 	}
 	// Nor, on a machine the step-up covers, for an attention_answer to an open
 	// owner card from a caller the tool would otherwise take: the store refuses
@@ -581,7 +596,7 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 	// card confirmed (Route.AnsweredUnconfirmed): a task route's relay never
 	// queues such an answer upstream (relayTaskRoute).
 	if name == routeReplyToolName {
-		switch s.routeReplySpared(ctx, c, args, len(ids) > 0) {
+		switch s.routeReplySpared(ctx, c, args, len(ids) > 0 || asks) {
 		case routeSparedNoAgentRunning, routeSparedSessionRoute:
 			return "", false
 		case routeSparedBySwitch:
@@ -606,6 +621,12 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 	case spawn != "":
 		why = "This machine " + spawn + "; such an agent runs as the machine's user"
 		ids = []string{"none; it starts agents for the chief"}
+	case !c.remote && c.unproven:
+		why = "This call named a Claude Code session and did not come from it: another program on that machine made it"
+		ids = []string{"none"}
+	case !c.remote:
+		why = "muster asks you before " + aRuntimesSession(c.asker.MirrorSession) + " does this, on every machine"
+		ids = []string{"none"}
 	default:
 		why = "This call came from a host that is mirrored to another muster, so this one cannot tell whether that machine runs a host officer"
 		ids = []string{"unknown: mirrored elsewhere"}
@@ -618,7 +639,11 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 	// its face, the boilerplate in its Details. Its question is built from
 	// them (attention.Clean), the one text the push, the page and the
 	// phone's prompt read.
-	details := stepUpDetails(host, firstNonBlank(c.asker.Label, c.asker.MirrorSession), what, name, args, why)
+	say := stepUpDetailsWhy
+	if covered {
+		say = stepUpDetails
+	}
+	details := say(host, firstNonBlank(c.asker.Label, c.asker.MirrorSession), what, name, args, why)
 	card := s.stepUpCardFor(ctx, host, c, name, args, what, held, details)
 	// The session the call came from, as muster bound it (never the call's
 	// arguments): it is told how the owner settles the card
@@ -885,6 +910,12 @@ func (s *Server) runStepUpTool(ctx context.Context, host string, c toolCaller, n
 	}
 	if name == officerItemEnqueueTool {
 		return s.toolOfficerItemEnqueue(ctx, c, args)
+	}
+	if name == chiefRestartTool {
+		return s.toolChiefRestart(ctx, c, args)
+	}
+	if text, ok := s.sessionRouteToolCall(ctx, c, name, args); ok {
+		return text
 	}
 	if text, ok := s.dispatchPluginMessageRouteTool(ctx, c, name, args); ok {
 		return text

@@ -4,6 +4,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/ZacxDev/muster/internal/db"
 )
 
 // TestMigration0267SessionToolsEveryRuntime: at version 266 each CHECK that
@@ -87,6 +89,16 @@ func TestMigration0267SessionToolsEveryRuntime(t *testing.T) {
 	}
 	// A host never answers an ask of its own, whatever the runtime.
 	refused("after", "attention_asks_answered_via_check", "the ask's own host", answered("ws", codex))
+	// --rls-on re-applies 0043, which wrote one of them for Claude Code only: it runs
+	// over the rows above, and leaves the CHECK wide.
+	if err := db.RLSOn(ctx, pool); err != nil {
+		t.Fatalf("RLSOn: %v", err)
+	}
+	for _, c := range checks {
+		if err := c.write(codex); err != nil {
+			t.Errorf("after RLSOn, %s refused a Codex session: %v", c.check, err)
+		}
+	}
 	if _, err := pool.Exec(ctx, readMigration(t, "0267_session_tools_every_runtime.sql")); err != nil {
 		t.Fatalf("re-applying 0267: %v", err)
 	}
