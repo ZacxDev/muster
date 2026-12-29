@@ -616,6 +616,23 @@ func TestACodexOrOpenCodeWindowItsHostSendsToIsNudged(t *testing.T) {
 				if n := f.queuedRows(t); n != 1 {
 					t.Errorf("the same stop was nudged again: %d rows", n)
 				}
+				// Handed to the host, which confirms nothing: it may have arrived, so the
+				// same stop, no longer waiting on a queued row, is still not nudged again.
+				rt, _ := mirror.LookupRuntime(runtime)
+				f.mirror.v2.mu.Lock()
+				f.mirror.v2.pasteErr = &mirror.PasteRefusedError{Why: "not confirmed", Refusal: rt.Gated.Unconfirmed, Cause: mirror.ErrPasteUnconfirmed}
+				f.mirror.v2.mu.Unlock()
+				f.tick(t)
+				if it, err := f.queue.Get(asUser(authz.OperatorUserID), d.SendQueueID); err != nil || it.State != sendqueue.Failed || !it.MayHaveDelivered {
+					t.Fatalf("after the send: %+v, %v", it, err)
+				}
+				for range 3 {
+					f.pass(t)
+					f.tick(t)
+				}
+				if n, sent := f.queuedRows(t), len(f.pastes()); n != 1 || sent != 1 {
+					t.Errorf("a nudge that may have arrived: %d rows, handed over %d times", n, sent)
+				}
 			})
 		}
 	}
