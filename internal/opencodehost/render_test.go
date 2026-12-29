@@ -29,8 +29,8 @@ func kinds(ks []Keyed) string {
 }
 
 // TestRenderMapsEachMessageType is the mapping table: a prompt, the
-// assistant's text, its tool calls as NAME and TARGET only — never the input
-// JSON nor the output — and their results as ok or not; reasoning is never
+// assistant's text, its tool calls with their target and input, and their
+// results with their output (a failure's message first); reasoning is never
 // drawn; a failed turn is an error; opencode's own messages are notices; an
 // unknown type is a notice naming it, never the person's bubble.
 func TestRenderMapsEachMessageType(t *testing.T) {
@@ -43,10 +43,11 @@ func TestRenderMapsEachMessageType(t *testing.T) {
 			 "content":[{"type":"reasoning","text":"private chain of thought","state":{"reasoningDetails":[{"type":"x","data":"opaque"}]}},
 			            {"type":"text","text":"Listing them now."},
 			            {"type":"tool","id":"call_a","name":"shell","executed":false,"time":{"created":2},
-			             "state":{"status":"completed","input":{"command":"ls fixtures/\nrm -rf nothing","description":"list"},"content":[{"type":"text","text":"a.txt SECRET-OUTPUT"}]}},
+			             "state":{"status":"completed","input":{"command":"ls fixtures/\nrm -rf nothing","description":"list"},"content":[{"type":"text","text":"a.txt"}]}},
 			            {"type":"tool","id":"call_b","name":"read","time":{"created":2},
 			             "state":{"status":"error","input":{"filePath":"/srv/fixture/b.txt"},"error":{"message":"no such file"},"content":[{"type":"text","text":"x"}]}}]}`,
-			"t1=text:Listing them now.@ | c:call_a=tool_call:shell@ls fixtures/ | r:call_a=tool_result:@ | c:call_b=tool_call:read@/srv/fixture/b.txt | r:call_b=tool_result:@"},
+			"t1=text:Listing them now.@ | c:call_a=tool_call:shell@ls fixtures/" + `{"command":"ls fixtures/\nrm -rf nothing","description":"list"}` +
+				" | r:call_a=tool_result:@a.txt | c:call_b=tool_call:read@/srv/fixture/b.txt" + `{"filePath":"/srv/fixture/b.txt"}` + " | r:call_b=tool_result:@no such file\nx"},
 		{"assistant, error finish", `{"id":"msg_3","type":"assistant","finish":"error","error":{"type":"api","message":"rate limited"},"time":{"created":1,"completed":2},"content":[]}`,
 			"e=error:rate limited@"},
 		{"idle, failed", `{"id":"msg_4","type":"idle","outcome":"failed","time":{"created":1}}`, "i=error:The turn failed.@"},
@@ -71,7 +72,7 @@ func TestRenderMapsEachMessageType(t *testing.T) {
 		if got != c.want {
 			t.Errorf("%s:\n got %s\nwant %s", c.name, got, c.want)
 		}
-		for _, leak := range []string{"private chain of thought", "opaque", "SECRET-OUTPUT", `"command"`, "rm -rf"} {
+		for _, leak := range []string{"private chain of thought", "opaque"} {
 			if strings.Contains(got, leak) {
 				t.Errorf("%s: %q is drawn: %s", c.name, leak, got)
 			}

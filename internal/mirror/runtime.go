@@ -87,6 +87,11 @@ type RuntimeSpec struct {
 	// written for, "" none) to window w of it, nil when it may go. nil: its
 	// messages are never pinned.
 	ShownRefusal func(w Window, shown string) error
+	// HostMenu: the host lists the commands of a window of it for the `/`
+	// menu; BuiltinMenu are commands every window of it offers. Neither: it
+	// has no menu (catalog_runtime.go).
+	HostMenu    bool
+	BuiltinMenu []CatalogEntry
 }
 
 // RuntimeOpenCode: opencode v2 (docs/design/opencode.md). A host whose pane
@@ -110,6 +115,7 @@ var runtimes = []RuntimeSpec{
 		Name: RuntimeClaude, Kind: KindClaudeCode,
 		Caps:       Capabilities{View: true, Send: true, Prompts: true},
 		TurnErrors: true,
+		HostMenu:   true, BuiltinMenu: BuiltinCommands,
 		// Its session is Window.ClaudeSession; a message naming none (a
 		// person's Send, an older row) goes as before.
 		ShownRefusal: func(w Window, shown string) error { return claudeShownSessionCheck(shown, w.ClaudeSession) },
@@ -118,6 +124,7 @@ var runtimes = []RuntimeSpec{
 		Name: RuntimeOpenCode, Kind: KindOpenCode,
 		Caps:   Capabilities{View: true, Send: true, Prompts: true},
 		OnWire: true, KeyPrefix: RuntimeOpenCode + ":", ViewNeedsSession: true, TurnErrors: true,
+		HostMenu: true,
 		// It answers asks (OpenCodeAnswer), and sends through its API
 		// (OpenCodeSend), never keys.
 		Answers:      func(m Msg) bool { return m.OpenCodeAnswer },

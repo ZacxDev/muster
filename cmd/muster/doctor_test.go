@@ -56,6 +56,7 @@ type fakeSystem struct {
 	tmuxV     string // `tmux -V`'s stdout; "" = "tmux 3.4\n"
 	qrencode  bool
 	claude    bool   // a `claude` on PATH
+	opencode  string // `opencode --version`'s stdout; "" = no `opencode` on PATH
 	who       string // `who`'s stdout (this user is "me")
 	whoErr    bool   // ... and whether it fails
 
@@ -88,6 +89,8 @@ func (f *fakeSystem) sys() doctorSystem {
 				return "/usr/bin/qrencode", nil
 			case name == "claude" && f.claude:
 				return "/usr/bin/claude", nil
+			case name == "opencode" && f.opencode != "":
+				return "/usr/bin/opencode", nil
 			case name == "systemctl" && !f.noSystemctl:
 				return "/usr/bin/systemctl", nil
 			}
@@ -109,6 +112,8 @@ func (f *fakeSystem) sys() doctorSystem {
 					return "", errors.New("exit status 113")
 				}
 				return f.launchctl, nil
+			case "/usr/bin/opencode":
+				return f.opencode + "\n", nil
 			case "/usr/bin/tmux":
 				if f.tmuxV != "" {
 					return f.tmuxV, nil
@@ -424,7 +429,9 @@ type doctorOpts struct {
 	// attemptCode, when set, is written where muster-mirror leaves its
 	// attempt code (internal/mirrorpath's default, under XDG_CONFIG_HOME).
 	attemptCode string
-	extra       []string
+	// prepare, when set, adds to the test's home directory before the run.
+	prepare func(home string)
+	extra   []string
 	// stdout and stderr, when set, are the streams instead of buffers (the
 	// result's stdout/stderr are then empty: the caller reads its files).
 	stdout, stderr io.Writer
@@ -550,6 +557,9 @@ func runDoctorAgainst(t *testing.T, m *fakeMuster, fs *fakeSystem, o doctorOpts)
 			_ = os.WriteFile(filepath.Join(dir, ".claude", "settings.json"),
 				[]byte(`{"hooks":{"PreToolUse":[{"matcher":`+strconv.Quote(m)+`,"hooks":[{"type":"command","command":"muster-mirror ask","timeout":10}]}]}}`), 0o600)
 		}
+	}
+	if o.prepare != nil {
+		o.prepare(dir)
 	}
 	args = append(args, "--mirror-env", mirrorEnv)
 	args = append(args, o.extra...)

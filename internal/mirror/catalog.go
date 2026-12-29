@@ -13,8 +13,9 @@ import (
 )
 
 // THE COMPOSER'S MENU CATALOG: what a mirrored window's message bar offers when
-// `/` is typed — the Claude Code commands and skills that window's pane can run
-// (the host's user-level, plugin and PROJECT `.claude/` sources).
+// `/` is typed — the commands that window's pane can run: Claude Code's
+// commands and skills (the host's user-level, plugin and PROJECT `.claude/`
+// sources), or another runtime's own list (catalog_runtime.go).
 //
 // 🔴 IT IS A REQUEST, NOT A FIELD OF THE WINDOW LIST. The window list travels in
 // ONE message whose worst case already measures 97% of MaxFrame
@@ -72,6 +73,9 @@ const (
 	SourceUser    = "user"
 	SourcePlugin  = "plugin"
 	SourceBuiltin = "builtin"
+	// SourceRuntime: the runtime's own list, read from the runtime itself
+	// (opencode's server), which does not say where each command came from.
+	SourceRuntime = "runtime"
 )
 
 // The kinds of a command (CatalogEntry.Kind).
@@ -86,7 +90,8 @@ type CatalogEntry struct {
 	Name string `json:"name"`
 	// Description is what the entry says it does; "" for none.
 	Description string `json:"description,omitempty"`
-	// Source is SourceProject, SourceUser, SourcePlugin or SourceBuiltin.
+	// Source is SourceProject, SourceUser, SourcePlugin, SourceBuiltin
+	// or SourceRuntime.
 	Source string `json:"source"`
 	// Kind is KindCommand or KindSkill.
 	Kind string `json:"kind"`
@@ -95,6 +100,9 @@ type CatalogEntry struct {
 // Catalog is one window's menu: its commands.
 type Catalog struct {
 	Commands []CatalogEntry `json:"commands,omitempty"`
+	// Runtime is the runtime whose commands these are; "" for Claude Code's,
+	// and from every host that predates it (catalog_runtime.go).
+	Runtime string `json:"runtime,omitempty"`
 	// Truncated: something was dropped to stay within the bounds.
 	Truncated bool `json:"truncated,omitempty"`
 }
@@ -154,6 +162,8 @@ func sourceRank(s string) int {
 		return 2
 	case SourceBuiltin:
 		return 3
+	case SourceRuntime:
+		return 4
 	}
 	return -1
 }
@@ -163,7 +173,7 @@ func sourceRank(s string) int {
 //
 //   - a command with an invalid name, an unknown source or kind is dropped; a
 //     name defined twice is kept ONCE, by the first source in project, user,
-//     plugin, built-in order (and within one source the first as given);
+//     plugin, built-in, runtime order (and within one source the first as given);
 //   - every description is CleanText'd to MaxCatalogDescription;
 //   - commands are sorted by name and the count is capped;
 //   - finally the whole is cut to MaxCatalogBytes ENCODED; entries past the
@@ -172,6 +182,12 @@ func sourceRank(s string) int {
 // Truncated says anything was dropped for a bound (not for being invalid).
 func NormalizeCatalog(c Catalog) Catalog {
 	out := Catalog{Truncated: c.Truncated}
+	if _, ok := LookupRuntime(c.Runtime); ok {
+		out.Runtime = c.Runtime
+	} else if c.Runtime != "" {
+		// A runtime this muster does not know: nothing it could show.
+		return Catalog{}
+	}
 	cmds := make([]CatalogEntry, 0, len(c.Commands))
 	for _, e := range c.Commands {
 		if !ValidCatalogName(e.Name) || sourceRank(e.Source) < 0 || (e.Kind != KindCommand && e.Kind != KindSkill) {
@@ -214,16 +230,8 @@ func NormalizeCatalog(c Catalog) Catalog {
 	return out
 }
 
-// MergeBuiltins is the menu muster offers for a window: the host's catalog with
-// Claude Code's built-in commands added (a host-defined name shadows a built-in,
-// as in Claude Code), normalised.
-func MergeBuiltins(c Catalog) Catalog {
-	all := Catalog{Commands: append(append([]CatalogEntry(nil), c.Commands...), BuiltinCommands...), Truncated: c.Truncated}
-	return NormalizeCatalog(all)
-}
-
 // BuiltinCommands are the Claude Code built-in commands the composer offers on
-// every window, whatever its host reports — the whole menu for a host whose
+// every Claude Code window, whatever its host reports — the whole menu for a host whose
 // muster-mirror predates the catalog. Names and descriptions as Claude Code
 // 2.1.289's own `/` menu lists them (/init and /security-review are its bundled
 // skills, listed in the same menu).

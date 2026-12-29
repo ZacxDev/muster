@@ -281,7 +281,16 @@ prints them with `docker compose exec muster /muster-server show-secret ui-passw
 | `ask-hook` | Claude Code runs `muster-mirror ask` before `AskUserQuestion` (ask cards; the hook's matcher is a regular expression, so `AskUserQuestion\|Bash` counts). A hook that wraps `muster-mirror ask` (runs it itself) passes when `muster-mirror ask` ran in the last 14 days, by the time it leaves in `$XDG_STATE_HOME/muster-mirror/ask-last-run` (else `~/.local/state/…`); without that run it is a SKIP saying the cards are unconfirmed. Absent is a SKIP with the hook to add | `~/.claude/settings.json`, that stamp |
 | `usage-ping` | informational, PASS whether on or off: whether this machine's `muster-mirror` sends the [anonymous usage ping](usage-ping.md), and why not when off (`MUSTER_MIRROR_USAGE_PING=off`, `DO_NOT_TRACK`). It is read from the mirror's settings file only, so a `DO_NOT_TRACK` set elsewhere in its service's environment is not seen. No settings file is a SKIP. The server's own usage ping is its `usage-ping` line in the features list below the checks | this machine's muster-mirror settings |
 | `error-reports` | informational, PASS whether on or off: whether the server sends its [error log](errors.md) to an intake (`MUSTER_ERROR_REPORT_URL`). Off, the line OFFERS it, with exactly what would be sent; on, it names the intake's host and when the last report succeeded, or why the last one failed. A server that predates it is a SKIP | the server's report |
+| `opencode` | opencode is installed here, version 2 or later | `opencode --version` (on PATH, or in `~/.opencode/bin`) |
+| `opencode-pair` | `muster-mirror opencode-pair` has been run ([mirroring.md](mirroring.md#opencodes-token-muster-mirror-opencode-pair)): the token file is there, only this user can read it, and the opencode server accepts the token. A token that expired, is about to with no renewal, or was refused is a FAIL, as is a server that does not answer | the token file (`MUSTER_MIRROR_OPENCODE_TOKEN_FILE` in the settings, else `~/.muster/opencode-token`); `GET /api/info` on that server, on this machine only |
+| `opencode-send` | muster may [send to opencode](mirroring.md#sending-to-opencode) here. Off is a SKIP: it is a choice. On without `MUSTER_MIRROR_INTERACTIVE` is a FAIL, because nothing is then sent | this machine's muster-mirror settings |
+| `opencode-mcp` | opencode's config names `muster-mirror`'s endpoint, turned on, with its secret and `X-Muster-Client: opencode` ([attention.md](attention.md#mirrored-opencode-sessions)), so its sessions have muster's tools. The fix prints the entry to add. Only the user config and this directory's are read, not a parent directory's | `~/.config/opencode/opencode.json(c)`, `./opencode.json(c)`, `./.opencode/opencode.json(c)` |
 
+- **The `opencode` checks** appear only on a machine that has opencode, or some
+  of muster's setup for it; anywhere else there is no line for them. With
+  opencode installed and none of that setup, what is missing is a SKIP naming
+  the step that turns it on. Once a token file is there, or sending is on, it
+  is a FAIL.
 - **Feature off:** a route whose feature is off on the server (session routing for
   `route reply`, plugins for `plugins retry`, …) answers a typed 404, and the CLI
   prints `feature <id> is disabled on this server — enable with: …` and exits 12.
