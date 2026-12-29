@@ -92,6 +92,12 @@ func TestACodexDispatchTakesItsSessionFromItsOwnWindow(t *testing.T) {
 	if r := f.row(t, id); r.Status != plugins.HostDispatchRunning || r.AgentSession != "" {
 		t.Fatalf("at its startup screen: %+v", r)
 	}
+	for window, wait := range map[string]bool{own.ID: true, forged.ID: false} {
+		got := f.srv.toolHostReportDone(f.asOwner, "host-golf", cxHere, window, `{"summary":"x"}`)
+		if strings.Contains(got, "try again in a few seconds") != wait || strings.Contains(got, `"ok":true`) {
+			t.Errorf("a done from window %s before its row names a session: %s", window, got)
+		}
+	}
 	own.AgentSession, own.Status, own.StatusSince, own.AgentBind = cxHere, "busy", 5, "verified"
 	list(forged, own)
 	if r := f.row(t, id); r.AgentSession != cxHere {

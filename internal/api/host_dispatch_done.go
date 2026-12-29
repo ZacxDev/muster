@@ -74,12 +74,16 @@ func (s *Server) callerHostDispatch(ctx context.Context, host, sid, window strin
 	return h, nil
 }
 
-// tagsDispatch reports whether host lists window as one started for a dispatch. A
-// quick agent can call before its row names its session (mirror.SpawnSpec.
-// NamesSessionLate).
-func (s *Server) tagsDispatch(ctx context.Context, host, window string) bool {
+// awaitsItsSession reports whether window of host is tagged with a dispatch of that
+// host's that names no session yet: a quick agent can call before it does. It binds
+// nothing; a tag on any other window reads as none.
+func (s *Server) awaitsItsSession(ctx context.Context, st hostDispatchStore, host, window string) bool {
 	h, ok := s.hostView(ctx, host)
-	return ok && windowDispatch(h, window) > 0
+	if !ok || windowDispatch(h, window) <= 0 {
+		return false
+	}
+	r, err := st.HostDispatchByID(ctx, windowDispatch(h, window))
+	return err == nil && r.Host == host && r.AgentSession == "" && r.Status != plugins.HostDispatchEnded && (r.Window == "" || r.Window == window)
 }
 
 // hostDoneSummary is the summary as recorded and pushed: its first line, cut
@@ -111,7 +115,7 @@ func (s *Server) toolHostReportDone(ctx context.Context, host, sid, window, argu
 	}
 	h, err := s.callerHostDispatch(ctx, host, sid, window)
 	if errors.Is(err, plugins.ErrHostDispatchNotFound) {
-		if s.tagsDispatch(ctx, host, window) {
+		if s.awaitsItsSession(ctx, st, host, window) {
 			return toolErr("muster has not recorded this session as the one it started here yet; try again in a few seconds")
 		}
 		return toolJSON(map[string]any{"ok": false, "next": hostReportDoneNotDispatched})
