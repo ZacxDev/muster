@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/mirror"
 )
 
 // ---------------------------------------------------------------------------
@@ -44,7 +45,7 @@ type HostChief struct {
 	// none.
 	SpawnID int64
 	// Runtime is what the chief was started as, and is started as again
-	// (mirror.SpawnRuntime…, migration 0268); "" with no host.
+	// (mirror.SpawnRuntime…, migration 0268); "" with no host. Read through startedAs.
 	Runtime string
 	// Window and Session are what the host's reply named: the tmux window id
 	// and the conversation's session key (mirror.SpawnSessionKey: for Claude Code
@@ -55,6 +56,18 @@ type HostChief struct {
 	Refusal string
 	// SpawnedAt is when the spawn was recorded (zero for none).
 	SpawnedAt time.Time
+}
+
+// startedAs is h with the Runtime its conversation is of. 🔴 THE SESSION KEY WINS over the
+// stored runtime: a server from before migration 0268 (a rollback) starts the chief as
+// Claude Code and records its conversation without touching that column, and a chief read
+// as the wrong runtime has no tools and takes no turn. Until a conversation is recorded
+// the column is all there is.
+func (h HostChief) startedAs() HostChief {
+	if h.Session != "" {
+		h.Runtime = mirror.RuntimeOfKey(h.Session)
+	}
+	return h
 }
 
 // MaxRefusal bounds a stored refusal, in runes (the column's CHECK).
@@ -128,7 +141,7 @@ func (p *PG) HostChief(ctx context.Context, owner int64) (HostChief, error) {
 	if at != nil {
 		h.SpawnedAt = *at
 	}
-	return h, nil
+	return h.startedAs(), nil
 }
 
 // BeginChiefSpawn implements HostStore. A user with no row yet gets one that
@@ -231,7 +244,7 @@ func (m *MemHost) HostChief(ctx context.Context, owner int64) (HostChief, error)
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.rows[owner], nil
+	return m.rows[owner].startedAs(), nil
 }
 
 // BeginChiefSpawn implements HostStore.

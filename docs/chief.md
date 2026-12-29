@@ -358,7 +358,9 @@ questions it is given, its restart. What differs:
 - **Only its own Codex is the chief.** On Linux the machine checks that a call comes from the
   Codex in that window, not just from something that names it.
 - **Codex's own sandbox stays on**, also where your own Codex runs without one, unless that
-  machine turned it off for the Codex it starts (`-agent-spawn-codex-no-sandbox`). A command that needs more waits for
+  machine turned it off for the Codex it starts (`-agent-spawn-codex-no-sandbox`). Where your
+  Codex settings leave muster unsure of it (a permission profile that can write everywhere, say),
+  the chief is not started, and Account → Chief says which setting. A command that needs more waits for
   [your Allow](mirroring.md#approving-codexs-commands-from-muster).
 - **Its tool servers are muster's alone**, as Claude Code's are. Codex has no switch for that, so
   muster-mirror asks it which ones it would load, turns the others off for the chief, turns

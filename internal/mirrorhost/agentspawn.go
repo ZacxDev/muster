@@ -1572,7 +1572,7 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 	claude := !opencode && !codex
 	var bin string
 	var oc *openCodeSpawn
-	var codexTools, codexCmd []string
+	var codexTools, codexCmd, codexSandbox []string
 	kind, _ := mirror.SpawnKindOf(req.Prompt)
 	switch {
 	case opencode:
@@ -1595,7 +1595,15 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 		}
 		codexCmd = []string{bin}
 		if kind != mirror.SpawnKindAgent {
-			codexCmd = append(codexCmd, codexNoDaemon)
+			// 🔴 THE CONFIGURATION THIS HOST READ IS THE ONE THE WINDOW RUNS WITH, whatever
+			// the login shell's profile says: its sandbox and its servers were judged by it.
+			codexCmd = []string{codexEnvCommand, "CODEX_HOME=" + c.codexHome(), bin, codexNoDaemon}
+			if !sc.CodexNoSandbox {
+				if codexSandbox, err = codexStandingSandbox(c.codexHome(), codexSystemDir); err != nil {
+					c.log.Printf("muster-mirror: spawn for dispatch %d: %v", dispatch, err)
+					return mirror.AgentSpawned{}, refuseSpawn(mirror.SpawnUnavailable, "%s", err)
+				}
+			}
 		}
 		// muster's server alone, as Claude Code's --strict-mcp-config: the chief
 		// always, an officer unless its type grants the full context, and, as
@@ -1605,9 +1613,6 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 				c.log.Printf("muster-mirror: spawn for dispatch %d: %v", dispatch, err)
 				return mirror.AgentSpawned{}, refuseSpawn(mirror.SpawnUnavailable, "%s", errCodexServers)
 			}
-			// The configuration that was asked is the one the window reads, whatever
-			// the login shell's profile says.
-			codexCmd = append([]string{codexEnvCommand, "CODEX_HOME=" + c.codexHome()}, codexCmd...)
 		}
 	default:
 		if bin, err = c.claudeBinary(ctx); err != nil {
@@ -1839,10 +1844,7 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 			trust = codexTrust("untrusted", dirs...)
 			warning = strings.TrimPrefix(warning+"; "+codexAsksFirst, "; ")
 		}
-		limits := codexLimits(c.codexHome(), codexSystemDir, !own)
-		if kind != mirror.SpawnKindAgent {
-			limits = codexStandingLimits(limits, c.codexHome(), codexSystemDir)
-		}
+		limits := append(codexLimits(c.codexHome(), codexSystemDir, !own), codexSandbox...)
 		argv = codexSpawnArgv(shell, promptFile, codexCmd, trust, codexTools, limits, sc.CodexNoSandbox)
 	}
 	if tokenFile != "" {

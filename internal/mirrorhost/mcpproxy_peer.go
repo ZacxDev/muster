@@ -35,7 +35,8 @@ import (
 // into a Claude Code window, or runs inside it, IS that session as far as anything
 // here can tell. Where there is no /proc (macOS) nothing is checked.
 
-// peerClaim is whether a caller is in the Claude Code process its pane header names.
+// peerClaim is whether a call came from the process it is taken for: the Claude Code its
+// pane header names, or the Codex of the window showing the thread it names.
 type peerClaim int
 
 const (
