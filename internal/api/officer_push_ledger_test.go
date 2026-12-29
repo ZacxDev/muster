@@ -53,7 +53,7 @@ var officerRouted = map[string]string{
 	"officer_autorestart.go Server.officerAutoRestartNotice -> goNotify": string(officerPushRestartHeld),
 	"connectors.go Server.onConnectorRequested -> goNotifyOrdered":       string(officerPushConnectorRequest),
 	"page_tools.go Server.pagePublished -> pushTask":                     string(officerPushPagePublished),
-	"page_tools.go Server.pageShareAuto -> pushTask":                     string(officerPushPageShared),
+	"page_tools.go Server.pageLinkHanded -> pushTask":                    string(officerPushPageShared),
 	"notify_owner.go Server.pageUpdated -> pushTask":                     string(officerPushPageUpdated),
 	"notify_owner.go Server.toolNotifyOwner -> goNotify":                 string(officerPushNotifyOwner),
 	"officer_card.go Server.officerCardFiled -> attentionNotify":         string(officerPushDispatchCard),

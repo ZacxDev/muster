@@ -1,6 +1,7 @@
 package mirrorhost
 
 import (
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,30 +18,36 @@ import (
 
 const peerURLEnv = "MUSTER_TEST_PEER_URL"
 
-// TestPeerHelper is not a test: started by the ones below, it makes one Claude Code
-// call to peerURLEnv, naming pane %7.
-func TestPeerHelper(t *testing.T) {
+// This test binary, started by a test below with peerURLEnv set, makes one Claude Code
+// call to that address and exits, running no test. An init, not a test that skips when
+// it is not the helper (CI refuses skips) nor a TestMain (the tmuxit build has one).
+func init() {
 	url := os.Getenv(peerURLEnv)
 	if url == "" {
-		t.Skip("a helper of the tests below")
+		return
 	}
-	peerCall(t, url)
+	if err := peerCall(url); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	os.Exit(0)
 }
 
-func peerCall(t *testing.T, url string) {
-	t.Helper()
+// peerCall makes one Claude Code call to url, naming pane %7.
+func peerCall(url string) error {
 	req, _ := http.NewRequest(http.MethodPost, url+"/mcp", strings.NewReader(proxyCall))
 	for k, v := range attachCaller {
 		req.Header.Set(k, v)
 	}
 	resp, err := (&http.Client{Transport: &http.Transport{}}).Do(req)
 	if err != nil {
-		t.Fatal(err)
+		return err
 	}
 	defer resp.Body.Close()
 	if b, _ := io.ReadAll(resp.Body); resp.StatusCode != http.StatusOK || strings.Contains(string(b), `"isError":true`) {
-		t.Fatalf("%d %s", resp.StatusCode, b)
+		return fmt.Errorf("%d %s", resp.StatusCode, b)
 	}
+	return nil
 }
 
 // TestAPaneHeaderAloneDoesNotMakeACallerClaudeCode: a call naming a Claude Code pane
@@ -57,7 +64,7 @@ func TestAPaneHeaderAloneDoesNotMakeACallerClaudeCode(t *testing.T) {
 	t.Cleanup(func() { _ = other.Process.Kill(); _ = other.Wait() })
 	child := func(argv0 string) func(string) {
 		return func(url string) {
-			cmd := exec.Command(os.Args[0], "-test.run=^TestPeerHelper$")
+			cmd := exec.Command(os.Args[0])
 			cmd.Args[0] = argv0
 			cmd.Env = append(os.Environ(), peerURLEnv+"="+url)
 			if out, err := cmd.CombinedOutput(); err != nil {
@@ -65,7 +72,11 @@ func TestAPaneHeaderAloneDoesNotMakeACallerClaudeCode(t *testing.T) {
 			}
 		}
 	}
-	self := func(url string) { peerCall(t, url) }
+	self := func(url string) {
+		if err := peerCall(url); err != nil {
+			t.Fatal(err)
+		}
+	}
 	for name, c := range map[string]struct {
 		proc     string
 		pid      int // the pane's Claude Code
@@ -137,5 +148,50 @@ func TestAnAddressAsTheKernelWritesIt(t *testing.T) {
 	}
 	if got := socketInode(dir, "127.0.0.1:54322", "127.0.0.1:47951"); got != "" {
 		t.Errorf("a connection that is not there is %q", got)
+	}
+}
+
+// TestAnotherInstanceIsToldTheCallerIsUnproven: a call that names a Claude Code pane and
+// did not come from its process says so to a second muster too, which cannot check it.
+// The pane's own process is not marked there.
+func TestAnotherInstanceIsToldTheCallerIsUnproven(t *testing.T) {
+	if _, err := os.Stat("/proc/net/tcp"); err != nil {
+		t.Skip("no /proc on this system: nothing is checked there")
+	}
+	list := tool("agents_list", "q")
+	primary := newFakeInstance(t, []map[string]any{list}, []map[string]any{list}, true)
+	la := newFakeInstance(t, nil, []map[string]any{list}, true)
+	p := proxyFor(primary.srv.URL)
+	p.Primary, p.Proc = "default", "/proc"
+	p.Extras = []MCPInstance{{Name: "la", URL: la.srv.URL, Token: laToken}}
+	front := httptest.NewServer(p)
+	defer front.Close()
+	post := func(body string) string {
+		t.Helper()
+		req, _ := http.NewRequest(http.MethodPost, front.URL+"/mcp", strings.NewReader(body))
+		for k, v := range attachCaller {
+			req.Header.Set(k, v)
+		}
+		resp, err := (&http.Client{Transport: &http.Transport{}}).Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return string(b)
+	}
+	post(listBody)
+	for pid, want := range map[int]string{os.Getpid(): "", 0: "1"} {
+		p.Windows = listed{{Session: "work", ID: "@1", Pane: "%7", Claude: &ClaudePane{Pane: "%7", Gen: proxySID, PID: pid}}}
+		before := len(la.calls())
+		out := post(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"agents_list","arguments":{"instance":"la"}}}`)
+		calls := la.calls()
+		if len(calls) != before+1 {
+			t.Fatalf("pid %d: la got %d calls: %s", pid, len(calls)-before, out)
+		}
+		h := calls[before].Header
+		if h.Get("X-Muster-Caller-Unproven") != want || h.Get(MCPRemoteSessionHeader) != proxySID {
+			t.Errorf("pid %d: la saw unproven %q as %q, want %q", pid, h.Get("X-Muster-Caller-Unproven"), h.Get(MCPRemoteSessionHeader), want)
+		}
 	}
 }
