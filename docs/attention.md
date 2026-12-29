@@ -1788,14 +1788,18 @@ session is asked only on a machine that rule covers, as before.
 | opencode or Codex calls | Your tap |
 |---|---|
 | `attention_answer`, `connector_request_decide`, `plugin_draft_decide`, `plugin_draft_retry`, `plugin_outbound_batch_decide`, `plugin_content_set_decide`, `plugin_request_decide`, `plugin_message_route`, `dispatch_approve`, `agent_destroy`, `officer_item_enqueue`, `session_route`, `chief_restart`, `plugin_content_entry_veto`, `plugin_content_set_suspend`, `plugin_content_template_suspend` | **always** |
-| `route_reply` | when the answer **can leave muster**: to an outside sender, or as a comment on a task an outside tracker owns. None for one of your own sessions' request; none for an answer that stays in muster, while your switch *Let sessions answer routed requests without confirming* is on |
-| `task_comment`, `task_set_status` | on a task **an outside tracker owns**, because the write is passed on to it; none on muster's own tasks |
-| The rest: its asks and waits, `chief_ask`, `track_task`, `notify_owner`, `agent_report_done`, `task_attach`, its pages (a public link keeps [its own rule](pages.md)), previews, `dispatch_request` (it starts nothing), and every read | none |
+| `route_reply` | when the answer **can leave muster**: to an outside sender, or as a comment on a task an outside tracker owns. A caller muster could not identify always needs it. None for one of your own sessions' request; none for an answer that stays in muster, while your switch *Let sessions answer routed requests without confirming* is on |
+| `task_comment`, `task_set_status` | on a task **an outside tracker owns**, because the write is passed on to it (the card names the task and the tracker from muster's own record); none on muster's own tasks |
+| `page_share_request` | for every **new public link**, whatever your sharing setting says: you get the [link's own card](pages.md#when-an-agent-shares). None for a link you made live yourself, while that setting is on and the machine is not one the rule above covers |
+| The rest: its asks and waits, `chief_ask`, `track_task`, `notify_owner`, `agent_report_done`, `task_attach`, the other tools for its own pages (a change to a page you already shared shows on its link), previews, `dispatch_request` (it starts nothing), and every read | none |
 
 One exception, as on a covered machine: declining a *Start this agent?* card with its
-own refusal option is recorded at once, since it starts nothing. With nobody to
-confirm (no paired phone that can, and no passkeys on the server), such a call is
-refused, saying so. A runtime muster learns later follows this rule unless you decide
+own refusal option is recorded at once, since it starts nothing. 🔴 **With no paired
+phone that can confirm and no passkeys on the server, every opencode or Codex call that
+needs your tap is refused**, saying so, on every machine: pair a phone, or do it yourself in muster (a
+link's card is the exception: you can answer it in muster). `plugin_draft_retry` is
+refused, with no card, unless you approved that draft and its last try failed having
+sent nothing. A runtime muster learns later follows this rule unless you decide
 otherwise, and so does a new tool.
 
 **Who is calling** is muster's own reading, not the call's word:
@@ -1804,8 +1808,13 @@ otherwise, and so does a new tool.
   One that arrives **without** its `X-Muster-Client` header is refused, never taken for
   the Claude Code window its other headers may name.
 - A call that names a **Claude Code** window is checked on Linux against the kernel: the
-  connection must come from that window's Claude Code or something it started, and not
-  from an opencode or Codex under it. Any other gets the strict rule above.
+  connection must come from that window's Claude Code or a process still under it, and
+  not from an opencode or Codex under it. Any other call is **not confirmed**:
+  - it gets the strict rule above, and its card opens by saying muster could not confirm
+    who asks. The session it names is not told the outcome;
+  - it is never served as your chief or as a host officer: those tools are refused
+    outright, with no card;
+  - its `route_reply` always needs your tap.
 
 🔴 **What still gets around it.** This stops a steered session's tool calls. It does not
 stop a program that runs commands as you, which an opencode or Codex session does
@@ -1817,8 +1826,12 @@ unless it is sandboxed. Such a program can:
 - on **macOS**, name a Claude Code window with the endpoint's secret: nothing is checked
   there. A `muster-mirror` older than this checks nothing either.
 
-A Claude Code that reaches the endpoint through a local HTTP proxy is not recognised, so
-it is asked too: exempt `127.0.0.1` from the proxy.
+**A real Claude Code can fail the check too**, and then all of the above applies to it:
+
+- one that reaches the endpoint through a local HTTP proxy. A chief or a host officer on
+  that machine loses its own tools until you exempt `127.0.0.1` from the proxy;
+- a program it started that has since left its process tree (a daemon, or a command
+  detached with `setsid` or `nohup` whose parent has ended).
 
 A `muster-mirror` or muster that predates Codex here answers it with no tools.
 

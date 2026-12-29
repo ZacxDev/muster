@@ -658,6 +658,14 @@ func (s *Server) handleMirrorAskCancel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, mirror.ViewOnlyWords(h.Host), http.StatusConflict)
 		return
 	}
+	if rt, ok := e.Spec(); ok && rt.AsksAsForms {
+		att.a.Runtime, att.a.Method = askWordsOf(rt.Name).attempt, askattempt.MethodRelayed
+		code, text, reason := s.dismissCodexQuestion(r, h, e, tool)
+		att.end(reason)
+		v := ui.MirrorAskLiveView{Ref: mirrorRef(e), ToolID: tool, State: ui.AskStateExpired, Note: text, Agent: askWordsOf(rt.Name).agent}
+		s.writeAskLive(w, code, v)
+		return
+	}
 	if !toolUseIDPattern.MatchString(tool) {
 		att.end("invalid")
 		http.Error(w, "a dismissal names the call it dismisses (tool)", http.StatusBadRequest)

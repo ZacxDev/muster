@@ -2,6 +2,7 @@ package ui
 
 import (
 	"strconv"
+	"strings"
 
 	g "maragu.dev/gomponents"
 	. "maragu.dev/gomponents/html"
@@ -229,6 +230,9 @@ type MirrorAskLiveView struct {
 	// Agent names who asks ("" is Claude): an opencode window's card says
 	// "opencode" (internal/api's opencode cards).
 	Agent string
+	// CanDismiss: the card offers "Dismiss", which puts the question away unanswered
+	// (Codex; MirrorAskCancelPath).
+	CanDismiss bool
 	// Approval is the command the question is about (Codex), drawn above it; nil for
 	// every other question.
 	Approval *AskApproval
@@ -263,8 +267,12 @@ type AskApproval struct {
 	Reason, Dir string
 	// Unsandboxed: it would run outside the agent's sandbox.
 	Unsandboxed bool
+	// Stays is what is said of one that stays in the sandbox, "" for any other.
+	Stays string
 	// Blocked is why it can't be allowed from here, "" when it can.
 	Blocked string
+	// Unusual names the characters in it that are not plain English text.
+	Unusual []string
 }
 
 // askApproval draws v's command WHOLE: never clipped or folded, its line breaks kept
@@ -277,9 +285,12 @@ func askApproval(v MirrorAskLiveView) g.Node {
 	return Div(g.Attr("data-ask-approval", ""), Class("flex min-w-0 flex-col gap-2"),
 		Pre(g.Attr("data-ask-command", ""), Dir("ltr"),
 			Class("whitespace-pre-wrap break-all rounded-lg bg-s2 px-3 py-2 font-mono text-xs text-fg"), g.Text(a.Command)),
-		g.If(a.Dir != "", P(Class("break-all text-xs text-muted"), g.Text("In "+a.Dir))),
+		g.If(a.Dir != "", P(Class("break-all text-xs text-muted"), g.Text("Folder, as "+v.agent()+" gives it: "+a.Dir))),
+		g.If(len(a.Unusual) > 0, P(g.Attr("data-ask-unusual", ""), Class("break-words rounded-lg bg-danger/15 px-3 py-2 text-xs text-fg"),
+			g.Text("Check these characters. They are not plain English letters or signs, and some look just like one: "+strings.Join(a.Unusual, ", ")))),
 		g.If(a.Unsandboxed, P(g.Attr("data-ask-unsandboxed", ""), Class("text-xs text-fg"),
-			g.Text("It asks to run outside "+v.agent()+"'s sandbox: with everything you can reach on that computer."))),
+			g.Text("It would run outside "+v.agent()+"'s sandbox, with everything the user it runs as can reach."))),
+		g.If(a.Stays != "", P(g.Attr("data-ask-sandboxed", ""), Class("break-words text-xs text-fg"), g.Text(a.Stays))),
 		g.If(a.Reason != "", P(g.Attr("data-ask-reason", ""), Class("break-words text-xs text-fg2"),
 			Span(Class("text-muted"), g.Text(v.agent()+" says: ")), g.El("bdi", g.Text(a.Reason)))),
 		g.If(a.Blocked != "", P(g.Attr("data-ask-blocked", ""), Class("break-words rounded-lg bg-danger/15 px-3 py-2 text-xs text-fg"), g.Text(a.Blocked))),
@@ -382,6 +393,9 @@ func MirrorAskLive(v MirrorAskLiveView) g.Node {
 	}
 	if v.CanCancel && sent != "gone" && (v.State == AskStatePending || v.State == AskStateFailed) {
 		body = g.Group{body, askCancelControl(v)}
+	}
+	if v.CanDismiss && v.State == AskStatePending {
+		body = g.Group{body, askDismissForm(v)}
 	}
 	if v.Record != "" && (v.State == AskStateFailed || v.Error != "") {
 		body = g.Group{body, A(Href(v.Record), hx("hx-boost", "false"), g.Attr("data-ask-record", ""),
@@ -539,6 +553,21 @@ func askMessageForm(v MirrorAskLiveView) g.Node {
 		Div(Class("flex flex-wrap items-center gap-2"),
 			Button(Type("submit"), g.Attr("data-ask-submit", ""), Class(composerSendClass), g.Text("Send as a message")),
 			Span(Class("text-xs text-muted"), g.Text("Dismisses the picker if it is still there, then sends your answer to "+v.agent()+" as a message."))))
+}
+
+// askDismissForm is a Codex question's "Dismiss".
+func askDismissForm(v MirrorAskLiveView) g.Node {
+	hidden := func(n, val string) g.Node { return Input(Type("hidden"), Name(n), Value(val)) }
+	return Form(g.Attr("data-ask-form", ""), g.Attr("data-ask-dismiss", ""), Method("post"), Action(ownerPath(MirrorAskCancelPath, v.Ref.Owner)), Class("flex flex-col gap-2"),
+		hidden("host", v.Ref.Host), hidden("session", v.Ref.Session),
+		g.If(v.Ref.Window != "", hidden("window", v.Ref.Window)),
+		hidden("tool", v.ToolID),
+		P(g.Attr("data-ask-error", ""), g.Attr("role", "alert"), g.Attr("hidden", ""),
+			Class("break-words rounded-lg bg-danger/15 px-3 py-2 text-xs text-fg")),
+		Div(Class("flex flex-wrap items-center gap-2"),
+			Button(Type("submit"), g.Attr("data-ask-submit", ""),
+				Class("press inline-flex min-h-[44px] items-center rounded-lg px-3 text-xs font-medium text-fg2 ring-1 ring-inset ring-edge hover:bg-s2"+focusRing), g.Text("Dismiss")),
+			Span(Class("text-xs text-muted"), g.Text("Puts the question away here. "+v.agent()+" is told nothing."))))
 }
 
 // askRetryForm is a fixed retry: Chosen, as hidden fields, and "Try again" —

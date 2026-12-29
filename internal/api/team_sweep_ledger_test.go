@@ -38,7 +38,7 @@ var teamSweepClasses = map[string]string{
 	"connectors.go connectorRequestNotification":             "never: connector requests are personal (connectors are never shared)",
 	"pages.go Server.pageResponded":                          "never: pages are personal",
 	"page_tools.go Server.pagePublished":                     "never: pages are personal",
-	"page_tools.go Server.pageShareAuto":                     "never: pages are personal",
+	"page_tools.go Server.pageLinkHanded":                    "never: pages are personal",
 	"notify_owner.go Server.pageUpdated":                     "never: pages are personal",
 	"notify_owner.go Server.toolNotifyOwner":                 "never: refused for a team owner (no one owner to push)",
 	"plugin_notify.go Server.handlePluginNotify":             "never: a team's plugin token is refused on /plugin/v1/notify (teamPluginRoutes), and an app tab is a person's only",

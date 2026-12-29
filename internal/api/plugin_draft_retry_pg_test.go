@@ -486,6 +486,9 @@ func TestAManualRetryIsRefusedOnceTheOfficerTookTheDraftBack(t *testing.T) {
 		if card, can := w.retryOpen(id); card || can {
 			t.Fatalf("%s: Retry now offered %v, can_retry %v; want neither", why, card, can)
 		}
+		if got := w.srv.draftRetryRefused(w.ctx, `{"id":`+strconv.FormatInt(id, 10)+`}`); !strings.Contains(got, "went back to its officer, which has taken it up") {
+			t.Fatalf("%s: a session's retry would ask the owner to confirm it: %q", why, got)
+		}
 		if rec := w.do("POST", "/plugins/drafts/"+strconv.FormatInt(id, 10)+"/retry", "", w.operatorForm); rec.Code != http.StatusConflict {
 			t.Fatalf("%s: the card's Retry: %d; want 409", why, rec.Code)
 		}

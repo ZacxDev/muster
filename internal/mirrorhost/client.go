@@ -262,6 +262,8 @@ type Client struct {
 	catalog *CatalogScanner
 	// codexSending is the Codex conversations a send is under way to.
 	codexSending codexSending
+	// codexHooks is the connections of Codex's hook being served (codex_hook.go).
+	codexHooks sync.WaitGroup
 	// cairn answers arc reads (cfg.Cairn, or an off reader).
 	cairn *CairnReader
 	// arcs is the arcs this host last read for its windows (cairnpush.go);

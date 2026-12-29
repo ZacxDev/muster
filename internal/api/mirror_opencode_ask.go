@@ -77,8 +77,8 @@ func openCodePending(h mirror.HostView, e mirror.SessionView) (*mirror.Pending, 
 }
 
 // terminalAskCard is the card of what e's window waits on without an ask muster can
-// answer (RuntimeSpec.WaitsUnnamed: the prompt in Codex's own terminal, or a question
-// its host cannot pass an answer to): what it is, and that it is answered there.
+// answer (RuntimeSpec.WaitsUnnamed: the prompt in Codex's own terminal): what it is,
+// and that it is answered there.
 func terminalAskCard(h mirror.HostView, e mirror.SessionView) (ui.MirrorAskLiveView, bool) {
 	rt, ok := e.Spec()
 	w, listed := windowOfEntry(h, e)
@@ -90,9 +90,6 @@ func terminalAskCard(h mirror.HostView, e mirror.SessionView) (ui.MirrorAskLiveV
 	if p := w.Pending; p != nil {
 		if p.Summary != "" {
 			q.Question = p.Summary
-		}
-		if p.Kind == mirror.PendingQuestion {
-			why = words.questionInTerminal
 		}
 	}
 	return ui.MirrorAskLiveView{Ref: mirrorRef(e), ToolID: "terminal-" + strconv.FormatInt(w.StatusSince, 10), State: ui.AskStatePending,
@@ -188,6 +185,11 @@ func (s *Server) openCodeCard(ctx context.Context, h mirror.HostView, e mirror.S
 	v := ui.MirrorAskLiveView{Ref: mirrorRef(e), ToolID: p.PromptID, State: ui.AskStatePending, Agent: words.agent,
 		TerminalNote: words.terminal(p.Kind), ByIndex: true}
 	var form mirror.OpenCodeForm
+	v.CanDismiss = rt.AsksAsForms && p.Kind == mirror.PendingQuestion && h.Online && h.AnswersOn(rt)
+	if v.CanDismiss && p.Choices != mirror.CodexAnswerChoice {
+		v.Questions, v.Unanswerable = []askq.Question{{Question: p.Summary}}, words.questionInTerminal
+		return v, form
+	}
 	if p.Kind == mirror.PendingPermission && !rt.AsksAsForms {
 		v.Questions, v.NoOther = []askq.Question{permissionQuestion(p)}, true
 		form = permissionForm(p)
@@ -224,7 +226,8 @@ func approvalView(a *mirror.CodexApproval) *ui.AskApproval {
 	if a == nil {
 		return nil
 	}
-	return &ui.AskApproval{Command: a.Command, Reason: a.Reason, Dir: a.Dir, Unsandboxed: a.Unsandboxed, Blocked: a.BlockedWords()}
+	names, _ := a.Unusual()
+	return &ui.AskApproval{Command: a.Command, Reason: a.Reason, Dir: a.Dir, Unsandboxed: a.Unsandboxed, Blocked: a.BlockedWords(), Stays: a.StaysText(), Unusual: names}
 }
 
 // openCodeFormOf is the form of question promptID of e's window, read from its
@@ -235,6 +238,29 @@ func (s *Server) openCodeFormOf(ctx context.Context, h mirror.HostView, e mirror
 		return mirror.OpenCodeForm{}, mirror.ErrOpenCodeFormsUnsupported
 	}
 	return f.OpenCodeForm(ctx, h.Host, e.Session, e.Window, promptID)
+}
+
+// codexDismisser puts a Codex question away; *mirror.Service implements it.
+type codexDismisser interface {
+	DismissCodexQuestion(ctx context.Context, host, session, window, promptID string) error
+}
+
+// codexDismissedText: what a dismissed question's card says.
+const codexDismissedText = "Dismissed here. Codex was told nothing: you can still answer it with a message."
+
+// dismissCodexQuestion puts question promptID of e's window away, unanswered: the HTTP
+// status, the words, and the attempt's reason. No fresh sign-in is asked, as for
+// "Cancel question": nothing reaches the session.
+func (s *Server) dismissCodexQuestion(r *http.Request, h mirror.HostView, e mirror.SessionView, promptID string) (code int, text, reason string) {
+	d, can := s.ext.Mirror.(codexDismisser)
+	if !can {
+		return http.StatusConflict, mirror.ErrOpenCodeAnswerUnsupported.Error(), "unsupported"
+	}
+	if err := d.DismissCodexQuestion(context.WithoutCancel(r.Context()), h.Host, e.Session, e.Window, promptID); err != nil {
+		s.logger.Printf("mirror: dismissing a Codex question in %s/%s%s: %v", h.Host, e.Session, e.Window, err)
+		return http.StatusConflict, "It was not dismissed: " + mirror.OneLine(unprefixed(err), 200), openCodeAnswerResult(err)
+	}
+	return http.StatusOK, codexDismissedText, "dismissed"
 }
 
 // handleOpenCodeAskAnswer is a card's submit for e's opencode window (the

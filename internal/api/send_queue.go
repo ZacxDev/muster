@@ -1033,7 +1033,11 @@ func (s *Server) sendQueueProbeWindow(ctx context.Context, h sendqueue.Head) sen
 	if s.ext.Mirror == nil {
 		return sendqueue.AgentState{Why: "mirrored sessions are off on this server"}
 	}
-	st := s.ext.Mirror.AgentState(ctx, h.Target.Host, h.Target.Session, h.Target.Window)
+	return queueStateOf(s.ext.Mirror.AgentState(ctx, h.Target.Host, h.Target.Session, h.Target.Window))
+}
+
+// queueStateOf is a window's state st as the queue decides by it.
+func queueStateOf(st mirror.AgentState) sendqueue.AgentState {
 	switch {
 	case st.GuardHeld != "":
 		// The host's Claude prompt guard refused the last paste on what it
@@ -1041,6 +1045,10 @@ func (s *Server) sendQueueProbeWindow(ctx context.Context, h sendqueue.Head) sen
 		return sendqueue.AgentState{Why: st.GuardHeld}
 	case st.Unknown != nil:
 		return sendqueue.AgentState{Why: unprefixed(st.Unknown)}
+	case st.TurnOver > 0:
+		// It waits only on a question a finished turn left, which stops nothing.
+		return sendqueue.AgentState{Idle: true, Since: st.TurnOver, Observed: st.Observed, Pasted: st.Pasted, TurnError: st.TurnError,
+			HostLimit: st.HostLimit, Session: st.Session}
 	case st.Status == mirror.StatusIdle:
 		return sendqueue.AgentState{Idle: true, Since: st.Since, Observed: st.Observed, Pasted: st.Pasted, TurnError: st.TurnError,
 			HostLimit: st.HostLimit, Session: st.Session}

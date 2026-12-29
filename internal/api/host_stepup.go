@@ -186,7 +186,7 @@ var hostStepUpExempt = map[string]string{
 	// data; on a host-officer machine a header-named caller can therefore only
 	// mislabel that one session's tasks, never act as the owner.
 	trackTaskTool:                 "the session's own declared tasks (untrusted data; no owner authority)",
-	pageShareRequestTool:          "on a machine this gate covers it always asks the owner for a link, whatever their pages setting says (pageShareGoesLive), so their tap decides",
+	pageShareRequestTool:          "on a machine this gate covers, and from opencode or Codex on any, a new link always asks the owner, whatever their pages setting says (pageShareGoesLive), so their tap decides",
 	pageDataPutTool:               "it writes only the caller's own page's live data, as page_update writes its version; it grants nothing",
 	pageCapsRequestTool:           "it only asks: every capability request files an owner card (or waits on a team page's screen), and only the owner's own door grants it (pageCapsForAnswer)",
 	pageResponsesTool:             "a read of the session's own page",
@@ -604,6 +604,13 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 			return why, true
 		}
 	}
+	// A retry's card says the owner approved the draft and nothing of it was sent:
+	// checked here, or no card (the retry itself checks again, under its locks).
+	if name == pluginDraftRetryTool {
+		if why := s.draftRetryRefused(ctx, args); why != "" {
+			return toolErr("%s", why), true
+		}
+	}
 	// A dispatch_approve card names what it starts, not only the hold's id.
 	held := ""
 	if name == dispatchApproveTool {
@@ -623,7 +630,7 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 		why = "This machine " + spawn + "; such an agent runs as the machine's user"
 		ids = []string{"none; it starts agents for the chief"}
 	case !c.remote && c.unproven:
-		why = "This call named a Claude Code session and did not come from it: another program on that machine made it"
+		why = "This call names a Claude Code session, and muster could not confirm it came from there: another program on that machine may have made it"
 		ids = []string{"none"}
 	case !c.remote:
 		why = "muster asks you before " + aRuntimesSession(c.asker.MirrorSession) + " does this, on every machine"
@@ -644,15 +651,20 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 	if covered {
 		say = stepUpDetails
 	}
-	details := say(host, firstNonBlank(c.asker.Label, c.asker.MirrorSession), what, name, args, why)
+	label := firstNonBlank(c.asker.Label, c.asker.MirrorSession)
+	if c.unproven {
+		label = "not confirmed; it names " + label
+	}
+	details := say(host, label, what, name, args, why)
 	card := s.stepUpCardFor(ctx, host, c, name, args, what, held, details)
 	// The session the call came from, as muster bound it (never the call's
 	// arguments): it is told how the owner settles the card
 	// (session_wake_requests.go).
 	// A bound session only: not a dispatched agent, not muster itself, not a
-	// remote caller.
+	// remote caller, and not a caller that is not the session it names (that
+	// session asked for nothing).
 	if host, sess, ok := mirrorCallerRef(c.asker.MirrorHost, c.asker.MirrorSession); ok && card != nil && c.agent == nil &&
-		c.asker.AgentID == 0 && !c.asker.System && !c.remote {
+		c.asker.AgentID == 0 && !c.asker.System && !c.remote && !c.unproven {
 		card.RaisedByHost, card.RaisedBySession = host, sess
 	}
 	ask, err := s.ext.Attention.Create(s.attentionPrincipal(ctx, p.UserID), attention.New{
@@ -1053,7 +1065,9 @@ const (
 // session or another host, and every other gated tool (only route_reply
 // reaches here).
 func (s *Server) routeReplySpared(ctx context.Context, c toolCaller, args string, hostOfficers bool) routeSpared {
-	if c.remote || !routesOn(s.ext) {
+	// 🔴 NOR A CALLER THAT IS NOT THE SESSION IT NAMES, by any rule: every one below
+	// rests on the route having been sent to that session.
+	if c.remote || c.unproven || !routesOn(s.ext) {
 		return routeCarded
 	}
 	var in struct {

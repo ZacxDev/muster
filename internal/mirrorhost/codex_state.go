@@ -29,14 +29,14 @@ type CodexSource struct {
 	index map[string]codexIndex
 
 	// hookDir is where the hook leaves its records, "" without the hook
-	// (codex_bind.go); held is the approvals it waits on, by id, and answered the
-	// questions Codex holds an answer to (codexQuestionKey), which this host may
-	// send (sends): codex_asks.go.
-	hookDir  string
-	sends    bool
-	held     map[string]*codexApproval
-	fallen   map[int]*codexFell // by process: what its terminal asks instead
-	answered map[string]bool
+	// (codex_bind.go); held is the approvals it waits on, by id, and settled the
+	// questions that need nobody any more (codexQuestionKey). sends: this host hands
+	// Codex an answer to one (codex_asks.go).
+	hookDir string
+	sends   bool
+	held    map[string]*codexApproval
+	fallen  map[int]*codexFell // by process: what its terminal asks instead
+	settled []string
 }
 
 // NewCodexSource is an empty CodexSource.

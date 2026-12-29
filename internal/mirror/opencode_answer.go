@@ -41,6 +41,9 @@ type OpenCodeReply struct {
 	// one per question, sent only to a host that advertised OpenCodeForms
 	// (an older host, which reads Choice alone, refuses an empty one).
 	Picks []OpenCodePick `json:"picks,omitempty"`
+	// Dismiss takes a Codex question out of muster, unanswered: Codex is told
+	// nothing. Never with a Choice or Picks.
+	Dismiss bool `json:"dismiss,omitempty"`
 }
 
 // The refusals a host names on answered for an opencode ask (Msg.Refusal).
@@ -113,6 +116,31 @@ func (h *Hub) AnswerOpenCodeAsk(ctx context.Context, owner int64, host, session,
 		return fmt.Errorf("%w: %w", ErrAskNotSent, ErrOpenCodeAskGone)
 	}
 	return h.relayOpenCodeAnswer(ctx, hc, spec, session, windowID, OpenCodeReply{PromptID: promptID, Choice: choice})
+}
+
+// DismissCodexQuestion takes question promptID of one WINDOW of owner's host's session
+// out of muster. Nothing is sent to Codex and nothing is typed, so it needs no fresh
+// sign-in; the host must still answer Codex and the window wait on exactly it.
+func (h *Hub) DismissCodexQuestion(ctx context.Context, owner int64, host, session, window, promptID string) (err error) {
+	ctx, done := hubOp(ctx, "codex_dismiss")
+	defer func() { done(err) }()
+	hc, windowID, spec, err := h.openCodeAskWindow(owner, host, session, window, promptID)
+	if err != nil {
+		return err
+	}
+	if p := hc.pendingOf(session, windowID); !spec.AsksAsForms || p == nil || p.Kind != PendingQuestion {
+		return fmt.Errorf("%w: %w", ErrAskNotSent, ErrOpenCodeAskGone)
+	}
+	return h.relayOpenCodeAnswer(ctx, hc, spec, session, windowID, OpenCodeReply{PromptID: promptID, Dismiss: true})
+}
+
+// DismissCodexQuestion is Hub.DismissCodexQuestion for the viewing principal's host.
+func (s *Service) DismissCodexQuestion(ctx context.Context, host, session, window, promptID string) error {
+	o, err := access(ctx, authz.TeamOperator)
+	if err != nil {
+		return err
+	}
+	return s.hub.DismissCodexQuestion(ctx, o, host, session, window, promptID)
 }
 
 // relayOpenCodeAnswer sends answer r to the window (session, windowID) of hc,

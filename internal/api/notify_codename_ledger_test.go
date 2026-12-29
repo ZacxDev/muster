@@ -49,7 +49,7 @@ var noCodenameFirst = map[string]string{
 	"morning_report.go Server.morningReportFor":              "the morning report: counts only, names no session",
 	"notify_owner.go Server.pageUpdated":                     "an agent published a page's new version: names the page",
 	"notify_owner.go Server.toolNotifyOwner":                 "an agent's own notification: its title is the agent's, its body names the sender",
-	"page_tools.go Server.pageShareAuto":                     "an agent shared a page without asking: names the page",
+	"page_tools.go Server.pageLinkHanded":                    "an agent shared a page without asking: names the page",
 	"plugin_drafts.go Server.notifyDraftRefused":             "a plugin draft: fixed title, names no session",
 	"plugin_draft_retry.go Server.draftRetryScheduled":       "a retrying outbound draft: fixed title, names no session",
 	"plugin_draft_retry.go Server.notifyRetryChainEnded":     "a retry chain that ended unsent: fixed title, names no session",

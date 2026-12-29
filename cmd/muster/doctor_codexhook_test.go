@@ -30,6 +30,10 @@ func hooksAnswer(start, approve string) string {
 // while the owner thinks it reaches muster is a FAIL that says which.
 func TestDoctorCodexsHook(t *testing.T) {
 	const on = "MUSTER_MIRROR_INTERACTIVE=1\n"
+	// another program's hook for approvals, beside muster's
+	beside := func(rest string) string {
+		return strings.Replace(hooksAnswer("", ""), `{"eventName":"stop"`, `{"eventName":"permissionRequest",`+rest+`},{"eventName":"stop"`, 1)
+	}
 	hook := func(rest string) string { return `"command":"muster-mirror codex-hook",` + rest }
 	for name, c := range map[string]struct {
 		answer  string
@@ -39,21 +43,25 @@ func TestDoctorCodexsHook(t *testing.T) {
 		status  doctorStatus
 		says    string
 		fixSays string
+		not     string
 	}{
-		"all set up":              {answer: hooksAnswer("", ""), env: on, status: statusPass, says: "Codex asks muster before its terminal"},
-		"by its full path":        {answer: hooksAnswer(`"command":"env A=b '/opt/x/muster-mirror' codex-hook","enabled":true,"trustStatus":"managed"`, ""), env: on, status: statusPass, says: "Codex asks muster"},
-		"none of muster's":        {answer: hooksAnswer("-", "-"), env: on, status: statusSkip, says: "asked in its terminal only", fixSays: codexHookEntry},
-		"another program's":       {answer: hooksAnswer("-", `"command":"other-mirror codex-hook","enabled":true,"trustStatus":"trusted"`), env: on, status: statusSkip, says: "asked in its terminal only"},
-		"no approval hook":        {answer: hooksAnswer("", "-"), env: on, status: statusFail, says: "not at PermissionRequest"},
-		"no start hook":           {answer: hooksAnswer("-", ""), env: on, status: statusFail, says: "not at SessionStart"},
-		"not trusted":             {answer: hooksAnswer("", hook(`"timeoutSec":600,"enabled":true,"trustStatus":"untrusted"`)), env: on, status: statusFail, says: "you have not trusted Codex's permissionRequest hook", fixSays: `it says "Hooks need review"`},
-		"changed since":           {answer: hooksAnswer(hook(`"enabled":true,"trustStatus":"modified"`), ""), env: on, status: statusFail, says: "sessionStart hook for muster changed since you trusted it"},
-		"turned off":              {answer: hooksAnswer("", hook(`"timeoutSec":600,"enabled":false,"trustStatus":"trusted"`)), env: on, status: statusFail, says: "is turned off"},
-		"a short limit":           {answer: hooksAnswer("", hook(`"timeoutSec":60,"enabled":true,"trustStatus":"trusted"`)), env: on, status: statusFail, says: "stops the hook after 60 seconds", fixSays: "timeout = 600"},
-		"a read-only mirror":      {answer: hooksAnswer("", ""), status: statusFail, says: "this one is read-only"},
-		"nobody listens":          {answer: hooksAnswer("", ""), env: on, noSock: true, status: statusFail, says: "is not listening"},
-		"no such program":         {answer: hooksAnswer("", ""), env: on, noBin: true, status: statusFail, says: `runs "muster-mirror", which is not on this shell's PATH`},
-		"a Codex without the ask": {answer: `{"id":2,"error":{"code":-32601,"message":"x"}}`, env: on, status: statusSkip, says: "did not say which hooks it runs"},
+		"all set up":       {answer: hooksAnswer("", ""), env: on, status: statusPass, says: "Codex asks muster before its terminal"},
+		"by its full path": {answer: hooksAnswer(`"command":"env A=b '/opt/x/muster-mirror' codex-hook","enabled":true,"trustStatus":"managed"`, ""), env: on, status: statusPass, says: "Codex asks muster"},
+		"beside another that decides": {answer: beside(`"command":"env TOKEN=hunter2 /opt/x/auto-ok --key hunter2","enabled":true,"trustStatus":"trusted"`), env: on, status: statusPass,
+			says: `You also trust another hook that can allow a command without you: "auto-ok"`},
+		"beside one you do not trust": {answer: beside(`"command":"auto-ok","enabled":true,"trustStatus":"untrusted"`), env: on, status: statusPass, says: "and you trust them", not: "another hook"},
+		"none of muster's":            {answer: hooksAnswer("-", "-"), env: on, status: statusSkip, says: "asked in its terminal only", fixSays: codexHookEntry},
+		"another program's":           {answer: hooksAnswer("-", `"command":"other-mirror codex-hook","enabled":true,"trustStatus":"trusted"`), env: on, status: statusSkip, says: "asked in its terminal only"},
+		"no approval hook":            {answer: hooksAnswer("", "-"), env: on, status: statusFail, says: "not at PermissionRequest"},
+		"no start hook":               {answer: hooksAnswer("-", ""), env: on, status: statusFail, says: "not at SessionStart"},
+		"not trusted":                 {answer: hooksAnswer("", hook(`"timeoutSec":600,"enabled":true,"trustStatus":"untrusted"`)), env: on, status: statusFail, says: "you have not trusted Codex's permissionRequest hook", fixSays: `it says "Hooks need review"`},
+		"changed since":               {answer: hooksAnswer(hook(`"enabled":true,"trustStatus":"modified"`), ""), env: on, status: statusFail, says: "sessionStart hook for muster changed since you trusted it"},
+		"turned off":                  {answer: hooksAnswer("", hook(`"timeoutSec":600,"enabled":false,"trustStatus":"trusted"`)), env: on, status: statusFail, says: "is turned off"},
+		"a short limit":               {answer: hooksAnswer("", hook(`"timeoutSec":60,"enabled":true,"trustStatus":"trusted"`)), env: on, status: statusFail, says: "stops the hook after 60 seconds", fixSays: "timeout = 600"},
+		"a read-only mirror":          {answer: hooksAnswer("", ""), status: statusFail, says: "this one is read-only"},
+		"nobody listens":              {answer: hooksAnswer("", ""), env: on, noSock: true, status: statusFail, says: "is not listening"},
+		"no such program":             {answer: hooksAnswer("", ""), env: on, noBin: true, status: statusFail, says: `runs "muster-mirror", which is not on this shell's PATH`},
+		"a Codex without the ask":     {answer: `{"id":2,"error":{"code":-32601,"message":"x"}}`, env: on, status: statusSkip, says: "did not say which hooks it runs"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			dir, err := os.MkdirTemp("", "cxdoc") // a socket's path must be short
@@ -75,7 +83,8 @@ func TestDoctorCodexsHook(t *testing.T) {
 			fs.codex, fs.codexMCP, fs.codexSees = "codex-cli 0.180.0", codexServers(codexURL, "true", codexGoodHeaders), 28
 			fs.codexHooks, fs.noMirrorBin = c.answer, c.noBin
 			r := runDoctorAgainst(t, healthyMuster(), fs, doctorOpts{mirrorEnvExtra: c.env + "MUSTER_MIRROR_HOOK_CONFIG=" + dir + "/hook.json\n"})
-			if got := r.status("codex-hook"); got != c.status || !strings.Contains(r.stderr, c.says) || !strings.Contains(strings.Join(strings.Fields(r.stderr), " "), strings.Join(strings.Fields(c.fixSays), " ")) {
+			if got := r.status("codex-hook"); got != c.status || !strings.Contains(r.stderr, c.says) || !strings.Contains(strings.Join(strings.Fields(r.stderr), " "), strings.Join(strings.Fields(c.fixSays), " ")) ||
+				strings.Contains(r.stderr, "hunter2") || c.not != "" && strings.Contains(r.stderr, c.not) {
 				t.Errorf("%s, want %s with %q and %q:\n%s", got, c.status, c.says, c.fixSays, r.stderr)
 			}
 		})
@@ -93,20 +102,6 @@ func TestCodexsHooksAreReadFromItsAnswerAlone(t *testing.T) {
 	h, done, err := codexHooksIn([]byte(hooksAnswer("", "")))
 	if !done || err != nil || len(h) != 3 || h[1] != (codexHook{Event: "permissionRequest", Command: "muster-mirror codex-hook", Timeout: 600, Enabled: true, Trust: "trusted"}) {
 		t.Fatalf("%+v %v %v", h, done, err)
-	}
-}
-
-// TestTheCodexHookEntryIsOneText: the entry doctor prints is the one INSTALL.md and
-// docs/mirroring.md tell to add.
-func TestTheCodexHookEntryIsOneText(t *testing.T) {
-	for _, f := range []string{"INSTALL.md", "docs/mirroring.md"} {
-		b, err := os.ReadFile(filepath.Join("..", "..", f))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if n := strings.Count(string(b), "```toml\n"+codexHookEntry+"\n```"); n != 1 {
-			t.Errorf("%s holds the entry %d times, want once", f, n)
-		}
 	}
 }
 

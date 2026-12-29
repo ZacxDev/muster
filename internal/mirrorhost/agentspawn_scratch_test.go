@@ -343,7 +343,12 @@ func TestTheReadinessOffersTheChiefOnlyWithTheMCPEndpoint(t *testing.T) {
 		t.Fatalf("no MCP endpoint: readiness %+v; want scratch spawns but not the chief", first)
 	}
 	sent := make(chan mirror.Msg, 8)
-	go h.watchSpawnReady(first, true, func() { t.Error("reconnected, but the offer matched") }, func(m mirror.Msg) error { sent <- m; return nil })
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.watchSpawnReady(first, true, func() { t.Error("reconnected, but the offer matched") }, func(m mirror.Msg) error { sent <- m; return nil })
+	}()
+	defer func() { cancel(); <-done }() // before the binary goes with the test's directory
 	u.c.SetSpawnMCP("http://127.0.0.1:47934/mcp", filepath.Join(u.tmp, "mcp-secret"))
 	select {
 	case m := <-sent:
@@ -353,6 +358,22 @@ func TestTheReadinessOffersTheChiefOnlyWithTheMCPEndpoint(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the readiness offering the chief was never sent")
 	}
+}
+
+// endedCtx is a connection that ended, whose end nobody was waiting on just then.
+type endedCtx struct{ context.Context }
+
+func (endedCtx) Err() error { return context.Canceled }
+
+// TestAReadinessReadAsTheConnectionEndsChangesNothing: what such a read says (here,
+// claude gone) is no change of the offer: no reconnect, and nothing is sent.
+func TestAReadinessReadAsTheConnectionEndsChangesNothing(t *testing.T) {
+	u := newSpawnUnit(t)
+	u.c.cfg.AgentSpawn.ClaudeBin = filepath.Join(t.TempDir(), "gone")
+	u.c.cfg.SpawnReadyEvery = time.Millisecond
+	h := &hostSide{c: u.c, ctx: endedCtx{context.Background()}, version: 2}
+	h.watchSpawnReady(&mirror.SpawnReadiness{Claude: mirror.ClaudeFound}, true, func() { t.Error("reconnected") },
+		func(m mirror.Msg) error { t.Errorf("sent %+v", m); return nil })
 }
 
 // TestAChangedReadinessIsSentAgain: the connection re-reads its readiness on
@@ -377,7 +398,12 @@ func TestAChangedReadinessIsSentAgain(t *testing.T) {
 	if first.Login != mirror.LoginNo {
 		t.Fatalf("the first readiness %+v", first)
 	}
-	go h.watchSpawnReady(first, true, func() { t.Error("reconnected, but the offer matched") }, func(m mirror.Msg) error { sent <- m; return nil })
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.watchSpawnReady(first, true, func() { t.Error("reconnected, but the offer matched") }, func(m mirror.Msg) error { sent <- m; return nil })
+	}()
+	defer func() { cancel(); <-done }() // before the binary goes with the test's directory
 	select {
 	case m := <-sent:
 		t.Fatalf("an unchanged readiness was sent again: %+v", m)

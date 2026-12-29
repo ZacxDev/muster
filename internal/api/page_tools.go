@@ -1021,6 +1021,9 @@ func (s *Server) toolPageShareRequest(ctx context.Context, c toolCaller, creator
 	if s.pageShareGoesLive(ctx, c, p.OwnerID) {
 		return s.pageShareAuto(ctx, creator, p, in.Reason)
 	}
+	if l, ok := s.pageOwnersLink(ctx, c, p); ok {
+		return s.pageLinkHanded(ctx, creator, p, in.Reason, l, false)
+	}
 	if s.ext.Attention == nil {
 		return toolErr("your owner cannot be asked on this server (no attention queue), so no link can be approved")
 	}
@@ -1037,7 +1040,11 @@ func (s *Server) toolPageShareRequest(ctx context.Context, c toolCaller, creator
 	if c.agent != nil {
 		asked = s.chiefAskedSession(ctx, c.agent.ID)
 	}
-	a, err := s.ext.Attention.Create(ctx, attention.New{Asker: c.asker, Question: pageShareQuestion(creator.Label, p, in.Reason, s.pagePreviewWords(ctx, p)),
+	question := pageShareQuestion(creator.Label, p, in.Reason, s.pagePreviewWords(ctx, p))
+	if c.unproven {
+		question = unprovenCallerWarning(creator.Label) + ". " + question
+	}
+	a, err := s.ext.Attention.Create(ctx, attention.New{Asker: c.asker, Question: question,
 		Options: []string{pageShareApproveLabel, pageShareDenyLabel}, Timeout: attention.MaxTimeout, OwnerCard: true, AskedSession: asked})
 	if err == nil {
 		err = s.ext.Pages.SetLinkAsk(ctx, l.ID, a.ID)
@@ -1087,8 +1094,12 @@ func (s *Server) withShareShows(ctx context.Context, p pages.Page, out map[strin
 // door names the session by a header any process on that machine can set —
 // the host officer, a spawned agent — so the call proves nothing about the
 // owner's own session, and "the owner's agents may share" does not reach it.
-// Only a dispatched agent (no mirror host) and the owner's own sessions on an
-// uncovered machine go live. TestAStepUpCoveredCallerIsAlwaysAsked.
+// Only a dispatched agent (no mirror host) and the owner's own Claude Code
+// sessions on an uncovered machine go live. TestAStepUpCoveredCallerIsAlwaysAsked.
+//
+// 🔴 NOR A SESSION THAT ASKS BEFORE IT ACTS (asksBeforeActing: opencode, Codex, a
+// caller that is not the session it names), on any machine: a new public link is
+// publishing outside. TestAnotherRuntimesNewLinkIsAlwaysAsked.
 func (s *Server) pageShareGoesLive(ctx context.Context, c toolCaller, owner int64) bool {
 	if !s.pageAgentShareAllowed(ctx, owner) {
 		return false
@@ -1097,8 +1108,28 @@ func (s *Server) pageShareGoesLive(ctx context.Context, c toolCaller, owner int6
 		return true
 	}
 	_, _, covered := s.stepUpCoverage(ctx, c.asker.MirrorHost, c)
-	// Nor a caller that is not the session it names (toolCaller.unproven).
-	return !covered && !c.unproven
+	return !covered && !c.asksBeforeActing()
+}
+
+// pageOwnersLink is page p's reusable link when its OWNER made it live, for an
+// opencode or Codex session on an uncovered machine whose owner lets agents share:
+// the page is public by the owner's own hand, so the session may hand that link on.
+// Never a link an agent made live, and never one made here: a link revoked since is
+// not remade (ShareLink would).
+func (s *Server) pageOwnersLink(ctx context.Context, c toolCaller, p pages.Page) (pages.Link, bool) {
+	if c.unproven || c.remote || !s.ext.Pages.LinksReusable() || !s.pageAgentShareAllowed(ctx, p.OwnerID) {
+		return pages.Link{}, false
+	}
+	if _, _, covered := s.stepUpCoverage(ctx, c.asker.MirrorHost, c); covered {
+		return pages.Link{}, false
+	}
+	links, err := s.ext.Pages.ShareLinks(ctx)
+	if err != nil {
+		s.logger.Printf("pages: page %d: read its link: %v (ask)", p.ID, err)
+		return pages.Link{}, false
+	}
+	l, ok := links[p.ID]
+	return l, ok && !l.ByAgent
 }
 
 // pageAgentShareAllowed reports whether an agent's page_share_request for a
@@ -1176,6 +1207,12 @@ func (s *Server) pageShareAuto(ctx context.Context, creator pages.Creator, p pag
 		}
 		return pageToolRefusal("shared", p.ID, err)
 	}
+	return s.pageLinkHanded(ctx, creator, p, reason, l, created)
+}
+
+// pageLinkHanded tells the owner that creator was handed page p's live link l
+// (created: just now, for this request), and is what the tool answers.
+func (s *Server) pageLinkHanded(ctx context.Context, creator pages.Creator, p pages.Page, reason string, l pages.Link, created bool) string {
 	if created {
 		metrics.PageShareDecisions.WithLabelValues("auto").Inc()
 		s.logger.Printf("pages: link %d of page %d made live by %s without asking (its owner's opt-in)", l.ID, p.ID, creator.Label)

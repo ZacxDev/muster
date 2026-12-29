@@ -1040,19 +1040,39 @@ line says "Answer in muster, or press a key to answer here".
 | nobody answers for 9 minutes | it asks then |
 | you press Esc | Codex stops the turn, as Esc always does there, and muster withdraws the question |
 
-**In muster** the Rendered view shows the whole command, where it runs, whether it
-asks to leave Codex's sandbox, and, marked as Codex's words, why. **Allow once** lets
-that one command run, that one time; **Reject** tells Codex you refused. There is no
-"always". When the whole command fits on one line, the Asks page has the two buttons
-too. An answer needs what an opencode permission's does: your own session (or a team's
-operator), and a fresh sign-in.
+If `muster-mirror` itself hangs, the hook leaves within about four seconds.
+
+**In muster** the Rendered view shows the whole command, the folder Codex gives for it,
+whether it asks to leave Codex's sandbox, and, marked as Codex's words, why. **Allow
+once** lets that one command run, that one time; **Reject** tells Codex you refused.
+There is no "always". The Asks page has the two buttons too, but only when its row says
+all of that: a short command, folder and reason in plain characters. Otherwise the row
+leads to the session. An answer needs what an opencode permission's does: your own
+session (or a team's operator), and a fresh sign-in.
+
+⚠ Codex doesn't tell its hook why a command that stays in the sandbox needs your
+permission. One reason is a retry after a network connection was blocked, and then
+muster isn't told the address. The card and the row say so.
+
+⚠ For a command Codex runs on another computer (its remote environments) that folder is
+Codex's own here. Codex does not tell its hook which it is.
 
 **What you cannot allow from muster**, only refuse:
 
 - a command longer than 2000 characters;
 - one of which muster hides a part, because it looks like a password or a key;
-- one with characters a page does not show as they are (control characters, text
-  direction marks, invisible or look-alike spaces);
+- one with characters a page shows as nothing or as something else (control characters,
+  invisible ones, combining marks, spaces that are not the plain one), or with more than
+  ten different characters outside plain ASCII. Up to ten are named on the card, because
+  some look exactly like an English letter;
+- one whose folder is missing or can't be shown whole, or whose reason is longer than
+  600 characters;
+- anything whose reason starts with `network-access`: that is how Codex asks to open a
+  network connection, and the hook can't tell it from a command;
+- a command that stays in the sandbox, unless the session's own record shows it in a
+  script that does nothing but call commands, written out, and print what they return.
+  Codex doesn't tell its hook when a command asks for extra permissions, and any other
+  script could hide it;
 - anything but a shell command (a file edit, an MCP tool), or a command that asks for
   a permission muster does not know.
 
@@ -1060,10 +1080,13 @@ operator), and a fresh sign-in.
 and muster does not press keys in its prompt: it could not be sure which prompt gets
 them.
 
-🔴 Only your answer allows. A hook that fails, is killed or runs out of time says
-nothing, and Codex then asks in the terminal. `muster-mirror` holds an approval only
-for the hook that Codex itself started in that pane, for the conversation the window
-shows.
+🔴 muster's hook allows only on your answer. When it fails, is killed or runs out of
+time it says nothing, and Codex goes on as it would without it: it asks in the terminal,
+or, if you set Codex to review approvals automatically, its reviewer decides. Another
+hook of yours can allow a command too: Codex runs them all, a refusal from any wins, and
+else any allows. `muster doctor` names one it sees. `muster-mirror` holds an approval
+only for the hook that Codex itself started in that pane, for the conversation the
+window shows.
 
 The hook also tells muster which conversation a window is in
 ([above](#codex-windows)), so a message is [sent](#sending-to-codex) after `/new` even
@@ -1076,14 +1099,23 @@ and in the Rendered view until you answer it, in either place, or the next turn
 begins. This needs no hook. Codex has no other way in for an answer than a message, so
 muster sends one [through Codex's queue](#sending-to-codex), written as Codex's own
 terminal writes it: Codex shows it as the answer to that question. So the host needs
-`-codex-send`, and must be sure which conversation the window shows; otherwise muster
-says to answer in the terminal. All the open questions are answered together, because
-the first message begins a turn, which closes the rest.
+`-codex-send`, and must be sure which conversation the window shows. All the open
+questions are answered together, because the first message begins a turn, which closes
+the rest.
 
 Codex reads the answer when it next takes a message: at once when it is idle, and
 after the running turn when it is not. An answer that looks like it holds a password or
-a key is refused, as every message to Codex is. Until you answer, other messages to
-that window wait in muster's queue.
+a key is refused, as every message to Codex is.
+
+**A question holds up nothing.** While its turn runs, other messages wait in muster's
+queue, as they always do. Once the turn has ended they are sent, and the first one
+closes the question. Codex's terminal takes a question down when the turn ends; there
+too you answer it with a message. **Dismiss** puts one away in muster without telling
+Codex.
+
+muster has no form for a question with an option longer than 200 characters, for more
+than eight questions at once, or for one that looks like it holds a password or a key.
+It shows them, and you answer with a message.
 
 ### Codex and muster's tools
 

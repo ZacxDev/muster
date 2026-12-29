@@ -647,13 +647,15 @@ func (hc *hostConn) agentSession(session, id string) string {
 	return ""
 }
 
-// statusSince is the StatusSince hc lists for (session, window id), 0 for none.
+// statusSince is the StatusSince hc lists for (session, window id), as a message sees
+// it (Window.turn), 0 for none.
 func (hc *hostConn) statusSince(session, id string) int64 {
 	hc.mu.Lock()
 	defer hc.mu.Unlock()
 	for _, w := range hc.windows {
 		if w.Session == session && w.ID == id {
-			return w.StatusSince
+			_, since := w.turn()
+			return since
 		}
 	}
 	return 0

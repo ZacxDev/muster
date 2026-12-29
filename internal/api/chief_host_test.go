@@ -487,6 +487,9 @@ func TestTheChiefToolsAreBoundToTheChiefsSpawnRecord(t *testing.T) {
 	// still not the chief (it is never bound to a listed window).
 	remote.mirrorWindow = rec.Window
 	refused("a remote caller naming the recorded window", ctx, hostOffHost, false, remote, binding)
+	unproven := chief
+	unproven.unproven = true
+	refused("a program naming the chief's session and window", ctx, hostOffHost, false, unproven, binding)
 	refused("a team host", ctx, hostOffHost, true, chief, "a team host's sessions are never the chief")
 
 	// The chief turned off: still bound, and the agent door's own gate refuses.
