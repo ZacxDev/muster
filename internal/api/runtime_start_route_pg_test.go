@@ -139,6 +139,50 @@ func TestACodexDispatchTakesItsSessionFromItsOwnWindow(t *testing.T) {
 	}
 }
 
+// TestAStartedCodexHasNoneOfItsOwnersPowers: every tool that acts for the owner refuses
+// a Codex muster started, and files no card, by each of the three things that say so
+// alone: its window's tag, muster's record of the window, muster's record of the
+// session. The owner's own Codex beside it is not refused that way.
+func TestAStartedCodexHasNoneOfItsOwnersPowers(t *testing.T) {
+	const refused = "a session muster started for the chief cannot use it"
+	tools := []string{"attention_answer", "connector_request_decide", "plugin_draft_decide", "agent_destroy", "dispatch_approve", "route_reply",
+		"plugin_message_route", "plugin_request_decide", "plugin_outbound_batch_decide", "officer_item_enqueue", "plugin_content_set_decide",
+		"session_route", "chief_restart", "plugin_draft_retry", "plugin_content_entry_veto", "plugin_content_set_suspend", "plugin_content_template_suspend"}
+	f := newHostOutcomeFixture(t)
+	f.m.hosts = append(f.m.hosts, ocHost("host-golf", "codex"))
+	f.m.reply = func(_ string, dispatch int64, _ mirror.AgentSpawnReq) (mirror.AgentSpawned, error) {
+		return mirror.AgentSpawned{Session: "agents", Window: "@" + strconv.FormatInt(dispatch, 10), Worktree: "/w/cx", Branch: "muster/cx"}, nil
+	}
+	f.ownerTurn(t, f.chief, f.owner, "Do it mirrored on host-golf with Codex.")
+	id := hostDispatchIDOf(t, f.callRaw(f.chief, agentDispatchTool, ocCall("host/host-golf/codex", "", "cx-powers", true)))
+	win := func(id, session string, dispatch int64) mirror.Window {
+		return mirror.Window{Session: "agents", ID: id, Runtime: "codex", AgentSession: session, AgentBind: "verified", Dispatch: dispatch, Status: "idle"}
+	}
+	started := "@" + strconv.FormatInt(id, 10)
+	check := func(name string, w mirror.Window, want bool) {
+		t.Helper()
+		f.listOn("host-golf", w)
+		c := toolCaller{mirrorWindow: w.ID}
+		c.asker.MirrorHost, c.asker.MirrorSession = "host-golf", "codex:"+w.AgentSession
+		for _, tool := range tools {
+			out, held := f.srv.hostStepUpGate(f.asOwner, "host-golf", c, tool, `{"id":1}`)
+			if !held || strings.Contains(out, refused) != want {
+				t.Errorf("%s: %s answered %q (held %v)", name, tool, out, held)
+			}
+		}
+	}
+	check("the owner's own", win("@901", cxOther, 0), false)
+	check("by its window's tag", win("@902", cxOther, id), true)
+	check("by the record of its window", win(started, cxOther, 0), true)
+	named := win(started, cxHere, id)
+	f.listOn("host-golf", named)
+	f.srv.reconcileListing(context.Background(), f.owner, "host-golf", []mirror.Window{named}, time.Now())
+	if r := f.row(t, id); r.AgentSession != cxHere {
+		t.Fatalf("its session is %q", r.AgentSession)
+	}
+	check("by the record of its session", win("@903", cxHere, 0), true)
+}
+
 // TestATurnThatEndsBeforeItsDispatchRunsIsRecorded: the host's snapshot of a first turn
 // already over comes before the listing hook has the row running, and is the last word
 // an idle window sends.
