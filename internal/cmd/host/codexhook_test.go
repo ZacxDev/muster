@@ -27,6 +27,7 @@ func TestCodexHookSaysNothingWithoutAnAnswer(t *testing.T) {
 		}
 		return p
 	}
+	never := strings.Replace(approval, `"tool_name"`, `"permission_mode":"bypassPermissions","tool_name"`, 1)
 	good := record("good.json", `{"url":"https://muster.example","tokenFile":"`+token+`","tmuxSocket":"/tmp/s"}`)
 	noToken := record("no-token.json", `{"url":"https://muster.example","tmuxSocket":"/tmp/s"}`)
 	for name, c := range map[string]struct {
@@ -35,13 +36,15 @@ func TestCodexHookSaysNothingWithoutAnAnswer(t *testing.T) {
 		says             string
 	}{
 		"no muster-mirror listens": {in: approval, tmux: "/tmp/s,1,0", record: good, says: "the terminal asks: muster-mirror is not listening"},
-		"another tmux server":      {in: approval, tmux: "/tmp/other,1,0", record: good, says: "this pane is in no muster"},
-		"outside tmux":             {in: approval, record: good, says: "this pane is in no muster"},
-		"a record with no token":   {in: approval, tmux: "/tmp/s,1,0", record: noToken, says: "names no token file"},
-		"not JSON":                 {in: "hello", tmux: "/tmp/s,1,0", record: good, says: "not JSON"},
-		"another event":            {in: `{"hook_event_name":"Stop"}`, tmux: "/tmp/s,1,0", record: good, says: `nothing to do for "Stop"`},
-		"a start with no Codex":    {in: `{"hook_event_name":"SessionStart","session_id":"01900000-0000-7000-8000-00000000000a"}`, tmux: "/tmp/s,1,0", record: good, says: "not recorded"},
-		"an argument":              {args: []string{"--help"}, says: "usage: muster-mirror codex-hook"},
+		// Codex refuses by itself under this policy: muster-mirror is not even asked.
+		"approval policy never":  {in: never, tmux: "/tmp/s,1,0", record: good, says: "nothing to ask: this session's approval policy is never"},
+		"another tmux server":    {in: approval, tmux: "/tmp/other,1,0", record: good, says: "this pane is in no muster"},
+		"outside tmux":           {in: approval, record: good, says: "this pane is in no muster"},
+		"a record with no token": {in: approval, tmux: "/tmp/s,1,0", record: noToken, says: "names no token file"},
+		"not JSON":               {in: "hello", tmux: "/tmp/s,1,0", record: good, says: "not JSON"},
+		"another event":          {in: `{"hook_event_name":"Stop"}`, tmux: "/tmp/s,1,0", record: good, says: `nothing to do for "Stop"`},
+		"a start with no Codex":  {in: `{"hook_event_name":"SessionStart","session_id":"01900000-0000-7000-8000-00000000000a"}`, tmux: "/tmp/s,1,0", record: good, says: "not recorded"},
+		"an argument":            {args: []string{"--help"}, says: "usage: muster-mirror codex-hook"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var out, errb bytes.Buffer

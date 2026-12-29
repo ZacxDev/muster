@@ -80,37 +80,78 @@ func (h codexHook) name() string {
 	return "one with no command"
 }
 
-// probeCodexHooks asks bin's app server which hooks Codex runs in dir.
-func probeCodexHooks(ctx context.Context, bin, dir string) ([]codexHook, error) {
+// codexSays is what Codex's app server says of its hooks, and of its approval policy:
+// "" when it did not say, or when the policy has parts.
+type codexSays struct {
+	hooks  []codexHook
+	policy string
+}
+
+// probeCodexHooks asks bin's app server which hooks Codex runs in dir, and its
+// approval policy there.
+func probeCodexHooks(ctx context.Context, bin, dir string) (codexSays, error) {
+	var says codexSays
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, bin, "app-server")
 	in, err := cmd.StdinPipe()
 	if err != nil {
-		return nil, err
+		return says, err
 	}
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, err
+		return says, err
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, err
+		return says, err
 	}
 	defer func() { cancel(); _ = cmd.Wait() }()
-	cwds, _ := json.Marshal([]string{dir})
+	cwd, _ := json.Marshal(dir)
 	if _, err := fmt.Fprintf(in, `{"id":1,"method":"initialize","params":{"clientInfo":{"name":"muster_doctor","version":"1"}}}`+"\n"+
-		`{"method":"initialized"}`+"\n"+`{"id":2,"method":"hooks/list","params":{"cwds":%s}}`+"\n", cwds); err != nil {
-		return nil, err
+		`{"method":"initialized"}`+"\n"+`{"id":3,"method":"config/read","params":{"cwd":%s}}`+"\n"+
+		`{"id":2,"method":"hooks/list","params":{"cwds":[%s]}}`+"\n", cwd, cwd); err != nil {
+		return says, err
 	}
 	sc := bufio.NewScanner(out)
 	sc.Buffer(nil, 4<<20)
-	for sc.Scan() {
+	// The two answers come in any order.
+	for hooked, policied := false, false; !hooked || !policied; {
+		if !sc.Scan() {
+			if hooked {
+				return says, nil // its policy is a detail
+			}
+			return says, errors.Join(errors.New("codex app-server ended without saying"), sc.Err())
+		}
+		if p, ok := codexPolicyIn(sc.Bytes()); ok {
+			says.policy, policied = p, true
+			continue
+		}
 		hooks, done, err := codexHooksIn(sc.Bytes())
-		if done || err != nil {
-			return hooks, err
+		if err != nil {
+			return says, err
+		}
+		if done {
+			says.hooks, hooked = hooks, true
 		}
 	}
-	return nil, errors.Join(errors.New("codex app-server ended without saying"), sc.Err())
+	return says, nil
+}
+
+// codexPolicyIn is the approval policy in line, when it is the answer to config/read.
+func codexPolicyIn(line []byte) (policy string, done bool) {
+	var m struct {
+		ID     json.RawMessage `json:"id"`
+		Result struct {
+			Config struct {
+				Policy json.RawMessage `json:"approval_policy"`
+			} `json:"config"`
+		} `json:"result"`
+	}
+	if json.Unmarshal(line, &m) != nil || string(m.ID) != "3" {
+		return "", false
+	}
+	_ = json.Unmarshal(m.Result.Config.Policy, &policy) // an object is one with parts
+	return policy, true
 }
 
 // codexHooksIn is the hooks in line, when it is the answer to hooks/list.
@@ -147,7 +188,7 @@ func (d *doctorRun) checkCodexHook(ctx context.Context, bin string) {
 	if probe == nil {
 		probe = probeCodexHooks
 	}
-	hooks, err := probe(ctx, bin, d.a.homeDir)
+	codex, err := probe(ctx, bin, d.a.homeDir)
 	if err != nil {
 		d.add(name, statusSkip, "Codex did not say which hooks it runs ("+err.Error()+")", "update Codex; to approve its commands from muster see docs/mirroring.md#approving-codexs-commands-from-muster")
 		return
@@ -157,7 +198,7 @@ func (d *doctorRun) checkCodexHook(ctx context.Context, bin string) {
 	found := map[string]codexHook{}
 	program := ""
 	var others []string
-	for _, h := range hooks {
+	for _, h := range codex.hooks {
 		if h.decidesToo() {
 			others = append(others, h.name())
 		}
@@ -229,6 +270,9 @@ func (d *doctorRun) checkCodexHook(ctx context.Context, bin string) {
 	if len(others) > 0 {
 		// Codex runs them all: any refusal refuses, and else any of them allows.
 		says += ". You also trust another hook that can allow a command without you: " + strings.Join(others, ", ")
+	}
+	if codex.policy == "never" {
+		says += ". Codex's approval_policy is \"never\" (" + file + "), so it never asks and there is nothing to approve from muster: what would need approval fails at once"
 	}
 	d.add(name, statusPass, says, "")
 }

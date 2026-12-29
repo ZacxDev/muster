@@ -120,6 +120,11 @@ is configured with `url` and `http_headers`, or a header helper command.
     `{"hookSpecificOutput": {"hookEventName": "PermissionRequest",
     "decision": {"behavior": "allow"}}}` let the command run. No decision
     leaves the terminal's prompt to appear (upstream).
+  - `permission_mode` is `bypassPermissions` under `approval_policy = "never"`, and
+    `default` under `on-request`, `on-failure` and a granular policy, whatever the
+    sandbox (`untrusted` is no longer accepted). Under `never` an MCP call that needs
+    approval still runs `PermissionRequest`, and is then refused with "approval policy is
+    never". A command the sandbox blocks runs no hook and fails.
   - ⚠ While it waits, the terminal shows no prompt and the title no "Action
     Required". The wait must be bounded and end in "no decision".
     Its `statusMessage` is on the terminal's status line meanwhile. Esc stops the
@@ -184,6 +189,13 @@ second after they come back. Otherwise nine minutes, inside Codex's own limit of
 A short wait for everybody would have been too short on a phone and still a delay at
 the desk.
 
+**No wait that can't end in an Allow.** Under `never` the hook leaves at once: Codex asks
+nobody, and a wait would only delay its refusal. What muster could only refuse isn't
+held either. Codex's own prompt can be allowed as well as refused, from muster's
+Terminal view too, and where Codex would refuse by itself (a granular policy; upstream) nothing
+is delayed. The window is said to wait once that prompt shows. The price is that the
+card's Reject is not there for these.
+
 **No answer to the terminal's own prompt.** There is no way in: the TUI's server opens
 no socket, `codex queue` takes messages only, and a hook has ended by then. Keys were
 rejected although the screen can be read. The prompt has no id, two for one command
@@ -192,7 +204,7 @@ typed at one in a test cancelled the command, by its `n`.
 
 **What can be allowed** is what can be shown: a shell command of at most 2000
 characters, nothing hidden, its folder whole, every field known, and no character that
-shows as nothing. The host decides that and offers no Allow otherwise, and muster checks
+shows as nothing. The host decides that and leaves everything else to the terminal, and muster checks
 the form again. Characters outside ASCII are named on the card, up to ten: one can pass
 for a letter, but refusing them all would refuse every commit message with a dash. The
 Asks row has the buttons only when it says all that the card does.
@@ -200,7 +212,7 @@ Asks row has the buttons only when it says all that the card does.
 **What the hook is not told** (read in `codex-rs/core/src/tools/approvals.rs`,
 `rust-v0.180.0`; not measured). A request to open a network connection comes as the
 shell command that wants it, with `network-access <target>` as its reason, and the model
-writes reasons: so whatever starts so can only be refused. A command that asks for more
+writes reasons: so whatever starts so is left to the terminal. A command that asks for more
 permissions inside the sandbox (`with_additional_permissions`, off by default) comes like
 any other. Its call is in the session file, in a script the model wrote. So a command
 that does not leave the sandbox is allowed only when the whole script is of one small

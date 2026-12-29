@@ -1025,7 +1025,11 @@ hooks = [{ type = "command", command = "muster-mirror codex-hook", timeout = 600
 **The person trusts it, not you.** They start Codex; it says "Hooks need review"; they
 choose "Review hooks", check that the command is `muster-mirror codex-hook`, and trust
 it. Until they do, Codex does not run it, and every change to the entry needs trusting
-again. `muster doctor` then says `Codex asks muster before its terminal`. What the
+again. `muster doctor` then says `Codex asks muster before its terminal`.
+
+With `approval_policy = "never"` in that file Codex never asks, so there is nothing to
+approve from a phone, and doctor says so. Tell the person; changing it is theirs to
+decide. What the
 terminal does meanwhile, and what can't be allowed from a phone:
 <https://github.com/ZacxDev/muster/blob/main/docs/mirroring.md#approving-codexs-commands-from-muster>.
 

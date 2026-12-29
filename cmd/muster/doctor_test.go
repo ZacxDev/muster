@@ -60,6 +60,7 @@ type fakeSystem struct {
 	// codexHooks is Codex's answer to hooks/list; "" = it gives none. noMirrorBin: no
 	// `muster-mirror` on PATH.
 	codexHooks  string
+	codexPolicy string // its approval policy
 	noMirrorBin bool
 	codexSees   int    // how many tools the local endpoint gives Codex
 	claude      bool   // a `claude` on PATH
@@ -117,15 +118,15 @@ func (f *fakeSystem) sys() doctorSystem {
 			}
 			return f.codexSees, nil
 		},
-		codexHooks: func(context.Context, string, string) ([]codexHook, error) {
+		codexHooks: func(context.Context, string, string) (codexSays, error) {
 			f.mu.Lock()
 			f.runs = append(f.runs, "codex hooks/list")
 			f.mu.Unlock()
 			if f.codexHooks == "" {
-				return nil, errNoHooks
+				return codexSays{}, errNoHooks
 			}
 			h, _, err := codexHooksIn([]byte(f.codexHooks))
-			return h, err
+			return codexSays{hooks: h, policy: f.codexPolicy}, err
 		},
 		run: func(_ context.Context, name string, args ...string) (string, error) {
 			f.mu.Lock()
