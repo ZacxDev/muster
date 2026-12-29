@@ -1,17 +1,13 @@
 package mirrorhost
 
 import (
-	"encoding/json"
 	"os"
-	"regexp"
-	"strings"
 	"sync"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/cctranscript"
 	"github.com/ZacxDev/muster/internal/codexhost"
 	"github.com/ZacxDev/muster/internal/mirror"
-	"github.com/ZacxDev/muster/internal/redact"
 )
 
 // WHAT A CODEX SESSION DOES NOW, read from its session file on every listing:
@@ -51,10 +47,12 @@ type codexIndex struct {
 	byID map[string]string
 }
 
-// codexFollowed is a session file read so far.
+// codexFollowed is a session file read so far. Its own lock, not the source's,
+// is held while it is read: a long first read holds up no other window.
 type codexFollowed struct {
-	w    *codexhost.Follower
-	info os.FileInfo // which file it was
+	mu   sync.Mutex
+	w    *codexhost.Follower // nil before the first read
+	info os.FileInfo         // which file it was
 	off  int64
 	// lastAt is its newest prompt or reply (Unix ms), lastText the newest reply.
 	lastAt   int64
@@ -146,34 +144,43 @@ func (s *CodexSource) keep(panes map[string]AgentPane) {
 
 const maxCodexMetas = 1024
 
-// read brings path's Follower up to the file's end and returns it. The caller
-// holds s.mu.
-func (s *CodexSource) read(path string, meta codexhost.Meta) (*codexFollowed, error) {
+// followed is path's codexFollowed, made when there is none.
+func (s *CodexSource) followed(path string) *codexFollowed {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.files[path]
+	if c == nil {
+		c = &codexFollowed{}
+		s.files[path] = c
+	}
+	return c
+}
+
+// read brings c up to the end of the file at path. The caller holds c.mu.
+func (c *codexFollowed) read(path string, meta codexhost.Meta) error {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer f.Close()
 	st, err := f.Stat()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	c := s.files[path]
-	if c == nil || st.Size() < c.off || !os.SameFile(st, c.info) {
-		c = &codexFollowed{w: codexhost.NewFollower(meta), info: st}
-		lines, next, err := c.w.Backfill(f, st.Size(), codexStateWindow, codexStateEvents)
+	if c.w == nil || st.Size() < c.off || !os.SameFile(st, c.info) {
+		w := codexhost.NewFollower(meta, redactText)
+		lines, next, err := w.Backfill(f, st.Size(), codexStateWindow, codexStateEvents)
 		if err != nil {
-			return nil, err
+			return err
 		}
+		c.w, c.info, c.off, c.lastAt, c.lastText = w, st, next, 0, ""
 		c.observe(lines)
-		c.off = next
-		s.files[path] = c
-		return c, nil
+		return nil
 	}
 	for c.off < st.Size() {
 		lines, next, err := c.w.ReadLines(f, c.off, st.Size(), readChunk)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if next == c.off {
 			break // a line still being written
@@ -181,7 +188,7 @@ func (s *CodexSource) read(path string, meta codexhost.Meta) (*codexFollowed, er
 		c.observe(lines)
 		c.off = next
 	}
-	return c, nil
+	return nil
 }
 
 func (c *codexFollowed) observe(lines []cctranscript.Line) {
@@ -205,10 +212,10 @@ func (s *CodexSource) attach(ap *AgentPane) {
 	if err != nil {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	c, err := s.read(ap.Transcript, meta)
-	if err != nil {
+	c := s.followed(ap.Transcript)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.read(ap.Transcript, meta) != nil {
 		return
 	}
 	st, running := c.w.State(), c.w.Running()
@@ -219,7 +226,7 @@ func (s *CodexSource) attach(ap *AgentPane) {
 	}
 	switch ap.Status {
 	case mirror.StatusWaiting:
-		ap.Pending = codexPending(running, c.lastText)
+		ap.Pending = codexPending(running, c.w.Why(), c.lastText)
 	case mirror.StatusIdle:
 		ap.TurnError = codexTurnError(st)
 	}
@@ -233,7 +240,9 @@ func (s *CodexSource) attach(ap *AgentPane) {
 //     a new wait.
 //   - 🔴 A TURN OPEN SINCE BEFORE THE PROCESS STARTED IS NOT RUNNING: the
 //     process that ran it was killed, and the file never says so. Idle since
-//     this one started.
+//     this one started. ⚠ Resumed from INSIDE a Codex that started before that
+//     turn did, such a session reads busy until its next turn: no record says a
+//     thread was resumed.
 func codexStatus(st codexhost.State, running []cctranscript.Event, p CodexPane) (string, int64) {
 	switch {
 	case p.Waiting:
@@ -250,20 +259,19 @@ func codexStatus(st codexhost.State, running []cctranscript.Event, p CodexPane) 
 }
 
 // codexPending is what a waiting session waits on: its newest call with no
-// answer, and beside it why the agent asks (the call's justification) or else
-// the last thing it said. nil when neither is known: muster's own line is then
-// shown.
-func codexPending(running []cctranscript.Event, last string) *mirror.Pending {
-	p := mirror.Pending{Last: redact.Secrets(last)}
+// answer, and beside it why the agent asks (the reason given in that same call)
+// or else the last thing it said. nil when neither is known: muster's own line
+// is then shown. Every text was redacted whole, before it was cut (codexhost).
+func codexPending(running []cctranscript.Event, why, last string) *mirror.Pending {
+	p := mirror.Pending{Last: last}
 	if n := len(running); n > 0 {
 		ev := codexCall(running[n-1])
 		p.Tool = toolName(ev.Tool)
-		p.Summary = redact.Secrets(p.Tool)
-		if ev.Target != "" {
-			p.Summary = redact.Secrets(p.Tool + ": " + ev.Target)
+		if p.Summary = p.Tool; ev.Target != "" {
+			p.Summary += ": " + ev.Target
 		}
-		if why := codexField(ev.Input, "justification"); why != "" {
-			p.Last = redact.Secrets(why)
+		if why != "" {
+			p.Last = why
 		}
 	}
 	return mirror.CleanPending(&p)
@@ -273,54 +281,13 @@ func codexPending(running []cctranscript.Event, last string) *mirror.Pending {
 // the command in it: words, where `exec` is Codex's name for the script.
 const codexCommandTool = "Command"
 
-// codexCall is an unanswered call as a person reads it: a script given to
-// `exec` is shown as the command it runs, when it names one.
+// codexCall is an unanswered call as a person reads it.
 func codexCall(ev cctranscript.Event) cctranscript.Event {
-	if ev.Tool != "exec" {
-		return ev
-	}
-	ev.Tool = codexCommandTool
-	if cmd := codexField(ev.Input, "cmd"); cmd != "" {
-		ev.Target = cctranscript.OneLine(cmd)
+	if ev.Tool == "exec" {
+		ev.Tool = codexCommandTool
 	}
 	return ev
 }
-
-// codexFields are the fields read out of a script, whose calls are JavaScript
-// (`tools.exec_command({cmd: "…", justification: "…"})`), each a quoted string.
-var codexFields = map[string]*regexp.Regexp{
-	"cmd":           codexFieldRE("cmd"),
-	"justification": codexFieldRE("justification"),
-}
-
-func codexFieldRE(name string) *regexp.Regexp {
-	return regexp.MustCompile("[{,\\s]\"?" + name + "\"?\\s*:\\s*(\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'|`(?:[^`\\\\]|\\\\.)*`)")
-}
-
-// codexField is field name of the LAST call in the script input holds (or of a
-// plain call's own arguments), "" when it is not there as a whole string.
-func codexField(input, name string) string {
-	var m map[string]json.RawMessage
-	if json.Unmarshal([]byte(input), &m) != nil {
-		return ""
-	}
-	var v string
-	if json.Unmarshal(m[name], &v) == nil && v != "" {
-		return v
-	}
-	if json.Unmarshal(m["script"], &v) != nil {
-		return ""
-	}
-	all := codexFields[name].FindAllStringSubmatch(v, -1)
-	if len(all) == 0 {
-		return ""
-	}
-	q := all[len(all)-1][1]
-	return strings.TrimSpace(jsUnescape.Replace(q[1 : len(q)-1]))
-}
-
-// jsUnescape reads the escapes a command carries in a JavaScript string.
-var jsUnescape = strings.NewReplacer(`\\`, `\`, `\"`, `"`, `\'`, `'`, "\\`", "`", `\n`, "\n", `\t`, "\t", `\$`, "$")
 
 // codexTurnError is how the latest turn ended when it failed, nil otherwise:
 // the send queue's breaker, as turnend.go's for Claude Code. An interrupted turn

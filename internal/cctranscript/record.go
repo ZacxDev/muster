@@ -38,7 +38,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"image"
-	_ "image/gif" // imageBytes reads an image's header
+	_ "image/gif" // ImageBytes reads an image's header
 	_ "image/jpeg"
 	_ "image/png"
 	"math"
@@ -213,7 +213,7 @@ func (b Block) ResultText() string {
 
 // ResultBytes is a tool_result block's SIZE for the tool-context ledger
 // (Event.Bytes, toolctx.go): its text's bytes, with each image block counted as
-// imageBytes — not as ResultText's 7-byte "[image]", which would make an image
+// ImageBytes — not as ResultText's 7-byte "[image]", which would make an image
 // look free and hand its tokens to a sibling call in a split.
 func (b Block) ResultBytes() int {
 	c := bytes.TrimSpace(b.Content)
@@ -241,7 +241,7 @@ func (b Block) ResultBytes() int {
 		case "text":
 			n += len(p.Text)
 		case "image":
-			n += imageBytes(p.Source.Data)
+			n += ImageBytes(p.Source.Data)
 		}
 	}
 	return n
@@ -262,7 +262,9 @@ const (
 	imageHeaderBase64 = 64 << 10
 )
 
-func imageBytes(data string) int {
+// ImageBytes is the size an image counts as, from its base64 data ("" or
+// unreadable: the ceiling).
+func ImageBytes(data string) int {
 	tokens := imageMaxTokens
 	if len(data) > imageHeaderBase64 {
 		data = data[:imageHeaderBase64]

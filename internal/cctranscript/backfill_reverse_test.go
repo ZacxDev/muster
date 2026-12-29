@@ -42,7 +42,7 @@ func forwardBackfill(r io.ReaderAt, size int64, window, maxEvents int) ([]Line, 
 			start = nl + 1
 		}
 	}
-	return backfillForward(r, start, size, window, maxEvents)
+	return Shortener{}.backfillForward(r, start, size, window, maxEvents)
 }
 
 // randomTranscript is a transcript of n rows of the shapes above.

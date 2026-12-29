@@ -120,7 +120,7 @@ func openCodeMatchedNotice(p AgentPane, sends bool) cctranscript.Event {
 	// as an empty "Showing “”".
 	text := "Showing this opencode session"
 	if title != "" {
-		text = cctranscript.Cap("Showing “"+title+"”", cctranscript.MaxTarget*4)
+		text = hostText.Text("Showing “"+title+"”", cctranscript.MaxTarget*4)
 	}
 	if p.Bind == mirror.AgentBindVerified && sends {
 		// A hand-opened pane whose title match was verified (opencode_bind.go).
@@ -230,7 +230,7 @@ func (h *hostSide) openCodeTail(ctx context.Context, src *OpenCodeSource, m mirr
 		lines = append(lines, line([]cctranscript.Event{openCodeMatchedNotice(p, h.openCodeSend())}))
 		var refs []cctranscript.PromptRef
 		for _, msg := range msgs {
-			ks := opencodehost.Render(msg)
+			ks := opencodehost.Render(msg, hostText)
 			evs := draw(msg, ks)
 			if len(evs) == 0 {
 				continue
@@ -371,7 +371,7 @@ func openCodeDiff(page []opencodehost.Message, drawn map[string]map[string]strin
 	for _, msg := range page {
 		inPage[msg.ID] = true
 		keys, known := drawn[msg.ID]
-		ks := opencodehost.Render(msg)
+		ks := opencodehost.Render(msg, hostText)
 		if !known {
 			if n > 0 && first < 0 {
 				return true, nil // the page starts before, or apart from, what was drawn

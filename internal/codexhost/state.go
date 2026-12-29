@@ -137,7 +137,8 @@ type fold struct {
 
 // openCall is a call with no result yet.
 type openCall struct {
-	ev cctranscript.Event
+	ev  cctranscript.Event
+	why string // the reason given for it, "" for none
 	// cell is set once an exec has answered "still running": the script goes
 	// on under this name, and wait is the call now waiting for it.
 	cell, wait string
@@ -163,7 +164,7 @@ const (
 )
 
 // changesOf is what rec does to the state. evs is events(rec).
-func changesOf(rec record, evs []cctranscript.Event) []change {
+func changesOf(rec record, evs []cctranscript.Event, clean cleaner) []change {
 	one := func(kind string, f func(*fold)) []change { return []change{{kind, f}} }
 	switch {
 	case rec.Type == "turn_context":
@@ -185,7 +186,7 @@ func changesOf(rec record, evs []cctranscript.Event) []change {
 	case rec.Type == "event_msg" && (rec.kind == "task_started" || rec.kind == "task_complete" || rec.kind == "turn_aborted"):
 		return lifecycle(rec)
 	case rec.Type == "response_item":
-		return callChange(rec)
+		return callChange(rec, clean)
 	}
 	it, _, _, ok := itemOf(rec)
 	if !ok || len(evs) == 0 {
@@ -344,7 +345,7 @@ var stillRunning = regexp.MustCompile(`^Script running with cell ID (\S+)`)
 // their own, one script makes none or several, and scripts run side by side. So
 // a call is shown only while it has no answer (Follower.Running), and what it
 // did is drawn from the items.
-func callChange(rec record) []change {
+func callChange(rec record, clean cleaner) []change {
 	var p struct {
 		CallID    string          `json:"call_id"`
 		Name      string          `json:"name"`
@@ -357,7 +358,7 @@ func callChange(rec record) []change {
 		if unmarshal(rec.Payload, &p); p.CallID == "" || p.Name == "" {
 			return nil
 		}
-		c := openCall{ev: runningEvent(p.Name, p.CallID, p.Input, p.Arguments, rec.at)}
+		c := runningCall(p.Name, p.CallID, p.Input, p.Arguments, rec.at, clean)
 		var args struct {
 			Cell string `json:"cell_id"`
 		}
@@ -404,31 +405,34 @@ func callChange(rec record) []change {
 	return nil
 }
 
-// runningEvent is the row of a call that has not been answered.
-func runningEvent(name, id, script, args string, at int64) cctranscript.Event {
-	ev := cctranscript.Event{Kind: cctranscript.KindToolCall, ToolID: cctranscript.Cap(id, maxName), Tool: cctranscript.Cap(name, maxName), CallAt: at}
-	in := args
+// runningCall is a call that has not been answered. A script is shown as the
+// commands it runs (script.go) and by nothing else of it: what is in it beside
+// them is code, whose escapes hide a secret from the redactor.
+func runningCall(name, id, script, args string, at int64, clean cleaner) openCall {
+	c := openCall{ev: cctranscript.Event{Kind: cctranscript.KindToolCall, ToolID: cctranscript.Cap(id, maxName), Tool: clean.text(name, maxName), CallAt: at}}
 	if script != "" {
-		in = object("script", script)
-		// The first line can be a directive to exec, not the script.
-		if first, rest, ok := strings.Cut(script, "\n"); ok && strings.HasPrefix(first, "// @exec:") {
-			script = rest
-		}
-		ev.Target = cctranscript.OneLine(script)
-	} else {
-		var m map[string]json.RawMessage
-		if json.Unmarshal([]byte(args), &m) == nil {
-			switch name {
-			case "spawn_agent", "send_message", "followup_task":
-				delete(m, "message") // encrypted
-				b, _ := json.Marshal(m)
-				in = string(b)
-			}
-		}
-		ev.Target = cctranscript.ToolTarget(name, in)
+		c.ev.Target, c.why = describe(scriptSteps(script), clean)
+		c.ev.Bytes = len(script)
+		return c
 	}
-	ev.Input, ev.Bytes = cctranscript.CapInput(in), len(in)
-	return ev
+	in := args
+	var m map[string]json.RawMessage
+	if json.Unmarshal([]byte(args), &m) == nil {
+		var why string
+		if json.Unmarshal(m["justification"], &why) == nil {
+			c.why = clean(why)
+		}
+		switch name {
+		case "spawn_agent", "send_message", "followup_task":
+			delete(m, "message") // encrypted
+			b, _ := json.Marshal(m)
+			in = string(b)
+		}
+	}
+	cleaned := clean.input(in)
+	c.ev.Target = cctranscript.ToolTarget(name, cleaned)
+	c.ev.Input, c.ev.Bytes = cctranscript.CapInput(cleaned), len(in)
+	return c
 }
 
 // outputText is the beginning of a call's answer: a string, or its first text part.

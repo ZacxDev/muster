@@ -37,6 +37,11 @@ type Line struct {
 // its newline exists: no window could hold it, and stalling on it would stop the
 // view for good. (Claude Code writes multi-MiB tool results on one line.)
 func ReadLines(r io.ReaderAt, off, size int64, maxBytes int) ([]Line, int64, error) {
+	return Shortener{}.ReadLines(r, off, size, maxBytes)
+}
+
+// ReadLines is the package's ReadLines, its text shortened by c.
+func (c Shortener) ReadLines(r io.ReaderAt, off, size int64, maxBytes int) ([]Line, int64, error) {
 	if off >= size {
 		return nil, off, nil
 	}
@@ -67,14 +72,14 @@ func ReadLines(r io.ReaderAt, off, size int64, maxBytes int) ([]Line, int64, err
 	for _, line := range bytes.Split(buf[:last], []byte{'\n'}) {
 		pos += int64(len(line)) + 1
 		if rec, ok := DecodeLine(line); ok {
-			if evs := lineEvents(rec); len(evs) > 0 {
+			if evs := c.lineEvents(rec); len(evs) > 0 {
 				for i := range evs {
 					if evs[i].Kind == KindPrompt {
 						evs[i].Line = pos // what Prompts names it by
 					}
 				}
 				out = append(out, Line{Events: evs, End: pos, At: rec.Time()})
-			} else if q := queueOpOf(rec); q != nil {
+			} else if q := c.queueOpOf(rec); q != nil {
 				out = append(out, Line{End: pos, At: rec.Time(), Queue: q})
 			}
 		}
@@ -86,12 +91,12 @@ func ReadLines(r io.ReaderAt, off, size int64, maxBytes int) ([]Line, int64, err
 // one KindInjected for a record the CLI wrote to inject context into the next
 // request (an attachment record), which Events drops and the tool-context
 // ledger (toolctx.go) must see.
-func lineEvents(rec Record) []Event {
+func (c Shortener) lineEvents(rec Record) []Event {
 	if rec.Type == "attachment" && !rec.IsSidechain {
 		// Text: the attachment's type, which the ledger judges it by.
-		return []Event{{Kind: KindInjected, Text: Cap(rec.Attachment.Type, 64)}}
+		return []Event{{Kind: KindInjected, Text: c.Text(rec.Attachment.Type, 64)}}
 	}
-	return Events(rec)
+	return c.Events(rec)
 }
 
 // ReadEvents is ReadLines' events, flattened.
@@ -143,6 +148,11 @@ func nextNewline(r io.ReaderAt, from, size int64) (int64, error) {
 // is a whole one. A tool result whose call fell before the window arrives
 // unpaired, and the view draws it as its own row.
 func Backfill(r io.ReaderAt, size int64, window, maxEvents int) ([]Line, int64, error) {
+	return Shortener{}.Backfill(r, size, window, maxEvents)
+}
+
+// Backfill is the package's Backfill, its text shortened by c.
+func (c Shortener) Backfill(r io.ReaderAt, size int64, window, maxEvents int) ([]Line, int64, error) {
 	start := size - int64(window)
 	if start < 0 {
 		start = 0
@@ -182,7 +192,7 @@ func Backfill(r io.ReaderAt, size int64, window, maxEvents int) ([]Line, int64, 
 	if last < 0 {
 		// No complete line in the window: ReadLines' rules decide (a partial
 		// line waits; one longer than the window is skipped).
-		return backfillForward(r, start, size, window, maxEvents)
+		return c.backfillForward(r, start, size, window, maxEvents)
 	}
 	off := start + int64(last) + 1
 	var out []Line
@@ -192,7 +202,7 @@ func Backfill(r io.ReaderAt, size int64, window, maxEvents int) ([]Line, int64, 
 		j := bytes.LastIndexByte(buf[:i], '\n') // the newline before this line, or -1
 		line := buf[j+1 : i]
 		if rec, ok := DecodeLine(line); ok {
-			if evs := lineEvents(rec); len(evs) > 0 {
+			if evs := c.lineEvents(rec); len(evs) > 0 {
 				for k := range evs {
 					if evs[k].Kind == KindPrompt {
 						evs[k].Line = end
@@ -206,7 +216,7 @@ func Backfill(r io.ReaderAt, size int64, window, maxEvents int) ([]Line, int64, 
 				}
 				n += len(evs)
 				out = append(out, Line{Events: evs, End: end, At: rec.Time()})
-			} else if q := queueOpOf(rec); q != nil {
+			} else if q := c.queueOpOf(rec); q != nil {
 				// No events, so it costs none of maxEvents.
 				out = append(out, Line{End: end, At: rec.Time(), Queue: q})
 			}
@@ -224,11 +234,11 @@ func Backfill(r io.ReaderAt, size int64, window, maxEvents int) ([]Line, int64, 
 // ReadLines and trimmed to its newest maxEvents events: what Backfill did
 // before it read backwards, and what it still does for a window with no
 // complete line.
-func backfillForward(r io.ReaderAt, start, size int64, window, maxEvents int) ([]Line, int64, error) {
+func (c Shortener) backfillForward(r io.ReaderAt, start, size int64, window, maxEvents int) ([]Line, int64, error) {
 	var out []Line
 	off := start
 	for off < size {
-		lines, next, err := ReadLines(r, off, size, window)
+		lines, next, err := c.ReadLines(r, off, size, window)
 		if err != nil {
 			return nil, 0, err
 		}

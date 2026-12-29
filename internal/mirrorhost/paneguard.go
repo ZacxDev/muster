@@ -227,7 +227,9 @@ func (h PaneProcs) InTree(root int) (GuardProc, bool, error) {
 			}
 			p = q
 		}
-		if rule, ok := guardShape(p); ok && (rule == ruleMultiplexer || h.onPaneTerminal(pid, p, root, procs)) {
+		// A Codex stopped at the shell (Ctrl-Z, state T) reads no key until it is
+		// brought back, and does not hold up what was started after it.
+		if rule, ok := guardShape(p); ok && !(rule == ruleCodex && p.state == "T") && (rule == ruleMultiplexer || h.onPaneTerminal(pid, p, root, procs)) {
 			if g, owned := guardOf(rule); !owned || !g.terminalTypes() {
 				return GuardProc{PID: pid, Rule: rule}, true, nil
 			}

@@ -119,14 +119,14 @@ func itemOf(rec record) (it item, start, end int64, ok bool) {
 //	task_complete      → error, when the turn failed
 //	turn_aborted       → notice
 //	Reasoning, and any other → nothing
-func events(rec record) []cctranscript.Event {
+func events(rec record, clean cleaner) []cctranscript.Event {
 	if rec.Type != "event_msg" {
 		return nil
 	}
 	switch rec.kind {
 	case "task_complete":
 		if e := turnErrorOf(rec); e != nil {
-			return []cctranscript.Event{{Kind: cctranscript.KindError, Text: cctranscript.Cap(e.Message, cctranscript.MaxText)}}
+			return []cctranscript.Event{{Kind: cctranscript.KindError, Text: clean.text(e.Message, cctranscript.MaxText)}}
 		}
 		return nil
 	case "turn_aborted":
@@ -142,7 +142,7 @@ func events(rec record) []cctranscript.Event {
 		if strings.TrimSpace(text) == "" {
 			return nil
 		}
-		return []cctranscript.Event{{Kind: cctranscript.KindPrompt, Text: cctranscript.Cap(text, cctranscript.MaxText), PromptAt: rec.at}}
+		return []cctranscript.Event{{Kind: cctranscript.KindPrompt, Text: clean.text(text, cctranscript.MaxText), PromptAt: rec.at}}
 	case "AgentMessage":
 		var parts []string
 		for _, c := range it.Content {
@@ -154,12 +154,12 @@ func events(rec record) []cctranscript.Event {
 		if strings.TrimSpace(text) == "" {
 			return nil
 		}
-		return []cctranscript.Event{{Kind: cctranscript.KindText, Text: cctranscript.Cap(text, cctranscript.MaxText), TextAt: rec.at}}
+		return []cctranscript.Event{{Kind: cctranscript.KindText, Text: clean.text(text, cctranscript.MaxText), TextAt: rec.at}}
 	case "ContextCompaction":
 		return []cctranscript.Event{notice(end, "context compacted", "")}
 	case "SubAgentActivity":
 		if it.Kind != "started" && it.Kind != "interacted" {
-			ev := notice(end, "subagent "+it.AgentPath+" "+it.Kind, it.Kind)
+			ev := notice(end, clean("subagent "+it.AgentPath+" "+it.Kind), clean(it.Kind))
 			ev.Agent = it.AgentThreadID
 			return []cctranscript.Event{ev}
 		}
@@ -169,10 +169,15 @@ func events(rec record) []cctranscript.Event {
 		return nil
 	}
 	id := cctranscript.Cap(it.ID, maxName)
-	call := cctranscript.Event{Kind: cctranscript.KindToolCall, ToolID: id, Tool: cctranscript.Cap(row.tool, maxName),
-		Target: cctranscript.OneLine(row.target), Input: cctranscript.CapInput(row.input), Bytes: len(row.input), CallAt: start}
+	input, target := clean.input(row.input), clean.line(row.target)
+	if it.Type == "McpToolCall" {
+		// The field that names what it acts on, once a credential in it is gone.
+		target = cctranscript.ToolTarget(row.tool, input)
+	}
+	call := cctranscript.Event{Kind: cctranscript.KindToolCall, ToolID: id, Tool: clean.text(row.tool, maxName),
+		Target: target, Input: cctranscript.CapInput(input), Bytes: len(row.input), CallAt: start}
 	res := cctranscript.Event{Kind: cctranscript.KindToolResult, ToolID: id, OK: row.ok,
-		Output: cctranscript.Cap(row.output, cctranscript.MaxOutput), Bytes: len(row.output), At: end}
+		Output: clean.text(row.output, cctranscript.MaxOutput), Bytes: len(row.output), At: end}
 	if it.Type == "SubAgentActivity" {
 		// Async: the agent was started or written to, not finished.
 		res.Agent, res.Async = it.AgentThreadID, true
@@ -180,7 +185,7 @@ func events(rec record) []cctranscript.Event {
 	return []cctranscript.Event{call, res}
 }
 
-// toolRow is a finished tool as the view draws it, before the caps.
+// toolRow is a finished tool as the view draws it, before it is cleaned and cut.
 type toolRow struct {
 	tool, target, input, output string
 	ok                          bool
@@ -223,7 +228,6 @@ func (it item) row() (toolRow, bool) {
 		return r, true
 	case "McpToolCall":
 		r := toolRow{tool: "mcp__" + it.Server + "__" + it.Tool, input: string(it.Arguments)}
-		r.target = cctranscript.ToolTarget(r.tool, r.input)
 		var res struct {
 			Content json.RawMessage `json:"content"`
 			IsError bool            `json:"isError"`
@@ -324,7 +328,8 @@ func (it item) promptText() string {
 }
 
 // commandLine is the command a person would recognise: the script of
-// `<shell> -lc <script>`, else the words.
+// `<shell> -lc <script>`, else the words, quoted where a word has a space (or
+// the redactor would take a secret's first word for the whole of it).
 func commandLine(argv []string) string {
 	if len(argv) == 3 && (argv[1] == "-lc" || argv[1] == "-c") {
 		switch filepath.Base(argv[0]) {
@@ -332,7 +337,15 @@ func commandLine(argv []string) string {
 			return argv[2]
 		}
 	}
-	return strings.Join(argv, " ")
+	words := make([]string, len(argv))
+	for i, a := range argv {
+		if words[i] = a; strings.ContainsAny(a, " \t\n'\"") {
+			if words[i] = "'" + a + "'"; strings.Contains(a, "'") {
+				words[i] = `"` + a + `"`
+			}
+		}
+	}
+	return strings.Join(words, " ")
 }
 
 func notice(at int64, text, status string) cctranscript.Event {

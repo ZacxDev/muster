@@ -607,6 +607,10 @@ func (h *hostSide) catalog(m mirror.Msg) {
 		reply(nil, err)
 		return
 	}
+	if c, ours, err := h.runtimeCatalog(m); ours {
+		reply(c, err)
+		return
+	}
 	cwd := ""
 	if cr, ok := CwdResolverOf(h.c.cfg.Backend); ok {
 		ctx, cancel := context.WithTimeout(h.ctx, 2*time.Second)

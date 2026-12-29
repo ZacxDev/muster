@@ -15,12 +15,17 @@ import (
 // Offsets are always line boundaries, as cctranscript's are: a last line with
 // no newline is still being written and is read whole the next time.
 type Follower struct {
-	meta Meta
-	f    fold
+	meta  Meta
+	clean cleaner
+	f     fold
 }
 
-// NewFollower is a Follower of the file meta was read from.
-func NewFollower(meta Meta) *Follower { return &Follower{meta: meta} }
+// NewFollower is a Follower of the file meta was read from. Every text it
+// returns has been through clean (redact.Secrets for nil), whole, before it was
+// shortened.
+func NewFollower(meta Meta, clean func(string) string) *Follower {
+	return &Follower{meta: meta, clean: cleanerOf(clean)}
+}
 
 // State is the thread's state as of the last read.
 func (w *Follower) State() State {
@@ -41,6 +46,15 @@ func (w *Follower) Running() []cctranscript.Event {
 		out = append(out, c.ev)
 	}
 	return out
+}
+
+// Why is the reason given for the newest running call, "" for none, or when it
+// is a script of several calls and the reason may be another's.
+func (w *Follower) Why() string {
+	if n := len(w.f.calls); n > 0 {
+		return w.f.calls[n-1].why
+	}
+	return ""
 }
 
 // lineOf is a decoded record's line, false when it draws nothing.
@@ -81,8 +95,8 @@ func (w *Follower) ReadLines(r io.ReaderAt, off, size int64, maxBytes int) ([]cc
 		if !ok || w.meta.inherited(rec) {
 			return
 		}
-		evs := events(rec)
-		for _, c := range changesOf(rec, evs) {
+		evs := events(rec, w.clean)
+		for _, c := range changesOf(rec, evs, w.clean) {
 			c.apply(&w.f)
 		}
 		if l, ok := lineOf(evs, end, rec.at); ok {
@@ -100,6 +114,12 @@ func (w *Follower) ReadLines(r io.ReaderAt, off, size int64, maxBytes int) ([]cc
 // start of the latest turn, for the state. In a long turn that lies past the
 // window; the lines between are scanned, and only those that bear on the state
 // are decoded.
+//
+// 🔴 ONLY THE TURN'S START IS LOOKED FOR HOWEVER FAR BACK. The rest of the state
+// (the model, the tokens, the usage limits, a prompt's directory) may be in no
+// record at all: a session signed in with an API key never reports a limit. So
+// it is looked for at most optionalReach before the start. What still reads a
+// whole file is one turn as long as it, or a file with no turn in it.
 func (w *Follower) Backfill(r io.ReaderAt, size int64, window, maxEvents int) ([]cctranscript.Line, int64, error) {
 	var (
 		out     []cctranscript.Line
@@ -107,10 +127,11 @@ func (w *Follower) Backfill(r io.ReaderAt, size int64, window, maxEvents int) ([
 		n       int
 		noCwd   int // out[noCwd:] have not met their turn's context yet
 		need    = needs{}
+		stop    = int64(-1) // where to stop looking for the rest, once the start is found
 	)
 	next, err := linesBackward(r, size, func(line []byte, start, end int64) bool {
 		drawing := n < maxEvents && start >= size-int64(window)
-		if !drawing && need.met() && noCwd == len(out) {
+		if !drawing && (need.met() && noCwd == len(out) || end <= stop) {
 			return false
 		}
 		if !wanted(line) {
@@ -123,9 +144,15 @@ func (w *Follower) Backfill(r io.ReaderAt, size int64, window, maxEvents int) ([
 		if w.meta.inherited(rec) {
 			return false
 		}
-		evs := events(rec)
+		// Of a record that is not drawn the state needs its events' kinds, and a
+		// prompt's text: the rest is not worth cleaning.
+		clean := w.clean
+		if !drawing && !bytes.Contains(line, []byte(`"UserMessage"`)) {
+			clean = func(string) string { return "" }
+		}
+		evs := events(rec, clean)
 		if !need.met() {
-			cs := changesOf(rec, evs)
+			cs := changesOf(rec, evs, w.clean)
 			for _, c := range slices.Backward(cs) {
 				// Past the turns wanted, the rest of an older one would read
 				// as a turn that did nothing.
@@ -134,10 +161,13 @@ func (w *Follower) Backfill(r io.ReaderAt, size int64, window, maxEvents int) ([
 				}
 			}
 			need.see(rec, cs, evs)
+			if need.start && stop < 0 {
+				stop = max(start-optionalReach, 0)
+			}
 		}
 		if rec.Type == "turn_context" {
 			var f fold
-			for _, c := range changesOf(rec, nil) {
+			for _, c := range changesOf(rec, nil, w.clean) {
 				c.apply(&f)
 			}
 			for ; noCwd < len(out); noCwd++ {
@@ -166,6 +196,10 @@ func (w *Follower) Backfill(r io.ReaderAt, size int64, window, maxEvents int) ([
 	slices.Reverse(out)
 	return out, next, nil
 }
+
+// optionalReach is how far before the latest turn's start the parts of the state
+// that a file may not hold are looked for.
+const optionalReach = 1 << 20
 
 // needs is what a backward read still has to find for the state.
 type needs struct {
@@ -233,8 +267,8 @@ func Messages(r io.ReaderAt, off, size int64) (out []string, next int64, err err
 }
 
 // Prompts is every prompt of the whole file, each named by the Line its event
-// has: the message index (cctranscript.Prompts).
-func Prompts(r io.ReaderAt, size int64, meta Meta) ([]cctranscript.PromptRef, error) {
+// has: the message index (cctranscript.Prompts). clean is NewFollower's.
+func Prompts(r io.ReaderAt, size int64, meta Meta, clean func(string) string) ([]cctranscript.PromptRef, error) {
 	var out []cctranscript.PromptRef
 	for off := int64(0); ; {
 		data, next, err := wholeLines(r, off, size, 1<<20)
@@ -252,7 +286,7 @@ func Prompts(r io.ReaderAt, size int64, meta Meta) ([]cctranscript.PromptRef, er
 			if !ok || meta.inherited(rec) {
 				return
 			}
-			for _, ev := range events(rec) {
+			for _, ev := range events(rec, cleanerOf(clean)) {
 				if ev.Kind == cctranscript.KindPrompt {
 					out = append(out, cctranscript.PromptRef{Line: end, Start: end - int64(len(line)) - 1, At: ev.PromptAt,
 						Text: cctranscript.Cap(firstLine(ev.Text), cctranscript.MaxPromptRefText)})

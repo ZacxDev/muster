@@ -350,10 +350,14 @@ func ocAssistant(id string, completed int, content ...map[string]any) map[string
 
 func ocText(s string) map[string]any { return map[string]any{"type": "text", "text": s} }
 
+// ocOutputSecret is in every completed ocTool's output, so a view that sends one
+// unredacted shows it.
+var ocOutputSecret = "ghp_" + strings.Repeat("C", 36)
+
 func ocTool(id, name, status string, input map[string]any) map[string]any {
 	st := map[string]any{"status": status, "input": input, "metadata": map[string]any{}}
 	if status == "completed" {
-		st["content"] = []any{map[string]any{"type": "text", "text": "TOOL-OUTPUT-NEVER-SHOWN"}}
+		st["content"] = []any{map[string]any{"type": "text", "text": "TOOL-OUTPUT-FIXTURE " + ocOutputSecret}}
 	}
 	return map[string]any{"type": "tool", "id": id, "name": name, "executed": false, "time": map[string]any{"created": 1}, "state": st}
 }
@@ -361,8 +365,8 @@ func ocTool(id, name, status string, input map[string]any) map[string]any {
 // TestAnOpenCodeWindowStreamsItsSessionReadOnly is the rendered view's host
 // half for opencode over the real wire, against a fake opencode server read
 // through the real client: a Reset backfill that opens with "matched by
-// title", the session's prompt, text and tool call (name and target, no
-// input, no output), redacted, and the prompt index; an appended message and
+// title", the session's prompt, text and tool call with its input and output,
+// all redacted, and the prompt index; an appended message and
 // the streaming message's final items arrive WITHOUT a reset; busy follows
 // the event stream; an event already sent that changes starts the view
 // over; a refused token closes it saying so. Every request the host made was
@@ -372,7 +376,7 @@ func TestAnOpenCodeWindowStreamsItsSessionReadOnly(t *testing.T) {
 	srv, src := ocServer(t, map[string]string{sid: "Fix the flaky fixture"})
 	secret := "ghp_" + strings.Repeat("B", 36)
 	srv.PutMessage(sid, ocUser("msg_01", 1700000000001, "deploy with "+secret))
-	srv.PutMessage(sid, ocAssistant("msg_02", 5, ocText("On it."), ocTool("call_1", "shell", "completed", map[string]any{"command": "make deploy", "description": "deploy"})))
+	srv.PutMessage(sid, ocAssistant("msg_02", 5, ocText("On it."), ocTool("call_1", "shell", "completed", map[string]any{"command": "make deploy", "description": "deploy with " + secret})))
 	_ = src.state()
 	waitUntil(t, "the event stream", func() bool { s, _ := src.status("x"); return s != "" })
 	wb := &windowsBackend{windows: []WindowInfo{ocWindowInfo(src, "OC | Fix the flaky fixture")}}
@@ -398,10 +402,24 @@ func TestAnOpenCodeWindowStreamsItsSessionReadOnly(t *testing.T) {
 		!strings.Contains(got, "tool_call:shell") || !strings.Contains(got, "tool_result:") {
 		t.Fatalf("the backfill: %s", got)
 	}
+	// 🔴 A tool's details pass the redactor the rest of the view does.
+	details := 0
 	for _, e := range evs {
-		if e.Input != "" || strings.Contains(e.Output, "TOOL-OUTPUT") || (e.Kind == cctranscript.KindToolCall && e.Target != "make deploy") {
-			t.Fatalf("a tool event carries more than its name and target: %+v", e)
+		switch e.Kind {
+		case cctranscript.KindToolCall:
+			details++
+			if e.Target != "make deploy" || e.Input != `{"command":"make deploy","description":"deploy with «redacted»"}` {
+				t.Fatalf("the tool call: target %q input %q", e.Target, e.Input)
+			}
+		case cctranscript.KindToolResult:
+			details++
+			if e.Output != "TOOL-OUTPUT-FIXTURE «redacted»" {
+				t.Fatalf("the tool result's output: %q", e.Output)
+			}
 		}
+	}
+	if details != 2 {
+		t.Fatalf("%d tool events, want a call and its result", details)
 	}
 	waitUntil(t, "the prompt index", func() bool {
 		for _, m := range d.of(mirror.TypeEvents) {
