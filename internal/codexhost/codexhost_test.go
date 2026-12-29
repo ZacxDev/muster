@@ -133,12 +133,12 @@ func TestMeta(t *testing.T) {
 	r, size := new(file).meta().reader()
 	m, err := ReadMeta(r, size)
 	want(t, err, nil)
-	want(t, m, Meta{ThreadID: "th-1", Cwd: "/work/app", CLIVersion: "0.180.0", Originator: "codex-tui", Root: true})
+	want(t, m, Meta{ThreadID: "th-1", At: 1767225600000, Cwd: "/work/app", CLIVersion: "0.180.0", Originator: "codex-tui", Root: true})
 
 	r, size = subagentFile().reader()
 	m, err = ReadMeta(r, size)
 	want(t, err, nil)
-	want(t, m, Meta{ThreadID: "child", Cwd: "/work/app", CLIVersion: "0.180.0", Subagent: true, ParentID: "th-1", AgentName: "Ada", AgentPath: "/root/check", HistoryStart: 6})
+	want(t, m, Meta{ThreadID: "child", At: 1767225600000, Cwd: "/work/app", CLIVersion: "0.180.0", Subagent: true, ParentID: "th-1", AgentName: "Ada", AgentPath: "/root/check", HistoryStart: 6})
 }
 
 func TestMetaOfALongUnfinishedOrForeignFirstLine(t *testing.T) {

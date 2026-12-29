@@ -48,7 +48,7 @@ func TestACodexWindowOnTheList(t *testing.T) {
 			Claude: true, ClaudeSession: "abc", Status: "waiting", StatusSince: 5, LastMessage: 1767225661, AgentNote: "beside its view",
 			Pending: &mirror.Pending{Summary: "Command: ls", Tool: "Command", Last: "Why."}},
 		{Session: "s", ID: "@2", Index: 1, Command: "codex", Runtime: "codex", AgentNote: "why not"},
-		{Session: "s", ID: "@3", Index: 2, Command: "codex"}, // an older host: a command, no runtime
+		{Session: "s", ID: "@3", Index: 2, Command: "codex", LastMessage: 1767225661, Activity: 60}, // an older host: a command, no runtime
 		{Session: "s", ID: "@4", Index: 3, Runtime: "codex", AgentSession: cxThread, Status: "idle", TurnError: &mirror.TurnError{Kind: "usage_limit", At: 9, ResetsAt: 10}},
 		{Session: "s", ID: "@5", Index: 4, Runtime: "opencode", AgentSession: "ses_1", LastMessage: 1767225661, Activity: 60},
 	}, 0)
@@ -72,8 +72,11 @@ func TestACodexWindowOnTheList(t *testing.T) {
 	if e := ws[3].TurnError; e == nil || e.Kind != "usage_limit" || e.ResetsAt != 10 {
 		t.Errorf("a turn error: %+v", e)
 	}
-	if ws[4].LastMessage != 0 || ws[4].CardActivity() != 60 {
-		t.Errorf("a runtime whose host reads no last message keeps one: %+v", ws[4])
+	if ws[2].LastMessage != 0 || ws[2].CardActivity() != 60 {
+		t.Errorf("a window of no runtime keeps a last message: %+v", ws[2])
+	}
+	if ws[4].CardActivity() != 1767225660 {
+		t.Errorf("an opencode window's activity is not its last message: %+v", ws[4])
 	}
 	es := mirror.HostView{Host: "h", Online: true, Rendered: true, Windows: ws}.Entries()
 	for i, want := range []struct {
