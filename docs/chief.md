@@ -665,8 +665,8 @@ the chat again while it runs and it shows "working…"; the reply appears, and
 
 `agent_dispatch` starts an agent where you say: its `target` is **required
 and has no default**. It is a pod, `pod/claude-code` or `pod/gateway`, or a
-window on one of your hosts, `host/<host>/claude` or `host/<host>/opencode`
-(mirrored dispatch, below). The chief maps your words to it: "with Claude", or any Claude model, is `pod/claude-code`; any
+window on one of your hosts, `host/<host>/claude`, `host/<host>/codex` or
+`host/<host>/opencode` (mirrored dispatch, below). The chief maps your words to it: "with Claude", or any Claude model, is `pod/claude-code`; any
 other model you name is `pod/gateway` with that model: the chief gives its
 OpenRouter model id or name, and muster resolves it to the id
 ([checked against the catalogue](provisioner.md#models-are-checked-before-a-pod-starts)).
@@ -689,7 +689,7 @@ type is. A team's chief starts Claude Code only, so it names that target.
 
 **Mirrored dispatch.** Say "mirrored" and the agent starts in a new window of
 the tmux session `agents` on one of your hosts, in a fresh git worktree, running
-Claude Code or opencode. By default the host starts Claude Code in its
+Claude Code, Codex or opencode. By default the host starts Claude Code in its
 **normal permission mode**, so its asks reach you on muster; a host that opts
 in with `-agent-spawn-skip-permissions` starts it **without permission
 prompts**, so it runs its tools without asking you
@@ -702,12 +702,13 @@ alone, so it does not stop at the one-time "Bypass Permissions mode" screen,
 and your own Claude Code settings are not changed. The dispatch follows its
 window by tmux window id: while the window is open the agent card stays live,
 reading **Waiting at a prompt** if Claude Code has not started its first turn
-yet, and the dispatch ends only once that window is gone. "Mirrored on <host> with Claude" is `host/<host>/claude`; "mirrored on
+yet, and the dispatch ends only once that window is gone. "Mirrored on <host> with Claude" is `host/<host>/claude`; "with Codex" is
+`host/<host>/codex`, which runs the model your own Codex settings name; "mirrored on
 <host> with opencode on <model>" is `host/<host>/opencode`, whose `model` is
 required: an OpenRouter id, which the host checks against its own opencode's
 models. Name no host and muster asks you with a card listing the hosts that can
-start one now (and, for a bare "mirrored", then which model: Claude Code, and on
-a host that offers opencode the models of `MUSTER_CHIEF_DISPATCH_MODELS` or
+start one now (and, for a bare "mirrored", then which model: Claude Code, Codex where
+the host has it, and on a host that offers opencode the models of `MUSTER_CHIEF_DISPATCH_MODELS` or
 another OpenRouter id you type, [configuration](configuration.md)). Tap it on the
 Attention view or your phone and the chief completes the start with exactly what
 you tapped; type the answer in the chat instead and it starts from your typed
@@ -1743,12 +1744,12 @@ The checks are `agent_dispatch`'s, minus the chief's own:
 
 - `target` is required, with no default: `pod/claude-code` (Claude Code; a
   `model` only from `opus`, `sonnet`, `haiku`, `claude-opus-5-5`),
-  `pod/gateway` with `model`, or `host/<host>/claude` — a
+  `pod/gateway` with `model`, or `host/<host>/claude`, `host/<host>/codex` or
+  `host/<host>/opencode` with `model` — a
   [mirrored start](#a-mirrored-start-from-your-own-session), below.
   `mirrored` and a host target with a blank (`host/?/claude`,
   `host/<host>/?`) are refused, naming the hosts that can start one now:
-  on this door nobody is asked to choose a host. `host/<host>/opencode` is
-  refused too: a session's mirrored start runs Claude Code.
+  on this door nobody is asked to choose a host.
 - `model` goes through the same model check as `agent_dispatch`: a catalogue
   id or a display name naming exactly one model resolves to
   `openrouter/<id>`, and anything else is refused with the closest ids.
@@ -1795,12 +1796,12 @@ row (`task.chief_dispatch`) names the hold it consumed (`detail.held`).
 ### A mirrored start from your own session
 
 With `target: host/<host>/claude`, the start is a **Claude Code window on
-one of your own hosts** instead of a pod, through `agent_dispatch`'s own
+one of your own hosts** (`…/codex` and `…/opencode` a window of theirs) instead of a pod, through `agent_dispatch`'s own
 host path from the reservation on (the chief's ledger and caps, the
 `host_dispatches` row, the host's spawn and its refusals, the reconciler).
 
-- The host must be one of yours that can start Claude Code now (online,
-  interactive, `-agent-spawn` with `claude`); an offline or unknown host is
+- The host must be one of yours that can start that program now (online,
+  interactive, `-agent-spawn`, with it installed); an offline or unknown host is
   refused, and nothing is queued.
 - `repo` is required (or the task's): one you connected, sent to the host
   by its own name. The host's own allow-list (`-agent-spawn-repos`) is asked
@@ -1820,7 +1821,8 @@ host path from the reservation on (the chief's ledger and caps, the
   host that could not finish listing in time sends no list; the request is
   then refused as retryable (*"clone list can't be read right now"*), never as
   "no clone". The chief's `agent_dispatch` refuses the same way.
-- It takes no `model` (the host's Claude Code runs its own), no
+- It takes no `model` (the host's Claude Code or Codex runs its own; opencode needs
+  one, an OpenRouter id), no
   `worker_pool` and no `cc_account`.
 - The window's first message is muster's spawn preface, your session's
   prompt fenced and marked as relayed from one of your sessions, the task

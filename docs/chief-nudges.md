@@ -133,10 +133,12 @@ turned on). It considers:
   that reports status (one entry per opencode session, keyed
   `opencode:<id>`). Its status and status time come from the host's opencode
   event stream, and its messages from the rendered view's backfill, as for
-  Claude Code. It is **view only**: muster cannot type into it, so it is never
-  nudged; a nudge for it becomes a notice ([Limits](#limits));
+  Claude Code. A nudge reaches it through its host's
+  [own send](mirroring.md#sending-to-opencode); where the host does not send to it,
+  the nudge becomes a notice ([Limits](#limits));
 - every mirrored **Codex** window that names its session, in the same way (keyed
-  `codex:<id>`, its status read from its session file), and as view only;
+  `codex:<id>`, its status read from its session file, nudged through
+  [Codex's queue](mirroring.md#sending-to-codex));
 - every **dispatched agent** of the owner's.
 
 It never considers an [officer](officers.md) (officers escalate through HQ),
@@ -372,8 +374,8 @@ typed into a pane from one another agent sent there.
 
 A **waiting** window (a permission prompt, a question muster cannot answer) is
 never nudged: only an idle session is a candidate, and the send queue does not
-paste into a waiting one. An opencode window is never nudged either
-([Limits](#limits)).
+paste into a waiting one. An opencode or Codex window that its host does not send
+to is never nudged either ([Limits](#limits)).
 
 ## What the chief is asked
 
@@ -740,11 +742,12 @@ an answer from the chief (its call failed, or it refused) has its why in
   unique key keeps two passes from deciding the same streak twice.
 - A window on an older `muster-mirror` (no prompt times) is never nudged, only
   pointed at with a notice or left.
-- An **opencode** pane is never nudged: muster cannot type into it. Its
-  prompts also carry no time (the host's opencode renderer sets none), so none
-  of your messages to it could authorise a nudge anyway. A decision to nudge
+- An **opencode** or **Codex** window is nudged only where its host sends to it:
+  the host turned that on (`-opencode-send`, `-codex-send`) and is sure which
+  session the window shows. Otherwise a decision to nudge
   it becomes a notice (a notify with session state on), with the reason
-  `view_only`, before any other rule.
+  `view_only` and why, before any other rule. A nudge the host could not confirm is
+  recorded as such and never sent again by itself.
 - An opencode session that has not changed status since its host's event
   stream connected has no status time, so it is not judged until its next turn
   ends. The smallest fix is for the host to seed that time from the session's

@@ -1756,7 +1756,6 @@ Not offered to them, each refused by name with its reason:
 
 | Tool | Why |
 |---|---|
-| `route_reply` | It answers a message muster routed into the session, and muster routes messages into Claude Code sessions only. |
 | The `officer_*` tools of an officer's instance, `connectors_list`, `connector_request`, `connector_status`, `postgres_query`, `internal_http_request` | An officer on a host is a Claude Code window muster started. |
 | The chief's own tools, on the host your chief runs on | That window is Claude Code too. |
 
@@ -1789,6 +1788,7 @@ session is asked only on a machine that rule covers, as before.
 | opencode or Codex calls | Your tap |
 |---|---|
 | `attention_answer`, `connector_request_decide`, `plugin_draft_decide`, `plugin_draft_retry`, `plugin_outbound_batch_decide`, `plugin_content_set_decide`, `plugin_request_decide`, `plugin_message_route`, `dispatch_approve`, `agent_destroy`, `officer_item_enqueue`, `session_route`, `chief_restart`, `plugin_content_entry_veto`, `plugin_content_set_suspend`, `plugin_content_template_suspend` | **always** |
+| `route_reply` | when the answer **can leave muster**: to an outside sender, or as a comment on a task an outside tracker owns. None for one of your own sessions' request; none for an answer that stays in muster, while your switch *Let sessions answer routed requests without confirming* is on |
 | `task_comment`, `task_set_status` | on a task **an outside tracker owns**, because the write is passed on to it; none on muster's own tasks |
 | The rest: its asks and waits, `chief_ask`, `track_task`, `notify_owner`, `agent_report_done`, `task_attach`, its pages (a public link keeps [its own rule](pages.md)), previews, `dispatch_request` (it starts nothing), and every read | none |
 

@@ -38,8 +38,9 @@ scripts write them through the JSON API and the [CLI](cli.md).
   completes the task and redirects home too.
 - **Start agent:** an open task of yours with no agent on it shows **Start
   agent** on its page. It opens a small form: where the agent runs (Claude
-  Code in the cloud, Claude Code on one of your machines that can start one
-  now, or another AI model in the cloud with the model you name) and, for a
+  Code in the cloud, what each of your machines can start now: Claude Code, Codex,
+  or opencode with the model you name, or another AI model in the cloud with the
+  model you name) and, for a
   task with no GitHub project, which of your connected projects it works in.
   Starting needs a **recent sign-in** (the same "Confirm it's you" as the
   agent page's Start). It starts through the same path as a session's
