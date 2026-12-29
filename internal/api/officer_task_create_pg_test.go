@@ -41,13 +41,19 @@ func officerTaskWorld(t *testing.T, onHost bool) *outboundWorld {
 // outbound_drafts when grant is set.
 func officerTaskWorldWith(t *testing.T, grant, onHost bool) *outboundWorld {
 	t.Helper()
+	return officerTaskWorldOf(t, grant, outboundFixture{notes: true, onHost: onHost})
+}
+
+// officerTaskWorldOf is officerTaskWorldWith over the fixture fx.
+func officerTaskWorldOf(t *testing.T, grant bool, fx outboundFixture) *outboundWorld {
+	t.Helper()
 	dsn := dbtest.DSN(t)
 	wipe := func() {
 		dbtest.OwnerExec(t, dsn, `DELETE FROM notes WHERE created_by LIKE 'officer:%' OR title LIKE 'officer-task-fixture%'`)
 		dbtest.OwnerExec(t, dsn, `DELETE FROM audit_log WHERE action = 'officer.task.filed'`)
 	}
 	// After the world: its fixture is what migrates a fresh database.
-	w := newOutboundWorldWith(t, grant, outboundFixture{notes: true, onHost: onHost})
+	w := newOutboundWorldWith(t, grant, fx)
 	wipe()
 	t.Cleanup(wipe)
 	return w
