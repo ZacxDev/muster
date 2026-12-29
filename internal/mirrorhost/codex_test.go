@@ -305,7 +305,7 @@ func TestAResumedCodexThreadIsReadWhereItGoesOn(t *testing.T) {
 // TestCodexBindsWithNoReadableDescriptors: a process whose open files cannot be
 // listed is still a Codex window, saying its session could not be read.
 func TestCodexBindsWithNoReadableDescriptors(t *testing.T) {
-	ap := (*CodexSource)(nil).resolve("%1", 77, 0, "", nil, os.ErrPermission, codexRecord{})
+	ap := (*CodexSource)(nil).resolve("%1", 77, 0, "", nil, os.ErrPermission, codexRecord{}, false)
 	if ap.Runtime != "codex" || ap.Gen != "" || ap.Note != NoteCodexUnread {
 		t.Fatalf("%+v", ap)
 	}

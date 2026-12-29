@@ -134,7 +134,7 @@ func TestHowACodexTurnEndedIsReadFromItsFile(t *testing.T) {
 			l := newCodexLog(t, cxRoot)
 			c.log(l)
 			src := NewCodexSource()
-			ap := src.resolve("%1", 1, 0, "", []string{l.path}, nil, codexRecord{})
+			ap := src.resolve("%1", 1, 0, "", []string{l.path}, nil, codexRecord{}, false)
 			got := src.codexOutcomes([]WindowInfo{{ID: "@1", Dispatch: c.dispatch, Agent: &ap}})
 			if c.want == nil {
 				if o := got["@1"]; len(o.Lines) == 0 || o.Lines[len(o.Lines)-1] != "MUSTER-DONE: long" {
@@ -151,7 +151,7 @@ func TestHowACodexTurnEndedIsReadFromItsFile(t *testing.T) {
 	secret := "ghp_" + strings.Repeat("a1B2", 9)
 	end(l.start("t1").user("go"), "t1", `"MUSTER-DONE: pushed with `+secret+`"`)
 	src := NewCodexSource()
-	ap := src.resolve("%1", 1, 0, "", []string{l.path}, nil, codexRecord{})
+	ap := src.resolve("%1", 1, 0, "", []string{l.path}, nil, codexRecord{}, false)
 	if got := src.codexOutcomes([]WindowInfo{{ID: "@1", Dispatch: 7, Agent: &ap}})["@1"]; len(got.Lines) != 1 || strings.Contains(got.Lines[0], secret) {
 		t.Fatalf("the secret is in %q", got.Lines)
 	}

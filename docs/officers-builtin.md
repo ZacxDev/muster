@@ -1801,7 +1801,8 @@ is how an instance reaches its officer tools.
   officer set to Codex goes to such a machine and never to a container, which runs Claude
   Code only. A change counts from the next window that opens. The officer's tools, its queue and
   what waits for you are the same; what differs is that Codex's own sandbox stays on, also where your own Codex has none
-  (`-agent-spawn-codex-no-sandbox` turns it off for that machine), its window is closed at once
+  (`-agent-spawn-codex-no-sandbox` turns it off for that machine; with settings that leave
+  muster unsure of a sandbox it is not started, and says why), its window is closed at once
   rather than asked to exit, and it still reads your own `AGENTS.md`.
 - **No repository.** An officer with nothing to do with a repository (a
   session minder, a marketing officer) declares none: each instance then starts

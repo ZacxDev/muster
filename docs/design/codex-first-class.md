@@ -371,9 +371,20 @@ owner, so none asks twice, and the owner's own tools refuse it.
   another refuses the start. An officer whose type grants `host_full_context` keeps the owner's.
 - *muster's tools without Codex's own question* (`default_tools_approval_mode`): it is asked
   in a terminal where nobody sits, and muster decides these calls.
-- *Codex's sandbox and approvals* as for any started Codex, but for one thing: where the
-  owner's own configuration has no sandbox, these run in `workspace-write` all the same. A command that needs more waits
+- *Codex's sandbox and approvals* as for any started Codex, but for one thing: these always
+  have a sandbox. The host parses the owner's configuration and the machine's. One that keeps
+  a sandbox is left as it is, since it may be stricter; one that plainly turns it off is
+  overruled with `workspace-write`; and where muster cannot tell (a permission profile that
+  opens the machine or your home, an administrator's setting that no flag overrules, a file it
+  cannot read), nothing is started and the reason is given. A command that needs more waits
   for the owner's Allow in muster; the update agent will ask often, and the page says so.
+- *The Codex home that was read.* `CODEX_HOME` is set on the command itself, so a login
+  shell that exports another one does not bring in a configuration nobody checked.
+- *A conversation the host is sure of.* A turn goes only to a verified one. In a window muster
+  started, the thread locks its Codex holds are enough: while it has loaded one conversation,
+  that is the one shown (measured on 0.180.0: from the first turn on, before the title names
+  it, and `/new` locks the next one at once). After a `/new` typed there, the hook or the title
+  decides, as for any Codex window.
 - A private directory made for it, trusted: it holds no repository's settings.
 
 **Differences that stay.** The window is closed at once, never asked to exit. One still at a

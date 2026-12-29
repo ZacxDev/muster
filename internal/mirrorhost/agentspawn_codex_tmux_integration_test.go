@@ -180,8 +180,8 @@ func TestTmuxOnlyItsOwnOptInTakesCodexsSandboxAway(t *testing.T) {
 }
 
 // TestTmuxTheChiefAndAnOfficerRunAsCodex: in a private directory of its own, trusted,
-// with muster's server alone and the home that was asked about it, without Codex's
-// shared server; an officer that is granted the whole context keeps the owner's servers.
+// with muster's server alone, without Codex's shared server, and in every case with the
+// home this host read, whatever the login shell exports; an officer that is granted the whole context keeps the owner's servers.
 // The conversation is found and the window tagged as any started Codex's is.
 func TestTmuxTheChiefAndAnOfficerRunAsCodex(t *testing.T) {
 	r := newCXRig(t)
@@ -200,6 +200,8 @@ func TestTmuxTheChiefAndAnOfficerRunAsCodex(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.c.SetSpawnMCP("http://127.0.0.1:47000/mcp", secret)
+	// What the window's shell has, as a profile would leave it.
+	r.tmux(t, "set-environment", "-g", "CODEX_HOME", filepath.Join(r.tmp, "another-home"))
 	// The owner's own Codex runs without a sandbox; these do not.
 	if err := os.WriteFile(filepath.Join(r.codexDir, "config.toml"), []byte("sandbox_mode = \"danger-full-access\"\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -233,13 +235,44 @@ func TestTmuxTheChiefAndAnOfficerRunAsCodex(t *testing.T) {
 			t.Errorf("%s: muster's server alone %v, want %v: %q", c.name, alone, c.alone, args)
 		}
 		home, _ := os.ReadFile(filepath.Join(r.recs, "home-"+strconv.FormatInt(d, 10)))
-		if pinned := string(home) == r.codexDir; pinned != c.alone {
+		if string(home) != r.codexDir {
 			t.Errorf("%s: ran with the home %q", c.name, home)
 		}
-		if wi, _ := r.window(t, d); wi.Agent == nil || wi.Agent.Runtime != "codex" || !strings.Contains(string(b), `X-Muster-Client`) {
+		// Its title never names the conversation: the lock it holds is what tells.
+		if wi, _ := r.window(t, d); wi.Agent == nil || wi.Agent.Runtime != "codex" || wi.Agent.Bind != "verified" || !strings.Contains(string(b), `X-Muster-Client`) {
 			t.Errorf("%s: listed as %+v", c.name, wi.Agent)
 		}
 		r.tmux(t, "kill-window", "-t", w.Window)
+	}
+}
+
+// TestTmuxACodexWhoseSandboxIsNotCertainIsNotStarted: none of the three kinds, with the
+// reason and no window; an agent of the chief's, and a host whose own opt-in asks for no
+// sandbox, are started.
+func TestTmuxACodexWhoseSandboxIsNotCertainIsNotStarted(t *testing.T) {
+	r := newCXRig(t)
+	if err := os.WriteFile(filepath.Join(r.codexDir, "config.toml"), []byte("default_permissions = \"mine\"\n[permissions.mine.filesystem]\n\":root\" = \"write\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	scratch := func(preface string) mirror.AgentSpawnReq {
+		return mirror.AgentSpawnReq{Runtime: "codex", Prompt: preface + ".", Name: "x", Scratch: true}
+	}
+	for i, preface := range []string{mirror.OfficerSpawnPreface, mirror.UpdateSpawnPreface} {
+		d := int64(70 + i)
+		_, e := r.spawn(t, d, scratch(preface))
+		if e == nil || e.code != "unavailable" || !strings.Contains(e.detail, "muster could not make sure that Codex would keep its sandbox here") {
+			t.Errorf("%q: %+v", preface, e)
+		}
+		if wi, _ := r.window(t, d); wi.ID != "" {
+			t.Errorf("%q: a window is left: %+v", preface, wi)
+		}
+	}
+	if _, e := r.spawn(t, 73, codexWidgets(cxPrompt)); e != nil {
+		t.Errorf("an agent of the chief's: %+v", e)
+	}
+	r.c.cfg.AgentSpawn.CodexNoSandbox = true
+	if _, e := r.spawn(t, 74, scratch(mirror.UpdateSpawnPreface)); e != nil {
+		t.Errorf("a host that turned the sandbox off: %+v", e)
 	}
 }
 

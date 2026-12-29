@@ -36,17 +36,17 @@ func TestTheSuccessionWritersAreALedger(t *testing.T) {
 	// open question 1).
 	// And the chief on a host's own window, on the owner's chief_restart from
 	// one of their own sessions (chief_host_turns.go toolChiefRestartOnHost;
-	// three components PR 5b): the window muster recorded for the chief.
+	// three components PR 5b), or when its owner chooses on the Runs on form that it
+	// runs as something else there: the window muster recorded for the chief, through
+	// the one close that never cuts off a message just pasted.
 	assertCallers(t, ".", "CloseAgent", []string{"end_session.go:closeEndedWindow", "officer_host.go:hostStop",
-		"chief_host_turns.go:toolChiefRestartOnHost",
+		"chief_host_turns.go:closeHostChiefWindow",
 		// …and a REPLACED chief spawn's window, from its late reply (PR 5b round 1, F2).
 		"chief_host_turns.go:closeReplacedChiefWindow",
 		// …and the chief's window on a machine once its row is removed by the
 		// owner's confirmed replacement with a pod chief (three components PR 5c).
-		"chief_host_move.go:retireHostChiefRow",
-		// …and the chief's own window, when its owner chooses on the Runs on form that
-		// it runs as something else there.
-		"chief_host.go:closeHostChiefFor"})
+		"chief_host_move.go:retireHostChiefRow"})
+	assertCallers(t, ".", "closeHostChiefWindow", []string{"chief_host.go:closeHostChiefFor", "chief_host_turns.go:toolChiefRestartOnHost"})
 	assertCallers(t, ".", "closeHostChiefFor", []string{"chief_host.go:handleAccountChiefHost"})
 	assertCallers(t, ".", "retireHostChiefRow", []string{"chief_replace.go:replaceChief"})
 	assertCallers(t, ".", "closeEndedWindow", []string{"end_session.go:acceptEndSession"})

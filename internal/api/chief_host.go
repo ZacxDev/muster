@@ -526,10 +526,10 @@ func (s *Server) closeHostChiefFor(ctx context.Context, owner int64, host, cli s
 	case !ok:
 		return "hostclosing"
 	}
-	if _, idle := s.ext.Mirror.AgentState(ctx, host, mirror.AgentSpawnSession, rec.Window).IdleSince(); !idle {
+	switch _, _, err := s.closeHostChiefWindow(ctx, closer, owner, rec, false, false); {
+	case errors.As(err, new(*hostChiefBusyError)):
 		return "movebusy"
-	}
-	if _, err := closer.CloseAgent(ctx, host, mirror.AgentCloseReq{Session: mirror.AgentSpawnSession, Window: rec.Window, Key: rec.Session}); err != nil {
+	case err != nil:
 		s.logger.Printf("chief: owner %d: close the chief's window %s on %s to start it as %s: %v", owner, rec.Window, host, cli, err)
 		return "hostclosing"
 	}
