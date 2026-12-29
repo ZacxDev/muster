@@ -17,6 +17,7 @@ import (
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/features"
+	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/pages"
 	"github.com/ZacxDev/muster/internal/push"
 	"github.com/ZacxDev/muster/internal/textplain"
@@ -171,7 +172,7 @@ func (s *Server) notifySenderOf(ctx context.Context, c toolCaller) (notifySender
 	label := firstNonBlank(c.asker.Label, "a session on "+c.asker.MirrorHost)
 	kind := notifyKindMirrored
 	// A window the chief started on a host (host dispatch): marked spawned.
-	if _, err := s.callerHostDispatch(ctx, c.asker.MirrorHost, c.asker.MirrorSession, c.mirrorWindow); err == nil {
+	if _, err := s.callerHostDispatch(ctx, c.asker.MirrorHost, mirror.SessionIDOf(c.asker.MirrorSession), c.mirrorWindow); err == nil {
 		kind = notifyKindSpawned
 	}
 	return notifySender{key: c.askerKey(), label: label, kind: kind}, true
