@@ -955,6 +955,8 @@ type listing struct {
 	// (turnend.go's hostLimitOf); nil for none. It rides the hello and
 	// sessions messages beside the windows.
 	hostLimit *mirror.HostLimit
+	// agentLimits are the other runtimes' (limits.go).
+	agentLimits []mirror.AgentLimit
 	// tmuxServer is the tmux server identity the listing came from
 	// (mirror.Msg.TmuxServer), "" when the backend does not say. It rides the
 	// hello and sessions messages beside the windows.
@@ -965,13 +967,13 @@ func (l listing) equal(o listing) bool {
 	return slices.Equal(l.sessions, o.sessions) && slices.Equal(l.claude, o.claude) &&
 		maps.Equal(l.labels, o.labels) && maps.Equal(l.activity, o.activity) &&
 		(l.windows == nil) == (o.windows == nil) && slices.EqualFunc(l.windows, o.windows, mirror.Window.Equal) &&
-		hostLimitEqual(l.hostLimit, o.hostLimit) && l.tmuxServer == o.tmuxServer
+		hostLimitEqual(l.hostLimit, o.hostLimit) && slices.Equal(l.agentLimits, o.agentLimits) && l.tmuxServer == o.tmuxServer
 }
 
 // msg is the listing as a hello or sessions message.
 func (l listing) msg(typ string) mirror.Msg {
 	return mirror.Msg{Type: typ, Sessions: l.sessions, Claude: l.claude, Labels: l.labels, Activity: l.activity, Windows: l.windows,
-		HostLimit: l.hostLimit, TmuxServer: l.tmuxServer}
+		HostLimit: l.hostLimit, AgentLimits: l.agentLimits, TmuxServer: l.tmuxServer}
 }
 
 func hostLimitEqual(a, b *mirror.HostLimit) bool {
@@ -1023,10 +1025,11 @@ func (h *hostSide) read() (listing, bool) {
 	if src, ok := h.openCodeSource(); ok {
 		src.attachTurnErrors(raw) // opencode_turnerror.go
 	}
+	limits := attachLimits(raw)
 	windows := WireWindows(raw, h.c.cfg.Codenames, h.version >= 2, time.Now())
 	l := listing{windows: windows, tmuxServer: tmuxServerOf(raw)}
 	if h.version >= 2 {
-		l.hostLimit = hostLimitOf(raw)
+		l.hostLimit, l.agentLimits = hostLimitOf(raw), limits
 	}
 	if h.sendsRepos() {
 		l.repos = mirror.NormalizeRepos(h.c.repoNamer().windowRepos(raw), windows)

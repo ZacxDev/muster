@@ -29,10 +29,11 @@ import (
 // within mirror.QuickTurnMS of their prompt with no real reply (no text, no
 // tool call) — the breaker's count.
 //
-// ⚠ NOT DERIVED: TurnErrorLimit (a usage limit). Which opencode errors are a
-// provider's usage limit, and the reset they name, were not measured, so an
-// opencode failure is never read as one — it holds the queue only through
-// the breaker. Nor Rejected/Prompt/PrevAt: the queue marks a refused message
+// A USAGE LIMIT is one of opencode's own error types for one (openCodeLimits), never a
+// passing "too many requests" (provider.rate-limit), which opencode retries itself. Its
+// reset is the wait the provider named with it (retryAfterMs), 0 when it named none.
+//
+// ⚠ NOT DERIVED: Rejected/Prompt/PrevAt: the queue marks a refused message
 // failed only for a window whose session muster tracks (AgentState.Session,
 // Claude Code's), so they would be read by nothing.
 //
@@ -48,6 +49,32 @@ type turnErrorMemo struct {
 	changes uint64
 	e       *mirror.TurnError
 	failed  time.Time
+	// scope and replyAt are AgentPane.LimitScope and ReplyAt.
+	scope   string
+	replyAt int64
+}
+
+// openCodeLimits are opencode's error types for an account's usage limit (upstream,
+// packages/core/src/session/to-session-error.ts; the four are in 2.6.7).
+var openCodeLimits = map[string]bool{"provider.free-limit": true, "provider.go-limit": true, "provider.budget-limit": true, "provider.quota": true}
+
+// openCodeLimitScope is whose limit counts for the session of msgs: the provider and
+// model of its newest answer, and when that answer came. By model, because a free
+// allowance and a paid plan of one provider have limits of their own.
+func openCodeLimitScope(msgs []opencodehost.Message) (scope string, replyAt int64) {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		m := msgs[i]
+		if m.Type != "assistant" {
+			continue
+		}
+		if scope == "" && m.Model != nil && m.Model.ProviderID != "" && m.Model.ID != "" {
+			scope = m.Model.ProviderID + "\x00" + m.Model.ID
+		}
+		if m.Finish != "" && m.Finish != "error" && !hasErr(m.Error) {
+			return scope, int64(m.Time.Completed)
+		}
+	}
+	return scope, 0
 }
 
 // openCodeTurnError is how the latest turn of msgs (a session's messages,
@@ -67,13 +94,13 @@ func openCodeTurnError(msgs []opencodehost.Message) *mirror.TurnError {
 		if start < 0 {
 			break
 		}
-		failed, kind, at, real := turnOutcome(msgs[start+1 : end])
+		failed, kind, at, resets, real := turnOutcome(msgs[start+1 : end])
 		if !failed {
 			break
 		}
 		quick := !real && at > 0 && at-int64(msgs[start].Time.Created) <= mirror.QuickTurnMS
 		if res == nil {
-			res = &mirror.TurnError{Kind: kind, At: at}
+			res = &mirror.TurnError{Kind: kind, At: at, ResetsAt: resets}
 		}
 		if !quick || res.Quick >= mirror.MaxTurnErrorQuick {
 			break
@@ -85,9 +112,9 @@ func openCodeTurnError(msgs []opencodehost.Message) *mirror.TurnError {
 }
 
 // turnOutcome reads one turn's messages after its prompt: whether it failed,
-// the error's kind and time, and whether any real reply (text, a tool call)
-// came.
-func turnOutcome(turn []opencodehost.Message) (failed bool, kind string, at int64, real bool) {
+// the error's kind and time, when a usage limit resets, and whether any real reply
+// (text, a tool call) came.
+func turnOutcome(turn []opencodehost.Message) (failed bool, kind string, at, resets int64, real bool) {
 	var idle, last *opencodehost.Message
 	for i := range turn {
 		m := &turn[i]
@@ -106,21 +133,33 @@ func turnOutcome(turn []opencodehost.Message) (failed bool, kind string, at int6
 	switch {
 	case idle != nil:
 		if idle.Outcome != "failed" {
-			return false, "", 0, real
+			return false, "", 0, 0, real
 		}
 		raw := idle.Error
 		if !hasErr(raw) && last != nil {
 			raw = last.Error
 		}
-		return true, turnErrorKindOf(raw), int64(idle.Time.Created), real
+		kind, at = turnErrorKindOf(raw), int64(idle.Time.Created)
+		return true, kind, at, limitResets(raw, at), real
 	case last != nil && (last.Time.Completed > 0 || last.Finish != "") && (last.Finish == "error" || hasErr(last.Error)):
 		at := int64(last.Time.Completed)
 		if at <= 0 {
 			at = int64(last.Time.Created)
 		}
-		return true, turnErrorKindOf(last.Error), at, real
+		return true, turnErrorKindOf(last.Error), at, limitResets(last.Error, at), real
 	}
-	return false, "", 0, real
+	return false, "", 0, 0, real
+}
+
+// limitResets is when the usage limit error raw, written at at, says it resets.
+func limitResets(raw json.RawMessage, at int64) int64 {
+	var e struct {
+		After int64 `json:"retryAfterMs"`
+	}
+	if turnErrorKindOf(raw) != mirror.TurnErrorLimit || json.Unmarshal(raw, &e) != nil || e.After <= 0 || at <= 0 {
+		return 0
+	}
+	return at + e.After
 }
 
 // hasErr reports whether raw is a non-null error.
@@ -129,7 +168,7 @@ func hasErr(raw json.RawMessage) bool {
 	return s != "" && s != "null"
 }
 
-// turnErrorKindOf is an opencode error's kind: its name (name, _tag or type)
+// turnErrorKindOf is an opencode error's kind: a usage limit, or its name (name, _tag or type)
 // in snake case when the wire carries that (mirror.ValidTurnErrorKind), else
 // mirror.TurnErrorOther.
 func turnErrorKindOf(raw json.RawMessage) string {
@@ -139,6 +178,9 @@ func turnErrorKindOf(raw json.RawMessage) string {
 		Type string `json:"type"`
 	}
 	if json.Unmarshal(raw, &e) == nil {
+		if openCodeLimits[e.Type] {
+			return mirror.TurnErrorLimit
+		}
 		for _, n := range []string{e.Name, e.Tag, e.Type} {
 			if k := snakeCase(n); mirror.ValidTurnErrorKind(k) && k != mirror.TurnErrorLimit {
 				return k
@@ -189,11 +231,10 @@ func (s *OpenCodeSource) attachTurnErrors(windows []WindowInfo) {
 			continue
 		}
 		listed[a.Gen] = true
-		if e := s.turnErrorOf(a.Gen); e != nil {
-			cp := *a
-			cp.TurnError = e
-			windows[i].Agent = &cp
-		}
+		m := s.turnErrorOf(a.Gen)
+		cp := *a
+		cp.TurnError, cp.LimitScope, cp.ReplyAt = m.e, m.scope, m.replyAt
+		windows[i].Agent = &cp
 	}
 	s.mu.Lock()
 	for id := range s.turnErrs {
@@ -204,17 +245,17 @@ func (s *OpenCodeSource) attachTurnErrors(windows []WindowInfo) {
 	s.mu.Unlock()
 }
 
-// turnErrorOf is session id's latest turn error, read once per change.
-func (s *OpenCodeSource) turnErrorOf(id string) *mirror.TurnError {
+// turnErrorOf is how session id's latest turns ended, read once per change.
+func (s *OpenCodeSource) turnErrorOf(id string) turnErrorMemo {
 	changes := s.changed(id)
 	s.mu.Lock()
 	m, seen := s.turnErrs[id]
 	s.mu.Unlock()
 	switch {
 	case seen && m.failed.IsZero() && m.changes == changes:
-		return m.e
+		return m
 	case seen && !m.failed.IsZero() && s.now().Sub(m.failed) < outcomeRetry:
-		return nil
+		return turnErrorMemo{}
 	}
 	cl, err := s.client()
 	var msgs []opencodehost.Message
@@ -228,6 +269,7 @@ func (s *OpenCodeSource) turnErrorOf(id string) *mirror.TurnError {
 		m.failed = s.now()
 	} else {
 		m.e = openCodeTurnError(msgs)
+		m.scope, m.replyAt = openCodeLimitScope(msgs)
 	}
 	s.mu.Lock()
 	if s.turnErrs == nil {
@@ -235,5 +277,5 @@ func (s *OpenCodeSource) turnErrorOf(id string) *mirror.TurnError {
 	}
 	s.turnErrs[id] = m
 	s.mu.Unlock()
-	return m.e
+	return m
 }

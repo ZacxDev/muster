@@ -235,6 +235,7 @@ func (s *CodexSource) attach(ap *AgentPane) {
 	notWaiting.Waiting = false
 	ap.Codex.Turn, _ = codexStatus(st, running, notWaiting)
 	ap.Busy = ap.Status == mirror.StatusBusy
+	ap.LimitScope, ap.ReplyAt = codexLimitScope(ap.Transcript, st), codexReplyAt(st)
 	if ap.LastMessage = c.lastAt / 1000; ap.LastMessage == 0 {
 		ap.LastMessage = st.Since / 1000
 	}
@@ -302,6 +303,27 @@ func codexCall(ev cctranscript.Event) cctranscript.Event {
 		ev.Tool = codexCommandTool
 	}
 	return ev
+}
+
+// codexLimitScope is whose limit counts for a session: the account its Codex home is
+// signed in to, and which of that account's limits, since one model can have its own.
+// "" before Codex reported any.
+func codexLimitScope(file string, st codexhost.State) string {
+	m := codexSessionFile.FindStringSubmatch(file)
+	if m == nil || st.Limits == nil || st.Limits.LimitID == "" {
+		return ""
+	}
+	return m[1] + "\x00" + st.Limits.LimitID
+}
+
+// codexReplyAt is when the newest turn that got an answer ended, 0 for none known.
+func codexReplyAt(st codexhost.State) int64 {
+	for i := len(st.Turns) - 1; i >= 0; i-- {
+		if t := st.Turns[i]; t.Outcome == codexhost.OutcomeComplete && t.Replied {
+			return t.EndedAt
+		}
+	}
+	return 0
 }
 
 // codexTurnError is how the latest turn ended when it failed, nil otherwise:

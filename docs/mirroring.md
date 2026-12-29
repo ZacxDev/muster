@@ -934,8 +934,10 @@ card. A conversation Codex continued in a new file starts there and says so.
 - **The header's readout** is the model, the tokens its latest request was sent,
   and the model's window, as Codex records them.
 - **A turn that failed** is reported with Codex's own code. A usage limit names a
-  reset time only when the file states one; it is the window's alone, never
-  counted as a limit on the host's Claude Code sessions.
+  reset time only when the file states one. It is the account's, so it holds the
+  queues of the host's other Codex windows that use the same Codex home and the same one of
+  its limits, until one of them gets an answer. It never holds another account's or
+  another runtime's.
 - Its name, focus and search work as a Claude Code session's.
 
 Its session can use [muster's tools](#codex-and-musters-tools).
@@ -1281,8 +1283,11 @@ it with the window, as it does for Claude Code (`Window.TurnError`: the error's
 name, its time, and how many turns in a row each failed within 10 s of their
 prompt with no reply). So the send queue's circuit breaker holds after two
 such failures instead of sending into the same wall ("Held — the last 2
-messages each failed at once (api error); retries at …"). A usage limit is not
-derived from an opencode error: which errors are one was not measured.
+messages each failed at once (api error); retries at …"). An error
+opencode itself calls a used-up allowance, budget or quota is a usage limit, and holds
+the queues of the host's opencode windows on the same provider and model until one of
+them gets an answer, or until the wait the provider named is over. A passing "too many
+requests" is not one: opencode retries that itself.
 
 #### Sending to opencode
 

@@ -1048,14 +1048,20 @@ func queueStateOf(st mirror.AgentState) sendqueue.AgentState {
 	case st.TurnOver > 0:
 		// It waits only on a question a finished turn left, which stops nothing.
 		return sendqueue.AgentState{Idle: true, Since: st.TurnOver, Observed: st.Observed, Pasted: st.Pasted, TurnError: st.TurnError,
-			HostLimit: st.HostLimit, Session: st.Session}
+			HostLimit: st.HostLimit, Session: st.Session, Agent: agentWord(st.Runtime)}
 	case st.Status == mirror.StatusIdle:
 		return sendqueue.AgentState{Idle: true, Since: st.Since, Observed: st.Observed, Pasted: st.Pasted, TurnError: st.TurnError,
-			HostLimit: st.HostLimit, Session: st.Session}
+			HostLimit: st.HostLimit, Session: st.Session, Agent: agentWord(st.Runtime)}
 	case st.Status == mirror.StatusWaiting:
 		return sendqueue.AgentState{Why: queueWordsOf(st.Runtime).waiting}
 	}
 	return sendqueue.AgentState{Why: queueWordsOf(st.Runtime).working}
+}
+
+// agentWord is what a sentence calls the agent of runtime, "" for none known.
+func agentWord(runtime string) string {
+	r, _ := mirror.LookupRuntime(runtime)
+	return r.Kind
 }
 
 // queueWords is what the queue says of a window of a runtime that is not

@@ -57,7 +57,10 @@ func largestAgentList(t *testing.T, rt string) {
 				w.Agent = &AgentPane{Runtime: rt, Status: mirror.StatusWaiting, StatusSince: math.MaxInt64,
 					Gen: id + strings.Repeat("a", 128-len(id)), Note: strings.Repeat("&", mirror.MaxAgentNote),
 					// The longest AgentBind code (a hand-opened pane's why).
-					Bind: mirror.AgentBindArgv}
+					Bind: mirror.AgentBindArgv,
+					// And each held by a limit, over as many accounts as the list names.
+					LimitScope: itoa(i % mirror.MaxAgentLimits),
+					TurnError:  &mirror.TurnError{Kind: mirror.TurnErrorLimit, At: math.MaxInt64, ResetsAt: math.MaxInt64}}
 			}
 			out = append(out, w)
 		}
