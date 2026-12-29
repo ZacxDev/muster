@@ -2221,6 +2221,19 @@ authority on muster without your phone: see below.
   ⚠ muster reads the `config.toml` in the `CODEX_HOME` of `muster-mirror` itself: if
   your shell sets another, give `muster-mirror` the same. With profiles, permissions
   or a machine-wide configuration, it leaves your settings to Codex to read.
+- <a id="a-repository-with-its-own-claude-code-or-opencode-settings"></a>**A repository
+  with its own Claude Code or opencode settings.** muster does not hold these back, as
+  it does a `.codex`: your own projects may rely on them. ⚠ **They can run commands on
+  this machine as soon as the session starts, before anyone is asked, also in normal
+  permission mode.** On a contributor's branch they are the contributor's.
+  - **Claude Code** (seen with 2.1.358), in a folder it trusts: the hooks in the
+    repository's `.claude/settings.json` run, the commands in its `.mcp.json` start if
+    those settings enable them, and its `allow` rules skip prompts.
+  - **opencode** (seen with 2.6.7) has no trust step: the MCP commands in the
+    repository's `opencode.json` and the plugins in its `.opencode` run at once.
+
+  So do not have muster start or reopen a session on code you do not trust. Read those
+  files on the branch first, or run it on a machine that holds nothing of yours.
 - **What the agent and your chief are told.** The host says in its hello
   whether it skips permissions, and muster words the spawned agent's first
   message and the chief's answer by it: "You run without permission prompts …"
