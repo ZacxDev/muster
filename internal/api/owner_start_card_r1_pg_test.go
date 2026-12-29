@@ -159,7 +159,15 @@ func TestAnAutostartFallbackWithTheChiefOffIsTheOwnersCard(t *testing.T) {
 // whose start does not happen (this world cannot start an agent) queues the
 // officer its handoff_not_started item, and so does Dismiss on another.
 func TestAHandOffCardTellsItsOfficerWhenNothingStarts(t *testing.T) {
-	w := officerTaskWorld(t, false)
+	dispatched := make(chan int64, 8)
+	w := officerTaskWorldOf(t, false, outboundFixture{notes: true, provisioner: dispatchSignalProvisioner{dispatched: dispatched}})
+	// The world's own officer starts in the background and reads the provisioner
+	// this test takes away below: wait until it has.
+	select {
+	case <-dispatched:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the world's officer never started")
+	}
 	w.setAsideChiefs(t)
 	w.srv.ext.ChiefDispatch = plugins.NewPG(w.f.pool)
 	sys := authz.System(context.Background())

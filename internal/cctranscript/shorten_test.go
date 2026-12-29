@@ -101,3 +101,21 @@ func TestTheCostIsBoundedByTheCap(t *testing.T) {
 		t.Errorf("read %d bytes of %d", read, len(huge))
 	}
 }
+
+// A name in an input can be a secret as well as a value: at the top, inside, in
+// an input sent whole and in one that is cut.
+func TestAnInputsNamesAreRedacted(t *testing.T) {
+	token := "gh" + "p_" + strings.Repeat("a1B2", 9)
+	c := Redacting(redact.Secrets)
+	for _, tc := range []struct{ name, in, want string }{
+		{"at the top, its value with it", `{"` + token + `":"on"}`, `{"«redacted»":"«redacted»"}`},
+		{"over a number", `{"` + token + `":1}`, `{"«redacted»":1}`},
+		{"inside", `{"a":{"` + token + `":true}}`, `{"a":{"«redacted»":true}}`},
+		{"in a list", `[{"` + token + `":1}]`, `[{"«redacted»":1}]`},
+		{"in a cut input", `{"a":"` + strings.Repeat("b", 3000) + `","` + token + `":1}`, `{"a":"` + strings.Repeat("b", 253) + `…","«redacted»":1}`},
+	} {
+		if got := c.Input(tc.in); got != tc.want {
+			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)
+		}
+	}
+}
