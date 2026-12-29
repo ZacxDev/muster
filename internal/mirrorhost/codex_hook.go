@@ -220,7 +220,11 @@ func (c *Client) ServeCodexHook(ctx context.Context, dir string) error {
 		return err
 	}
 	context.AfterFunc(ctx, func() { _ = ln.Close() })
+	// The listener counts too: a connection is only ever added while something is
+	// counted, so a Wait cannot run beside the first Add.
+	c.codexHooks.Add(1)
 	go func() {
+		defer c.codexHooks.Done()
 		for {
 			conn, err := ln.Accept()
 			if err != nil {
