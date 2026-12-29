@@ -17,13 +17,6 @@ import (
 // 🔴 THE KEY ALONE TURNS NOTHING ON, AND A SETTING NOTHING READS IS REFUSED: either would
 // be a door that spends money, or a limit, that its owner believes to be other than it is.
 
-const (
-	envCodexContainers = "MUSTER_CODEX_CONTAINERS"
-	envCodexOpenAIKey  = "MUSTER_CODEX_OPENAI_API_KEY"
-	envCodexDailyUSD   = "MUSTER_CODEX_DAILY_USD"
-	envCodexChatUSD    = "MUSTER_CODEX_CHAT_USD"
-)
-
 type codexContainersConfig struct {
 	On     bool
 	Key    string

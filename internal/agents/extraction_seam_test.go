@@ -151,7 +151,10 @@ func TestAgentsImportsOnlyItsLedgeredDependencies(t *testing.T) {
 	want := map[string]bool{
 		modulePath + "/internal/cctranscript": true,
 		modulePath + "/internal/db":           true,
-		modulePath + "/internal/provision":    true,
+		// Which models a Codex session may name: those muster has a price for. A
+		// leaf with no imports of its own.
+		modulePath + "/internal/openaiprice": true,
+		modulePath + "/internal/provision":   true,
 	}
 
 	fset := token.NewFileSet()

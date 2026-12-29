@@ -166,7 +166,7 @@ func featureCatalog() []features.Feature {
 				envChiefSessionsSessionUSD, envChiefFallbackModel}},
 		{ID: features.CodexContainers, Name: "Codex containers",
 			PlainName:   "Chief on Codex",
-			OneLine:     "Chat with the chief on Codex. It is billed by use to an OpenAI key, not to a ChatGPT plan.",
+			OneLine:     "Chat with the chief on Codex, billed by use to an OpenAI key.",
 			Description: "A chat of the admin's chief, where the chief runs in a container, may run in Codex, on an OpenAI API key that only muster holds.",
 			Enable:      []features.Var{is(envCodexContainers, "1"), v(envCodexOpenAIKey, "OpenAI API key")},
 			Settings:    []string{envCodexDailyUSD, envCodexChatUSD}},
