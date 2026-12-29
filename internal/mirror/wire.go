@@ -472,6 +472,12 @@ type Msg struct {
 	// BACKWARD-COMPATIBLE BOTH WAYS, like PaneScroll: an older muster ignores
 	// it; an older host never sets it, so muster never asks it to resume.
 	ResumeSpawn bool `json:"resumeSpawn,omitempty"`
+	// ResumeRuntimes (hello) is the OTHER runtimes whose ended sessions this host
+	// resumes ("codex", "opencode"), beside ResumeSpawn's Claude Code and under
+	// the same -resume-spawn: a spawn-resume then names one in Msg.Runtime.
+	// 🔴 An older host names none, so muster never asks it: it would look for a
+	// Claude Code session with that id.
+	ResumeRuntimes []string `json:"resumeRuntimes,omitempty"`
 	// AgentSpawn (hello) is the runtimes this host STARTS for the chief
 	// (TypeAgentSpawn, agentspawn.go): -interactive with -agent-spawn, and
 	// each runtime's binary found. Empty for every other host.

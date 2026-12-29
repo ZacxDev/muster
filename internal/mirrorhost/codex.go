@@ -229,9 +229,9 @@ func (s *CodexSource) resolve(paneID string, pid int, started int64, title strin
 		case m.Root:
 			// A resumed thread can have a second file with the same id: the one
 			// that continues the other is where it goes on.
-			old, ok := roots[m.ThreadID]
-			if goesOn := (m.Base != nil) == (old.meta.Base != nil); !ok || (goesOn && f > old.path) || (!goesOn && m.Base != nil) {
-				roots[m.ThreadID] = codexFile{path: f, meta: m}
+			n := codexFile{path: f, meta: m}
+			if old, ok := roots[m.ThreadID]; !ok || n.goesOnFrom(old) {
+				roots[m.ThreadID] = n
 			}
 		}
 	}
@@ -262,6 +262,15 @@ func (s *CodexSource) resolve(paneID string, pid int, started int64, title strin
 	ap.Codex.Cwd = roots[ap.Gen].meta.Cwd
 	s.attach(&ap)
 	return ap
+}
+
+// goesOnFrom reports whether f, not old, is where the thread both files are of goes
+// on: a file that continues another before one that does not, then the later one.
+func (f codexFile) goesOnFrom(old codexFile) bool {
+	if (f.meta.Base != nil) != (old.meta.Base != nil) {
+		return f.meta.Base != nil
+	}
+	return f.path > old.path
 }
 
 // codexSays is what a pane's title says of the root sessions its process holds

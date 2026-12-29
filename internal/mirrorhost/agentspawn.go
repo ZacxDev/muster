@@ -58,7 +58,10 @@ import (
 //     with the TUI's version the service's, and a model the host's own opencode
 //     lists under OpenRouter — all checked before any git call; its prompt is
 //     POSTED through opencode's API once the window is bound, never an argv
-//     word.
+//     word;
+//   - Codex (agentspawn_codex.go) as Claude Code is, but with its trust, its MCP
+//     endpoint and its permission word on its own command line: its configuration
+//     is never written.
 
 // DefaultAgentSpawnRate is -agent-spawn-rate's default: 3 per 10 minutes and
 // 10 per 24 hours (its daily part equals the server's daily cap). It counts
@@ -116,7 +119,8 @@ type AgentSpawnConfig struct {
 	TenantServer string
 	// SkipPermissionPrompts is -agent-spawn-skip-permissions: start each
 	// spawned agent WITHOUT permission prompts (the permission words below) —
-	// claude in bypassPermissions mode, opencode with --auto. 🔴 OPT-IN: the
+	// claude in bypassPermissions mode, opencode with --auto, Codex with its
+	// approvals and sandbox off (codexBypass). 🔴 OPT-IN: the
 	// zero value, the default, starts each in its CLI's normal permission
 	// mode, so a tool call the owner did not expect (naming another pane,
 	// clearing its window's dispatch tag, reading the mirror's token) is a
@@ -150,6 +154,9 @@ type AgentSpawnConfig struct {
 	// is compared with the service's; otherwise `opencode` on the tmux
 	// server's global PATH.
 	OpenCodeBin string
+	// CodexBin, when set, is the codex binary (absolute); otherwise `codex` on
+	// the tmux server's global PATH.
+	CodexBin string
 	// MirrorBin, when set, is the launcher binary an opencode window runs
 	// (`<MirrorBin> opencode -s <id>`); otherwise this process's own
 	// executable, so the launcher and the daemon are one build.
@@ -194,10 +201,10 @@ func (c AgentSpawnConfig) Root() bool {
 }
 
 // spawnSkips is whether a spawn of the runtime gets the permission words:
-// opencode's --auto follows the setting alone; claude's also needs a mirror
-// that is not root (ClaudeSkipsPermissions).
-func (c AgentSpawnConfig) spawnSkips(opencode bool) bool {
-	if opencode {
+// opencode's --auto and Codex's flag follow the setting alone (other); claude's
+// also needs a mirror that is not root (ClaudeSkipsPermissions).
+func (c AgentSpawnConfig) spawnSkips(other bool) bool {
+	if other {
 		return c.SkipPermissionPrompts
 	}
 	return c.ClaudeSkipsPermissions()
@@ -242,7 +249,8 @@ var spawnConstantWords = []string{claudeWrapper, claudeMCPWrapper, contentTokenP
 	officerEnvPrefix + contentTokenPrefix + claudeWrapper, officerEnvPrefix + contentTokenPrefix + claudeMCPWrapper,
 	officerLeanEnvPrefix + contentTokenPrefix + claudeWrapper, officerLeanEnvPrefix + contentTokenPrefix + claudeMCPWrapper,
 	spawnMCPConfigFlag, spawnMCPStrictFlag, loginScript, "-l", "-c", "--session-id", "--", "opencode", "--opencode-bin", "-s",
-	claudeSkipPermissions[0], claudeSkipPermissions[1], claudeBypassAccepted[0], claudeBypassAccepted[1], openCodeSkipPermissions,
+	claudeSkipPermissions[0], claudeSkipPermissions[1], claudeBypassAccepted[0], claudeBypassAccepted[1], openCodeSkipPermissions, codexBypass,
+	codexNoUpdateScreen[0], codexNoUpdateScreen[1],
 	"new-window", "new-session", "-d", "-P", "-F", "#{window_id} #{pane_id}", "-n", "-t", "-s", mirror.AgentSpawnSession,
 	"set-option", "-w", "automatic-rename", "off", mirror.DispatchOption, spawnNoConfig[0], spawnNoConfig[1]}
 
@@ -712,7 +720,8 @@ func promptDir(runtimeDir string) string { return filepath.Join(runtimeDir, "mus
 // claude, when spawning is available and its binary resolves; opencode, when
 // this host also SENDS to opencode (Msg.OpenCodeSend: -opencode-send and a
 // token — the spawn posts the first prompt through that API) and both opencode
-// and the launcher resolve. Whether the service is up, its version and its
+// and the launcher resolve; codex, when its binary resolves and its windows can be
+// recognised here (codexOff). Whether the service is up, its version and its
 // models are checked at each spawn, never advertised (design 3.1).
 func (h *hostSide) agentSpawnRuntimes() []string {
 	if h.version >= 2 && h.c.cfg.FakeSpawn != nil && h.c.cfg.Interactive {
@@ -735,6 +744,11 @@ func (h *hostSide) agentSpawnRuntimes() []string {
 		h.c.log.Printf("muster-mirror: -agent-spawn: opencode is not offered: %s", why)
 	} else {
 		out = append(out, mirror.SpawnRuntimeOpenCode)
+	}
+	if why := h.c.codexOff(ctx); why != "" {
+		h.c.log.Printf("muster-mirror: -agent-spawn: codex is not offered: %s", why)
+	} else {
+		out = append(out, mirror.SpawnRuntimeCodex)
 	}
 	return out
 }
@@ -1394,6 +1408,15 @@ func (c *Client) spawnAgentSteps(ctx context.Context, h *hostSide, m mirror.Msg,
 		if why := c.openCodeSendOff(); why != "" {
 			return w, false, true, refuseSpawn(mirror.SpawnUnavailable, "%s", why)
 		}
+	case mirror.SpawnRuntimeCodex:
+		if req.Model != "" {
+			return w, false, true, refuseSpawn(mirror.SpawnFailed, "muster sent a model for codex (a muster bug)")
+		}
+		// The rule of every message to Codex (codex_send.go).
+		if codexExposes(req.Prompt) {
+			return w, false, true, refuseSpawn(mirror.SpawnFailed, "the instructions hold what looks like a password or a key, "+
+				"which other users of this machine could read while Codex starts")
+		}
 	default:
 		return w, false, true, refuseSpawn(mirror.SpawnFailed, "muster sent an unknown runtime (a muster bug)")
 	}
@@ -1489,10 +1512,10 @@ func spawnRuntimeOf(m mirror.Msg) string {
 	return m.Spawn.Runtime
 }
 
-// spawnRuntime is steps 7 onwards, ONE spawner for both runtimes with a branch
-// where they differ: the clone, the worktree, then claude's trust entry and
-// prompt file or opencode's session, the window, and for opencode the bind and
-// the first prompt through its API. mcpEP is this mirror's MCP endpoint as
+// spawnRuntime is steps 7 onwards, ONE spawner for every runtime with a branch
+// where they differ: the clone, the worktree, then claude's trust entry, claude's
+// or codex's prompt file, or opencode's session, the window, and for opencode the
+// bind and the first prompt through its API, for codex the conversation it opened. mcpEP is this mirror's MCP endpoint as
 // spawnAgentSteps read it (nil when not up; never nil for the chief's claude,
 // which it refused).
 func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, req mirror.AgentSpawnReq, mcpEP *spawnMCPEndpoint, deadline time.Time) (mirror.AgentSpawned, error) {
@@ -1526,10 +1549,13 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 			return mirror.AgentSpawned{}, refuseSpawn(mirror.SpawnUnavailable, "the %s session has a %s of its own", mirror.AgentSpawnSession, mirror.DispatchOption)
 		}
 	}
-	opencode := req.Runtime == mirror.SpawnRuntimeOpenCode
+	opencode, codex := req.Runtime == mirror.SpawnRuntimeOpenCode, req.Runtime == mirror.SpawnRuntimeCodex
+	claude := !opencode && !codex
 	var bin string
 	var oc *openCodeSpawn
-	if opencode {
+	var codexTools []string
+	switch {
+	case opencode:
 		// opencode's own preconditions and the model, against the host's
 		// opencode service — BEFORE any git call: a refusal here leaves
 		// nothing to undo.
@@ -1537,8 +1563,20 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 			return mirror.AgentSpawned{}, err
 		}
 		bin = oc.mirrorBin
-	} else if bin, err = c.claudeBinary(ctx); err != nil {
-		return mirror.AgentSpawned{}, refuseSpawn(mirror.SpawnUnavailable, "claude not found")
+	case codex:
+		if why := c.codexOff(ctx); why != "" {
+			return mirror.AgentSpawned{}, refuseSpawn(mirror.SpawnUnavailable, "%s", why)
+		}
+		if bin, err = c.codexBinary(ctx); err != nil {
+			return mirror.AgentSpawned{}, refuseSpawn(mirror.SpawnUnavailable, "codex not found")
+		}
+		if codexTools, err = codexMCP(mcpEP); err != nil {
+			return mirror.AgentSpawned{}, refuseSpawn(mirror.SpawnUnavailable, "%s", err)
+		}
+	default:
+		if bin, err = c.claudeBinary(ctx); err != nil {
+			return mirror.AgentSpawned{}, refuseSpawn(mirror.SpawnUnavailable, "claude not found")
+		}
 	}
 	// A SCRATCH spawn (an officer with no repository, checked in
 	// spawnAgentSteps) has no clone, base or branch: its directory is a fresh,
@@ -1586,11 +1624,17 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 		winName = "oc-" + strconv.FormatInt(dispatch, 10)
 		sid = opencodehost.NewSessionID(sc.now())
 	}
+	if codex {
+		winName, sid = "cx-"+strconv.FormatInt(dispatch, 10), "" // Codex names its own
+	}
 	if winSlug != "" {
 		winName += "-" + winSlug
 	}
 	promptFile := filepath.Join(promptDir(sc.RuntimeDir), nsPrefix+strconv.FormatInt(dispatch, 10))
-	words := []string{dir, branch, winName, sid, promptFile, bin}
+	words := []string{dir, branch, winName, promptFile, bin}
+	if !codex {
+		words = append(words, sid)
+	}
 	if opencode {
 		words = append(words, oc.openCodeBin)
 	}
@@ -1601,21 +1645,21 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 	// the user's own servers.
 	var mcp spawnMCPWords
 	kind, _ := mirror.SpawnKindOf(req.Prompt)
-	chief := kind == mirror.SpawnKindChief && !opencode
+	chief := kind == mirror.SpawnKindChief && claude
 	// An officer's context (officerContext): lean unless its type grants the
-	// full one. opencode spawns are never officers (scratch is claude only).
+	// full one. Only a claude spawn is ever an officer (scratch is claude only).
 	offCtx := notOfficer
-	if !opencode {
+	if claude {
 		offCtx = officerContextOf(kind, req.FullContext)
 	}
-	if mcpEP != nil && !opencode {
+	if mcpEP != nil && claude {
 		mcp = spawnMCPWords{secret: promptFile + ".mcp", config: filepath.Join(promptDir(sc.RuntimeDir), nsPrefix+spawnMCPConfigName), strict: chief || offCtx == officerLean}
 		words = append(words, mcp.secret, mcp.config)
 	}
 	// The content-author token muster minted for this dispatch, if any
 	// (agentspawn_token.go): a file beside the prompt file, claude only.
 	tokenFile := ""
-	if req.ContentToken != "" && !opencode {
+	if req.ContentToken != "" && claude {
 		if !validContentToken(req.ContentToken) {
 			return mirror.AgentSpawned{}, refuseSpawn(mirror.SpawnFailed, "the content-author token is malformed")
 		}
@@ -1694,7 +1738,8 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 			}
 		}
 	}
-	// 9. claude: the trust entry, then the prompt file. opencode: its session,
+	// 9. claude: the trust entry, then the prompt file. codex: the prompt file (its
+	// trust is a word of its argv). opencode: its session,
 	// in the worktree, on the model — which runs NOTHING until the prompt is
 	// posted after the bind (step 12), so a spawn that fails before then has
 	// started no agent and deletes the session (spawnPlan.undo).
@@ -1704,8 +1749,10 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 		}
 		plan.session = sid
 	} else {
-		if err := c.trustSpawnedWorktree(ctx, clone, dir, dispatch, true); err != nil {
-			return fail(err)
+		if claude {
+			if err := c.trustSpawnedWorktree(ctx, clone, dir, dispatch, true); err != nil {
+				return fail(err)
+			}
 		}
 		if err := writePromptFile(sc.RuntimeDir, promptFile, req.Prompt); err != nil {
 			return fail(refuseSpawn(mirror.SpawnFailed, "the prompt file could not be written"))
@@ -1740,14 +1787,17 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 	if err != nil || !hostWordRE.MatchString(shell) {
 		return fail(refuseSpawn(mirror.SpawnUnavailable, "no login shell"))
 	}
-	// 🔴 NO PROMPT IN EITHER ARGV: claude's is read from its 0600 file by the
-	// constant wrapper; opencode's is posted through its API (step 12).
+	// 🔴 NO PROMPT IN ANY ARGV tmux is given: claude's and codex's is read from its
+	// 0600 file by the constant wrapper; opencode's is posted through its API (step 12).
 	ocBin := ""
 	var launcherArgs []string
 	if opencode {
 		ocBin, launcherArgs = oc.openCodeBin, oc.launcherArgs
 	}
 	argv := spawnArgv(shell, promptFile, bin, sid, mcp, offCtx, opencode, ocBin, sc.spawnSkips(opencode), launcherArgs...)
+	if codex {
+		argv = codexSpawnArgv(shell, promptFile, bin, dir, codexTools, sc.spawnSkips(true))
+	}
 	if tokenFile != "" {
 		if argv, err = withContentTokenFile(argv, tokenFile); err != nil {
 			return fail(refuseSpawn(mirror.SpawnFailed, "the content-author token could not be handed to the agent"))
@@ -1804,6 +1854,13 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 				return w, refuseSpawn(mirror.SpawnFailed, "prompt not confirmed: opencode did not answer, so it may have been delivered")
 			}
 			return w, refuseSpawn(mirror.SpawnFailed, "prompt not accepted")
+		}
+	}
+	if codex {
+		// 11'. The conversation Codex opened for the prompt. None in time is not a
+		// failure: the window is there, and may be asking its owner something first.
+		if w.AgentSession, err = c.waitCodexSession(ctx, winID); err != nil {
+			return killFail(refuseSpawn(mirror.SpawnFailed, "%s", err))
 		}
 	}
 	// 13. LISTING BEFORE REPLY: agent-spawned only once this connection has

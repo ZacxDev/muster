@@ -154,10 +154,11 @@ type Config struct {
 	AgentCloseGrace time.Duration
 	// SpawnReadyEvery replaces spawnReadyEvery (tests).
 	SpawnReadyEvery time.Duration
-	// ResumeSpawn lets muster ask this host to RESUME an ended Claude Code
+	// ResumeSpawn lets muster ask this host to RESUME an ended
 	// session in a new tmux window (muster-mirror's -resume-spawn,
 	// MUSTER_MIRROR_RESUME_SPAWN; resume.go): with -interactive, the host
-	// advertises Msg.ResumeSpawn. OFF by default: it starts a process here.
+	// advertises Msg.ResumeSpawn, and Msg.ResumeRuntimes for the other runtimes it
+	// can. OFF by default: it starts a process here.
 	ResumeSpawn bool
 	// ResumeSession is the tmux session resumed windows start in (""
 	// = DefaultResumeSession); ResumeClaude the Claude Code binary they run
@@ -167,6 +168,9 @@ type Config struct {
 	// ResumeLocator is where a resume finds transcripts (its Home) and live
 	// Claude Code processes (its Proc); the zero value is ~/.claude and /proc.
 	ResumeLocator ClaudeLocator
+	// CodexHome is where a resume finds Codex's session files; "" is this process's
+	// CODEX_HOME, else ~/.codex.
+	CodexHome string
 	// AgentSpawn is -agent-spawn and its sibling flags (agentspawn.go): the
 	// chief starts agents on this host. OFF by default.
 	AgentSpawn AgentSpawnConfig
@@ -601,6 +605,7 @@ func (c *Client) runOnce(ctx context.Context, version int) error {
 	hello.CodexSend = conn.codexSend()
 	hello.CodexAnswer = conn.codexAnswer()
 	hello.ResumeSpawn = conn.resumeSpawn()
+	hello.ResumeRuntimes = conn.resumeRuntimes()
 	hello.AgentSpawn = conn.agentSpawnRuntimes()
 	// Claude Code's mode only (ClaudeSkipsPermissions: off as root): the one
 	// runtime whose wording muster varies by it (Msg.AgentSpawnSkipPermissions).
@@ -1032,9 +1037,14 @@ func (h *hostSide) read() (listing, bool) {
 			l.previews = mirror.NormalizePreviews(h.c.cfg.Previews(), windows)
 		}
 	}
+	outcomes := map[string]mirror.WindowOutcome{}
 	if src, ok := h.openCodeSource(); ok {
-		l.outcomes = mirror.NormalizeOutcomes(src.dispatchOutcomes(raw), windows)
+		maps.Copy(outcomes, src.dispatchOutcomes(raw))
 	}
+	if s, ok := capabilityOf[CodexSourcer](h.c.cfg.Backend); ok && s.CodexSource() != nil {
+		maps.Copy(outcomes, s.CodexSource().codexOutcomes(raw))
+	}
+	l.outcomes = mirror.NormalizeOutcomes(outcomes, windows)
 	l.sessions, l.claude, l.labels, l.activity = mirror.SessionsOf(windows)
 	// What a muster that predates Windows keeps is at most MaxSessions sessions,
 	// so no more than that is sent it.

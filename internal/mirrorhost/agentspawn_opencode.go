@@ -121,10 +121,10 @@ func (c *Client) openCodeSendOff() string {
 	return ""
 }
 
-// openCodeSpawnCheck is every opencode precondition and the model check, in
-// order, each refusal with its own detail. It touches no git and creates
-// nothing.
-func (c *Client) openCodeSpawnCheck(ctx context.Context, wireModel string) (*openCodeSpawn, error) {
+// openCodeReady is every opencode precondition of a window this host opens, a spawn's
+// or a resume's (resume_runtimes.go), in order, each refusal (an *errSpawn) with its
+// own detail. It creates nothing.
+func (c *Client) openCodeReady(ctx context.Context) (*openCodeSpawn, error) {
 	unavailable := func(why string) error { return refuseSpawn(mirror.SpawnUnavailable, "%s", why) }
 	if why := c.openCodeSendOff(); why != "" {
 		return nil, unavailable(why)
@@ -161,11 +161,22 @@ func (c *Client) openCodeSpawnCheck(ctx context.Context, wireModel string) (*ope
 	if err != nil {
 		return nil, unavailable("the muster-mirror launcher cannot be run")
 	}
+	return &openCodeSpawn{cl: cl, src: src, mirrorBin: mb, launcherArgs: c.cfg.AgentSpawn.LauncherArgs, openCodeBin: bin}, nil
+}
+
+// openCodeSpawnCheck is openCodeReady and the model check. It touches no git and
+// creates nothing.
+func (c *Client) openCodeSpawnCheck(ctx context.Context, wireModel string) (*openCodeSpawn, error) {
+	unavailable := func(why string) error { return refuseSpawn(mirror.SpawnUnavailable, "%s", why) }
+	oc, err := c.openCodeReady(ctx)
+	if err != nil {
+		return nil, err
+	}
 	provider, id, ok := mirror.ParseSpawnModel(wireModel)
 	if !ok {
 		return nil, refuseSpawn(mirror.SpawnBadModel, "%q is not an OpenRouter model (openrouter/<vendor>/<model>)", capField(wireModel, 140))
 	}
-	models, err := cl.Models(ctx)
+	models, err := oc.cl.Models(ctx)
 	if err != nil {
 		return nil, unavailable("opencode's model list cannot be read")
 	}
@@ -185,7 +196,8 @@ func (c *Client) openCodeSpawnCheck(ctx context.Context, wireModel string) (*ope
 	case !found:
 		return nil, refuseSpawn(mirror.SpawnBadModel, "this host's opencode lists no OpenRouter model %q", id)
 	}
-	return &openCodeSpawn{cl: cl, src: src, mirrorBin: mb, launcherArgs: c.cfg.AgentSpawn.LauncherArgs, openCodeBin: bin, model: opencodehost.ModelRef{ID: id, ProviderID: provider}}, nil
+	oc.model = opencodehost.ModelRef{ID: id, ProviderID: provider}
+	return oc, nil
 }
 
 // createSession creates the spawn's session sid in worktree dir, on the model.

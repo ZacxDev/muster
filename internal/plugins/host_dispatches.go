@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/mirror"
 )
 
 // HOST DISPATCHES (migration 0093; docs/design/chief-dispatch.md 2.6 and 3.7): an
@@ -446,10 +447,17 @@ const (
 	HostOutcomeWaiting = "waiting"
 )
 
+// replyRuntimes is the runtimes whose dispatches' outcomes are read from their
+// final reply (mirror.SpawnSpec.ReadsReply).
+func replyRuntimes() []string {
+	return mirror.SpawnRuntimes(func(s mirror.SpawnSpec) bool { return s.ReadsReply })
+}
+
 // RecordHostDispatchOutcome records outcome (HostOutcomeDone with line as its
 // summary, or HostOutcomeWaiting with line as its last line) on the
 // principal's host dispatch id, read from the reply its host names mark —
-// ONLY while it is an OPENCODE row, running, on host, its agent_session is
+// ONLY while it is a row of a runtime whose reply is read
+// (mirror.SpawnSpec.ReadsReply), running, on host, its agent_session is
 // session, and mark is not the reply it last recorded. Done clears waiting and
 // waiting clears done. It never ends the row. It reports whether it wrote.
 func (s *PGStore) RecordHostDispatchOutcome(ctx context.Context, id int64, host, session, outcome, line, mark string) (bool, error) {
@@ -467,9 +475,9 @@ func (s *PGStore) RecordHostDispatchOutcome(ctx context.Context, id int64, host,
 		  waiting_at   = CASE WHEN $5 = 'waiting' THEN now() END,
 		  waiting_line = CASE WHEN $5 = 'waiting' THEN $6 ELSE '' END,
 		  outcome_mark = $7, done_settled = false
-		WHERE id = $1 AND owner_id = $2 AND host = $3 AND agent_session = $4 AND runtime = 'opencode'
+		WHERE id = $1 AND owner_id = $2 AND host = $3 AND agent_session = $4 AND runtime = ANY($8)
 		  AND status = 'running' AND outcome_mark <> $7`,
-		id, owner, host, session, outcome, line, mark)
+		id, owner, host, session, outcome, line, mark, replyRuntimes())
 	if err != nil {
 		return false, err
 	}
@@ -491,8 +499,8 @@ func (s *PGStore) RearmHostDispatch(ctx context.Context, id int64, host, session
 	tag, err := s.pool.Exec(ctx, `UPDATE host_dispatches SET done_at = NULL, done_summary = '', waiting_at = NULL, waiting_line = '',
 		  outcome_mark = '', done_settled = false
 		WHERE id = $1 AND owner_id = $2 AND host = $3 AND agent_session = $4 AND status = 'running'
-		  AND (done_at IS NOT NULL OR waiting_at IS NOT NULL) AND (runtime = 'opencode' OR done_settled)`,
-		id, owner, host, session)
+		  AND (done_at IS NOT NULL OR waiting_at IS NOT NULL) AND (runtime = ANY($5) OR done_settled)`,
+		id, owner, host, session, replyRuntimes())
 	if err != nil {
 		return false, err
 	}

@@ -1,0 +1,185 @@
+//go:build tmuxit
+
+package mirrorhost
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/ZacxDev/muster/internal/mirror"
+)
+
+// THE HOST SPAWN FOR Codex (agentspawn_codex.go) against REAL tmux, git and /proc,
+// with a stub codex that does what the real one was measured doing: it opens its
+// conversation's session file and lock, keeps them open, and writes its turn.
+
+const cxStubThread = "01900000-0000-7000-8000-0000000000d1"
+
+type cxRig struct {
+	*spawnRig
+	home, mode string
+}
+
+func newCXRig(t *testing.T) *cxRig {
+	t.Helper()
+	r := &cxRig{spawnRig: newSpawnRig(t)}
+	r.home, r.mode = filepath.Join(r.tmp, "codex-home"), filepath.Join(r.tmp, "cx-mode")
+	sessions := filepath.Join(r.home, "sessions", "2026", "01", "02")
+	for _, d := range []string{sessions, filepath.Join(r.home, "thread-writer-locks")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r.tm = Tmux{Codex: NewCodexSource()}
+	r.c.cfg.Backend = r.tm
+	r.c.cfg.CodexHome = r.home
+	r.c.cfg.AgentSpawn.Rate = "100/10m"
+	r.c.cfg.AgentSpawn.CodexBin = filepath.Join(r.tmp, "bin", "codex")
+	r.c.cfg.AgentSpawn.BindWait = 10 * time.Second
+	file := filepath.Join(sessions, "rollout-2026-01-02T03-04-05-"+cxStubThread+".jsonl")
+	line := func(typ, payload string) string {
+		return `printf '%s\n' '{"timestamp":"2026-01-02T03:04:05.000Z","ordinal":0,"type":"` + typ + `","payload":` + payload + `}' >&7` + "\n"
+	}
+	// The stay is a bash named codex: a coreutils sleep would not start under that name.
+	writeExec(t, r.c.cfg.AgentSpawn.CodexBin, "#!/usr/bin/env bash\nd=$(basename \"$PWD\")\n"+
+		"printf '%s\\0' \"$@\" > "+r.recs+"/cx-$d.tmp && mv "+r.recs+"/cx-$d.tmp "+r.recs+"/cx-$d\n"+
+		"case \"$(cat "+r.mode+" 2>/dev/null)\" in\nends) exit 1 ;;\nscreen) exec -a codex bash -c 'while :; do sleep 1; done' ;;\nesac\n"+
+		"exec 7>>"+file+" 8>"+filepath.Join(r.home, "thread-writer-locks", cxStubThread+".lock")+"\n"+
+		`printf '{"timestamp":"t","type":"session_meta","payload":{"id":"`+cxStubThread+`","cwd":"%s","thread_source":"user"}}\n' "$PWD" >&7`+"\n"+
+		line("event_msg", `{"type":"task_started","turn_id":"t1"}`)+
+		line("event_msg", `{"type":"task_complete","turn_id":"t1","last_agent_message":"MUSTER-DONE: fixed the typo"}`)+
+		"exec -a codex bash -c 'while :; do sleep 1; done'\n")
+	return r
+}
+
+func (r *cxRig) set(t *testing.T, mode string) {
+	t.Helper()
+	if err := os.WriteFile(r.mode, []byte(mode), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// window is dispatch d's window in a fresh listing, and all of them.
+func (r *cxRig) window(t *testing.T, d int64) (WindowInfo, []WindowInfo) {
+	t.Helper()
+	ws, err := r.tm.Windows(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range ws {
+		if w.Dispatch == d {
+			return w, ws
+		}
+	}
+	return WindowInfo{}, ws
+}
+
+// TestTmuxASpawnedCodexIsBoundAndReportsItsEnd: the prompt reaches Codex whole and
+// last, in a fresh tagged worktree; the answer names the conversation the window's own
+// process opened; the listing says how its turn ended; and Claude Code's state file,
+// where a Claude Code spawn writes its trust, is untouched.
+func TestTmuxASpawnedCodexIsBoundAndReportsItsEnd(t *testing.T) {
+	r := newCXRig(t)
+	prompt := mirror.SpawnPreface + "; it's \"$(id)\" `id`\n--help\n"
+	w, e := r.spawn(t, 7, codexWidgets(prompt))
+	if e != nil {
+		t.Fatalf("refused: %+v", e)
+	}
+	if w.AgentSession != cxStubThread || w.Branch != "muster/7-9-fix-the-typo" || w.Session != "agents" {
+		t.Fatalf("answered %+v", w)
+	}
+	if got := r.tmux(t, "display-message", "-p", "-t", w.Window, "#{window_name}"); got != "cx-7-9-fix-the-typo" {
+		t.Errorf("the window is %q", got)
+	}
+	b, _ := os.ReadFile(filepath.Join(r.recs, "cx-7"))
+	want := "-c\x00check_for_update_on_startup=false\x00-c\x00projects={\"" + w.Worktree + "\"={trust_level=\"trusted\"}}\x00--\x00" + prompt + "\x00"
+	if string(b) != want {
+		t.Errorf("codex was given\n%q\nwant\n%q", b, want)
+	}
+	if b, _ := os.ReadFile(r.c.cfg.AgentSpawn.ClaudeState); string(b) != trustStateFixture {
+		t.Error("Claude Code's state file was written for a Codex spawn")
+	}
+	if _, err := os.Stat(filepath.Join(promptDir(r.c.cfg.AgentSpawn.RuntimeDir), "7")); !os.IsNotExist(err) {
+		t.Error("the prompt file is still there")
+	}
+	wi, ws := r.window(t, 7)
+	if wi.Agent == nil || wi.Agent.Gen != cxStubThread || wi.Agent.Status != mirror.StatusIdle {
+		t.Fatalf("listed as %+v", wi.Agent)
+	}
+	if got := r.tm.Codex.codexOutcomes(ws)[wi.ID]; got.Mark != "t1" || !slices.Equal(got.Lines, []string{"MUSTER-DONE: fixed the typo"}) {
+		t.Fatalf("its end: %+v", got)
+	}
+}
+
+// TestTmuxASpawnedCodexAtAStartupScreenIsKept: a Codex that asks its owner something
+// first has no conversation yet. The window is answered, naming none, and stays.
+func TestTmuxASpawnedCodexAtAStartupScreenIsKept(t *testing.T) {
+	r := newCXRig(t)
+	r.set(t, "screen")
+	r.c.cfg.AgentSpawn.BindWait = 2 * time.Second
+	w, e := r.spawn(t, 8, codexWidgets(cxPrompt))
+	if e != nil || w.Window == "" || w.AgentSession != "" {
+		t.Fatalf("%+v, %+v", w, e)
+	}
+	if wi, _ := r.window(t, 8); wi.ID != w.Window || wi.Agent == nil || wi.Agent.Runtime != "codex" {
+		t.Fatalf("listed as %+v", wi)
+	}
+}
+
+// TestTmuxACodexThatEndsAtOnceIsRefusedAndLeavesNothing.
+func TestTmuxACodexThatEndsAtOnceIsRefusedAndLeavesNothing(t *testing.T) {
+	r := newCXRig(t)
+	r.set(t, "ends")
+	_, e := r.spawn(t, 9, codexWidgets(cxPrompt))
+	if e == nil || e.code != mirror.SpawnFailed {
+		t.Fatalf("%+v", e)
+	}
+	if wi, _ := r.window(t, 9); wi.ID != "" {
+		t.Errorf("a window is left: %+v", wi)
+	}
+	if _, err := os.Stat(filepath.Join(r.dir, "acme__widgets", strconv.Itoa(9))); !os.IsNotExist(err) {
+		t.Errorf("the worktree is left (%v)", err)
+	}
+}
+
+// TestTmuxAClosedOpenCodeSessionIsReopenedBound: through this host's own launcher, in
+// the session's directory, so the window is one muster can send to. One that is open
+// already, and one opencode does not have (which the launcher would make), are not.
+func TestTmuxAClosedOpenCodeSessionIsReopenedBound(t *testing.T) {
+	r := newOCRig(t)
+	r.c.cfg.ResumeSpawn = true
+	const sid = "ses_fixtureResume1"
+	dir := filepath.Join(r.tmp, "work")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cl, err := r.src.client()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cl.CreateSession(context.Background(), sid, dir, nil); err != nil {
+		t.Fatal(err)
+	}
+	r.src.sessionsChanged()
+	w, err := r.c.resume(context.Background(), "opencode", sid, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.c.waitOpenCodeBind(context.Background(), w.Window, sid) {
+		t.Fatal("the reopened window is not bound to its session")
+	}
+	if got, want := r.recOf(t, "oc-work"), []string{"opencode", "--opencode-bin", filepath.Join(r.bin, "opencode"), "-s", sid}; !slices.Equal(got, want) {
+		t.Errorf("the launcher was given %q, want %q", got, want)
+	}
+	if _, err := r.c.resume(context.Background(), "opencode", sid, true); mirrorRefusal(err) != "live" {
+		t.Errorf("a session that is open: %v", err)
+	}
+	if _, err := r.c.resume(context.Background(), "opencode", "ses_fixtureNone", true); mirrorRefusal(err) != "not_here" {
+		t.Errorf("a session opencode does not have: %v", err)
+	}
+}

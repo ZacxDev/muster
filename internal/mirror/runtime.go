@@ -132,6 +132,9 @@ type RuntimeSpec struct {
 	// session_tap.go). 🔴 false, the zero value, is the strict rule: every machine
 	// asks. A runtime gets the looser one only by the owner's decision.
 	ActsUnasked bool
+	// Spawns is how a host starts an agent of it for the chief or from a task's
+	// page (agentspawn.go); nil: none does.
+	Spawns *SpawnSpec
 	// HostMenu: the host lists the commands of a window of it for the `/`
 	// menu; BuiltinMenu are commands every window of it offers. Neither: it
 	// has no menu (catalog_runtime.go).
@@ -180,6 +183,7 @@ var runtimes = []RuntimeSpec{
 		Caps:       Capabilities{View: true, Send: true, Prompts: true},
 		TurnErrors: true, LastMessage: true, QuestionTool: "AskUserQuestion", Wakes: true, ActsUnasked: true,
 		HostMenu: true, BuiltinMenu: BuiltinCommands,
+		Spawns: &SpawnSpec{},
 		// Its session is Window.ClaudeSession; a message naming none (a
 		// person's Send, an older row) goes as before.
 		ShownRefusal: func(w Window, shown string) error { return claudeShownSessionCheck(shown, w.ClaudeSession) },
@@ -213,6 +217,8 @@ var runtimes = []RuntimeSpec{
 		CallSession:     OpenCodeCallSession, CallSessionField: `params._meta["` + OpenCodeSessionMeta + `"]`, QuestionTool: "question", Wakes: true,
 		// A title match its host does not send to binds no call either.
 		BindsCalls: func(w Window) bool { return w.AgentSend || w.AgentBind == AgentBindVerified },
+		// Its first prompt is posted through the API its gated send uses.
+		Spawns: &SpawnSpec{Needs: func(m Msg) bool { return m.OpenCodeSend }, NeedsModel: true, ReadsReply: true},
 	},
 	{
 		Name: RuntimeCodex, Kind: KindCodex,
@@ -243,6 +249,7 @@ var runtimes = []RuntimeSpec{
 		// so a call that names it is bound whatever the title says.
 		CallSession: CodexCallSession, CallSessionField: "params._meta." + CodexThreadMeta,
 		DefaultWait: codexDefaultWait, Wakes: true,
+		Spawns: &SpawnSpec{ReadsReply: true, NamesSessionLate: true},
 	},
 }
 

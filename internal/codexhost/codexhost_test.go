@@ -479,7 +479,7 @@ func TestAFailedTurn(t *testing.T) {
 	limit := &TurnError{Code: "usage_limit_exceeded", Message: "You hit your usage limit.", Limit: true, ResetsAt: 1767229200000}
 	// Every turn of the failing run, and the one before it.
 	want(t, w.State().Turns, []Turn{
-		{ID: "t1", StartedAt: t0 + 1000, EndedAt: t0 + 6000, Outcome: OutcomeComplete, Prompt: "a", PromptAt: t0 + 3000, Replied: true},
+		{ID: "t1", StartedAt: t0 + 1000, EndedAt: t0 + 6000, Outcome: OutcomeComplete, Prompt: "a", PromptAt: t0 + 3000, Replied: true, Reply: "ok"},
 		{ID: "t2", StartedAt: t0 + 7000, EndedAt: t0 + 11000, Outcome: OutcomeFailed, Error: limit, Prompt: "again t2", PromptAt: t0 + 9000},
 		{ID: "t3", StartedAt: t0 + 12000, EndedAt: t0 + 16000, Outcome: OutcomeFailed, Error: limit, Prompt: "again t3", PromptAt: t0 + 14000},
 	})
