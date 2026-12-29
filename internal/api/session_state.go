@@ -413,7 +413,7 @@ func listedUnkeyed(hs []mirror.HostView, ep sessionstate.Episode) listingEvidenc
 			switch {
 			case key != "":
 				return listingDead // another conversation's key
-			case w.Claude || w.AgentRuntime() == mirror.RuntimeOpenCode || w.ClaudeUnmatched():
+			case w.Claude || w.AgentRuntime() == mirror.RuntimeOpenCode || w.AgentRuntime() == mirror.RuntimeCodex || w.ClaudeUnmatched():
 				return listingPresent
 			case w.AgentNoteCode == mirror.AgentNoteNoProcs || (w.AgentNote != "" && w.AgentNoteCode == ""):
 				return listingUnknown

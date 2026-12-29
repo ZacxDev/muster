@@ -24,8 +24,9 @@ import (
 // "Pull the session working on X into the call" used to cost the chief a word
 // search (focus_search) and a whole-fleet dump (fleet_list) it then had to
 // read. fleet_find answers the named case directly: the owner's ONLINE
-// mirrored Claude Code sessions (mirrorClaudeEntries, the windows
-// route_to_session and call_invite take) active within active_within_hours
+// mirrored sessions (mirrorFocusEntries: Claude Code, Codex and opencode;
+// call_invite, which shares the resolver, takes only the Claude Code ones a
+// message can be routed to) active within active_within_hours
 // (or whose host reports no activity: online now),
 // matched EXACTLY by:
 //
@@ -82,9 +83,10 @@ func fleetFindToolDef() agents.ToolDef {
 		Description: "Find which of your owner's live sessions is on a named repository, pull request, branch or task, by " +
 			"identifiers muster recorded — never by words. Call it FIRST whenever you need \"the session working on X\" and X " +
 			"is a repo, a pull request, a branch or a task; use focus_search and fleet_list only for open-ended questions. " +
-			"Give one or more of " + fleetFindIdentifiersDoc + ". Only online mirrored Claude Code sessions active within " +
+			"Give one or more of " + fleetFindIdentifiersDoc + ". Only online mirrored sessions active within " +
 			"active_within_hours are listed. Answers sessions [{subject (\"mirror:<claude session id>\", what route_to_session " +
-			"and call_invite take), name, host, where, title (its focus), active_at, matched_by (which of repo, pr, branch, task " +
+			"and call_invite take), runtime (\"codex\" or \"opencode\", absent for Claude Code: route_to_session and call_invite " +
+			"refuse a session that has one), name, host, where, title (its focus), active_at, matched_by (which of repo, pr, branch, task " +
 			"matched), why}], the most identifiers matched first, then the most recently active. With a pr, branch or task given, " +
 			"a session matching only the repo is not listed (the more specific identifier decides). No match is an empty list with " +
 			"a hint: do not then pick a session by its words." + sessionCardToolNote + focusUntrustedTail,
@@ -117,6 +119,7 @@ func (q fleetFindQuery) named() bool {
 // fleetFindRow is one session fleet_find found.
 type fleetFindRow struct {
 	Subject   string   `json:"subject"`
+	Runtime   string   `json:"runtime,omitempty"`
 	Name      string   `json:"name,omitempty"`
 	Host      string   `json:"host,omitempty"`
 	Where     string   `json:"where,omitempty"`
@@ -133,7 +136,7 @@ func (s *Server) toolFleetFind(ctx context.Context, chief agents.Agent, argument
 	if err := json.Unmarshal([]byte(orEmptyJSON(arguments)), &q); err != nil {
 		return routeRefusal(RefusedBadArguments, fleetFindArgsRefusal)
 	}
-	rows, refused := s.fleetFind(ctx, chief, q)
+	rows, refused := s.fleetFind(ctx, chief, q, true)
 	if refused != "" {
 		return refused
 	}
@@ -150,8 +153,9 @@ const fleetFindArgsRefusal = `arguments are {repo?: "<owner>/<name>", pr?: "<own
 
 // fleetFind is THE resolver of named identifiers to the owner's live sessions,
 // for fleet_find and call_invite: the rows, sorted, or a refusal (a
-// routeRefusal JSON) for arguments it cannot read. ctx acts as chief's owner.
-func (s *Server) fleetFind(ctx context.Context, chief agents.Agent, q fleetFindQuery) ([]fleetFindRow, string) {
+// routeRefusal JSON) for arguments it cannot read. anyRuntime lists every
+// runtime's sessions, not only Claude Code's. ctx acts as chief's owner.
+func (s *Server) fleetFind(ctx context.Context, chief agents.Agent, q fleetFindQuery, anyRuntime bool) ([]fleetFindRow, string) {
 	hours := q.ActiveWithinHours
 	if hours == 0 {
 		hours = fleetFindDefaultHours
@@ -191,7 +195,7 @@ func (s *Server) fleetFind(ctx context.Context, chief agents.Agent, q fleetFindQ
 		task = &n
 	}
 
-	// The candidates: the owner's online Claude Code windows, each
+	// The candidates: the owner's online windows, each
 	// conversation once (its most recently active window), active within the
 	// window — fleet_list's rule (fleetListFilter.keep) for a known activity.
 	// ⚠ UNLIKE fleet_list, AN UNKNOWN ACTIVITY IS KEPT: the window is online
@@ -200,25 +204,26 @@ func (s *Server) fleetFind(ctx context.Context, chief agents.Agent, q fleetFindQ
 	now := s.now()
 	keep := fleetListFilter{ActiveWithinHours: hours}
 	live := map[string]mirror.SessionView{}
-	for _, e := range s.mirrorClaudeEntries(ctx) {
-		if _, seen := live[e.ClaudeSession]; seen {
+	for _, e := range s.exactEntries(ctx, exactQuery{anyRuntime: anyRuntime}) {
+		key := e.SessionKey()
+		if _, seen := live[key]; seen {
 			continue
 		}
 		if at := e.ActiveAt(); !at.IsZero() && !keep.keep(at, now) {
-			live[e.ClaudeSession] = mirror.SessionView{} // its most recent window is too old: so is the conversation
+			live[key] = mirror.SessionView{} // its most recent window is too old: so is the conversation
 			continue
 		}
-		live[e.ClaudeSession] = e
+		live[key] = e
 	}
 	found := map[string]*fleetFindRow{}
 	match := func(sid, by, why string) {
 		e, ok := live[sid]
-		if !ok || e.ClaudeSession == "" {
+		if !ok || e.SessionKey() == "" {
 			return // not one of the candidates
 		}
 		r := found[sid]
 		if r == nil {
-			r = &fleetFindRow{Subject: focus.MirrorSubject(sid).String(), Host: e.Host, Where: e.Where(), activeAt: e.ActiveAt()}
+			r = &fleetFindRow{Subject: focus.MirrorSubject(sid).String(), Runtime: e.Runtime, Host: e.Host, Where: e.Where(), activeAt: e.ActiveAt()}
 			found[sid] = r
 		}
 		if !slices.Contains(r.MatchedBy, by) {
@@ -227,6 +232,7 @@ func (s *Server) fleetFind(ctx context.Context, chief agents.Agent, q fleetFindQ
 		r.Why = append(r.Why, why)
 	}
 	byExact := func(by string, eq exactQuery) bool {
+		eq.anyRuntime = anyRuntime
 		x := s.exactSessionTargets(ctx, eq)
 		if x.failed || x.failedPRs {
 			return false

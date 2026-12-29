@@ -215,7 +215,7 @@ and `muster server mirror token ls` lists them).
 
 - **One entry per tmux window.** Each window is addressed by its session and
   tmux's own window id (`@12`), not by its index, which tmux renumbers. An
-  entry knows what runs in the window's active pane: Claude Code, opencode, a
+  entry knows what runs in the window's active pane: Claude Code, Codex, opencode, a
   shell, or the command name (the search finds it by that kind). A host lists up
   to 512 windows and reads them with one tmux call per refresh, every 5 seconds.
   A Claude Code session's status (busy, idle, waiting) is sent sooner: the host
@@ -678,7 +678,7 @@ and a line under its header says why. The reasons:
 
 | line | what it means | what to do |
 |---|---|---|
-| muster found no Claude Code conversation in this window. | nothing in the pane is Claude Code (a shell, Codex, Gemini CLI) | nothing; or start `claude` in it |
+| muster found no Claude Code conversation in this window. | nothing in the pane is an agent muster can show (a shell, Gemini CLI) | nothing; or start `claude` in it |
 | Claude Code has not written this conversation yet. … | Claude Code started, but you have not sent its first message | send one; the window opens the Rendered view from the next refresh |
 | Claude Code is running here, but muster-mirror cannot match it to a transcript … | neither Claude Code's sessions file nor its working directory leads to a transcript that is this window's alone: none at all, or only a guess another window in the same directory makes too | see the cases below; update Claude Code if it is old (a current one names its conversation in a sessions file); on the host, `muster-mirror -list -claude` lists the Claude Code windows it did resolve |
 | Claude Code is running here, but muster-mirror cannot read its environment … | Claude Code runs, nothing else resolved it, and its environment cannot be read (another user's process; on macOS, a process the kernel returns no environment for), so its config directory is unknown | run Claude Code as the user muster-mirror runs as; on the host, `muster-mirror -list -claude` |
@@ -834,6 +834,8 @@ it walks the pane's process tree from its root process, at that moment, and
 refuses when the tree holds:
 
 - an opencode on the pane's terminal ([below](#muster-never-types-into-opencode));
+- a Codex on the pane's terminal, unless the Terminal view's message box is what
+  types ([below](#codex-windows));
 - a terminal multiplexer client: `tmux`, `screen`, `dtach`, `abduco` or
   `zellij`. A tmux started inside the pane can show a session of another
   server, whose programs the host cannot see from this pane, so the host
@@ -882,6 +884,54 @@ Known gaps (the host types into these panes as into any other):
   exec`): its processes are not in the pane's tree;
 - a renamed binary, or one run through a symlink of another name: its name
   and first argument do not say opencode.
+
+### Codex windows
+
+A window whose pane runs the Codex CLI is listed as a **Codex window**: a
+`codex` process on the pane's terminal, started alone, with a prompt, or with
+`resume` or `fork` (`codex exec`, `codex mcp-server` and the other subcommands
+are not one). A pane that also runs Claude Code or opencode stays theirs.
+
+The host names the conversation the window shows from the session files that
+process holds open, under whatever `CODEX_HOME` it was started with:
+
+- one conversation of yours open (its subagents' files do not count): that one;
+- several, because Codex keeps the earlier one's file open after `/new`: the one
+  whose name the pane's title shows, when it is exactly one. Otherwise the
+  window names none and says why;
+- none yet: a new Codex window has no file until its first message.
+
+⚠ After `/new` only the earlier conversation's file is open until the new one's
+first message, so the window still shows the earlier one. When the pane's title
+names another conversation, or none though this one has a name, the view says it
+may be out of date.
+
+**The Rendered view** follows that session file: your messages, the replies,
+each finished command, patch, MCP call and web search, and the errors a turn
+ended in. What Codex is running this moment is listed under the conversation
+("Running now"): its file does not say which finished command an earlier call
+became. A subagent shows as the calls that started and messaged it, not as a
+card. A conversation Codex continued in a new file starts there and says so.
+
+- **Busy, idle** and since when come from the file. A turn left open by a Codex
+  that was killed counts as idle once another one runs in the pane. ⚠ Resumed
+  from inside a Codex that was already running, it reads busy until its next turn.
+- **Waiting** comes from the pane's title (`[ ! ] Action Required`). It is in
+  Asks and pushed as a Claude Code prompt is, with the command and the reason
+  Codex gave on the page, and only "Command" in the push. Answer it in the
+  terminal: muster offers no buttons for it yet.
+- **The header's readout** is the model, the tokens its latest request was sent,
+  and the model's window, as Codex records them.
+- **A turn that failed** is reported with Codex's own code. A usage limit names a
+  reset time only when the file states one; it is the window's alone, never
+  counted as a limit on the host's Claude Code sessions.
+- Its name, focus and search work as a Claude Code session's.
+
+muster does not send to Codex yet: the view's message box is off. The Terminal
+view's box types into it as into any program, and muster refuses every other way
+of typing into one, a Claude Code send into a pane with Codex in front of it
+included: "Not sent from here: Codex runs in this pane…". On a host with no
+`/proc` (macOS), Codex is not recognised.
 
 ### opencode's token (`muster-mirror opencode-pair`)
 

@@ -16,7 +16,7 @@ import (
 // (and its host implementation, internal/mirrorhost's Runtime), not a branch
 // at every site.
 //
-// Claude Code and opencode are its implementations. Claude
+// Claude Code, opencode and Codex are its implementations. Claude
 // Code is still special where the WIRE is: it travels as Window.Claude and
 // ClaudeSession (never Window.Runtime), and its questions as askq entries.
 
@@ -36,7 +36,8 @@ type Capabilities struct {
 
 // RuntimeSpec is one agent runtime as muster's server sees it.
 type RuntimeSpec struct {
-	// Name is the runtime's wire name (RuntimeClaude, RuntimeOpenCode).
+	// Name is the runtime's wire name (RuntimeClaude, RuntimeOpenCode,
+	// RuntimeCodex).
 	Name string
 	// Kind is what a list names a window of it (SessionView.Kind).
 	Kind string
@@ -55,8 +56,11 @@ type RuntimeSpec struct {
 	ViewNeedsSession bool
 	// TurnErrors: an idle window of it carries how its latest turn ended in
 	// an error (Window.TurnError, turnerror.go) — read from Claude Code's
-	// transcript, or opencode's session messages.
+	// transcript, opencode's session messages, or Codex's session file.
 	TurnErrors bool
+	// LastMessage: its host reports when the window's conversation last had a
+	// message (Window.LastMessage), read from the transcript.
+	LastMessage bool
 	// Answers reads, from a host's hello, whether it answers this runtime's
 	// asks itself. nil: it answers none.
 	Answers func(hello Msg) bool
@@ -79,6 +83,10 @@ type RuntimeSpec struct {
 	// PromptID, Choices), and a Pending that names none is none. false: the
 	// ask fields are not its own and are stripped.
 	PendingNamesAsk bool
+	// NoSend is the refusal of a rendered-view message to a window of a
+	// runtime muster does not send to (Caps.Send false). nil: the hub's plain
+	// "not a Claude Code window".
+	NoSend func() error
 	// AskKinds are the asks (Pending.Kind) a window of it may name, when
 	// PendingNamesAsk: a Pending naming another runtime's kind is none.
 	AskKinds []string
@@ -109,13 +117,24 @@ type RuntimeSpec struct {
 // (Hub.AnswerOpenCodeAsk), never keys.
 const RuntimeOpenCode = "opencode"
 
+// RuntimeCodex: the Codex CLI (docs/design/codex-first-class.md). A host whose
+// pane runs the Codex TUI names the session whose file that process holds open
+// (Window.AgentSession; internal/mirrorhost's codex.go), or says in the
+// window's note why it cannot, and draws its rendered view, status and readouts
+// from that file. What it WAITS ON reaches muster (Caps.Prompts) as the window's
+// Pending, in words only: it names no ask (PendingNamesAsk is off) and nothing
+// answers one (Answers is nil), so it is answered in the terminal. No send yet:
+// the Terminal view types into it as into any program, and a rendered-view
+// message is refused (NoSend, and the host's paste guard).
+const RuntimeCodex = "codex"
+
 // runtimes is every runtime muster knows, Claude Code first.
 var runtimes = []RuntimeSpec{
 	{
 		Name: RuntimeClaude, Kind: KindClaudeCode,
 		Caps:       Capabilities{View: true, Send: true, Prompts: true},
-		TurnErrors: true,
-		HostMenu:   true, BuiltinMenu: BuiltinCommands,
+		TurnErrors: true, LastMessage: true,
+		HostMenu: true, BuiltinMenu: BuiltinCommands,
 		// Its session is Window.ClaudeSession; a message naming none (a
 		// person's Send, an older row) goes as before.
 		ShownRefusal: func(w Window, shown string) error { return claudeShownSessionCheck(shown, w.ClaudeSession) },
@@ -142,6 +161,14 @@ var runtimes = []RuntimeSpec{
 		// Its session is Window.AgentSession; a hand-opened pane's message
 		// naming none is refused (ShownSessionCheck).
 		ShownRefusal: func(w Window, shown string) error { return ShownSessionCheck(shown, w.AgentSession, w.AgentSend) },
+	},
+	{
+		Name: RuntimeCodex, Kind: KindCodex,
+		Caps:   Capabilities{View: true, Prompts: true},
+		OnWire: true, KeyPrefix: RuntimeCodex + ":", ViewNeedsSession: true, TurnErrors: true, LastMessage: true,
+		NoSend: func() error {
+			return &PasteRefusedError{Why: PasteRefusedCodexText, Refusal: PasteRefusalCodex, Cause: ErrCodexNoSend}
+		},
 	},
 }
 
@@ -228,10 +255,11 @@ var sessionKeyPattern = regexp.MustCompile(SessionKeyPattern)
 // and an id of 1-128 bytes, for each runtime that keys its sessions so.
 // 🔴 IT IS SPELLED ONCE, HERE, FROM THE RUNTIME TABLE: internal/focus
 // validates with it, and the CHECKs of agent_focus.subject_key,
-// agent_focus_history.subject_key, session_routes.target_key and
-// attention_asks.mirror_session carry the same expression — the migration
+// agent_focus_history.subject_key, session_routes.target_key,
+// attention_asks.mirror_session and session_wakes' mirror_session and
+// via_session carry the same expression — the migration
 // that last wrote them is read by a test in internal/db that fails
-// when the two differ (0085 last wrote them). A runtime that adds a
+// when the two differ (0266 last wrote them). A runtime that adds a
 // KeyPrefix changes this pattern, so it fails that test until a NEW migration
 // writes the wider CHECKs.
 var SessionKeyPattern = buildSessionKeyPattern()

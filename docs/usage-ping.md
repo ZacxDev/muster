@@ -42,7 +42,7 @@ muster-mirror sends the same without `hosts` and `agents`:
 | `deploy` | `compose` (the Compose stack sets `MUSTER_DEPLOY_MODE=compose`), `kubernetes` (any pod: the kubelet's `KUBERNETES_SERVICE_HOST` is set), or `binary` (anything else). |
 | `os`, `arch` | Go's names, e.g. `linux` / `amd64`. |
 | `hosts` | server only: the muster-mirror hosts connected right now, as a band: `0`, `1`, `2-5` or `6+`. |
-| `agents` | server only: the windows on those hosts running Claude Code or opencode, in the same bands. |
+| `agents` | server only: the windows on those hosts running Claude Code, opencode or Codex, in the same bands. |
 
 That is all. No names, hostnames, paths, addresses, emails, prompts, session or
 task content. The field set is pinned by a test (`TestPayloadKeysArePinned` in

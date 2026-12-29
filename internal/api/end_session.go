@@ -219,9 +219,9 @@ func endSessionHow(runtime string) string {
 	if runtime == "pod" {
 		return "muster stops the agent and removes it"
 	}
-	// A runtime muster sends to only through its own API, never keys
-	// (opencode): nothing is typed into it, so its window is closed at once.
-	if r, ok := mirror.LookupRuntime(runtime); ok && r.GatedSend {
+	// Only Claude Code is asked to exit. muster types nothing into another
+	// runtime on the wire (opencode, Codex), so its window is closed at once.
+	if r, ok := mirror.LookupRuntime(runtime); ok && r.OnWire {
 		return "muster closes its window at once (" + runtime + " is not asked to exit: muster types nothing into it)"
 	}
 	return "muster types /exit into Claude Code if it is at an idle prompt with an empty box, then closes its window " +

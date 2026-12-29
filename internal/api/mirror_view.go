@@ -114,6 +114,9 @@ func (s *Server) handleMirrorViewPage(w http.ResponseWriter, r *http.Request) {
 		switch why := mirror.SendBlocked(h, e); {
 		case !rt.Caps.Send:
 			v.ViewOnly = rt.Kind
+			if rt.NoSend != nil {
+				v.ViewOnlyWhy = CodexReadOnlyNote
+			}
 		case why != "":
 			// 🔴 A GATED SEND THAT CANNOT GO (opencode: the host did not opt in,
 			// or the pane is not launcher-bound) is drawn disabled, saying why,
@@ -409,6 +412,10 @@ func (s *Server) serveMirrorViewStream(w http.ResponseWriter, r *http.Request, h
 		// redrawn when it changed.
 		if m.QueuedList {
 			b.Ops = append(b.Ops, drawn.QueuedOps(m.Queued)...)
+		}
+		// The calls a Codex session is running now (ui/running_calls.go).
+		if m.RunningList {
+			b.Ops = append(b.Ops, drawn.RunningOps(m.Running)...)
 		}
 		// After Ops: Ops is what records the usage TakeContext reports — and
 		// a runtime's own report (opencode's, beside its events) after it.

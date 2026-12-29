@@ -47,7 +47,7 @@ var (
 // AgentState is what the hub knows of the agent session in one window.
 type AgentState struct {
 	// Runtime is the agent CLI in the window (Window.AgentRuntime):
-	// RuntimeClaude or RuntimeOpenCode — set whenever the hub knows it, ALSO
+	// RuntimeClaude, RuntimeOpenCode or RuntimeCodex — set whenever the hub knows it, ALSO
 	// when Status is unknown. "" when the window runs no agent, or the hub
 	// cannot say.
 	Runtime string

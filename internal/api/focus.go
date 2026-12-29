@@ -154,9 +154,11 @@ func (f focusSessions) Candidates(ctx context.Context) ([]focus.Candidate, error
 		// A Claude window waiting on the person (a permission prompt, an
 		// AskUserQuestion picker) writes no transcript row a focus tail
 		// renders until it is answered, so when it began waiting is when its
-		// tail last could have moved (focus.Candidate.WaitingSince). Claude
-		// windows only: the measurement behind it is Claude Code's.
-		if e.Claude && e.Status == mirror.StatusWaiting && e.StatusSince > 0 {
+		// tail last could have moved (focus.Candidate.WaitingSince). The same
+		// holds for a runtime whose host counts a waiting window as active now
+		// (Codex), and for no other: its activity does not move meanwhile.
+		rt, _ := e.Spec()
+		if (e.Claude || rt.LastMessage) && e.Status == mirror.StatusWaiting && e.StatusSince > 0 {
 			c.WaitingSince = time.UnixMilli(e.StatusSince)
 		}
 		out = append(out, c)

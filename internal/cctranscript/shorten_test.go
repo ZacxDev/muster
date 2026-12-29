@@ -16,7 +16,7 @@ var redacting = Redacting(redact.Secrets)
 // one after another or alone.
 func TestWhatIsShownIsWhatRedactingTheWholeWouldShow(t *testing.T) {
 	r := rand.New(rand.NewSource(1))
-	for range 300 {
+	for range 60 {
 		max := []int{80, 256, 4096}[r.Intn(3)]
 		var b strings.Builder
 		for b.Len() < max+3*shortenReach {

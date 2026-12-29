@@ -388,6 +388,8 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 				// What Claude Code has queued itself (cc_queued.go): OUTSIDE the
 				// conversation, so it never moves what is being read there.
 				CCQueued(nil),
+				// The calls a Codex session is running now (running_calls.go).
+				RunningCalls(nil),
 				Div(
 					ID("mv-working"),
 					g.Attr("hidden", ""),
@@ -785,6 +787,10 @@ type MirrorTranscript struct {
 	// and queuedDrawn whether any list has been drawn by this socket.
 	queued      []string
 	queuedDrawn bool
+	// running is the calls still running drawn last (running_calls.go), and
+	// runningDrawn whether any list has been drawn by this socket.
+	running      []cctranscript.Event
+	runningDrawn bool
 }
 
 const maxDrawnCalls = 2048
@@ -855,6 +861,7 @@ func (t *MirrorTranscript) Reset() {
 	t.usage, t.fresh, t.agentCtx = nil, false, nil
 	t.ledger, t.costs = cctranscript.ToolContext{}, nil
 	t.queued, t.queuedDrawn = nil, false
+	t.running, t.runningDrawn = nil, false
 	t.routedSeen = nil
 }
 
@@ -1549,6 +1556,8 @@ func noticeRow(ev cctranscript.Event) g.Node {
 		icon, label = "▸", "output"
 	case cctranscript.NoticeOpenCode:
 		icon, label = "◇", "opencode"
+	case cctranscript.NoticeCodex:
+		icon, label = "◇", "Codex"
 	}
 	// The status as the harness wrote it, drawn the tool rows' way: a known
 	// good one ✓, a known bad one ✗, anything else by name.
@@ -1638,6 +1647,11 @@ func mirrorViewScript() g.Node {
     q.innerHTML = '';
     q.setAttribute('data-cc-queued', '0');
   }
+  // clearRunning: the same, for the calls still running (running_calls.go).
+  function clearRunning() {
+    var r = document.getElementById('` + runningID + `');
+    if (r) { r.hidden = true; r.innerHTML = ''; r.setAttribute('data-running', '0'); }
+  }
   var gen = '', offset = 0, retry = 0, closed = false, sock = null;
   // Liveness (live.go): when the socket last heard anything, whether it has
   // heard a heartbeat (only then can it be judged stale), when it was made,
@@ -1721,7 +1735,7 @@ func mirrorViewScript() g.Node {
   function discard() {
     settled();
     clearLog();
-    clearQueued();
+    clearQueued(); clearRunning();
     window.muMirrorIndex = null;
     setContext(null);
     document.dispatchEvent(new CustomEvent('muster:chat-index'));
@@ -1990,7 +2004,7 @@ func mirrorViewScript() g.Node {
         });
       }
       else if (m.type === 'error') {
-        clearQueued();
+        clearQueued(); clearRunning();
         endReason = m.reason || 'error';
         if (provisional) discard(); showError(m.message || 'The view ended.', m.detail || ''); caughtUp();
       }

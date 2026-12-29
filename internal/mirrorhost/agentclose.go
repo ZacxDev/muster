@@ -185,6 +185,7 @@ var agentProcAlive = func(pid int) bool {
 // owner reads them.
 const (
 	closeReasonOpenCode = "opencode is not asked to exit: muster types nothing into an opencode pane, and opencode offers no exit call, so its window was closed at once"
+	closeReasonCodex    = "Codex is not asked to exit: muster does not type into a Codex pane on its own, so its window was closed at once"
 	closeReasonGrace    = "Claude Code did not exit within the grace after /exit, so its window was closed"
 	closeReasonNotTyped = "nothing was typed into Claude Code, because %s; its window was closed at once"
 	// closeReasonWithheld: the check before the Enter refused, after /exit
@@ -245,6 +246,9 @@ func (h *hostSide) closeAgent(ctx context.Context, on bool, req mirror.AgentClos
 		return mirror.AgentCloseResult{Graceful: reason == "", Reason: reason}, nil
 	}
 	if w.Claude == nil {
+		if w.Agent.Runtime == mirror.RuntimeCodex {
+			return kill(closeReasonCodex)
+		}
 		return kill(closeReasonOpenCode)
 	}
 	agent := *w.Claude

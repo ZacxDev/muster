@@ -472,7 +472,7 @@ func fleetSessionHref(sub fleetSubject) string {
 		return ui.AgentSessionHref(sub.agent.Name, chat)
 	}
 	ref := ui.MirrorRef{Host: sub.view.Host, Session: sub.view.Session, Window: sub.view.Window}
-	if sub.view.Claude || sub.view.AgentSession != "" {
+	if sub.view.Claude || sub.view.AgentView() {
 		return ref.ViewPath()
 	}
 	return ref.TerminalPath()

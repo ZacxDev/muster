@@ -1,0 +1,380 @@
+package mirrorhost
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/ZacxDev/muster/internal/codexhost"
+	"github.com/ZacxDev/muster/internal/mirror"
+)
+
+// CODEX WINDOWS (docs/design/codex-first-class.md): a pane whose process tree
+// holds a Codex TUI on the pane's terminal is a Codex window, and the session
+// it shows is read from the session files that very process holds open (resolve).
+// What the session does now (its status, its latest turn) is read from the same
+// file (codex_state.go), and its rendered view follows it (codex_stream.go).
+// muster types into it from the Terminal view only.
+
+// SourceOpenFile: a Codex pane whose session is the one root session file its
+// process holds open.
+const SourceOpenFile = "open-file"
+
+// The notes of a Codex window whose session is not known (AgentPane.Note), as
+// the person reads them.
+const (
+	// NoteCodexSeveral: several conversations are open in the process, and the
+	// pane's title does not name exactly one.
+	NoteCodexSeveral = "This Codex window has more than one conversation open, and its title does not say which one it is showing. " +
+		"Use the terminal view."
+	// NoteCodexUnread: the process's open files, or one session file among
+	// them, could not be read, so which conversation it shows is not known.
+	NoteCodexUnread = "muster could not read which conversation this Codex window is showing. Use the terminal view."
+	// NoteCodexNewer: the window has a view, of the one conversation whose file
+	// is open, but its title names another, or none: after /new Codex opens the
+	// new conversation's file only at its first message.
+	NoteCodexNewer = "This window may be showing a newer conversation than the one below. " +
+		"It appears here once its first message is sent."
+)
+
+// CodexPane is what the locator read of a Codex pane beside its session.
+type CodexPane struct {
+	// Waiting: the title says Codex waits on the person.
+	Waiting bool
+	// Started is when the process started, Unix ms; 0 when unknown. A turn the
+	// file leaves open from before it died with an earlier process.
+	Started int64
+}
+
+// codexRuntime is Codex behind the runtime interface: it DETECTS a Codex TUI on
+// a pane's terminal and binds it to its session, its view is that session's
+// file (codex_stream.go), and its paste guard refuses every door but the
+// Terminal view's.
+type codexRuntime struct {
+	// proc is the proc filesystem root.
+	proc string
+	// title is a pane's title.
+	title func(paneID string) (string, bool)
+	// src keeps what was read of the session files between listings; nil reads
+	// no status.
+	src *CodexSource
+}
+
+func (t Tmux) codexRuntime() codexRuntime {
+	return codexRuntime{proc: t.Claude.proc(), title: t.paneTitle, src: t.Codex}
+}
+
+func (codexRuntime) Name() string { return mirror.RuntimeCodex }
+
+func (codexRuntime) shape(p procInfo) (string, bool) {
+	if codexTUI(p) {
+		return ruleCodex, true
+	}
+	return "", false
+}
+
+func (codexRuntime) owns(rule string) bool { return rule == ruleCodex }
+func (codexRuntime) refusal() error        { return ErrCodexPane }
+func (codexRuntime) refusalKind() string   { return mirror.PasteRefusalCodex }
+func (codexRuntime) terminalTypes() bool   { return true }
+func (codexRuntime) label() string         { return "Codex" }
+
+// codexNames are argv[0]'s basenames of the codex binary: its own, and the Nix
+// wrapper's target. 🔴 NEVER THE PROCESS NAME: the sandbox a Codex tool call
+// runs in re-executes the same binary, whose comm is "codex" while its argv[0]
+// is codex-linux-sandbox (measured on 0.177.4). An npm install's JavaScript
+// shim is not matched itself; the native binary it starts is.
+var codexNames = map[string]bool{"codex": true, ".codex-wrapped": true}
+
+// codexSubcommands are codex's subcommands that are not the TUI, from
+// codex-cli 0.180.0's own shell completion, with those of other versions
+// (mcp-server, proto, apply, cloud…). resume and fork, which are the TUI, are
+// not here.
+var codexSubcommands = map[string]bool{
+	"agents": true, "tcp-tunnel": true, "exec": true, "e": true, "review": true, "login": true, "git-credential": true, "logout": true,
+	"mcp": true, "plugin": true, "app-server": true, "remote-control": true, "completion": true, "update": true, "doctor": true,
+	"sandbox": true, "debug": true, "execpolicy": true, "queue": true, "archive": true, "delete": true, "migrate-rollouts": true,
+	"migrate-nfs-db": true, "unarchive": true, "responses-api-proxy": true, "exec-server": true, "features": true, "help": true,
+	"mcp-server": true, "proto": true, "p": true, "apply": true, "a": true, "cloud": true, "cloud-tasks": true, "stdio-to-uds": true,
+	"app": true,
+}
+
+// codexValueFlags are the TUI's flags that take a value (0.180.0): a value is
+// never read as a subcommand.
+var codexValueFlags = map[string]bool{
+	"-c": true, "--config": true, "--enable": true, "--disable": true, "--remote": true, "--remote-auth-token-env": true, "--env": true,
+	"-i": true, "--image": true, "-m": true, "--model": true, "--local-provider": true, "-p": true, "--profile": true,
+	"-s": true, "--sandbox": true, "-C": true, "--cd": true, "--add-dir": true, "-a": true, "--ask-for-approval": true,
+}
+
+// codexTUI reports whether p is the Codex TUI by its command line: the codex
+// binary with no subcommand, a prompt, or resume or fork.
+func codexTUI(p procInfo) bool {
+	if len(p.argv) == 0 || !codexNames[filepath.Base(p.argv[0])] {
+		return false
+	}
+	for i := 1; i < len(p.argv); i++ {
+		a := p.argv[i]
+		name, _, hasValue := strings.Cut(a, "=")
+		switch {
+		case a == "--":
+			return true // what follows is the prompt
+		case codexValueFlags[name] && !hasValue:
+			i++
+		case strings.HasPrefix(a, "-"):
+		default:
+			return !codexSubcommands[a]
+		}
+	}
+	return true
+}
+
+// LocatePanes claims each pane with a Codex TUI on its terminal, binds it to
+// the session that process shows, and reads what that session does now. It
+// reads nothing when the table holds no Codex TUI.
+func (r codexRuntime) LocatePanes(panes []pane, procs map[int]procInfo, children map[int][]int) map[string]AgentPane {
+	out := map[string]AgentPane{}
+	running := false
+	for _, p := range procs {
+		if running = codexTUI(p); running {
+			break
+		}
+	}
+	for _, p := range panes {
+		if !running {
+			break
+		}
+		pid, ok := tuiOnTerminal(r.proc, p.PID, paneTerminal(r.proc, p), procs, children, codexTUI)
+		if !ok {
+			continue
+		}
+		title := ""
+		if r.title != nil {
+			title, _ = r.title(p.ID)
+		}
+		files, err := codexOpenFiles(r.proc, pid)
+		out[p.ID] = r.src.resolve(p.ID, pid, codexStarted(r.proc, procs[pid].start), title, files, err)
+	}
+	r.src.keep(out)
+	return out
+}
+
+// ResolveCodexPane is what the locator makes of a pane whose Codex process
+// (started at, Unix ms) holds files open under title: the browser suite's fake
+// host, which has no process to read, asks it.
+func ResolveCodexPane(src *CodexSource, paneID string, started int64, title string, files []string) AgentPane {
+	return src.resolve(paneID, 1, started, title, files, nil)
+}
+
+// resolve is the pane's AgentPane. Its session (Gen, Transcript, Source) comes
+// from the ROOT session files its process holds open, a subagent's never
+// counting:
+//
+//   - none: a TUI that has had no message yet. No session, nothing to explain;
+//   - one: that is the session. ⚠ After /new it is still the EARLIER
+//     conversation until the new one's first message, so Bind says whether the
+//     title agrees (titleSays), and the window's Note that it may not;
+//   - several (Codex keeps the earlier conversation's file open): the one the
+//     title names, when it names exactly one;
+//   - a file that cannot be read could be another root: no session.
+//
+// 🔴 Bind IS THE FACT A SEND MUST CHECK: only mirror.AgentBindVerified says the
+// title names this very session.
+func (s *CodexSource) resolve(paneID string, pid int, started int64, title string, files []string, err error) AgentPane {
+	ap := AgentPane{Runtime: mirror.RuntimeCodex, Pane: paneID, PID: pid, Source: SourceProcess,
+		Codex: &CodexPane{Waiting: strings.HasPrefix(title, codexActionRequired), Started: started}}
+	if ap.Codex.Waiting {
+		ap.Status = mirror.StatusWaiting // known from the title alone
+	}
+	roots := map[string]codexFile{}
+	for _, f := range files {
+		m, merr := s.meta(f)
+		switch {
+		case errors.Is(merr, codexhost.ErrIncomplete):
+			continue // being created: the next listing reads it
+		case merr != nil || !mirror.ValidAgentSession(m.ThreadID):
+			err = codexhost.ErrNotSession
+		case m.Root:
+			// A resumed thread can have a second file with the same id: the one
+			// that continues the other is where it goes on.
+			old, ok := roots[m.ThreadID]
+			if goesOn := (m.Base != nil) == (old.meta.Base != nil); !ok || (goesOn && f > old.path) || (!goesOn && m.Base != nil) {
+				roots[m.ThreadID] = codexFile{path: f, meta: m}
+			}
+		}
+	}
+	if err != nil {
+		ap.Note = NoteCodexUnread
+		return ap
+	}
+	if len(roots) == 0 {
+		return ap
+	}
+	says := s.titleSays(title, roots)
+	switch {
+	case len(roots) == 1:
+		for _, f := range roots {
+			ap.Gen, ap.Transcript, ap.Source = f.meta.ThreadID, f.path, SourceOpenFile
+		}
+		if ap.Bind = says.bind; says.bind == mirror.AgentBindTitleOther {
+			ap.Note = NoteCodexNewer
+		}
+	case says.id != "":
+		ap.Gen, ap.Transcript, ap.Source, ap.Bind = says.id, roots[says.id].path, SourceTitle, says.bind
+	default:
+		ap.Note = NoteCodexSeveral
+		return ap
+	}
+	s.attach(&ap)
+	return ap
+}
+
+// codexSays is what a pane's title says of the root sessions its process holds
+// open: id, the one it names, "" for none or several; and bind:
+// mirror.AgentBindVerified when it names that one and no other known thread has
+// the name (names repeat), AgentBindTitleOther when it names another known
+// thread, or none though this one has a name, else AgentBindTitleUnknown.
+type codexSays struct{ id, bind string }
+
+func (s *CodexSource) titleSays(title string, roots map[string]codexFile) codexSays {
+	shown := codexTitleName(title)
+	out := codexSays{bind: mirror.AgentBindTitleUnknown}
+	matches := 0
+	for id, f := range roots {
+		names := s.names(filepath.Join(codexSessionFile.FindStringSubmatch(f.path)[1], "session_index.jsonl"))
+		named := 0
+		for _, n := range names {
+			if n == shown {
+				named++
+			}
+		}
+		switch {
+		case shown != "" && names[id] == shown:
+			out.id, out.bind = id, mirror.AgentBindVerified
+			if matches++; named > 1 {
+				out.bind = mirror.AgentBindTitleUnknown
+			}
+		case names[id] != "" && title != "" && shown == "" && !strings.HasPrefix(title, codexActionRequired):
+			// (What waits on the person has had a message, so it is the
+			// conversation whose file is open.)
+			out.bind = mirror.AgentBindTitleOther
+		case shown != "" && named > 0 && matches == 0:
+			out.bind = mirror.AgentBindTitleOther
+		}
+	}
+	if matches != 1 {
+		out.id = ""
+	}
+	return out
+}
+
+// codexStarted is when a process whose stat start time is ticks (clock ticks
+// since boot) started, Unix ms; 0 when it cannot be told.
+func codexStarted(proc, ticks string) int64 {
+	n, err := strconv.ParseInt(ticks, 10, 64)
+	if err != nil {
+		return 0
+	}
+	b, err := os.ReadFile(filepath.Join(proc, "stat"))
+	if err != nil {
+		return 0
+	}
+	for _, l := range strings.Split(string(b), "\n") {
+		if v, ok := strings.CutPrefix(l, "btime "); ok {
+			boot, err := strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+			if err != nil {
+				return 0
+			}
+			return boot*1000 + n*10 // a tick is 1/100 s in every /proc
+		}
+	}
+	return 0
+}
+
+// codexSessionFile is a session file's path under a Codex home (CODEX_HOME,
+// wherever the process has it): <home>/sessions/YYYY/MM/DD/rollout-*.jsonl.
+var codexSessionFile = regexp.MustCompile(`^(/.*)/sessions/[0-9]{4}/[0-9]{2}/[0-9]{2}/rollout-[^/]*\.jsonl$`)
+
+// codexOpenFiles is every session file process pid holds open, each once, in
+// a fixed order.
+func codexOpenFiles(proc string, pid int) ([]string, error) {
+	dir := filepath.Join(proc, strconv.Itoa(pid), "fd")
+	fds, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, fd := range fds {
+		// An fd closed since the listing is no longer open.
+		p, err := os.Readlink(filepath.Join(dir, fd.Name()))
+		if err == nil && !seen[p] && codexSessionFile.MatchString(p) {
+			seen[p] = true
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+// codexActionRequired starts the title of a Codex TUI that waits on the person.
+const codexActionRequired = "[ ! ] Action Required"
+
+// codexTitleName is the thread name in a Codex pane's title,
+// "<thread name> | <directory>", without the spinner or the "Action Required"
+// that can stand before it. "" when the title has no such shape.
+func codexTitleName(title string) string {
+	i := strings.LastIndex(title, " | ")
+	if i < 0 {
+		return ""
+	}
+	name := strings.TrimSpace(title[:i])
+	if rest, ok := strings.CutPrefix(name, codexActionRequired); ok {
+		name = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(rest), "|"))
+	}
+	// The spinner is one braille cell and a space.
+	if first, rest, ok := strings.Cut(name, " "); ok {
+		if r := []rune(first); len(r) == 1 && r[0] >= 0x2800 && r[0] <= 0x28FF {
+			name = strings.TrimSpace(rest)
+		}
+	}
+	return name
+}
+
+// maxCodexIndex bounds the thread-name index as read here; a longer one names
+// nothing, because a name it holds later could be the current one.
+const maxCodexIndex = 16 << 20
+
+// readCodexNames is each thread's name by its id, from Codex's
+// session_index.jsonl: one line per naming, the last one current. Empty when it
+// cannot be read whole.
+func readCodexNames(path string) map[string]string {
+	out := map[string]string{}
+	f, err := os.Open(path)
+	if err != nil {
+		return out
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err != nil || fi.Size() > maxCodexIndex {
+		return out
+	}
+	sc := bufio.NewScanner(f)
+	sc.Buffer(nil, 1<<20)
+	for sc.Scan() {
+		var l struct {
+			ID   string `json:"id"`
+			Name string `json:"thread_name"`
+		}
+		if json.Unmarshal(sc.Bytes(), &l) == nil && l.ID != "" {
+			out[l.ID] = strings.TrimSpace(l.Name)
+		}
+	}
+	if sc.Err() != nil {
+		return map[string]string{}
+	}
+	return out
+}

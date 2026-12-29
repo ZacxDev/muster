@@ -526,6 +526,15 @@ type Msg struct {
 	QueuedList bool     `json:"queuedList,omitempty"`
 	Queued     []string `json:"queued,omitempty"`
 
+	// ---- the calls still running (running.go) ----
+
+	// RunningList (events) marks a message carrying the session's calls that
+	// have no answer yet: Running is the WHOLE list, oldest first (empty is a
+	// list too). Only from a runtime whose finished calls cannot be matched to
+	// a row drawn earlier (Codex). Backward-compatible both ways.
+	RunningList bool                 `json:"runningList,omitempty"`
+	Running     []cctranscript.Event `json:"running,omitempty"`
+
 	// ---- per-window registration ----
 
 	// Windows (hello, sessions) is EVERY WINDOW of every session on the host,
@@ -778,10 +787,11 @@ type Window struct {
 	// (and its pastes, which name no session, are refused by the host); an
 	// older host never sets it.
 	AgentBind string `json:"agentBind,omitempty"`
-	// LastMessage is when the Claude Code conversation in the window last had
+	// LastMessage is when the conversation in the window, of a runtime whose
+	// host reads it (RuntimeSpec.LastMessage: Claude Code, Codex), last had
 	// a MESSAGE — the newest timestamp of a user or assistant row in its
 	// transcript that is not meta (mirrorhost's lastMessageReader) — Unix
-	// seconds, floored to ActivityBucket; 0 when the window is not Claude or the
+	// seconds, floored to ActivityBucket; 0 when the window has none or the
 	// host did not say. While the session is WORKING (a turn running, waiting
 	// on the person, a background shell of its own) it is instead the host's
 	// now: Claude Code writes no row then, and a working window must not read
@@ -820,10 +830,10 @@ type Window struct {
 }
 
 // CardActivity is the window's activity as the sidebar and the switcher use
-// it — the order, the recency dot and the Idle section, one number: a Claude
-// window's LastMessage when the host reported one, else Activity.
+// it — the order, the recency dot and the Idle section, one number: its
+// LastMessage when the host reported one, else Activity.
 func (w Window) CardActivity() int64 {
-	if w.Claude && w.LastMessage > 0 {
+	if w.LastMessage > 0 {
 		return w.LastMessage
 	}
 	return w.Activity
@@ -838,8 +848,8 @@ const (
 )
 
 // AgentRuntime is the agent CLI in w's active pane: RuntimeClaude, a runtime
-// the wire carries as Window.Runtime (RuntimeSpec.OnWire: RuntimeOpenCode), or
-// "" for none. What the hub's waiting set, AgentState and the gated-send
+// the wire carries as Window.Runtime (RuntimeSpec.OnWire: RuntimeOpenCode,
+// RuntimeCodex), or "" for none. What the hub's waiting set, AgentState and the gated-send
 // switch key on, instead of w.Claude.
 func (w Window) AgentRuntime() string {
 	if w.Claude {
@@ -1332,8 +1342,9 @@ func NormalizeWindows(in []Window, now int64) []Window {
 			w.Activity = now
 		}
 		w.Activity -= w.Activity % ActivityBucket
-		// The same bounds for the last message, which only a Claude window has.
-		if !w.Claude || w.LastMessage < 0 {
+		// The same bounds for the last message, which only a window of a
+		// runtime whose host reads it has.
+		if spec, ok := w.Spec(); !ok || !spec.LastMessage || w.LastMessage < 0 {
 			w.LastMessage = 0
 		}
 		if now > 0 && w.LastMessage > now {
@@ -1579,6 +1590,10 @@ const (
 	// gated send, from the Rendered view), so the host types nothing into such
 	// a pane. Nothing was typed.
 	PasteRefusalOpenCode = "opencode"
+	// PasteRefusalCodex: a rendered-view message for a pane the Codex TUI runs
+	// in. muster does not send to Codex yet, and never as keys from there; the
+	// Terminal view's box still types into it. Nothing was typed.
+	PasteRefusalCodex = "codex"
 	// PasteRefusalClaudeWaiting: the Claude prompt guard — the Claude Code
 	// pane is waiting on the person (its session status is waiting, or its
 	// screen shows a permission prompt, a picker or a select menu), or the host
@@ -1646,6 +1661,9 @@ const (
 	PasteRefusedOpenCodeText = "Not sent from here: opencode runs in this pane, and muster never types into it, " +
 		"because Enter there can answer a prompt opencode is showing, such as a permission request. Send it from " +
 		"the session's Rendered view (when it was started with `muster-mirror opencode`), or type it in the terminal."
+	PasteRefusedCodexText = "Not sent from here: Codex runs in this pane, and muster does not type into it from " +
+		"this view, because Enter there can answer a prompt Codex is showing, such as an approval. " +
+		"Type it in the terminal."
 	// The opencode gated send's refusals, in the person's words.
 	// No flag in it (the operator rule): the setting is the ⓘ's, for an
 	// admin (OpenCodeSendSetting).

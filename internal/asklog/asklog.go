@@ -54,6 +54,7 @@ var OpenCodeKinds = []string{KindOpenCodeQuestion, KindOpenCodePermission}
 const (
 	RuntimeClaudeCode = "claude-code"
 	RuntimeOpenCode   = "opencode"
+	RuntimeCodex      = "codex"
 	RuntimeAgent      = "agent"
 )
 
@@ -153,7 +154,7 @@ type Ask struct {
 	ID    int64
 	Owner int64
 	Kind  string
-	// Runtime is RuntimeClaudeCode, RuntimeOpenCode or RuntimeAgent.
+	// Runtime is RuntimeClaudeCode, RuntimeOpenCode, RuntimeCodex or RuntimeAgent.
 	Runtime string
 	// Where it was asked: a mirrored window (Host, TmuxSession, Window), its
 	// Claude Code or opencode session (ClaudeSession), or a dispatched agent's

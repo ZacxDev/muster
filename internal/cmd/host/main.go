@@ -776,7 +776,8 @@ var newTmuxBackend = tmuxBackend
 func tmuxBackend(socket, socketPath, paneMapDir string) mirrorhost.Backend {
 	return mirrorhost.Tmux{Socket: socket, SocketPath: socketPath,
 		Claude:     mirrorhost.ClaudeLocator{PaneMapDir: paneMapDir},
-		LiveCopies: &mirrorhost.LiveCopies{}}
+		LiveCopies: &mirrorhost.LiveCopies{},
+		Codex:      mirrorhost.NewCodexSource()}
 }
 
 // printWindows is `-list -windows`: every window this host would register — or,
@@ -816,7 +817,7 @@ func printWindows(ctx context.Context, backend mirrorhost.Backend, codenames map
 			}
 			line += fmt.Sprintf("\tclaude\t%s\t%s\t%s\t%s\t%s", p.Pane, state, p.Gen, p.Transcript, p.Source)
 		} else if p := w.Agent; p != nil && !claudeOnly {
-			// A window of another runtime (opencode): its pane, its state as
+			// A window of another runtime (opencode, Codex): its pane, its state as
 			// the host reports it ("unknown" when muster does not believe one),
 			// its session id ("-" when it has no rendered view; -list -opencode
 			// says why) and how it was found.

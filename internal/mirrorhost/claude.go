@@ -77,14 +77,15 @@ func capabilityOf[T any](b Backend) (T, bool) {
 type ClaudePane struct {
 	// Runtime is the agent CLI in the pane: "" for Claude Code (so every
 	// ClaudePane means what it did before the seam), mirror.RuntimeOpenCode
-	// for opencode. Only a Claude Code pane is ever sent to.
+	// for opencode, mirror.RuntimeCodex for Codex. Only a Claude Code pane is ever sent to.
 	Runtime string
 	// Pane is the tmux pane id (%12): the only input target — never the session
 	// name, which resolves to whatever pane was focused last.
 	Pane string
 	// PID is the Claude Code process.
 	PID int
-	// Transcript is the absolute path of the session's JSONL transcript.
+	// Transcript is the absolute path of the session's JSONL transcript (a
+	// Codex pane's: its session file). "" for an opencode pane.
 	Transcript string
 	// Gen names that transcript: the Claude Code session id. It changes when
 	// the pane's CLI starts another session (/clear, a restart), which is how a
@@ -119,7 +120,7 @@ type ClaudePane struct {
 	Pending *mirror.Pending
 	// LastMessage is the Unix time of the transcript's last message
 	// (lastmsg.go: read from its tail by the host's listing, not by the
-	// locator); 0 when unknown.
+	// locator; a Codex pane's by codex_state.go); 0 when unknown.
 	LastMessage int64
 	// TurnError is how the latest turn ended when it ended in an error the CLI
 	// wrote itself (turnend.go: read from the transcript's tail by the host's
@@ -141,8 +142,12 @@ type ClaudePane struct {
 	// has no rendered view): what -list -opencode prints. nil for the other
 	// runtimes, and for a host with no OpenCodeSource.
 	OpenCode *OpenCodePane
+	// Codex is what the locator read of a Codex pane beside its session
+	// (codex.go); nil for the other runtimes.
+	Codex *CodexPane
 	// Note is the line the person reads about the pane (mirror.Window.
-	// AgentNote): for opencode, why it has no view, or what its token needs.
+	// AgentNote): for opencode, why it has no view, or what its token needs;
+	// for Codex, why its session is not known.
 	Note string
 	// Send: the host sends to this pane's session (Gen) through its runtime's
 	// API (mirror.Window.AgentSend): an opencode pane its launcher record
@@ -151,7 +156,8 @@ type ClaudePane struct {
 	// Bind is how a TITLE-matched opencode pane's binding came out
 	// (mirror.Window.AgentBind, opencode_bind.go): mirror.AgentBindVerified —
 	// the host sends to it, to a paste naming its session — or why it does
-	// not. "" for every other pane.
+	// not. For a Codex pane, whether its title names the session bound: only
+	// AgentBindVerified says so (codex.go). "" for every other pane.
 	Bind string
 	// ConfigDir is the Claude Code config dir this pane's CLI writes under
 	// (ClaudeLocator.configDirOf); "" for another runtime's pane. Not on the
