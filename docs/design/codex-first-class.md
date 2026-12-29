@@ -1,6 +1,6 @@
 # Codex as a first-class runtime, and one feature set for all three
 
-**Status: design, nothing built.** Each phase changes this line when it lands,
+**Status: phase 1 is being built.** Each phase changes this line when it lands,
 and moves its as-built facts into [mirroring.md](../mirroring.md).
 
 **Goal:** a Codex CLI window gets what a Claude Code window gets, and the gaps
@@ -54,7 +54,11 @@ Among them:
 - ⚠ after `/new`, the **earlier** conversation's file too. The new one's
   file does not exist until its first message.
 
-So one open root file is an exact binding. With several, the window's title
+⚠ Between `/new` and the first message only the earlier file is open, so one
+open root file is not proof by itself: a send also needs the title to name that
+thread, or the `SessionStart` hook's record.
+
+One open root file binds the view. With several, the window's title
 (`<thread name> | <directory>`, with a spinner or `[ ! ] Action Required`
 before it) and the thread names (`session_index.jsonl`) must agree on one, or
 the window is view-only and says why. A send is never aimed by a guess.
@@ -84,11 +88,20 @@ is configured with `url` and `http_headers`, or a header helper command.
 - **An approval:** the title starts `[ ! ] Action Required`; the file's last
   call holds the command and its justification. No record says that an approval
   is pending.
-- **Hooks** (upstream; stable feature): `SessionStart`, `SessionEnd`,
-  `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `Stop`,
-  `Interrupt`, `SubagentStart`, `SubagentStop` and others, with `session_id`,
-  `turn_id`, `transcript_path` and `cwd` on standard input. A user's hook needs
-  Codex's own trust review before it runs.
+- **Hooks** (measured for `SessionStart`, `PermissionRequest` and `Stop`): a
+  command hook gets `session_id`, `transcript_path`, `cwd`, `model` and
+  `permission_mode` on standard input, and `turn_id` once a turn runs.
+  - Its environment has `TMUX` and `TMUX_PANE`, so a `SessionStart` hook binds
+    a pane to its session exactly, after `/new` included (not measured there).
+  - `PermissionRequest` adds `tool_name` and `tool_input` (`command`,
+    `description`) and runs **before** the terminal's own prompt. Answering
+    `{"hookSpecificOutput": {"hookEventName": "PermissionRequest",
+    "decision": {"behavior": "allow"}}}` let the command run. No decision
+    leaves the terminal's prompt to appear (upstream).
+  - ⚠ While it waits, the terminal shows no prompt and the title no "Action
+    Required". The wait must be bounded and end in "no decision".
+  - A user's hook runs only after its owner trusts it in Codex; an edited
+    one needs trusting again. Install must say so.
 - **Questions:** `request_user_input_async` posts questions without stopping
   the turn.
 
