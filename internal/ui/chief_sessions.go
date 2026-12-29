@@ -56,7 +56,8 @@ func runtimeModelForms(runtimes []SessionRuntimeView, claudeModels []string, sur
 	var forms []g.Node
 	for _, rt := range runtimes {
 		// claude-code's model is one of the Claude aliases; opencode's is any
-		// OpenRouter model, found by search (openRouterModelField).
+		// OpenRouter model, found by search (openRouterModelField); Codex's one
+		// muster has a price for.
 		var field g.Node
 		switch rt.Runtime {
 		case "claude-code":
@@ -72,11 +73,13 @@ func runtimeModelForms(runtimes []SessionRuntimeView, claudeModels []string, sur
 			)
 		case OpenRouterRuntime:
 			field = openRouterModelField(formAttr[len("data-"):] + "-" + strconv.Itoa(len(forms)))
+		case CodexRuntime:
+			field = Div(Class("flex min-w-0 flex-1 flex-col gap-1"), codexModelSelect(), codexBilledLine())
 		default:
 			continue
 		}
 		align := "items-center"
-		if rt.Runtime == OpenRouterRuntime {
+		if rt.Runtime != "claude-code" {
 			align = "items-start"
 		}
 		forms = append(forms, Form(

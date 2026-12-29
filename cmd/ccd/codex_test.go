@@ -1,0 +1,304 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ZacxDev/muster/internal/agents"
+)
+
+// Codex's own half, that the real binary behaves so, is `ccd codex-check` (cc-smoke).
+
+// fakeCodex is a scripted app-server: it answers the requests ccd makes, and plays turn's
+// notifications as its one turn (thread "T", turn "U").
+type fakeCodex struct {
+	mu     sync.Mutex
+	turn   []string
+	lost   bool // thread/resume fails
+	hang   bool // the turn never ends unless it is interrupted
+	calls  []string
+	envs   [][]string
+	stops  int
+	params map[string]json.RawMessage
+}
+
+func (f *fakeCodex) launch(_ string, env []string, _ io.Writer) (*codexProc, error) {
+	inR, inW := io.Pipe()
+	outR, outW := io.Pipe()
+	f.mu.Lock()
+	f.envs = append(f.envs, env)
+	f.mu.Unlock()
+	say := func(s string, a ...any) { _, _ = fmt.Fprintf(outW, s+"\n", a...) }
+	go func() {
+		sc := bufio.NewScanner(inR)
+		sc.Buffer(nil, 1<<20)
+		for sc.Scan() {
+			var m codexMsg
+			_ = json.Unmarshal(sc.Bytes(), &m)
+			f.mu.Lock()
+			f.calls = append(f.calls, m.Method)
+			if f.params == nil {
+				f.params = map[string]json.RawMessage{}
+			}
+			f.params[m.Method] = m.Params
+			lost, hang := f.lost, f.hang
+			f.mu.Unlock()
+			switch m.Method {
+			case "initialize":
+				say(`{"id":%s,"result":{}}`, m.ID)
+			case "thread/resume":
+				if lost {
+					say(`{"id":%s,"error":{"code":-32600,"message":"no rollout found"}}`, m.ID)
+					continue
+				}
+				say(`{"id":%s,"result":{"thread":{"id":"T"}}}`, m.ID)
+			case "thread/start":
+				say(`{"id":%s,"result":{"thread":{"id":"T"}}}`, m.ID)
+			case "turn/start":
+				say(`{"id":%s,"result":{"turn":{"id":"U","status":"inProgress"}}}`, m.ID)
+				for _, l := range f.turn {
+					say("%s", l)
+				}
+				if !hang {
+					say(`{"method":"turn/completed","params":{"threadId":"T","turn":{"id":"U","status":"completed"}}}`)
+				}
+			case "turn/interrupt":
+				say(`{"method":"turn/completed","params":{"threadId":"T","turn":{"id":"U","status":"interrupted"}}}`)
+			}
+		}
+	}()
+	return &codexProc{PID: 4_000_001, In: inW, Out: outR, Stop: func() {
+		f.mu.Lock()
+		f.stops++
+		f.mu.Unlock()
+		inW.Close()
+		outW.Close()
+	}}, nil
+}
+
+// asked is what it was asked since the last time.
+func (f *fakeCodex) asked() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	calls := f.calls
+	f.calls = nil
+	return calls
+}
+
+func (f *fakeCodex) param(method string) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return string(f.params[method])
+}
+
+func completedItem(thread, item string) string {
+	return `{"method":"item/completed","params":{"threadId":"` + thread + `","turnId":"U","item":` + item + `}}`
+}
+
+func usageOf(turn string, in, cached, out int) string {
+	return fmt.Sprintf(`{"method":"thread/tokenUsage/updated","params":{"threadId":"T","turnId":%q,"tokenUsage":{"last":{"inputTokens":%d,"cachedInputTokens":%d,"cacheWriteInputTokens":0,"outputTokens":%d}}}}`, turn, in, cached, out)
+}
+
+const helloItem = `{"type":"agentMessage","id":"m","text":"hello"}`
+
+func codexPod(t *testing.T, f *fakeCodex) *codexCheck {
+	t.Helper()
+	t.Setenv(envAgentToken, "")
+	c, err := newCodexCheck(t.TempDir(), "codex", f.launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(c.fake.Close)
+	return c
+}
+
+// Through muster's own client, so the two cannot disagree about the path, the headers or
+// the answer.
+func TestACodexTurnRoundTripsThroughMustersClient(t *testing.T) {
+	f := &fakeCodex{turn: []string{
+		usageOf("AN-EARLIER-TURN", 9000, 0, 900),
+		`{"id":77,"method":"item/commandExecution/requestApproval","params":{"threadId":"T"}}`,
+		completedItem("T", `{"type":"userMessage","id":"u"}`),
+		completedItem("T", `{"type":"commandExecution","id":"c","command":"ls","status":"failed"}`),
+		usageOf("U", 100, 40, 7),
+		completedItem("T", `{"type":"mcpToolCall","id":"t","server":"muster","tool":"task_get","status":"completed","arguments":{"id":3}}`),
+		completedItem("T", `{"type":"fileChange","id":"p","status":"completed","changes":[{"path":"a.go"}]}`),
+		completedItem("A-SUBAGENT", `{"type":"agentMessage","id":"x","text":"not the answer"}`),
+		completedItem("T", helloItem),
+		usageOf("U", 200, 150, 5),
+	}}
+	c := codexPod(t, f)
+	ts := httptest.NewServer(c.srv.gatewayHandler())
+	defer ts.Close()
+	h := http.Header{}
+	h.Set(agents.HeaderCodexSession, "agent:chief:x")
+	h.Set(agents.HeaderCodexModel, "gpt-6.2-sol")
+	ctx := agents.WithTurnRoute(context.Background(), agents.TurnRoute{Runtime: agents.SessionRuntimeCodex, Header: h})
+	pc := &agents.PartCollector{}
+	reply, err := agents.RunToollessTurn(ctx, ts.Client(), ts.URL+"/v1/responses", "check-bearer", "agent:chief:x", "m", "", "hi", pc.Observe)
+	if err != nil || reply != "hello" {
+		t.Fatalf("%q, %v", reply, err)
+	}
+	var got []string
+	for _, p := range pc.Parts() {
+		got = append(got, p.Kind+" "+p.ToolName+" "+p.Content)
+	}
+	all := strings.Join(got, "|")
+	for _, want := range []string{"shell", "mcp__muster__task_get", "apply_patch", "hello"} {
+		if !strings.Contains(all, want) {
+			t.Errorf("the turn's parts have no %q: %s", want, all)
+		}
+	}
+	if strings.Contains(all, "not the answer") {
+		t.Errorf("a subagent's words are in the reply: %s", all)
+	}
+	// "" is ccd's refusal of what Codex asked its client.
+	if calls := f.asked(); !slices.Equal(calls, []string{"initialize", "initialized", "thread/start", "turn/start", ""}) {
+		t.Errorf("Codex was asked %q", calls)
+	}
+	// The turn's own tokens: 60+50 read afresh, 40+150 from the cache; the last call held 200.
+	_, out := c.turn(context.Background(), "agent:chief:x", "hi")
+	for _, want := range []string{`"input_tokens":110`, `"cache_read_input_tokens":190`, `"output_tokens":12`, `"context_tokens":200`, `"context_window":200000`} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the answer lacks %s: %s", want, out)
+		}
+	}
+}
+
+func TestACodexConversationGoesOnOrSaysThatItCouldNot(t *testing.T) {
+	f := &fakeCodex{turn: []string{completedItem("T", helloItem)}}
+	c := codexPod(t, f)
+	turn := func() string {
+		t.Helper()
+		f.asked()
+		st, out := c.turn(context.Background(), "agent:chief:x", "hi")
+		if st != 200 {
+			t.Fatalf("%d %s", st, out)
+		}
+		return out
+	}
+	turn()
+	out := turn()
+	if calls := f.asked(); !slices.Contains(calls, "thread/resume") || slices.Contains(calls, "thread/start") || strings.Contains(out, codexLostNote) {
+		t.Errorf("the second turn: %q %s", calls, out)
+	}
+	if p := f.param("thread/resume"); !strings.Contains(p, `"threadId":"T"`) || !strings.Contains(p, "CHECK-INSTRUCTIONS") {
+		t.Errorf("resumed with %s", p)
+	}
+	// Another chat has a conversation of its own.
+	st, _ := c.turn(context.Background(), "agent:chief:y", "hi")
+	if calls := f.asked(); st != 200 || slices.Contains(calls, "thread/resume") {
+		t.Errorf("another chat: %d %q", st, calls)
+	}
+	f.mu.Lock()
+	f.lost = true
+	f.mu.Unlock()
+	if out := turn(); !strings.Contains(out, codexLostNote) {
+		t.Errorf("a conversation that could not be opened: %s", out)
+	}
+}
+
+func TestACodexTurnThatIsLeftOrTooLongIsStopped(t *testing.T) {
+	f := &fakeCodex{hang: true}
+	c := codexPod(t, f)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		for range 1000 {
+			if f.param("turn/start") != "" {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		cancel()
+	}()
+	if st, out := c.turn(ctx, "agent:chief:x", "hi"); st != http.StatusGatewayTimeout || !strings.Contains(out, "went away") {
+		t.Errorf("left: %d %s", st, out)
+	}
+	c.srv.lanes.cxCfg.turnTimeout = 100 * time.Millisecond
+	if st, out := c.turn(context.Background(), "agent:chief:x", "hi"); st != http.StatusGatewayTimeout || !strings.Contains(out, "turn budget") {
+		t.Errorf("too long: %d %s", st, out)
+	}
+	f.mu.Lock()
+	stops := f.stops
+	f.mu.Unlock()
+	if calls := f.asked(); !slices.Contains(calls, "turn/interrupt") || stops != 2 || len(c.srv.lanes.cx) != 0 {
+		t.Errorf("asked %q, stopped %d, still running %d", calls, stops, len(c.srv.lanes.cx))
+	}
+}
+
+func TestCodexTurnsCountAgainstTheCap(t *testing.T) {
+	c := codexPod(t, &fakeCodex{turn: []string{completedItem("T", helloItem)}})
+	l := c.srv.lanes // max 2
+	a, f := l.startCodexTurn("a")
+	if f != nil {
+		t.Fatal(f)
+	}
+	if _, f := l.startCodexTurn("a"); f == nil || f.Type != failBusy {
+		t.Errorf("a second turn of one chat: %v", f)
+	}
+	if _, f := l.acquireIn(context.Background(), "a", "", "", laneMode{}); f == nil || f.Type != failBadRequest {
+		t.Errorf("a Claude Code CLI for a Codex chat: %v", f)
+	}
+	if _, f := l.startCodexTurn("b"); f != nil {
+		t.Fatal(f)
+	}
+	if st, out := c.turn(context.Background(), "c", "hi"); st != http.StatusServiceUnavailable || !strings.Contains(out, failCapacity) {
+		t.Errorf("over the cap: %d %s", st, out)
+	}
+	if clis := c.srv.codexCLIs(t.TempDir()); len(clis) != 2 || clis[0].Status != cliStatusBusy || !clis[0].Known {
+		t.Errorf("listed as %+v", clis)
+	}
+	l.endCodexTurn(a)
+	if st, out := c.turn(context.Background(), "c", "hi"); st != 200 {
+		t.Errorf("with room again: %d %s", st, out)
+	}
+}
+
+func TestCodexIsHandedNoCredentialButTheAgentsToken(t *testing.T) {
+	for k, v := range map[string]string{"OPENAI_API_KEY": "sk-a", "CODEX_API_KEY": "sk-b", "CLAUDE_CODE_OAUTH_TOKEN": "sk-c", "ANTHROPIC_API_KEY": "sk-d", "CCD_BEARER": "sk-e"} {
+		t.Setenv(k, v)
+	}
+	f := &fakeCodex{turn: []string{completedItem("T", helloItem)}}
+	c := codexPod(t, f)
+	if st, out := c.turn(context.Background(), "agent:chief:x", "hi"); st != 200 {
+		t.Fatalf("%d %s", st, out)
+	}
+	env := strings.Join(f.envs[0], "\n")
+	if strings.Contains(env, "sk-") || !strings.Contains(env, envAgentToken+"="+codexCheckToken) || !strings.Contains(env, "CODEX_HOME="+c.home) {
+		t.Errorf("Codex's environment:\n%s", env)
+	}
+	cfg, err := os.ReadFile(filepath.Join(c.home, "codex", laneID("agent:chief:x"), "config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := string(cfg); strings.Contains(s, codexCheckToken) || !strings.Contains(s, `base_url = "`+c.fake.URL+`/llm/v1"`) || !strings.Contains(s, `url = "`+c.fake.URL+`/mcp"`) {
+		t.Errorf("config.toml:\n%s", s)
+	}
+}
+
+func TestACcdWithoutCodexSaysWhy(t *testing.T) {
+	c := codexPod(t, &fakeCodex{})
+	c.srv.lanes.cxCfg, c.srv.lanes.cxOff = newCodexConfig(func(k string) string {
+		return map[string]string{envCodexBin: filepath.Join(t.TempDir(), "none")}[k]
+	}, t.TempDir(), time.Minute)
+	if st, out := c.turn(context.Background(), "k", "hi"); st != http.StatusServiceUnavailable || !strings.Contains(out, "no Codex binary") {
+		t.Errorf("%d %s", st, out)
+	}
+	for _, m := range []string{"gpt-6\"\nx = 1", "opus", "", "gpt-"} {
+		if _, err := codexSettings("http://muster", "k", m, "/w"); err == nil {
+			t.Errorf("model %q went into the config", m)
+		}
+	}
+}

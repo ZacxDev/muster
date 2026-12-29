@@ -183,6 +183,7 @@ func writeEveryOwnedTable(ctx context.Context, pool *pgxpool.Pool, tag string) e
 		{`INSERT INTO plugin_content_template_uses (template_id, draft_id) VALUES ($1, $2)`, func() []any { return []any{template, templateDraft} }, nil},
 		// 0255: one push's record (no text: tag, event, kind, type, its tap marker).
 		{`INSERT INTO push_log (tag, event, kind, type, open_key) VALUES ('task-' || lower($1) || '-done', 'review', 'task', 'send', substr(md5(random()::text), 1, 16))`, func() []any { return []any{tag} }, nil},
+		{`INSERT INTO codex_llm_requests (agent_id, session_key, model, day, held_usd) VALUES (1, $1, 'gpt-6.2-sol', '2000-01-01', 0.01)`, func() []any { return []any{tag} }, nil},
 		// 0252: a frozen KPI baseline (insert-only).
 		{`INSERT INTO officer_kpi_baselines (officer, metric, week_a, week_b, value, n) VALUES ('conf-' || lower($1) || ':a', 'post.reach@1', '2000-01-03', '2000-01-10', 1.5, 2)`, func() []any { return []any{tag} }, nil},
 		// 0248: a scheduled metric read of a draft (the shape is not checked against the draft's kind).

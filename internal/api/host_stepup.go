@@ -657,6 +657,8 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 type stepUpCall struct {
 	name, args, what, why, held, log string
 	say                              func(host, label, what, name, args, why string) string
+	// confirm runs a call that is no mirror door tool's (hostDecision.confirm).
+	confirm func(context.Context) string
 }
 
 // fileStepUp files the confirmation card for c's call and keeps the call until it is
@@ -697,7 +699,7 @@ func (s *Server) fileStepUp(ctx context.Context, host string, c toolCaller, call
 		s.logger.Printf("step-up: file a card for %s from %s/%s: %v", name, host, c.asker.MirrorSession, err)
 		return toolErr("%s needs your owner's confirmation on their phone, and the confirmation could not be filed; try again", name)
 	}
-	s.hostDecisions.put(ask.ID, hostDecision{owner: p.UserID, host: host, caller: c, tool: name, args: args, question: ask.Question})
+	s.hostDecisions.put(ask.ID, hostDecision{owner: p.UserID, host: host, caller: c, tool: name, args: args, question: ask.Question, confirm: call.confirm})
 	s.askFiled(ask)
 	s.logger.Printf("step-up: %s from %s/%s waits for card %d (%s)", name, host, c.asker.MirrorSession, ask.ID, call.log)
 	where := "on their phone"

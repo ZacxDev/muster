@@ -113,6 +113,34 @@ RUN set -eu; \
     HOME=/tmp/opencode-version opencode --version | grep -F "${OPENCODE_VERSION}"; \
     rm -rf /tmp/opencode-version
 
+# Codex: the runtime of a chat that its owner opened on it, which ccd starts for each turn
+# (cmd/ccd/codex.go, docs/codex-containers.md). It is upstream's app-server package, a
+# directory of static binaries that find each other by their places in it, and not the
+# `codex` command: it cannot be signed in, and nothing here holds a login for it.
+#
+# 🔴 PINNED BY VERSION AND DIGEST, like opencode above: ccd speaks its JSON-RPC and writes
+# its config. Bump deliberately: the version and both digests (of upstream's release asset
+# codex-app-server-package-<target>.tar.gz, github.com/openai/codex), then
+# `ccd codex-check` (cc-smoke) on the new binary, which also proves that a repository's own
+# .codex still changes nothing.
+ARG CODEX_VERSION=0.180.0
+ARG CODEX_SHA256_AMD64=16c2e25259ffa3d225efabef97df62222e121c37f0c14e25e08d98d0c1ef6351
+ARG CODEX_SHA256_ARM64=0b32b8f991453c5fd558e357eead3db600e8933c17d62c206a40e3c7cdcfae88
+ENV CODEX_VERSION=${CODEX_VERSION}
+RUN set -eu; \
+    case "${TARGETARCH:-amd64}" in \
+      amd64) target=x86_64; sum="${CODEX_SHA256_AMD64}" ;; \
+      arm64) target=aarch64; sum="${CODEX_SHA256_ARM64}" ;; \
+      *) echo "no Codex release for ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL -o /tmp/codex.tgz "https://github.com/openai/codex/releases/download/rust-v${CODEX_VERSION}/codex-app-server-package-${target}-unknown-linux-musl.tar.gz"; \
+    echo "${sum}  /tmp/codex.tgz" | sha256sum -c -; \
+    mkdir -p /opt/codex; \
+    tar -xzf /tmp/codex.tgz --no-same-owner -C /opt/codex; \
+    rm -f /tmp/codex.tgz; \
+    ln -s /opt/codex/bin/codex-app-server /usr/local/bin/codex-app-server; \
+    codex-app-server --version | grep -F "${CODEX_VERSION}"
+
 # Nix: an agent's toolchain, fetched on demand. The image carries no Go, make,
 # python3 or compiler, and an agent cannot apt-get (uid 1000, no root); with Nix
 # it runs `nix develop` in a repository that has a flake, or

@@ -71,8 +71,8 @@ func TestAnOpencodeTurnsLaneIsItsSession(t *testing.T) {
 	if got := laneOf(r.Header); got != "agent:chief:webchat:oc" {
 		t.Fatalf("laneOf %q", got)
 	}
-	if !IsOpencodeTurn(ctx) || IsOpencodeTurn(context.Background()) {
-		t.Fatal("IsOpencodeTurn")
+	if !OffClaudeTurn(ctx) || OffClaudeTurn(context.Background()) {
+		t.Fatal("OffClaudeTurn")
 	}
 	if _, err := routedResponsesURL(ctx, "http://x/elsewhere"); err == nil {
 		t.Fatal("an opencode turn on a URL that is not /v1/responses was routed")

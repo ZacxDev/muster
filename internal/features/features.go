@@ -51,6 +51,7 @@ const (
 	ClaudeCodeAgents     = "claude-code-agents"
 	Chief                = "chief"
 	ChiefSessionRuntimes = "chief-session-runtimes"
+	CodexContainers      = "codex-containers"
 	ChiefNudges          = "chief-nudges"
 	SessionState         = "session-state"
 	AskLog               = "ask-log"

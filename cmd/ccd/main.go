@@ -135,8 +135,10 @@ func run(args []string) int {
 		return runGH(args, os.Stdout, os.Stderr)
 	case "opencode-check":
 		return runOpencodeCheckCmd(args, os.Stdout, os.Stderr)
+	case "codex-check":
+		return runCodexCheck(os.Stdout)
 	default:
-		fmt.Fprintf(os.Stderr, "ccd: unknown command %q (serve | hook <Event> | seed | connect-git [connector] | approve | ask-image <path> | ask-attach <path> | compose | compose-epoch <dir> <epoch> | gh <read-only gh> | opencode-check)\n", cmd)
+		fmt.Fprintf(os.Stderr, "ccd: unknown command %q (serve | hook <Event> | seed | connect-git [connector] | approve | ask-image <path> | ask-attach <path> | compose | compose-epoch <dir> <epoch> | gh <read-only gh> | opencode-check | codex-check)\n", cmd)
 		return 2
 	}
 }
@@ -380,6 +382,11 @@ func serve() error {
 				}
 			} else {
 				log.Printf("ccd: opencode sessions off: %s", ls.ocOff)
+			}
+			// Codex sessions (codex.go), on the same two conditions.
+			ls.cxCfg, ls.cxOff = newCodexConfig(os.Getenv, configDir, durs[1])
+			if ls.cxCfg == nil {
+				log.Printf("ccd: Codex sessions off: %s", ls.cxOff)
 			}
 			defer ls.stopAllOC()
 			srv.runLanes(ls)

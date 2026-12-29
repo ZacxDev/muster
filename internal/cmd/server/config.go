@@ -1307,6 +1307,9 @@ type config struct {
 	// ChiefSessions is the chief's OpenRouter sessions' spend door
 	// (chiefsessions.go): On when MUSTER_CHIEF_SESSIONS_OPENROUTER=1.
 	ChiefSessions chiefSessionsConfig
+	// CodexContainers is Codex in muster's containers (codexcontainers.go): On
+	// when MUSTER_CODEX_CONTAINERS=1.
+	CodexContainers codexContainersConfig
 	// PreviewChat is chat inside a preview (previewchat.go): On when
 	// MUSTER_OPENROUTER_PROVISIONING_KEY_FILE is set.
 	PreviewChat previewChatConfig
@@ -2556,6 +2559,9 @@ func loadConfig(getenv func(string) string) (config, error) {
 		return config{}, err
 	}
 	if err := c.applyChiefSessions(getenv); err != nil {
+		return config{}, err
+	}
+	if err := c.applyCodexContainers(getenv); err != nil {
 		return config{}, err
 	}
 	if err := c.applyPreviewChat(getenv); err != nil {
