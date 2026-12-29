@@ -22,6 +22,8 @@ import (
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/plugins"
+	"github.com/ZacxDev/muster/internal/redact"
+	"github.com/ZacxDev/muster/internal/usageping"
 )
 
 // THE CHIEF AND AN OFFICER ON A MACHINE AS CODEX (docs/design/codex-first-class.md, "The
@@ -591,5 +593,48 @@ func TestAMachineIsJudgedByWhatTheOfficerRunsAs(t *testing.T) {
 	o := r.s.runtimeOptionsFor(ctx, hostOffOwner, "codex", "")
 	if o.Auto.Runtime != "host" || o.Auto.Host != hostOffHost || strconv.Itoa(len(o.Hosts)) != "2" {
 		t.Errorf("auto: %+v", o.Auto)
+	}
+}
+
+// TestAReplacedCodexChiefsWindowIsClosed: its late reply names the window and its bare
+// id; the host closes a conversation by its key.
+func TestAReplacedCodexChiefsWindowIsClosed(t *testing.T) {
+	r, _ := codexChief(t)
+	r.s.hostChiefSpawnSent(chiefHostOwner, 8100, hostOffHost, "codex")
+	if !r.s.applyChiefSpawnReply(context.Background(), chiefHostOwner, hostOffHost, mirror.Msg{Type: mirror.TypeAgentSpawned, Dispatch: 8100,
+		Spawned: &mirror.AgentSpawned{Session: "agents", Window: "@61", AgentSession: chiefHostSess2}}) {
+		t.Fatal("the reply was not taken for the chief's")
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, n, _ := r.m.counts(); n > 0 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	r.m.mu.Lock()
+	defer r.m.mu.Unlock()
+	if len(r.m.closes) != 1 || r.m.closes[0].Window != "@61" || r.m.closes[0].Key != cxChiefKey2 {
+		t.Fatalf("closed %+v", r.m.closes)
+	}
+}
+
+// TestMustersOwnFirstMessagesCanBeGivenToCodex: a host refuses a first message, and a
+// turn, that looks as if it held a secret (mirrorhost's codexExposes). None of muster's
+// own may, or nothing would start.
+func TestMustersOwnFirstMessagesCanBeGivenToCodex(t *testing.T) {
+	if !redact.HasSecretValue("ghp_" + strings.Repeat("a1B2", 9)) {
+		t.Fatal("control: a token is not seen")
+	}
+	o := officers.Officer{ID: "marketing:example", MaxInstances: 1, Owner: 1, Backend: officers.BackendBuiltin, Runtime: officers.RuntimeHost, Host: hostOffHost, Repo: hostOffRepo}
+	for name, text := range map[string]string{
+		"the chief's":              hostChiefSpawnPrompt(),
+		"an officer's":             officerSpawnPrompt(officers.KickoffTextWith(o, 1, officers.KickoffGrants{OutboundDrafts: true, Contacts: true})),
+		"an update's (Compose)":    updateSpawnPrompt(hostOffHost, "codex", usageping.DeployCompose, "0.413.0", "0.414.0", "https://muster.example.test", false),
+		"an update's (Kubernetes)": updateSpawnPrompt(hostOffHost, "codex", usageping.DeployKubernetes, "0.413.0", "0.414.0", "https://muster.example.test", false),
+	} {
+		if redact.HasSecretValue(text) || len(text) > mirror.MaxSpawnPrompt {
+			t.Errorf("%s first message, %d bytes, would be refused", name, len(text))
+		}
 	}
 }

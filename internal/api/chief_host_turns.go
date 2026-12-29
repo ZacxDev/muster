@@ -101,8 +101,8 @@ type hostChiefState struct {
 	owners map[int64]*hostChiefOwnerState
 	// paste is each owner's paste lock: one turn into the window at a time.
 	paste sync.Map
-	// sent is each owner's chief spawn ids this process sent, to which host
-	// and when, until their reply or hostChiefSentKept (hostChiefSpawnSent).
+	// sent is each owner's chief spawn ids this process sent, to which host, as
+	// what and when, until their reply or hostChiefSentKept (hostChiefSpawnSent).
 	sent map[int64]map[int64]hostChiefSent
 }
 
@@ -538,7 +538,7 @@ func (s *Server) restartHostChief(ctx context.Context, owner int64, rec chiefpre
 // hostChiefSpawnSent records that owner's chief spawn id was sent to host by
 // this process, so a reply that arrives after a newer spawn replaced it can
 // be recognised as the chief's and its window closed (hostChiefSpawnWasSent).
-func (s *Server) hostChiefSpawnSent(owner, id int64, host string) {
+func (s *Server) hostChiefSpawnSent(owner, id int64, host, cli string) {
 	st := &s.hostChief
 	st.mu.Lock()
 	defer st.mu.Unlock()
@@ -561,13 +561,13 @@ func (s *Server) hostChiefSpawnSent(owner, id int64, host string) {
 	if st.sent[owner] == nil {
 		st.sent[owner] = map[int64]hostChiefSent{}
 	}
-	st.sent[owner][id] = hostChiefSent{host: host, at: now}
+	st.sent[owner][id] = hostChiefSent{host: host, cli: cli, at: now}
 }
 
-// hostChiefSent is one chief spawn this process sent: to which host, when.
+// hostChiefSent is one chief spawn this process sent: to which host, as what, when.
 type hostChiefSent struct {
-	host string
-	at   time.Time
+	host, cli string
+	at        time.Time
 }
 
 // hostChiefSentKept is how long a sent chief spawn is remembered without a
@@ -577,26 +577,26 @@ type hostChiefSent struct {
 // the binding is the record's).
 const hostChiefSentKept = hostPendingCountdown + hostChiefGoneGrace
 
-// hostChiefSpawnWasSent reports whether owner's chief spawn id was sent to
-// host by this process; forget, when set, forgets it (its window or refusal
+// hostChiefSpawnWasSent is what owner's chief spawn id was sent to host as by
+// this process, "" when it was not; forget, when set, forgets it (its window or refusal
 // arrived: a spawn is answered once).
-func (s *Server) hostChiefSpawnWasSent(owner, id int64, host string, forget bool) bool {
+func (s *Server) hostChiefSpawnWasSent(owner, id int64, host string, forget bool) string {
 	st := &s.hostChief
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	e, ok := st.sent[owner][id]
 	if ok && s.now().Sub(e.at) > hostChiefSentKept {
 		delete(st.sent[owner], id)
-		return false
+		return ""
 	}
 	if !ok || e.host != host {
 		// Another host's word about it changes nothing.
-		return false
+		return ""
 	}
 	if forget {
 		delete(st.sent[owner], id)
 	}
-	return true
+	return e.cli
 }
 
 // closeReplacedChiefWindow closes the window a REPLACED chief spawn's late
@@ -605,7 +605,7 @@ func (s *Server) hostChiefSpawnWasSent(owner, id int64, host string, forget bool
 // a second chief window with nothing to close it. agent-close names the
 // conversation the reply gave; in the background (a close may wait out its
 // grace).
-func (s *Server) closeReplacedChiefWindow(ctx context.Context, owner int64, host string, m mirror.Msg) {
+func (s *Server) closeReplacedChiefWindow(ctx context.Context, owner int64, host, cli string, m mirror.Msg) {
 	w, err := mirror.SpawnReplyResult(m)
 	if err != nil || w.Window == "" {
 		return
@@ -615,16 +615,7 @@ func (s *Server) closeReplacedChiefWindow(ctx context.Context, owner int64, host
 		s.logger.Printf("chief: owner %d: spawn %d (replaced) started window %s on %s, and this muster cannot close it", owner, m.Dispatch, w.Window, host)
 		return
 	}
-	// The replaced spawn's runtime is not recorded any more: its conversation is
-	// Claude Code's unless its window is another runtime's.
-	key := w.AgentSession
-	v, _ := s.officerHostView(ctx, host)
-	for _, x := range v.Windows {
-		if x.ID == w.Window && !x.Claude && x.AgentSession == w.AgentSession {
-			key = x.SessionKey()
-		}
-	}
-	req := mirror.AgentCloseReq{Session: mirror.AgentSpawnSession, Window: w.Window, Key: key}
+	req := mirror.AgentCloseReq{Session: mirror.AgentSpawnSession, Window: w.Window, Key: mirror.SpawnSessionKey(cli, w.AgentSession)}
 	cctx, end := s.streamContext(context.WithoutCancel(ctx))
 	safeGo(s.logger, "host chief close replaced", func() {
 		defer end()

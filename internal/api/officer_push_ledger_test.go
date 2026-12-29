@@ -91,7 +91,7 @@ var notOfficerRouted = map[string]string{
 	"attention_tools.go Server.toolAttentionAsk -> askFiled":              "shared: any agent's attention_ask, an officer instance's included — a question, a decision, opening the ask's card",
 	"page_tools.go Server.toolPageShareRequest -> askFiled":               "shared: any agent's page_share_request — approve or deny the share, opening the ask's card",
 	"page_caps.go Server.requestPageCaps -> askFiled":                     "shared: any agent's page_capabilities_request (or an owner's script asking in a publish) — grant or decline, opening the ask's card",
-	"host_stepup.go Server.hostStepUpGate -> askFiled":                    "shared: a host pane's step-up confirmation — confirm or refuse, opening its card",
+	"host_stepup.go Server.fileStepUp -> askFiled":                        "shared: a host pane's step-up confirmation — confirm or refuse, opening its card",
 	"attention.go Server.attentionMirrorChanged -> attentionNotify":       "shared: a mirrored window waiting at a prompt (a host officer's window too) — the prompt is a decision, opening the window",
 	"session_push.go Server.pushEpisode -> goNotify":                      "shared: a mirrored window's waiting or stalled episode (a host officer's window too) — pushed as any session's; see officer_push.go's ⚠ list",
 	"session_push.go Server.reshowEpisode -> goNotify":                    "shared: the re-show of an episode pushEpisode sent",

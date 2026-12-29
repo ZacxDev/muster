@@ -276,7 +276,7 @@ func (s *Server) startHostChief(ctx context.Context, owner int64, host, cli stri
 	if err != nil {
 		return chiefpref.HostChief{}, fmt.Errorf("record the chief's spawn: %w", err)
 	}
-	s.hostChiefSpawnSent(owner, rec.SpawnID, host)
+	s.hostChiefSpawnSent(owner, rec.SpawnID, host, cli)
 	req := mirror.AgentSpawnReq{Runtime: cli, Prompt: hostChiefSpawnPrompt(), Name: agents.ChiefNameFor(owner), Scratch: true}
 	sctx, end := s.streamContext(context.WithoutCancel(ctx))
 	safeGo(s.logger, "host chief spawn", func() {
@@ -326,8 +326,8 @@ func (s *Server) applyChiefSpawnReply(ctx context.Context, owner int64, host str
 	if rec.SpawnID != m.Dispatch {
 		// A chief spawn this process sent to this host, replaced since (PR 5b
 		// round 1, F2): its window is no chief's now, so it is closed.
-		if s.hostChiefSpawnWasSent(owner, m.Dispatch, host, answered) {
-			s.closeReplacedChiefWindow(pctx, owner, host, m)
+		if cli := s.hostChiefSpawnWasSent(owner, m.Dispatch, host, answered); cli != "" {
+			s.closeReplacedChiefWindow(pctx, owner, host, cli, m)
 			return true
 		}
 		return false
