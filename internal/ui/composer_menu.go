@@ -254,7 +254,11 @@ func composerMenuScript(src string) g.Node {
       }, function () { loading = false; data = { commands: [], note: 'The menu could not be loaded.' }; refresh(); });
   }
 
-  // tokenAt is the trigger word the caret ends, or null: '/' as the first
+  // sigil is what an entry is typed with: '/', or the runtime's own ('$' for a
+  // Codex skill). '/' opens the menu for every runtime.
+  function sigil() { return (data && data.sigil) || '/'; }
+
+  // tokenAt is the trigger word the caret ends, or null: '/' (or the sigil) as the first
   // character of the message or after white space, the caret at the end of the
   // word, and no second '/' in it.
   function tokenAt() {
@@ -264,7 +268,7 @@ func composerMenuScript(src string) g.Node {
     var i = c;
     while (i > 0 && !/\s/.test(v.charAt(i - 1))) i--;
     var k = v.charAt(i);
-    if (c - i < 1 || k !== '/') return null;
+    if (c - i < 1 || (k !== '/' && k !== sigil())) return null;
     var q = v.slice(i + 1, c);
     if (k === '/' && q.indexOf('/') >= 0) return null;
     return { kind: k, start: i, end: c, q: q };
@@ -341,7 +345,7 @@ func composerMenuScript(src string) g.Node {
       var row = el('div', 'flex min-w-0 items-baseline gap-2');
       if (m.e) {
         li.setAttribute('data-name', m.e.name);
-        row.appendChild(el('span', 'truncate font-mono text-sm text-fg', '/' + m.e.name));
+        row.appendChild(el('span', 'truncate font-mono text-sm text-fg', sigil() + m.e.name));
         if (m.e.source !== 'builtin' && m.e.source !== 'runtime') row.appendChild(el('span', 'shrink-0 rounded bg-s2 px-1.5 text-[10px] text-muted', m.e.source));
         li.appendChild(row);
         if (m.e.description) li.appendChild(el('span', 'truncate text-xs text-muted', m.e.description));
@@ -377,7 +381,7 @@ func composerMenuScript(src string) g.Node {
   function insert(i) {
     var m = shown[i], t = token;
     if (!m || !t) return;
-    var text = '/' + m.e.name + ' ';
+    var text = sigil() + m.e.name + ' ';
     // A collapsed box is revealed before it is focused and written
     // (composer_reveal.go): a hidden box takes no focus.
     ` + composerRevealCallJS("input") + `

@@ -41,3 +41,26 @@ func TestAnOpenCodeWindowsMenuIsOpenCodesOwn(t *testing.T) {
 		}
 	}
 }
+
+// TestACodexWindowsMenuIsTypedWithADollar: Codex's entries are its skills, the page is
+// told what types one, and that Codex's own commands are not among them. No other
+// runtime's answer says so.
+func TestACodexWindowsMenuIsTypedWithADollar(t *testing.T) {
+	skills := mirror.Catalog{Runtime: "codex", Commands: []mirror.CatalogEntry{
+		{Name: "tidy", Description: "tidy up", Source: "user", Kind: "skill"}}}
+	windows := []mirror.Window{{Session: "main", ID: "@1", Index: 1, Active: true, Runtime: "codex",
+		AgentSession: "00000000-0000-7000-8000-000000000001", AgentBind: mirror.AgentBindVerified, Status: mirror.StatusIdle, StatusSince: 1}}
+	f := &fakeMirror{online: true, interactive: true, v2: &fakeMirrorV2{}, windows: windows, statusReport: true}
+	s, ts := viewServer(t, f)
+	s.ext.Mirror = &catalogMirror{fakeMirror: f, cat: skills}
+	code, m, body := menuOf(t, s, ts, completePath("ws", "main")+"&window=%401")
+	if code != http.StatusOK || len(m.Commands) != 1 || m.Commands[0] != skills.Commands[0] || !m.Host || m.Sigil != "$" ||
+		m.Note != "Codex's own commands, like /compact, work only in its terminal." {
+		t.Fatalf("%d %s", code, body)
+	}
+	f.windows = ocWindows()
+	s.ext.Mirror = &catalogMirror{fakeMirror: f, cat: mirror.Catalog{Runtime: "opencode", Commands: []mirror.CatalogEntry{{Name: "review", Source: "runtime", Kind: "command"}}}}
+	if _, m, body := menuOf(t, s, ts, completePath("ws", "main")+"&window=%401"); len(m.Commands) != 1 || m.Sigil != "" || m.Note != "" {
+		t.Fatalf("opencode's: %s", body)
+	}
+}

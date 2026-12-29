@@ -24,6 +24,8 @@ func TestAMenuNeverShowsAnotherRuntimesCommands(t *testing.T) {
 	list := mirror.Catalog{Runtime: "opencode", Commands: []mirror.CatalogEntry{{Name: "review", Source: "runtime", Kind: "command"}}}
 	claude := mirror.SessionView{Claude: true}
 	oc := mirror.SessionView{Runtime: "opencode", AgentSession: "ses_0fixture1a2b"}
+	codex := mirror.SessionView{Runtime: "codex", AgentSession: "00000000-0000-7000-8000-000000000001"}
+	skills := mirror.Catalog{Runtime: "codex", Commands: []mirror.CatalogEntry{{Name: "tidy", Source: "user", Kind: "skill"}}}
 	none := mirror.SessionView{Runtime: "somecli"}
 	for _, c := range []struct {
 		name            string
@@ -37,6 +39,9 @@ func TestAMenuNeverShowsAnotherRuntimesCommands(t *testing.T) {
 		{"Claude Code, opencode's list", claude, list, true, false, "compact", 39},
 		{"opencode", oc, list, true, true, "review", 1},
 		{"opencode, an older host's files", oc, files, true, false, "", 0},
+		{"Codex", codex, skills, true, true, "tidy", 1},
+		{"Codex, an older host's files", codex, files, true, false, "", 0},
+		{"Codex, opencode's list", codex, list, true, false, "", 0},
 		{"a runtime with no list", none, files, false, false, "", 0},
 		{"a runtime with no list, opencode's list", none, list, false, false, "", 0},
 	} {

@@ -297,6 +297,16 @@ muster.
 Codex or opencode session's pull requests by itself: a hook of theirs can, with the
 session's key ([plugins.md](../plugins.md#a-pull-request-review-mail)).
 
+## Closing the gaps
+
+**The menu** offers a Codex window its skills and nothing else. A queued message is a
+turn's text, in which Codex looks for `$<skill>` (upstream,
+`codex-rs/skills/src/selection.rs`); its commands are the terminal's, and it reads no
+custom prompt files any more. The host reads the skills from the directories Codex does
+(`internal/mirrorhost/codex_catalog.go`), and offers none when it cannot tell which are
+turned off. A plugin's skills are left out: which are on is spread over the
+configuration, the plugin's cache and its versions.
+
 ## Decisions
 
 - **One tool set.** opencode had a smaller one because its set was left to the

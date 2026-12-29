@@ -140,6 +140,9 @@ type RuntimeSpec struct {
 	// has no menu (catalog_runtime.go).
 	HostMenu    bool
 	BuiltinMenu []CatalogEntry
+	// MenuSigil is what an entry of its menu is typed with; "" is "/". MenuNote is a
+	// sentence the page shows under the menu, "" for none.
+	MenuSigil, MenuNote string
 }
 
 // RuntimeOpenCode: opencode v2 (docs/design/opencode.md). A host whose pane
@@ -249,6 +252,9 @@ var runtimes = []RuntimeSpec{
 		// so a call that names it is bound whatever the title says.
 		CallSession: CodexCallSession, CallSessionField: "params._meta." + CodexThreadMeta,
 		DefaultWait: codexDefaultWait, Wakes: true,
+		// Its skills, which a message names in its text. Its own commands run only
+		// from its terminal's box: queued, they are text for the model.
+		HostMenu: true, MenuSigil: "$", MenuNote: "Codex's own commands, like /compact, work only in its terminal.",
 		Spawns: &SpawnSpec{ReadsReply: true, NamesSessionLate: true},
 	},
 }

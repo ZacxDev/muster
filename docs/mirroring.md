@@ -1003,6 +1003,12 @@ as they do to every other session.
 Queue, the pending bubble, attachments and dictation work as for Claude Code
 ([sending](sending-and-step-up.md)).
 
+**Codex's skills.** Typing `/` or `$` lists the skills Codex finds for the session's
+directory (the repository's `.agents/skills`, your own, and the ones it brings), and
+picking one writes `$<name>`, which Codex reads anywhere in a message. Left out: a skill
+you turned off, one whose name another shares (Codex then runs neither), and a plugin's.
+Codex's own commands are not listed, because they run only from its terminal's box.
+
 #### Approving Codex's commands from muster
 
 Codex can ask muster before its own terminal: `muster-mirror codex-hook` is a hook
