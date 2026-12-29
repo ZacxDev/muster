@@ -30,14 +30,14 @@ func TestTheHostChiefRecordIsWrittenOnlyByItsOwnSpawn(t *testing.T) {
 	if h, err := p.HostChief(asUser(2), 2); err != nil || h != (HostChief{}) {
 		t.Fatalf("no row: %+v %v; want the zero value", h, err)
 	}
-	first, err := p.BeginChiefSpawn(asUser(2), 2, pgHostA)
+	first, err := p.BeginChiefSpawn(asUser(2), 2, pgHostA, "claude")
 	if err != nil || first.SpawnID <= 0 || first.Host != pgHostA || first.SpawnedAt.IsZero() {
 		t.Fatalf("first spawn %+v %v", first, err)
 	}
 	if chose, on, _ := p.Choice(asUser(2), 2); !chose || !on {
 		t.Fatalf("choosing a machine did not turn the chief on: chose=%v on=%v", chose, on)
 	}
-	second, err := p.BeginChiefSpawn(asUser(2), 2, pgHostA)
+	second, err := p.BeginChiefSpawn(asUser(2), 2, pgHostA, "claude")
 	if err != nil || second.SpawnID == first.SpawnID {
 		t.Fatalf("second spawn %+v %v; want a new id", second, err)
 	}
@@ -75,7 +75,7 @@ func TestTheHostChiefRecordIsWrittenOnlyByItsOwnSpawn(t *testing.T) {
 	}
 
 	// A refusal on a fresh spawn, bounded to the column's limit.
-	third, _ := p.BeginChiefSpawn(asUser(2), 2, pgHostB)
+	third, _ := p.BeginChiefSpawn(asUser(2), 2, pgHostB, "claude")
 	if ok, err := p.RecordChiefSpawnRefusal(asUser(2), 2, third.SpawnID, pgHostB, "no_repo: "+strings.Repeat("x", 900)); err != nil || !ok {
 		t.Fatalf("refusal: %v %v", ok, err)
 	}
@@ -94,13 +94,13 @@ func TestAChosenMachineKeepsAnEarlierOff(t *testing.T) {
 	if err := p.SetEnabled(asUser(3), 3, false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.BeginChiefSpawn(asUser(3), 3, pgHostB); err != nil {
+	if _, err := p.BeginChiefSpawn(asUser(3), 3, pgHostB, "claude"); err != nil {
 		t.Fatal(err)
 	}
 	if _, on, _ := p.Choice(asUser(3), 3); on {
 		t.Fatal("BeginChiefSpawn turned an existing off on")
 	}
-	if _, err := p.BeginChiefSpawn(asUser(3), 3, ""); err == nil {
+	if _, err := p.BeginChiefSpawn(asUser(3), 3, "", "claude"); err == nil {
 		t.Fatal("a spawn with no host was stored")
 	}
 }
@@ -112,11 +112,11 @@ func TestAChosenMachineKeepsAnEarlierOff(t *testing.T) {
 // not the record's and stays; and a new spawn can be begun after.
 func TestClearingTheHostChiefForgetsOnlyThatSpawn(t *testing.T) {
 	p := pgStore(t)
-	first, err := p.BeginChiefSpawn(asUser(2), 2, pgHostA)
+	first, err := p.BeginChiefSpawn(asUser(2), 2, pgHostA, "claude")
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := p.BeginChiefSpawn(asUser(2), 2, pgHostB)
+	second, err := p.BeginChiefSpawn(asUser(2), 2, pgHostB, "claude")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -144,7 +144,7 @@ func TestClearingTheHostChiefForgetsOnlyThatSpawn(t *testing.T) {
 	if ok, _ := p.ClearHostChief(asUser(2), 2, second.SpawnID); ok {
 		t.Fatal("a second clear wrote")
 	}
-	if third, err := p.BeginChiefSpawn(asUser(2), 2, pgHostA); err != nil || third.SpawnID <= 0 || third.Host != pgHostA {
+	if third, err := p.BeginChiefSpawn(asUser(2), 2, pgHostA, "claude"); err != nil || third.SpawnID <= 0 || third.Host != pgHostA {
 		t.Fatalf("a spawn after the clear: %+v %v", third, err)
 	}
 }

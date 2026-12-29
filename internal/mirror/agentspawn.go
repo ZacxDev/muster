@@ -59,6 +59,50 @@ type SpawnSpec struct {
 	// only when the window shows it: a spawn's answer may name none yet, and the
 	// listing then does.
 	NamesSessionLate bool
+	// Kinds are the kinds of spawn, beside an agent the chief starts
+	// (SpawnKindAgent, every runtime's), a host starts as it: the chief, an
+	// officer's instance, an update agent. 🔴 A kind is here only when its host
+	// gives that one session muster's tools and, for the chief, no other
+	// server's (agentspawn_mcp.go, agentspawn_codex.go).
+	Kinds []string
+}
+
+// Starts reports whether a host starts a spawn of kind as this runtime.
+func (s SpawnSpec) Starts(kind string) bool {
+	return kind == SpawnKindAgent || slices.Contains(s.Kinds, kind)
+}
+
+// standingKinds is every kind of spawn muster starts for itself.
+var standingKinds = []string{SpawnKindChief, SpawnKindOfficer, SpawnKindUpdate}
+
+// StandingRuntimes is the name of every runtime a spawn of kind can run as,
+// Claude Code first: what a person is offered.
+func StandingRuntimes(kind string) []string {
+	return SpawnRuntimes(func(s SpawnSpec) bool { return s.Starts(kind) })
+}
+
+// SpawnRuntimeOr is name, or Claude Code for "": what a record or a declaration
+// from before the choice existed runs.
+func SpawnRuntimeOr(name string) string {
+	if name == "" {
+		return SpawnRuntimeClaude
+	}
+	return name
+}
+
+// SpawnSessionKey is the session key of the conversation a spawn of runtime
+// names (AgentSpawned.AgentSession): what muster records of it, what an MCP
+// caller is named by and what a close names. "" for "" and for a runtime muster
+// does not know.
+func SpawnSessionKey(runtime, session string) string {
+	r, ok := LookupRuntime(SpawnRuntimeOr(runtime))
+	switch {
+	case !ok || session == "":
+		return ""
+	case r.KeyPrefix == "":
+		return session
+	}
+	return r.AgentKey(session)
 }
 
 // SpawnSpecOf is the SpawnSpec of the runtime named name, ok false for one no
@@ -286,7 +330,7 @@ type AgentSpawnReq struct {
 	// spawn; an older host ignores the field (the session then has none).
 	ContentToken string `json:"content_token,omitempty"`
 	// FullContext asks, for an OFFICER instance only, that the host start
-	// claude with the user's whole context — every MCP server the user
+	// it with the user's whole context — every MCP server the user
 	// configured, and the CLAUDE.md files — instead of the
 	// lean officer context (internal/mirrorhost spawnArgv). muster sets it when
 	// the officer's type grants host_full_context. Ignored for any other kind,
@@ -326,7 +370,9 @@ var (
 // Detail its fixed sentence.
 type SpawnRefusedError struct{ Code, Detail string }
 
-func (e *SpawnRefusedError) Error() string { return "mirror: the host refused the spawn (" + e.Code + "): " + e.Detail }
+func (e *SpawnRefusedError) Error() string {
+	return "mirror: the host refused the spawn (" + e.Code + "): " + e.Detail
+}
 
 // spawnTimeout is the server's wait for agent-spawned: the host's own deadline
 // (120 s, from receipt) plus a 30 s margin for the frame to cross

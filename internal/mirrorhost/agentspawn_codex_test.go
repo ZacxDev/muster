@@ -33,7 +33,7 @@ func TestACodexSpawnsWholeCommandLine(t *testing.T) {
 			`tools={attention_ask={approval_mode="approve"},attention_wait={approval_mode="approve"},attention_cancel={approval_mode="approve"},` +
 			`chief_ask={approval_mode="approve"},track_task={approval_mode="approve"},agent_report_done={approval_mode="approve"},task_get={approval_mode="approve"}}}`
 	)
-	tools, err := codexMCP(&spawnMCPEndpoint{URL: "http://127.0.0.1:47000/mcp", SecretFile: "/state/mcp-secret"})
+	tools, err := codexMCP(&spawnMCPEndpoint{URL: "http://127.0.0.1:47000/mcp", SecretFile: "/state/mcp-secret"}, "agent")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,15 +49,28 @@ func TestACodexSpawnsWholeCommandLine(t *testing.T) {
 		{"with the endpoint", tools, false, append(slices.Clone(head), "-c", mcp, "-c", `sandbox_mode="workspace-write"`, "--")},
 		{"with the opt-in", nil, true, append(slices.Clone(head), "--dangerously-bypass-approvals-and-sandbox", "--")},
 	} {
-		if got := codexSpawnArgv("/bin/sh", "/run/p/7", "/opt/codex", codexTrust("trusted", dir), c.tools, []string{"-c", `sandbox_mode="workspace-write"`}, c.skip); !slices.Equal(got, c.want) {
+		if got := codexSpawnArgv("/bin/sh", "/run/p/7", []string{"/opt/codex"}, codexTrust("trusted", dir), c.tools, []string{"-c", `sandbox_mode="workspace-write"`}, c.skip); !slices.Equal(got, c.want) {
 			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)
 		}
 	}
-	if got, err := codexMCP(nil); got != nil || err != nil {
+	// The chief and an officer run each of the tools muster serves them with no question
+	// of Codex's; an officer's client says that it is one (wording, never a power).
+	for kind, want := range map[string]string{
+		"chief": mcp[:strings.Index(mcp, "tools={")] + `default_tools_approval_mode="approve"}`,
+		"officer": strings.Replace(mcp[:strings.Index(mcp, "tools={")], `"X-Muster-Client"="codex"`, `"X-Muster-Client"="codex","X-Muster-Spawn-Kind"="officer"`, 1) +
+			`default_tools_approval_mode="approve"}`,
+		"update": mcp,
+	} {
+		got, err := codexMCP(&spawnMCPEndpoint{URL: "http://127.0.0.1:47000/mcp", SecretFile: "/state/mcp-secret"}, kind)
+		if err != nil || !slices.Equal(got, []string{"-c", want}) {
+			t.Errorf("%s:\n got %q, %v\nwant %q", kind, got, err, want)
+		}
+	}
+	if got, err := codexMCP(nil, "agent"); got != nil || err != nil {
 		t.Errorf("no endpoint: %q, %v", got, err)
 	}
 	for _, ep := range []spawnMCPEndpoint{{URL: `http://127.0.0.1:1/"mcp`, SecretFile: "/s"}, {URL: "http://127.0.0.1:1/mcp", SecretFile: "/s'; id"}} {
-		if got, err := codexMCP(&ep); err == nil {
+		if got, err := codexMCP(&ep, "agent"); err == nil {
 			t.Errorf("%+v was put on a command line: %q", ep, got)
 		}
 	}
@@ -69,15 +82,15 @@ func TestACodexSpawnRefusedFromTheRequestAlone(t *testing.T) {
 	model := codexWidgets(cxPrompt)
 	model.Model = "openrouter/acme/model"
 	scratch := codexWidgets(mirror.OfficerSpawnPreface + ".")
-	scratch.Scratch, scratch.Repo = true, ""
+	scratch.Scratch = true
 	for name, c := range map[string]struct {
 		req  mirror.AgentSpawnReq
 		says string
 	}{
-		"a model":             {model, "a model for codex"},
-		"a secret":            {codexWidgets(cxPrompt + " Use token ghp_" + strings.Repeat("a1B2", 9)), "looks like a password or a key"},
-		"no preface":          {codexWidgets("update"), "does not begin with muster's preface"},
-		"an officer's window": {scratch, "runs claude"},
+		"a model":    {model, "a model for codex"},
+		"a secret":   {codexWidgets(cxPrompt + " Use token ghp_" + strings.Repeat("a1B2", 9)), "looks like a password or a key"},
+		"no preface": {codexWidgets("update"), "does not begin with muster's preface"},
+		"an officer's window in a repository and in none": {scratch, "a scratch spawn names no repository"},
 	} {
 		u := newSpawnUnit(t)
 		u.c.cfg.AgentSpawn.CodexBin = "/bin/sh"
@@ -121,7 +134,7 @@ func TestHowACodexTurnEndedIsReadFromItsFile(t *testing.T) {
 			l := newCodexLog(t, cxRoot)
 			c.log(l)
 			src := NewCodexSource()
-			ap := src.resolve("%1", 1, 0, "", []string{l.path}, nil, codexRecord{})
+			ap := src.resolve("%1", 1, 0, "", []string{l.path}, nil, codexRecord{}, false)
 			got := src.codexOutcomes([]WindowInfo{{ID: "@1", Dispatch: c.dispatch, Agent: &ap}})
 			if c.want == nil {
 				if o := got["@1"]; len(o.Lines) == 0 || o.Lines[len(o.Lines)-1] != "MUSTER-DONE: long" {
@@ -138,7 +151,7 @@ func TestHowACodexTurnEndedIsReadFromItsFile(t *testing.T) {
 	secret := "ghp_" + strings.Repeat("a1B2", 9)
 	end(l.start("t1").user("go"), "t1", `"MUSTER-DONE: pushed with `+secret+`"`)
 	src := NewCodexSource()
-	ap := src.resolve("%1", 1, 0, "", []string{l.path}, nil, codexRecord{})
+	ap := src.resolve("%1", 1, 0, "", []string{l.path}, nil, codexRecord{}, false)
 	if got := src.codexOutcomes([]WindowInfo{{ID: "@1", Dispatch: 7, Agent: &ap}})["@1"]; len(got.Lines) != 1 || strings.Contains(got.Lines[0], secret) {
 		t.Fatalf("the secret is in %q", got.Lines)
 	}

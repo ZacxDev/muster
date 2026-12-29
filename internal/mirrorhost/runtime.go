@@ -200,7 +200,7 @@ func attachAgents(windows []WindowInfo, procs map[int]procInfo, children map[int
 		var free []pane
 		for _, w := range windows {
 			if w.Claude == nil && w.Agent == nil {
-				free = append(free, pane{Session: w.Session, ID: w.Pane, PID: w.PanePID, TTY: w.TTY})
+				free = append(free, pane{Session: w.Session, ID: w.Pane, PID: w.PanePID, TTY: w.TTY, Dispatch: w.Dispatch})
 			}
 		}
 		if len(free) == 0 {

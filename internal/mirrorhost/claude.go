@@ -191,6 +191,8 @@ type pane struct {
 	// TTY is the pane's terminal device (#{pane_tty}), "" when the listing
 	// that found the pane did not read it.
 	TTY string
+	// Dispatch is its window's (WindowInfo.Dispatch), where the listing carries it.
+	Dispatch int64
 }
 
 // ClaudeLocator maps panes to the Claude Code sessions running in them.

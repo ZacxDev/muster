@@ -1752,12 +1752,12 @@ MCP secret is](features.md#where-the-mcp-secret-is)):
 authenticate. It can only pick among this host owner's own windows, which is what a
 Claude Code caller can already do by naming another pane.
 
-Not offered to them, each refused by name with its reason:
+Offered to them only where they can work, and otherwise refused by name with the reason:
 
-| Tool | Why |
+| Tool | To whom |
 |---|---|
-| The `officer_*` tools of an officer's instance, `connectors_list`, `connector_request`, `connector_status`, `postgres_query`, `internal_http_request` | An officer on a host is a Claude Code window muster started. |
-| The chief's own tools, on the host your chief runs on | That window is Claude Code too. |
+| The `officer_*` tools of an officer's instance, `connectors_list`, `connector_request`, `connector_status`, `postgres_query`, `internal_http_request` | Codex sessions, while an officer of yours [runs as Codex](officers-builtin.md#running-one-as-codex) on a machine. Each call is served only to that officer's own window. |
+| The chief's own tools, on the host your chief runs on | Codex sessions there, while your chief [runs as Codex](chief.md#running-it-as-codex). Each call is served only to the chief's own window. |
 
 What differs otherwise:
 
@@ -1791,6 +1791,7 @@ session is asked only on a machine that rule covers, as before.
 | `route_reply` | when the answer **can leave muster**: to an outside sender, or as a comment on a task an outside tracker owns. A caller muster could not identify always needs it. None for one of your own sessions' request; none for an answer that stays in muster, while your switch *Let sessions answer routed requests without confirming* is on |
 | `task_comment`, `task_set_status` | on a task **an outside tracker owns**, because the write is passed on to it (the card names the task and the tracker from muster's own record); none on muster's own tasks |
 | `page_share_request` | for every **new public link**, whatever your sharing setting says: you get the [link's own card](pages.md#when-an-agent-shares). None for a link you made live yourself, while that setting is on and the machine is not one the rule above covers |
+| Your chief's own tools, when it [runs as Codex](chief.md#running-it-as-codex) | for each that acts for you: `route_to_session`, `route_many`, `call_invite`, `task_forward`, `session_rename`, `officer_spawn_share`, `chief_officer_message`, `chief_officer_control`, `chief_officer_schedule`. `agent_dispatch` always raises its own approval card instead |
 | The rest: its asks and waits, `chief_ask`, `track_task`, `notify_owner`, `agent_report_done`, `task_attach`, the other tools for its own pages (a change to a page you already shared shows on its link), previews, `dispatch_request` (it starts nothing), and every read | none |
 
 One exception, as on a covered machine: declining a *Start this agent?* card with its
@@ -1809,7 +1810,8 @@ otherwise, and so does a new tool.
   the Claude Code window its other headers may name.
 - A call that names a **Claude Code** window is checked on Linux against the kernel: the
   connection must come from that window's Claude Code or a process still under it, and
-  not from an opencode or Codex under it. Any other call is **not confirmed**:
+  not from an opencode or Codex under it. A call that names a **Codex** window's
+  conversation must come from that window's Codex likewise. Any other call is **not confirmed**:
   - it gets the strict rule above, and its card opens by saying muster could not confirm
     who asks. The session it names is not told the outcome;
   - it is never served as your chief or as a host officer: those tools are refused

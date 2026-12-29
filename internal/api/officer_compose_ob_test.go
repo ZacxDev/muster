@@ -63,7 +63,7 @@ func TestAutoPlacementReadsTheHostsReadiness(t *testing.T) {
 	notIn.Login = mirror.LoginNo
 	set(hostOffHost, notIn)
 	set(hostOffOther, readyHost(false, hostOffRepo))
-	o := r.s.runtimeOptionsFor(ctx, hostOffOwner, hostOffRepo)
+	o := r.s.runtimeOptionsFor(ctx, hostOffOwner, "", hostOffRepo)
 	if o.Auto.Runtime != officers.RuntimeHost || o.Auto.Host != hostOffOther {
 		t.Fatalf("auto = %+v, want host %s (bravo is not logged in)", o.Auto, hostOffOther)
 	}
@@ -76,14 +76,14 @@ func TestAutoPlacementReadsTheHostsReadiness(t *testing.T) {
 	gone := readyHost(false, hostOffRepo)
 	gone.Claude, gone.ClaudeDetail = mirror.ClaudeMissing, "claude is not on the tmux server's PATH"
 	set(hostOffOther, gone)
-	o = r.s.runtimeOptionsFor(ctx, hostOffOwner, hostOffRepo)
+	o = r.s.runtimeOptionsFor(ctx, hostOffOwner, "", hostOffRepo)
 	if o.Auto.Host != "" || !strings.Contains(opt(o, hostOffOther).Reason, "claude is not found there") {
 		t.Fatalf("auto with no logged-in claude anywhere = %+v (charlie: %+v)", o.Auto, opt(o, hostOffOther))
 	}
 
 	// bravo logs in, but the repo is off its allow-list: refused, by name.
 	set(hostOffHost, readyHost(false, "example-org/other"))
-	o = r.s.runtimeOptionsFor(ctx, hostOffOwner, hostOffRepo)
+	o = r.s.runtimeOptionsFor(ctx, hostOffOwner, "", hostOffRepo)
 	if b := opt(o, hostOffHost); b.Qualifies || b.RepoAllowed == nil || *b.RepoAllowed || !strings.Contains(b.Reason, "is not on its -agent-spawn-repos") {
 		t.Fatalf("bravo with the repo off its allow-list: %+v", b)
 	}
@@ -91,7 +91,7 @@ func TestAutoPlacementReadsTheHostsReadiness(t *testing.T) {
 	// No repo: only a host that offers scratch spawns.
 	set(hostOffHost, readyHost(true))
 	set(hostOffOther, readyHost(false, hostOffRepo))
-	o = r.s.runtimeOptionsFor(ctx, hostOffOwner, "")
+	o = r.s.runtimeOptionsFor(ctx, hostOffOwner, "", "")
 	if o.Auto.Host != hostOffHost || opt(o, hostOffOther).Qualifies || opt(o, hostOffHost).RepoAllowed != nil {
 		t.Fatalf("a scratch officer: auto %+v, charlie %+v", o.Auto, opt(o, hostOffOther))
 	}
@@ -100,12 +100,12 @@ func TestAutoPlacementReadsTheHostsReadiness(t *testing.T) {
 	// an officer with a repo, as it did before.
 	set(hostOffHost, nil)
 	set(hostOffOther, nil)
-	o = r.s.runtimeOptionsFor(ctx, hostOffOwner, hostOffRepo)
+	o = r.s.runtimeOptionsFor(ctx, hostOffOwner, "", hostOffRepo)
 	if o.Auto.Host != hostOffHost || opt(o, hostOffHost).RepoAllowed != nil {
 		t.Fatalf("control: hosts with no readiness: auto %+v", o.Auto)
 	}
 	// ...but not for one with no repo: an older mirror cannot start a scratch spawn.
-	if o = r.s.runtimeOptionsFor(ctx, hostOffOwner, ""); o.Auto.Host != "" || !strings.Contains(opt(o, hostOffHost).Reason, "predates officers with no repository") {
+	if o = r.s.runtimeOptionsFor(ctx, hostOffOwner, "", ""); o.Auto.Host != "" || !strings.Contains(opt(o, hostOffHost).Reason, "predates officers with no repository") {
 		t.Fatalf("a scratch officer on hosts with no readiness: auto %+v, bravo %+v", o.Auto, opt(o, hostOffHost))
 	}
 }
@@ -131,7 +131,7 @@ func TestAHostStartIsRefusedBeforeTheHostWouldBe(t *testing.T) {
 	// 10 minutes is its default budget (officers.SpawnBudgetFor).
 	r.m.setHost(hostOffHost, func(v *mirror.HostView) { v.SpawnReady = readyHost(false, hostOffRepo) })
 	for i := 0; i < 3; i++ {
-		if _, err := r.spawns.InsertHostSpawn(context.Background(), offB, officers.InstanceName(offB, 1), hostOffHost); err != nil {
+		if _, err := r.spawns.InsertHostSpawn(context.Background(), offB, officers.InstanceName(offB, 1), hostOffHost, "claude"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -476,7 +476,7 @@ func TestAnUnclaimedNoticeIsWithdrawnWhenItsWindowGoes(t *testing.T) {
 	}
 	// No open work: nothing raised for a fresh unclaimed spawn either.
 	r.hq.Complete(item)
-	row, err := r.spawns.InsertHostSpawn(ctx, offB, officers.InstanceName(offB, 1), hostOffHost)
+	row, err := r.spawns.InsertHostSpawn(ctx, offB, officers.InstanceName(offB, 1), hostOffHost, "claude")
 	if err != nil {
 		t.Fatal(err)
 	}

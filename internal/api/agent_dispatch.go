@@ -822,7 +822,9 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 	typed := false
 	// 🔴 AN OFFICER'S TASK STARTS ONLY FROM THE CARD (operator decision B,
 	// officer_task_handoff.go): owner_asked never counts on it.
-	officerCard := s.officerTaskCard(ctx, a, in.TaskID)
+	officerTask := s.officerTaskCard(ctx, a, in.TaskID)
+	// 🔴 AND SO DOES EVERY START OF A CHIEF THAT ASKS BEFORE IT ACTS (session_tap.go).
+	officerCard := officerTask || ownersCardOnly(ctx)
 	if in.OwnerAsked && !officerCard {
 		_, why := s.dispatchTurnFor(ctx, a)
 		typed = why == ""
@@ -846,7 +848,8 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 		if comp.refusal != "" {
 			return refuse(comp.refusal)
 		}
-		if _, pickTyped = podModelTap(comp); pickTyped {
+		_, pickTyped = podModelTap(comp)
+		if pickTyped = pickTyped && !ownersCardOnly(ctx); pickTyped {
 			typed = true
 		}
 		if comp.changeRepo {
@@ -897,7 +900,7 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 	// not their typed turn. With no request_key no card can be raised.
 	if officerCard && !byTap {
 		if in.RequestKey == "" {
-			return refuse(fmt.Sprintf(agentDispatchOfficerTaskKey, in.TaskID))
+			return refuse(startCardKeyRefusal(officerTask, in.TaskID))
 		}
 		needCard = true
 	}

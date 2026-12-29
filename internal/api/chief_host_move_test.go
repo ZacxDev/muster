@@ -520,7 +520,7 @@ func TestAMoveIgnoresASpawnRecordLeftByAnEarlierRow(t *testing.T) {
 	f := newMoveFixture(t)
 	st := chiefpref.NewPG(f.pool)
 	f.srv.ext.ChiefHost = st
-	stale, err := st.BeginChiefSpawn(asUser(f.owner), f.owner, hostOffHost)
+	stale, err := st.BeginChiefSpawn(asUser(f.owner), f.owner, hostOffHost, "claude")
 	if err != nil {
 		t.Fatal(err)
 	}

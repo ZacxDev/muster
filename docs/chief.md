@@ -336,6 +336,40 @@ endpoint coming up. On a tenant's tmux server
 ([mirroring.md](mirroring.md#starting-agents-on-a-tenants-tmux-server)) that
 is the tenant mirror's endpoint, the one that serves a window there.
 
+### Running it as Codex
+
+Where a machine can run the chief as Codex, **Runs on** has a second choice beside the
+machine: Claude Code (the default) or Codex. The machine needs the Codex CLI, signed in,
+and a current `muster-mirror` with `-interactive -agent-spawn -mcp-listen` that also
+sends to Codex ([`-codex-send`](mirroring.md#sending-to-codex)); without all of it the
+choice is not there. Choosing the other one for a chief that already runs there closes its
+window and starts it again, in a new conversation, and only while it is idle.
+
+It is the same chief: its tools, its chat (its window's Rendered view), the messages and
+questions it is given, its restart. What differs:
+
+- 🔴 **It asks you before it acts for you.** As [every Codex session](attention.md#what-needs-your-tap)
+  does, on every machine: passing a message or a task to a session or an officer, pausing or
+  scheduling an officer, renaming a session, inviting one to a call, lending an officer's
+  window each files a confirmation card, and nothing happens until you confirm it on your
+  paired phone or with your passkey. With neither, those calls are refused. **It starts no agent
+  without your approval card**, on your own task too. Reading, asking you, answering a session
+  that asked it, and everything that waits for you anyway need no extra tap.
+- **Only its own Codex is the chief.** On Linux the machine checks that a call comes from the
+  Codex in that window, not just from something that names it.
+- **Codex's own sandbox stays on**, also where your own Codex runs without one, unless that
+  machine turned it off for the Codex it starts (`-agent-spawn-codex-no-sandbox`). Where your
+  Codex settings leave muster unsure of it (a permission profile that can write everywhere, say),
+  the chief is not started, and Account → Chief says which setting. A command that needs more waits for
+  [your Allow](mirroring.md#approving-codexs-commands-from-muster).
+- **Its tool servers are muster's alone**, as Claude Code's are. Codex has no switch for that, so
+  muster-mirror asks it which ones it would load, turns the others off for the chief, turns
+  Codex's plugins and apps off, and asks again. If another would still load, the chief is not
+  started, and Account → Chief says so.
+
+A chief in a container runs Claude Code
+([why, and what Codex there would take](design/codex-first-class.md#containers-not-built)).
+
 ### From a container to a machine
 
 A chief that runs in a container (a Kubernetes pod, or the Compose add-on's

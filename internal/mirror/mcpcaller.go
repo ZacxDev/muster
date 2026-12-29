@@ -26,8 +26,8 @@ import (
 // remembered between them.
 const MCPClientHeader = "X-Muster-Client"
 
-// MCPUnprovenHeader marks a tools/call that names a Claude Code session by its pane
-// and did not come from that session's process, as its host's kernel tells it
+// MCPUnprovenHeader marks a tools/call that names a Claude Code session by its pane,
+// or a Codex one by its thread, and did not come from that session's process, as its host's kernel tells it
 // (internal/mirrorhost's mcpproxy_peer.go). muster then asks the owner where it
 // would not ask for Claude Code. A host that cannot check sends nothing.
 const MCPUnprovenHeader = "X-Muster-Caller-Unproven"

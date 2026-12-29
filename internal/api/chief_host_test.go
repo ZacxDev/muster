@@ -239,14 +239,14 @@ func TestChoosingTheMachineAgainNeverStartsASecondChief(t *testing.T) {
 		t.Fatalf("%d spawns once the window is gone, want 2", spawns())
 	}
 	// A spawn whose reply has not come: up inside the countdown, down past it.
-	pending, _ := r.host.BeginChiefSpawn(chiefHostAs(chiefHostOwner), chiefHostOwner, hostOffHost)
+	pending, _ := r.host.BeginChiefSpawn(chiefHostAs(chiefHostOwner), chiefHostOwner, hostOffHost, "claude")
 	clock.Add(hostPendingCountdown - time.Second)
 	again("chief=hostrunning")
 	clock.Add(2 * time.Second)
 	again("chief=hostsaved")
 	<-r.m.spawned
 	// A refused spawn is not up.
-	refused, _ := r.host.BeginChiefSpawn(chiefHostAs(chiefHostOwner), chiefHostOwner, hostOffHost)
+	refused, _ := r.host.BeginChiefSpawn(chiefHostAs(chiefHostOwner), chiefHostOwner, hostOffHost, "claude")
 	_, _ = r.host.RecordChiefSpawnRefusal(chiefHostAs(chiefHostOwner), chiefHostOwner, refused.SpawnID, hostOffHost, "failed: no tmux server")
 	again("chief=hostsaved")
 	<-r.m.spawned
@@ -293,7 +293,7 @@ func TestAChiefNotUpOnItsMachineMovesToTheOneChosen(t *testing.T) {
 			r := newHostChiefRig(t)
 			r.rows.rows = append(r.rows.rows, agents.Agent{ID: 74, Name: agents.ChiefName, DisplayName: ChiefDisplayName, OwnerID: chiefHostOwner,
 				RunsOnHost: hostOffOther, Kind: agents.KindGateway})
-			rec, _ := r.host.BeginChiefSpawn(chiefHostAs(chiefHostOwner), chiefHostOwner, hostOffOther)
+			rec, _ := r.host.BeginChiefSpawn(chiefHostAs(chiefHostOwner), chiefHostOwner, hostOffOther, "claude")
 			c.was(r, rec)
 			if back := r.choose(t, chiefHostOwner, hostOffHost); !strings.Contains(back, c.want) {
 				t.Fatalf("back to %s, want %s", back, c.want)
@@ -404,7 +404,7 @@ func TestChoosingAMachineIsRefusedWhereItCannotWork(t *testing.T) {
 		}, hostOffHost, "chief=hostcontainer"},
 		{"a chief still up on another machine", func(r *hostChiefRig) {
 			// Its spawn is recorded there and its reply still awaited: up.
-			_, _ = r.host.BeginChiefSpawn(chiefHostAs(chiefHostOwner), chiefHostOwner, hostOffOther)
+			_, _ = r.host.BeginChiefSpawn(chiefHostAs(chiefHostOwner), chiefHostOwner, hostOffOther, "claude")
 
 			r.rows.rows = append(r.rows.rows, agents.Agent{ID: 72, Name: agents.ChiefName, DisplayName: ChiefDisplayName, OwnerID: chiefHostOwner, RunsOnHost: hostOffOther})
 		}, hostOffHost, "chief=hostmoved"},
@@ -499,7 +499,7 @@ func TestTheChiefToolsAreBoundToTheChiefsSpawnRecord(t *testing.T) {
 
 	// A new spawn replaces the record: the earlier window is no longer the
 	// chief's, before the new reply and after it.
-	next, _ := r.host.BeginChiefSpawn(ctx, chiefHostOwner, hostOffHost)
+	next, _ := r.host.BeginChiefSpawn(ctx, chiefHostOwner, hostOffHost, "claude")
 	refused("the earlier spawn's window, a new spawn pending", ctx, hostOffHost, false, chief, binding)
 	if _, err := r.host.RecordChiefSpawnWindow(ctx, chiefHostOwner, next.SpawnID, hostOffHost, "@88", chiefHostSess2); err != nil {
 		t.Fatal(err)
@@ -509,12 +509,12 @@ func TestTheChiefToolsAreBoundToTheChiefsSpawnRecord(t *testing.T) {
 		t.Fatalf("the new spawn's window: %v %s, want served", ok, out)
 	}
 	// A refused spawn binds nothing.
-	refusedSpawn, _ := r.host.BeginChiefSpawn(ctx, chiefHostOwner, hostOffHost)
+	refusedSpawn, _ := r.host.BeginChiefSpawn(ctx, chiefHostOwner, hostOffHost, "claude")
 	_, _ = r.host.RecordChiefSpawnRefusal(ctx, chiefHostOwner, refusedSpawn.SpawnID, hostOffHost, "failed: no tmux server")
 	refused("a refused spawn", ctx, hostOffHost, false, chiefCaller(hostOffHost, chiefHostSess2, "@88"), binding)
 
 	// The opt-in off: nobody, the chief's recorded window included.
-	third, _ := r.host.BeginChiefSpawn(ctx, chiefHostOwner, hostOffHost)
+	third, _ := r.host.BeginChiefSpawn(ctx, chiefHostOwner, hostOffHost, "claude")
 	_, _ = r.host.RecordChiefSpawnWindow(ctx, chiefHostOwner, third.SpawnID, hostOffHost, "@89", chiefHostSess2)
 	if out, ok := call(ctx, hostOffHost, false, chiefCaller(hostOffHost, chiefHostSess2, "@89")); !ok || isToolErr(out) {
 		t.Fatalf("control before the opt-in goes off: %v %s", ok, out)
@@ -562,7 +562,7 @@ func TestTheHostChiefsRowMustBeTheChosenHosts(t *testing.T) {
 	// And the row alone is not enough: a record naming ANOTHER host (with a
 	// window and session that host's reply would carry) leaves the chosen
 	// host's row and window bound to nothing.
-	moved, _ := r.host.BeginChiefSpawn(ctx, chiefHostOwner, hostOffOther)
+	moved, _ := r.host.BeginChiefSpawn(ctx, chiefHostOwner, hostOffOther, "claude")
 	_, _ = r.host.RecordChiefSpawnWindow(ctx, chiefHostOwner, moved.SpawnID, hostOffOther, rec.Window, rec.Session)
 	if out, ok := r.s.hostChiefMirrorTool(ctx, hostOffHost, false, chief, askOwnerTool, chiefAskArgs); !ok || !isToolErr(out) ||
 		!strings.Contains(out, "is one of the chief's tools") {
@@ -610,7 +610,9 @@ func TestBothDoorsListTheSameChiefTools(t *testing.T) {
 		return out
 	}
 	door := r.s.mirrorTools()
-	got := names(r.s.hostChiefToolDefs(ctx, hostOffHost))
+	claudeRT, _ := mirror.LookupRuntime("claude")
+	codexRT, _ := mirror.LookupRuntime("codex")
+	got := names(r.s.hostChiefToolDefs(ctx, hostOffHost, claudeRT))
 	var want []string
 	for _, t := range r.s.toolsFor(ctx, a) {
 		if t.mcp && t.chiefOnly {
@@ -643,20 +645,21 @@ func TestBothDoorsListTheSameChiefTools(t *testing.T) {
 		}
 	}
 	for name, n := range map[string]int{
-		"another host":  len(r.s.hostChiefToolDefs(ctx, hostOffOther)),
-		"another owner": len(r.s.hostChiefToolDefs(chiefHostAs(chiefHostOther), hostOffHost)),
-		"a team host":   len(r.s.hostChiefToolDefs(authz.WithPrincipal(context.Background(), authz.Principal{UserID: chiefHostOwner, Team: true, Role: authz.RoleMember, Via: authz.ViaMirrorHost}), hostOffHost)),
-		"the system":    len(r.s.hostChiefToolDefs(authz.System(context.Background()), hostOffHost)),
-		"no principal":  len(r.s.hostChiefToolDefs(context.Background(), hostOffHost)),
+		"a chief that is Claude Code, to Codex": len(r.s.hostChiefToolDefs(ctx, hostOffHost, codexRT)),
+		"another host":                          len(r.s.hostChiefToolDefs(ctx, hostOffOther, claudeRT)),
+		"another owner":                         len(r.s.hostChiefToolDefs(chiefHostAs(chiefHostOther), hostOffHost, claudeRT)),
+		"a team host":                           len(r.s.hostChiefToolDefs(authz.WithPrincipal(context.Background(), authz.Principal{UserID: chiefHostOwner, Team: true, Role: authz.RoleMember, Via: authz.ViaMirrorHost}), hostOffHost, claudeRT)),
+		"the system":                            len(r.s.hostChiefToolDefs(authz.System(context.Background()), hostOffHost, claudeRT)),
+		"no principal":                          len(r.s.hostChiefToolDefs(context.Background(), hostOffHost, claudeRT)),
 		"the chief off": func() int {
 			_ = r.prefs.SetEnabled(ctx, chiefHostOwner, false)
 			defer func() { _ = r.prefs.SetEnabled(ctx, chiefHostOwner, true) }()
-			return len(r.s.hostChiefToolDefs(ctx, hostOffHost))
+			return len(r.s.hostChiefToolDefs(ctx, hostOffHost, claudeRT))
 		}(),
 		"the opt-in off": func() int {
 			r.s.ext.ChiefHost = nil
 			defer func() { r.s.ext.ChiefHost = r.host }()
-			return len(r.s.hostChiefToolDefs(ctx, hostOffHost))
+			return len(r.s.hostChiefToolDefs(ctx, hostOffHost, claudeRT))
 		}(),
 	} {
 		if n != 0 {
@@ -671,8 +674,8 @@ func TestBothDoorsListTheSameChiefTools(t *testing.T) {
 func TestALateChiefSpawnReplyIsRecordedOnItsOwnHostOnly(t *testing.T) {
 	r := newHostChiefRig(t)
 	ctx := chiefHostAs(chiefHostOwner)
-	old, _ := r.host.BeginChiefSpawn(ctx, chiefHostOwner, hostOffHost)
-	rec, _ := r.host.BeginChiefSpawn(ctx, chiefHostOwner, hostOffHost)
+	old, _ := r.host.BeginChiefSpawn(ctx, chiefHostOwner, hostOffHost, "claude")
+	rec, _ := r.host.BeginChiefSpawn(ctx, chiefHostOwner, hostOffHost, "claude")
 	reply := func(id int64, win string) mirror.Msg {
 		return mirror.Msg{Type: mirror.TypeAgentSpawned, Dispatch: id, Spawned: &mirror.AgentSpawned{Session: mirror.AgentSpawnSession, Window: win, AgentSession: hostOffSess}}
 	}
@@ -895,7 +898,8 @@ func TestTheMirrorDoorServesTheChiefToolsEndToEnd(t *testing.T) {
 // from their one caller, and the spawn only from the Runs on form.
 func TestTheHostChiefSeamsAreALedger(t *testing.T) {
 	assertCallers(t, ".", "dispatchAgentTool", []string{"agent.go:AgentToolDispatch", "mcp.go:handleMCP", "chief_host.go:hostChiefMirrorTool"})
-	assertCallers(t, ".", "hostChiefMirrorTool", []string{"mirror_mcp.go:handleMirrorMCP"})
+	// And once more from a call the owner confirmed on its card (a chief that asks first).
+	assertCallers(t, ".", "hostChiefMirrorTool", []string{"mirror_mcp.go:handleMirrorMCP", "host_stepup.go:runStepUpTool"})
 	assertCallers(t, ".", "hostChiefToolDefs", []string{"mirror_mcp.go:handleMirrorMCP"})
 	assertCallers(t, ".", "hostChiefCaller", []string{"chief_host.go:hostChiefMirrorTool",
 		// PR 5b round 1, F4: chief_ask refuses the chief's own window.

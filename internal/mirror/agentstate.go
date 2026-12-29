@@ -78,6 +78,9 @@ type AgentState struct {
 	// Session is the Claude Code session id of the conversation in the window
 	// (Window.ClaudeSession), "" when the host does not say.
 	Session string
+	// Key is the session key of the conversation the window shows, whatever its
+	// runtime (Window.SessionKey); "" when the host does not say.
+	Key string
 	// Unknown is why Status is unknown; nil when it is known.
 	Unknown error
 
@@ -137,7 +140,7 @@ func (h *Hub) AgentState(owner int64, host, session, window string) AgentState {
 		case w.StatusSince <= 0:
 			return AgentState{Runtime: runtime, Unknown: fmt.Errorf("%w (host %q, session %q)", ErrNoStatusSince, host, session)}
 		}
-		st := AgentState{Runtime: runtime, Status: w.Status, Since: w.StatusSince, TurnError: w.TurnError}
+		st := AgentState{Runtime: runtime, Status: w.Status, Since: w.StatusSince, TurnError: w.TurnError, Key: w.SessionKey()}
 		st.HostLimit = limitOf(w, hc.agentLimits)
 		if runtime == RuntimeClaude {
 			st.HostLimit, st.Session = hc.hostLimit, w.ClaudeSession
@@ -155,6 +158,24 @@ func (h *Hub) AgentState(owner int64, host, session, window string) AgentState {
 		return st
 	}
 	return AgentState{Runtime: runtime, Unknown: fmt.Errorf("%w (host %q, session %q)", noStatus, host, session)}
+}
+
+// Shows reports whether the window shows the conversation keyed key.
+func (a AgentState) Shows(key string) bool {
+	return key != "" && (a.Key == key || a.Session == key)
+}
+
+// IdleSince is since when the window takes a message, on the host's clock: it is
+// idle, or waits only on a question its finished turn left (TurnOver). ok false:
+// it takes none now.
+func (a AgentState) IdleSince() (int64, bool) {
+	switch {
+	case a.Unknown != nil:
+		return 0, false
+	case a.Status == StatusIdle:
+		return a.Since, true
+	}
+	return a.TurnOver, a.TurnOver > 0
 }
 
 // AgentState is Hub.AgentState for the viewing principal's host.

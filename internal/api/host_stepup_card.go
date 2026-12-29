@@ -233,20 +233,20 @@ func (s *Server) stepUpCardFor(ctx context.Context, host string, c toolCaller, n
 				card.About = card.Why
 			}
 		}
-		card.Why, card.Asker = unprovenCallerWarning(asker), unprovenAsker
+		card.Why, card.Asker = unprovenCallerWarning(c.asker.MirrorSession, asker), unprovenAsker
 	}
 	stepUpCutPreview(card)
 	return card
 }
 
 // unprovenAsker is who asked, on the card of a call muster could not match to the
-// Claude Code session it names (toolCaller.unproven).
+// session it names (toolCaller.unproven).
 const unprovenAsker = "a program muster could not identify"
 
-// unprovenCallerWarning is what an ask of such a call says first; label is the
-// session it names.
-func unprovenCallerWarning(label string) string {
-	return "⚠ muster could not confirm who asks: the call names your Claude Code session " + fence.Cut(strings.TrimSpace(label), 80) +
+// unprovenCallerWarning is what an ask of such a call says first; key and label are
+// those of the session it names.
+func unprovenCallerWarning(key, label string) string {
+	return "⚠ muster could not confirm who asks: the call names your " + sessionRuntimeWord(key) + " session " + fence.Cut(strings.TrimSpace(label), 80) +
 		", but another program on that machine may have made it"
 }
 

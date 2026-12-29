@@ -396,3 +396,40 @@ func TestALockTellsWhichCodexThreadsAWindowCouldShow(t *testing.T) {
 		})
 	}
 }
+
+// TestAWindowMusterStartedIsKnownByItsCodexsLocks: with no hook, and a title that names
+// nothing, the one conversation its process has loaded is the one it shows. Any other lock
+// but a subagent's, or none, proves nothing, nor does it for a window a person started.
+func TestAWindowMusterStartedIsKnownByItsCodexsLocks(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		dispatch int64
+		title    string
+		locks    []string
+		bind     string
+	}{
+		{"its first turn, no name yet", 7, "\u2819 a", []string{cxRoot}, "verified"},
+		{"a title that is the owner's own words", 7, "Reply ready | a", []string{cxRoot}, "verified"},
+		{"a subagent's beside it", 7, "a", []string{cxRoot, cxSub}, "verified"},
+		{"after /new", 7, "a", []string{cxRoot, cxSecond}, "title-other"},
+		{"only another's", 7, "a", []string{cxSecond}, "title-other"},
+		{"none", 7, "a", nil, "title-other"},
+		{"a person's window", 0, "a", []string{cxRoot}, "title-other"},
+	} {
+		h, proc := newFakeCodexHome(t), newFakeProc(t)
+		h.index(named(cxRoot, "Fleet report"))
+		proc.term(10, 1, "zsh", 1, ptsOf(1), "-zsh")
+		proc.term(11, 10, "codex", 1, ptsOf(1), "codex")
+		proc.open(11, 20, h.file(1, rootLine(cxRoot)))
+		proc.open(11, 21, h.file(2, subLine(cxSub, cxRoot)))
+		for i, l := range c.locks {
+			proc.open(11, 30+i, filepath.Join(h.root, "thread-writer-locks", l+".lock"))
+		}
+		procs, children := (ClaudeLocator{Proc: proc.root}).table()
+		ws := []WindowInfo{{Session: "agents", ID: "@1", Pane: "%1", PanePID: 10, TTY: ptsOf(1), Dispatch: c.dispatch}}
+		attachAgents(ws, procs, children, []Runtime{codexRuntime{proc: proc.root, title: titled(c.title)}})
+		if a := ws[0].Agent; a == nil || a.Gen != cxRoot || a.Bind != c.bind || (a.Note == "") != (c.bind == "verified") {
+			t.Errorf("%s: %+v, want bind %q", c.name, a, c.bind)
+		}
+	}
+}

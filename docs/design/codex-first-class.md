@@ -1,6 +1,7 @@
 # Codex as a first-class runtime, and one feature set for all three
 
-**Status: phases 1 to 6 are built.** Each phase changes this line when it lands,
+**Status: phases 1 to 6 are built, and phase 7 on a person's machine; phase 7 in
+containers is designed, not built.** Each phase changes this line when it lands,
 and moves its as-built facts into [mirroring.md](../mirroring.md).
 
 **Goal:** a Codex CLI window gets what a Claude Code window gets, and the gaps
@@ -169,7 +170,9 @@ Each phase is its own pull request, with tests from synthetic session files
 6. **Close the remaining gaps** in opencode and Claude Code: the slash menu,
    tool input and output, model name, usage limits, suggested replies. *As built:*
    [Closing the gaps](#closing-the-gaps).
-7. **Containers and the chief.**
+7. **The chief, officers and the update agent.** On a person's machine:
+   [The chief, officers and the update agent](#the-chief-officers-and-the-update-agent).
+   In containers: [Containers](#containers-not-built), not built.
 8. **Setup.** Install steps and `muster doctor` checks for all three. Every
    earlier phase documents itself; this one makes the path whole.
 
@@ -316,10 +319,109 @@ demands. A session whose host does not send to it is no candidate, so it cannot 
 exact match ambiguous. `route_reply` keeps the owner's tap for an answer that can leave
 muster.
 
-**Left out.** An officer, the chief and muster's update agent start as Claude Code only
-(phase 7). A content-author token is given to Claude Code alone. Nothing reports a
+**Left out.** A content-author token is given to Claude Code alone: with it a session
+approves its own posts, and every Codex session asks its owner first. Nothing reports a
 Codex or opencode session's pull requests by itself: a hook of theirs can, with the
 session's key ([plugins.md](../plugins.md#a-pull-request-review-mail)).
+
+## The chief, officers and the update agent
+
+**One path.** muster starts all three as a host spawn, told apart by the first words of the
+prompt (`mirror.SpawnKindOf`). `SpawnSpec.Kinds` says which of them a runtime can be: Claude
+Code and Codex, all three; opencode none (its host can give one session neither muster's
+tools nor a list without the owner's other servers). The person chooses, and every default
+stays Claude Code: the chief's *Runs as* (Account), an officer's (its page, or `agent_cli` in
+its declaration), the Update page's. muster records what it started as beside the window
+(migration 0268), and a restart, a wake, the binding and a close read that record.
+
+**A host says so** (`SpawnReadiness.Standing`): a muster-mirror that starts Codex agents but
+not a Codex chief is told apart, and is never asked.
+
+**A turn** is the gated send: only into the recorded window, idle, in the recorded
+conversation, which the paste names. A turn that Codex can never take (a secret in it) is
+refused for good, so it does not hold up the ones behind it.
+
+🔴 **Who is calling.** The record is the window and the session's key, both from the host's
+own answer. A call names its thread (`_meta.threadId`), and anything that can read the
+endpoint's secret can name any thread. So the host asks the kernel which process holds the
+connection, as it does for Claude Code: Codex makes its MCP calls from its own process
+(measured), so a call that does not come from the window's Codex, or something it started,
+is marked unproven, and an unproven call is never the chief or an officer. `--no-daemon`
+keeps that true where the owner runs Codex's shared server. What this does not stop is what
+it does not stop for Claude Code: a program that types into the window, or that reads the
+host's own muster token.
+
+🔴 **What a Codex chief may do without a tap** is a list (`chiefNoTapTools`): reads, and
+what itself waits on the owner or answers who asked. Any other tool of the chief's files the
+confirmation card and runs nothing until it is confirmed; one added later does too. The call
+then runs through the same door, bound again: a chief replaced or turned off in between runs
+nothing. `agent_dispatch` files no such card, because its own approval card is the tap: for a
+Codex chief it is always raised, on the owner's own task too. Claude Code's chief is
+unchanged: the machine is its boundary.
+
+**What a Codex officer may do** is what any officer may: its own tools, each of which
+already waits on the owner where it reaches further (a post, a connector). None acts as the
+owner, so none asks twice, and the owner's own tools refuse it.
+
+🔴 **What it is started with.**
+
+- *muster's server alone, for the chief and an officer.* There is no flag for it, so the host
+  asks Codex which servers it would load (`codex mcp list --json`), turns each other one off
+  for the run, turns plugins and apps off, and asks again. An answer that still names
+  another refuses the start. An officer whose type grants `host_full_context` keeps the owner's.
+- *muster's tools without Codex's own question* (`default_tools_approval_mode`): it is asked
+  in a terminal where nobody sits, and muster decides these calls.
+- *Codex's sandbox and approvals* as for any started Codex, but for one thing: these always
+  have a sandbox. The host parses the owner's configuration and the machine's. One that keeps
+  a sandbox is left as it is, since it may be stricter; one that plainly turns it off is
+  overruled with `workspace-write`; and where muster cannot tell (a permission profile that
+  opens the machine or your home, an administrator's setting that no flag overrules, a file it
+  cannot read), nothing is started and the reason is given. A command that needs more waits
+  for the owner's Allow in muster; the update agent will ask often, and the page says so.
+- *The Codex home that was read.* `CODEX_HOME` is set on the command itself, so a login
+  shell that exports another one does not bring in a configuration nobody checked.
+- *A conversation the host is sure of.* A turn goes only to a verified one. In a window muster
+  started, the thread locks its Codex holds are enough: while it has loaded one conversation,
+  that is the one shown (measured on 0.180.0: from the first turn on, before the title names
+  it, and `/new` locks the next one at once). After a `/new` typed there, the hook or the title
+  decides, as for any Codex window.
+- A private directory made for it, trusted: it holds no repository's settings.
+
+**Differences that stay.** The window is closed at once, never asked to exit. One still at a
+first screen of Codex's names no conversation, so muster cannot close it: a machine whose Codex is
+not signed in is not offered for the chief. An officer
+still reads the owner's own `AGENTS.md`: `project_doc_max_bytes=0` does not leave it out
+(measured on 0.180.0). The usage limits, rollover and model of a chief in a container are not a
+machine's chief's, whichever it runs as.
+
+## Containers (not built)
+
+**What is there.** The image `claude-code-agent` holds Claude Code, and opencode for a
+chief's extra chats. `ccd` starts Claude Code in tmux, types the turns, reads its transcript,
+answers its dialogs and watches its login. `internal/ccpool` picks a Claude account for each
+container and moves it when one is used up. None of that carries over to Codex.
+
+**What would be built.** A Codex session as `ccd` already runs opencode's, beside the Claude
+Code ones: one `codex app-server` a session on standard input and output, no tmux and no
+screen to read. Turns, interrupts, items and approvals are its protocol; muster's tools are
+its one MCP server, with the container's own token. Then the binary in the image (pinned, with
+checksums, as opencode is), `codex` as a runtime of a chat, of an officer (`agent_cli`
+without a machine) and of a dispatched agent, a chart and Compose setting that turns it on, and the
+opencode lanes' bounds. The container is the sandbox: Codex's own needs user namespaces, which
+a locked-down pod does not have, so it would run without it, as Claude Code does there.
+
+**The decision that is the owner's: whose money, and where the login is.** It shapes
+everything above.
+
+| option | what it takes | what it costs |
+|---|---|---|
+| **1. An OpenAI API key, held by muster (recommended).** The container's Codex talks to muster's LLM proxy with the container's own token; muster adds the key. | the proxy learns the Responses API, its prices and budgets | billed by use, not the ChatGPT plan. No login in any container or volume; taken back in one place |
+| **2. A ChatGPT sign-in for each container.** The owner opens the agent's page and signs in with a code; it stays on that agent's volume. | a sign-in card, and one when it ends | uses the plan. Each agent can read its own login; an officer that scales to several copies needs one each |
+| **3. A copy of a machine's login in a Secret.** | a setting that names the Secret | uses the plan. ⚠ To be measured first: Codex renews the login by replacing it, so two holders of one copy may sign each other out. A leaked container is a leaked account |
+
+Only option 1 keeps a provider's key out of every container, as the LLM proxy does today.
+Until it is decided a container runs Claude Code, and an officer set to Codex runs on a
+machine, or its page says why it cannot.
 
 ## Closing the gaps
 

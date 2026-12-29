@@ -1042,7 +1042,7 @@ func (s *Server) toolPageShareRequest(ctx context.Context, c toolCaller, creator
 	}
 	question := pageShareQuestion(creator.Label, p, in.Reason, s.pagePreviewWords(ctx, p))
 	if c.unproven {
-		question = unprovenCallerWarning(creator.Label) + ". " + question
+		question = unprovenCallerWarning(c.asker.MirrorSession, creator.Label) + ". " + question
 	}
 	a, err := s.ext.Attention.Create(ctx, attention.New{Asker: c.asker, Question: question,
 		Options: []string{pageShareApproveLabel, pageShareDenyLabel}, Timeout: attention.MaxTimeout, OwnerCard: true, AskedSession: asked})
