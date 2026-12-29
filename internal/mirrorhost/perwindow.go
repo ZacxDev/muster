@@ -62,7 +62,7 @@ type WindowInfo struct {
 	Command string
 	// Claude is the Claude Code session in the active pane; nil for none.
 	Claude *ClaudePane
-	// Agent is the active pane's agent session of ANOTHER runtime (opencode),
+	// Agent is the active pane's agent session of ANOTHER runtime (opencode, Codex),
 	// for a window whose pane Claude Code did not claim; nil for none, and
 	// always nil when Claude is set (attachAgents).
 	Agent *AgentPane

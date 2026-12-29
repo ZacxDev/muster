@@ -15,14 +15,16 @@ import (
 // TestEveryWayThisHostTypesIntoAPaneGoesThroughThePasteGuard is a SEAM
 // LEDGER over this package's source, not a behaviour test: the behaviour is
 // TestEveryHostPasteTheGuardRefusesTypesNothing, and this is what keeps it
-// complete. The paste guard lives in hostSide.typeInto, so:
+// complete. The paste guard lives in hostSide.typeInto and, for the Terminal
+// view's box alone, hostSide.typeIntoTerminal, so:
 //
 //  1. every call that types into a pane — PastePane, Paste, PasteChecked (the
 //     Claude prompt guard's checked paste), AnswerAsk — is
 //     either the tmux backend's own implementation (a Tmux method delegating
-//     to another), or sits in the function literal handed to typeInto;
+//     to another), or sits in the function literal handed to one of the two;
 //  2. the typeInto call sites are EXACTLY the three host entry points that
-//     type: paste (the Terminal view's and the rendered view's) and answer.
+//     type: paste (the rendered view's) and answer, and typeIntoTerminal's
+//     is exactly the Terminal view's PastePane in paste.
 //     A fourth fails here until it is added on purpose; one fewer fails too;
 //  3. the tmux commands that put bytes into a pane ("paste-buffer") and drive
 //     its copy-mode ("send-keys") are spelled only in the functions listed.
@@ -40,7 +42,7 @@ func TestEveryWayThisHostTypesIntoAPaneGoesThroughThePasteGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var guarded, unguarded []string
+	var guarded, terminal, unguarded []string
 	// typedBy is, per typeInto call site, which typing calls its keys make.
 	typedBy := map[string][]string{}
 	literals := map[string][]string{}
@@ -83,7 +85,10 @@ func TestEveryWayThisHostTypesIntoAPaneGoesThroughThePasteGuard(t *testing.T) {
 				if !ok {
 					return true
 				}
-				if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "typeInto" {
+				if sel, ok := call.Fun.(*ast.SelectorExpr); ok && (sel.Sel.Name == "typeInto" || sel.Sel.Name == "typeIntoTerminal") {
+					if sel.Sel.Name == "typeIntoTerminal" {
+						terminal = append(terminal, where)
+					}
 					for _, a := range call.Args {
 						if lit, ok := a.(*ast.FuncLit); ok {
 							ast.Inspect(lit, func(m ast.Node) bool { inTypeInto[m] = true; return true })
@@ -136,8 +141,16 @@ func TestEveryWayThisHostTypesIntoAPaneGoesThroughThePasteGuard(t *testing.T) {
 		t.Fatalf("a call types into a pane WITHOUT the paste guard (hostSide.typeInto):\n  %s", strings.Join(unguarded, "\n  "))
 	}
 	slices.Sort(guarded)
-	if want := []string{"hostSide.answer", "hostSide.cancelAsk", "hostSide.paste", "hostSide.paste", "hostSide.typeExit"}; !slices.Equal(guarded, want) {
+	if want := []string{"hostSide.answer", "hostSide.cancelAsk", "hostSide.paste", "hostSide.typeExit"}; !slices.Equal(guarded, want) {
 		t.Fatalf("typeInto is called from %q; want exactly %q — update this ledger only for a NEW way of typing that goes through it", guarded, want)
+	}
+	// 🔴 The Terminal view's door is ONE call site: it is the only one that types
+	// into a Codex pane, so a second is a new way past that refusal.
+	if want := []string{"hostSide.paste"}; !slices.Equal(terminal, want) {
+		t.Fatalf("typeIntoTerminal is called from %q; want exactly %q", terminal, want)
+	}
+	if got := typedBy["hostSide.paste"]; !slices.Equal(got, []string{"PastePane", "PasteChecked"}) {
+		t.Errorf("paste types with %q; want the Terminal view's PastePane, then the rendered view's PasteChecked", got)
 	}
 	if got := typedBy["hostSide.typeExit"]; !slices.Equal(got, []string{"PasteChecked"}) {
 		t.Errorf("agent-close's /exit is typed by %q; want exactly the Claude prompt guard's checked paste [PasteChecked]", got)

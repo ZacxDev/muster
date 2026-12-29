@@ -99,6 +99,7 @@ const (
 	noticeMultiplexer = "multiplexer"
 	noticeUnchecked   = "unchecked"
 	noticeOpenCode    = "opencode"
+	noticeCodex       = "codex"
 	// The opencode gated send (mirror.PasteRefusalOpenCode*).
 	noticeOpenCodeOff     = "opencode-off"
 	noticeOpenCodeUnbound = "opencode-unbound"
@@ -130,6 +131,7 @@ var pasteGuardNotices = map[string]string{
 	mirror.PasteRefusalMultiplexer: noticeMultiplexer,
 	mirror.PasteRefusalUnchecked:   noticeUnchecked,
 	mirror.PasteRefusalOpenCode:    noticeOpenCode,
+	mirror.PasteRefusalCodex:       noticeCodex,
 	// The opencode gated send's (the hub's or the host's).
 	mirror.PasteRefusalOpenCodeOff:     noticeOpenCodeOff,
 	mirror.PasteRefusalOpenCodeUnbound: noticeOpenCodeUnbound,
@@ -201,6 +203,7 @@ var composerNotices = map[string]struct {
 	noticeMultiplexer:       {mirror.PasteRefusedMultiplexerText, false},
 	noticeUnchecked:         {mirror.PasteRefusedUncheckedText, false},
 	noticeOpenCode:          {mirror.PasteRefusedOpenCodeText, false},
+	noticeCodex:             {mirror.PasteRefusedCodexText, false},
 	noticeOpenCodeOff:       {mirror.PasteRefusedOpenCodeOffText, false},
 	noticeOpenCodeUnbound:   {mirror.PasteRefusedOpenCodeUnboundText, false},
 	noticeOpenCodeNotIdle:   {"Not sent: opencode is not idle right now (working, or waiting for you). Queue it instead.", false},

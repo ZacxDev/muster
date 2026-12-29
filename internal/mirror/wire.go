@@ -838,8 +838,8 @@ const (
 )
 
 // AgentRuntime is the agent CLI in w's active pane: RuntimeClaude, a runtime
-// the wire carries as Window.Runtime (RuntimeSpec.OnWire: RuntimeOpenCode), or
-// "" for none. What the hub's waiting set, AgentState and the gated-send
+// the wire carries as Window.Runtime (RuntimeSpec.OnWire: RuntimeOpenCode,
+// RuntimeCodex), or "" for none. What the hub's waiting set, AgentState and the gated-send
 // switch key on, instead of w.Claude.
 func (w Window) AgentRuntime() string {
 	if w.Claude {
@@ -1579,6 +1579,10 @@ const (
 	// gated send, from the Rendered view), so the host types nothing into such
 	// a pane. Nothing was typed.
 	PasteRefusalOpenCode = "opencode"
+	// PasteRefusalCodex: a rendered-view message for a pane the Codex TUI runs
+	// in. muster does not send to Codex yet, and never as keys from there; the
+	// Terminal view's box still types into it. Nothing was typed.
+	PasteRefusalCodex = "codex"
 	// PasteRefusalClaudeWaiting: the Claude prompt guard — the Claude Code
 	// pane is waiting on the person (its session status is waiting, or its
 	// screen shows a permission prompt, a picker or a select menu), or the host
@@ -1646,6 +1650,9 @@ const (
 	PasteRefusedOpenCodeText = "Not sent from here: opencode runs in this pane, and muster never types into it, " +
 		"because Enter there can answer a prompt opencode is showing, such as a permission request. Send it from " +
 		"the session's Rendered view (when it was started with `muster-mirror opencode`), or type it in the terminal."
+	PasteRefusedCodexText = "Not sent from here: Codex runs in this pane, and muster does not type into it from " +
+		"this view, because Enter there can answer a prompt Codex is showing, such as an approval. " +
+		"Type it in the terminal."
 	// The opencode gated send's refusals, in the person's words.
 	// No flag in it (the operator rule): the setting is the ⓘ's, for an
 	// admin (OpenCodeSendSetting).

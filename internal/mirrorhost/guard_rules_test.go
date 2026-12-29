@@ -16,6 +16,7 @@ import (
 var guardRuleValues = map[string]string{
 	"ruleMultiplexer": ruleMultiplexer,
 	"ruleOpenCode":    ruleOpenCode,
+	"ruleCodex":       ruleCodex,
 }
 
 // TestEveryRuleTheGuardReturnsIsOwned: every rule the paste guard can name —

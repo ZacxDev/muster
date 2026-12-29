@@ -1048,6 +1048,7 @@ type queueWords struct{ waiting, working string }
 var runtimeQueueWords = map[string]queueWords{
 	mirror.RuntimeClaude:   {"Claude Code is waiting for you (a prompt or a question).", "Claude Code is working."},
 	mirror.RuntimeOpenCode: {"opencode is waiting for you (a permission request or a question).", "opencode is working."},
+	mirror.RuntimeCodex:    {"Codex is waiting for you (an approval or a question).", "Codex is working."},
 }
 
 func queueWordsOf(runtime string) queueWords {

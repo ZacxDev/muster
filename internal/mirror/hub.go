@@ -708,7 +708,7 @@ func (h *Hub) Hosts(owner int64) []HostView {
 }
 
 // UsageCounts is every owner's connected hosts, and the windows on them
-// running an agent (Claude Code, or opencode): the usage ping's two counts
+// running an agent (Claude Code, opencode or Codex): the usage ping's two counts
 // (internal/usageping, which bands them). Disconnected hosts are not counted.
 func (h *Hub) UsageCounts() (hosts, agents int) {
 	h.mu.Lock()
@@ -717,7 +717,7 @@ func (h *Hub) UsageCounts() (hosts, agents int) {
 		hosts++
 		hc.mu.Lock()
 		for _, w := range hc.windows {
-			if w.Claude || w.Command == "opencode" {
+			if w.AgentRuntime() != "" || w.Command == "opencode" {
 				agents++
 			}
 		}
@@ -773,7 +773,7 @@ func (hc *hostConn) target(session, window string) (id string, claude bool, err 
 }
 
 // targetRuntime is target with the agent runtime of the window it resolved to
-// (Window.AgentRuntime): RuntimeClaude, RuntimeOpenCode or "" for none. A
+// (Window.AgentRuntime): RuntimeClaude, RuntimeOpenCode, RuntimeCodex or "" for none. A
 // per-session host reports Claude Code only (Msg.Claude).
 func (hc *hostConn) targetRuntime(session, window string) (id, runtime string, err error) {
 	hc.mu.Lock()

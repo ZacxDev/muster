@@ -299,7 +299,7 @@ func TestAQuestionWithNoWordsIsNotAskedMostOften(t *testing.T) {
 // TestAFilterTheReaderDoesNotKnowIsRefused: a misspelt kind, outcome,
 // runtime or answerer is an error, not an empty page that reads as "none".
 func TestAFilterTheReaderDoesNotKnowIsRefused(t *testing.T) {
-	for _, f := range []Filter{{Kind: "plain"}, {Outcome: "done"}, {Runtime: "codex"}, {AnsweredBy: "me"},
+	for _, f := range []Filter{{Kind: "plain"}, {Outcome: "done"}, {Runtime: "aider"}, {AnsweredBy: "me"},
 		{Since: t0, Until: t0}} {
 		if err := f.Validate(); err == nil {
 			t.Errorf("%+v: accepted", f)

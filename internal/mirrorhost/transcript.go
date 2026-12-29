@@ -641,10 +641,11 @@ func (h *hostSide) panePaste() bool {
 // m.Runtime is ignored on a paste (an older muster's, for a runtime since
 // removed): what runs in the pane is read here, never taken from muster.
 //
-// 🔴 EITHER WAY THE KEYS GO THROUGH typeInto (paneguard.go), the one way this
-// host types into a pane: the paste guard refuses a pane whose process tree
-// holds opencode on its terminal, a multiplexer client or a process it cannot
-// read — a Claude Code pane too, when opencode was started in it.
+// 🔴 EITHER WAY THE KEYS GO THROUGH THE PASTE GUARD (typeInto, typeIntoTerminal;
+// paneguard.go): it refuses a pane whose process tree holds opencode on its
+// terminal, a multiplexer client or a process it cannot read — a Claude Code
+// pane too, when opencode was started in it. A Codex TUI there refuses the
+// rendered view's paste only; the Terminal view types into it.
 func (h *hostSide) paste(m mirror.Msg) {
 	reply := func(err error) {
 		msg := ""
@@ -718,7 +719,7 @@ func (h *hostSide) paste(m mirror.Msg) {
 			reply(fmt.Errorf("session %q has no active pane to send to", m.Session))
 			return
 		}
-		reply(h.pasteFailed(h.typeInto(ctx, pane, func() error { return pb.PastePane(ctx, pane, text) })))
+		reply(h.pasteFailed(h.typeIntoTerminal(ctx, pane, func() error { return pb.PastePane(ctx, pane, text) })))
 		return
 	}
 	cb, ok := h.claudeBackend()
@@ -728,7 +729,7 @@ func (h *hostSide) paste(m mirror.Msg) {
 	}
 	p, ok := h.claudePaneOf(cb, m)(ctx)
 	if !ok {
-		reply(errNotClaudeNow)
+		reply(h.notClaudeRefusal(ctx, m))
 		return
 	}
 	// 🔴 THE PASTE GUARD FIRST (guardPane, paneguard.go), then Claude's: a
@@ -758,6 +759,20 @@ func (h *hostSide) paste(m mirror.Msg) {
 		return
 	}
 	reply(h.pasteFailed(h.typeInto(ctx, p.Pane, func() error { return cp.PasteChecked(ctx, p, text, before, beforeEnter) })))
+}
+
+// notClaudeRefusal is why a rendered-view paste found no Claude Code pane: the
+// words of the runtime that runs in the window named, when the paste guard
+// knows it (opencode, Codex), else errNotClaudeNow.
+func (h *hostSide) notClaudeRefusal(ctx context.Context, m mirror.Msg) error {
+	if w, err := h.window(ctx, m.Session, m.Window); err == nil && w.Claude == nil && w.Agent != nil {
+		if r, ok := runtimeNamed(w.Agent.Runtime); ok {
+			if g, ok := r.(pasteGuard); ok {
+				return g.refusal()
+			}
+		}
+	}
+	return errNotClaudeNow
 }
 
 // leaveCopyModeFor cancels the copy-mode a drag-to-scroll on THIS connection

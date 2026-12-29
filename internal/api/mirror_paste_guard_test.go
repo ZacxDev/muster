@@ -49,6 +49,7 @@ func TestAHostsGuardRefusalReadsTheSameWithAndWithoutScript(t *testing.T) {
 		{mirror.PasteRefusalMultiplexer, mirror.PasteRefusedMultiplexerText, "multiplexer"},
 		{mirror.PasteRefusalUnchecked, mirror.PasteRefusedUncheckedText, "unchecked"},
 		{mirror.PasteRefusalOpenCode, mirror.PasteRefusedOpenCodeText, "opencode"},
+		{mirror.PasteRefusalCodex, mirror.PasteRefusedCodexText, "codex"},
 	} {
 		fm.v2.pasteErr = &mirror.PasteRefusedError{Why: c.text, Refusal: c.refusal}
 		code, body, _ := postSend(t, ts.URL, ui.MirrorTerminalSendPath, cookie, "", form)

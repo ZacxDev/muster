@@ -113,6 +113,10 @@ func (hc *hostConn) pasted(id uint32, why, refusal string) {
 	ch <- nil
 }
 
+// ErrCodexNoSend: muster does not send a rendered-view message to Codex
+// (RuntimeSpec.NoSend). Nothing reached the host.
+var ErrCodexNoSend = errors.New("mirror: muster does not send to Codex from the rendered view")
+
 // PasteRefusedError is ErrPasteRefused with the host's reason (Why, its prose,
 // never parsed) and the kind it named (Refusal, a PasteRefusal* or "").
 //
@@ -147,7 +151,7 @@ func PasteGuardRefusal(err error) string {
 		return ""
 	}
 	switch pr.Refusal {
-	case PasteRefusalMultiplexer, PasteRefusalUnchecked, PasteRefusalOpenCode,
+	case PasteRefusalMultiplexer, PasteRefusalUnchecked, PasteRefusalOpenCode, PasteRefusalCodex,
 		PasteRefusalOpenCodeOff, PasteRefusalOpenCodeUnbound, PasteRefusalOpenCodeNotIdle,
 		PasteRefusalOpenCodeSlash, PasteRefusalOpenCodeGone, PasteRefusalOpenCodeConflict, PasteRefusalOpenCodeMoved:
 		return pr.Refusal
@@ -197,6 +201,8 @@ func (h *Hub) lookupAgent(owner int64, host, session, window string) (*hostConn,
 		// A gated-send runtime's switch and binding are PasteWindow's
 		// (gatedSendCheck), which say which it is.
 		return hc, id, nil
+	case known && r.NoSend != nil:
+		return nil, "", r.NoSend()
 	}
 	return nil, "", fmt.Errorf("%w (host %q, session %q)", ErrNotClaude, host, session)
 }

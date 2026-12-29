@@ -834,6 +834,8 @@ it walks the pane's process tree from its root process, at that moment, and
 refuses when the tree holds:
 
 - an opencode on the pane's terminal ([below](#muster-never-types-into-opencode));
+- a Codex on the pane's terminal, unless the Terminal view's message box is what
+  types ([below](#codex-windows));
 - a terminal multiplexer client: `tmux`, `screen`, `dtach`, `abduco` or
   `zellij`. A tmux started inside the pane can show a session of another
   server, whose programs the host cannot see from this pane, so the host
@@ -882,6 +884,31 @@ Known gaps (the host types into these panes as into any other):
   exec`): its processes are not in the pane's tree;
 - a renamed binary, or one run through a symlink of another name: its name
   and first argument do not say opencode.
+
+### Codex windows
+
+A window whose pane runs the Codex CLI is listed as a **Codex window**: a
+`codex` process on the pane's terminal, started alone, with a prompt, or with
+`resume` or `fork` (`codex exec`, `codex mcp-server` and the other subcommands
+are not one). A pane that also runs Claude Code or opencode stays theirs.
+
+The host names the conversation the window shows from the session files that
+process holds open, under whatever `CODEX_HOME` it was started with:
+
+- one conversation of yours open (its subagents' files do not count): that one;
+- several, because Codex keeps the earlier one's file open after `/new`: the one
+  whose name the pane's title shows, when it is exactly one. Otherwise the
+  window names none and says why;
+- none yet: a new Codex window has no file until its first message.
+
+⚠ After `/new`, the window still names the earlier conversation until the new
+one's first message.
+
+A Codex window opens in the Terminal view, and its message box types into it as
+into any program. It has no Rendered view yet, and muster refuses every other
+way of typing into one, a Claude Code send into a pane with Codex in front of it
+included: "Not sent from here: Codex runs in this pane…". On a host with no
+`/proc` (macOS), Codex is not recognised.
 
 ### opencode's token (`muster-mirror opencode-pair`)
 

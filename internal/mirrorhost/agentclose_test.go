@@ -295,6 +295,17 @@ func TestAnOpenCodeWindowIsClosedAtOnce(t *testing.T) {
 	}
 }
 
+// TestACodexWindowIsClosedAtOnce: as an opencode one, in Codex's words.
+func TestACodexWindowIsClosedAtOnce(t *testing.T) {
+	cl, b := closeFixture(t, "gone")
+	b.windows[1].Agent = &AgentPane{Runtime: "codex", Pane: b.windows[1].Pane, PID: 5, Gen: cxRoot}
+	r, err, _ := runClose(cl, mirror.AgentCloseReq{Session: "work", Window: "@2", Key: "codex:" + cxRoot})
+	const want = "Codex is not asked to exit: muster does not type into a Codex pane on its own, so its window was closed at once"
+	if err != nil || r.Graceful || r.Reason != want || len(b.pastes) != 0 || !slices.Equal(b.killed, []string{"@2"}) {
+		t.Fatalf("%+v %v, typed %v, closed %v; want %q", r, err, b.pastes, b.killed, want)
+	}
+}
+
 // TestACloseIsOfTheConversationItNames (🟡3, 🟢2): a request whose key is not
 // the conversation the window runs is refused (mismatch) with nothing typed
 // or closed; and a window whose conversation changed during the grace is

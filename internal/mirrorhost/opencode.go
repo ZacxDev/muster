@@ -26,8 +26,8 @@ import (
 // question) is the window's Pending, and an -interactive host relays an
 // answer to it through the API (opencode_asks.go).
 
-// SourceTitle: an opencode pane whose session was matched by its pane title,
-// a heuristic (view-only).
+// SourceTitle: an opencode or Codex pane whose session was matched by its pane
+// title, a heuristic (view-only).
 const SourceTitle = "title"
 
 // OpenCodePane is how an opencode pane resolved: what -list -opencode prints.
@@ -124,8 +124,20 @@ func openCodeSessionArg(argv []string) string {
 // the pane's terminal. false when there is none, or anything needed cannot
 // be read: this is a claim, so doubt claims nothing.
 func openCodeCLI(proc string, root int, tty string, procs map[int]procInfo, children map[int][]int) (pid int, shared, ok bool) {
+	pid, ok = tuiOnTerminal(proc, root, tty, procs, children, func(p procInfo) bool { tui, _ := openCodeTUI(p); return tui })
+	if ok {
+		_, shared = openCodeTUI(procs[pid])
+	}
+	return pid, shared, ok
+}
+
+// tuiOnTerminal is the nearest live process at or below root, breadth-first
+// and bounded, that is a runtime's TUI by its own identity (is) AND whose
+// stdin is tty, the pane's terminal. false when there is none, or anything
+// needed cannot be read: this is a claim, so doubt claims nothing.
+func tuiOnTerminal(proc string, root int, tty string, procs map[int]procInfo, children map[int][]int, is func(procInfo) bool) (pid int, ok bool) {
 	if tty == "" {
-		return 0, false, false
+		return 0, false
 	}
 	queue, seen := []int{root}, map[int]bool{}
 	for len(queue) > 0 && len(seen) < procWalkBound {
@@ -139,14 +151,24 @@ func openCodeCLI(proc string, root int, tty string, procs map[int]procInfo, chil
 		if !ok {
 			continue
 		}
-		if tui, sh := openCodeTUI(info); tui && info.state != "Z" {
+		if info.state != "Z" && is(info) {
 			if fd0, err := os.Readlink(filepath.Join(proc, strconv.Itoa(p), "fd", "0")); err == nil && fd0 == tty {
-				return p, sh, true
+				return p, true
 			}
 		}
 		queue = append(queue, children[p]...)
 	}
-	return 0, false, false
+	return 0, false
+}
+
+// paneTerminal is p's terminal device: what the listing read, else its root
+// process's stdin. "" when neither says.
+func paneTerminal(proc string, p pane) string {
+	if p.TTY != "" {
+		return p.TTY
+	}
+	tty, _ := os.Readlink(filepath.Join(proc, strconv.Itoa(p.PID), "fd", "0"))
+	return tty
 }
 
 // LocatePanes claims each pane whose tree holds an opencode TUI on the pane's
@@ -161,14 +183,7 @@ func (r openCodeRuntime) LocatePanes(panes []pane, procs map[int]procInfo, child
 		r.src.sweepLaunches(r.proc)
 	}
 	for _, p := range panes {
-		tty := p.TTY
-		if tty == "" {
-			var err error
-			if tty, err = os.Readlink(filepath.Join(r.proc, strconv.Itoa(p.PID), "fd", "0")); err != nil {
-				continue
-			}
-		}
-		pid, shared, ok := openCodeCLI(r.proc, p.PID, tty, procs, children)
+		pid, shared, ok := openCodeCLI(r.proc, p.PID, paneTerminal(r.proc, p), procs, children)
 		if !ok {
 			continue
 		}

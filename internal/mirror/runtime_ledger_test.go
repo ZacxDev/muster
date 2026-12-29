@@ -16,7 +16,7 @@ import (
 // runtimeConst reports whether an identifier is one of internal/mirror's
 // names for a runtime: the runtime constants.
 func runtimeConst(name string) bool {
-	return name == "RuntimeClaude" || name == "RuntimeOpenCode"
+	return name == "RuntimeClaude" || name == "RuntimeOpenCode" || name == "RuntimeCodex"
 }
 
 // ledgerScope is the mirror surface the ledger reads: the server and host
@@ -132,9 +132,9 @@ func TestEveryPlaceThatNamesARuntimeIsListed(t *testing.T) {
 		// The chief's stall nudges judge opencode panes — and only those of the
 		// non-Claude runtimes — by the owner's choice (chief_nudge.go).
 		"internal/api/chief_nudge.go nudgeWindowKey ×1",
-		// The queue's per-runtime words: Claude Code's and opencode's (the
-		// opencode API send, docs/design/opencode-first-class.md).
-		"internal/api/send_queue.go (declarations) ×2",
+		// The queue's per-runtime words: Claude Code's, opencode's (the
+		// opencode API send, docs/design/opencode-first-class.md) and Codex's.
+		"internal/api/send_queue.go (declarations) ×3",
 		"internal/api/send_queue.go queueWordsOf ×1",
 		// Session state's "listed without its key" rule (session_state.go): a
 		// pane still running an agent — Claude Code, opencode, or a Claude pane
@@ -167,12 +167,18 @@ func TestEveryPlaceThatNamesARuntimeIsListed(t *testing.T) {
 		// An opencode dispatch's final reply rides only an opencode window: it
 		// is opencode's own wire (outcomes.go), the runtime with no muster tool.
 		"internal/mirror/outcomes.go NormalizeOutcomes ×1",
-		"internal/mirror/runtime.go (declarations) ×4",
+		"internal/mirror/runtime.go (declarations) ×7",
 		"internal/mirror/transcript.go hostConn.claudeWaiting ×1",
 		// (boundTurnError asks RuntimeSpec.TurnErrors now: Claude Code and
 		// opencode both report how a turn ended.)
 		"internal/mirror/wire.go (declarations) ×1",
 		"internal/mirror/wire.go Window.AgentRuntime ×1",
+		// Why a window that is not Claude Code's was closed at once, in its
+		// runtime's words (agentclose.go).
+		"internal/mirrorhost/agentclose.go hostSide.closeAgent ×1",
+		// A Codex pane claimed, and the runtime's name (codex.go).
+		"internal/mirrorhost/codex.go codexRuntime.LocatePanes ×1",
+		"internal/mirrorhost/codex.go codexRuntime.Name ×1",
 		// A tool call from opencode — to the preview tools or muster's — names
 		// its session in opencode's own _meta key, so only an opencode pane's
 		// session can match it (mcpproxy.go, "AN OPENCODE CALLER").

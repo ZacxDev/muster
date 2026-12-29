@@ -11,8 +11,9 @@ import (
 )
 
 // TestTheLatestSessionKeyChecksSpellTheWirePattern: the LATEST migration that
-// writes the four session-key CHECKs (agent_focus, agent_focus_history,
-// session_routes, attention_asks.mirror_session) carries EXACTLY
+// writes the six session-key CHECKs (agent_focus, agent_focus_history,
+// session_routes, attention_asks.mirror_session, and since 0266
+// session_wakes.mirror_session and via_session) carries EXACTLY
 // mirror.SessionKeyPattern, which is built from the runtime table
 // (mirror.RuntimeSpec.KeyPrefix). So a runtime that starts keying its
 // sessions changes the pattern and fails HERE until a new migration writes
@@ -43,8 +44,8 @@ func TestTheLatestSessionKeyChecksSpellTheWirePattern(t *testing.T) {
 		}
 	}
 	quoted := "'" + mirror.SessionKeyPattern + "'"
-	if got := strings.Count(strings.Join(code, "\n"), quoted); got != 4 {
-		t.Fatalf("%s, the latest migration to write the session-key CHECKs, spells mirror.SessionKeyPattern (%s) in %d CHECKs, want 4: a runtime's KeyPrefix changed the pattern without a migration",
+	if got := strings.Count(strings.Join(code, "\n"), quoted); got != 6 {
+		t.Fatalf("%s, the latest migration to write the session-key CHECKs, spells mirror.SessionKeyPattern (%s) in %d CHECKs, want 6: a runtime's KeyPrefix changed the pattern without a migration",
 			latest, mirror.SessionKeyPattern, got)
 	}
 }

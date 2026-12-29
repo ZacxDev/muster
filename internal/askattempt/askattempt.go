@@ -27,6 +27,7 @@ import (
 const (
 	RuntimeClaudeCode = "claude-code"
 	RuntimeOpenCode   = "opencode"
+	RuntimeCodex      = "codex"
 )
 
 // The doors a card is answered from (ask_attempts.door).

@@ -77,14 +77,15 @@ func capabilityOf[T any](b Backend) (T, bool) {
 type ClaudePane struct {
 	// Runtime is the agent CLI in the pane: "" for Claude Code (so every
 	// ClaudePane means what it did before the seam), mirror.RuntimeOpenCode
-	// for opencode. Only a Claude Code pane is ever sent to.
+	// for opencode, mirror.RuntimeCodex for Codex. Only a Claude Code pane is ever sent to.
 	Runtime string
 	// Pane is the tmux pane id (%12): the only input target — never the session
 	// name, which resolves to whatever pane was focused last.
 	Pane string
 	// PID is the Claude Code process.
 	PID int
-	// Transcript is the absolute path of the session's JSONL transcript.
+	// Transcript is the absolute path of the session's JSONL transcript (a
+	// Codex pane's: its session file). "" for an opencode pane.
 	Transcript string
 	// Gen names that transcript: the Claude Code session id. It changes when
 	// the pane's CLI starts another session (/clear, a restart), which is how a
@@ -142,7 +143,8 @@ type ClaudePane struct {
 	// runtimes, and for a host with no OpenCodeSource.
 	OpenCode *OpenCodePane
 	// Note is the line the person reads about the pane (mirror.Window.
-	// AgentNote): for opencode, why it has no view, or what its token needs.
+	// AgentNote): for opencode, why it has no view, or what its token needs;
+	// for Codex, why its session is not known.
 	Note string
 	// Send: the host sends to this pane's session (Gen) through its runtime's
 	// API (mirror.Window.AgentSend): an opencode pane its launcher record
