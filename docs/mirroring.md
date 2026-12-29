@@ -943,7 +943,9 @@ with `--standalone` or `--server` runs on another server and is never matched.
 
 The window opens a **rendered view**: the session's prompts,
 the agent's replies, and each tool call by its name and target (the command,
-the file). It never shows a tool's input or output, nor the model's reasoning.
+the file). Opening a tool's row shows its input and output, cut to the same
+sizes as in a Claude Code view (2 KiB and 4 KiB) and with anything that looks
+like a secret replaced on the host first. The model's reasoning is never shown.
 The view opens with a row naming the session in plain words: "muster started
 this opencode session" for a pane the launcher bound, or "Showing “<its
 title>”" for a pane found by its title. Opening the row says how it was found:

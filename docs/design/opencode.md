@@ -125,8 +125,11 @@ Issuing a token takes two HTTP calls. This is what `opencode pair` does
 - **Messages**: `GET /api/session/{id}/message` (newest first, reversed),
   re-read when the event stream names the session, and every tenth poll
   regardless. Rendered by `opencodehost.Render`: prompts, final text, tool
-  calls by name and target, results by ok/error; never reasoning, a tool's
-  input, or its output.
+  calls with their target and input, results with ok/error and their output (a
+  failure's message first; a file as `[image]` or `[file]`, never its data);
+  never reasoning. Input and output are capped at `cctranscript`'s `MaxInput`
+  and `MaxOutput` and redacted by `redactLines`, as Claude Code's are. The
+  shapes were checked at v2.6.7 (`packages/schema/src/session-message.ts`).
 - **Status**: `session.status` on `GET /api/event`, seeded on each connect
   from `GET /api/session/active`; unknown while the stream is down.
 - **What the person sees when there is no view**: the window's card carries

@@ -19,9 +19,10 @@ import (
 //	                                    = its message's time.created)
 //	assistant reasoning               → nothing: thinking is never drawn
 //	                                    (cctranscript's rule; it may be opaque)
-//	assistant tool, running or later  → tool_call: the tool's NAME and TARGET
-//	                                    (the file, the command), never its input
-//	assistant tool, completed / error → tool_result: ok or not, never its output
+//	assistant tool, running or later  → tool_call: the tool's name, its target
+//	                                    (the file, the command) and its input
+//	assistant tool, completed / error → tool_result: ok or not, and its output
+//	                                    (toolOutput)
 //	assistant finish error            → error
 //	idle, outcome failed              → error; interrupted → notice
 //	synthetic, system, skill, shell,
@@ -117,9 +118,12 @@ func renderAssistant(m Message) []Keyed {
 				continue // streaming: its input is not parsed yet
 			}
 			out = append(out, Keyed{"c:" + c.ID, cctranscript.Event{Kind: cctranscript.KindToolCall, ToolID: id,
-				Tool: cctranscript.Cap(c.Name, 128), Target: target(c.Name, c.State.Input)}})
+				Tool: cctranscript.Cap(c.Name, 128), Target: target(c.Name, c.State.Input),
+				Input: cctranscript.CapInput(string(c.State.Input)), Bytes: len(c.State.Input)}})
 			if c.State.Status != "running" {
-				out = append(out, Keyed{"r:" + c.ID, cctranscript.Event{Kind: cctranscript.KindToolResult, ToolID: id, OK: c.State.Status == "completed"}})
+				text, size := toolOutput(c.State)
+				out = append(out, Keyed{"r:" + c.ID, cctranscript.Event{Kind: cctranscript.KindToolResult, ToolID: id, OK: c.State.Status == "completed",
+					Output: cctranscript.Cap(text, cctranscript.MaxOutput), Bytes: size}})
 			}
 		}
 	}
@@ -127,6 +131,34 @@ func renderAssistant(m Message) []Keyed {
 		out = append(out, Keyed{"e", cctranscript.Event{Kind: cctranscript.KindError, Text: cctranscript.Cap(errorText(m.Error, "The turn failed."), cctranscript.MaxText)}})
 	}
 	return out
+}
+
+// toolOutput is a finished tool call's output as the Claude Code view words
+// one (cctranscript.Block.ResultText) — a failure's message, then its text
+// items, a file as "[image]" or "[file]" — and its uncapped size
+// (Event.Bytes), a file counted as cctranscript.ImageBytes counts an image. A
+// file's data and name are never in the text.
+func toolOutput(st ToolState) (text string, size int) {
+	var out []string
+	if msg := errorText(st.Error, ""); st.Status == "error" && msg != "" {
+		out, size = append(out, msg), len(msg)
+	}
+	for _, c := range st.Content {
+		switch c.Type {
+		case "text":
+			out, size = append(out, c.Text), size+len(c.Text)
+		case "file":
+			label, data := "[file]", ""
+			if strings.HasPrefix(c.Mime, "image/") {
+				label = "[image]"
+				if strings.HasPrefix(c.URI, "data:") {
+					_, data, _ = strings.Cut(c.URI, ",")
+				}
+			}
+			out, size = append(out, label), size+cctranscript.ImageBytes(data)
+		}
+	}
+	return strings.Join(out, "\n"), size
 }
 
 // targetKeys is, per opencode tool, the input field that names what the call
