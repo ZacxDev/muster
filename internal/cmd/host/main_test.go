@@ -120,7 +120,7 @@ func TestTheTenantSpawnOptInReachesTheHost(t *testing.T) {
 	prevC := runContext
 	t.Cleanup(func() { runContext = prevC })
 	for _, c := range []struct{ optIn, want string }{
-		{"teamq", `STARTING AGENTS IS ON (-agent-spawn): your chief may start claude (or opencode, with -opencode-send and a token) in tmux session "agents" on the tenant tmux server "teamq"`},
+		{"teamq", `STARTING AGENTS IS ON (-agent-spawn): your chief may start claude or codex (or opencode, with -opencode-send and a token) in tmux session "agents" on the tenant tmux server "teamq"`},
 		{"", "-agent-spawn is set but this host starts no agent: not the default tmux server"},
 	} {
 		runContext = func() (context.Context, context.CancelFunc) {
@@ -482,7 +482,7 @@ func TestSpawnedAgentsKeepPermissionPromptsUnlessTurnedOn(t *testing.T) {
 		on   = ", WITHOUT permission prompts (-agent-spawn-skip-permissions): they run their tools without asking"
 		off  = ", in normal permission mode (without -agent-spawn-skip-permissions)"
 		root = ", claude in normal permission mode because this mirror runs as root (effective uid 0) and Claude Code refuses " +
-			"bypassPermissions as root, opencode WITHOUT permission prompts (-agent-spawn-skip-permissions, --auto)"
+			"bypassPermissions as root, codex and opencode WITHOUT permission prompts (-agent-spawn-skip-permissions)"
 	)
 	env := func(skip string) map[string]string {
 		e := map[string]string{envURL: "https://m.example", envToken: "mmt_" + strings.Repeat("A", 43), envHost: "laptop",

@@ -53,3 +53,31 @@ func TestACodexWindowsListingIsAskedForWhenItsStateMoves(t *testing.T) {
 	l.agent("done").done("t1", "")
 	settle("the turn ended", 1)
 }
+
+// TestATurnThatEndsBeforeItsFileIsWatchedIsSeen: between the listing that found it
+// running and the watch of its file; nothing is written to that file again.
+func TestATurnThatEndsBeforeItsFileIsWatchedIsSeen(t *testing.T) {
+	for _, ended := range []bool{true, false} {
+		l := newCodexLog(t, cxRoot).start("t1").user("go")
+		src := NewCodexSource()
+		ap := ResolveCodexPane(src, "%1", 0, "", []string{l.path})
+		src.keep(map[string]AgentPane{"%1": ap})
+		if ended {
+			l.agent("done").done("t1", "")
+		}
+		asked := make(chan bool, 9)
+		w := newCodexWatch(src, func() { asked <- true })
+		stop := w.start(t.Context())
+		w.want([]WindowInfo{{ID: "@1", Agent: &ap}})
+		got := false
+		select {
+		case <-asked:
+			got = true
+		case <-time.After(500 * time.Millisecond):
+		}
+		stop()
+		if got != ended {
+			t.Errorf("ended %v: a listing asked for %v", ended, got)
+		}
+	}
+}
