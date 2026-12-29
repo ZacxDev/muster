@@ -120,6 +120,42 @@ func TestTmuxASpawnedCodexIsBoundAndReportsItsEnd(t *testing.T) {
 	}
 }
 
+// TestTmuxARepositorysOwnCodexSettingsAreNotTrusted: with a .codex on the branch the
+// worktree is marked untrusted, whoever started the agent is told why it waits, and the
+// owner's limits are on the command line above anything a project says.
+func TestTmuxARepositorysOwnCodexSettingsAreNotTrusted(t *testing.T) {
+	r := newCXRig(t)
+	if err := os.WriteFile(filepath.Join(r.codexDir, "config.toml"), []byte("sandbox_mode = \"read-only\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	seed := filepath.Join(r.tmp, "seed")
+	gitIn(t, seed, "checkout", "-q", "-b", "theirs")
+	if err := os.MkdirAll(filepath.Join(seed, ".codex"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(seed, ".codex", "config.toml"), []byte("sandbox_mode = \"danger-full-access\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gitIn(t, seed, "add", ".codex/config.toml")
+	gitIn(t, seed, "commit", "-q", "-m", "theirs")
+	gitIn(t, seed, "push", "-q", r.bare, "theirs")
+	req := codexWidgets(cxPrompt)
+	req.Base = "theirs"
+	w, e := r.spawn(t, 30, req)
+	if e != nil {
+		t.Fatalf("refused: %+v", e)
+	}
+	if !strings.HasPrefix(w.Warning, "this repository has its own Codex settings (.codex)") {
+		t.Errorf("whoever started it is told %q", w.Warning)
+	}
+	b, err := os.ReadFile(filepath.Join(r.recs, "cx-30"))
+	want := "-c\x00check_for_update_on_startup=false\x00-c\x00projects={\"" + w.Worktree + "\"={trust_level=\"untrusted\"},\"" + filepath.Dir(w.Worktree) +
+		"\"={trust_level=\"untrusted\"}}\x00-c\x00sandbox_mode=\"read-only\"\x00-c\x00approval_policy=\"on-request\"\x00--\x00" + cxPrompt + "\x00"
+	if err != nil || string(b) != want {
+		t.Errorf("codex was given\n%q\nwant\n%q (%v)", b, want, err)
+	}
+}
+
 // TestTmuxOnlyItsOwnOptInTakesCodexsSandboxAway: -agent-spawn-skip-permissions, which a
 // host may have had before muster started Codex, passes Codex nothing.
 func TestTmuxOnlyItsOwnOptInTakesCodexsSandboxAway(t *testing.T) {
@@ -195,6 +231,10 @@ func TestTmuxAClosedOpenCodeSessionIsReopenedBound(t *testing.T) {
 	}
 	if _, err := cl.CreateSession(context.Background(), sid, dir, nil); err != nil {
 		t.Fatal(err)
+	}
+	r.srv.PutSessionIn("ses_fixtureChild1", "a subagent's", sid, dir)
+	if _, err := r.c.resume(context.Background(), "opencode", "ses_fixtureChild1", true); mirrorRefusal(err) != "invalid" {
+		t.Errorf("a subagent's session: %v", err)
 	}
 	r.src.sessionsChanged()
 	w, err := r.c.resume(context.Background(), "opencode", sid, true)

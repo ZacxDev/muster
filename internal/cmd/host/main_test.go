@@ -479,7 +479,7 @@ func TestSpawnedAgentsKeepPermissionPromptsUnlessTurnedOn(t *testing.T) {
 	prevE := geteuid
 	t.Cleanup(func() { geteuid = prevE })
 	const (
-		kept = "; codex with the approvals and sandbox of your own Codex settings (without -agent-spawn-codex-no-sandbox)"
+		kept = "; codex with the approvals and sandbox of your own Codex config.toml or Codex's defaults, never a repository's (without -agent-spawn-codex-no-sandbox)"
 		bare = "; codex WITHOUT approvals and WITHOUT its sandbox (-agent-spawn-codex-no-sandbox)"
 		on   = ", claude and opencode WITHOUT permission prompts (-agent-spawn-skip-permissions): they run their tools without asking"
 		off  = ", in normal permission mode (without -agent-spawn-skip-permissions)"

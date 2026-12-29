@@ -6,6 +6,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -30,22 +32,125 @@ import (
 // codexBypass is the permission word of a Codex spawn
 // (-agent-spawn-codex-no-sandbox, OFF by default, and never implied by
 // -agent-spawn-skip-permissions): Codex's own flag for no approval and no sandbox.
-// 🔴 WITHOUT THE OPT-IN NEITHER IT NOR ANY OTHER sandbox or approval word is passed:
-// the run has what the owner's own Codex configuration says.
+// 🔴 WITHOUT THE OPT-IN the run has what the owner's own Codex configuration says, or
+// Codex's defaults (codexLimits), and nothing a repository says (codexTrust).
 const codexBypass = "--dangerously-bypass-approvals-and-sandbox"
 
 // codexNoUpdateScreen keeps "Update available", which waits for a key, from standing
 // between the window and its first prompt.
 var codexNoUpdateScreen = []string{"-c", "check_for_update_on_startup=false"}
 
-// codexTrust is the words that trust directory dir for ONE run, so that Codex does
-// not ask at its trust screen. dir is checked against hostWordRE, so it holds nothing
-// TOML would read as the end of the string.
+// 🔴 WHAT TRUST LETS IN. In a trusted directory Codex reads .codex there and in every
+// directory above it up to the repository's root: configuration laid over the owner's
+// (sandbox_mode, approval_policy, permission profiles, mcp_servers, whose commands it
+// runs at once), hooks and command rules. That is the repository's word, or a
+// contributor's whose branch is checked out, so muster trusts no directory that has a
+// .codex. It does not ask what is in one: a setting Codex adds later counts too.
+//
+// Untrusted is said outright, not left out, because a worktree without its own entry
+// has the trust the owner gave the repository. Codex then waits at its "Folder access"
+// screen, and opened there it reads none of it, nor AGENTS.md. No flag of 0.180.0 opens
+// an interactive session past that screen, so a directory without .codex is trusted at
+// a start: that lets in AGENTS.md and nothing else.
+
+// codexProjectDir is the directory Codex reads a repository's own settings from.
+const codexProjectDir = ".codex"
+
+// codexAsksFirst tells whoever started the agent why it waits.
+const codexAsksFirst = "this repository has its own Codex settings (" + codexProjectDir + "), which can start commands and lift Codex's limits, " +
+	"so muster does not trust them: Codex waits in its window until you open the folder there, restricted"
+
+// codexTrust is the words that give each of dirs a trust level for ONE run. Each is
+// checked against hostWordRE, so it holds nothing TOML would read as the end of the
+// string.
 //
 // Measured on 0.180.0 with a dot in the path: this form is taken, and nothing is
 // written to config.toml; the dotted one (projects."<dir>".trust_level) is not.
-func codexTrust(dir string) []string {
-	return []string{"-c", `projects={"` + dir + `"={trust_level="trusted"}}`}
+func codexTrust(level string, dirs ...string) []string {
+	var es []string
+	for _, d := range dirs {
+		es = append(es, `"`+d+`"={trust_level="`+level+`"}`)
+	}
+	return []string{"-c", "projects={" + strings.Join(es, ",") + "}"}
+}
+
+// codexProject is the directories Codex may read a project's settings from when it
+// runs in cwd, somewhere below root (excluded), and whether one has any. cwd is walked
+// as written and as resolved: Codex matches either. What cannot be read counts as
+// having some.
+func codexProject(root, cwd string) (dirs []string, has bool) {
+	for _, d := range []string{filepath.Clean(cwd), realOrClean(cwd)} {
+		for ; ; d = filepath.Dir(d) {
+			if !slices.Contains(dirs, d) {
+				dirs = append(dirs, d)
+				if _, err := os.Lstat(filepath.Join(d, codexProjectDir)); !errors.Is(err, os.ErrNotExist) {
+					has = true
+				}
+			}
+			if up := filepath.Dir(d); up == d || up == root || !pathWithin(up, root) {
+				break
+			}
+		}
+	}
+	return dirs, has
+}
+
+// codexSystemDir holds the machine's own Codex configuration.
+const codexSystemDir = "/etc/codex"
+
+var (
+	codexSandboxLine  = regexp.MustCompile(`^\s*sandbox_mode\s*=\s*"(read-only|workspace-write)"\s*(#.*)?$`)
+	codexApprovalLine = regexp.MustCompile(`^\s*approval_policy\s*=\s*"(on-request)"\s*(#.*)?$`)
+)
+
+// codexLimits is the words that put the owner's sandbox and approval setting (home's
+// config.toml), or Codex's default for one they left unset, above any configuration a
+// project has. 🔴 NEVER LOOSER THAN THE OWNER'S: only a plain top-level line muster can
+// read for certain is repeated, and only a setting named nowhere gets its default. For
+// anything else (a profile, permissions, a machine's own configuration, no file) no
+// word is passed, and Codex reads the owner's configuration itself.
+func codexLimits(home, system string) []string {
+	if _, err := os.Lstat(system); !errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	b, err := os.ReadFile(filepath.Join(home, "config.toml"))
+	if err != nil {
+		return nil
+	}
+	var lines []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if l = strings.TrimSuffix(l, "\r"); !strings.HasPrefix(strings.TrimSpace(l), "#") {
+			lines = append(lines, l)
+		}
+	}
+	text := strings.Join(lines, "\n")
+	if strings.Contains(text, "permission") || strings.Contains(text, "profile") {
+		return nil
+	}
+	var out []string
+	for _, k := range []struct {
+		key, unset string
+		line       *regexp.Regexp
+	}{{"sandbox_mode", "workspace-write", codexSandboxLine}, {"approval_policy", "on-request", codexApprovalLine}} {
+		v := ""
+		switch strings.Count(text, k.key) {
+		case 0:
+			v = k.unset
+		case 1:
+			for _, l := range lines {
+				if strings.HasPrefix(strings.TrimSpace(l), "[") {
+					break // a table's own key
+				}
+				if m := k.line.FindStringSubmatch(l); m != nil {
+					v = m[1]
+				}
+			}
+		}
+		if v != "" {
+			out = append(out, "-c", k.key+`="`+v+`"`)
+		}
+	}
+	return out
 }
 
 // codexToolsUnasked are the muster tools a started Codex runs without asking at its
@@ -81,14 +186,17 @@ func codexMCP(ep *spawnMCPEndpoint) ([]string, error) {
 
 // codexSpawnArgv is the argv a started Codex window runs: claudeWrapper reads the
 // prompt from promptFile and appends it after `--`, so the prompt is never an option
-// nor a subcommand. mcp is codexMCP's words.
-func codexSpawnArgv(shell, promptFile, bin, dir string, mcp []string, noSandbox bool) []string {
+// nor a subcommand. mcp is codexMCP's words, trust codexTrust's, limits codexLimits's,
+// which the opt-in replaces.
+func codexSpawnArgv(shell, promptFile, bin string, trust, mcp, limits []string, noSandbox bool) []string {
 	argv := []string{shell, "-l", "-c", claudeWrapper, shell, promptFile, bin}
 	argv = append(argv, codexNoUpdateScreen...)
-	argv = append(argv, codexTrust(dir)...)
+	argv = append(argv, trust...)
 	argv = append(argv, mcp...)
 	if noSandbox {
 		argv = append(argv, codexBypass)
+	} else {
+		argv = append(argv, limits...)
 	}
 	return append(argv, "--")
 }

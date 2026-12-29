@@ -1318,6 +1318,9 @@ func (h *hostSide) agentSpawn(m mirror.Msg) {
 		ans.Spawned = &w
 	case errors.As(err, &e):
 		ans.Refusal, ans.Error = e.code, e.detail
+		if e.code == mirror.SpawnNotListed {
+			ans.Spawned = &w // the window is there, and only this names it
+		}
 	default:
 		ans.Refusal, ans.Error = mirror.SpawnFailed, err.Error()
 	}
@@ -1802,7 +1805,13 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 	}
 	argv := spawnArgv(shell, promptFile, bin, sid, mcp, offCtx, opencode, ocBin, sc.spawnSkips(opencode), launcherArgs...)
 	if codex {
-		argv = codexSpawnArgv(shell, promptFile, bin, dir, codexTools, sc.CodexNoSandbox)
+		trust := codexTrust("trusted", dir)
+		// Read as late as can be: what is checked out here is what Codex would load.
+		if dirs, has := codexProject(c.spawnDir(), dir); has {
+			trust = codexTrust("untrusted", dirs...)
+			warning = strings.TrimPrefix(warning+"; "+codexAsksFirst, "; ")
+		}
+		argv = codexSpawnArgv(shell, promptFile, bin, trust, codexTools, codexLimits(c.codexHome(), codexSystemDir), sc.CodexNoSandbox)
 	}
 	if tokenFile != "" {
 		if argv, err = withContentTokenFile(argv, tokenFile); err != nil {

@@ -1972,7 +1972,8 @@ sessions an hour.
 | **runs** | `codex -c check_for_update_on_startup=false resume <id>` | `muster-mirror opencode -s <id>`, so muster can [send to it](#sending-to-opencode) |
 
 In a directory you never told Codex to trust, the window stops at Codex's question, and
-the mail goes to your chief. An older muster-mirror resumes Claude Code sessions only,
+the mail goes to your chief. So does a worktree muster started an agent in, when what
+is checked out there has [Codex settings of its own](#a-repository-with-its-own-codex-settings). An older muster-mirror resumes Claude Code sessions only,
 and is not asked for others.
 
 The window gets **your login environment, not muster-mirror's.** tmux gives a
@@ -2013,7 +2014,7 @@ with no repository starts in a private scratch directory with `-agent-spawn` alo
 | `-claude-path` | `MUSTER_MIRROR_CLAUDE_PATH` | (the tmux server's PATH) | the absolute path of the `claude` a spawn runs, when the tmux server's PATH does not reach it |
 | `-agent-spawn-log` | `MUSTER_MIRROR_AGENT_SPAWN_LOG` | `$XDG_STATE_HOME/muster-mirror/agent-spawn.jsonl` | the append-only audit log |
 | `-agent-spawn-skip-permissions` | `MUSTER_MIRROR_AGENT_SPAWN_SKIP_PERMISSIONS` | **off** | opt-in: start each spawned agent **without permission prompts** ([below](#permission-prompts-in-a-spawned-agent)). Unset, each starts in its normal permission mode; set it (env `1` or `true`) to skip them, for Claude Code and opencode; a value that is not a bool stops the daemon |
-| `-agent-spawn-codex-no-sandbox` | `MUSTER_MIRROR_AGENT_SPAWN_CODEX_NO_SANDBOX` | **off** | opt-in: start each spawned Codex with no approvals **and no sandbox** ([below](#permission-prompts-in-a-spawned-agent)). Unset, it has what your own Codex settings say |
+| `-agent-spawn-codex-no-sandbox` | `MUSTER_MIRROR_AGENT_SPAWN_CODEX_NO_SANDBOX` | **off** | opt-in: start each spawned Codex with no approvals **and no sandbox** ([below](#permission-prompts-in-a-spawned-agent)). Unset, it has the approvals and sandbox of your own `config.toml`, or Codex's defaults |
 
 **What the host decides, whatever muster sends.** muster names a runtime, a
 repository, a base branch, the prompt and a display name. The host:
@@ -2090,7 +2091,7 @@ repository, a base branch, the prompt and a display name. The host:
   --permission-mode bypassPermissions -- <prompt>`). An opencode window runs
   `muster-mirror opencode --opencode-bin <opencode> -s <session>` (with
   `--auto` when the setting is on). A Codex window, `cx-<dispatch>-<slug>`, gets the
-  prompt the same way and runs your own Codex settings, with this mirror's muster
+  prompt the same way and runs with your own Codex settings, not the repository's, and with this mirror's muster
   tools when `-mcp-listen` is on. Those that ask you something or say what it is doing
   run without a question at its terminal; any other tool follows your Codex settings.
   A prompt that looks like it holds a password or a key is refused, as every message to
@@ -2172,7 +2173,7 @@ authority on muster without your phone: see below.
 | runtime | by default | with `-agent-spawn-skip-permissions` |
 |---|---|---|
 | Claude Code | normal permission mode: each tool use your settings do not allow waits for you in the Terminal view | `--permission-mode bypassPermissions` (Claude Code's own flag, the same mode as `--dangerously-skip-permissions`) |
-| Codex | what your own Codex settings say (`approval_policy`, `sandbox_mode`): muster passes neither. An approval waits in the window, and [in muster](#approving-codexs-commands-from-muster) with the hook | the same: this setting leaves Codex alone, because Codex's flag would take away its sandbox too. That is its own opt-in, `-agent-spawn-codex-no-sandbox` (below) |
+| Codex | the `approval_policy` and `sandbox_mode` of your own `config.toml`, or Codex's defaults (`on-request`, `workspace-write`); never the repository's ([below](#a-repository-with-its-own-codex-settings)). An approval waits in the window, and [in muster](#approving-codexs-commands-from-muster) with the hook | the same: this setting leaves Codex alone, because Codex's flag would take away its sandbox too. That is its own opt-in, `-agent-spawn-codex-no-sandbox` (below) |
 | opencode | opencode's own default: it already runs without asking unless a rule of yours says `ask`, and such an ask reaches the [Attention view](attention.md) | `--auto` ("Auto-approve permissions that are not explicitly denied", `opencode --help`): your `deny` rules still hold, your `ask` rules are approved. ⚠ Unverified against a live opencode: that the TUI's `--auto` also approves asks raised by a prompt muster posted through the API (the launcher passes the flag on; `internal/cmd/host/opencode_launch.go`) |
 
 - **Turning it on.** Start the mirror with `-agent-spawn-skip-permissions`, or
@@ -2187,6 +2188,19 @@ authority on muster without your phone: see below.
   `-agent-spawn-skip-permissions` on when it began to start Codex keeps Codex's
   approvals and sandbox: you see each approval wait for you, and the daemon's
   startup line says which of the two is in force.
+- <a id="a-repository-with-its-own-codex-settings"></a>**A repository with its own
+  Codex settings.** In a folder it trusts, Codex takes settings from `.codex` there:
+  they can lift its sandbox and approvals, and start commands. On a contributor's
+  branch they are the contributor's. So a worktree with a `.codex` anywhere Codex
+  would read it is started as **untrusted**, even if you trust the repository, and
+  Codex waits at *Folder access* in its window until you choose **Open restricted**.
+  It then runs without that `.codex`, and also without the repository's `AGENTS.md`.
+  Your chief is told why it waits. Any other worktree starts at once. ⚠ muster looks
+  when Codex starts: `/new` typed later, after such a branch was checked out, starts
+  the commands its `.codex` names, though your sandbox and approvals still hold.
+  ⚠ muster reads the `config.toml` in the `CODEX_HOME` of `muster-mirror` itself: if
+  your shell sets another, give `muster-mirror` the same. With profiles, permissions
+  or a machine-wide configuration, it leaves your settings to Codex to read.
 - **What the agent and your chief are told.** The host says in its hello
   whether it skips permissions, and muster words the spawned agent's first
   message and the chief's answer by it: "You run without permission prompts …"
