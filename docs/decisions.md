@@ -241,6 +241,34 @@ to a routed request became a phone confirmation.
   (`routeReplySpared`, `internal/api/host_stepup.go`), which holds both this
   rule and the older one for a machine that only starts agents and runs none.
 
+## The chief may send a task to the session it judges is on it, with no tap
+
+A message or a task used to reach a session only when an exact identifier named
+one, after routing by similar words had sent a review follow-up to the wrong
+session. People write most tasks in plain words, so every one of those came to the
+owner instead. The owner asked for the chief to place new tasks by itself. So, for
+a task that nothing exact places, the chief picks the session, **and the paste
+tells that session to take the task on if it is its own work**. With a Claude Code
+or a model-API chief nobody taps anything in between.
+
+- **What that accepts.** Text a tracker holds, which someone else may have
+  written, can start work in one of the owner's own sessions, on a model's
+  judgement.
+- **What bounds it.** The session runs under the permissions it already had, and
+  is told the message grants none and to ask before anything destructive. It gets
+  the stored task, fenced as data, and must first check that the task is its own.
+  muster chooses which sessions can be named, from the owner's own online ones,
+  and checks the pick again. A gated, claimed or agent-held task, and one that
+  refers to a pull request, is never judged. One judged route per task event. A
+  task handed back or not answered goes to the owner, with what the session said.
+  Every route, with its reason, is on the task's page and in the audit log.
+- **A Codex chief still asks** before it hands over any task, as it does before
+  everything it does for its owner.
+- **Not taken: asking the owner to confirm each judged route.** That is the card
+  the owner asked to be rid of.
+
+[plugins.md](plugins.md#when-the-chief-judges).
+
 ## Step-up: twelve hours, per browser session
 
 Typing into a mirrored session can run commands on a host, so it needs a recent

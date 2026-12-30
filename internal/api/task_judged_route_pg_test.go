@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
 	"strconv"
@@ -31,7 +32,7 @@ import (
 // The task as a person writes one: no pull request, branch or repository.
 const (
 	judTitle = "Personal keys for the second cluster"
-	judBody  = "Please set up personal keys for the second cluster, the same way as on the first one, so that each of us signs in as ourselves and not with the shared key."
+	judBody  = "Please set up personal keys for the second cluster, the same way as on the first one, so that each of us signs in as ourselves and not with the shared key. Open a PR when it is done."
 	judWhy   = "It is setting up sign-in on the clusters and did the first one."
 )
 
@@ -45,8 +46,10 @@ const (
 type judgeFixture struct {
 	*triageFixture
 	door string // the mirror token of the owner's host
-	// turn, when set, is what the chief does in its turn (its message).
-	turn func(message string)
+	// turn, when set, is what the chief does in its turn (its message); turnErr
+	// what the turn then ends with.
+	turn    func(message string)
+	turnErr error
 }
 
 func newJudgeFixture(t *testing.T) *judgeFixture {
@@ -60,7 +63,11 @@ func newJudgeFixture(t *testing.T) *judgeFixture {
 			if f.turn != nil {
 				f.turn(message)
 			}
-			return f.turns.turn(ctx, a, key, message, emit)
+			out, err := f.turns.turn(ctx, a, key, message, emit)
+			if f.turnErr != nil {
+				err = f.turnErr
+			}
+			return out, err
 		}})
 	if err != nil {
 		t.Fatal(err)
@@ -127,6 +134,14 @@ func (f *judgeFixture) reply(t *testing.T, sid string, args map[string]any) (str
 		t.Fatalf("/mirror/mcp: %d %s", w.Code, w.Body)
 	}
 	return toolText(t, &r)
+}
+
+// pasteSent records route r's paste as made a day ago.
+func (f *judgeFixture) pasteSent(t *testing.T, r plugins.TaskRoute) {
+	t.Helper()
+	if _, err := f.pool.Exec(f.asOwner, `UPDATE send_queue SET state = 'sent', claimed_at = now() - interval '1 day', finished_at = now() - interval '1 day' WHERE id = $1`, *r.SendQueueID); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func (f *judgeFixture) sweep(t *testing.T) {
@@ -213,8 +228,12 @@ func TestAPlainTaskIsJudgedByTheChiefAndAnsweredOnTheTask(t *testing.T) {
 	if b, ok := plugins.ParseRoutedBlock(body); !ok || b.TaskID != id || b.Via != plugins.RoutedViaChief || b.Subject != judTitle {
 		t.Errorf("the paste does not read back as the chief's task: %+v %v", b, ok)
 	}
-	if got := f.page(t, id); !strings.HasSuffix(got, " | "+judWhy+" | Waiting for it to answer.") {
-		t.Errorf("the task's page while it waits: %q", got)
+	if got := f.page(t, id); !strings.HasSuffix(got, " | "+judWhy+" | Waiting for that session to be free. It has not seen the task yet.") {
+		t.Errorf("the task's page while the paste is queued: %q", got)
+	}
+	f.pasteSent(t, r)
+	if got := f.page(t, id); !strings.HasSuffix(got, " | Waiting for it to answer.") {
+		t.Errorf("the task's page once pasted: %q", got)
 	}
 
 	if text, isErr := f.reply(t, routeSID, map[string]any{"route_id": r.RouteID, "body": "Mine: I am doing it the way I did the first."}); isErr {
@@ -260,6 +279,12 @@ func TestADeclinedTaskGoesToItsOwnerOnceAndIsNotGuessedAgain(t *testing.T) {
 	}
 	if n := f.turns.count(); n != 1 {
 		t.Fatalf("the chief took %d turns; a declined task needs no second one", n)
+	}
+	// The session's words are on the owner's card, never loose in the chief's chat.
+	var told, quoted int
+	if err := f.pool.QueryRow(f.asOwner, `SELECT count(*) FILTER (WHERE content LIKE '%said it is not its work. muster put the task in front of your owner%'),
+		count(*) FILTER (WHERE content LIKE '%' || $2 || '%') FROM chat_messages WHERE agent_id = $1`, f.chief.ID, words).Scan(&told, &quoted); err != nil || told != 1 || quoted != 0 {
+		t.Fatalf("the chief's chat: told %d time(s), the session's words %d time(s) (%v)", told, quoted, err)
 	}
 	if out := f.judge(id, triSID2, "Maybe this one."); refusedAs(out) != RefusedJudgedOnce {
 		t.Fatalf("a second judged route on the same event: %s", out)
@@ -320,9 +345,7 @@ func TestAnUnansweredJudgedTaskGoesToItsOwnerOnce(t *testing.T) {
 			f := newJudgeFixture(t)
 			id, r := f.judged(t)
 			if c.pasted {
-				if _, err := f.pool.Exec(f.asOwner, `UPDATE send_queue SET state = 'sent', claimed_at = now() - interval '1 day', finished_at = now() - interval '1 day' WHERE id = $1`, *r.SendQueueID); err != nil {
-					t.Fatal(err)
-				}
+				f.pasteSent(t, r)
 			}
 			pastDeadline(t, r.RouteID)
 			f.sweep(t)
@@ -339,6 +362,12 @@ func TestAnUnansweredJudgedTaskGoesToItsOwnerOnce(t *testing.T) {
 			if out := f.judge(id, triSID2, "Another guess."); refusedAs(out) != RefusedJudgedOnce {
 				t.Fatalf("a second guess: %s", out)
 			}
+			// A later event: a session that had the task and did not answer is not
+			// offered it again; one that never saw it is.
+			f.renotify(t, id, "upstream: assigned to you again")
+			if got := strings.Contains(f.turns.sent[len(f.turns.sent)-1], "| mirror:"+routeSID+" — "); f.turns.count() != 2 || got == c.pasted {
+				t.Fatalf("%d turns, the session listed again: %v; pasted: %v", f.turns.count(), got, c.pasted)
+			}
 		})
 	}
 }
@@ -349,9 +378,7 @@ func TestAnUnansweredJudgedTaskGoesToItsOwnerOnce(t *testing.T) {
 func TestAClaimedTaskRaisesNoCardWhenItsJudgedRouteTimesOut(t *testing.T) {
 	f := newJudgeFixture(t)
 	id, r := f.judged(t)
-	if _, err := f.pool.Exec(f.asOwner, `UPDATE send_queue SET state = 'sent', claimed_at = now() - interval '1 day', finished_at = now() - interval '1 day' WHERE id = $1`, *r.SendQueueID); err != nil {
-		t.Fatal(err)
-	}
+	f.pasteSent(t, r)
 	if _, _, err := f.notes.LinkSession(f.asOwner, id, notes.SessionLink{SessionID: routeSID, Role: notes.RoleWorked, Host: "tower"}, false); err != nil {
 		t.Fatal(err)
 	}
@@ -402,6 +429,264 @@ func TestATaskTheChiefMayNotJudgeIsNeverJudged(t *testing.T) {
 				t.Fatalf("it was routed: %+v", rs)
 			}
 		})
+	}
+}
+
+// TestATaskASessionTookStaysThatSessions: once a session answered a judged route,
+// a later event goes to it, with no chief turn and nobody else offered; while it
+// is closed the owner decides; once it hands the task back, it is out.
+func TestATaskASessionTookStaysThatSessions(t *testing.T) {
+	f := newJudgeFixture(t)
+	id, r := f.judged(t)
+	if text, isErr := f.reply(t, routeSID, map[string]any{"route_id": r.RouteID, "body": "Mine, on it."}); isErr {
+		t.Fatal(text)
+	}
+	f.renotify(t, id, "upstream: assigned to you again")
+	rs := f.routes(t, id)
+	if len(rs) != 2 || rs[0].TargetKey != routeSID || rs[0].Judged() || f.turns.count() != 1 {
+		t.Fatalf("a later event: %d turns, routes %+v", f.turns.count(), rs)
+	}
+	if text, isErr := f.reply(t, routeSID, map[string]any{"route_id": rs[0].RouteID, "body": "Still mine."}); isErr {
+		t.Fatal(text)
+	}
+
+	f.mirror.set(func(m *routeMirror) { m.claudeSession = strangerSID }) // routeSID's window is gone
+	f.renotify(t, id, "upstream: assigned to you a third time")
+	if asks := f.asksAbout(t, id); len(asks) != 1 || f.turns.count() != 1 || len(f.routes(t, id)) != 2 {
+		t.Fatalf("while its session is closed: %d turns, asks %+v", f.turns.count(), asks)
+	}
+	if out := f.judge(id, triSID2, "Maybe this one."); refusedAs(out) != RefusedNoExactTarget {
+		t.Fatalf("another session while it is closed: %s", out)
+	}
+	if _, err := f.srv.ext.Attention.Cancel(f.asOwner, f.asksAbout(t, id)[0].ID); err != nil {
+		t.Fatal(err)
+	}
+
+	f.mirror.set(func(m *routeMirror) { m.claudeSession = "" })
+	f.renotify(t, id, "upstream: assigned to you a fourth time")
+	rs = f.routes(t, id)
+	if text, isErr := f.reply(t, routeSID, map[string]any{"route_id": rs[0].RouteID, "decline": true, "body": "Not any more."}); isErr {
+		t.Fatal(text)
+	}
+	f.renotify(t, id, "upstream: assigned to you a fifth time")
+	if n := f.turns.count(); n != 2 || strings.Contains(f.turns.sent[1], "| mirror:"+routeSID+" — ") || !strings.Contains(f.turns.sent[1], "| mirror:"+triSID2+" — ") {
+		t.Fatalf("after it handed the task back: %d turns\n%s", n, f.turns.sent[len(f.turns.sent)-1])
+	}
+}
+
+// TestASecondEventWhileASessionHasTheTaskChangesNothing: no chief turn, no card,
+// no second route, and the event is settled. The chief's own card for it, from a
+// turn already under way, is not raised either.
+func TestASecondEventWhileASessionHasTheTaskChangesNothing(t *testing.T) {
+	f := newJudgeFixture(t)
+	id, _ := f.judged(t)
+	f.renotify(t, id, "upstream: assigned to you again")
+	m, err := f.eventOf(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f.turns.count() != 1 || len(f.routes(t, id)) != 1 || len(f.asksAbout(t, id)) != 0 || m.SettleReason == nil ||
+		!strings.Contains(*m.SettleReason, "already with one of your owner's sessions") {
+		t.Fatalf("%d turns, %d routes, %d cards, settled %v", f.turns.count(), len(f.routes(t, id)), len(f.asksAbout(t, id)), m.SettleReason)
+	}
+	out := f.call(f.chief, taskRouteAttentionTool, map[string]any{"task_id": id, "note": "Nobody has it."})
+	if toolRefused(out) || !strings.Contains(out, `"already_routed":true`) || len(f.asksAbout(t, id)) != 0 {
+		t.Fatalf("the chief's card for a task in hand: %s", out)
+	}
+	if out := f.call(f.chief, taskRouteAttentionTool, map[string]any{"task_id": id, "note": "n", "question": "Which region?"}); toolRefused(out) || len(f.asksAbout(t, id)) != 1 {
+		t.Fatalf("CONTROL: a question about it: %s", out)
+	}
+	if items := f.taskItems(t); len(items) != 0 {
+		t.Fatalf("still a task to route: %+v", items)
+	}
+}
+
+// TestATaskTheChiefDoesNothingWithIsTheOwnersOnce: the chief's turn ends with no
+// route, forward, start or card, whatever the reason. The owner gets one card, by
+// the chief's own path (which notifies), however often the sweep looks.
+func TestATaskTheChiefDoesNothingWithIsTheOwnersOnce(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		setup func(f *judgeFixture)
+	}{
+		{"it answers and does nothing", func(*judgeFixture) {}},
+		{"its pick is refused", func(f *judgeFixture) {
+			f.turn = func(string) {
+				id, _ := f.lastTask()
+				f.judge(id, "5e55a1d0-0000-4000-8000-00000000f0f0", judWhy)
+			}
+		}},
+		{"its turn fails", func(f *judgeFixture) { f.turnErr = errors.New("cut off mid-turn") }},
+		{"the Compose chief, which has no card tool", func(f *judgeFixture) { f.srv.ext.ComposeChief = &ComposeChief{} }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newJudgeFixture(t)
+			c.setup(f)
+			id, _ := f.assign(t, judTitle, judBody, false, 0)
+			f.srv.sweepUnansweredTasks(context.Background())
+			f.srv.sweepUnansweredTasks(context.Background())
+			asks := f.asksAbout(t, id)
+			if f.turns.count() != 1 || len(asks) != 1 || asks[0].Asker.AgentID != f.chief.ID ||
+				!strings.HasPrefix(asks[0].Question, "Task #"+strconv.FormatInt(id, 10)+" needs you: "+judTitle) || !strings.Contains(asks[0].Question, taskNoAnswerNote) {
+				t.Fatalf("%d turns; the owner's cards: %+v", f.turns.count(), asks)
+			}
+			if items := f.taskItems(t); len(items) != 0 {
+				t.Fatalf("also listed as a task to route: %+v", items)
+			}
+			// Answered or dismissed, it does not come back.
+			if _, err := f.srv.ext.Attention.Cancel(f.asOwner, asks[0].ID); err != nil {
+				t.Fatal(err)
+			}
+			f.srv.sweepUnansweredTasks(context.Background())
+			if asks := f.asksAbout(t, id); len(asks) != 0 {
+				t.Fatalf("carded again: %+v", asks)
+			}
+		})
+	}
+}
+
+// TestATaskPlacedInTheChiefsTurnGetsNoSecondCard: a task the chief routed, carded
+// itself, or that a session claimed meanwhile is left as it is.
+func TestATaskPlacedInTheChiefsTurnGetsNoSecondCard(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		do   func(t *testing.T, f *judgeFixture, id int64)
+		want int
+	}{
+		{"routed", func(_ *testing.T, f *judgeFixture, id int64) { f.judge(id, routeSID, judWhy) }, 0},
+		{"carded by the chief", func(_ *testing.T, f *judgeFixture, id int64) {
+			f.call(f.chief, taskRouteAttentionTool, map[string]any{"task_id": id, "note": "Two could be."})
+		}, 1},
+		{"claimed", func(t *testing.T, f *judgeFixture, id int64) { f.claim(t, id, triSID2) }, 0},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newJudgeFixture(t)
+			f.turn = func(string) { id, _ := f.lastTask(); c.do(t, f, id) }
+			id, _ := f.assign(t, judTitle, judBody, false, 0)
+			f.srv.sweepUnansweredTasks(context.Background())
+			if asks := f.asksAbout(t, id); len(asks) != c.want || (c.want == 1 && strings.Contains(asks[0].Question, taskNoAnswerNote)) {
+				t.Fatalf("the owner's cards: %+v, want %d", asks, c.want)
+			}
+		})
+	}
+}
+
+// TestATaskWaitingOnAConfirmationIsNotCardedBesideIt: a Codex chief's route waits
+// on its owner's confirmation. The card comes only once that is over.
+func TestATaskWaitingOnAConfirmationIsNotCardedBesideIt(t *testing.T) {
+	f := newJudgeFixture(t)
+	var confirm attention.Ask
+	f.turn = func(string) {
+		id, _ := f.lastTask()
+		var err error
+		if confirm, err = f.srv.ext.Attention.Create(f.asOwner, attention.New{Asker: attention.Asker{System: true, Label: hostDecisionLabel},
+			Question: "Send this task to one of your sessions?", Options: []string{hostDecisionConfirm, hostDecisionRefuse}}); err != nil {
+			t.Error(err)
+		}
+		f.srv.hostDecisions.put(confirm.ID, hostDecision{owner: f.owner, tool: routeToSessionToolName, args: `{"task_id":` + strconv.FormatInt(id, 10) + `}`})
+	}
+	id, _ := f.assign(t, judTitle, judBody, false, 0)
+	if asks := f.asksAbout(t, id); len(asks) != 0 {
+		t.Fatalf("carded beside its confirmation: %+v", asks)
+	}
+	if _, err := f.srv.ext.Attention.Cancel(f.asOwner, confirm.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.srv.sweepUnansweredTasks(context.Background())
+	if asks := f.asksAbout(t, id); len(asks) != 1 {
+		t.Fatalf("once the confirmation is over: %+v", asks)
+	}
+}
+
+// lastTask is the task of the owner's newest event.
+func (f *judgeFixture) lastTask() (id int64, err error) {
+	err = f.pool.QueryRow(authz.System(context.Background()), `SELECT task_id FROM plugin_messages WHERE owner_id = $1 AND task_id IS NOT NULL
+		ORDER BY id DESC LIMIT 1`, f.owner).Scan(&id)
+	return id, err
+}
+
+// claim records session sid claiming task id.
+func (f *judgeFixture) claim(t *testing.T, id int64, sid string) {
+	t.Helper()
+	if _, _, err := f.notes.LinkSession(f.asOwner, id, notes.SessionLink{SessionID: sid, Role: notes.RoleWorked, Host: "tower"}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.pool.Exec(f.asOwner, `UPDATE task_sessions SET claimed_at = now(), claimed_by = 'gizmo', claim_host = 'tower' WHERE note_id = $1 AND session_id = $2`, id, sid); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// crowdMirror is the fixture's host with crowd more Claude Code windows, each
+// last active when the one before it was, or earlier.
+type crowdMirror struct {
+	*routeMirror
+	crowd []mirror.Window
+}
+
+func (m crowdMirror) Hosts(ctx context.Context) []mirror.HostView {
+	hs := m.routeMirror.Hosts(ctx)
+	hs[0].Windows = mirror.NormalizeWindows(append(hs[0].Windows, m.crowd...), 0)
+	hs[0].Sessions, hs[0].Claude, hs[0].Labels, hs[0].Activity = mirror.SessionsOf(hs[0].Windows)
+	return hs
+}
+
+// TestTheRightSessionIsListedAmongSixty: sixty sessions, and the one that did
+// this work was last active three days ago, its focus now on something else. It is
+// near the top, by what it was on; the block stays inside its bound; the chief is
+// told how many are not shown and how to look; and a session not shown can be
+// named.
+func TestTheRightSessionIsListedAmongSixty(t *testing.T) {
+	f := newJudgeFixture(t)
+	now := time.Now()
+	sid := func(i int) string { return fmt.Sprintf("5e55a1d0-0000-4000-8000-%012d", 700000+i) }
+	const right = 57
+	m := crowdMirror{routeMirror: f.mirror}
+	busy := []string{"Reworking the invoice export for the finance team", "Fixing the flaky login test on the phone app",
+		"Drafting the spring newsletter and its pictures", "Tuning the search index so results load faster", "Second pass over the onboarding screens"}
+	for i := 0; i < 57+1; i++ {
+		at := now.Add(-time.Duration(i) * 10 * time.Minute)
+		if i == right {
+			at = now.Add(-72 * time.Hour)
+		}
+		m.crowd = append(m.crowd, mirror.Window{Session: "work", ID: "@" + strconv.Itoa(100+i), Index: 10 + i, Claude: true, ClaudeSession: sid(i),
+			Status: mirror.StatusIdle, StatusSince: 1, Activity: at.Unix()})
+		if i == right {
+			f.focusOn(t, sid(i), "Personal keys on the first cluster, replacing the shared one")
+			f.focusOn(t, sid(i), "Tidying the notes from last week")
+			continue
+		}
+		f.focusOn(t, sid(i), busy[i%len(busy)]+" "+strconv.Itoa(i))
+	}
+	f.mirror.set(func(m *routeMirror) { m.claudeSession, m.otherSession, m.thirdSession = strangerSID, "", "" })
+	f.srv.ext.Mirror = m
+	id, _ := f.assign(t, judTitle, judBody, false, 0)
+
+	turn := f.turns.sent[0]
+	block := turn[strings.Index(turn, "\n"+plugins.CandidatesHeader):]
+	var shown []string
+	for _, l := range strings.Split(block, "\n") {
+		if strings.HasPrefix(l, "| mirror:") {
+			shown = append(shown, strings.Fields(strings.TrimPrefix(l, "| mirror:"))[0])
+		}
+	}
+	if at := slices.Index(shown, sid(right)); at != 0 {
+		t.Fatalf("the session that did this work is at %d of %d shown:\n%s", at, len(shown), block)
+	}
+	total := len(f.srv.routableSessions(f.asOwner))
+	if total != 59 || len(shown) < 30 || len(block) > plugins.MaxCandidatesBytes || len(turn) > mirror.MaxPaste {
+		t.Fatalf("%d sessions, %d shown in %d bytes, a turn of %d", total, len(shown), len(block), len(turn))
+	}
+	if !strings.Contains(block, "("+strconv.Itoa(total-len(shown))+" more not shown)") || !strings.Contains(block, "look with focus_search, and you may name a session it finds") {
+		t.Fatalf("the ones left out are not said:\n%s", block)
+	}
+	hidden := ""
+	for i := range m.crowd {
+		if !slices.Contains(shown, sid(i)) {
+			hidden = sid(i)
+		}
+	}
+	if out := f.judge(id, hidden, judWhy); toolRefused(out) {
+		t.Fatalf("a session the list did not show: %s", out)
 	}
 }
 
@@ -592,9 +877,9 @@ func TestOneJudgedRoutePerEventIsTheStoresRule(t *testing.T) {
 	}
 }
 
-// TestDeclineIsOnlyForAJudgedTask: a route an exact identifier made is not
-// declined: it answers so and stays open.
-func TestDeclineIsOnlyForAJudgedTask(t *testing.T) {
+// TestAnExactTaskCanBeHandedBackToo: a route an exact identifier made is handed
+// back like a judged one: one card, no chief turn. A plugin message is not.
+func TestAnExactTaskCanBeHandedBackToo(t *testing.T) {
 	f := newJudgeFixture(t)
 	f.authoredBy(t, f.asOwner, routeSID)
 	id, _ := f.assign(t, "Fix the flaky check", "See "+triRepo+"#"+strconv.Itoa(triPR)+".", false, 0)
@@ -603,8 +888,13 @@ func TestDeclineIsOnlyForAJudgedTask(t *testing.T) {
 		t.Fatalf("CONTROL: an exact route reads as judged: %+v", r)
 	}
 	text, isErr := f.reply(t, routeSID, map[string]any{"route_id": r.RouteID, "decline": true, "body": "no"})
-	if !isErr || !strings.Contains(text, "decline is only for a task") || f.routes(t, id)[0].State != plugins.RouteRouted {
-		t.Fatalf("declining an exact route: %s, %s", text, f.routes(t, id)[0].State)
+	f.sweep(t)
+	asks := f.asksAbout(t, id)
+	if isErr || !f.routes(t, id)[0].Declined() || len(asks) != 1 || strings.Contains(asks[0].Question, "picked because") || f.turns.count() != 0 {
+		t.Fatalf("handing an exact task back: %s, %+v, %d turns", text, asks, f.turns.count())
+	}
+	if out, status := f.srv.declineRoute(f.asOwner, plugins.Route{RouteID: plugins.NewRouteID(), MessageID: 7}, "no"); status != http.StatusBadRequest {
+		t.Fatalf("declining a message: %d %v", status, out)
 	}
 }
 

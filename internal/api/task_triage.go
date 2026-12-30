@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -46,6 +47,9 @@ import (
 //     snapshot names a claimant: agent, agent_session) and the forward above does
 //     not apply: nothing is placed — no "needs you" card, no chief turn —
 //     because someone is already on it;
+//   - ALREADY WITH A SESSION: a route of the task is still open, so whoever has
+//     it is on it: nothing is placed, as for a claimed one. A chief's turn could
+//     only be refused (already_routed) and then card a task that is in hand;
 //   - BOARD: no agent is bound, no exact identifier names a session, and the
 //     task is not the chief's to judge either (judgeTask, task_judged_route.go:
 //     it is gated, it names a pull request, or no session of the owner's can
@@ -80,6 +84,7 @@ const (
 	triageRoute   = "route"
 	triageBoard   = "board"
 	triageClaimed = "claimed"
+	triageRouted  = "routed"
 	triageChief   = "chief"
 )
 
@@ -95,6 +100,8 @@ type triageFacts struct {
 	// judge is how many sessions the chief may judge the task between
 	// (judgeTask): 0 when it may not.
 	judge int
+	// routed: a route of the task is open (plugins.PGStore.RouteBlocked).
+	routed bool
 	// claims is who claimed the task (notes.Claims); empty when nobody has.
 	claims []notes.Claim
 }
@@ -125,6 +132,9 @@ func decideTaskTriage(f triageFacts) triageDecision {
 	// assignment.
 	if len(f.claims) > 0 {
 		return triageDecision{kind: triageClaimed}
+	}
+	if f.routed {
+		return triageDecision{kind: triageRouted}
 	}
 	if f.stuck > 0 || f.forward > 0 {
 		return chief
@@ -203,6 +213,11 @@ func (s *Server) triageAssignedTask(ctx context.Context, p plugins.Plugin, n not
 		s.recordTaskRouted(ctx, n, triageClaimedTool)
 		out, handler = toolJSON(map[string]any{"task_id": n.ID, "claimed": true}), chiefusage.HandlerTaskClaimed
 		did = "left it alone: it is already claimed by " + claimNames(facts.claims)
+	case triageRouted:
+		// As a claimed one: the usage page counts both as left alone.
+		s.recordTaskRouted(ctx, n, triageRoutedTool)
+		out, handler = toolJSON(map[string]any{"task_id": n.ID, "routed": true}), chiefusage.HandlerTaskClaimed
+		did = "left it alone: it is already with one of your owner's sessions, which has not answered yet"
 	default:
 		out, handler = s.toolTaskRouteAttention(ctx, chief, n.ID, triageBoardNote, ""), chiefusage.HandlerTaskBoard
 		did = "put it in front of your owner (no agent is on it, and there was no session for you to choose)"
@@ -265,6 +280,10 @@ func (s *Server) triageFactsFor(ctx context.Context, chief agents.Agent, n notes
 			f.stuck++
 		}
 	}
+	if f.routed, err = s.taskRouteOpen(ctx, n.ID); err != nil {
+		s.logger.Printf("task triage: task %d: whether it is routed: %v", n.ID, err)
+		return f, false
+	}
 	x := s.exactRouteTargets(ctx, routedItem{task: cur})
 	if x.failed {
 		return f, false
@@ -283,6 +302,23 @@ func (s *Server) triageFactsFor(ctx context.Context, chief agents.Agent, n notes
 // triageClaimedTool is the routing the triage records for a claimed task
 // (task.chief_routed's tool): it takes the task off "Task to route".
 const triageClaimedTool = "task_triage_claimed"
+
+// triageRoutedTool is triageClaimedTool for a task a session already has.
+const triageRoutedTool = "task_triage_routed"
+
+// taskRouteOpen reports whether a route of task taskID is open: sent to a
+// session, and not ended yet.
+func (s *Server) taskRouteOpen(ctx context.Context, taskID int64) (bool, error) {
+	b, ok := s.ext.Routes.(routeBlocker)
+	if !ok || !routesOn(s.ext) {
+		return false, nil
+	}
+	err := b.RouteBlocked(ctx, 0, taskID)
+	if errors.Is(err, plugins.ErrAlreadyRouted) {
+		return true, nil
+	}
+	return false, err
+}
 
 // claimNames is claims' names, comma-separated, for a sentence.
 func claimNames(claims []notes.Claim) string {

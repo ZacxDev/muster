@@ -58,9 +58,8 @@ func newRouteReplyCmd(a *app) *cobra.Command {
 once when your owner allowlisted the sender, otherwise after your owner approves
 it. The same answer again is a no-op; a different second answer is refused.
 
---decline hands back a TASK the chief judged to be this session's work and that
-is not (the routed block says so): the text is why, and your owner gets the task
-with it. Nothing is added to the task.`,
+--decline hands back a TASK that is not this session's work: the text is why, and
+your owner gets the task with it. Nothing is added to the task.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := strings.TrimSpace(args[0])

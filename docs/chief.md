@@ -1702,7 +1702,9 @@ The routes: `POST /agents/{id}/sessions/{sid}/fallback` (`model`) and `POST
 
 ## Restarting the chief
 
-The chief keeps running the image and tool set it was started on. After a muster
+The chief keeps running the image, tool set and standing instructions it was
+started on (a chief on one of your machines has no standing instructions, only
+its first message). After a muster
 release (a new `MUSTER_AGENT_CC_IMAGE`, new chief tools), restart it so it picks
 them up. A restart is Stop then Start: the pod is scaled down and started again
 from the agent's current spec. Its row, chat sessions and history are kept,

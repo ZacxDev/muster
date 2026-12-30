@@ -19,6 +19,7 @@ import (
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/plugins"
+	"github.com/ZacxDev/muster/internal/sendqueue"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -46,8 +47,9 @@ import (
 //
 // With SEVERAL exact targets it is those alone. Otherwise it is the owner's
 // online sessions, of any program, that can take a route now, less every one
-// that already handed this task back, let it time out, or claimed and dropped
-// it. A window muster started is never in it.
+// that already handed this task back, had it and let it time out, or claimed
+// and dropped it. A window muster started is never in it. A task a session TOOK
+// on an earlier judgement is that session's (sessionsThatTook).
 //
 // 🔴 A WRONG GUESS IS CHEAP AND SEEN. The session is told it is a judgement and
 // why, to check that the task is its own work first, and how to hand it back
@@ -104,8 +106,19 @@ func (s *Server) judgeTask(ctx context.Context, chief agents.Agent, n notes.Note
 	if x.failed || x.failedPRs {
 		return unread
 	}
-	if len(x.targets) == 1 || (len(x.targets) == 0 && namesPullRequest(n.Title+"\n"+n.Body)) {
+	if len(x.targets) == 1 || (len(x.targets) == 0 && namesOnePullRequest(n.Title+"\n"+n.Body)) {
 		return taskJudgement{}
+	}
+	if len(x.targets) == 0 {
+		// A session took this task on and is not open now: it is still that
+		// session's, not another's to be guessed at.
+		switch took, err := s.sessionsThatTook(ctx, n.ID); {
+		case err != nil:
+			s.logger.Printf("routes: task %d: who took it: %v", n.ID, err)
+			return unread
+		case len(took) > 0:
+			return taskJudgement{}
+		}
 	}
 	if _, gated := notes.GateReason(n.Tags); gated {
 		return taskJudgement{}
@@ -146,9 +159,45 @@ func (s *Server) judgeTask(ctx context.Context, chief agents.Agent, n notes.Note
 	return j
 }
 
+// sessionsThatTook is the sessions, by key, that answered a judged route of task
+// taskID rather than hand it back, each with that route: the task is theirs,
+// like one they worked (exactIDTargets). A later decline by the session ends
+// that, and so does a claim it let go (taskLinkDropped).
+func (s *Server) sessionsThatTook(ctx context.Context, taskID int64) (map[string]string, error) {
+	routes, err := s.ext.Routes.TaskRoutes(ctx, taskID)
+	if err != nil || len(routes) == 0 {
+		return nil, err
+	}
+	took, over := map[string]string{}, map[string]bool{}
+	for _, r := range routes { // newest first
+		switch {
+		case r.Declined():
+			over[r.TargetKey] = true
+		case r.Judged() && (r.State == plugins.RouteAnswered || r.State == plugins.RouteRelayed) && !over[r.TargetKey]:
+			if took[r.TargetKey] == "" {
+				took[r.TargetKey] = r.RouteID
+			}
+		}
+	}
+	if len(took) == 0 {
+		return nil, nil
+	}
+	links, err := s.ext.Notes.SessionsForTask(ctx, taskID)
+	if err != nil {
+		return nil, err
+	}
+	for _, l := range links {
+		if taskLinkDropped(l, l.ClaimedAt != nil) {
+			delete(took, l.SessionID)
+		}
+	}
+	return took, nil
+}
+
 // sessionsDoneWith is the sessions, by key, that task taskID must not be judged
-// to again: each that handed it back or let it time out, and each that claimed
-// it and let the claim go (taskLinkDropped).
+// to again: each that handed it back, each that had it and let it time out, and
+// each that claimed it and let the claim go (taskLinkDropped). 🔴 NOT one that
+// stayed busy until its route gave up: it never saw the task.
 func (s *Server) sessionsDoneWith(ctx context.Context, taskID int64) (map[string]bool, error) {
 	out := map[string]bool{}
 	routes, err := s.ext.Routes.TaskRoutes(ctx, taskID)
@@ -156,7 +205,7 @@ func (s *Server) sessionsDoneWith(ctx context.Context, taskID int64) (map[string
 		return nil, err
 	}
 	for _, r := range routes {
-		if r.State == plugins.RouteTimedOut || r.Declined() {
+		if (r.State == plugins.RouteTimedOut && r.Error != plugins.RouteNeverDeliveredError) || r.Declined() {
 			out[r.TargetKey] = true
 		}
 	}
@@ -326,8 +375,8 @@ func cleanJudgedWhy(raw string) string {
 }
 
 // taskCandidates is what the chief's turn for task event m lists: the sessions
-// it may judge between (judgeTask), those the hint matched first. The zero
-// value when the task is not the chief's to judge.
+// it may judge between (judgeTask), in rankForTask's order. The zero value when
+// the task is not the chief's to judge.
 func (s *Server) taskCandidates(ctx context.Context, chief agents.Agent, m plugins.Message, hinted []plugins.SessionHint) plugins.TaskCandidates {
 	var c plugins.TaskCandidates
 	if !plugins.IsTaskEvent(m) || s.ext.Notes == nil || !routesOn(s.ext) {
@@ -338,37 +387,29 @@ func (s *Server) taskCandidates(ctx context.Context, chief agents.Agent, m plugi
 		return c
 	}
 	j := s.judgeTask(ctx, chief, n, s.exactRouteTargets(ctx, routedItem{task: n}))
+	if len(j.sessions) == 0 {
+		return c
+	}
 	matched := map[string][]string{}
-	var first, rest []mirror.SessionView
 	for _, h := range hinted {
-		for _, e := range j.sessions {
-			if focus.MirrorSubject(e.SessionKey()).String() == h.ID {
-				first, matched[e.SessionKey()] = append(first, e), h.Matched
-			}
+		if sub, err := focus.ParseSubject(h.ID); err == nil && sub.Kind == focus.KindMirror {
+			matched[sub.Key] = h.Matched
 		}
 	}
+	keys := make([]string, 0, len(j.sessions))
 	for _, e := range j.sessions {
-		if _, ok := matched[e.SessionKey()]; !ok {
-			rest = append(rest, e)
-		}
-	}
-	all := append(first, rest...)
-	c.Exact = j.exact
-	if len(all) > plugins.MaxCandidates {
-		c.More, all = len(all)-plugins.MaxCandidates, all[:plugins.MaxCandidates]
-	}
-	if len(all) == 0 {
-		return plugins.TaskCandidates{}
-	}
-	keys := make([]string, 0, len(all))
-	for _, e := range all {
 		keys = append(keys, e.SessionKey())
 	}
-	linked, err := s.ext.Notes.TasksForSessions(ctx, keys, plugins.MaxCandidateTasks, fleetLinkedRoles...)
+	linked, err := s.ext.Notes.TasksForSessions(ctx, keys, rankTasks, fleetLinkedRoles...)
 	if err != nil {
 		s.logger.Printf("routes: task %d: the candidates' linked tasks: %v", n.ID, err)
 	}
 	fi, now := s.focusIndex(ctx), s.now()
+	all := s.rankForTask(ctx, n, j.sessions, fi, linked, matched)
+	c.Exact = j.exact
+	if len(all) > plugins.MaxCandidates {
+		c.More, all = len(all)-plugins.MaxCandidates, all[:plugins.MaxCandidates]
+	}
 	for _, e := range all {
 		sub := focus.MirrorSubject(e.SessionKey())
 		x := plugins.TaskCandidate{ID: sub.String(), Name: codeName(fi.mirrorName(e), e), Host: e.Host, Program: e.MenuSpec().Kind,
@@ -427,20 +468,13 @@ func (s *Server) taskRouteOf(ctx context.Context, r plugins.Route) (plugins.Task
 }
 
 // declineRoute is route_reply's decline, both doors': route r's session hands
-// its task back, saying why. It answers what answerRoute does. Only a judged
-// route takes one: any other was placed by an exact identifier, or is no task.
+// its task back, saying why. It answers what answerRoute does. Any task route
+// takes one, a judged one or not: a session that took a task on a judgement gets
+// its later events by that (sessionsThatTook), and must be able to end it.
 func (s *Server) declineRoute(ctx context.Context, r plugins.Route, why string) (map[string]any, int) {
-	t := plugins.TaskRoute{Route: r}
-	if r.IsTask() {
-		var err error
-		if t, err = s.taskRouteOf(ctx, r); err != nil {
-			s.logger.Printf("routes: %s: read its judgement: %v", r.RouteID, err)
-			return map[string]any{"error": "the route could not be read; try again"}, http.StatusInternalServerError
-		}
-	}
-	if !t.Judged() {
-		return map[string]any{"error": "decline is only for a task your owner's chief judged to be yours (the pasted block says so); " +
-			"answer this route with body alone, or do nothing and it goes back to the chief"}, http.StatusBadRequest
+	if !r.IsTask() {
+		return map[string]any{"error": "decline is only for a task sent to this session: answer this route with body alone, or do " +
+			"nothing and it goes back to the chief"}, http.StatusBadRequest
 	}
 	got, err := s.ext.Routes.DeclineRoute(ctx, r.RouteID, why)
 	switch {
@@ -459,10 +493,13 @@ func (s *Server) declineRoute(ctx context.Context, r plugins.Route, why string) 
 		"next": "The task goes to your owner with what you said. Do nothing more with it."}, http.StatusOK
 }
 
-// judgedOutcome is what became of judged route r, for the owner: a clause
-// after the session's name. A decline's words are the session's, quoted.
-func judgedOutcome(r plugins.Route) string {
+// judgedOutcome is what became of route r, a clause after the session's name.
+// quote adds a decline's own words, the session's: for the owner's card and the
+// task's page. 🔴 NEVER in the chief's chat, where nothing would fence them.
+func judgedOutcome(r plugins.Route, quote bool) string {
 	switch {
+	case r.Declined() && !quote:
+		return "said it is not its work"
 	case r.Declined():
 		return "said it is not its work: “" + fence.Sanitize(fence.Cut(strings.TrimSpace(r.ReplyBody), 600)) + "”"
 	case r.Error == plugins.RouteNeverDeliveredError:
@@ -474,10 +511,13 @@ func judgedOutcome(r plugins.Route) string {
 }
 
 // judgedBoardNote is the note of the owner's card for a judged route that
-// ended without an answer.
+// ended without an answer, or any task route its session handed back.
 func judgedBoardNote(t plugins.TaskRoute) string {
-	return "This was sent to the session “" + fence.Sanitize(t.TargetLabel) + "”, which " + judgedOutcome(t.Route) +
-		". It was picked because: “" + fence.Sanitize(t.Why) + "”. Nobody else was tried, so it is yours to decide."
+	note := "This was sent to the session “" + fence.Sanitize(t.TargetLabel) + "”, which " + judgedOutcome(t.Route, true) + "."
+	if t.Judged() {
+		note += " It was picked because: “" + fence.Sanitize(t.Why) + "”."
+	}
+	return note + " Nobody else was tried, so it is yours to decide."
 }
 
 // boardJudgedRoute puts the task of judged route t, which ended without an
@@ -516,7 +556,7 @@ func (s *Server) boardJudgedRoute(ctx context.Context, t plugins.TaskRoute) bool
 		return false
 	}
 	s.logger.Printf("routes: %s: a judged route ended without an answer (%s); task %d is in front of its owner", t.RouteID, t.Error, n.ID)
-	s.noteToChief(ctx, t.Route, "the session "+judgedOutcome(t.Route)+". muster put the task in front of your owner. Nothing more to do.")
+	s.noteToChief(ctx, t.Route, "the session "+judgedOutcome(t.Route, false)+". muster put the task in front of your owner. Nothing more to do.")
 	return true
 }
 
@@ -539,10 +579,16 @@ func (s *Server) taskChiefSent(ctx context.Context, n notes.Note) *ui.ChiefSentV
 	switch t.State {
 	case plugins.RouteRouted:
 		v.Outcome = "Waiting for it to answer."
+		if t.SendQueueID != nil && s.ext.SendQueue != nil {
+			// Not pasted yet: the session has not seen it.
+			if it, err := s.ext.SendQueue.Get(ctx, *t.SendQueueID); err == nil && it.State == sendqueue.Queued {
+				v.Outcome = "Waiting for that session to be free. It has not seen the task yet."
+			}
+		}
 	case plugins.RouteAnswered, plugins.RouteRelayed:
 		v.Outcome = "It answered: see the comments."
 	default:
-		v.Outcome = "It " + judgedOutcome(t.Route) + "."
+		v.Outcome = "It " + judgedOutcome(t.Route, true) + "."
 	}
 	if s.ext.Mirror != nil {
 		if e, ok := s.mirrorFocusEntryFor(ctx, t.TargetKey); ok && (e.Claude || e.AgentView()) {

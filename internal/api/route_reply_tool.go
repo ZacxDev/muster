@@ -53,12 +53,12 @@ func routeReplyToolDef() agents.ToolDef {
 			"REPLY POSSIBLE: then body is your report to the chief, which never reaches the sender. For a task, body is your " +
 			"answer, added to the task as a comment. Only the session the " +
 			"route was sent to may answer it, only once, and only while the route is still waiting (not after it timed out " +
-			"back to the chief). When the block says the chief JUDGED a task to be this session's and it is not, pass decline: true " +
+			"back to the chief). When a TASK is not this session's work, pass decline: true " +
 			"with body saying why: nothing is added to the task, and your owner decides. Never put credentials in it.",
 		Parameters: objSchema(map[string]any{
 			"route_id": strProp("The route_id from the routed block (rt_…)."),
 			"body":     strProp("Your answer, as it should reach the sender (for a NO REPLY POSSIBLE block: your report to the chief)."),
-			"decline": map[string]any{"type": "boolean", "description": "Only for a task the chief judged to be yours: true hands it " +
+			"decline": map[string]any{"type": "boolean", "description": "Only for a task: true hands it " +
 				"back as not this session's work, body saying why in one plain sentence."},
 		}, "route_id", "body")}
 }

@@ -3218,8 +3218,8 @@ to the chief never starts anything by itself: only `agent_dispatch` does, or
 **Until your chief routes the task** the task is listed on `/asks` as
 **Task to route**: while you have no chief or it is not running, busy or
 unreachable (the event stays queued and is retried at each plugin claim), and
-also when the chief took the event and did not act on it (its turn failed, it
-called no tool, or its call was refused). It leaves the list once the chief
+also while the chief has taken the event and not acted on it: once its turn is
+over, [muster files the card itself](#when-the-chief-does-nothing). It leaves the list once the chief
 routes the task (`task_route_attention`, `task_forward`, `route_to_session`
 with its `task_id`, or an `agent_dispatch` answered `already_dispatched` while an
 agent is running on the task,
@@ -3294,6 +3294,7 @@ conservative:
 | What muster sees | What it does |
 |---|---|
 | Exactly one agent that `task_forward` can reach is bound to the task. No other live agent is bound, and no exact identifier names a session. | Forwards the task to that agent. |
+| Otherwise, a session already has the task: a route of it is still open. | Leaves it alone, as a claimed one. |
 | Otherwise, the task is [**claimed**](tasks.md#claims): a session picked it up through muster's task tools, or its reference's upstream names a claimant (`agent`, `agent_session`); a status alone is not a claim. | Leaves it alone: **no** "needs you" card and no chief turn. Settled `muster: task triage — left it alone: it is already claimed by <who>`; it leaves "Task to route". |
 | No agent is bound, and an exact identifier names exactly one online session. | Routes the task to that session. |
 | No agent is bound, nothing names a session exactly, and the task is not your chief's to [judge](#when-the-chief-judges): it is gated, it names a pull request none of your open sessions made, or you have no open session that could take it. | Puts the task on your board. |
@@ -4415,7 +4416,8 @@ identifier names:
   or pushing (`session_prs`);
 - for a task, a session muster linked to it as having worked it, or as having
   created it while it claims it now (`task_sessions`, the `linked_tasks` of
-  `fleet_list`). A session that only read the task is not linked for this,
+  `fleet_list`), or one that took it when the chief
+  [judged](#when-the-chief-judges) it to be that session's. A session that only read the task is not linked for this,
   and neither is one that claimed the task and then released the claim (set it
   back to open, or its upstream claim was released): it dropped the task. A
   session that only filed a task, often to hand it off, is not its owner;
@@ -5316,17 +5318,24 @@ only then, your chief may pick the session it judges is already on that work.
 **When it may.** The task reached the chief as a
 [task event](#routing-a-task-to-the-chief), and it is not gated, not
 [claimed](tasks.md#claims), has no agent working it, and has no single exact
-session. A task that names a pull request none of your open sessions made is
-never judged: a follow-up on one pull request must not reach the session on
-another of the same repository. A task with *several* exact sessions is judged
+session. A task that refers to a pull request (`owner/repo#12`, its URL, `PR 12`,
+`#12`) none of your open sessions made is never judged: a follow-up on one pull
+request must not reach the session on another of the same repository. "Open a PR
+when done" names none, and is judged like any task. A task with *several* exact sessions is judged
 among exactly those. A plugin **message** is never judged.
 
 **What the chief sees.** The turn ends with **Sessions this task could go to**:
-at most 12 of your open sessions that can take a route now, whichever program
-they run (Claude Code, Codex, opencode), those whose recent focus shares an
-identifier with the task first, then the most recently active. Each line has the
-session's id, name, program, last activity, what it is working on and how old
-that is, its repository, and the tasks linked to it. muster chooses who is
+your open sessions that can take a route now, however long idle, whichever
+program they run (Claude Code, Codex, opencode). They are ordered by the words
+each shares with the task (in what it is on, what it was on over the last 30
+days, its repository and its linked tasks; a word many sessions share counts for
+little), then by last activity. The order chooses nothing: the chief still
+judges, and is told that shared words prove nothing. Each entry has the session's
+id, name, program, last activity, what it is working on and how old that is, its
+repository, and the tasks linked to it. The block is at most 40 sessions and
+8 KiB: past that, entries are shortened to one line from the bottom up, and only
+then left out, with a count. The chief can then look with `focus_search` and name
+a session it finds. muster chooses who is
 listed; the block is fenced on its own, so a task's text cannot add a line. The
 chief is told to read the whole task (`task_get`), to route only when **one**
 session is clearly on that work (similar words or the same repository are not
@@ -5335,8 +5344,9 @@ enough), and otherwise to put it on your board.
 **What it calls.** `route_to_session {task_id, subject, why}`: `why` is one plain
 sentence, required (`why_required`), at most 300 characters. The server checks
 the session again: one of yours, online and able to take a route, not a window
-muster started, and not one that already handed this task back, let it time out,
-or claimed it and dropped it (`not_a_candidate`). Another owner's session, one
+muster started, and not one that already handed this task back, had it and let it
+time out, or claimed it and dropped it (`not_a_candidate`). A session that stayed
+busy until the route gave up never saw the task, and may be named again. Another owner's session, one
 that is offline and an invented id all read as `window_gone`.
 
 A chief that runs as [Codex](chief.md#running-it-as-codex) asks you before it hands
@@ -5351,6 +5361,11 @@ it nothing, and how to hand the task back: `route_reply {route_id, body, decline
 true}`, the body saying why (or `muster route reply <route_id> --decline
 --body-file -`).
 
+**When the session takes it.** A session that answers instead of handing the task
+back has it: a later event on the task goes straight to that session, with no
+chief turn. If the session is closed then, the event comes to you, not to another
+session. It ends when the session hands the task back or lets its claim go.
+
 **When the guess was wrong.** A task handed back, not answered by the deadline or
 not deliverable goes on your board as its one "Task #N needs you" card, which
 names the session that was tried, why it was picked and what it said. Nothing is
@@ -5363,9 +5378,25 @@ while *Let sessions answer routed requests without confirming* is on, whatever
 the task is: it reaches only you.
 
 **Where you see it.** The task's page says *Your chief sent this to* the session,
-why, and what came of it. There is no notification for a route. The reason and
+why, and what came of it, and says when the session is still busy and has not
+seen the task yet. There is no notification for a route. The reason and
 the event are on the route's `session_route.routed` audit row (`judged_why`,
 `task_event`); a task handed back writes `session_route.declined`.
+
+### When the chief does nothing
+
+A chief can take an assigned task and place it nowhere: it is not sure, its call
+is refused, its turn fails, or it has no tool to ask you with (the
+[Docker Compose chief](chief.md#on-the-docker-compose-install)). muster then files
+the same "Task #N needs you" card the chief would have, with its notification,
+once. It does so when the turn ends; for a chief on one of your machines, once its
+window is idle again, or after 30 minutes. A claimed task, one a session already
+has, and one that already has a card get none. While a confirmation for the route
+is still in front of you (a Codex chief's), the card waits for that to end.
+
+A second event for a task a session still has not answered changes nothing: no
+chief turn and no card. The task comes back by itself if that session does not
+take it.
 
 ### Routing your own request to a session
 

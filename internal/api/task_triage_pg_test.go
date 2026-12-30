@@ -328,8 +328,10 @@ func (f *triageFixture) mustBeTheChiefs(t *testing.T, id int64, m plugins.Messag
 		f.owner, id).Scan(&routes); err != nil || routes != 0 {
 		t.Fatalf("muster routed it: %d (%v)", routes, err)
 	}
-	if len(f.asksAbout(t, id)) != 0 {
-		t.Fatal("muster raised a board ask for an ambiguous task")
+	// The chief of this fixture answers and does nothing, so once its turn is over
+	// the owner has the one card (task_turn_ended.go).
+	if asks := f.asksAbout(t, id); len(asks) != 1 || !strings.Contains(asks[0].Question, taskNoAnswerNote) {
+		t.Fatalf("the card for a task the chief did nothing with: %+v", asks)
 	}
 	if h := f.handled(t, m); h != "chief" {
 		t.Fatalf("handled by %q, want chief", h)

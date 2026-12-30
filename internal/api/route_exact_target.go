@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -44,6 +46,9 @@ import (
 //     it, or CREATED it and claiming it now (task_sessions; fleet_list's
 //     linked_tasks), and that have not RELEASED a claim on it
 //     (taskLinkOwns). A session that only read the task is not linked for this.
+//     And a session that TOOK the task when the chief judged it to be its work
+//     (sessionsThatTook, task_judged_route.go): it answered, and has not handed
+//     it back since;
 //   - ONLY WHEN NONE OF THOSE NAMES A LIVE SESSION, AND THE ITEM MENTIONS NO
 //     PULL REQUEST (namesPullRequest, route_exact_repo.go's rule: a
 //     "<owner>/<repo>#N" or its URL; PR, PRs, MR, MRs or pull as a word, a CJK
@@ -228,6 +233,14 @@ func (s *Server) exactIDTargets(ctx context.Context, q exactQuery) exactTargets 
 		x.failed = true
 		return x
 	}
+	var took map[string]string
+	if routesOn(s.ext) {
+		if took, err = s.sessionsThatTook(ctx, task.ID); err != nil {
+			s.logger.Printf("routes: task %d: the sessions that took it: %v", task.ID, err)
+			x.failed = true
+			return x
+		}
+	}
 	online := map[string]bool{}
 	for _, e := range s.exactEntries(ctx, q) {
 		online[e.SessionKey()] = true
@@ -243,6 +256,11 @@ func (s *Server) exactIDTargets(ctx context.Context, q exactQuery) exactTargets 
 	for _, l := range links {
 		if online[l.SessionID] && taskLinkOwns(l, claimed[l.SessionID]) {
 			x.add(focus.MirrorSubject(l.SessionID).String(), "linked task #"+strconv.FormatInt(task.ID, 10)+" ("+l.Role+")")
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(took)) {
+		if online[key] {
+			x.add(focus.MirrorSubject(key).String(), "it took task #"+strconv.FormatInt(task.ID, 10)+" when the chief sent it (route "+took[key]+")")
 		}
 	}
 	return x
