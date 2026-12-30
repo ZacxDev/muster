@@ -856,3 +856,78 @@ func TestAForkMadeOfAWaitingChangeEndsIt(t *testing.T) {
 	w.tick()
 	w.want(1, lander.Gone)
 }
+
+// TestAPullRequestThatConflictsIsSentBack at once: GitHub runs no tests for
+// one, so waiting for them would never end.
+func TestAPullRequestThatConflictsIsSentBack(t *testing.T) {
+	w := newWorld(t, lander.ModeOn)
+	w.gh.open(1)
+	w.gh.runs = nil // none was started
+	no := false
+	w.gh.prs[1].Mergeable = &no
+	w.ask(1)
+	w.tick()
+	if c := w.want(1, lander.Rejected); c.Kind != lander.KindConflict {
+		t.Fatalf("%+v", c)
+	}
+}
+
+// TestABatchGitHubWillNotBuildIsNotTriedForEver in silence.
+func TestABatchGitHubWillNotBuildIsNotTriedForEver(t *testing.T) {
+	t.Run("one change it will not merge", func(t *testing.T) {
+		w := newWorld(t, lander.ModeOn)
+		w.ready(1)
+		w.gh.errMerge = errors.New("403 workflows permission")
+		for range 12 {
+			_ = w.eng.Tick(w.ctx)
+			w.now = w.now.Add(time.Minute)
+		}
+		c := w.want(1, lander.NeedsOwner)
+		if len(w.told.owner) != 1 || w.told.owner[0].Kind != lander.EventOwner {
+			t.Fatalf("the owner was told %+v", w.told.owner)
+		}
+		w.gh.errMerge = nil
+		if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAgain, w.now); err != nil {
+			t.Fatal(err)
+		}
+		for range 3 {
+			w.tick()
+			w.gh.finishCI()
+		}
+		w.want(1, lander.Landed)
+	})
+	t.Run("no branch may be made", func(t *testing.T) {
+		w := newWorld(t, lander.ModeOn)
+		w.ready(1)
+		w.gh.errRef = errors.New("403 contents permission")
+		for range 20 {
+			_ = w.eng.Tick(w.ctx)
+			w.now = w.now.Add(time.Minute)
+		}
+		w.want(1, lander.Waiting)
+		if len(w.told.owner) != 1 || w.told.owner[0].Kind != lander.EventRefused {
+			t.Fatalf("the owner was told %+v", w.told.owner)
+		}
+	})
+}
+
+// TestTheOwnerIsAskedAgainAboutTheSameChange: a second question about one
+// change is a second notice, and the asker hears again too.
+func TestTheOwnerIsAskedAgainAboutTheSameChange(t *testing.T) {
+	w := newWorld(t, lander.ModeOn)
+	w.gh.ci = func([]string, int) string { return "cancelled" }
+	w.ready(1)
+	for i := 1; i <= 2; i++ {
+		for range 30 {
+			w.tick()
+			w.gh.finishCI()
+		}
+		c := w.want(1, lander.NeedsOwner)
+		if len(w.told.owner) != i || len(w.told.asker) != i {
+			t.Fatalf("round %d: the owner was told %d times, the asker %d", i, len(w.told.owner), len(w.told.asker))
+		}
+		if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAgain, w.now); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

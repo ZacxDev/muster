@@ -74,6 +74,8 @@ type Engine struct {
 	// Publish rewrites the scoreboard page for the week starting at from (to is
 	// its end, or now for one still going) and answers the page (nil: none).
 	Publish func(ctx context.Context, st State, from, to time.Time) (page int64, err error)
+
+	unbuilt int // batches in a row that could not be built
 }
 
 func (e *Engine) logf(format string, args ...any) {
@@ -487,6 +489,9 @@ type sight struct {
 	end    ChangeState // it ended: Moved or Gone
 	wait   string      // it cannot go on yet, in plain words
 	branch string
+	// conflict: GitHub says it does not merge into main, and so runs no tests
+	// for it: waiting for them would never end.
+	conflict bool
 }
 
 // look reads a change's pull request. An error is "unknown": the caller waits.
@@ -510,7 +515,7 @@ func (p *pass) look(ctx context.Context, c Change) (sight, error) {
 	if officership.HeldBy(comments) != "" {
 		return sight{wait: "Someone put it on hold on GitHub.", branch: pr.HeadRef}, nil
 	}
-	return sight{branch: pr.HeadRef}, nil
+	return sight{branch: pr.HeadRef, conflict: pr.Mergeable != nil && !*pr.Mergeable}, nil
 }
 
 // refresh reads every waiting change and answers the ones ready for a batch,
@@ -572,6 +577,10 @@ func (p *pass) consider(ctx context.Context, c *Change) (bool, error) {
 		c.WaitingOn = s.wait
 		return false, nil
 	}
+	if s.conflict {
+		conflicts(c, now)
+		return false, nil
+	}
 	g, err := p.gate(ctx, c.HeadSHA, "pull_request", s.branch)
 	if err != nil {
 		return false, err
@@ -585,7 +594,7 @@ func (p *pass) consider(ctx context.Context, c *Change) (bool, error) {
 		c.WaitingOn = "Its own tests have not given a full answer. Running them again may help."
 		return false, nil
 	case gatePending:
-		c.WaitingOn = "Its own tests are still running."
+		c.WaitingOn = "Its own tests have not finished yet."
 		return false, nil
 	}
 	// The reviewers are asked only now, so none is spent on a change its own
@@ -618,6 +627,12 @@ func (p *pass) consider(ctx context.Context, c *Change) (bool, error) {
 	}
 	c.WaitingOn = "It is ready, and waits for its turn."
 	return true, nil
+}
+
+// conflicts sends c back because it does not merge into main.
+func conflicts(c *Change, now time.Time) {
+	c.State, c.Kind, c.EndedAt, c.WaitingOn, c.Group = Rejected, KindConflict, now, "", ""
+	c.Reason = "It conflicts with the main version. Merge that into it, and ask again."
 }
 
 // waitingWords is why a change's reviews are not finished.
@@ -660,9 +675,46 @@ func (p *pass) form(ctx context.Context, ready []Change) error {
 	}
 	if err := p.build(ctx, b, pick); err != nil {
 		// The next pass finds it building and drops it.
-		return fmt.Errorf("build batch %d: %w", b.ID, err)
+		return errors.Join(fmt.Errorf("build batch %d: %w", b.ID, err), p.notBuilt(ctx, err))
 	}
+	p.unbuilt = 0
 	return nil
+}
+
+// unmerged is one change GitHub would not merge into a batch, for a reason
+// that is not a conflict (a permission the App lacks, say).
+type unmerged struct {
+	c   Change
+	err error
+}
+
+func (u *unmerged) Error() string { return fmt.Sprintf("merge #%d: %v", u.c.PR, u.err) }
+func (u *unmerged) Unwrap() error { return u.err }
+
+// maxUnbuilt is how many batches in a row may fail to be built before the
+// owner is told.
+const maxUnbuilt = 5
+
+// notBuilt keeps a batch that cannot be built from being tried for ever in
+// silence: a change GitHub will not merge goes to the owner the third time,
+// and a failure of no one change is told.
+func (p *pass) notBuilt(ctx context.Context, err error) error {
+	var u *unmerged
+	if errors.As(err, &u) {
+		c := u.c
+		if c.Unclear++; c.Unclear >= MaxUnclear {
+			c.State, c.Kind, c.WaitingOn = NeedsOwner, KindUnclear, ""
+			c.Reason = fmt.Sprintf("GitHub refused %d times to put it together with the main version. The Lander may lack a permission.", c.Unclear)
+		}
+		_, serr := p.Store.SaveChange(ctx, p.l, Waiting, c)
+		return serr
+	}
+	if p.unbuilt++; p.unbuilt < maxUnbuilt {
+		return nil
+	}
+	now := p.Now()
+	return p.Store.AddEvent(ctx, p.l, Event{Kind: EventRefused, Key: EventRefused + ":build:" + now.UTC().Format("2006-01-02"), Tell: true, At: now, Count: 1,
+		Detail: clean(err.Error(), 300), Text: "The Lander has changes that are ready, and GitHub does not let it put them together for testing. It keeps trying. It may lack a permission."})
 }
 
 // Pick is the next batch among the ready changes, oldest first: the halves of
@@ -714,15 +766,14 @@ func (p *pass) build(ctx context.Context, b Batch, pick []Change) error {
 			if len(in) > 0 {
 				continue // it conflicts with a change before it: its turn is next
 			}
-			c.State, c.Kind, c.EndedAt, c.WaitingOn, c.Group = Rejected, KindConflict, p.Now(), "", ""
-			c.Reason = "It conflicts with the main version. Merge that into it, and ask again."
+			conflicts(&c, p.Now())
 			if _, err := p.Store.SaveChange(ctx, p.l, Waiting, c); err != nil {
 				return err
 			}
 			continue
 		}
 		if err != nil {
-			return err
+			return &unmerged{c, err}
 		}
 		d, err := p.GH.CommitDetail(ctx, sha)
 		if err != nil {
@@ -806,7 +857,7 @@ func (p *pass) tell(ctx context.Context) error {
 			continue
 		}
 		if c.State == NeedsOwner {
-			if err := p.Store.AddEvent(ctx, p.l, Event{Kind: EventOwner, Key: fmt.Sprintf("%s:%d:%d", EventOwner, c.ID, c.Unclear), Tell: true,
+			if err := p.Store.AddEvent(ctx, p.l, Event{Kind: EventOwner, Key: fmt.Sprintf("%s:%d:%d", EventOwner, c.ID, p.Now().Unix()), Tell: true,
 				At: p.Now(), Count: 1, Text: "“" + clean(c.Title, 120) + "” needs you before it can land. " + c.Reason}); err != nil {
 				errs = append(errs, err)
 				continue

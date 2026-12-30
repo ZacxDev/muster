@@ -65,7 +65,7 @@ const (
 // merge is a push.
 const (
 	BuildPrefix = "lander-build/"
-	BatchPrefix  = "lander-batch/"
+	BatchPrefix = "lander-batch/"
 )
 
 // DefaultCorePaths are the paths whose changes land alone when the
@@ -274,7 +274,7 @@ type Batch struct {
 
 // BuildBranch and BatchBranch are b's branches.
 func (b Batch) BuildBranch() string { return fmt.Sprintf("%s%d", BuildPrefix, b.ID) }
-func (b Batch) BatchBranch() string  { return fmt.Sprintf("%s%d", BatchPrefix, b.ID) }
+func (b Batch) BatchBranch() string { return fmt.Sprintf("%s%d", BatchPrefix, b.ID) }
 
 // Event kinds.
 const (

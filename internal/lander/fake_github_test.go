@@ -35,7 +35,7 @@ type fakeGitHub struct {
 	// everything passes.
 	ci func(heads []string, attempt int) string
 	// The failures a test asks for.
-	errPR, errRuns, errRules, errMove error
+	errPR, errRuns, errRules, errMove, errMerge, errRef error
 	// onMove runs inside the request that moves main, before it.
 	onMove func()
 	// lateMove makes the move happen and its answer an error.
@@ -213,6 +213,9 @@ func (g *fakeGitHub) CommitDetail(_ context.Context, sha string) (officership.Co
 }
 
 func (g *fakeGitHub) CreateRef(_ context.Context, ref, sha string) error {
+	if g.errRef != nil {
+		return g.errRef
+	}
 	b := strings.TrimPrefix(ref, "refs/heads/")
 	if _, ok := g.branches[b]; ok {
 		return officership.ErrRefExists
@@ -230,6 +233,9 @@ func (g *fakeGitHub) CreateRef(_ context.Context, ref, sha string) error {
 func (g *fakeGitHub) MergeInto(_ context.Context, base, head, msg string) (string, error) {
 	if g.conflict[head] {
 		return "", officership.ErrMergeConflict
+	}
+	if g.errMerge != nil {
+		return "", g.errMerge
 	}
 	sha := g.commit(msg, g.branches[base], head)
 	g.branches[base] = sha
