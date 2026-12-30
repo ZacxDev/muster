@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -34,8 +35,11 @@ const managedPrompt = "Keep going: pick the next idea, try it, check the result.
 
 type managedFixture struct {
 	*nudgeFixture
-	ms    *managed.PG
+	ms *managed.PG
+	// clock is the test's; the server reads tick, a copy of it taken as each step
+	// begins, so a push still going out never races the test moving it.
 	clock time.Time
+	tick  atomic.Int64
 }
 
 func newManagedFixture(t *testing.T) *managedFixture {
@@ -44,7 +48,8 @@ func newManagedFixture(t *testing.T) *managedFixture {
 	f.ms = managed.NewPG(f.pool)
 	f.srv.ext.Managed = f.ms
 	f.clock = time.Now().UTC().Truncate(time.Second)
-	f.srv.now = func() time.Time { return f.clock }
+	f.tick.Store(f.clock.UnixNano())
+	f.srv.now = func() time.Time { return time.Unix(0, f.tick.Load()).UTC() }
 	f.mirror.mu.Lock()
 	f.mirror.interactive = true
 	f.mirror.mu.Unlock()
@@ -91,6 +96,7 @@ func (f *managedFixture) stops(n int64) {
 
 func (f *managedFixture) sweep(t *testing.T) {
 	t.Helper()
+	f.tick.Store(f.clock.UnixNano())
 	if err := f.srv.ManagedPass(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -288,6 +294,7 @@ func (f *managedFixture) post(t *testing.T, user int64, path string, form url.Va
 }
 
 func (f *managedFixture) serve(user int64, r *http.Request, fresh bool) *httptest.ResponseRecorder {
+	f.tick.Store(f.clock.UnixNano())
 	at := f.srv.stepUpNow()
 	if !fresh {
 		at = at.Add(-48 * time.Hour)
@@ -646,6 +653,77 @@ func TestTheSessionMovingWhileTheChiefThinksDropsTheAnswer(t *testing.T) {
 	f.sweep(t)
 	if f.checks() != 1 || len(f.rounds(t)) != 0 || f.now(t).PauseReason != managed.PauseOwner {
 		t.Errorf("paused meanwhile: %d checks, %d rounds, %+v", f.checks(), len(f.rounds(t)), f.now(t))
+	}
+}
+
+// TestTheLimitsHoldAgainAsARoundIsRecorded: Decide asks them itself, whatever
+// the sweep read minutes before: each change alone records nothing.
+func TestTheLimitsHoldAgainAsARoundIsRecorded(t *testing.T) {
+	op := asUser(authz.OperatorUserID)
+	yes := true
+	for name, c := range map[string]struct {
+		change func(*testing.T, *managedFixture, managed.Session)
+		ok     bool
+	}{
+		"CONTROL: nothing": {func(*testing.T, *managedFixture, managed.Session) {}, true},
+		"a prompt sent inside the gap": {func(t *testing.T, f *managedFixture, m managed.Session) {
+			f.sentAt(t, m, "since:1", f.clock.Add(-119*time.Minute))
+		}, false},
+		"the day's limit reached": {func(t *testing.T, f *managedFixture, m managed.Session) {
+			for i := range 6 {
+				f.sentAt(t, m, "since:"+strconv.Itoa(i), managed.DayStart(f.clock, "UTC"))
+			}
+		}, false},
+		"its settings changed": {func(t *testing.T, f *managedFixture, _ managed.Session) { f.on(t, 2*time.Hour, 6) }, false},
+		"paused": {func(t *testing.T, f *managedFixture, m managed.Session) {
+			if _, err := f.ms.Pause(op, m.ID, managed.PauseOwner, ""); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+		"turned off": {func(t *testing.T, f *managedFixture, m managed.Session) {
+			if _, err := f.ms.End(op, m.ID); err != nil {
+				t.Fatal(err)
+			}
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newManagedFixture(t)
+			f.clock = managed.DayStart(f.clock, "UTC").Add(5 * time.Hour)
+			m := f.on(t, 2*time.Hour, 6)
+			c.change(t, f, m)
+			_, ok, err := f.ms.Decide(op, managed.Verdict{ID: m.ID, Rev: m.Rev, Streak: "since:99", Now: f.clock,
+				Answer: managed.Answer{Decision: managed.Send, Progress: &yes, Line: "x"}})
+			if err != nil || ok != c.ok {
+				t.Errorf("recorded %v, %v; want %v", ok, err, c.ok)
+			}
+		})
+	}
+}
+
+// sentAt writes a prompt already sent for m at at.
+func (f *managedFixture) sentAt(t *testing.T, m managed.Session, streak string, at time.Time) {
+	t.Helper()
+	if _, err := f.pool.Exec(asUser(authz.OperatorUserID), `INSERT INTO managed_rounds (managed_id, rev, run, streak_key, decision, outcome, decided_at, sent_at)
+		VALUES ($1, 1, 1, $2, 'send', 'sent', $3, $3)`, m.ID, streak, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestProgressStartsTheCountAgain: two rounds with nothing new, one with, two
+// without: five prompts, and it is still going.
+func TestProgressStartsTheCountAgain(t *testing.T) {
+	f := newManagedFixture(t)
+	f.on(t, 30*time.Minute, 24)
+	for i, progress := range []bool{true, false, false, true, false, false} {
+		f.stops(int64(i + 1))
+		f.clock = f.clock.Add(time.Hour)
+		f.gw.set(managedReply("send", progress, 0))
+		f.sweep(t)
+		f.deliver(t)
+		f.sweep(t)
+	}
+	if m := f.now(t); m.Status != managed.Active || m.NoProgress != 2 || len(f.typed()) != 6 {
+		t.Errorf("%s, %d without progress, %d typed; want active, 2 and 6", m.Status, m.NoProgress, len(f.typed()))
 	}
 }
 

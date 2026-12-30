@@ -408,6 +408,13 @@ func (f *taskRouteFixture) promoteOwner(t *testing.T) {
 	if _, err := f.pool.Exec(authz.System(f.ctx), `UPDATE users SET role = 'admin' WHERE id = $1`, f.owner); err != nil {
 		t.Fatal(err)
 	}
+	// Only one enabled admin is left behind: tests that count them share this
+	// database.
+	t.Cleanup(func() {
+		if _, err := f.pool.Exec(authz.System(context.Background()), `UPDATE users SET role = 'member' WHERE id = ANY($1)`, []int64{f.owner}); err != nil {
+			t.Errorf("demote: %v", err)
+		}
+	})
 	f.asOwner = authz.WithPrincipal(context.Background(), authz.Principal{UserID: f.owner, Role: authz.RoleAdmin, Via: authz.ViaSession})
 }
 

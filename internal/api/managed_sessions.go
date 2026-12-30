@@ -415,7 +415,7 @@ func (s *Server) checkManaged(octx context.Context, r managedRead, m managed.Ses
 	}
 	// The chief may have thought for minutes: the session must still be where it
 	// was, in the same idle stretch.
-	if s.nudgeStreakNow(octx, managedStreak(m, sendqueue.Target{Host: c.Host, Session: c.TmuxSession, Window: c.Window}, c.StreakKey)) != nudgeStalled {
+	if s.nudgeStreakNow(octx, managedStreak(m, managed.Place{Host: c.Host, TmuxSession: c.TmuxSession, Window: c.Window}, c.StreakKey)) != nudgeStalled {
 		return true
 	}
 	d, recorded, err := s.ext.Managed.Decide(octx, v)
@@ -439,8 +439,8 @@ func (s *Server) checkManaged(octx context.Context, r managedRead, m managed.Ses
 
 // managedStreak is m's idle stretch as the nudges' own streak re-read takes it
 // (nudgeStreakNow): one rule for "still where it was".
-func managedStreak(m managed.Session, at sendqueue.Target, streak string) chiefnudge.Decision {
-	return chiefnudge.Decision{Kind: chiefnudge.KindMirror, Key: m.Key, Host: at.Host, TmuxSession: at.Session, Window: at.Window, StreakKey: streak}
+func managedStreak(m managed.Session, at managed.Place, streak string) chiefnudge.Decision {
+	return chiefnudge.Decision{Kind: chiefnudge.KindMirror, Key: m.Key, Host: at.Host, TmuxSession: at.TmuxSession, Window: at.Window, StreakKey: streak}
 }
 
 // managedEvidence is what muster recorded of m's session since its last prompt.
@@ -599,7 +599,7 @@ func (s *Server) sendQueueManagedGate(ctx context.Context, it sendqueue.Item) st
 	if s.nudgeOpenAskers(ctx)["mirror:"+m.Key] {
 		return SendQueueManagedAsked
 	}
-	switch s.nudgeStreakNow(ctx, managedStreak(m, it.Target, r.Streak)) {
+	switch s.nudgeStreakNow(ctx, managedStreak(m, managed.Place{Host: it.Target.Host, TmuxSession: it.Target.Session, Window: it.Target.Window}, r.Streak)) {
 	case nudgeStalled:
 		return ""
 	case nudgeUnknown:
@@ -673,7 +673,7 @@ func (s *Server) managedNotices(ctx context.Context, asks []int64) (map[int64]ch
 		return nil, err
 	}
 	for id, m := range list {
-		d := managedStreak(m, sendqueue.Target{Host: m.Host, Session: m.TmuxSession, Window: m.Window}, "")
+		d := managedStreak(m, managed.Place{Host: m.Host, TmuxSession: m.TmuxSession, Window: m.Window}, "")
 		d.Owner, d.AskID = m.Owner, id
 		d.Title, _ = s.nudgeTitle(ctx, chiefnudge.Session{Kind: chiefnudge.KindMirror, Key: m.Key})
 		out[id] = d
