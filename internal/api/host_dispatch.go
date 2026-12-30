@@ -577,7 +577,7 @@ func (s *Server) fileHeldDispatch(ctx context.Context, a agents.Agent, in agentD
 	}
 	next := approvalNext(blanks[0])
 	if blanks[0] == blankPodModel {
-		next = podCardNext
+		next = s.podCardNext(ctx)
 	} else if !isApprovalBlank(blanks[0]) {
 		what, then := "which host to run this on", "the target they chose"
 		if blanks[0] == "runtime" {

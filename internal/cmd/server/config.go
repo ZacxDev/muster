@@ -3590,6 +3590,9 @@ func (c config) validateProvisioner() error {
 	if err := c.validateSessionRuntimes(); err != nil {
 		return err
 	}
+	if err := c.validateCodexOfficers(); err != nil {
+		return err
+	}
 
 	if err := c.validateNamespaceClusterRole(); err != nil {
 		return err

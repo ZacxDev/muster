@@ -4401,13 +4401,14 @@ message to the session best placed to answer it, instead of drafting the reply
 itself. (Session routing alone, without plugins, routes
 [your own typed requests](#routing-your-own-request-to-a-session) and
 [tasks](#routing-a-task-to-a-session).) It calls `route_to_session(message_id)`, and muster picks the session
-[by an exact identifier](#routing-by-an-exact-identifier), never by words. The
+[by an exact identifier](#routing-by-an-exact-identifier), never by words, unless
+you [let the chief choose](#letting-the-chief-choose-for-a-plugins-messages). The
 chief's turn for each message says when to do this.
 
 ### Routing by an exact identifier
 
 The chief chooses WHETHER a message or a task goes to a session; muster
-chooses WHICH. (One exception, for tasks only:
+chooses WHICH. (One exception, for tasks and for plugins you switched on:
 [when nothing names a session](#when-the-chief-judges).) The target is the one online mirrored session that an exact
 identifier names:
 
@@ -5312,8 +5313,10 @@ the hand-back, and the `session_route.*` audit rows. What differs:
 People write most tasks in plain words: "set up personal keys for the second
 cluster, the same way as on the first". Nothing in that names a pull request, a
 branch, a repository or a session, so the
-[exact rule](#routing-by-an-exact-identifier) names nobody. For a **task**, and
-only then, your chief may pick the session it judges is already on that work.
+[exact rule](#routing-by-an-exact-identifier) names nobody. The same goes for what
+people write in a chat. So for a **task**, and for a **message** of a plugin
+[you switched on](#letting-the-chief-choose-for-a-plugins-messages), your chief may
+then pick the session it judges is already on that work.
 
 **When it may.** The task reached the chief as a
 [task event](#routing-a-task-to-the-chief), and it is not gated, not
@@ -5322,36 +5325,46 @@ session. A task that refers to a pull request (`owner/repo#12`, its URL, `PR 12`
 `#12`) none of your open sessions made is never judged: a follow-up on one pull
 request must not reach the session on another of the same repository. "Open a PR
 when done" names none, and is judged like any task. A task with *several* exact sessions is judged
-among exactly those. A plugin **message** is never judged.
+among exactly those. For a message the last three rules are the same; the switch
+takes the place of the first.
 
-**What the chief sees.** The turn ends with **Sessions this task could go to**:
-your open sessions that can take a route now, however long idle, whichever
-program they run (Claude Code, Codex, opencode). They are ordered by the words
-each shares with the task (in what it is on, what it was on over the last 30
-days, its repository and its linked tasks; a word many sessions share counts for
-little), then by last activity. The order chooses nothing: the chief still
-judges, and is told that shared words prove nothing. Each entry has the session's
-id, name, program, last activity, what it is working on and how old that is, its
-repository, and the tasks linked to it. The block is at most 40 sessions and
-8 KiB: past that, entries are shortened to one line from the bottom up, and only
-then left out, with a count. The chief can then look with `focus_search` and name
-a session it finds. muster chooses who is
-listed; the block is fenced on its own, so a task's text cannot add a line. The
-chief is told to read the whole task (`task_get`), to route only when **one**
-session is clearly on that work (similar words or the same repository are not
-enough), and otherwise to put it on your board.
+**What the chief sees.** The turn ends with **Sessions this task could go to** (or
+**this message**): the best eight of your open sessions that can take a route now,
+however long idle, whichever program they run (Claude Code, Codex, opencode). They
+are ordered by the words each shares with the item (in what it is on, what it was on
+over the last 30 days, its repository and its linked tasks; a word many sessions
+share counts for little), then by last activity. The order chooses nothing: the
+chief still judges, and is told that shared words prove nothing. Each session is one
+line: its id, name, what it is working on, its repository and how old that is. The
+block says how many more there are, and the chief can look with `focus_search` and
+name one it finds. When the item names several sessions exactly, every one of them is
+listed. A **message** lists only sessions that share at least two telling words or
+an identifier with its **body**. Its subject only breaks ties in the order: a chat
+plugin's subject says where messages came from and how many there are, not what was
+said. So an ordinary notice carries no list, and keeps the session hint it would have
+had. Words are split at spaces and punctuation, so a text in a script written without
+spaces, such as Chinese or Japanese, rarely gets a list.
 
-**What it calls.** `route_to_session {task_id, subject, why}`: `why` is one plain
+muster finds those sessions from what it already stores about them, and nothing
+else: it reads no conversation and asks no model. muster chooses who is listed; the
+block is fenced on its own, so an item's text cannot add a line. The chief is told to
+read the whole task (`task_get`) and to route only when **one** session is clearly on
+that work (similar words or the same repository are not enough). Otherwise a task
+goes on your board, and a message is handled as one no session is on.
+
+**What it calls.** `route_to_session {task_id, subject, why}`, or with `message_id`: `why` is one plain
 sentence, required (`why_required`), at most 300 characters. The server checks
 the session again: one of yours, online and able to take a route, not a window
-muster started, and not one that already handed this task back, had it and let it
+muster started, and not one that already handed this item back, had it and let it
 time out, or claimed it and dropped it (`not_a_candidate`). A session that stayed
 busy until the route gave up never saw the task, and may be named again. Another owner's session, one
 that is offline and an invented id all read as `window_gone`.
 
-A chief that runs as [Codex](chief.md#running-it-as-codex) asks you before it hands
-any task to a session, this one included: you get a confirmation card naming the
-task, the session and the reason, and the task goes only once you confirm. A pick
+A chief that runs as [Codex](chief.md#running-it-as-codex) on your machine, or a chat
+with it that runs [Codex in a container](codex-containers.md), asks you before it
+hands anything to a session, this included: you get a confirmation card
+naming the task or message, the session and the reason, and it goes only once you
+confirm. A pick
 the server would refuse is refused at once, with no card. With no phone or passkey
 to confirm on, the chief puts the task on your board instead.
 
@@ -5382,6 +5395,48 @@ why, and what came of it, and says when the session is still busy and has not
 seen the task yet. There is no notification for a route. The reason and
 the event are on the route's `session_route.routed` audit row (`judged_why`,
 `task_event`); a task handed back writes `session_route.declined`.
+
+### Letting the chief choose for a plugin's messages
+
+On the **Plugins** page, a plugin's card has **Let my chief choose the session**. It
+is off for every plugin until you press it. Off, that plugin's messages are placed by
+the exact rule alone, and the chief's own pick is refused. It is yours alone to press, signed in: no plugin, agent or
+token can. It is drawn when session routing is on, for a plugin that sends messages.
+A team's plugin cannot use it. It is kept on the plugin (`chief_judges_since`,
+migration `0271`), and each change is in the audit log (`plugin.chief_judges.on`,
+`plugin.chief_judges.off`).
+
+With it on, a message follows [the rules above](#when-the-chief-judges), with these
+differences from a task:
+
+- **Only a message that listed sessions can be judged.** The server works the list out
+  again from the stored message when the chief picks, and refuses the pick when there
+  is none, whatever the chief says. A session found with `focus_search` can be named
+  only where there was a list. A message that reached the chief before you last
+  turned the switch on stays under the exact rule.
+- **A batch goes whole.** A chat plugin may put several people's messages in one. The
+  chief is told to hand it over only when all of it is about that session's work;
+  muster does not split it.
+- **A review of a pull request is still a review.** Sent to the session that wrote
+  the pull request, it is routed as [a review](#a-pull-request-review-mail),
+  not as a judgement.
+- **A message that fits no session asks you nothing.** The chief carries on as it
+  would have: it drafts a reply, files it, settles it or leaves it. A
+  `route_to_session` that finds nobody (`no_exact_target`) raises no ask either. A
+  status message is still recorded and settled.
+- **Replies still wait for you.** The session's answer becomes a reply draft you
+  approve, even when you
+  [allowlisted the sender](#routing-a-message-to-a-session) for exactly routed
+  messages. A message that cannot be answered goes as a
+  [one-way heads-up](#a-one-way-heads-up-for-a-message-that-cannot-be-answered).
+- **A session can hand it back** as it can a task. It goes back to the chief, not to
+  your board, and nothing reaches the sender. The chief reads the session's reason,
+  fenced as data. The chief is not offered another
+  session: a message has **one** judged route in all, whether it was handed back, not
+  answered or not deliverable.
+- **The session sees who sent it**, with the UNVERIFIED mark when the plugin could
+  not prove the sender. Whatever a message says about who should get it, only one of
+  your own open sessions can.
 
 ### When the chief does nothing
 

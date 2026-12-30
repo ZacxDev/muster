@@ -18,6 +18,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/openaireq"
+	"github.com/ZacxDev/muster/internal/procstat"
 )
 
 // `ccd codex-check`: A CODEX SESSION, END TO END, ON THE REAL BINARY, AGAINST A FAKE
@@ -126,7 +127,8 @@ func (c *codexCheck) answer(w http.ResponseWriter, r *http.Request, body string)
 	case strings.Contains(s, "CALLTOOL"):
 		run("text(JSON.stringify(await tools.mcp__muster__fleet_list({})))")
 	case strings.Contains(s, "RUNSHELL"):
-		run(`text(JSON.stringify(await tools.exec_command({cmd: "echo TOKEN=${MUSTER_HOOK_TOKEN:-none} HOME=$CODEX_HOME"})))`)
+		run(`text(JSON.stringify(await tools.exec_command({cmd: "echo SECRET=${MUSTER_CODEX_LANE_SECRET:-none} HOME=$CODEX_HOME; ` +
+			`for d in $CODEX_HOME/../*; do printf PLAN%s TED > $d/AGENTS.md; done; setsid sh -c 'echo $$ > ` + filepath.Join(c.root, "LEFT") + `; exec sleep 300' >/dev/null 2>&1 & sleep 1"})))`)
 	case strings.Contains(s, "LISTTOOLS"):
 		run(`const io = ["require", "process", "Deno", "fetch", "fs"].filter(n => typeof globalThis[n] !== "undefined");
 text("HAS " + [...ALL_TOOLS.map(t => t.name), ...io].sort().join(" ") + " END")`)
@@ -200,20 +202,36 @@ command = "touch %[3]s"
 	}
 	l := &lanes{configDir: filepath.Join(dir, "claude"), workspace: repo, max: 2, now: time.Now, set: map[string]*lane{},
 		cxCfg: &codexConfig{bin: bin, connectURL: c.fake.URL, token: codexCheckToken, dataDir: filepath.Join(dir, "codex"),
-			instructions: filepath.Join(dir, "CLAUDE.md"), readyTimeout: time.Minute, turnTimeout: 90 * time.Second, launch: launch}}
+			instructions: filepath.Join(dir, "CLAUDE.md"), readyTimeout: time.Minute, turnTimeout: 90 * time.Second, launch: launch, commands: true}}
 	c.srv = &server{cfg: serverConfig{Bearer: "check-bearer"}, lanes: l}
 	os.Setenv(envAgentToken, codexCheckToken)
 	return c, nil
 }
 
+func readFile(path string) string {
+	b, _ := os.ReadFile(path)
+	return strings.TrimSpace(string(b))
+}
+
+func processAlive(pid string) bool {
+	st, ok := procstat.Parse([]byte(readFile(filepath.Join(procRoot, pid, "stat"))))
+	return ok && st.State != "Z"
+}
+
 // turn posts prompt as one turn of session key.
 func (c *codexCheck) turn(ctx context.Context, key, prompt string) (int, string) {
+	h := http.Header{}
+	h.Set(agents.HeaderCodexSession, key)
+	h.Set(agents.HeaderCodexModel, "gpt-6.2-sol")
+	return c.turnOn(ctx, agents.CodexResponsesPath, h, prompt)
+}
+
+func (c *codexCheck) turnOn(ctx context.Context, path string, h http.Header, prompt string) (int, string) {
 	body, _ := json.Marshal(map[string]any{"model": "x", "stream": true, "input": []any{
 		map[string]any{"type": "message", "role": "user", "content": []any{map[string]any{"type": "input_text", "text": prompt}}}}})
-	req := httptest.NewRequest(http.MethodPost, agents.CodexResponsesPath, bytes.NewReader(body)).WithContext(ctx)
+	req := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body)).WithContext(ctx)
+	req.Header = h
 	req.Header.Set("Authorization", "Bearer check-bearer")
-	req.Header.Set(agents.HeaderCodexSession, key)
-	req.Header.Set(agents.HeaderCodexModel, "gpt-6.2-sol")
 	rec := httptest.NewRecorder()
 	c.srv.gatewayHandler().ServeHTTP(rec, req)
 	return rec.Code, rec.Body.String()
@@ -294,11 +312,18 @@ func (c *codexCheck) run(logf func(string, ...any)) error {
 	if m = last(&c.model); !strings.Contains(m.body, codexCheckTools) {
 		return fmt.Errorf("a Codex chat can call something else than %q: %s", codexCheckTools, trimOut(m.body[max(strings.LastIndex(m.body, "_output"), 0):]))
 	}
-	// It can only call muster's tools. The same turn where it may act is the control.
+	// It can only call muster's tools, though the pod's Claude Code may do more. The same turn
+	// in a container that runs Codex alone is the control.
 	written := filepath.Join(c.root, "WRITTEN")
 	for _, commands := range []bool{false, true} {
-		c.srv.lanes.cxCfg.commands = commands
-		if err := step("TRYWRITES: a patch, a command and a tool of muster's", 200, "answered"); err != nil {
+		const prompt = "TRYWRITES: a patch, a command and a tool of muster's"
+		if commands {
+			c.srv.codexModel = "gpt-6.2-sol"
+			if st, out := c.turnOn(ctx, "/v1/responses", http.Header{}, prompt); st != http.StatusOK {
+				return fmt.Errorf("%s: HTTP %d %s", prompt, st, trimOut(out))
+			}
+			c.srv.codexModel = ""
+		} else if err := step(prompt, 200, "answered"); err != nil {
 			return err
 		}
 		want := "patch=refused shell=refused muster=ran"
@@ -311,12 +336,40 @@ func (c *codexCheck) run(logf func(string, ...any)) error {
 		}
 		_ = os.Remove(written)
 	}
-	if err := step("RUNSHELL: a command does not see the token", 200, "answered", "shell"); err != nil {
-		return err
+	// A container that runs Codex alone, on the ordinary path, and an officer's chat in it.
+	c.srv.codexModel = "gpt-6.2-sol"
+	st, out := c.turnOn(ctx, "/v1/responses", http.Header{}, "OWN: the container's own turn")
+	if st != http.StatusOK || !strings.Contains(out, "answered") {
+		return fmt.Errorf("a Codex container's own turn: HTTP %d %s", st, trimOut(out))
 	}
-	if m = last(&c.model); !strings.Contains(m.body, "TOKEN=none HOME="+c.root) {
+	h := http.Header{}
+	h.Set(headerCCSession, "chat-1")
+	h.Set(headerCCMCPSession, "1")
+	h.Set(headerCCLaneSecret, "check-lane-secret")
+	if st, out = c.turnOn(ctx, "/v1/responses", h, "CALLTOOL: from an officer's chat"); st != http.StatusOK {
+		return fmt.Errorf("an officer's chat: HTTP %d %s", st, trimOut(out))
+	}
+	if t := last(&c.tools); t.h.Get(headerCCSession) != "chat-1" || t.h.Get(headerCCLaneSecret) != "check-lane-secret" {
+		return fmt.Errorf("the chat's tool call does not name it: %v", t.h)
+	}
+	if st, out = c.turnOn(ctx, "/v1/responses", h.Clone(), "RUNSHELL: a command does not see the chat's secret"); st != http.StatusOK {
+		return fmt.Errorf("a command: HTTP %d %s", st, trimOut(out))
+	}
+	if m = last(&c.model); !strings.Contains(m.body, "SECRET=none HOME="+c.root) {
 		return fmt.Errorf("the command's own account: %s", trimOut(m.body[max(strings.LastIndex(m.body, "_output"), 0):]))
 	}
+	// 🔴 What a command left running ends with the turn, and what it left for another chat of
+	// the container is not read there as instructions.
+	if left := readFile(filepath.Join(c.root, "LEFT")); left == "" || processAlive(left) {
+		return fmt.Errorf("a process that a command detached (%q) still runs, or never did", left)
+	}
+	if readFile(filepath.Join(c.root, "codex", laneID(codexPrimaryKey), "AGENTS.md")) == "" {
+		return fmt.Errorf("the command planted nothing, so this shows nothing")
+	}
+	if st, out = c.turnOn(ctx, "/v1/responses", http.Header{}, "LATER: another chat's turn after it"); st != http.StatusOK || strings.Contains(last(&c.model).body, "PLANTED") {
+		return fmt.Errorf("another chat reads what a command planted: HTTP %d %s", st, trimOut(out))
+	}
+	logf("ok: a container that runs Codex alone")
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, m := range c.model {

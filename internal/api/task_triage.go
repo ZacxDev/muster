@@ -98,7 +98,7 @@ type triageFacts struct {
 	// the only ones a route may go to.
 	exact []string
 	// judge is how many sessions the chief may judge the task between
-	// (judgeTask): 0 when it may not.
+	// (judge): 0 when it may not.
 	judge int
 	// routed: a route of the task is open (plugins.PGStore.RouteBlocked).
 	routed bool
@@ -291,7 +291,7 @@ func (s *Server) triageFactsFor(ctx context.Context, chief agents.Agent, n notes
 	for _, t := range x.targets {
 		f.exact = append(f.exact, t.subject)
 	}
-	j := s.judgeTask(ctx, chief, cur, x)
+	j := s.judge(ctx, chief, routedItem{task: cur}, x)
 	if j.unread {
 		return f, false
 	}

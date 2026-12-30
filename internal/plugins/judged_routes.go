@@ -8,54 +8,68 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// JUDGED TASK ROUTES (docs/plugins.md#when-the-chief-judges): a route of a
-// TASK whose session the chief judged to be on that work, because no exact
-// identifier named one (internal/api task_judged_route.go says when that is
-// allowed, and checks the session).
+// JUDGED ROUTES (docs/plugins.md#when-the-chief-judges): a route of a TASK, or
+// of a MESSAGE of a plugin whose owner allowed it (chief_judges.go), whose
+// session the chief judged to be on that work, because no exact identifier
+// named one (internal/api task_judged_route.go says when that is allowed, and
+// checks the session).
 //
 // 🔴 THE JUDGEMENT IS RECORDED ON THE ROUTE'S OWN AUDIT ROW
 // (session_route.routed, written in the transaction that makes the route:
-// insertRouteTx): judged_why, the chief's reason, and task_event, the task
-// event it was made on. audit_log is append-only and is already what decides
+// insertRouteTx): judged_why, the chief's reason, and, for a task, task_event,
+// the task event it was made on (a message is its own event). audit_log is append-only and is already what decides
 // "the chief acted on this event" (chiefActedOn) and which routes are a pull
 // request's (OlderOpenPRRoutes), so no column repeats it.
 //
-// 🔴 AT MOST ONE PER TASK EVENT, HELD HERE. CreateTaskRouteFrom locks the event
-// before it looks for an earlier judged route of it, so two calls cannot both
-// pass: a guess that was declined or not answered is never followed by another.
+// 🔴 AT MOST ONE PER TASK EVENT, AND ONE PER MESSAGE, HELD HERE.
+// CreateTaskRouteFrom and CreateRouteFrom lock the event or message before they
+// look for an earlier judged route of it, so two calls cannot both pass: a guess
+// that was declined or not answered is never followed by another.
 
 var (
 	// ErrNoTaskEvent: a judged route of a task whose chief was handed no event
 	// for it.
 	ErrNoTaskEvent = errors.New("plugins: no task event of this task was handed to this chief")
-	// ErrJudgedOnce: the task's event already had its one judged route.
-	ErrJudgedOnce = errors.New("plugins: this task event already had its one judged route")
+	// ErrJudgedOnce: the task's event, or the message, already had its one
+	// judged route.
+	ErrJudgedOnce = errors.New("plugins: this task event or message already had its one judged route")
 )
 
 // MaxJudgedWhyRunes bounds the chief's reason for a judged route.
 const MaxJudgedWhyRunes = 300
 
-// RouteDeclinedError is the error of a judged route its session handed back
-// (DeclineRoute).
-const RouteDeclinedError = "the session said this task is not its work"
+// RouteDeclinedError and RouteMessageDeclinedError are the error of a task's and
+// of a judged message's route its session handed back (DeclineRoute).
+const (
+	RouteDeclinedError        = "the session said this task is not its work"
+	RouteMessageDeclinedError = "the session said this message is not about its work"
+)
 
-// TaskRoute is one route of a task, with the judgement it was made by.
-type TaskRoute struct {
+// JudgedRoute is one route of a task or a message, with the judgement it was
+// made by.
+type JudgedRoute struct {
 	Route
 	// Why is the chief's reason for the session it judged, "" for a route an
-	// exact identifier decided; EventID the task event the judgement was on.
+	// exact identifier decided; EventID the task event the judgement was on (0
+	// for a message's).
 	Why     string
 	EventID int64
 }
 
 // Judged reports whether the chief judged r's session.
-func (r TaskRoute) Judged() bool { return r.Why != "" }
+func (r JudgedRoute) Judged() bool { return r.Why != "" }
 
-// Declined reports whether r's session handed the task back.
-func (r Route) Declined() bool { return r.State == RouteFailed && r.Error == RouteDeclinedError }
+// Declined reports whether r's session handed its task or message back.
+func (r Route) Declined() bool {
+	return r.State == RouteFailed && (r.Error == RouteDeclinedError || r.Error == RouteMessageDeclinedError)
+}
 
-// maxTaskRoutes bounds TaskRoutes.
-const maxTaskRoutes = 200
+// maxItemRoutes bounds TaskRoutes and MessageRoutes.
+const maxItemRoutes = 200
+
+// routedAudit joins route r's own session_route.routed audit row as a.
+const routedAudit = `audit_log WHERE user_id = r.owner_id AND at >= r.created_at
+			AND action = 'session_route.routed' AND object = 'session_route:' || r.route_id`
 
 // taskEventOfChief selects the newest task event of task $1 handed to chief $2
 // of owner $3: not a notice muster routed around the chief (routed_to).
@@ -63,20 +77,29 @@ const taskEventOfChief = `SELECT id FROM plugin_messages WHERE task_id = $1 AND 
 	AND routed_to IS NULL ORDER BY id DESC LIMIT 1`
 
 // TaskRoutes is every route of task taskID the principal can see, newest first.
-func (s *PGStore) TaskRoutes(ctx context.Context, taskID int64) ([]TaskRoute, error) {
-	if taskID <= 0 {
+func (s *PGStore) TaskRoutes(ctx context.Context, taskID int64) ([]JudgedRoute, error) {
+	return s.itemRoutes(ctx, "task_id", taskID)
+}
+
+// MessageRoutes is TaskRoutes for plugin message messageID.
+func (s *PGStore) MessageRoutes(ctx context.Context, messageID int64) ([]JudgedRoute, error) {
+	return s.itemRoutes(ctx, "plugin_message_id", messageID)
+}
+
+// itemRoutes is the routes whose column col is id, newest first.
+func (s *PGStore) itemRoutes(ctx context.Context, col string, id int64) ([]JudgedRoute, error) {
+	if id <= 0 {
 		return nil, nil
 	}
 	rows, err := s.pool.Query(ctx, `SELECT r.*, coalesce(a.detail->>'judged_why', ''), coalesce((a.detail->>'task_event')::bigint, 0)
-		FROM (SELECT `+routeCols+` FROM session_routes WHERE task_id = $1 ORDER BY id DESC LIMIT $2) r
-		LEFT JOIN LATERAL (SELECT detail FROM audit_log WHERE user_id = r.owner_id AND at >= r.created_at
-			AND action = 'session_route.routed' AND object = 'session_route:' || r.route_id ORDER BY at LIMIT 1) a ON true
-		ORDER BY r.id DESC`, taskID, maxTaskRoutes)
+		FROM (SELECT `+routeCols+` FROM session_routes WHERE `+col+` = $1 ORDER BY id DESC LIMIT $2) r
+		LEFT JOIN LATERAL (SELECT detail FROM `+routedAudit+` ORDER BY at LIMIT 1) a ON true
+		ORDER BY r.id DESC`, id, maxItemRoutes)
 	if err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (TaskRoute, error) {
-		var t TaskRoute
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (JudgedRoute, error) {
+		var t JudgedRoute
 		var st string
 		err := row.Scan(append(routeDest(&t.Route, &st), &t.Why, &t.EventID)...)
 		t.State = RouteState(st)
@@ -120,10 +143,29 @@ func lockUnjudgedEvent(ctx context.Context, tx pgx.Tx, chiefID, ownerID, taskID 
 	return id, nil
 }
 
-// DeclineRoute ends task route routeID, still routed, as handed back by its
-// session, with why in the session's words: failed (RouteDeclinedError), the
-// words kept as its reply, owing the hand-back that puts the task in front of
-// the owner (internal/api boardJudgedRoute). The same words again change
+// unjudgedMessage is ErrJudgedOnce when message messageID, which the caller
+// holds locked, already had its one judged route.
+func unjudgedMessage(ctx context.Context, tx pgx.Tx, messageID int64) error {
+	var judged bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM session_routes r
+		WHERE r.plugin_message_id = $1 AND `+routeJudged+`)`, messageID).Scan(&judged); err != nil {
+		return err
+	}
+	if judged {
+		return ErrJudgedOnce
+	}
+	return nil
+}
+
+// routeJudged is whether the chief judged the session of session_routes row r.
+const routeJudged = `EXISTS (SELECT 1 FROM ` + routedAudit + ` AND detail->>'judged_why' <> '')`
+
+// DeclineRoute ends the route routeID of a task, or of a message the chief
+// JUDGED to be the session's, still routed, as handed back by its session, with
+// why in the session's words: failed (RouteDeclinedError,
+// RouteMessageDeclinedError), the words kept as its reply, owing the hand-back
+// that puts a task in front of the owner (internal/api boardJudgedRoute) and
+// gives a message back to the chief. The same words again change
 // nothing; any other route is ErrRouteClosed. The words stay inside muster, so
 // they are screened without the deployment's deny words (answerDenyWords).
 func (s *PGStore) DeclineRoute(ctx context.Context, routeID, why string) (Route, error) {
@@ -138,19 +180,30 @@ func (s *PGStore) DeclineRoute(ctx context.Context, routeID, why string) (Route,
 			return err
 		}
 		r = cur
+		declined, item, id := RouteDeclinedError, "task_id", cur.TaskID
+		if !cur.IsTask() {
+			judged := false
+			if cur.MessageID > 0 {
+				if err := tx.QueryRow(ctx, `SELECT `+routeJudged+` FROM session_routes r WHERE r.route_id = $1`, routeID).Scan(&judged); err != nil {
+					return err
+				}
+			}
+			if !judged {
+				return invalid("only a task, or a message the chief judged to be this session's, can be handed back")
+			}
+			declined, item, id = RouteMessageDeclinedError, "message_id", cur.MessageID
+		}
 		switch {
-		case !cur.IsTask():
-			return invalid("only a task can be handed back")
 		case cur.Declined() && strings.TrimSpace(cur.ReplyBody) == strings.TrimSpace(why):
 			return nil
 		case cur.State != RouteRouted:
 			return ErrRouteClosed
 		}
 		if r, err = scanRoute(tx.QueryRow(ctx, `UPDATE session_routes SET state = 'failed', finished_at = now(), answered_at = now(),
-			reply_body = $2, error = $3, handback = $3 WHERE route_id = $1 RETURNING `+routeCols, routeID, why, RouteDeclinedError)); err != nil {
+			reply_body = $2, error = $3, handback = $3 WHERE route_id = $1 RETURNING `+routeCols, routeID, why, declined)); err != nil {
 			return err
 		}
-		return audit(ctx, tx, "session_route.declined", RouteObject(routeID), map[string]any{"task_id": cur.TaskID, "bytes": len(why)})
+		return audit(ctx, tx, "session_route.declined", RouteObject(routeID), map[string]any{item: id, "bytes": len(why)})
 	})
 	return r, err
 }

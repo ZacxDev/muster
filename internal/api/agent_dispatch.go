@@ -19,6 +19,7 @@ import (
 	"github.com/ZacxDev/muster/internal/fence"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/notes"
+	"github.com/ZacxDev/muster/internal/openaiprice"
 	"github.com/ZacxDev/muster/internal/plugins"
 )
 
@@ -316,12 +317,16 @@ var rawPodTargetRE = regexp.MustCompile(`^pod/[a-z-]+$`)
 
 // dispatchTargetWhen is when a pod target is the one, in the mapping the
 // tool's description states.
-func dispatchTargetWhen(target string) string {
+func (s *Server) dispatchTargetWhen(ctx context.Context, target string) string {
 	switch target {
 	case "pod/claude-code":
+		codex := ""
+		if s.codexTaskRefusal(callerID(ctx)) == "" {
+			codex = ". Or your owner said Codex: pass " + openaiprice.DefaultModel + ", or the OpenAI model they named; it is billed by use"
+		}
 		return "your owner said Claude, or named a Claude model; pass the Claude model they named as model (" +
 			strings.Join(append(slices.Clone(agents.ClaudeCodeModels), agents.ClaudePoolDispatchModel), ", ") +
-			"; " + agents.ClaudePoolDispatchModel + " is Claude Opus 5.5), or no model for the account's default"
+			"; " + agents.ClaudePoolDispatchModel + " is Claude Opus 5.5), or no model for the account's default" + codex
 	case "pod/gateway":
 		return "your owner named any other model; pass it as model: its OpenRouter model id or name; muster resolves it"
 	}
@@ -342,7 +347,7 @@ func (s *Server) dispatchTargetsNow(ctx context.Context) dispatchTargets {
 		}
 		if t := plugins.PodTarget(kind); podTargetRE.MatchString(t) {
 			out.Pods = append(out.Pods, t)
-			out.Choices = append(out.Choices, dispatchChoice{Target: t, Label: dispatchTargetLabel(t), When: dispatchTargetWhen(t)})
+			out.Choices = append(out.Choices, dispatchChoice{Target: t, Label: dispatchTargetLabel(t), When: s.dispatchTargetWhen(ctx, t)})
 		}
 	}
 	// The owner's hosts that can spawn NOW (hostSpawnable): the same predicate
@@ -782,7 +787,7 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 	var model modelResolution
 	switch {
 	case kindArg == agents.KindClaudeCode:
-		if why := claudeCodeModelRefusal(in.Model); why != "" {
+		if why := s.claudeCodeModelRefusal(ctx, in.Model); why != "" {
 			return refuse(why)
 		}
 		model = modelResolution{Input: in.Model, Model: in.Model}

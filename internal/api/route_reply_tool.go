@@ -53,12 +53,12 @@ func routeReplyToolDef() agents.ToolDef {
 			"REPLY POSSIBLE: then body is your report to the chief, which never reaches the sender. For a task, body is your " +
 			"answer, added to the task as a comment. Only the session the " +
 			"route was sent to may answer it, only once, and only while the route is still waiting (not after it timed out " +
-			"back to the chief). When a TASK is not this session's work, pass decline: true " +
-			"with body saying why: nothing is added to the task, and your owner decides. Never put credentials in it.",
+			"back to the chief). When a TASK is not this session's work, or a message you are told to check first is not " +
+			"about it, pass decline: true with body saying why: nothing is added to the task or sent to the sender. Never put credentials in it.",
 		Parameters: objSchema(map[string]any{
 			"route_id": strProp("The route_id from the routed block (rt_…)."),
 			"body":     strProp("Your answer, as it should reach the sender (for a NO REPLY POSSIBLE block: your report to the chief)."),
-			"decline": map[string]any{"type": "boolean", "description": "Only for a task: true hands it " +
+			"decline": map[string]any{"type": "boolean", "description": "For a task, or a message whose block says to check it first: true hands it " +
 				"back as not this session's work, body saying why in one plain sentence."},
 		}, "route_id", "body")}
 }
@@ -97,7 +97,7 @@ func (s *Server) toolRouteReply(ctx context.Context, c toolCaller, arguments str
 		return toolErr("route %s was not routed to this session: only the session it was sent to may answer it", r.RouteID)
 	}
 	if r.Declined() {
-		return toolErr("route %s is over: this session already handed the task back, and your owner has it", r.RouteID)
+		return toolErr("route %s is over: this session already handed the task or message back", r.RouteID)
 	}
 	if r.State != plugins.RouteRouted {
 		return toolErr("route %s is no longer waiting for an answer (it is %s)%s", r.RouteID, r.State, routeClosedHint(r.State))

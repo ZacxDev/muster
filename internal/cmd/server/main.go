@@ -1344,7 +1344,7 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 	}
 
 	if cfg.CodexContainers.On {
-		if err := enableCodexContainers(srv, cfg.CodexContainers, a.pool); err != nil {
+		if err := enableCodexContainers(srv, cfg.CodexContainers, cfg.AgentCCBypassTasks, a.pool); err != nil {
 			a.Close()
 			return nil, err
 		}
