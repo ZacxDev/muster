@@ -97,6 +97,20 @@ func (f *fakeCodex) asked() []string {
 	return calls
 }
 
+// waitAsked waits, at most five seconds, until it was asked method since the last time.
+// It records what ccd sends on its own time: a message ccd waits for no answer to may be
+// recorded only after the turn has answered.
+func (f *fakeCodex) waitAsked(method string) {
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		f.mu.Lock()
+		done := slices.Contains(f.calls, method)
+		f.mu.Unlock()
+		if done {
+			return
+		}
+	}
+}
+
 func (f *fakeCodex) param(method string) string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -165,6 +179,7 @@ func TestACodexTurnRoundTripsThroughMustersClient(t *testing.T) {
 		t.Errorf("a subagent's words are in the reply: %s", all)
 	}
 	// "" is ccd's refusal of what Codex asked its client.
+	f.waitAsked("")
 	if calls := f.asked(); !slices.Equal(calls, []string{"initialize", "initialized", "thread/start", "turn/start", ""}) {
 		t.Errorf("Codex was asked %q", calls)
 	}
