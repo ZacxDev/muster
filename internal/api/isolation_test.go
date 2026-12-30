@@ -682,6 +682,9 @@ var isolationClasses = map[string]routeClass{
 	// Files tasks on an existing plugin (0167) names A's plugin by id: B's
 	// session must get the ghost's 404 (row-level security).
 	"POST /plugins/{id}/tasks": classParam,
+	// Whether the chief may choose sessions names A's plugin by id: B's session
+	// must get the ghost's 404 (the store's owner filter).
+	"POST /plugins/{id}/chief-judges": classParam,
 	// Threads and Trusted senders (0196) name A's plugin by id: B's session
 	// must get the ghost's 404 (the store's owner filter).
 	"POST /plugins/{id}/threads":         classParam,
@@ -1160,7 +1163,17 @@ var isolationClasses = map[string]routeClass{
 	// Pointing an ended link at the page's window: the link id is RLS-scoped
 	// and the window is the owner's own (sessionShareTarget).
 	"POST /session-shares/{id}/repoint": classParam,
-	"GET /w/{token}":                    classPublic,
+	// Managed sessions (managed_sessions_ui.go): a window is named by host,
+	// session and window (another user's is a 404, managedTarget), a managed
+	// session by an id row-level security scopes; with neither, the page lists
+	// the caller's own.
+	"GET /managed-sessions":              classParam,
+	"GET /managed-sessions/line":         classParam,
+	"POST /managed-sessions":             classParam,
+	"POST /managed-sessions/{id}/pause":  classParam,
+	"POST /managed-sessions/{id}/resume": classParam,
+	"POST /managed-sessions/{id}/off":    classParam,
+	"GET /w/{token}":                     classPublic,
 	// A preview chat token is a bearer capability no walker holds; its
 	// isolation is controlled in preview_chat_pg_test.go.
 	"POST /embed/preview-chat/api/open":       classPublic,
@@ -2719,7 +2732,12 @@ var sideEffectControlled = map[string]string{
 	// listed window of the page it is pressed on: controlled in
 	// TestARepointIsRefusedUnlessTheLinkEndedAndIsTheOwners (another owner's
 	// link is 404, and B gets no row).
-	"POST /session-shares/{id}/repoint": "needs an ended link and a listed session: controlled in TestARepointIsRefusedUnlessTheLinkEndedAndIsTheOwners",
+	// Managed sessions name a LISTED window or a managed session the walk has
+	// none of: controlled in TestAnotherOwnersManagedSessionIsRefused.
+	"POST /managed-sessions/{id}/pause":  "needs a managed session: controlled in TestAnotherOwnersManagedSessionIsRefused",
+	"POST /managed-sessions/{id}/resume": "needs a managed session: controlled in TestAnotherOwnersManagedSessionIsRefused",
+	"POST /managed-sessions/{id}/off":    "needs a managed session: controlled in TestAnotherOwnersManagedSessionIsRefused",
+	"POST /session-shares/{id}/repoint":  "needs an ended link and a listed session: controlled in TestARepointIsRefusedUnlessTheLinkEndedAndIsTheOwners",
 	// A shared session's routes name a GRANT id (a link the caller redeemed),
 	// which the walk has none of: controlled in session_guest_pg_test.go
 	// (another person's grant, and a grant's other window, are 404).

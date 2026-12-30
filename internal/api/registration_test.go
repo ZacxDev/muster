@@ -33,6 +33,7 @@ import (
 	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/jobs"
 	"github.com/ZacxDev/muster/internal/limitpark"
+	"github.com/ZacxDev/muster/internal/managed"
 	"github.com/ZacxDev/muster/internal/morning"
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/pages"
@@ -176,6 +177,8 @@ func fullyWiredServer(t *testing.T) *Server {
 		FleetDigest:   true,
 		FleetCairn:    true,
 		SessionWakes:  struct{ sessionwake.Store }{},
+		Managed:       stubManaged{},
+		ManagedZone:   "UTC",
 		MorningReport: &MorningReport{Store: struct{ morning.Store }{}},
 		ChiefUsage:    struct{ chiefusage.Store }{},
 		AskAttempts:   &askattempt.Mem{},
@@ -540,6 +543,14 @@ func TestEveryTabHasADocumentRoute(t *testing.T) {
 
 // stubUsers is the seeded users table without a database: user 1 is the
 // admin, everyone else a member.
+// stubManaged is a wired store of managed sessions with none in it.
+type stubManaged struct{ managed.Store }
+
+func (stubManaged) List(context.Context) ([]managed.Session, error) { return nil, nil }
+func (stubManaged) Current(context.Context, string) (managed.Session, bool, error) {
+	return managed.Session{}, false, nil
+}
+
 type stubUsers struct{}
 
 func (stubUsers) Role(_ context.Context, id int64) (authz.Role, error) {

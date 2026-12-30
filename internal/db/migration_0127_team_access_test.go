@@ -30,14 +30,15 @@ var ownedAfter0127 = []string{
 	"officer_pr_queue",                           // 0169
 	"officer_auto_restarts",                      // 0170
 	"plugin_server_users", "plugin_server_tasks", // 0172
-	"session_wakes",                                 // 0177
+	"session_wakes",                      // 0177
+	"managed_sessions", "managed_rounds", // 0272
 	"plugin_content_sets", "plugin_content_entries", // 0199
 	"officer_task_handoffs",                                    // 0208
 	"plugin_readbacks",                                         // 0210
 	"session_shares",                                           // 0211
 	"plugin_content_templates", "plugin_content_template_uses", // 0214
 	"preview_chat_tokens", "preview_chat_closed", "preview_chats", "preview_chat_messages", // 0228
-	"preview_chat_llm_usage", // 0228
+	"preview_chat_llm_usage",  // 0228
 	"asks_wait_done",          // 0243
 	"plugin_content_policies", // 0246
 	"plugin_post_metrics",     // 0248

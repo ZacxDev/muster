@@ -233,6 +233,10 @@ cookie POST /flows/requests/{id}/approve
 cookie POST /flows/requests/{id}/deny
 cookie POST /flows/runner-tokens
 cookie POST /flows/runner-tokens/{id}/revoke
+cookie POST /managed-sessions
+cookie POST /managed-sessions/{id}/off
+cookie POST /managed-sessions/{id}/pause
+cookie POST /managed-sessions/{id}/resume
 cookie POST /mirror/confirm-send
 cookie POST /mirror/terminal/scroll
 cookie POST /mirror/terminal/send
@@ -297,6 +301,7 @@ cookie POST /plugins/pair/{id}/deny
 cookie POST /plugins/{id}/approve-chief-instructions
 cookie POST /plugins/{id}/autostart
 cookie POST /plugins/{id}/chief-extension
+cookie POST /plugins/{id}/chief-judges
 cookie POST /plugins/{id}/deliver-to
 cookie POST /plugins/{id}/draft-checks
 cookie POST /plugins/{id}/post-metrics

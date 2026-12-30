@@ -308,11 +308,7 @@ func (s *PGStore) MatchHistory(ctx context.Context, text string, live Live, sinc
 			if !x.keys[k] || (IsTailKey(k) && x.keys[hostOf[k]]) {
 				continue
 			}
-			if host, ok := hostOf[k]; ok {
-				why = append(why, k[len(tailPrefix):]+" (of "+host+")")
-				continue
-			}
-			why = append(why, k)
+			why = append(why, keyText(k, hostOf))
 		}
 		nd := len(why)
 		n := nd + len(x.words)
@@ -472,4 +468,23 @@ func (s *PGStore) SearchTitles(ctx context.Context, query string, live Live, sin
 		out = append(out, h)
 	}
 	return out, rows.Err()
+}
+
+// keyText is key k as Match.Keys spells it.
+func keyText(k string, hostOf map[string]string) string {
+	if host, ok := hostOf[k]; ok {
+		return k[len(tailPrefix):] + " (of " + host + ")"
+	}
+	return k
+}
+
+// Identifiers is text's distinctive terms as Match.Keys spells them: which part
+// of a longer text a match's keys came from.
+func Identifiers(text string) []string {
+	keys, hostOf, _ := extractTerms(text, MaxDistinctiveTerms, false)
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, keyText(k, hostOf))
+	}
+	return out
 }

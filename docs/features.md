@@ -49,6 +49,7 @@ docker compose logs muster | grep -E 'dictation:|file attachments:|web push:'
 | [Agent ask tool](#agent-ask-tool) | a session asks you a question and waits for the answer | per-machine setup of `muster-mirror` and Claude Code | off | per machine |
 | [Ask cards](#ask-cards) | Claude Code's multiple-choice questions answered from muster | a Claude Code hook per machine | off | per machine |
 | [Session state](#session-state) | one push per stop (none for a stall the classifier judged); stalled / waiting rows on the Asks page; a Stalled mark in the agent list | nothing | **on** in the Compose stack, upgrades included | 1 line to turn off |
+| [Managed sessions](#managed-sessions) | save a prompt for a session, and the chief sends it each time the session goes quiet, within a gap and a daily limit | the chief, the mirror | off | 1 line |
 | [Fleet digest](#fleet-digest) | a card at the top of the chief panel grouping every one of your sessions by what it needs, with a drill-in per session | session state, the chief; for the pull-request groups, session routing + PR mail routing and the GitHub App | off | 1 line |
 | [Fleet Cairn](#fleet-cairn) | the chief can say which recorded Cairn work arc one of your sessions belongs to, and what its summary says is next | the chief, the mirror, and on each host the `cairn` client with `MUSTER_MIRROR_CAIRN=1` | off | 1 line + per machine |
 | [Morning report](#morning-report) | a page each morning of the questions waiting on you (answer them there), what got done, what is stuck and the night's usage; a notification on days something happened only with `MUSTER_MORNING_REPORT_PUSH=1` | a database; for merged pull requests, session routing + PR mail routing and the GitHub App; for plan usage, the usage poll | off | 1 line |
@@ -581,6 +582,27 @@ classifier judged (none runs, or its call failed) is pushed. Open stops are list
   instead of one push per stop.
 - **Check:** `session state: ON (MUSTER_SESSION_STATE=1) — …`; off, the line
   reads `session state: OFF — MUSTER_SESSION_STATE is unset` (for `0` too).
+
+### Managed sessions
+
+For a session that works in rounds and then goes idle: open it, choose **⋯ →
+Keep this session going**, and save the prompt you would have typed. When the
+session has been idle for 15 minutes your chief reads its last message and
+either sends your prompt, word for word, waits for results that are not in yet,
+or stops and tells you. A question for you or a usage limit holds it until that
+is over, and you are told once. It grants no approval
+([managed-sessions.md](managed-sessions.md)).
+
+- **Needs:** the [chief](#chief), running where muster can ask it for a check
+  (a chief on one of your own machines cannot make one), and the
+  [mirror](#mirror) on a computer that takes typing. With
+  [chief nudges](#chief-nudges) on too, muster can tell a session that asked you
+  something from one that only finished, and stays quiet between rounds.
+- **Turn it on:** `MUSTER_MANAGED_SESSIONS=1` in `.env`, then turn it on for one
+  session on its page. Nothing is sent to any other.
+- **Cost:** one check on your chief per round.
+- **Check:** `managed sessions: ON (MUSTER_MANAGED_SESSIONS=1) — …`; off,
+  `managed sessions: OFF — MUSTER_MANAGED_SESSIONS is unset`.
 
 ### Fleet digest
 

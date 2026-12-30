@@ -51,8 +51,19 @@ func (s *Server) requireAgentToken(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		ctx := context.WithValue(r.Context(), agentCtxKey{}, a)
+		if s.codexAgentModel(a) != "" {
+			// 🔴 Codex asks its owner before it writes to an outside tracker, and nothing asks
+			// here: such a write is refused (queueIfReference), and the tool does ask.
+			ctx = context.WithValue(ctx, localTaskOnlyKey{}, true)
+		}
 		s.admit(w, r.WithContext(ctx), next, p)
 	}
+}
+
+// agentTaskWentUpstream answers a write that requireAgentToken's mark refused.
+func (s *Server) agentTaskWentUpstream(w http.ResponseWriter) {
+	s.writeJSON(w, http.StatusForbidden, map[string]any{"error": "this task belongs to an outside tracker, and an agent that runs Codex writes there only once " +
+		"its owner confirms it: use muster's task_comment or task_set_status tool, which asks them. Nothing was written"})
 }
 
 // agentFromContext returns the agent attached by requireAgentToken.
@@ -119,6 +130,10 @@ func (s *Server) handleAgentTaskComment(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			s.writeJSON(w, http.StatusNotFound, map[string]any{"error": "task not found"})
+			return
+		}
+		if errors.Is(err, errTaskWentUpstream) {
+			s.agentTaskWentUpstream(w)
 			return
 		}
 		s.logger.Printf("agent: comment task %d: %v", id, err)
@@ -193,6 +208,10 @@ func (s *Server) handleAgentTaskStatus(w http.ResponseWriter, r *http.Request) {
 		}
 		if errors.Is(err, pgx.ErrNoRows) {
 			s.writeJSON(w, http.StatusNotFound, map[string]any{"error": "task not found"})
+			return
+		}
+		if errors.Is(err, errTaskWentUpstream) {
+			s.agentTaskWentUpstream(w)
 			return
 		}
 		s.logger.Printf("agent: set status task %d: %v", id, err)

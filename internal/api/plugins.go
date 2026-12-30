@@ -116,6 +116,9 @@ func (s *Server) registerPluginRoutes(mux Mux) {
 	mux.HandleFunc("POST "+pluginsPath+"/{id}/draft-checks", s.requirePluginsOn(s.requireOperatorWrite(s.handlePluginDraftChecksToggle)))
 	// Files tasks on or off (plugin_tasks_capability.go): draft-checks' gate.
 	mux.HandleFunc("POST "+pluginsPath+"/{id}/tasks", s.requirePluginsOn(s.requireOperatorWrite(s.handlePluginTasksToggle)))
+	// Whether the chief may choose the session for its messages
+	// (plugin_chief_judges.go): draft-checks' gate.
+	mux.HandleFunc("POST "+pluginsPath+"/{id}/chief-judges", s.requirePluginsOn(s.requireOperatorWrite(s.handlePluginChiefJudges)))
 	// Threads and Trusted senders on or off (plugin_threads_capability.go):
 	// draft-checks' gate.
 	mux.HandleFunc("POST "+pluginsPath+"/{id}/threads", s.requirePluginsOn(s.requireOperatorWrite(s.handlePluginThreadsToggle)))
@@ -825,6 +828,7 @@ func (s *Server) renderPluginsPage(w http.ResponseWriter, r *http.Request, code 
 			b.WriteString(pluginDraftChecksToggleHTML(p))
 			b.WriteString(s.pluginTasksToggleHTML(p))
 			b.WriteString(s.pluginThreadsToggleHTML(p))
+			b.WriteString(s.pluginChiefJudgesHTML(r, p))
 			if s.chiefInstructions() != nil {
 				b.WriteString(pluginChiefExtensionToggleHTML(p))
 				sec, gated := s.pluginChiefInstructionsHTML(r, p)

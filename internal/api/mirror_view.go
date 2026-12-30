@@ -177,6 +177,8 @@ func (s *Server) handleMirrorViewPage(w http.ResponseWriter, r *http.Request) {
 	if s.sessionSharesOn() {
 		v.Share = sessionSharesPageQuery(e)
 	}
+	// "Keep this session going" (managed_sessions_ui.go).
+	v.Managed, v.ManagedHref = s.managedForView(r.WithContext(op.begin("managed")), e)
 	// The composer's chief mode (view_chief.go): a window whose conversation
 	// muster can name, for an owner whose chief is on.
 	v.Chief = e.SessionKey() != "" && s.viewChiefOffered(op.begin("chief"))

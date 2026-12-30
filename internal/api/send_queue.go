@@ -1173,6 +1173,18 @@ func (s *Server) sendQueueDeliver(ctx context.Context, it sendqueue.Item, opts .
 			return sendqueue.Outcome{Detail: why}
 		}
 		ctx = stepup.WithAuthTime(ctx, s.stepUpNow())
+	case it.ManagedRoundID != 0:
+		// A managed session's saved prompt: its round gates it
+		// (managed_sessions.go). The sign-in it was saved under was read
+		// against the account's cutoffs above.
+		switch why := s.sendQueueManagedGate(ctx, it); why {
+		case "":
+		case SendQueueNudgeWait:
+			return sendqueue.Outcome{Superseded: true, Detail: why}
+		default:
+			return sendqueue.Outcome{Detail: why}
+		}
+		ctx = stepup.WithAuthTime(ctx, s.stepUpNow())
 	case it.RouteID == "":
 		if why := sendQueueAuthorization(it, s.sendQueueNow()); why != "" {
 			return sendqueue.Outcome{Detail: why}

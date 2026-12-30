@@ -1254,10 +1254,10 @@ resolves its target with ([plugins.md](plugins.md#routing-by-an-exact-identifier
 so the two cannot disagree: a route goes by a pull request, a branch or a task
 link first and, only when none names a live session and the item names no pull
 request, to the ONE live session on a repository it names as `owner/name` (your
-decision; with several it comes to you with them as candidates). A **task** that
-none of these places is the one case where the chief itself picks a session, on
-its judgement, with a reason you can read on the task's page and at most once per
-task event ([when the chief judges](plugins.md#when-the-chief-judges)). Only your **online** mirrored Claude Code sessions are
+decision; with several it comes to you with them as candidates). A **task**, or a
+message of a plugin you switched on, that none of these places is the one case where
+the chief itself picks a session, on its judgement, with a reason, at most once per
+task event or message ([when the chief judges](plugins.md#when-the-chief-judges)). Only your **online** mirrored Claude Code sessions are
 listed, active within `active_within_hours` (default 24, at most 720; a window
 whose host reports no activity is kept, since it is online now). Each answer
 row is `{subject, name, host, where, title, active_at, matched_by, why}`:

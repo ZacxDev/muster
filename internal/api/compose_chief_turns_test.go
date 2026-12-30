@@ -187,7 +187,7 @@ func TestARoutesTextIsRenderedForItsChiefsTools(t *testing.T) {
 	texts := func() string {
 		var all []string
 		for _, r := range routes {
-			all = append(all, s.handBackText(ctx, r, "it timed out"), s.routeAnswerPreface(ctx, r))
+			all = append(all, s.handBackText(ctx, r, "it timed out", false), s.routeAnswerPreface(ctx, r))
 		}
 		return strings.Join(all, "\n")
 	}

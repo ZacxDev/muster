@@ -247,6 +247,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	ocSession := r.Header.Get(agents.HeaderOCSession)
 	// A Codex chat's name theirs, whatever the header's value (codex_containers.go).
 	_, codex := r.Header[http.CanonicalHeaderKey(agents.HeaderCodexSession)]
+	codex = codex || s.codexAgentModel(a) != ""
 	codexSession := r.Header.Get(agents.HeaderCodexSession)
 	s.serveMCP(w, r, mcpSurface{
 		// A chat lane's listing is its lane's (verifyChatLaneCall, as its

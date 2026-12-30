@@ -167,6 +167,10 @@ type MirrorCardView struct {
 	// nav_stalled.go, stallMarkOnly); zero otherwise, or session state off.
 	// The sidebar row draws its Stalled mark from it (navStalledMark).
 	StalledSince time.Time
+	// Managed is "active" or "paused" for a session its owner's chief keeps
+	// going (internal/api managed_sessions.go), "" for any other: the sidebar
+	// row's Managed mark (navManagedMark).
+	Managed string
 }
 
 // Ref is the entry's address.

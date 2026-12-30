@@ -632,6 +632,13 @@ func (s *Server) EnableOfficers(cfg OfficersConfig) (*officers.Reconciler, error
 		// loop on its refresh, whoever wrote them.
 		rcfg.Refresh = s.refreshDeclaredOfficers
 	}
+	rcfg.CodexSpent = func(ctx context.Context, o officers.Officer, day time.Time) (float64, float64, error) {
+		if s.codex == nil {
+			return 0, 0, nil // off: nothing it is woken for could run (officerFleet.start)
+		}
+		sp, err := s.codex.spent(s.officerPrincipal(ctx, o.Owner), "", day)
+		return sp.Day, s.codex.limits.DailyUSD, err
+	}
 	if px != nil {
 		// The pool's LLM proxy spend, read from the proxy's own store under the
 		// officer's owner (row-level security, as the proxy's request is): the
@@ -799,7 +806,7 @@ func (s *Server) logOfficerBackend(o officers.Officer) {
 // for a chief on the proxy cools, or fails over from, an account every other
 // agent on it shares, on a fault that was not the account's.
 func (s *Server) NoClaudeAccount(ctx context.Context, a agents.Agent) bool {
-	if s.instanceOnNoClaudeAccount(a) {
+	if s.instanceOnNoClaudeAccount(a) || s.codexAgentModel(a) != "" {
 		return true
 	}
 	if s.chiefLLM == nil || s.chiefLLM.routed == nil {
@@ -1170,6 +1177,11 @@ func (f officerFleet) stillDeclared(ctx context.Context, o officers.Officer) boo
 func (f officerFleet) start(ctx context.Context, o officers.Officer, n int, kickoff string) error {
 	if o.OnHost() {
 		return f.hostStart(ctx, o, n, kickoff)
+	}
+	if o.CodexModel() != "" {
+		if why := f.s.codexRefusal(o.Owner); why != "" {
+			return fmt.Errorf("officers: %s runs in Codex on muster's servers, and %s", o.ID, why)
+		}
 	}
 	octx := f.s.officerPrincipal(ctx, o.Owner)
 	name := o.InstanceName(n)
@@ -1665,7 +1677,9 @@ func (s *Server) OfficerClaudeCodeSession(a agents.Agent) (agentspec.ClaudeCodeS
 		sess.LLMRoute = true
 		return sess, true
 	}
-	sess.Model = o.Model
+	if sess.CodexModel = o.CodexModel(); sess.CodexModel == "" {
+		sess.Model = o.Model
+	}
 	return sess, true
 }
 

@@ -134,7 +134,7 @@ var oneRef = regexp.MustCompile(`(?i)` + prSide + `(?:(?:pr|mr|(?:pull|merge)[\s
 // namesOnePullRequest reports whether text refers to a PARTICULAR pull request:
 // "<owner>/<repo>#N" or its URL (prroute.Mentions), or oneRef.
 //
-// 🔴 NARROWER THAN namesPullRequest ON PURPOSE, AND FOR judgeTask ALONE. There, a
+// 🔴 NARROWER THAN namesPullRequest ON PURPOSE, AND FOR judge ALONE. There, a
 // mention of pull requests in general ("open a PR when done", "pull the usage
 // numbers") only turned the repository fallback off, the safe side. As a bar to
 // judging it sent plain requests to the owner's board. What must never be judged

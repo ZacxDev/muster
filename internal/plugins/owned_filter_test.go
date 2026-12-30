@@ -174,9 +174,9 @@ var pluginRowReads = map[string]string{
 	"PGStore.sweepReadbacks":           "the plugin name of read-backs read under the owner's row-level security (personal)",
 	"checkStateFor":                    "a message's own plugin, by the message id: its draft_checks capability",
 	// approved content sets (content_sets.go)
-	"PGStore.CreateContentSet":  "own",
+	"PGStore.CreateContentSet": "own",
 	// auto-approval policies (content_policies.go)
-	"PGStore.PutContentPolicy": "own",
+	"PGStore.PutContentPolicy":  "own",
 	"PGStore.ContentDue":        "the name of the plugin of one of the principal's own approved sets, read under row-level security",
 	"PGStore.approvedTemplates": "the name of the plugin of an approved set the principal reads (its owner's own only when an owner is named: the relay key's read), read under row-level security",
 
@@ -185,6 +185,7 @@ var pluginRowReads = map[string]string{
 	"PGStore.SetAutostart":   "own",
 	"PGStore.ClearAutostart": "own",
 	"PGStore.AutostartOf":    "own",
+	"PGStore.SetChiefJudges": "own",
 	// O-B round 0: the feature registry's boolean, at boot under System
 	// (internal/cmd/server pluginsBoundAtBoot), deployment-wide by design: it
 	// answers EXISTS and hands on no row.

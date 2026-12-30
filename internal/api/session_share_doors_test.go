@@ -73,6 +73,19 @@ var shareDoors = map[string]shareDoor{
 // function whether it calls sessionShareEnded or liveGrants.
 func shareStoreCalls(t *testing.T) (map[string]bool, map[string]bool) {
 	t.Helper()
+	return extStoreCalls(t, "SessionShares")
+}
+
+// storeCalls is every s.ext.<field>.<Method>(…) call, as shareStoreCalls names
+// them.
+func storeCalls(t *testing.T, field string) map[string]bool {
+	t.Helper()
+	calls, _ := extStoreCalls(t, field)
+	return calls
+}
+
+func extStoreCalls(t *testing.T, field string) (map[string]bool, map[string]bool) {
+	t.Helper()
 	files, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
@@ -104,7 +117,7 @@ func shareStoreCalls(t *testing.T) (map[string]bool, map[string]bool) {
 				if sel.Sel.Name == "sessionShareEnded" || sel.Sel.Name == "liveGrants" {
 					checked[f+":"+fn.Name.Name] = true
 				}
-				if store, ok := sel.X.(*ast.SelectorExpr); ok && store.Sel.Name == "SessionShares" {
+				if store, ok := sel.X.(*ast.SelectorExpr); ok && store.Sel.Name == field {
 					if ext, ok := store.X.(*ast.SelectorExpr); ok && ext.Sel.Name == "ext" {
 						calls[f+":"+fn.Name.Name+":"+sel.Sel.Name] = true
 					}

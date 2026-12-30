@@ -163,6 +163,8 @@ const NOT_A_PAGE: Record<string, string> = {
   // shift is measured where it is on, in morning-report.spec.ts.
   'GET /morning': 'measured in morning-report.spec.ts (the report is off on these servers)',
   'GET /morning/{date}': 'measured in morning-report.spec.ts (the report is off on these servers)',
+  'GET /managed-sessions': 'measured in managed-sessions.spec.ts (managed sessions are off on these servers)',
+  'GET /managed-sessions/line': 'an HTML fragment (a session page\'s managed line, polled into #mv-managed)',
   'GET /.well-known/assetlinks.json': 'JSON (Digital Asset Links)',
   'GET /login/app/status': "the app sign-in's status poll (JSON)",
   // Single sign-on (internal/api oidc_signin.go): off on every server here (404).

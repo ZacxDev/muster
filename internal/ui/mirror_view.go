@@ -49,6 +49,11 @@ type MirrorViewView struct {
 	// session_share.go), "" for none: a team's session, or no store. It is
 	// the ⋯'s Share entry.
 	Share string
+	// ManagedHref is its "Keep this session going" page, "" where that is not
+	// offered; Managed the line under the header while it is on or paused
+	// (managed_sessions.go).
+	ManagedHref string
+	Managed     *ManagedState
 	// PlaceAddress is the window's exact tmux target ("tmux fern:1 @ atlas",
 	// mirror.WhereTarget), which the header's ⓘ holds (mirrorViewTitleRow);
 	// "" draws no ⓘ.
@@ -336,7 +341,7 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 					// The session's Open button (previews and pages), while it has
 					// something to open (plugin_chip.go).
 					previewButtonSlot(v.Plugins),
-					mirrorHeaderMenu("mv-log", ref.TerminalPath(), v.Share),
+					mirrorHeaderMenu("mv-log", ref.TerminalPath(), v.Share, v.ManagedHref),
 					// The Terminal entry is a view-swap link: the script that opens
 					// it in the kept frame travels with whatever draws one.
 					viewFrameScript(),
@@ -348,6 +353,7 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 				// name (session_name.go).
 				driftBanner(v.Drift),
 				mirrorHostBanner("mv-host-note", v.Offline, v.Note),
+				ManagedStrip(ref, v.Managed),
 				// The Open button's panel, closed (plugin_chip.go).
 				previewPanel(v.Plugins),
 				// A succession of this session's: the card, its line, the follow
@@ -403,6 +409,7 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 				mirrorComposer(composer),
 				g.If(v.Interactive && v.ViewOnly == "", confirmDialog(v.StepUp)),
 				g.If(v.Interactive && v.ViewOnly == "", stepUpScript()),
+				managedStripScripts(v.Managed),
 				// The snapshot store, PARSER-BLOCKING here (SnapScriptNow): it runs
 				// just before mirrorViewScript, which starts reading this window's
 				// snapshot — and opens the socket — while the rest of the document

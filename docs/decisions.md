@@ -269,6 +269,36 @@ or a model-API chief nobody taps anything in between.
 
 [plugins.md](plugins.md#when-the-chief-judges).
 
+## The chief may choose a message's session too, per plugin, off by default
+
+A message kept the exact rule when tasks stopped being bound by it, because a
+message is written by somebody outside. The owner asked for the messages of one chat
+to be placed the same way. So the same selection, list and server check now serve
+both, behind a switch on each plugin's card that only the signed-in owner can press.
+
+- **What still holds from the exact rule.** An identifier wins and the chief's choice
+  is not consulted. A message about a pull request none of the owner's sessions made
+  is never judged: that misroute is why the exact rule exists.
+- **What is stricter than for a task.** The session's answer always waits for the
+  owner, an allowlisted sender's too, because a wrong guess would otherwise send one
+  session's work to somebody outside. There is one judged route per message, ever.
+- **What is quieter.** Fitting no session is the normal case for a chat, so it raises
+  no card.
+- **The list is eight lines, for tasks as well.** It was up to forty sessions and
+  8 KiB, kept in the chief's conversation on every later turn. On an invented owner of
+  sixty sessions (`internal/api/task_candidate_replay_test.go`, 18 tasks and 18
+  messages, on three versions of the owner) the first eight held the right session
+  for 53 of 54 tasks and 54 of 54 messages, in about 1.8 KiB. A message lists only
+  sessions sharing two telling words with its body. That keeps 23 of 24 notices free,
+  whatever channel they name, and costs a list for a few real messages: 50 of 54
+  listed the right session.
+- **The rule is the server's, not the chief's.** With nothing listed, a pick is
+  refused; the list is worked out again at the call rather than stored.
+- **The setting is a time on the plugin**, not a flag, so that a message from before it
+  is not judged by it.
+
+[plugins.md](plugins.md#letting-the-chief-choose-for-a-plugins-messages).
+
 ## Step-up: twelve hours, per browser session
 
 Typing into a mirrored session can run commands on a host, so it needs a recent
@@ -456,3 +486,44 @@ lists every open ask, its badge counts them, and each is notified, or not, by th
 rule it had before. `TestAChiefChatDrawsOnlyTheAsksRaisedInIt` and
 `TestEveryAskOutsideItsChatIsInTheAsksQueue` hold the two halves together: an
 ask that leaves the chats must be in the queue.
+
+## A saved prompt is not a nudge
+
+A nudge must quote its owner's recent words, checked byte for byte, because the
+chief picks them. That guard is why it seldom fires, and it is right: loosening
+it would let a model speak for the owner. Some sessions need something else.
+They run in rounds and go idle between them, and their owner would type the same
+words each time.
+
+So [managed sessions](managed-sessions.md) are a second, separate authority. The
+owner writes the words once, for one session, under a recent sign-in. The chief
+is asked only whether now is the time. What was chosen, and why:
+
+- **The limits are code and run three times**: before a model is asked, under a
+  row lock when the round is recorded, and as the prompt is typed. The model can
+  hold a prompt back; it can never cause one the limits refuse.
+- **It follows the conversation, not the window.** `/clear` puts a stranger in
+  the window, so managing pauses and says so rather than carry over.
+- **Only the owner's browser turns it on.** An agent can hand the owner a link
+  that fills in the form. A confirmation card was considered for that and
+  rejected: a card answers a tool call, and a tool that could turn this on, even
+  behind a card, is one more door to a standing permission to type.
+- **Resume is a turning on**, so it needs the recent sign-in too. A reply typed
+  into the session does not resume it: muster cannot tell who typed in a pane.
+- **A question, a usage limit or an error always stops it, and the owner is told
+  once.** The owner's decision. A question and a limit end by themselves, so they
+  hold it without pausing, and it carries on with nothing to press: answering in
+  the session, or the limit lifting, is all it takes. An error, and a stop the
+  chief judged, pause it until the owner resumes it. A question the owner is
+  already told of (on the screen, an open ask, a stop session state pushed) gets no
+  second notice, and one limit gets one, however many sessions it holds.
+- **Three tries in a row that come to nothing are the owner's to know.** Retrying
+  quietly for ever looks the same as working.
+- **The chief's answer is one JSON object and nothing else.** It reads the
+  session's words, and may quote them; an object picked out of prose could be one
+  the session wrote.
+- **Signing out everywhere ends it**, as it cancels queued messages. A prompt a
+  stolen session saved must not outlive the sign-out.
+- **An unread stop is still pushed.** Where no classifier can say whether the
+  session asked something, it is announced as for any session: quiet is only for
+  a stop that was read and asked nothing.

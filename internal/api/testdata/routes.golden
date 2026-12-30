@@ -175,6 +175,8 @@ GET /health
 GET /invite
 GET /login
 GET /login/app/status
+GET /managed-sessions
+GET /managed-sessions/line
 GET /manifest.webmanifest
 GET /mcp/ready
 GET /mirror/connect
@@ -482,6 +484,10 @@ POST /login
 POST /login/app
 POST /login/app/redeem
 POST /logout
+POST /managed-sessions
+POST /managed-sessions/{id}/off
+POST /managed-sessions/{id}/pause
+POST /managed-sessions/{id}/resume
 POST /mcp
 POST /mirror/ask
 POST /mirror/ask-attachments
@@ -507,9 +513,9 @@ POST /officers/spawns/{id}/share
 POST /officers/spawns/{id}/unshare
 POST /officers/{officer}/charter
 POST /officers/{officer}/chat
-POST /officers/{officer}/chat/read
 POST /officers/{officer}/chat/cards/{card}/approve
 POST /officers/{officer}/chat/cards/{card}/reject
+POST /officers/{officer}/chat/read
 POST /officers/{officer}/daily-limit
 POST /officers/{officer}/delete
 POST /officers/{officer}/edit
@@ -577,6 +583,7 @@ POST /plugins/pair/{id}/deny
 POST /plugins/{id}/approve-chief-instructions
 POST /plugins/{id}/autostart
 POST /plugins/{id}/chief-extension
+POST /plugins/{id}/chief-judges
 POST /plugins/{id}/deliver-to
 POST /plugins/{id}/draft-checks
 POST /plugins/{id}/post-metrics

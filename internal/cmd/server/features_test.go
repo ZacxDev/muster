@@ -37,7 +37,7 @@ import (
 var featureIDs = []string{
 	"mirror", "password-sign-in", "push", "dictation", "attachments",
 	"suggested-replies", "focus", "accounts", "connectors", "github-app", "dispatch", "agent-gateway",
-	"claude-code-agents", "chief", "chief-session-runtimes", "codex-containers", "chief-nudges", "session-state", "fleet-digest", "fleet-cairn", "morning-report", "ask-log", "pages", "plugins",
+	"claude-code-agents", "chief", "chief-session-runtimes", "codex-containers", "chief-nudges", "session-state", "managed-sessions", "fleet-digest", "fleet-cairn", "morning-report", "ask-log", "pages", "plugins",
 	"plugin-viewers", "preview-chat", "plugin-tasks", "session-routing", "task-routing", "pr-mail-routing", "fleet-reports", "mail-resume",
 	"approval-router", "browser-flows", "agent-ask-tool", "service-token", "android",
 	"telemetry", "officers", "usage-ping", "update-check", "error-reports",
@@ -390,7 +390,7 @@ func TestTheBootLogHasOneRegistrySummaryLine(t *testing.T) {
 		}
 	}
 	want := "features: 0 on; off: mirror, push, dictation, attachments, suggested-replies, focus, accounts, connectors, github-app, " +
-		"dispatch, agent-gateway, claude-code-agents, chief, chief-session-runtimes, codex-containers, chief-nudges, session-state, fleet-digest, fleet-cairn, morning-report, ask-log, pages, plugins, plugin-viewers, preview-chat, plugin-tasks, " +
+		"dispatch, agent-gateway, claude-code-agents, chief, chief-session-runtimes, codex-containers, chief-nudges, session-state, managed-sessions, fleet-digest, fleet-cairn, morning-report, ask-log, pages, plugins, plugin-viewers, preview-chat, plugin-tasks, " +
 		"session-routing, task-routing, pr-mail-routing, fleet-reports, mail-resume, approval-router, browser-flows, " +
 		"agent-ask-tool, service-token, android, telemetry, officers, usage-ping, update-check, error-reports; misconfigured: password-sign-in — see /account/features"
 	if len(lines) != 1 || lines[0] != want {

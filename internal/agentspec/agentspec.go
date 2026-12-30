@@ -527,6 +527,10 @@ type ClaudeCodeSession struct {
 	AllowMCPTools []string
 	// Model is the session's model; "" leaves the account default.
 	Model string
+	// CodexModel, when set, makes the pod run Codex on this model and no Claude Code
+	// ([podagent.EnvCodexModel]). The pod has no Claude token, its model is reached
+	// through muster's LLM proxy, and Model must be empty.
+	CodexModel string
 	// Image, when set, is the image the pod runs instead of
 	// ClaudeCodeConfig.Image: an officer instance's own runner image
 	// (internal/api OfficerClaudeCodeSession), already checked against the

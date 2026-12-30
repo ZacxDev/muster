@@ -911,7 +911,9 @@ func TestTheHostChiefSeamsAreALedger(t *testing.T) {
 	// PR 5b round 1, F2: a replaced spawn's window is closed from its late reply only.
 	assertCallers(t, ".", "closeReplacedChiefWindow", []string{"chief_host.go:applyChiefSpawnReply"})
 	assertCallers(t, ".", "hostChiefSpawnSent", []string{"chief_host.go:startHostChief"})
-	assertCallers(t, ".", "hostChiefOf", []string{"chief_host.go:hostChiefCaller", "chief_host.go:hostChiefToolDefs"})
+	assertCallers(t, ".", "hostChiefOf", []string{"chief_host.go:hostChiefCaller", "chief_host.go:hostChiefToolDefs",
+		// The chief's own window is never a managed session.
+		"managed_sessions.go:managedRefusal"})
 	assertCallers(t, ".", "hostChiefCallContext", []string{"chief_host.go:hostChiefMirrorTool", "chief_host.go:hostChiefToolDefs"})
 	assertCallers(t, ".", "BeginChiefSpawn", []string{"chief_host.go:startHostChief"})
 	assertCallers(t, ".", "RecordChiefSpawnWindow", []string{"chief_host.go:applyChiefSpawnReply"})

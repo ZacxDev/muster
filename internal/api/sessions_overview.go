@@ -235,9 +235,9 @@ func liveOf(sessions []liveSession) focus.Live {
 // title and body as stored, and the event's change line), never on the event's
 // JSON, whose keys would match every session that ever touched a task; and the
 // agents already bound to the task are left out — the event names them
-// already, and a hint is for who ELSE may be on it. When the task's session is
-// the chief's to judge, it also carries the sessions to judge between
-// (taskCandidates), which the turn then shows in the hint's place.
+// already, and a hint is for who ELSE may be on it. When the task's or the
+// message's session is the chief's to judge, it also carries the sessions to
+// judge between (candidates), which the turn then shows in the hint's place.
 func (s *Server) pluginSessionHints(ctx context.Context, chief agents.Agent, m plugins.Message) plugins.Hints {
 	h := plugins.Hints{Window: focus.HistoryWindow}
 	text, bound := m.Subject+"\n"+m.Body, map[int64]bool(nil)
@@ -249,7 +249,7 @@ func (s *Server) pluginSessionHints(ctx context.Context, chief agents.Agent, m p
 	byPR := s.prHints(ctx, text)
 	if s.ext.Focus == nil {
 		h.Sessions = mergeHints(plugins.MaxHintSessions, byPR)
-		h.Candidates = s.taskCandidates(ctx, chief, m, h.Sessions)
+		s.addCandidates(ctx, chief, m, &h)
 		return h
 	}
 	live := hintableSessions(s.liveSessions(ctx, chief.ID))
@@ -287,8 +287,23 @@ func (s *Server) pluginSessionHints(ctx context.Context, chief agents.Agent, m p
 		}
 	}
 	h.Sessions = mergeHints(plugins.MaxHintSessions, byPR, byFocus, s.repoHints(ctx, text))
-	h.Candidates = s.taskCandidates(ctx, chief, m, h.Sessions)
+	s.addCandidates(ctx, chief, m, &h)
 	return h
+}
+
+// addCandidates puts the sessions the chief may judge m between on its hint h,
+// which the turn shows in the hint's place. With none to list the hint stays, as
+// for a plugin that is not switched on.
+func (s *Server) addCandidates(ctx context.Context, chief agents.Agent, m plugins.Message, h *plugins.Hints) {
+	on, err := s.chiefJudgesMessage(ctx, m)
+	if err != nil {
+		s.logger.Printf("plugins: message %d: may its session be judged: %v", m.ID, err)
+	}
+	h.ChiefJudges = on
+	if !on && !plugins.IsTaskEvent(m) {
+		return
+	}
+	h.Candidates = s.candidates(ctx, chief, m, h.Sessions)
 }
 
 // mergeHints is the lists' sessions in order — each list in its own order, a
