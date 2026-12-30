@@ -475,6 +475,7 @@ POST /flows/runner-tokens
 POST /flows/runner-tokens/{id}/revoke
 POST /invite
 POST /llm/v1/messages
+POST /llm/v1/responses
 POST /login
 POST /login/app
 POST /login/app/redeem

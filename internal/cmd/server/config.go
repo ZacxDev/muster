@@ -577,6 +577,12 @@ const (
 	// envChiefFallbackModel is the OpenRouter model the chief's "Continue on
 	// OpenRouter" starts on (chiefsessions.go, api chief_limit.go).
 	envChiefFallbackModel = "MUSTER_CHIEF_FALLBACK_MODEL"
+	// Codex in muster's containers (codexcontainers.go): the switch, the OpenAI
+	// key it spends on, and the limits on a day and on one chat.
+	envCodexContainers = "MUSTER_CODEX_CONTAINERS"
+	envCodexOpenAIKey  = "MUSTER_CODEX_OPENAI_API_KEY"
+	envCodexDailyUSD   = "MUSTER_CODEX_DAILY_USD"
+	envCodexChatUSD    = "MUSTER_CODEX_CHAT_USD"
 	// Chat inside a preview (previewchat.go): the OpenRouter management key's
 	// file (the switch), the minted key's USD limit, each preview's daily cap
 	// and the model.

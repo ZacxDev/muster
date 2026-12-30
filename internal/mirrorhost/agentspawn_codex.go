@@ -157,32 +157,6 @@ func codexLimits(home, system string, trusted bool) []string {
 	return out
 }
 
-// codexKeepSandbox is the sandbox of a Codex muster starts for itself (the chief, an
-// officer, an update agent) whose owner's own Codex has none: 🔴 it keeps one, whatever
-// that configuration says, unless this host's opt-in (codexBypass) takes it away. An agent
-// the chief starts follows the owner's configuration (codexLimits).
-var codexKeepSandbox = []string{"--sandbox", "workspace-write"}
-
-// codexStandingLimits is limits, codexLimits's words, for such a Codex. Only a
-// configuration that turns the sandbox off, or one that could not be read, is overruled:
-// any other may be stricter than what would replace it.
-func codexStandingLimits(limits []string, home, system string) []string {
-	files := []string{filepath.Join(home, "config.toml")}
-	if more, err := filepath.Glob(filepath.Join(system, "*.toml")); err == nil {
-		files = append(files, more...)
-	}
-	for _, f := range files {
-		b, err := os.ReadFile(f)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		if err != nil || strings.Contains(string(b), "danger") {
-			return append(slices.Clone(limits), codexKeepSandbox...)
-		}
-	}
-	return limits
-}
-
 // codexToolsUnasked are the muster tools a started Codex runs without asking at its
 // own terminal, where nobody sits: they ask the owner, or say what it is doing. Any
 // other tool follows Codex's own approval setting.
@@ -245,7 +219,8 @@ var codexNoExtras = []string{"--disable", "plugins", "--disable", "apps", "--dis
 // process (codex_bind.go, mcpproxy_peer.go).
 const codexNoDaemon = "--no-daemon"
 
-// codexEnvCommand sets the run's CODEX_HOME before Codex.
+// codexEnvCommand sets the run's CODEX_HOME before Codex, for every kind but an agent the
+// chief starts.
 const codexEnvCommand = "env"
 
 // codexServerName is an MCP server's name that can stand in a TOML key as it is.

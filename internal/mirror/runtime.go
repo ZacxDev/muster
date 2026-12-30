@@ -330,6 +330,17 @@ func SessionIDOf(key string) string {
 	return key
 }
 
+// RuntimeOfKey is the name of the runtime whose session key key is: the one whose
+// KeyPrefix it starts with, else Claude Code, whose keys have none.
+func RuntimeOfKey(key string) string {
+	for _, r := range runtimes {
+		if r.KeyPrefix != "" && strings.HasPrefix(key, r.KeyPrefix) {
+			return r.Name
+		}
+	}
+	return RuntimeClaude
+}
+
 // cleanPending is p as a window of r keeps it (CleanPending first).
 func (r RuntimeSpec) cleanPending(p *Pending) *Pending {
 	p = CleanPending(p)

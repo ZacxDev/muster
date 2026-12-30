@@ -392,3 +392,29 @@ func TestACodexChatAsksBeforeItActs(t *testing.T) {
 		t.Errorf("Claude Code's: %s, %d cards", out, r.mem.created())
 	}
 }
+
+// What it is to spend is on the boot log, and the key is not.
+func TestTheBootLogSaysWhatCodexMaySpend(t *testing.T) {
+	r := newCodexRig(t, true, nil)
+	for _, c := range []struct {
+		l    codexspend.Limits
+		want string
+	}{{codexspend.Limits{DailyUSD: 7.5, SessionUSD: 2}, "$7.50 a UTC day, $2.00 a chat"}, {codexspend.Limits{DailyUSD: 20}, "$20.00 a UTC day, no limit on one chat"}} {
+		before := len(r.logs.String())
+		if err := r.s.EnableCodexContainers(CodexContainers{Key: codexFakeKey, Limits: c.l, Store: codexspend.New(nil)}); err != nil {
+			t.Fatal(err)
+		}
+		if log := r.logs.String()[before:]; !strings.Contains(log, c.want) || strings.Contains(log, codexFakeKey) {
+			t.Errorf("%s", log)
+		}
+	}
+	for name, c := range map[string]CodexContainers{
+		"no key":      {Limits: codexspend.Limits{DailyUSD: 1}, Store: codexspend.New(nil)},
+		"no limit":    {Key: codexFakeKey, Store: codexspend.New(nil)},
+		"no database": {Key: codexFakeKey, Limits: codexspend.Limits{DailyUSD: 1}},
+	} {
+		if err := r.s.EnableCodexContainers(c); err == nil || strings.Contains(err.Error(), codexFakeKey) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

@@ -162,30 +162,63 @@ func TestAHostSaysWhatElseTheChiefCanRunAs(t *testing.T) {
 	}
 }
 
-// TestTheChiefsCodexKeepsItsSandbox: where the owner's own Codex has none, one started
-// for muster itself has. A configuration that may be stricter is left alone.
+// TestTheChiefsCodexKeepsItsSandbox: a Codex started for muster itself has a sandbox
+// whatever its owner's configuration says. One that keeps it is left as it is, one that
+// plainly turns it off is overruled, and one muster cannot tell of is not started.
 func TestTheChiefsCodexKeepsItsSandbox(t *testing.T) {
-	keep, some := []string{"--sandbox", "workspace-write"}, []string{"-c", `approval_policy="on-request"`}
+	const mine = "default_permissions = \"mine\"\n[permissions.mine]\n"
 	for name, c := range map[string]struct {
-		own, system string
-		want         []string
+		own, managed, machine string
+		want, refused         string
 	}{
-		"no sandbox":              {"sandbox_mode = \"danger-full-access\"\n", "", append(slices.Clone(some), keep...)},
-		"no sandbox by a profile": {"default_permissions = \":danger-full-access\"\n", "", append(slices.Clone(some), keep...)},
-		"none on this machine":    {"", "sandbox_mode = \"danger-full-access\"\n", append(slices.Clone(some), keep...)},
-		"read-only":               {"sandbox_mode = \"read-only\"\n", "", some},
-		"a profile of its own":    {"default_permissions = \"mine\"\n", "", some},
-		"nothing said":            {"", "", some},
+		"nothing said":                   {},
+		"read-only":                      {own: "sandbox_mode = \"read-only\"\n"},
+		"read-only, danger in a remark":  {own: "# never danger-full-access here\nsandbox_mode = \"read-only\" # no danger\n"},
+		"danger in another setting":      {own: "sandbox_mode = 'workspace-write'\nnotify = [\"danger\"]\n"},
+		"a profile not chosen":           {own: "sandbox_mode = \"read-only\"\n[permissions.open]\nextends = \":danger-full-access\"\n"},
+		"Codex's own strict profile":     {own: "default_permissions = \":read-only\"\n"},
+		"the profile wins in one file":   {own: "sandbox_mode = \"danger-full-access\"\ndefault_permissions = \":workspace\"\n"},
+		"the owner's over the machine's": {own: "sandbox_mode = \"read-only\"\n", machine: "sandbox_mode = \"danger-full-access\"\n"},
+		"a strict profile of the owner's": {own: mine + "extends = \":workspace\"\n[permissions.mine.filesystem]\n\":root\" = \"read\"\n\"/srv/cache\" = \"write\"\n" +
+			"\"~/secrets\" = \"deny\"\n[permissions.mine.filesystem.\":workspace_roots\"]\n\".\" = \"write\"\n"},
+		"an administrator's strict one": {own: "sandbox_mode = \"danger-full-access\"\n", managed: "sandbox_mode = \"read-only\"\n"},
+
+		"no sandbox":                {own: "sandbox_mode = \"danger-full-access\"\n", want: "--sandbox workspace-write"},
+		"no sandbox, written oddly": {own: "\"sandbox_mode\" = '''danger-full-access'''\n", want: "--sandbox workspace-write"},
+		"no sandbox by a profile":   {own: "default_permissions = \":danger-full-access\"\n", want: "--sandbox workspace-write"},
+		"none on this machine":      {machine: "sandbox_mode = \"danger-full-access\"\n", want: "--sandbox workspace-write"},
+
+		"an open profile":               {own: mine + "[permissions.mine.filesystem]\n\":root\" = \"write\"\n", refused: "default_permissions = \"mine\""},
+		"the home open":                 {own: mine + "[permissions.mine.filesystem]\n\"~/\" = \"write\"\n", refused: "default_permissions = \"mine\""},
+		"a pattern":                     {own: mine + "[permissions.mine.filesystem]\n\"/*\" = \"write\"\n", refused: "default_permissions = \"mine\""},
+		"out of the workspace":          {own: mine + "[permissions.mine.filesystem.\":workspace_roots\"]\n\"../..\" = \"write\"\n", refused: "default_permissions = \"mine\""},
+		"open through another":          {own: mine + "extends = \"base\"\n[permissions.base]\nextends = \":danger-full-access\"\n", refused: "default_permissions = \"mine\""},
+		"profiles in a circle":          {own: mine + "extends = \"mine\"\n", refused: "default_permissions = \"mine\""},
+		"a profile that is nowhere":     {own: "default_permissions = \"mine\"\n", refused: "default_permissions = \"mine\""},
+		"a mode muster does not know":   {own: "sandbox_mode = \"elastic\"\n", refused: "sandbox_mode = \"elastic\""},
+		"every directory writable":      {own: "[sandbox_workspace_write]\nwritable_roots = [\"/\"]\n", refused: "writable_roots has \"/\""},
+		"an older Codex's profile":      {own: "profile = \"x\"\n[profiles.x]\nsandbox_mode = \"danger-full-access\"\n", refused: "chooses the profile \"x\""},
+		"not TOML":                      {own: "sandbox_mode = \n", refused: "config.toml is not a configuration muster can read"},
+		"no sandbox, by administration": {managed: "sandbox_mode = \"danger-full-access\"\n", refused: "managed_config.toml has sandbox_mode = \"danger-full-access\", which muster cannot overrule"},
 	} {
 		home, system := t.TempDir(), t.TempDir()
-		if c.own != "" {
-			must(t, os.WriteFile(filepath.Join(home, "config.toml"), []byte(c.own), 0o600))
+		for path, text := range map[string]string{filepath.Join(home, "config.toml"): c.own, filepath.Join(system, "managed_config.toml"): c.managed,
+			filepath.Join(system, "config.toml"): c.machine} {
+			if text != "" {
+				must(t, os.WriteFile(path, []byte(text), 0o600))
+			}
 		}
-		if c.system != "" {
-			must(t, os.WriteFile(filepath.Join(system, "managed_config.toml"), []byte(c.system), 0o600))
+		got, err := codexStandingSandbox(home, system)
+		switch {
+		case c.refused == "" && (err != nil || strings.Join(got, " ") != c.want):
+			t.Errorf("%s: %q, %v, want %q", name, got, err, c.want)
+		case c.refused != "" && (err == nil || !strings.Contains(err.Error(), c.refused)):
+			t.Errorf("%s: %q, %v, want it refused for %q", name, got, err, c.refused)
 		}
-		if got := codexStandingLimits(some, home, system); !slices.Equal(got, c.want) {
-			t.Errorf("%s: %q, want %q", name, got, c.want)
-		}
+	}
+	home := t.TempDir()
+	must(t, os.Mkdir(filepath.Join(home, "config.toml"), 0o700))
+	if got, err := codexStandingSandbox(home, t.TempDir()); err == nil || !strings.Contains(err.Error(), "config.toml cannot be read") {
+		t.Errorf("one that cannot be read: %q, %v", got, err)
 	}
 }

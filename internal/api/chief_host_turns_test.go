@@ -1002,3 +1002,63 @@ func TestNothingOfTheHostChiefWithoutTheOptIn(t *testing.T) {
 		t.Errorf("%d spawns, want only the designation's", n)
 	}
 }
+
+// pasteRaceMirror is the rig's hub whose paste runs during while it is on its way, and
+// after it is a paste the host has not reported a turn for.
+type pasteRaceMirror struct {
+	*hostOfficerMirror
+	during, after func()
+}
+
+func (m pasteRaceMirror) PasteWindow(context.Context, string, string, string, string, mirror.PasteTarget, ...mirror.PasteOption) error {
+	m.during()
+	m.after()
+	return nil
+}
+
+// TestAChiefsWindowIsNotClosedOverAMessageJustPasted: neither door that closes the window
+// of a chief to start it again closes it while a turn is being pasted, nor right after,
+// when the window still reads idle. chief_restart with force does, once the paste is done.
+func TestAChiefsWindowIsNotClosedOverAMessageJustPasted(t *testing.T) {
+	mine := toolCaller{asker: attention.Asker{MirrorHost: hostOffHost, MirrorSession: chiefHostSess2}, mirrorWindow: turnWinOther}
+	for name, c := range map[string]struct {
+		again func(r *hostChiefRig) string
+		says  string
+		close int
+	}{
+		"chosen to run as Codex": {func(r *hostChiefRig) string {
+			return r.s.closeHostChiefFor(chiefHostAs(chiefHostOwner), chiefHostOwner, hostOffHost, "codex")
+		}, "movebusy", 0},
+		"chief_restart": {func(r *hostChiefRig) string {
+			return r.s.toolChiefRestart(chiefHostAs(chiefHostOwner), mine, `{}`)
+		}, "a message was just pasted into the chief's window", 0},
+		"chief_restart with force": {func(r *hostChiefRig) string {
+			return r.s.toolChiefRestart(chiefHostAs(chiefHostOwner), mine, `{"force":true}`)
+		}, `"forced":true`, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newHostChiefRig(t)
+			rec := r.started(t)
+			upAndIdle(r, rec)
+			said := make(chan string, 1)
+			r.s.ext.Mirror = pasteRaceMirror{r.m, func() {
+				go func() { said <- c.again(r) }()
+				time.Sleep(200 * time.Millisecond) // long enough for a close that does not wait
+				if _, closes, _ := r.m.counts(); closes != 0 {
+					t.Errorf("closed %d windows while the message was on its way", closes)
+				}
+			}, func() {
+				r.setState(rec, mirror.AgentState{Status: mirror.StatusIdle, Session: rec.Session, Since: turnSince, Pasted: turnSince})
+			}}
+			if err := r.s.hostChiefTurn(context.Background(), r.chiefRow(t), "a question"); err != nil {
+				t.Fatal(err)
+			}
+			if got := <-said; !strings.Contains(got, c.says) {
+				t.Errorf("answered %q, want %q", got, c.says)
+			}
+			if _, closes, _ := r.m.counts(); closes != c.close {
+				t.Errorf("closed %d windows, want %d", closes, c.close)
+			}
+		})
+	}
+}

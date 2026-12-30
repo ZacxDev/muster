@@ -99,7 +99,7 @@ func hostChiefRestartDelay(streak int) time.Duration {
 type hostChiefState struct {
 	mu     sync.Mutex
 	owners map[int64]*hostChiefOwnerState
-	// paste is each owner's paste lock: one turn into the window at a time.
+	// paste is each owner's paste lock (hostChiefPasteLock).
 	paste sync.Map
 	// sent is each owner's chief spawn ids this process sent, to which host, as
 	// what and when, until their reply or hostChiefSentKept (hostChiefSpawnSent).
@@ -146,9 +146,9 @@ func (s *Server) hostChiefTurn(ctx context.Context, chief agents.Agent, text str
 	if !s.hostChiefOn() || owner <= 0 || chief.Provisioned() {
 		return hostChiefNotSent(agentgateway.UnsentNotReady, "the chief on a host is not offered on this install")
 	}
-	mu, _ := s.hostChief.paste.LoadOrStore(owner, &sync.Mutex{})
-	mu.(*sync.Mutex).Lock()
-	defer mu.(*sync.Mutex).Unlock()
+	mu := s.hostChiefPasteLock(owner)
+	mu.Lock()
+	defer mu.Unlock()
 	pctx := s.hostDispatchPrincipal(ctx, owner)
 	rec, err := s.ext.ChiefHost.HostChief(pctx, owner)
 	switch {
@@ -209,6 +209,46 @@ func hostChiefIdleRefusal(rec chiefpref.HostChief, as mirror.AgentState) error {
 		return hostChiefNotSent(agentgateway.UnsentBusy, "a message was just pasted into the chief's window %s on %s", rec.Window, rec.Host)
 	}
 	return nil
+}
+
+// hostChiefPasteLock is owner's paste lock: one turn into the chief's window at a time,
+// and no close of it while one is on its way (closeHostChiefWindow).
+func (s *Server) hostChiefPasteLock(owner int64) *sync.Mutex {
+	mu, _ := s.hostChief.paste.LoadOrStore(owner, &sync.Mutex{})
+	return mu.(*sync.Mutex)
+}
+
+// hostChiefBusyError is closeHostChiefWindow's refusal: the chief takes no turn now
+// (hostChiefIdleRefusal's reason), so its window was not closed.
+type hostChiefBusyError struct{ why string }
+
+func (e *hostChiefBusyError) Error() string { return e.why }
+
+// closeHostChiefWindow is THE one close of the window of a chief that is about to be
+// started again (chief_restart, or chosen to run as something else). 🔴 UNDER THE PASTE
+// LOCK, AND BY THE TURN'S OWN RULE (hostChiefIdleRefusal): a message pasted a moment ago
+// still reads as idle, and a close then would lose it. A chief that is not idle is a
+// *hostChiefBusyError and nothing is closed, unless force; busy says whether there was
+// one. unseen lets a window whose status the host does not report be closed without force.
+func (s *Server) closeHostChiefWindow(ctx context.Context, closer agentCloser, owner int64, rec chiefpref.HostChief, force, unseen bool) (res mirror.AgentCloseResult, busy bool, err error) {
+	mu := s.hostChiefPasteLock(owner)
+	mu.Lock()
+	defer mu.Unlock()
+	as := s.ext.Mirror.AgentState(ctx, rec.Host, mirror.AgentSpawnSession, rec.Window)
+	if as.Unknown == nil || !unseen {
+		if no := hostChiefIdleRefusal(rec, as); no != nil {
+			if busy = true; !force {
+				why := no.Error()
+				var ns *agentgateway.NotSent
+				if errors.As(no, &ns) {
+					why = ns.Why
+				}
+				return res, busy, &hostChiefBusyError{why}
+			}
+		}
+	}
+	res, err = closer.CloseAgent(ctx, rec.Host, mirror.AgentCloseReq{Session: mirror.AgentSpawnSession, Window: rec.Window, Key: rec.Session})
+	return res, busy, err
 }
 
 // noPluginGateway is the plugin deliverer's gateway on a server with the chief
@@ -669,19 +709,20 @@ func (s *Server) toolChiefRestartOnHost(ctx context.Context, owner int64, chief 
 		if !ok || !v.AgentClose {
 			return toolErr("%s's muster-mirror does not close windows (update muster there); nothing was restarted", rec.Host)
 		}
-		as := s.ext.Mirror.AgentState(pctx, rec.Host, mirror.AgentSpawnSession, rec.Window)
-		_, idle := as.IdleSince()
-		if !force && as.Unknown == nil && !idle {
-			return toolErr("the chief %s is mid-turn in its window %s on %s (%s); nothing was restarted — retry when it is idle, or pass "+
-				"force:true to close its window anyway", chief.Name, rec.Window, rec.Host, as.Status)
+		closing := rec
+		closing.Window = w.ID
+		res, busy, err := s.closeHostChiefWindow(pctx, closer, owner, closing, force, true)
+		var no *hostChiefBusyError
+		if errors.As(err, &no) {
+			return toolErr("the chief %s is mid-turn in its window %s on %s, or about to be (%s); nothing was restarted — retry when it is idle, or pass "+
+				"force:true to close its window anyway", chief.Name, rec.Window, rec.Host, no.why)
 		}
-		res, err := closer.CloseAgent(pctx, rec.Host, mirror.AgentCloseReq{Session: mirror.AgentSpawnSession, Window: w.ID, Key: rec.Session})
 		if err != nil {
 			s.logger.Printf("chief_restart: owner %d: close the chief's window %s on %s: %v", owner, rec.Window, rec.Host, err)
 			return toolErr("the chief's window %s on %s could not be closed (%v); nothing was restarted", rec.Window, rec.Host, err)
 		}
 		out["closed"] = map[string]any{"window": w.ID, "graceful": res.Graceful}
-		if force && !idle && as.Unknown == nil {
+		if busy {
 			out["forced"] = true
 		}
 	}

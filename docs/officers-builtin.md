@@ -1801,8 +1801,9 @@ is how an instance reaches its officer tools.
     in, and a current `muster-mirror` that also sends to Codex (`-codex-send`). The officer's
     tools, its queue and what waits for you are the same; what differs is that Codex's own
     sandbox stays on, also where your own Codex has none (`-agent-spawn-codex-no-sandbox`
-    turns it off for that machine), its window is closed at once rather than asked to exit,
-    and it still reads your own `AGENTS.md`.
+    turns it off for that machine; with settings that leave muster unsure of a sandbox it is
+    not started, and says why), its window is closed at once rather than asked to exit, and it
+    still reads your own `AGENTS.md`.
   - *On muster's own servers*, **billed by use** to an OpenAI key, where [Codex in
     containers](codex-containers.md) is on. Its page then offers OpenAI's models. At the day's
     limit it is not woken for new work until 00:00 UTC.
