@@ -113,9 +113,10 @@ func TestTheOfficerItemsReadScopeReachesItsRouteOnly(t *testing.T) {
 		}
 	}
 	sort.Strings(others)
-	// 20, and POST /api/error-reports (the error-report scope, 0259).
-	if len(others) != 21 {
-		t.Fatalf("%d other narrow-scope routes; want 21 (the table changed: read it)", len(others))
+	// 20, POST /api/error-reports (the error-report scope, 0259) and GET
+	// /api/post-metrics (the content-sets scope's read of its posts).
+	if len(others) != 22 {
+		t.Fatalf("%d other narrow-scope routes; want 22 (the table changed: read it)", len(others))
 	}
 	for _, p := range others {
 		m, path := itemsReadDenialPath(w, p)
