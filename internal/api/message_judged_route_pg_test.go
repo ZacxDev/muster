@@ -253,7 +253,7 @@ func TestAJudgedSessionsAnswerWaitsEvenForAnAllowlistedSender(t *testing.T) {
 // TestADeclinedMessageComesBackToTheChiefOnce: the session says the message is
 // not about its work. The chief has it back, once, with no other session offered
 // and none taken; the owner is asked nothing, nothing is drafted, and what the
-// session said is not loose in the chief's chat.
+// session said is there for the chief to read, fenced as data.
 func TestADeclinedMessageComesBackToTheChiefOnce(t *testing.T) {
 	f := newMessageJudgeFixture(t, true)
 	id, _, r := f.judgedMessage(t, map[string]any{"body": msgText})
@@ -274,8 +274,8 @@ func TestADeclinedMessageComesBackToTheChiefOnce(t *testing.T) {
 	}
 	rest := chat[strings.Index(chat, back):]
 	rest, _, _ = strings.Cut(rest, "\n")
-	if strings.Contains(rest, "route_to_session") || !strings.Contains(rest, "draft a reply with reply_draft") || strings.Contains(chat, words) {
-		t.Errorf("the hand-back offers another session, no reply, or quotes the session unfenced: %q", rest)
+	if strings.Contains(rest, "route_to_session") || !strings.Contains(rest, "draft a reply with reply_draft") || strings.Count(chat, "\n|   its reason: "+words+"\n") != 1 || strings.Count(chat, words) != 1 {
+		t.Errorf("the hand-back offers another session, no reply, or does not quote the session fenced:\n%s", chat)
 	}
 	if got := f.messageRoutes(t, id); len(got) != 1 || !got[0].Declined() {
 		t.Fatalf("the route: %+v", got)
@@ -388,25 +388,6 @@ func (m oneRepo) Hosts(ctx context.Context) []mirror.HostView {
 	return hs
 }
 
-// TestAMessageSharingOnlyCommonWordsCarriesNoBlockAtAll: words every session has
-// (here, their repository's) say nothing. Switched off, such a notice carries the session hint as it always
-// did; switched on, neither the hint nor a list, and it is shorter.
-func TestAMessageSharingOnlyCommonWordsCarriesNoBlockAtAll(t *testing.T) {
-	f := newMessageJudgeFixture(t, false)
-	f.srv.ext.Mirror = oneRepo{f.mirror}
-	notice := map[string]any{"body": "The gizmo api build passed", "no_reply": true}
-	_, off, _ := f.chat(t, notice, nil)
-	if !strings.Contains(off, "\n"+plugins.HintHeader) {
-		t.Fatalf("control: switched off, the notice carries no hint:\n%s", off)
-	}
-	f.chiefJudges(t, f.p.ID, true)
-	_, on, _ := f.chat(t, notice, nil)
-	if strings.Contains(on, plugins.HintHeader) || strings.Contains(on, plugins.MessageCandidatesHeader) || len(on) >= len(off) {
-		t.Errorf("switched on, %d bytes against %d:\n%s", len(on), len(off), on)
-	}
-	t.Logf("an ordinary notice: %d bytes switched off, %d on", len(off), len(on))
-}
-
 // TestAJudgedNoticeIsAOneWayHeadsUp: a message nobody can answer goes one-way:
 // the session is told so, and its answer is the chief's, never a reply.
 func TestAJudgedNoticeIsAOneWayHeadsUp(t *testing.T) {
@@ -457,7 +438,9 @@ func TestAMessageReachesOnlyASelectableSessionOfItsOwner(t *testing.T) {
 	if out := f.call(f.chief, routeToSessionToolName, map[string]any{"message_id": id, "subject": "agent:" + strconv.FormatInt(f.worker.ID, 10), "why": msgWhy}); !toolRefused(out) {
 		t.Errorf("an agent: %s", out)
 	}
-	// A window muster started, and a host that takes nothing.
+	// A window muster started, and a host that takes nothing. (Another session
+	// shares words with the message, so that there is still a list to pick from.)
+	f.focusOn(t, triSID2, "Handing out personal keys for the shared cluster")
 	f.mirror.set(func(m *routeMirror) { m.dispatch = 9 })
 	if out := f.judgeMessage(id, routeSID, msgWhy); refusedAs(out) != RefusedDispatchedWindow {
 		t.Errorf("a window muster started: %s", out)
@@ -547,11 +530,11 @@ func TestOnlyTheOwnerSignedInLetsTheChiefJudge(t *testing.T) {
 	f := newMessageJudgeFixture(t, false)
 	on := func() bool {
 		t.Helper()
-		on, err := f.plugins.ChiefJudges(f.asOwner, f.p.ID)
+		since, err := f.plugins.ChiefJudgesSince(f.asOwner, f.p.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return on
+		return !since.IsZero()
 	}
 	for _, via := range []authz.Via{authz.ViaPlugin, authz.ViaAgent, authz.ViaToken, authz.ViaHook, authz.ViaMirrorHost} {
 		ctx := authz.WithPrincipal(context.Background(), authz.Principal{UserID: f.owner, Role: authz.RoleMember, Via: via})
@@ -568,7 +551,7 @@ func TestOnlyTheOwnerSignedInLetsTheChiefJudge(t *testing.T) {
 			t.Errorf("switch to %v: changed %v (%v), now %v", c.to, changed, err, on())
 		}
 	}
-	if got, err := f.plugins.ChiefJudges(stranger, f.p.ID); err != nil || got {
+	if got, err := f.plugins.ChiefJudgesSince(stranger, f.p.ID); err != nil || !got.IsZero() {
 		t.Errorf("another owner reads it as %v (%v)", got, err)
 	}
 	if _, err := f.plugins.Revoke(f.signedIn(), f.p.ID); err != nil {

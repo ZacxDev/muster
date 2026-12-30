@@ -216,7 +216,7 @@ func RenderMessage(p Plugin, m Message, routing bool, hints Hints, retry Retry, 
 	}
 	head := renderMessage(p, m, fence.NewNonce(), routing, hints.ChiefJudges, retry, tools)
 	if hints.ChiefJudges && routing && tools.Has("route_to_session") && len(hints.Candidates.Sessions) > 0 {
-		return head + renderCandidates(hints.Candidates, true, fence.NewNonce(), tools)
+		return head + renderCandidates(hints.Candidates, true, fence.NewNonce(), tools) + renderAuthor(hints.Author, fence.NewNonce(), tools)
 	}
 	return head +
 		renderHintsFor(hints, fence.NewNonce(), hintMode{routing: routing, oneWay: m.NoReply, tools: tools}) +

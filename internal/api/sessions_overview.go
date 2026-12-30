@@ -291,10 +291,9 @@ func (s *Server) pluginSessionHints(ctx context.Context, chief agents.Agent, m p
 	return h
 }
 
-// addCandidates puts the sessions the chief may judge m between on its hint h.
-// 🔴 A MESSAGE THAT IS THE CHIEF'S TO JUDGE LOSES THE HINT EVEN WITH NOBODY TO
-// LIST: the hint says no word match is ever a target, and it would cost every
-// ordinary notice the lines its sessions share a common word or two for.
+// addCandidates puts the sessions the chief may judge m between on its hint h,
+// which the turn shows in the hint's place. With none to list the hint stays, as
+// for a plugin that is not switched on.
 func (s *Server) addCandidates(ctx context.Context, chief agents.Agent, m plugins.Message, h *plugins.Hints) {
 	on, err := s.chiefJudgesMessage(ctx, m)
 	if err != nil {
@@ -304,10 +303,7 @@ func (s *Server) addCandidates(ctx context.Context, chief agents.Agent, m plugin
 	if !on && !plugins.IsTaskEvent(m) {
 		return
 	}
-	var yours bool
-	if h.Candidates, yours = s.candidates(ctx, chief, m, h.Sessions); yours && on {
-		h.Sessions = nil
-	}
+	h.Candidates = s.candidates(ctx, chief, m, h.Sessions)
 }
 
 // mergeHints is the lists' sessions in order — each list in its own order, a

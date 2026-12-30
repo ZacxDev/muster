@@ -128,7 +128,7 @@ func (j judgement) has(key string) bool {
 // chiefJudgesStore is the owner's switch for a plugin's messages
 // (plugins.PGStore). Not on plugins.Store: a store without it is off.
 type chiefJudgesStore interface {
-	ChiefJudges(ctx context.Context, pluginID int64) (bool, error)
+	ChiefJudgesSince(ctx context.Context, pluginID int64) (time.Time, error)
 	SetChiefJudges(ctx context.Context, pluginID int64, on bool) (bool, error)
 }
 
@@ -141,11 +141,24 @@ func (s *Server) chiefJudgesSwitch() chiefJudgesStore {
 // a message, not a task event, of a plugin that is switched on. ctx acts as the
 // owner.
 func (s *Server) chiefJudgesMessage(ctx context.Context, m plugins.Message) (bool, error) {
+	since, err := s.chiefJudgesSince(ctx, m)
+	return !since.IsZero(), err
+}
+
+func (s *Server) chiefJudgesSince(ctx context.Context, m plugins.Message) (time.Time, error) {
 	st := s.chiefJudgesSwitch()
 	if st == nil || m.ID == 0 || plugins.IsTaskEvent(m) || !routesOn(s.ext) {
-		return false, nil
+		return time.Time{}, nil
 	}
-	return st.ChiefJudges(ctx, m.PluginID)
+	return st.ChiefJudgesSince(ctx, m.PluginID)
+}
+
+// chiefJudgedTurn is chiefJudgesMessage for a message the chief already has: the
+// switch was on when its turn began and has stayed on. A turn from before said
+// the old rule, and that rule still holds for its message.
+func (s *Server) chiefJudgedTurn(ctx context.Context, m plugins.Message) (bool, error) {
+	since, err := s.chiefJudgesSince(ctx, m)
+	return !since.IsZero() && m.LastAttemptAt != nil && !m.LastAttemptAt.Before(since), err
 }
 
 // judge is the sessions chief may judge item it, a task or a message, between
@@ -354,18 +367,27 @@ func (s *Server) alreadyJudged(ctx context.Context, chief agents.Agent, it route
 
 // judgedRoute is the chief's own pick asked (with its reason why) for item it,
 // when picking is the chief's: judged true with the session, or with the
-// refusal. judged false is an item the chief may not judge (judge), or a task
-// no event brought it: the exact rule then answers.
+// refusal. judged false is an item the chief may not judge (judge), a task no
+// event brought it, or a review of a pull request going to the session that wrote
+// it (chiefReviewOrigin): the exact rule, or the review's, then answers.
+//
+// 🔴 A MESSAGE WHOSE TURN LISTED NO SESSION IS JUDGED TO NONE, HOWEVER THE CHIEF
+// ASKS. The list is worked out again here from the stored message, as the turn's
+// was (pluginSessionHints), so the rule holds after a restart. A session the list
+// left out may be named only where there is a list.
 func (s *Server) judgedRoute(ctx context.Context, chief agents.Agent, it routedItem, asked focus.Subject, why string) (judged bool, refused string) {
 	const unread = "muster could not read what it needs to check that session; nothing was routed. Try again"
 	noun := routeItemNoun(it)
 	if !it.isTask() {
 		// First: with the switch off a message is exactly what it was.
-		switch on, err := s.chiefJudgesMessage(ctx, it.msg); {
+		switch on, err := s.chiefJudgedTurn(ctx, it.msg); {
 		case err != nil:
 			s.logger.Printf("routes: %s: may its session be judged: %v", it.name(), err)
 			return true, toolErr(unread)
 		case !on:
+			return false, ""
+		}
+		if _, author, ok := s.chiefReviewOrigin(ctx, it); ok && asked == author {
 			return false, ""
 		}
 	}
@@ -392,6 +414,8 @@ func (s *Server) judgedRoute(ctx context.Context, chief agents.Agent, it routedI
 		return true, toolErr(unread)
 	case len(j.sessions) == 0 && !j.exact:
 		// Not the chief's to judge, or nobody left who could take it.
+		return false, ""
+	case !it.isTask() && len(s.pluginSessionHints(ctx, chief, it.msg).Candidates.Sessions) == 0:
 		return false, ""
 	case asked.Kind != focus.KindMirror || !j.has(asked.Key):
 		// Why it cannot take a route at all, when that is the reason: another
@@ -521,30 +545,38 @@ func cleanJudgedWhy(raw string) string {
 // best few of the sessions it may judge between (judge), in rankFor's order —
 // for a message, only those that share something that says anything with it, so
 // that an ordinary notice lists nothing. The zero value when m is not the
-// chief's to judge; yours reports whether it is.
-func (s *Server) candidates(ctx context.Context, chief agents.Agent, m plugins.Message, hinted []plugins.SessionHint) (c plugins.Candidates, yours bool) {
+// chief's to judge.
+func (s *Server) candidates(ctx context.Context, chief agents.Agent, m plugins.Message, hinted []plugins.SessionHint) (c plugins.Candidates) {
 	if !routesOn(s.ext) {
-		return c, false
+		return c
 	}
 	it := routedItem{msg: m}
 	if plugins.IsTaskEvent(m) {
 		if s.ext.Notes == nil {
-			return c, false
+			return c
 		}
 		n, err := s.ext.Notes.Get(ctx, *m.TaskID)
 		if err != nil || n.OwnerID != agentOwnerID(chief) {
-			return c, false
+			return c
 		}
 		it = routedItem{task: n}
 	}
 	j := s.judge(ctx, chief, it, s.exactRouteTargets(ctx, it))
 	if len(j.sessions) == 0 {
-		return c, false
+		return c
+	}
+	var said []string // the message's identifiers outside its subject
+	if !it.isTask() {
+		said = focus.Identifiers(m.Body)
 	}
 	matched := map[string]int{}
 	for _, h := range hinted {
 		if sub, err := focus.ParseSubject(h.ID); err == nil && sub.Kind == focus.KindMirror {
-			matched[sub.Key] = len(h.Matched)
+			for _, k := range h.Matched {
+				if it.isTask() || slices.Contains(said, k) {
+					matched[sub.Key]++
+				}
+			}
 		}
 	}
 	fi, now := s.focusIndex(ctx), s.now()
@@ -564,7 +596,7 @@ func (s *Server) candidates(ctx context.Context, chief agents.Agent, m plugins.M
 		}
 		c.Sessions = append(c.Sessions, x)
 	}
-	return c, true
+	return c
 }
 
 // renderJudgedTask is renderRoutedTask for a session the chief judged: the

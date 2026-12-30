@@ -3,6 +3,7 @@ package plugins
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -18,11 +19,10 @@ import (
 // acts as its owner, so this store takes the write only from the owner's
 // signed-in browser, as auto-start does (autostartWriter).
 //
-// ⚠ THE SETTING IS ITS NEWEST AUDIT ROW, not a column: audit_log is append-only,
-// is never pruned, and already decides what the chief did and which routes were
-// judged (judged_routes.go). No row reads as off.
+// The setting is plugins.chief_judges_since (migration 0271); each change is
+// audited too.
 
-// The audit actions of the switch: the newest of the two on a plugin is its state.
+// The audit actions of the switch.
 const (
 	ActionChiefJudgesOn  = "plugin.chief_judges.on"
 	ActionChiefJudgesOff = "plugin.chief_judges.off"
@@ -32,25 +32,26 @@ const (
 // signed-in browser.
 var ErrChiefJudgesDoor = errors.New("plugins: only the owner, signed in, can let the chief choose sessions for a plugin")
 
-// chiefJudgesOf selects whether the chief may judge for plugin $1: a live
-// messages plugin of the principal's, a person's, whose newest switch row is on.
-const chiefJudgesOf = `SELECT coalesce((SELECT a.action = '` + ActionChiefJudgesOn + `' FROM audit_log a
-		WHERE a.user_id = p.owner_id AND a.at >= p.created_at AND a.object = 'plugin:' || p.id
-		  AND a.action IN ('` + ActionChiefJudgesOn + `', '` + ActionChiefJudgesOff + `') ORDER BY a.at DESC, a.id DESC LIMIT 1), false)
-	FROM plugins p JOIN users u ON u.id = p.owner_id
+// chiefJudgesOf selects since when the chief may judge for plugin $1, a live
+// messages plugin of the principal's, a person's: NULL while it may not.
+const chiefJudgesOf = `SELECT p.chief_judges_since FROM plugins p JOIN users u ON u.id = p.owner_id
 	WHERE p.id = $1 AND p.revoked_at IS NULL AND u.kind <> 'team' AND '` + string(CapMessages) + `' = ANY (p.capabilities)
 	  AND p.` + ownedByPrincipal
 
-// ChiefJudges reports whether the chief may judge the session of plugin
-// pluginID's messages, as ctx's principal reads it: false for a plugin that is
-// revoked, not the principal's, a team's, without messages, or never switched on.
-func (s *PGStore) ChiefJudges(ctx context.Context, pluginID int64) (bool, error) {
-	var on bool
-	err := s.pool.QueryRow(ctx, chiefJudgesOf, pluginID).Scan(&on)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil
+// ChiefJudgesSince is since when the chief may judge the session of plugin
+// pluginID's messages, as ctx's principal reads it: the zero time, off, for a
+// plugin that is revoked, not the principal's, a team's, without messages, or not
+// switched on.
+func (s *PGStore) ChiefJudgesSince(ctx context.Context, pluginID int64) (time.Time, error) {
+	var since *time.Time
+	err := s.pool.QueryRow(ctx, chiefJudgesOf, pluginID).Scan(&since)
+	if errors.Is(err, pgx.ErrNoRows) || since == nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			err = nil
+		}
+		return time.Time{}, err
 	}
-	return on, err
+	return *since, err
 }
 
 // SetChiefJudges turns the switch on or off for the principal's live plugin
@@ -62,12 +63,18 @@ func (s *PGStore) SetChiefJudges(ctx context.Context, pluginID int64, on bool) (
 		return false, ErrChiefJudgesDoor
 	}
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
-		var was bool
-		err := tx.QueryRow(ctx, chiefJudgesOf+` FOR UPDATE OF p`, pluginID).Scan(&was)
+		// The row lock first: what a press that got there before wrote is on the
+		// row this one then reads (TestAnOffThatRacesAnOnIsNotLost).
+		var since *time.Time
+		err := tx.QueryRow(ctx, chiefJudgesOf+` FOR UPDATE OF p`, pluginID).Scan(&since)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrNotFound
 		}
-		if err != nil || was == on {
+		if err != nil || (since != nil) == on {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `UPDATE plugins SET chief_judges_since = CASE WHEN $2 THEN clock_timestamp() END
+			WHERE id = $1 AND `+ownedByPrincipal, pluginID, on); err != nil {
 			return err
 		}
 		changed = true

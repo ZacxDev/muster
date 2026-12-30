@@ -62,13 +62,13 @@ func (s *Server) pluginChiefJudgesHTML(r *http.Request, p plugins.Plugin) string
 	if st == nil || !routesOn(s.ext) || !p.Has(plugins.CapMessages) {
 		return ""
 	}
-	on, err := st.ChiefJudges(r.Context(), p.ID)
+	since, err := st.ChiefJudgesSince(r.Context(), p.ID)
 	if err != nil {
 		s.logger.Printf("plugins: page chief judges %d: %v", p.ID, err)
 		return problemNode("Whether your chief may choose sessions for this plugin could not be read.")
 	}
 	state, words, to, label := "off", chiefJudgesOffWords, "1", "Let my chief choose the session"
-	if on {
+	if !since.IsZero() {
 		state, words, to, label = "on", chiefJudgesOnWords, "0", "Stop letting my chief choose the session"
 	}
 	return `<form method="POST" action="` + pluginsPath + `/` + strconv.FormatInt(p.ID, 10) + `/chief-judges" class="flex flex-col gap-1" data-plugin-chief-judges="` + state + `">

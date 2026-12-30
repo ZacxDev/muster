@@ -94,7 +94,7 @@ func candidatesPreface(c Candidates, message bool, tools ChiefTools) string {
 		"plain sentence. Shared words, repository or tool are not enough. "
 	switch {
 	case message:
-		s += "If none clearly is, or you are unsure, handle the message as if this list were not here, and ask your owner nothing just for that. "
+		s += "It may be a batch of several people's messages, and goes whole: only when all of it is about that work. If none clearly is, or you are unsure, handle the message as if this list were not here, and ask your owner nothing just for that. "
 	case tools.Has("task_route_attention"):
 		s += "If none clearly is, or you are unsure, use task_route_attention. "
 	default:

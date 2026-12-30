@@ -25,8 +25,8 @@ import (
 //
 // 🔴 THERE IS ONE WAY ROUND THIS RULE, AND ONLY WHERE THE ITEM NAMES NOBODY: a
 // task whose event the chief was handed, or a message of a plugin whose owner
-// switched it on, that names no pull request and that no single exact target
-// places, may go to a session the chief JUDGES to be on that work
+// switched it on and whose turn listed sessions, that names no pull request and
+// that no single exact target places, may go to a session the chief JUDGES to be on that work
 // (task_judged_route.go, whose banner says why and what bounds it). Everything
 // below is unchanged for every other message, for an item naming a pull
 // request, and for one with one exact target.
@@ -411,7 +411,7 @@ func unresolvedRouteWhy(x exactTargets) string {
 // on (the unrouted-message sweep) — except a message that needs no answer
 // (messageNeedsNoAnswer: its plugin marked it a status message), which is
 // recorded as a notice filed closed and settled (noteMessage): nothing is left
-// open; and except one whose session the chief may judge (chiefJudgesMessage),
+// open; and except one whose session the chief may judge (chiefJudgedTurn),
 // which raises nothing and stays the chief's (unresolvedYours).
 //
 // It returns the refusal's last sentence, which says what is TRUE now:
@@ -447,7 +447,7 @@ func (s *Server) surfaceUnresolvedRoute(ctx context.Context, chief agents.Agent,
 	var err error
 	if messageNeedsNoAnswer(it.msg) {
 		err = s.noteMessage(octx, it.msg, notedRouteWhere(why))
-	} else if on, jerr := s.chiefJudgesMessage(octx, it.msg); jerr == nil && on {
+	} else if on, jerr := s.chiefJudgedTurn(octx, it.msg); jerr == nil && on {
 		return unresolvedYours
 	} else {
 		question, headline := s.unresolvedRouteQuestion(octx, it.msg, why)

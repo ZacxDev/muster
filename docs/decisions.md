@@ -289,11 +289,13 @@ both, behind a switch on each plugin's card that only the signed-in owner can pr
   sixty sessions (`internal/api/task_candidate_replay_test.go`, 18 tasks and 18
   messages, on three versions of the owner) the first eight held the right session
   for 53 of 54 tasks and 54 of 54 messages, in about 1.8 KiB. A message lists only
-  sessions sharing two telling words with it. That keeps 22 of 24 notices free, and
-  costs a list for some real messages: 43 of 54 listed the right session, the worst
-  case being a session whose current focus is something else by now.
-- **The setting is its newest audit row**, not a column. It needed no migration, and
-  the audit log is append-only and already decides which routes were judged.
+  sessions sharing two telling words with its body. That keeps 23 of 24 notices free,
+  whatever channel they name, and costs a list for a few real messages: 50 of 54
+  listed the right session.
+- **The rule is the server's, not the chief's.** With nothing listed, a pick is
+  refused; the list is worked out again at the call rather than stored.
+- **The setting is a time on the plugin**, not a flag, so that a message from before it
+  is not judged by it.
 
 [plugins.md](plugins.md#letting-the-chief-choose-for-a-plugins-messages).
 

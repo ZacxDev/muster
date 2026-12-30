@@ -17,10 +17,11 @@ import (
 // active. The chief's turn shows only the first few (plugins.MaxCandidates), and
 // by recency alone the session that did this work last week is not among them.
 //
-// 🔴 IT ORDERS THE LIST AND CHOOSES NOTHING. Every session judge allows can be
-// named, listed or not, and no score is shown to the chief or decides a route: a
-// text stuffed with one session's words moves that session up the list, and the
-// chief still has to judge it.
+// 🔴 IT ORDERS THE LIST AND CHOOSES NO SESSION. Where a list was shown, every
+// session judge allows can be named, on it or not, and no score is shown to the
+// chief: a text stuffed with one session's words moves that session up, and the
+// chief still has to judge it. For a message it also decides whether there is a
+// list at all (rankScore.meaningful), and with none no pick is taken (judgedRoute).
 
 const (
 	// A word of the task's title counts twice one of its body, and a word of what
@@ -28,8 +29,11 @@ const (
 	// only its older focuses hold.
 	rankTitleWord = 2.0
 	rankBodyWord  = 1.0
-	rankNow       = 1.0
-	rankPast      = 0.6
+	// A word of a MESSAGE's subject only breaks ties: a chat plugin's subject is a
+	// header, where the messages came from and how many.
+	rankHeaderWord = 0.25
+	rankNow        = 1.0
+	rankPast       = 0.6
 	// rankIdentifier is each identifier of the task (a host, a version) that the
 	// session hint found in a session's recent focus.
 	rankIdentifier = 5.0
@@ -85,29 +89,31 @@ type rankDoc struct {
 // rankScore is what one session shares with an item.
 type rankScore struct {
 	score float64
-	// words is how many different words it shares that few sessions hold
-	// (rankFew): what meaningful reads.
+	// words is how many different words of the item's BODY it shares that few
+	// sessions hold (rankFew): what meaningful reads.
 	words       int
 	identifiers int
 }
 
 // meaningful is whether the session shares enough to be worth showing for a
-// plugin message: an identifier, or rankMinWords words that say something.
+// plugin message: an identifier, or rankMinWords words that say something, all of
+// them the body's. 🔴 THE SUBJECT COUNTS FOR NOTHING HERE. "chat #cluster-keys: 1
+// message" shares two words with a session on keys whatever was said in it.
 func (r rankScore) meaningful() bool { return r.identifiers > 0 || r.words >= rankMinWords }
 
 // rankFew is whether a word held of n sessions hold tells them apart.
 func rankFew(held, n int) bool { return held <= 2 || held*4 <= n }
 
-// rankScores is how much each of docs shares with an item of title and body: the
-// sum over the item's words each holds, a word worth less the more of docs hold
-// it.
-func rankScores(title, body string, docs []rankDoc) []rankScore {
-	words := map[string]float64{}
-	for w := range rankWords(body) {
+// rankScores is how much each of docs shares with an item of title (a word of it
+// worth titleWord) and body: the sum over the item's words each holds, a word
+// worth less the more of docs hold it.
+func rankScores(title string, titleWord float64, body string, docs []rankDoc) []rankScore {
+	words, said := map[string]float64{}, rankWords(body)
+	for w := range said {
 		words[w] = rankBodyWord
 	}
 	for w := range rankWords(title) {
-		words[w] = rankTitleWord
+		words[w] = max(words[w], titleWord)
 	}
 	now, past := make([]map[string]bool, len(docs)), make([]map[string]bool, len(docs))
 	held := map[string]int{}
@@ -132,7 +138,7 @@ func rankScores(title, body string, docs []rankDoc) []rankScore {
 			default:
 				continue
 			}
-			if rankFew(held[w], len(docs)) {
+			if said[w] && rankFew(held[w], len(docs)) {
 				out[i].words++
 			}
 		}
@@ -183,12 +189,12 @@ func (s *Server) rankFor(ctx context.Context, it routedItem, sessions []mirror.S
 		}
 		docs[i] = rankDoc{now: now.String(), past: was.String(), identifiers: matched[e.SessionKey()]}
 	}
-	title, body := it.msg.Subject, it.msg.Body
+	title, titleWord, body := it.msg.Subject, rankHeaderWord, it.msg.Body
 	if it.isTask() {
-		title, body = it.task.Title, it.task.Body
+		title, titleWord, body = it.task.Title, rankTitleWord, it.task.Body
 	}
 	out := make([]rankedSession, len(sessions))
-	for i, sc := range rankScores(title, body, docs) {
+	for i, sc := range rankScores(title, titleWord, body, docs) {
 		out[i] = rankedSession{sc, sessions[i]}
 	}
 	sort.SliceStable(out, func(a, b int) bool { return out[a].score > out[b].score })

@@ -5339,8 +5339,10 @@ line: its id, name, what it is working on, its repository and how old that is. T
 block says how many more there are, and the chief can look with `focus_search` and
 name one it finds. When the item names several sessions exactly, every one of them is
 listed. A **message** lists only sessions that share at least two telling words or
-an identifier with it, so an ordinary notice carries no list, and nothing in its
-place.
+an identifier with its **body**. Its subject only breaks ties in the order: a chat
+plugin's subject says where messages came from and how many there are, not what was
+said. So an ordinary notice carries no list, and keeps the session hint it would have
+had.
 
 muster finds those sessions from what it already stores about them, and nothing
 else: it reads no conversation and asks no model. muster chooses who is listed; the
@@ -5395,16 +5397,27 @@ the event are on the route's `session_route.routed` audit row (`judged_why`,
 ### Letting the chief choose for a plugin's messages
 
 On the **Plugins** page, a plugin's card has **Let my chief choose the session**. It
-is off for every plugin until you press it, and off means nothing about that
-plugin's messages changes. It is yours alone to press, signed in: no plugin, agent or
+is off for every plugin until you press it. Off, that plugin's messages are placed by
+the exact rule alone, and the chief's own pick is refused. It is yours alone to press, signed in: no plugin, agent or
 token can. It is drawn when session routing is on, for a plugin that sends messages.
-A team's plugin cannot use it. Each change is in the audit log
-(`plugin.chief_judges.on`, `plugin.chief_judges.off`), whose newest row is the
-setting.
+A team's plugin cannot use it. It is kept on the plugin (`chief_judges_since`,
+migration `0271`), and each change is in the audit log (`plugin.chief_judges.on`,
+`plugin.chief_judges.off`).
 
 With it on, a message follows [the rules above](#when-the-chief-judges), with these
 differences from a task:
 
+- **Only a message that listed sessions can be judged.** The server works the list out
+  again from the stored message when the chief picks, and refuses the pick when there
+  is none, whatever the chief says. A session found with `focus_search` can be named
+  only where there was a list. A message that reached the chief before you last
+  turned the switch on stays under the exact rule.
+- **A batch goes whole.** A chat plugin may put several people's messages in one. The
+  chief is told to hand it over only when all of it is about that session's work;
+  muster does not split it.
+- **A review of a pull request is still a review.** Sent to the session that wrote
+  the pull request, it is routed as [a review](#a-pull-request-review-mail),
+  not as a judgement.
 - **A message that fits no session asks you nothing.** The chief carries on as it
   would have: it drafts a reply, files it, settles it or leaves it. A
   `route_to_session` that finds nobody (`no_exact_target`) raises no ask either. A
@@ -5415,7 +5428,8 @@ differences from a task:
   messages. A message that cannot be answered goes as a
   [one-way heads-up](#a-one-way-heads-up-for-a-message-that-cannot-be-answered).
 - **A session can hand it back** as it can a task. It goes back to the chief, not to
-  your board, and nothing reaches the sender. The chief is not offered another
+  your board, and nothing reaches the sender. The chief reads the session's reason,
+  fenced as data. The chief is not offered another
   session: a message has **one** judged route in all, whether it was handed back, not
   answered or not deliverable.
 - **The session sees who sent it**, with the UNVERIFIED mark when the plugin could
