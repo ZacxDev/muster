@@ -327,6 +327,7 @@ type Proxy struct {
 	log      *log.Logger
 	now      func() time.Time
 	items    *items
+	counts   countGate
 
 	mu         sync.Mutex
 	authFailed map[string]int // officer -> the provider status (401/403) while failing

@@ -488,11 +488,11 @@ func (g *Gateway) noteFailure(ctx context.Context, t Target, err error) error {
 	if err == nil || g.accounts == nil || t.account == "" {
 		return err
 	}
-	// 🔴 AN OPENCODE SESSION'S FAILURE MARKS NO CLAUDE ACCOUNT. Its model is an
-	// OpenRouter one, reached through muster's proxy on the chief sessions'
-	// key: a 429 or a refused key there says nothing about the chief's Claude
+	// 🔴 AN OPENCODE OR CODEX SESSION'S FAILURE MARKS NO CLAUDE ACCOUNT. Its model
+	// is not Claude's, and is reached through muster's proxy on a key of
+	// muster's: a 429 or a refused key there says nothing about the chief's Claude
 	// subscription, and marking it would fail every agent on it over.
-	if agents.IsOpencodeTurn(ctx) {
+	if agents.OffClaudeTurn(ctx) {
 		return err
 	}
 	var rt *agents.RuntimeError

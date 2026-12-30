@@ -1,0 +1,747 @@
+package main
+
+import (
+	"bufio"
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/podagent"
+	"github.com/ZacxDev/muster/internal/procstat"
+)
+
+// ---------------------------------------------------------------------------
+// CODEX SESSIONS (docs/codex-containers.md)
+//
+// A turn of a Codex session arrives at POST /v1/codex/responses. ccd starts one
+// Codex app-server for it, speaks its JSON-RPC over standard input and output, reads the
+// answer and ends it. The conversation is on the volume (/data/codex/<lane>), so the next
+// turn's process goes on with it: nothing idles between turns, nothing has to be stopped to
+// make room, and a pod restart loses nothing.
+//
+// 🔴 IT HAS MUSTER'S TOOLS AND NOTHING ELSE: no shell, and a patch is refused, whatever the
+// pod lets Claude Code do. muster's tools that act for the owner wait for their confirmation
+// when a Codex chat calls them, and muster knows such a call by the header Codex sends. The
+// token beside it is the pod's one token, which the Claude Code CLIs have too, so a shell
+// under the same user could read it from any of them and call without the header.
+//
+// 🔴 WHAT CODEX IS TOLD IS CCD'S ALONE (codexConfig), written before every turn. Its one
+// model provider is muster's LLM proxy and its one MCP server is muster. The directory it
+// works in is marked untrusted, which is what keeps a repository's own .codex from naming
+// another provider, adding servers or hooks, or changing what is asked; ccd codex-check
+// proves that on the real binary, in the image's smoke test.
+// ---------------------------------------------------------------------------
+
+// envCodexBin names the Codex binary (default defaultCodexBin: the app-server on its own,
+// which has no sign-in command).
+const (
+	envCodexBin     = "CCD_CODEX_BIN"
+	defaultCodexBin = "codex-app-server"
+)
+
+// codexModelPattern is what a session's model may look like: it goes into a config file.
+// Which models may be used is muster's to say (internal/openaiprice).
+var codexModelPattern = regexp.MustCompile(`^gpt-[a-z0-9][a-z0-9.-]{0,60}$`)
+
+const (
+	// codexCompactTokens is where Codex shortens the conversation: under the 272,000
+	// tokens above which OpenAI charges twice for a whole request, whatever the model
+	// could take.
+	codexCompactTokens = 200_000
+	// codexInterruptWait is how long an interrupted turn has to say that it ended.
+	codexInterruptWait = 5 * time.Second
+	codexMaxLine       = 64 << 20
+)
+
+// codexProc is a running app-server.
+type codexProc struct {
+	PID  int
+	In   io.WriteCloser
+	Out  io.Reader
+	Stop func()
+}
+
+type codexConfig struct {
+	bin, connectURL, token string
+	dataDir                string
+	// commands: it may run commands and change files. 🔴 Only codex-check sets it, as the
+	// control that shows its proof of the header's rule can fail.
+	commands bool
+	// instructions is the agent's instructions file, as Claude Code reads it.
+	instructions              string
+	readyTimeout, turnTimeout time.Duration
+	launch                    func(dir string, env []string, log io.Writer) (*codexProc, error)
+}
+
+// newCodexConfig is the configuration from the environment, or why there is none.
+func newCodexConfig(getenv func(string) string, configDir string, turnTimeout time.Duration) (*codexConfig, string) {
+	bin := cmp.Or(getenv(envCodexBin), defaultCodexBin)
+	path, err := exec.LookPath(bin)
+	if err != nil {
+		return nil, "no Codex binary on PATH (" + bin + ")"
+	}
+	base, tok := strings.TrimRight(getenv(envConnectURL), "/"), getenv(envAgentToken)
+	if base == "" || tok == "" {
+		return nil, "the pod is not offered muster's connector store (" + envConnectURL + "), which a Codex session reaches its model and tools through"
+	}
+	return &codexConfig{bin: path, connectURL: base, token: tok, dataDir: filepath.Join(filepath.Dir(configDir), "codex"),
+		instructions: managedInstructionsPath, readyTimeout: laneStartTimeout, turnTimeout: turnTimeout,
+		launch: func(dir string, env []string, log io.Writer) (*codexProc, error) {
+			return launchCodex(path, dir, env, log)
+		}}, ""
+}
+
+// launchCodex starts bin in a process group of its own.
+func launchCodex(bin, dir string, env []string, errOut io.Writer) (*codexProc, error) {
+	cmd := exec.Command(bin)
+	cmd.Dir, cmd.Env, cmd.Stderr = dir, env, errOut
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// Not StdoutPipe: Wait would close it under a reader that is still reading.
+	r, w, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	cmd.Stdout = w
+	in, err := cmd.StdinPipe()
+	if err == nil {
+		err = cmd.Start()
+	}
+	w.Close()
+	if err != nil {
+		r.Close()
+		return nil, err
+	}
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	var once sync.Once
+	return &codexProc{PID: cmd.Process.Pid, In: in, Out: r, Stop: func() {
+		once.Do(func() {
+			// Its input's end is how it is asked to leave.
+			_ = in.Close()
+			select {
+			case <-done:
+			case <-time.After(3 * time.Second):
+			}
+			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			<-done
+			r.Close()
+		})
+	}}, nil
+}
+
+// codexTurn is a turn that is running, by lane id in lanes.cx.
+type codexTurn struct {
+	key string
+	pid int // guarded by lanes.mu
+}
+
+// codexSettings is the config.toml of session key: the header's rule, as Codex reads it.
+//
+// The token is not in it, only the name of the variable that holds it, and Codex keeps
+// that variable from the commands it runs.
+func codexSettings(connectURL, key, model, workspace string, commands bool) (string, error) {
+	if !codexModelPattern.MatchString(model) {
+		return "", fmt.Errorf("%q is not a model ccd will configure", model)
+	}
+	q := func(s string) string { b, _ := json.Marshal(s); return string(b) } // a TOML basic string
+	headers := "http_headers = { " + q(agents.HeaderCodexSession) + " = " + q(key) + " }\n" +
+		"env_http_headers = { \"X-Muster-Token\" = " + q(envAgentToken) + " }\n"
+	tools := ""
+	if !commands {
+		tools = "shell_tool = false\nunified_exec = false\nview_image = false\n"
+	}
+	var b strings.Builder
+	b.WriteString("# Written by ccd before every turn; a change here is lost.\n" +
+		"model = " + q(model) + "\n" +
+		"model_provider = \"muster\"\n" +
+		"approval_policy = \"never\"\n" +
+		"sandbox_mode = " + q(codexSandbox(commands)) + "\n" +
+		"web_search = \"disabled\"\n" +
+		"check_for_update_on_startup = false\n" +
+		"model_auto_compact_token_limit = " + strconv.Itoa(codexCompactTokens) + "\n" +
+		"\n[features]\n" +
+		// The proxy reads the request, so it must come as it is.
+		"enable_request_compression = false\n" +
+		// Each of these would bring in tools, servers or model calls that are not muster's.
+		"apps = false\nplugins = false\nremote_plugin = false\nskill_mcp_dependency_install = false\n" +
+		"image_generation = false\nbrowser_use = false\ncomputer_use = false\nmemories = false\ngoals = false\nfast_mode = false\n" + tools +
+		"\n[analytics]\nenabled = false\n" +
+		"\n[feedback]\nenabled = false\n" +
+		"\n[shell_environment_policy]\nexclude = [" + q(envAgentToken) + "]\n" +
+		"\n[model_providers.muster]\nname = \"muster\"\nwire_api = \"responses\"\n" +
+		"base_url = " + q(connectURL+"/llm/v1") + "\n" +
+		"requires_openai_auth = false\nsupports_websockets = false\nrequest_max_retries = 2\nstream_max_retries = 2\n" + headers +
+		"\n[mcp_servers.muster]\n" +
+		"url = " + q(connectURL+"/mcp") + "\n" +
+		"required = true\nstartup_timeout_sec = 30\ntool_timeout_sec = 600\ndefault_tools_approval_mode = \"approve\"\n" + headers)
+	b.WriteString("\n[projects." + q(filepath.Clean(workspace)) + "]\ntrust_level = \"untrusted\"\n")
+	return b.String(), nil
+}
+
+// codexSandbox is Codex's word for what it may do. Read-only, with nobody to ask, is what
+// refuses a patch: no sandbox is needed for that, since Codex writes one itself.
+func codexSandbox(commands bool) string {
+	if commands {
+		return "danger-full-access"
+	}
+	return "read-only"
+}
+
+// codexInstructions are the session's: who it is, then the agent's own text.
+func codexInstructions(claudeText string) string {
+	return "# This session\n\n" +
+		"You are one of your owner's chief side sessions, running in Codex (not Claude Code). muster's tools are your `muster` MCP " +
+		"server's; the instructions below call them `mcp__muster__<tool>`. Claude Code features they mention (subagents, its todo " +
+		"list, slash commands) may not exist here. A tool that acts for your owner answers `awaiting_owner_confirmation`: it runs when they confirm it, " +
+		"so say that it waits and do not call it again.\n\n" +
+		"This is a recon session: you cannot run commands or read or change files here, only call muster's tools; for a write (a task change, a route, a dispatch), propose it and hand " +
+		"over to your owner rather than doing it unasked.\n\n---\n\n" + claudeText
+}
+
+// handleCodexResponses serves POST /v1/codex/responses: one turn of a Codex session.
+func (s *server) handleCodexResponses(w http.ResponseWriter, r *http.Request) {
+	bad := func(msg string) {
+		writeFailure(w, &failure{Status: http.StatusBadRequest, Type: failBadRequest, Message: msg})
+	}
+	if !bearerOK(r, s.cfg.Bearer) {
+		writeFailure(w, &failure{Status: http.StatusUnauthorized, Type: failUnauthorized, Message: "missing or wrong bearer"})
+		return
+	}
+	var req responsesRequest
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil {
+		bad("body: " + err.Error())
+		return
+	}
+	prompt, err := promptFrom(req.Input)
+	if err != nil || strings.TrimSpace(prompt) == "" {
+		bad("no prompt in the request")
+		return
+	}
+	key, model := r.Header.Get(agents.HeaderCodexSession), r.Header.Get(agents.HeaderCodexModel)
+	if key == "" || len(key) > 200 || !codexModelPattern.MatchString(model) {
+		bad("a Codex turn names its session and its model (" + agents.HeaderCodexSession + ", " + agents.HeaderCodexModel + ")")
+		return
+	}
+	if s.lanes == nil || s.lanes.cxCfg == nil {
+		why := "this ccd runs no sessions of its own (CCD_MAX_SESSIONS is 0, or it does not supervise)"
+		if s.lanes != nil {
+			why = s.lanes.cxOff
+		}
+		writeFailure(w, paneNotReady("this ccd runs no Codex sessions: "+why))
+		return
+	}
+	if s.checkout != nil && !s.checkout.Ready() {
+		writeFailure(w, paneNotReady(s.checkout.NotReady()))
+		return
+	}
+	t, f := s.lanes.startCodexTurn(key)
+	if f != nil {
+		writeFailure(w, f)
+		return
+	}
+	// 🔴 THE SESSION IS FREE BEFORE THE ANSWER IS WRITTEN: muster may send its next turn
+	// as soon as it reads the answer's end.
+	var once sync.Once
+	end := func() { once.Do(func() { s.lanes.endCodexTurn(t) }) }
+	defer end()
+	accepted := func() {}
+	if r.Header.Get(headerCCPromptAccepted) == "1" {
+		accepted = func() {
+			w.Header().Set(headerCCPromptAccepted, "1")
+			w.WriteHeader(http.StatusEarlyHints)
+			w.Header().Del(headerCCPromptAccepted)
+		}
+	}
+	res, f := s.lanes.runCodexTurn(r.Context(), t, model, prompt, accepted)
+	end()
+	if f != nil {
+		log.Printf("ccd: Codex turn failed: %s", f.Error())
+		writeFailure(w, f)
+		return
+	}
+	podagent.WriteResponseUsage(w, res.id, res.items, res.usage, req.Stream == nil || *req.Stream)
+}
+
+// startCodexTurn takes key's one turn, and a place among the sessions ccd may run at once,
+// stopping the least recently used idle one for it as any new session does.
+func (l *lanes) startCodexTurn(key string) (*codexTurn, *failure) {
+	id := laneID(key)
+	busy := l.ocServersBusy()
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.ocBusy = busy
+	if l.cx[id] != nil {
+		return nil, busyFailure()
+	}
+	if l.set[id] != nil || l.oc[id] != nil {
+		return nil, &failure{Status: http.StatusBadRequest, Type: failBadRequest, Message: fmt.Sprintf("session %q does not run in Codex: a session's runtime is fixed", key)}
+	}
+	if l.unpinnedLocked() >= l.max {
+		cl, _, oc := l.pickAnyEvictLocked()
+		switch {
+		case oc != nil:
+			delete(l.oc, oc.id)
+			go oc.stop()
+		case cl != nil:
+			delete(l.set, cl.id)
+			go cl.stop()
+		default:
+			return nil, &failure{Status: http.StatusServiceUnavailable, Type: failCapacity,
+				Message: fmt.Sprintf("%v (%d; CCD_MAX_SESSIONS) — retry when one finishes", errLanesFull, l.max)}
+		}
+		log.Printf("ccd: stopping an idle session to run a turn of Codex session %s: at most %d run at once", id, l.max)
+	}
+	t := &codexTurn{key: key}
+	if l.cx == nil {
+		l.cx = map[string]*codexTurn{}
+	}
+	l.cx[id] = t
+	return t, nil
+}
+
+func (l *lanes) endCodexTurn(t *codexTurn) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	delete(l.cx, laneID(t.key))
+}
+
+// codexRPC is the app-server's JSON-RPC: requests out, answers and notifications in.
+type codexRPC struct {
+	in   io.Writer
+	msgs chan codexMsg // closed when its output ends
+	next int
+}
+
+type codexMsg struct {
+	ID     json.RawMessage `json:"id"`
+	Method string          `json:"method"`
+	Params json.RawMessage `json:"params"`
+	Result json.RawMessage `json:"result"`
+	Error  *struct {
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+func newCodexRPC(in io.Writer, out io.Reader) *codexRPC {
+	c := &codexRPC{in: in, msgs: make(chan codexMsg, 256)}
+	go func() {
+		defer close(c.msgs)
+		sc := bufio.NewScanner(out)
+		sc.Buffer(nil, codexMaxLine)
+		for sc.Scan() {
+			var m codexMsg
+			if json.Unmarshal(sc.Bytes(), &m) == nil {
+				c.msgs <- m
+			}
+		}
+	}()
+	return c
+}
+
+func (c *codexRPC) send(v any) error {
+	b, err := json.Marshal(v)
+	if err == nil {
+		_, err = c.in.Write(append(b, '\n'))
+	}
+	return err
+}
+
+var errCodexEnded = errors.New("Codex ended")
+
+// recv is the next message. A question Codex asks its client is answered with a refusal
+// here: nobody is at this client to answer one.
+func (c *codexRPC) recv(ctx context.Context) (codexMsg, error) {
+	for {
+		select {
+		case <-ctx.Done():
+			return codexMsg{}, ctx.Err()
+		case m, ok := <-c.msgs:
+			switch {
+			case !ok:
+				return m, errCodexEnded
+			case m.Method != "" && len(m.ID) > 0:
+				if err := c.send(map[string]any{"id": m.ID, "error": map[string]any{"code": -32601, "message": "nobody can answer here"}}); err != nil {
+					return m, err
+				}
+			default:
+				return m, nil
+			}
+		}
+	}
+}
+
+// call sends method and waits for its answer. Nothing it skips meanwhile matters: no turn
+// is running yet.
+func (c *codexRPC) call(ctx context.Context, method string, params, result any) error {
+	c.next++
+	id := strconv.Itoa(c.next)
+	if err := c.send(map[string]any{"id": c.next, "method": method, "params": params}); err != nil {
+		return err
+	}
+	for {
+		m, err := c.recv(ctx)
+		if err != nil {
+			return err
+		}
+		if m.Method != "" || string(m.ID) != id {
+			continue
+		}
+		if m.Error != nil {
+			return errors.New(m.Error.Message)
+		}
+		return json.Unmarshal(m.Result, result)
+	}
+}
+
+// codexThreadFile holds the id of the session's conversation, once it has one that a later
+// process can open.
+const codexThreadFile = "thread"
+
+// codexLostNote opens the answer of a turn whose earlier conversation could not be opened.
+const codexLostNote = "(Codex could not open this chat's earlier conversation, so it does not remember it.)"
+
+// runCodexTurn runs prompt as the next turn of t's session.
+func (l *lanes) runCodexTurn(ctx context.Context, t *codexTurn, model, prompt string, accepted func()) (ocTurnResult, *failure) {
+	c := l.cxCfg
+	internal := func(typ string, err error) (ocTurnResult, *failure) {
+		return ocTurnResult{}, &failure{Status: http.StatusInternalServerError, Type: typ, Message: "Codex session: " + err.Error()}
+	}
+	home := filepath.Join(c.dataDir, laneID(t.key))
+	if err := os.MkdirAll(filepath.Join(home, "tmp"), 0o700); err != nil {
+		return internal(failNotReady, err)
+	}
+	cfg, err := codexSettings(c.connectURL, t.key, model, l.workspace, c.commands)
+	if err != nil {
+		return internal(failMCPConfig, err)
+	}
+	if err := replaceFile(filepath.Join(home, "config.toml"), cfg); err != nil {
+		return internal(failMCPConfig, err)
+	}
+	instr, err := os.ReadFile(c.instructions)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return internal(failNotReady, err)
+	}
+	errOut, err := os.OpenFile(filepath.Join(home, "stderr.log"), os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return internal(failNotReady, err)
+	}
+	defer errOut.Close()
+
+	p, err := c.launch(l.workspace, codexEnv(os.Environ(), home), errOut)
+	if err != nil {
+		return internal(failNotReady, err)
+	}
+	defer p.Stop()
+	l.mu.Lock()
+	t.pid = p.PID
+	l.mu.Unlock()
+	rpc := newCodexRPC(p.In, p.Out)
+	// Drained to its end, so that its reader is never left waiting.
+	defer func() {
+		go func() {
+			for range rpc.msgs {
+			}
+		}()
+	}()
+
+	tctx, cancel := context.WithTimeout(ctx, c.turnTimeout)
+	defer cancel()
+	sctx, scancel := context.WithTimeout(tctx, c.readyTimeout)
+	defer scancel()
+	starting := func(err error) (ocTurnResult, *failure) {
+		return ocTurnResult{}, &failure{Status: http.StatusServiceUnavailable, Type: failNotReady,
+			Message: "Codex did not start (see " + filepath.Join(home, "stderr.log") + "): " + err.Error()}
+	}
+	var none struct{}
+	if err := rpc.call(sctx, "initialize", map[string]any{"clientInfo": map[string]string{"name": "ccd", "version": "1"}}, &none); err != nil {
+		return starting(err)
+	}
+	if err := rpc.send(map[string]any{"method": "initialized"}); err != nil {
+		return starting(err)
+	}
+	var res ocTurnResult
+	thread, lost, err := openCodexThread(sctx, rpc, home, map[string]any{"cwd": l.workspace, "model": model, "modelProvider": "muster",
+		"approvalPolicy": "never", "sandbox": codexSandbox(c.commands), "developerInstructions": codexInstructions(string(instr))})
+	if err != nil {
+		return starting(err)
+	}
+	if lost {
+		log.Printf("ccd: Codex session %s (%s): its conversation could not be opened; it starts a new one", laneID(t.key), t.key)
+		res.items = append(res.items, podagent.ReplyItem{Text: codexLostNote})
+	}
+	var turn struct {
+		Turn struct {
+			ID string `json:"id"`
+		} `json:"turn"`
+	}
+	if err := rpc.call(sctx, "turn/start", map[string]any{"threadId": thread, "input": []any{map[string]any{"type": "text", "text": prompt}}}, &turn); err != nil {
+		return ocTurnResult{}, &failure{Status: http.StatusBadGateway, Type: failTurn, Message: "Codex refused the prompt: " + codexErrorText(err.Error())}
+	}
+	accepted()
+	res.id = turn.Turn.ID
+	rd := codexReader{thread: thread, turn: turn.Turn.ID, res: res, saved: func() {
+		if err := replaceFile(filepath.Join(home, codexThreadFile), thread); err != nil {
+			log.Printf("ccd: Codex session %s: its conversation's id could not be kept: %v", laneID(t.key), err)
+		}
+	}}
+	for {
+		m, err := rpc.recv(tctx)
+		if err != nil {
+			return codexStopped(ctx, tctx, rpc, &rd, err, c.turnTimeout)
+		}
+		if f, done := rd.read(m); done {
+			return rd.res, f
+		}
+	}
+}
+
+// codexStopped ends a turn that did not end itself: Codex is told to stop, and is given a
+// moment to write down what it did, since the next turn goes on from there.
+func codexStopped(ctx, tctx context.Context, rpc *codexRPC, rd *codexReader, err error, budget time.Duration) (ocTurnResult, *failure) {
+	if tctx.Err() == nil {
+		return ocTurnResult{}, &failure{Status: http.StatusBadGateway, Type: failTurn, Message: "the Codex turn broke off: " + err.Error()}
+	}
+	ictx, cancel := context.WithTimeout(context.WithoutCancel(ctx), codexInterruptWait)
+	defer cancel()
+	if rpc.send(map[string]any{"id": "stop", "method": "turn/interrupt", "params": map[string]string{"threadId": rd.thread, "turnId": rd.turn}}) == nil {
+		for {
+			m, err := rpc.recv(ictx)
+			if err != nil {
+				break
+			}
+			if _, done := rd.read(m); done {
+				break
+			}
+		}
+	}
+	why := "the caller went away"
+	if ctx.Err() == nil {
+		why = fmt.Sprintf("no end within the turn budget (%s)", budget)
+	}
+	return ocTurnResult{}, &failure{Status: http.StatusGatewayTimeout, Type: failTurnTimeout, Message: "the Codex turn: " + why + "; it was stopped"}
+}
+
+// openCodexThread opens the session's conversation, or starts it. lost: it had one that
+// Codex could not open.
+//
+// 🔴 params SAY WHAT THE CONFIG SAYS ALREADY, because a conversation that is opened again
+// keeps what it was started with, whatever the config says by then.
+func openCodexThread(ctx context.Context, rpc *codexRPC, home string, params map[string]any) (id string, lost bool, err error) {
+	var out struct {
+		Thread struct {
+			ID string `json:"id"`
+		} `json:"thread"`
+	}
+	if b, rerr := os.ReadFile(filepath.Join(home, codexThreadFile)); rerr == nil && len(b) > 0 {
+		params["threadId"], params["excludeTurns"] = string(b), true
+		if err = rpc.call(ctx, "thread/resume", params, &out); err == nil {
+			return string(b), false, nil
+		}
+		if ctx.Err() != nil || errors.Is(err, errCodexEnded) {
+			return "", false, err
+		}
+		log.Printf("ccd: thread/resume: %v", err)
+		lost = true
+		delete(params, "threadId")
+		delete(params, "excludeTurns")
+	}
+	if err = rpc.call(ctx, "thread/start", params, &out); err == nil && out.Thread.ID == "" {
+		err = errors.New("it named no conversation")
+	}
+	return out.Thread.ID, lost, err
+}
+
+// codexReader reads one turn of one thread out of the app-server's notifications. A
+// subagent's have a thread of their own, and are left out.
+type codexReader struct {
+	thread, turn string
+	res          ocTurnResult
+	saved        func() // called once the conversation can be opened again
+	isSaved      bool
+}
+
+func (rd *codexReader) read(m codexMsg) (f *failure, done bool) {
+	var p struct {
+		ThreadID string `json:"threadId"`
+		TurnID   string `json:"turnId"`
+		Item     struct {
+			Type, ID, Text, Command, Status, Server, Tool string
+			Arguments                                     json.RawMessage
+			Changes                                       []struct{ Path string }
+		} `json:"item"`
+		TokenUsage struct {
+			Last struct {
+				InputTokens, CachedInputTokens, CacheWriteInputTokens, OutputTokens int64
+			} `json:"last"`
+		} `json:"tokenUsage"`
+		Turn struct {
+			ID, Status string
+			Error      *struct{ Message string }
+		} `json:"turn"`
+	}
+	if m.Method == "" || json.Unmarshal(m.Params, &p) != nil || p.ThreadID != rd.thread {
+		return nil, false
+	}
+	tool := func(name, args string) {
+		status := "failed"
+		if p.Item.Status == "completed" {
+			status = "completed"
+		}
+		t := podagent.NewNativeToolItem(p.Item.ID, name, args, status, "")
+		rd.res.items = append(rd.res.items, podagent.ReplyItem{Tool: &t})
+	}
+	object := func(k string, v any) string { b, _ := json.Marshal(map[string]any{k: v}); return string(b) }
+	switch m.Method {
+	case "item/completed":
+		if p.TurnID != rd.turn {
+			return nil, false
+		}
+		if !rd.isSaved {
+			rd.isSaved = true
+			rd.saved()
+		}
+		switch p.Item.Type {
+		case "agentMessage":
+			if strings.TrimSpace(p.Item.Text) != "" {
+				rd.res.items = append(rd.res.items, podagent.ReplyItem{Text: p.Item.Text})
+			}
+		case "commandExecution":
+			tool("shell", object("command", p.Item.Command))
+		case "mcpToolCall":
+			tool("mcp__"+p.Item.Server+"__"+p.Item.Tool, string(p.Item.Arguments))
+		case "fileChange":
+			paths := []string{}
+			for _, c := range p.Item.Changes {
+				paths = append(paths, c.Path)
+			}
+			tool("apply_patch", object("files", paths))
+		}
+	case "thread/tokenUsage/updated":
+		if p.TurnID != rd.turn {
+			return nil, false // an earlier turn's, told again when the thread is opened
+		}
+		u := rd.res.usage
+		if u == nil {
+			w := int64(codexCompactTokens)
+			u = &podagent.Usage{ContextWindow: &w}
+			rd.res.usage = u
+		}
+		last := p.TokenUsage.Last
+		u.InputTokens += max(last.InputTokens-last.CachedInputTokens-last.CacheWriteInputTokens, 0)
+		u.CacheReadInputTokens += last.CachedInputTokens
+		u.CacheCreationInputTokens += last.CacheWriteInputTokens
+		u.OutputTokens += last.OutputTokens
+		ctxTok := last.InputTokens
+		u.ContextTokens = &ctxTok
+	case "turn/completed":
+		if p.Turn.ID != rd.turn {
+			return nil, false
+		}
+		switch {
+		case p.Turn.Status != "completed":
+			why := p.Turn.Status
+			if p.Turn.Error != nil {
+				why = codexErrorText(p.Turn.Error.Message)
+			}
+			return &failure{Status: http.StatusBadGateway, Type: failTurn, Message: "the Codex turn failed: " + why}, true
+		case !hasText(rd.res.items):
+			return &failure{Status: http.StatusBadGateway, Type: failEmptyReply, Message: "the Codex turn ended with no answer"}, true
+		}
+		return nil, true
+	}
+	return nil, false
+}
+
+// codexErrorText is an error of Codex's as a person reads it: the message inside, when it
+// quotes the model door's answer whole.
+func codexErrorText(s string) string {
+	var e struct {
+		Error struct{ Message string }
+	}
+	if i := strings.IndexByte(s, '{'); i >= 0 && json.Unmarshal([]byte(s[i:]), &e) == nil && e.Error.Message != "" {
+		return e.Error.Message
+	}
+	return s
+}
+
+// codexEnv is the process's environment: opencode's allow-list (no provider key, no Claude
+// token), and its own home.
+func codexEnv(environ []string, home string) []string {
+	var out []string
+	for _, kv := range environ {
+		if name, _, _ := strings.Cut(kv, "="); opencodeEnvAllowed(name) {
+			out = append(out, kv)
+		}
+	}
+	return append(out, "CODEX_HOME="+home, "TMPDIR="+filepath.Join(home, "tmp"))
+}
+
+// replaceFile writes a small file whole or not at all.
+func replaceFile(path, content string) error {
+	tmp := path + ".new"
+	if err := os.WriteFile(tmp, []byte(content), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// codexCLIs is the Codex part of GET /v1/clis: each turn that is running, busy, and every
+// other live Codex process, unaccounted for. Between its turns a session has none.
+func (s *server) codexCLIs(root string) []cliEntry {
+	out, own, bin := []cliEntry{}, map[int]bool{}, defaultCodexBin
+	if s.lanes != nil {
+		s.lanes.mu.Lock()
+		for _, t := range s.lanes.cx {
+			out = append(out, cliEntry{Lane: t.key, Known: true, PID: t.pid, SessionID: laneID(t.key), Status: cliStatusBusy})
+			own[t.pid] = true
+		}
+		s.lanes.mu.Unlock()
+		if s.lanes.cxCfg != nil && s.lanes.cxCfg.bin != "" {
+			bin = s.lanes.cxCfg.bin
+		}
+	}
+	return append(out, strayCLIs(root, bin, own)...)
+}
+
+// strayCLIs is every live process of program bin that is not in own (root is /proc).
+func strayCLIs(root, bin string, own map[int]bool) []cliEntry {
+	var out []cliEntry
+	ents, _ := os.ReadDir(root)
+	for _, d := range ents {
+		pid, err := strconv.Atoi(d.Name())
+		if err != nil || pid <= 1 || own[pid] {
+			continue
+		}
+		stat, err := os.ReadFile(filepath.Join(root, d.Name(), "stat"))
+		if err != nil {
+			continue
+		}
+		st, ok := procstat.Parse(stat)
+		if !ok || st.State == "Z" {
+			continue
+		}
+		argv0 := ""
+		if cmd, err := os.ReadFile(filepath.Join(root, d.Name(), "cmdline")); err == nil {
+			argv0, _, _ = strings.Cut(string(cmd), "\x00")
+		}
+		if isCLIProcess(argv0, st.Comm, bin) {
+			out = append(out, cliEntry{PID: pid, Status: cliStatusUnaccounted, Unaccounted: true})
+		}
+	}
+	return out
+}

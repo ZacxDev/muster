@@ -367,8 +367,8 @@ questions it is given, its restart. What differs:
   Codex's plugins and apps off, and asks again. If another would still load, the chief is not
   started, and Account → Chief says so.
 
-A chief in a container runs Claude Code
-([why, and what Codex there would take](design/codex-first-class.md#containers-not-built)).
+A chief in a container runs Claude Code. A side chat with it may run in Codex, billed by use
+to an OpenAI key ([codex-containers.md](codex-containers.md)).
 
 ### From a container to a machine
 
@@ -2188,6 +2188,7 @@ fixed for the session's life:
 | (none) | the chief's own | the chief's own runtime. On a `claude-code` chief, the one CLI `ccd` has always run. Every session that existed before migration 0030 is one of these. |
 | `claude-code` | a Claude model (`opus`, `sonnet`, `haiku`, or a model id) | a Claude Code CLI of its own in the chief's pod, started with `--model`. Needs a `claude-code` chief. |
 | `opencode` | any OpenRouter model, stored as `openrouter/<catalogue id>` | an opencode server of its own in the chief's pod, its model calls through muster's [spend door](#openrouter-sessions-budget). Needs a `claude-code` chief, `MUSTER_CHIEF_SESSIONS_OPENROUTER=1`, and the admin's chief. See [OpenRouter sessions on opencode](#openrouter-sessions-on-opencode). |
+| `codex` | an OpenAI model muster knows the price of | Codex, started by `ccd` for each turn, its model calls through muster on an OpenAI API key, **billed by use**. Has a switch of its own, `MUSTER_CODEX_CONTAINERS=1`, and needs nothing in `MUSTER_CHIEF_SESSION_RUNTIMES`; the admin's chief only. See [codex-containers.md](codex-containers.md). |
 
 Open one from the sessions list's **+ New chat** menu, on the chief page or
 in the panel ([Primary and side chats](#primary-and-side-chats)): **Default**,

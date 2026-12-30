@@ -79,6 +79,7 @@ def fixture_secrets(binary) -> dict:
         "muster-openrouter": {"MUSTER_AGENT_OPENROUTER_KEY": "sk-or-v1-fixture"},
         # A key of its own: the server refuses the agents' key here.
         "muster-chief-sessions-openrouter": {"MUSTER_CHIEF_SESSIONS_OPENROUTER_KEY": "sk-or-v1-fixture-chief-sessions"},
+        "muster-codex-openai": {"MUSTER_CODEX_OPENAI_API_KEY": "fixture-openai-key"},
     }
 
 

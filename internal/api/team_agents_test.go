@@ -524,9 +524,10 @@ var agentReadCallers = map[string]string{
 		"never finds a team's start), and a.OwnerID == n.OwnerID",
 	"Get Server.autostartStopForAnswer": "own: AutostartByAsk reads the auto-start ledger for p.UserID (a person's " +
 		"plugins only), and ag.OwnerID == a.Owner on the ask's own task",
-	"Get Server.awaitChiefRunning": "own: the chief toolChiefRestart resolved (ownedBy); on the mirror door, refused to a team token (teamHostTools)",
-	"Get Server.quiesceChief":      "own: the chief row its caller found for the owner (replaceChief: the owner's reserved slug, hook-token door; moveChiefToHost: refused unless old.OwnerID == owner)",
-	"Get Server.deliverAnswer":     "machine: attentionPrincipal (the ask's owner); ag.OwnerID == a.Owner",
+	"Get Server.awaitChiefRunning":  "own: the chief toolChiefRestart resolved (ownedBy); on the mirror door, refused to a team token (teamHostTools)",
+	"Get Server.codexToolConfirmed": "own: the agent whose card its owner confirmed; codexCallContext refuses any but the admin's own",
+	"Get Server.quiesceChief":       "own: the chief row its caller found for the owner (replaceChief: the owner's reserved slug, hook-token door; moveChiefToHost: refused unless old.OwnerID == owner)",
+	"Get Server.deliverAnswer":      "machine: attentionPrincipal (the ask's owner); ag.OwnerID == a.Owner",
 	// The route a proposing card asked for (ask_answer_authority.go): read as
 	// the CARD'S owner (attentionPrincipal: a team card's is the team itself,
 	// no member's memberships), kept only when chief.OwnerID == a.Owner, and

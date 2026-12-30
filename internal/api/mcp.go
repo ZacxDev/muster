@@ -245,6 +245,9 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	// the MCP config ccd generates): what they write is stamped with the
 	// session's model (mcpOpencodeSession).
 	ocSession := r.Header.Get(agents.HeaderOCSession)
+	// A Codex chat's name theirs, whatever the header's value (codex_containers.go).
+	_, codex := r.Header[http.CanonicalHeaderKey(agents.HeaderCodexSession)]
+	codexSession := r.Header.Get(agents.HeaderCodexSession)
 	s.serveMCP(w, r, mcpSurface{
 		// A chat lane's listing is its lane's (verifyChatLaneCall, as its
 		// calls are): officers.OperatorChatOnlyTool's tools are listed only
@@ -269,6 +272,9 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 			ctx, refusal := s.verifyChatLaneCall(ctx, a, session, secret)
 			if refusal != "" {
 				return refusal
+			}
+			if codex {
+				return s.codexToolCall(ctx, a, codexSession, name, args)
 			}
 			if ocSession != "" {
 				sctx, sm, refusal := s.mcpOpencodeSession(ctx, a, ocSession)

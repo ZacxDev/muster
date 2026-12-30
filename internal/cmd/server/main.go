@@ -1343,6 +1343,13 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		}
 	}
 
+	if cfg.CodexContainers.On {
+		if err := enableCodexContainers(srv, cfg.CodexContainers, a.pool); err != nil {
+			a.Close()
+			return nil, err
+		}
+	}
+
 	// Chat inside a preview (previewchat.go): the minted key, the per-preview
 	// cap and the chats live in the database; it needs the viewer plugins.
 	if cfg.PreviewChat.On {

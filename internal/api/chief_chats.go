@@ -122,10 +122,10 @@ func sideChatRuntime(a agents.Agent) string {
 // meets the refusal.
 //
 // runtime is the "+" menu's runtime: "" or claude-code for a Claude model (or
-// the chief's own), opencode for an OpenRouter one — which always names its
-// model, checked against the catalogue by the same runtimeSessionModel.
+// the chief's own), opencode for an OpenRouter one and codex for an OpenAI one —
+// which always name their model, checked by the same runtimeSessionModel.
 func (s *Server) sideChatModel(ctx context.Context, a agents.Agent, runtime, model string) (string, error) {
-	if runtime == agents.SessionRuntimeOpencode {
+	if !agents.OnClaude(runtime) {
 		return s.runtimeSessionModel(ctx, a, runtime, model)
 	}
 	if runtime != "" && runtime != agents.SessionRuntimeClaudeCode {
@@ -188,7 +188,7 @@ func (s *Server) handleChiefSideChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	open := sideChatRuntime(a)
-	if runtime == agents.SessionRuntimeOpencode {
+	if !agents.OnClaude(runtime) {
 		open = runtime
 	}
 	// The primary is elected first, so the new chat can never be taken for it.
@@ -779,7 +779,8 @@ func (s *Server) chiefChatBarFor(ctx context.Context, a agents.Agent, sess agent
 		b.NewChatModels = agents.ClaudeCodeModels
 	}
 	b.OpenRouter = slices.Contains(rts, agents.SessionRuntimeOpencode)
-	if len(b.NewChatModels) > 0 || b.OpenRouter {
+	b.Codex = slices.Contains(rts, agents.SessionRuntimeCodex)
+	if len(b.NewChatModels) > 0 || b.OpenRouter || b.Codex {
 		// The "+ New chat" menu names the chief's own model (no bare "Default").
 		b.DefaultModel = s.chiefDefaultModel(a)
 	}
