@@ -176,6 +176,11 @@ func featureCatalog() []features.Feature {
 			OneLine:     "One notification when a session stops, and a list of the sessions that are waiting or stalled.",
 			Description: "One push per stop (none for a stall the classifier judged, unless the chief says notify), the Asks page's Stalled / waiting section, and a Stalled mark in the agent list.",
 			Enable:      []features.Var{is(envSessionState, "1")}},
+		{ID: features.ManagedSessions, Name: "Managed sessions",
+			PlainName:   "Keep sessions going",
+			OneLine:     "Save a prompt for a session, and the chief sends it each time the session goes quiet.",
+			Description: "The chief keeps a session going with a prompt its owner saved for it, sent word for word when the session is idle, within a gap and a daily limit.",
+			Enable:      []features.Var{is(envManagedSessions, "1")}},
 		{ID: features.FleetDigest, Name: "Fleet digest",
 			PlainName:   "Session overview",
 			OneLine:     "A card at the top of the chief's panel that groups your sessions by what they need.",
@@ -472,6 +477,24 @@ func chiefNudgesProblem(c config, ext api.Extensions) string {
 	return ""
 }
 
+// managedSessionsProblem is why managed sessions cannot send anything here though
+// they were asked for, "" when they can (or were not asked for): a database, the
+// mirror and its send queue, and a chief to check with. One predicate for the
+// Features page, `muster doctor` and the boot log.
+func managedSessionsProblem(c config, ext api.Extensions) string {
+	switch why := chiefMissing(c, ext); {
+	case !c.ManagedSessions:
+		return ""
+	case ext.Managed == nil:
+		return envManagedSessions + "=1 but there is no database (" + envDatabase + ")"
+	case ext.Mirror == nil || ext.SendQueue == nil:
+		return envManagedSessions + "=1 but the mirror is off (" + envMirror + ")"
+	case why != "":
+		return envManagedSessions + "=1 but " + why
+	}
+	return ""
+}
+
 // chiefRuntimeMissing: a provisioner, but nothing a chief can run on.
 func chiefRuntimeMissing(c config, ext api.Extensions) bool {
 	return ext.Gateway == nil && !c.claudeCodeEnabled()
@@ -620,6 +643,14 @@ func (a *app) featureStatuses(ext api.Extensions, port router.Port) map[string]f
 		st[features.ChiefNudges] = off(envChiefNudges + " is unset")
 	}
 	st[features.SessionState] = pick(ext.Episodes != nil, c.SessionState, "", envSessionState+"=1 but "+noDB, envSessionState+" is unset")
+	switch why := managedSessionsProblem(c, ext); {
+	case !c.ManagedSessions:
+		st[features.ManagedSessions] = off(envManagedSessions + " is unset")
+	case why != "":
+		st[features.ManagedSessions] = bad(why)
+	default:
+		st[features.ManagedSessions] = on("")
+	}
 	st[features.FleetDigest] = pick(ext.FleetDigest, c.FleetDigest, "", envFleetDigest+"=1 but "+noDB, envFleetDigest+" is unset")
 	st[features.FleetCairn] = pick(ext.FleetCairn, c.FleetCairn, "", envFleetCairn+"=1 but the mirror is off ("+envMirror+", and a database)", envFleetCairn+" is unset")
 	st[features.MorningReport] = pick(ext.MorningReport != nil, c.MorningReport, "", envMorningReport+"=1 but "+noDB, envMorningReport+" is unset")

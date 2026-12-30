@@ -239,6 +239,9 @@ type Server struct {
 	// nudgeKick wakes the chief nudge sweep (kickNudges), made once.
 	nudgeKick     chan struct{}
 	nudgeKickOnce sync.Once
+	// managedBusy is the managed sessions whose last check their chief could not
+	// take, by id (managed_sessions.go): what the session's page says meanwhile.
+	managedBusy sync.Map
 	// nudgeRetry is the stall checks the chief refused, retried bounded
 	// (chief_nudge_retry.go).
 	nudgeRetry nudgeRetries
@@ -298,7 +301,7 @@ type Server struct {
 	pluginRetrying sync.Map
 	// taskTurnMu files one unanswered task's card at a time (task_turn_ended.go).
 	taskTurnMu sync.Mutex
-	draftWake      draftSignal
+	draftWake  draftSignal
 	// pluginPlacing holds the ids of the new plugin messages
 	// dispatchPluginMessage is placing now, which the retry of queued messages
 	// leaves alone; pluginPlacingMu closes the gap between a message's insert
@@ -1230,6 +1233,7 @@ func (s *Server) registerAll(mux Mux) {
 	// A mirrored session's share links (session_share.go): the owner's Share
 	// page, and the page a link's holder opens.
 	s.registerSessionShareRoutes(mux)
+	s.registerManagedRoutes(mux)
 	// Full-access links and guest accounts (session_guest.go).
 	s.registerSessionGuestRoutes(mux)
 	// A shared session's previews (session_preview.go).

@@ -182,6 +182,10 @@ type episodeFacts struct {
 	// OwnerLast: the owner spoke last, known without a classifier (an agent
 	// conversation's newest message is theirs, and no classifier ran).
 	OwnerLast bool
+	// Managed: the owner asked for this session to be kept going
+	// (managed_sessions.go), so its chief's nudges do not judge it. Classified:
+	// the stall classifier has been asked about this streak (an error included).
+	Managed, Classified bool
 	// ChiefJudges: the owner's chief judges idle stops live (the feature on,
 	// the owner live, a chief).
 	ChiefJudges bool
@@ -271,6 +275,12 @@ func episodePushVerdict(f episodeFacts) string {
 		return verdictPush
 	case f.OwnerLast:
 		return sessionstate.QuietOwnerLast
+	case f.Managed && !f.Asked:
+		// Its ordinary stop between rounds. One the classifier read as asking,
+		// or could not judge, goes on below and pushes as any session's does.
+		return sessionstate.QuietManaged
+	case f.Managed && !f.Classified && f.OpenFor < episodeChiefWait:
+		return verdictHold // not read yet: a later pass tells the two apart
 	case !f.ChiefJudges:
 		return verdictPush
 	case !f.Decided:
@@ -1097,6 +1107,7 @@ var episodeQuietText = map[string]string{
 	sessionstate.QuietLeft:        "quiet: the chief left it, and it asked nothing",
 	sessionstate.QuietNudged:      "quiet: the chief's nudge was sent",
 	sessionstate.QuietOwnerLast:   "quiet: you spoke last",
+	sessionstate.QuietManaged:     "quiet: your chief is keeping it going",
 	sessionstate.QuietRepushFloor: "held: the session was pushed under 2 minutes ago",
 }
 

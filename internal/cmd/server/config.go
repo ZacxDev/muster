@@ -340,7 +340,9 @@ const (
 	// are sent (live).
 	envChiefNudges  = "MUSTER_CHIEF_NUDGES"
 	envSessionState = "MUSTER_SESSION_STATE"
-	envFleetDigest  = "MUSTER_FLEET_DIGEST"
+	// envManagedSessions turns on managed sessions (docs/managed-sessions.md).
+	envManagedSessions = "MUSTER_MANAGED_SESSIONS"
+	envFleetDigest     = "MUSTER_FLEET_DIGEST"
 	// envFleetCairn: the chief's session_arc and session_cairn_search tools
 	// and the session view's arc line (internal/api session_arc.go,
 	// session_cairn_search.go). Off by default.
@@ -1114,6 +1116,9 @@ type config struct {
 	// SessionState runs session state's pass (MUSTER_SESSION_STATE=1; off by
 	// default): every session's state and its episodes (internal/sessionstate).
 	SessionState bool
+	// ManagedSessions is MUSTER_MANAGED_SESSIONS=1 (off by default): sessions
+	// their owner asks their chief to keep going (docs/managed-sessions.md).
+	ManagedSessions bool
 	// FleetDigest turns on the chief panel's fleet digest card and
 	// fleet_list's fleet fields (MUSTER_FLEET_DIGEST=1; off by default).
 	FleetDigest bool
@@ -2396,6 +2401,7 @@ func loadConfig(getenv func(string) string) (config, error) {
 	}
 	c.ChiefNudges = envFlag(getenv, envChiefNudges)
 	c.SessionState = envFlag(getenv, envSessionState)
+	c.ManagedSessions = envFlag(getenv, envManagedSessions)
 	c.FleetDigest = envFlag(getenv, envFleetDigest)
 	c.FleetCairn = envFlag(getenv, envFleetCairn)
 	c.MorningReport = envFlag(getenv, envMorningReport)

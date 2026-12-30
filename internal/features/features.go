@@ -53,6 +53,7 @@ const (
 	ChiefSessionRuntimes = "chief-session-runtimes"
 	ChiefNudges          = "chief-nudges"
 	SessionState         = "session-state"
+	ManagedSessions      = "managed-sessions"
 	AskLog               = "ask-log"
 	FleetDigest          = "fleet-digest"
 	FleetCairn           = "fleet-cairn"

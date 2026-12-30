@@ -18,6 +18,7 @@ import (
 	"github.com/ZacxDev/muster/internal/chiefusage"
 	"github.com/ZacxDev/muster/internal/fence"
 	"github.com/ZacxDev/muster/internal/focus"
+	"github.com/ZacxDev/muster/internal/managed"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/provision"
 	"github.com/ZacxDev/muster/internal/redact"
@@ -425,9 +426,15 @@ func (s *Server) nudgeCandidates(octx context.Context, inFlight map[string]bool)
 // exactly the stops the chief would have judged, never a copy of the rule.
 func (s *Server) stalledSessions(octx context.Context, facts []nudgeCandidate) []nudgeCandidate {
 	idle := s.chiefNudgeIdle()
+	kept := s.managedKeys(octx)
 	var out []nudgeCandidate
 	for _, c := range facts {
 		if chiefnudge.Exclude(c.Session, idle) != "" {
+			continue
+		}
+		if c.Kind == chiefnudge.KindMirror && kept[c.Key] {
+			// Its owner asked for it to be kept going: managed sessions judge
+			// it INSTEAD (managed_sessions.go).
 			continue
 		}
 		if s.sessionStateOn() {
@@ -528,20 +535,10 @@ func (s *Server) stallFacts(octx context.Context, inFlight map[string]bool, hs [
 					continue
 				}
 				seen[key] = true
-				st := s.ext.Mirror.AgentState(octx, h.Host, w.Session, w.ID)
-				c := chiefnudge.Session{Kind: chiefnudge.KindMirror, Key: key, Runtime: runtime, Host: h.Host,
-					TmuxSession: w.Session, Window: w.ID, Index: w.Index, Label: w.Label, Name: fi.humanMirrorName(key), Status: st.Status, Dispatched: w.Dispatch > 0,
-					Shell:     !h.Work[w.ID].IsZero(),
-					TurnError: st.TurnError != nil || st.HostLimit != nil || st.GuardHeld != "",
-					OpenAsk:   asked["mirror:"+key] || inFlight[chiefnudge.KindMirror+":"+key]}
-				if st.Unknown != nil {
-					c.Status = ""
-				}
-				if c.StreakKey = windowStreakKey(st); c.StreakKey != "" {
-					c.IdleSince, c.IdleFor = st.Observed, now.Sub(st.Observed)
-				}
-				all = append(all, nudgeCandidate{Session: c, noSend: mirror.SendBlocked(h,
-					mirror.SessionView{Runtime: w.Runtime, AgentSession: w.AgentSession, AgentSend: w.AgentSend, AgentBind: w.AgentBind})})
+				c, _ := s.windowStallFact(octx, h, w, key, runtime, now)
+				c.Name = fi.humanMirrorName(key)
+				c.OpenAsk = asked["mirror:"+key] || inFlight[chiefnudge.KindMirror+":"+key]
+				all = append(all, c)
 			}
 		}
 	}
@@ -609,6 +606,27 @@ func (s *Server) stallFacts(octx context.Context, inFlight map[string]bool, hs [
 	}
 	read.sessions = all
 	return read
+}
+
+// windowStallFact is what host h reports of its window w (stateWindowKey's key
+// and runtime) as a stall fact, and the state it was read from. ONE BUILDER:
+// the stall facts and managed sessions (managed_sessions.go) read a window
+// through here, so they cannot disagree on whether it is idle, or since when.
+// The caller sets OpenAsk and Name.
+func (s *Server) windowStallFact(octx context.Context, h mirror.HostView, w mirror.Window, key, runtime string, now time.Time) (nudgeCandidate, mirror.AgentState) {
+	st := s.ext.Mirror.AgentState(octx, h.Host, w.Session, w.ID)
+	c := chiefnudge.Session{Kind: chiefnudge.KindMirror, Key: key, Runtime: runtime, Host: h.Host,
+		TmuxSession: w.Session, Window: w.ID, Index: w.Index, Label: w.Label, Status: st.Status, Dispatched: w.Dispatch > 0,
+		Shell:     !h.Work[w.ID].IsZero(),
+		TurnError: st.TurnError != nil || st.HostLimit != nil || st.GuardHeld != ""}
+	if st.Unknown != nil {
+		c.Status = ""
+	}
+	if c.StreakKey = windowStreakKey(st); c.StreakKey != "" {
+		c.IdleSince, c.IdleFor = st.Observed, now.Sub(st.Observed)
+	}
+	return nudgeCandidate{Session: c, noSend: mirror.SendBlocked(h,
+		mirror.SessionView{Runtime: w.Runtime, AgentSession: w.AgentSession, AgentSend: w.AgentSend, AgentBind: w.AgentBind})}, st
 }
 
 // agentStreakKey is an agent conversation's streak as its newest message m
@@ -1006,7 +1024,7 @@ func (s *Server) actViewOnly(octx context.Context, c nudgeCandidate, d chiefnudg
 // kickoff), muster's text as well, and mirror.UpdateSpawnPreface an admin's
 // update agent's (updates.go). retiredFleetHeaderPrefix opened the texts the
 // retired fleet proposals pasted: a transcript may still hold one.
-var nudgeInjectedPrefixes = []string{RoutedPrefacePrefix, chiefnudge.NudgeLabel, mirror.SpawnPreface, mirror.OfficerSpawnPreface, mirror.UpdateSpawnPreface,
+var nudgeInjectedPrefixes = []string{RoutedPrefacePrefix, chiefnudge.NudgeLabel, managed.PasteLabel, mirror.SpawnPreface, mirror.OfficerSpawnPreface, mirror.UpdateSpawnPreface,
 	retiredFleetHeaderPrefix}
 
 // retiredFleetHeaderPrefix is the attribution line the retired fleet

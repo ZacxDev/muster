@@ -34,6 +34,7 @@ import (
 // A team's session is marked only for whom its episode is shown
 // (teamEpisodeShown: an operator or above), as its Asks row is.
 func (s *Server) markStalled(ctx context.Context, cards []ui.AgentCardView, mirrors []ui.MirrorCardView) {
+	kept := s.markManaged(ctx, mirrors)
 	if !s.sessionStateOn() || (len(cards) == 0 && len(mirrors) == 0) {
 		return
 	}
@@ -48,7 +49,9 @@ func (s *Server) markStalled(ctx context.Context, cards []ui.AgentCardView, mirr
 		cards[i].StalledSince = since[stalledKey{owner: owner, kind: sessionstate.KindAgent, agent: cards[i].ID}]
 	}
 	for i := range mirrors {
-		if mirrors[i].FocusKey == "" {
+		if mirrors[i].FocusKey == "" || (mirrors[i].Owner == 0 && kept[mirrors[i].FocusKey]) {
+			// No key, or a session its chief is keeping going: its stop between
+			// rounds is no stall (its row says Managed instead).
 			continue
 		}
 		mirrors[i].StalledSince = since[stalledKey{owner: mirrors[i].Owner, kind: sessionstate.KindMirror, key: mirrors[i].FocusKey}]
