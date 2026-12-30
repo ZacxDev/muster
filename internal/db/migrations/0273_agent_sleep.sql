@@ -1,0 +1,136 @@
+-- muster 0273 — AGENTS SLEEP WHEN IDLE (internal/api agent_sleep.go,
+-- agent_wake.go; docs/provisioner.md, "Sleeping agents").
+--
+-- An idle agent is stopped by muster itself, through the same Stop a person
+-- uses, and started again by the next message to it.
+--
+--   agents.asleep_at        when muster began putting the agent to sleep. NULL:
+--                           awake, or stopped by a person. With status
+--                           'stopped' it is ASLEEP; with any other status the
+--                           stop is under way, or its process died and the next
+--                           pass finishes it.
+--   agents.message_at       the last message handed to it. 🔴 THE FENCE: a
+--                           message stamps it only while asleep_at is NULL, and
+--                           the sleep sets asleep_at only while it is old, so
+--                           on one row, at one instant, exactly one of the two
+--                           wins (agents.PGStore.NoteMessage, BeginSleep).
+--   agents.terminal_at      the last heartbeat of an open terminal
+--   agents.wake_wanted_at   something wants it awake; cleared once it runs
+--   agents.wake_tried_at,   the last start for that, and how many in a row
+--   agents.wake_tries       did not bring it up
+--
+-- 🔴 THE TRIGGER (0045's function, replaced) KEEPS THEM TRUE WHOEVER WRITES THE
+-- STATUS: a start clears asleep_at, and a stop that is not a sleep (asleep_at
+-- NULL) clears wake_wanted_at, so a person's Stop is never undone by a wake.
+--
+-- agent_wake_queue: what waits for a slot or for an agent to be up.
+--
+--   message    a message to an agent that sleeps: its chat row (message_id),
+--              sent once it runs
+--   dispatch   a start its chief asked for while every slot was working:
+--              payload holds the call, and the owner's typed message it rests on
+--   autostart  a plugin's automatic start, the same
+--
+-- 🔴 NEVER TWICE: a row is claimed waiting -> sending by one conditional
+-- update, and a 'sending' row whose process died is settled 'failed' and said
+-- in the chat, never sent again. agent_wake_queue_one_open: one open row per
+-- dedupe key.
+--
+-- 🔴 OWNED AND UNDER FORCED ROW-LEVEL SECURITY. rollback/rls_off.sql turns it
+-- off with the rest, and --rls-on re-applies this file (db.RLSOn), so every
+-- statement is idempotent.
+--
+-- ROLLBACK. An image from before 0273 reads none of it: a sleeping agent is a
+-- stopped one there, and Start brings it back. ⚠ That image's reaper does not
+-- know a sleeping agent from a stopped one, so set
+-- MUSTER_AGENT_REAP_STOPPED_AFTER=0 on it while agents sleep. Optionally, after
+-- re-running 0045's CREATE OR REPLACE FUNCTION:
+--   DROP TABLE IF EXISTS public.agent_wake_queue;
+--   ALTER TABLE public.agents DROP COLUMN IF EXISTS asleep_at, DROP COLUMN IF EXISTS message_at,
+--     DROP COLUMN IF EXISTS terminal_at, DROP COLUMN IF EXISTS wake_wanted_at,
+--     DROP COLUMN IF EXISTS wake_tried_at, DROP COLUMN IF EXISTS wake_tries;
+--   DELETE FROM schema_migrations WHERE version = 273;
+
+SET LOCAL lock_timeout = '3s';
+
+ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS asleep_at TIMESTAMPTZ;
+ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS message_at TIMESTAMPTZ;
+ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS terminal_at TIMESTAMPTZ;
+ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS wake_wanted_at TIMESTAMPTZ;
+ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS wake_tried_at TIMESTAMPTZ;
+ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS wake_tries INTEGER NOT NULL DEFAULT 0;
+
+CREATE OR REPLACE FUNCTION public.muster_agent_stopped_at() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = pg_catalog
+AS $$
+BEGIN
+    IF NEW.status = 'stopped' AND (TG_OP = 'INSERT' OR OLD.status IS DISTINCT FROM 'stopped') THEN
+        NEW.stopped_at := now();
+        NEW.reap_claimed_at := NULL;
+        IF NEW.asleep_at IS NULL THEN
+            NEW.wake_wanted_at := NULL;
+        END IF;
+    END IF;
+    IF TG_OP = 'UPDATE' THEN
+        IF NEW.status IN ('provisioning', 'running') AND OLD.status IS DISTINCT FROM NEW.status THEN
+            NEW.asleep_at := NULL;
+        END IF;
+        IF OLD.first_started_at IS NOT NULL THEN
+            NEW.first_started_at := OLD.first_started_at;
+        ELSIF NEW.status IN ('provisioning', 'running') THEN
+            NEW.first_started_at := now();
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$$;
+
+CREATE INDEX IF NOT EXISTS agents_asleep_idx ON public.agents (id)
+    WHERE asleep_at IS NOT NULL OR wake_wanted_at IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS public.agent_wake_queue (
+    id          BIGINT      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    owner_id    BIGINT      NOT NULL
+                DEFAULT nullif(current_setting('muster.uid', true), '')::bigint
+                REFERENCES public.users (id),
+    kind        TEXT        NOT NULL CHECK (kind IN ('message', 'dispatch', 'autostart')),
+    -- The agent a message is for, or the chief that asked for a start.
+    agent_id    BIGINT      REFERENCES public.agents (id) ON DELETE CASCADE,
+    message_id  BIGINT      REFERENCES public.chat_messages (id) ON DELETE CASCADE,
+    -- Whose words a message is: the person who typed it, else the owner.
+    sender_id   BIGINT,
+    payload     JSONB       NOT NULL DEFAULT '{}',
+    dedupe      TEXT        NOT NULL CHECK (length(dedupe) BETWEEN 1 AND 200),
+    state       TEXT        NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting', 'sending', 'done', 'failed')),
+    detail      TEXT        NOT NULL DEFAULT '' CHECK (char_length(detail) <= 1000),
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    claimed_at  TIMESTAMPTZ,
+    finished_at TIMESTAMPTZ,
+    CONSTRAINT agent_wake_queue_message_names_its_row
+        CHECK (kind <> 'message' OR (agent_id IS NOT NULL AND message_id IS NOT NULL))
+);
+
+ALTER TABLE public.agent_wake_queue ALTER COLUMN owner_id
+    SET DEFAULT nullif(current_setting('muster.uid', true), '')::bigint;
+
+CREATE UNIQUE INDEX IF NOT EXISTS agent_wake_queue_one_open
+    ON public.agent_wake_queue (owner_id, dedupe) WHERE state IN ('waiting', 'sending');
+CREATE INDEX IF NOT EXISTS agent_wake_queue_open
+    ON public.agent_wake_queue (id) WHERE state IN ('waiting', 'sending');
+
+ALTER TABLE public.agent_wake_queue ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.agent_wake_queue FORCE  ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS owner_isolation ON public.agent_wake_queue;
+CREATE POLICY owner_isolation ON public.agent_wake_queue
+    AS PERMISSIVE FOR ALL TO PUBLIC
+    USING (
+        owner_id = nullif(current_setting('muster.uid', true), '')::bigint
+        OR current_setting('muster.scope', true) = 'all'
+    )
+    WITH CHECK (
+        owner_id = nullif(current_setting('muster.uid', true), '')::bigint
+        OR current_setting('muster.scope', true) = 'all'
+    );
+
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.agent_wake_queue TO muster_app;

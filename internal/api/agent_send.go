@@ -129,7 +129,8 @@ func (s *Server) handleAgentSend(w http.ResponseWriter, r *http.Request) {
 	// or still starting is not queued anywhere: the gateway refuses it, in the
 	// background, after this request has answered "sent". Refusing here is the
 	// only place the person can be told.
-	if !agentCanBeSent(s.liveStatus(ctx, a)) {
+	// Or one that sleeps, which this message wakes (holdForWake, below).
+	if !s.takesMessages(ctx, a) {
 		refuse(http.StatusConflict, AgentNotRunningNotice, noticeNotRunning)
 		return
 	}
@@ -148,6 +149,24 @@ func (s *Server) handleAgentSend(w http.ResponseWriter, r *http.Request) {
 	if repeat {
 		s.logger.Printf("agents: a repeat of a message to %s was not sent again", a.Name)
 		sent()
+		return
+	}
+	// An agent that sleeps is woken, and gets the message once it is up. The
+	// message is kept from here on, so its asks are answered now, as below.
+	switch held, err := s.holdForWake(ctx, a, session, text, ownerTypedBy(ctx)); {
+	case err != nil:
+		finish(false)
+		s.logger.Printf("agents: keep a message for %q while it wakes: %v", a.Name, err)
+		refuse(http.StatusInternalServerError, "the message could not be kept; send it again", noticeFailed)
+		return
+	case held:
+		finish(true)
+		s.addressAsker(ctx, a, text, ownerCardParam(r.PostFormValue(ui.OwnerCardField)))
+		if nav {
+			http.Redirect(w, r, withNotice(back, noticeWaking), http.StatusSeeOther)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 		return
 	}
 	// 🔴 THE TURN GATE FIRST, THEN THE ASKS (chief replacement × #134): a
@@ -174,6 +193,16 @@ func (s *Server) handleAgentSend(w http.ResponseWriter, r *http.Request) {
 // agentCanBeSent reports whether an agent whose displayed status is status can
 // be handed a message: only a running one.
 func agentCanBeSent(status string) bool { return status == agents.StatusRunning }
+
+// takesMessages reports whether a can be handed a message now: it runs, or it
+// sleeps (or just fell asleep, or is waking) and gets it once it is up.
+func (s *Server) takesMessages(ctx context.Context, a agents.Agent) bool {
+	if a.AwaitsWake() || agentCanBeSent(s.liveStatus(ctx, a)) {
+		return true
+	}
+	now, err := s.ext.Agents.Get(ctx, a.ID)
+	return err == nil && now.AwaitsWake()
+}
 
 // startAgentTurn runs a turn for text in the background, detached from the
 // request that started it: the request's principal (whose rows the turn reads

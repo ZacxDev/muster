@@ -235,7 +235,7 @@ func (s *Server) taskIsOpenToJudge(ctx context.Context, chief agents.Agent, n no
 			return false, false
 		}
 		for _, a := range on {
-			if a.ID != chief.ID && agentLive(a.Status) {
+			if a.ID != chief.ID && agentOnIt(a) {
 				return false, true
 			}
 		}

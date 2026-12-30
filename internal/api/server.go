@@ -620,6 +620,13 @@ type Server struct {
 	// agentReapStoppedAfter is how long an agent may stay stopped before the
 	// stopped-agent reaper destroys it (agent_reap.go); <= 0 is off.
 	agentReapStoppedAfter time.Duration
+	// wakeNudge asks RunAgentSleep to look at what waits now (agent_wake.go);
+	// wakeDeliveries is the agents this process is handing waiting messages to.
+	wakeNudge      chan struct{}
+	wakeDeliveries agentSet
+	// sleepMarked, when set (tests only), runs between a sleep's mark and its
+	// look at what the agent is doing: where a message races it.
+	sleepMarked func(agents.Agent)
 	// reapInstancesWithin bounds the stopped-agent reaper's read of the
 	// provisioner's instances (agent_reap.go).
 	reapInstancesWithin time.Duration
@@ -970,6 +977,7 @@ func New(bus *sse.Broadcaster, authCfg AuthConfig, logger *log.Logger) *Server {
 		taskDoneNotified:        make(map[int64]bool),
 		taskReapAfter:           defaultTaskReapAfter,
 		agentReapStoppedAfter:   DefaultAgentReapStoppedAfter,
+		wakeNudge:               make(chan struct{}, 1),
 		reapInstancesWithin:     defaultAgentReapInstancesWithin,
 		passkeyChallenges:       boundedWindow{cap: passkeyChallengeCap},
 	}

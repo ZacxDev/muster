@@ -172,6 +172,9 @@ var personalOwned = []string{
 	// check; only the session's owner saves a prompt (a team's session is never
 	// managed).
 	"managed_sessions", "managed_rounds",
+	// 0273: what waits for a sleeping agent or a slot; only the principal of the
+	// agent's owner (a team's agent: the team acting principal) writes it.
+	"agent_wake_queue",
 	// 0208: an officer's tasks handed to its owner's chief; only the
 	// officer's owner's principal (the officer's tool, the sweep) writes it.
 	"officer_task_handoffs",

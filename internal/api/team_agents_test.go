@@ -342,6 +342,8 @@ func TestEveryAgentRouteHasATeamRule(t *testing.T) {
 //     background loop, or System) — a team agent is in its list only when the
 //     principal IS that team.
 var agentsListCallers = map[string]string{
+	"Server.AgentSleepPass":         "machine: the idle-agent sweep, System; each agent is stopped as its owner (reapPrincipal)",
+	"Server.makeRoom":               "own: listed as the budget's owner, and only its agents that hold one of its slots",
 	"Server.resolveOwnChief":        "own: resolveChief(ownedBy(list, requestOwner(ctx))); chiefAgent's and turnChief's one read",
 	"Server.chiefOnFor":             "own: chiefOn reads ownedBy(list, owner)",
 	"Server.accountChiefSection":    "own: chiefToggleAvailable / primaryChief over ownedBy(list, owner)",
@@ -574,6 +576,12 @@ var agentReadCallers = map[string]string{
 	"Get Server.toolConnectorRequestDecide":   "machine: a mirrored session's tool (no team memberships); refused to a team token (teamHostTools)",
 	"Get Server.toolConnectorRequestsList":    "machine: a mirrored session's tool (no team memberships); refused to a team token (teamHostTools)",
 	"Get Server.withdrawLapsedCard":           "machine: the hold-lapse sweep, as the card's owner; chief.OwnerID == a.Owner",
+	"Get Server.deliverWaiting":               "machine: a waiting message's agent, read as the row's owner; a.OwnerID == the row's",
+	"Get Server.endWaitingStart":              "machine: a waiting start's chief, read as the row's owner",
+	"Get Server.retryDispatch":                "machine: a waiting start's chief, read as the row's owner; chief.OwnerID == the row's",
+	"Get Server.jobWakes":                     "machine: the job queue, System; it wakes a sleeping agent and returns nothing read",
+	"Get Server.handleAgentWake":              "visible: POST /agents/{id}/wake for a principal with no team (teamLifecycle read it otherwise); wakes a sleeping agent only",
+	"Get Server.takesMessages":                "visible: whether an agent the caller already read may be sent a message (read)",
 	"Get focusSessions.Visible":               "visible: whether a focus subject is readable (read)",
 	"Get officerFleet.Reprompt":               "machine: an officer's door",
 	"Get officerChatLanes.Home":               "machine: an officer's door (a chat lane's instance)",

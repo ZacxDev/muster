@@ -1,0 +1,69 @@
+package ui
+
+import (
+	"strconv"
+
+	g "maragu.dev/gomponents"
+	. "maragu.dev/gomponents/html"
+)
+
+// A SLEEPING AGENT ON ITS PAGE (internal/api agent_sleep.go, agent_wake.go):
+// the word beside its dot, and one line above the transcript saying what wakes
+// it, with the button that does. Every class here is one the committed
+// stylesheet already holds.
+
+// The words.
+const (
+	AgentAsleepText = "Asleep. Wakes when you message it."
+	AgentWakingText = "Waking up. It gets your messages as soon as it is ready."
+	AgentWakeLabel  = "Wake"
+)
+
+// AgentWakePath is where the Wake button posts: POST /agents/{id}/wake.
+func AgentWakePath(id int64) string { return "/agents/" + strconv.FormatInt(id, 10) + "/wake" }
+
+// sleepBadge is the strip's word for an agent that sleeps or is waking.
+func sleepBadge(a AgentCardView) g.Node {
+	word := ""
+	switch {
+	case a.Waking:
+		word = "Waking up"
+	case a.Status == StatusAsleep:
+		word = "Asleep"
+	default:
+		return nil
+	}
+	return Span(
+		g.Attr("data-agent-sleep", ""),
+		Class("inline-flex items-center gap-1.5 rounded-full bg-s2 px-2.5 py-1 text-xs font-medium text-fg2 ring-1 ring-inset ring-line"),
+		g.Text(word),
+	)
+}
+
+// sleepNotice is the line above the transcript, with Wake while nothing has
+// asked for the agent yet. A plain form: it works without script.
+func sleepNotice(a AgentCardView) g.Node {
+	const box = "flex items-center gap-2 rounded-lg bg-s2 px-3 py-2 text-sm text-fg2 ring-1 ring-inset ring-line"
+	switch {
+	case a.Waking:
+		return Div(g.Attr("data-agent-sleep-notice", "waking"), Class(box),
+			P(Class("min-w-0 flex-1 break-words"), g.Text(AgentWakingText)))
+	case a.Status != StatusAsleep:
+		return nil
+	}
+	return Div(g.Attr("data-agent-sleep-notice", "asleep"), Class(box),
+		P(Class("min-w-0 flex-1 break-words"), g.Text(AgentAsleepText)),
+		Form(
+			Method("post"),
+			Action(AgentWakePath(a.ID)),
+			hx("hx-boost", "false"),
+			Class("shrink-0"),
+			Button(
+				Type("submit"),
+				g.Attr("data-agent-wake", ""),
+				Class(AsksSecondaryButtonClass),
+				g.Text(AgentWakeLabel),
+			),
+		),
+	)
+}

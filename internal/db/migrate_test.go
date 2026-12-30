@@ -35,6 +35,7 @@ var tablesThisSchemaMustHave = []string{
 	"agent_focus_history",
 	"agent_retired_names",
 	"agent_secrets",
+	"agent_wake_queue",
 	"agents",
 	"api_tokens",
 	"ask_attempts",

@@ -731,6 +731,80 @@ host and session are in muster's server log only.
 
 A task becoming `complete` **stops** (never destroys) the agent the chief started for it: see [plugins.md](plugins.md#completing-a-task-stops-the-chiefs-agent).
 
+### Sleeping agents
+
+An agent that has nothing left to do goes to **sleep** by itself: muster stops
+it, as **Stop** on its page does, and its slot and its pod are free. It wakes
+by itself when a message reaches it. Nobody has to manage it, and no push says
+so.
+
+**When.** Counted from its last sign of life (a turn, a tool, a message, an
+open terminal, its pod's work reports), with no model deciding anything:
+
+| How its work stands | Sleeps after |
+|---|---|
+| It said it finished, or its task is `complete` | 15 minutes |
+| It failed, or its status is `error` | 1 hour |
+| Anything else: waiting for you, no outcome | 2 hours |
+
+`MUSTER_AGENT_SLEEP_AFTER` changes the times or turns it off
+([configuration.md](configuration.md)). muster looks once a minute and puts at
+most three agents to sleep each time. When a start finds
+[every slot taken](chief.md), the longest-idle agent goes to
+sleep at once, whatever its time, if it has been quiet for 3 minutes.
+
+**Never:** the chief, an officer's instance, a
+[pool worker](jobs.md#worker-pools), a window on a host, or a **Standard**
+(gateway) agent, whose workspace does not outlive its pod unless the deployment
+asks for it and which cannot say whether it is busy. And never an agent that is
+doing anything, or that cannot be asked:
+
+- its first turn is still owed, a turn or a delivery is running, or a message
+  was just handed to it;
+- one of its programs (Claude Code, Codex, opencode) says it is anything but
+  idle: a turn, a background command, a permission prompt (`GET /v1/clis`);
+- a machine job is queued or running on it, or someone has its terminal open;
+- it holds git work **outside** its workspace (below);
+- its instance or its programs cannot be read. Unknown is awake.
+
+**What a Stop keeps, and what it loses.** Stop scales the agent's Deployment to
+zero and deletes nothing. Its volume, mounted at `/data`, stays:
+
+- its checkout, `/data/workspace/<repo>`, with every uncommitted and unpushed
+  change. A start finds the checkout there and does not clone again;
+- its conversations, `/data/claude`. Each starts again where it was
+  (`claude --resume`);
+- its chat, its task, its outcome and its name, which are in the database.
+
+Everything else in the container goes: running processes, `/tmp`, its home
+directory. So before a sleep muster looks there for git checkouts of a
+repository with a remote that have uncommitted changes or commits no remote
+has, and an agent that has one stays awake (the log names the directory).
+
+**Waking.** Anything sent to a sleeping agent starts it: your message, the
+chief's `task_forward`, a mention, your answer to its question, a machine's
+message, a machine job, or **Wake** on its page. Wake needs no fresh sign-in,
+because a message does the same; an agent *you* stopped is started from its
+menu, as before. The message is kept in the database until the agent runs, then
+sent in the same conversation, in order, once. If muster stops while it is
+handing one over, it may or may not have arrived: it is not sent again, and the
+chat says so. A wake takes a slot, making room as a start does; while every
+slot is working it waits, and goes ahead by itself. After five starts in a row
+that fail, the agent stays asleep and the chat says the message did not arrive.
+
+**When its volume is deleted.** A sleeping agent is not a stopped one to the
+[reaper](#reaping-stopped-agents). While its task is open it is never reaped,
+nor when it has no task: it is there until you delete it (or its task is
+dismissed). Once its task is `complete`, it is deleted when both the sleep and
+the task's last change are older than `MUSTER_AGENT_REAP_STOPPED_AFTER`
+(14 days).
+
+**One stop, whatever happens.** The row is marked first (`agents.asleep_at`),
+conditional on nothing having moved, and the agent is asked what it is doing
+after that. A message that arrives in between is held and wakes it, on any
+replica. If muster dies between the mark and the stop, the next pass reads the
+instance: still up, the agent is awake again; down, it is asleep.
+
 ### Reaping stopped agents
 
 An agent whose stored status has been `stopped` for
@@ -750,7 +824,8 @@ it leaves the agent's task as it was.
   stopped again waits a full window. Agents already stopped when 0045 was
   applied have their clock started at that moment.
 - **Never reaped:** the chief (either kind, [below](#the-chief)); an agent in
-  any other status, `error` included; a [pool worker](jobs.md#worker-pools)
+  any other status, `error` included; a [sleeping agent](#sleeping-agents)
+  whose task is open or that has none; a [pool worker](jobs.md#worker-pools)
   (`worker_pool` set); and an agent that **never ran** — saved for later and
   never started. "Ran" is `agents.first_started_at` (migration 0045), stamped
   by the same trigger the first time the row is written `provisioning` or

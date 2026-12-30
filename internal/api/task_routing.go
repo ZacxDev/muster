@@ -88,8 +88,8 @@ const (
 	chiefDispatchOptOut  = "your owner has not opted in to their chief starting agents: use task_route_attention"
 	chiefDispatchNoTask  = "no such task"
 	chiefDispatchLiveCap = "you already have the most live agents you may start (budget: live has reached live_cap; live_agents lists them). " +
-		"muster put the slots card (Chief's slots are full) in front of your owner (slots_card): it lists those agents, each with a Stop only " +
-		"your owner can tap. Tell your owner. Every answer carries your budget: retry when it shows a free slot. Or use task_route_attention"
+		"Every one of them is working, so none could be put to sleep to make room. Nobody has to stop anything: call again when one has " +
+		"finished (every answer carries your budget), or use task_route_attention"
 	chiefDispatchDailyCap  = "you have started the most agents allowed in a day (budget: today has reached daily_cap); use task_route_attention"
 	chiefDispatchGatedText = "is gated: only your owner can release it. If your owner just told you, typing in your chat, to do " +
 		"this work, call agent_dispatch again with owner_asked: true; otherwise use task_route_attention"
@@ -551,7 +551,7 @@ var _ pendingNoteAppender = (*agents.PGStore)(nil)
 // to it). Anything else — starting with no first message owed, already handed
 // its first turn but not running — would only be a row nobody reads.
 func forwardReachable(a agents.Agent) bool {
-	return agentCanBeSent(a.Status) || (agentLive(a.Status) && !a.KickedOff && a.PendingNote != "")
+	return agentReachable(a) || (agentLive(a.Status) && !a.KickedOff && a.PendingNote != "")
 }
 
 // forwardToTaskAgent delivers text to target. The ONE delivery path
@@ -599,6 +599,12 @@ func (s *Server) forwardToTaskAgent(ctx context.Context, target agents.Agent, te
 	session, err := s.deliverySession(ctx, target)
 	if err != nil {
 		return false, fmt.Errorf("the agent's conversation could not be opened: %w", err)
+	}
+	// An agent that sleeps is woken and gets it once it is up (agent_wake.go).
+	if held, err := s.holdForWake(ctx, target, session, text, notTyped); err != nil {
+		return false, fmt.Errorf("the forward could not be stored: %w", err)
+	} else if held {
+		return false, nil
 	}
 	if turn := s.taskForwardTurn; turn != nil && agentCanBeSent(target.Status) && s.turns.enter(target.ID) {
 		turn(ctx, target, session, text)
@@ -648,7 +654,7 @@ func (s *Server) toolTaskForward(ctx context.Context, a agents.Agent, taskID int
 	s.logger.Printf("task routing: task %d forwarded to %s (turn started: %v)", taskID, target.Name, started)
 	return toolJSON(map[string]any{"task_id": n.ID, "forwarded_to": map[string]any{"id": target.ID, "name": target.Name},
 		"turn_started": started,
-		"next":         "Forwarded. Do not dispatch another agent for this task."})
+		"next":         "Forwarded (an agent that was asleep wakes up and gets it then). Do not dispatch another agent for this task."})
 }
 
 // recordTaskRouted records that the chief routed task n (best-effort: a
@@ -845,7 +851,7 @@ func (s *Server) routeTaskNoticeEvent(r *http.Request, p plugins.Plugin, id int6
 	}
 	var live *agents.Agent
 	for i := range on { // newest first
-		if agentLive(on[i].Status) {
+		if agentOnIt(on[i]) {
 			live = &on[i]
 			break
 		}

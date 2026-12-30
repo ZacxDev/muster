@@ -355,6 +355,11 @@ func (s *Server) deliverAnswer(parent context.Context, owner, id int64) string {
 		return settle(o.delivered, 0, o.detail)
 	}
 	switch {
+	case ag.AwaitsWake():
+		// It sleeps: the answer wakes it, and the sweep hands it over once it
+		// is up (agent_wake.go).
+		s.wantWake(ctx, ag)
+		return leave("the agent is waking up")
 	case !agentCanBeSent(ag.Status):
 		return leave(deliveryWaitNotRunning(ag.Status))
 	case agents.KickoffOwed(ag):

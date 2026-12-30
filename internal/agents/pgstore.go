@@ -57,7 +57,8 @@ const agentCols = `id, name, namespace, display_name, repo, repo_branch, note_id
 	kickoff_pod, kickoff_restarts, kickoff_attempts, kickoff_error, kind, cc_account, owner_id, worker_pool,
 	cc_account_pinned, cc_failover,
 	outcome, outcome_reason, outcome_at, activity_at, first_reply_at, dispatched_by, outcome_told_at, display_name_source,
-	display_name_at, runs_on_host, outcome_dismissed_at, outcome_failure_type, COALESCE(outcome_failure_code, '') AS outcome_failure_code`
+	display_name_at, runs_on_host, outcome_dismissed_at, outcome_failure_type, COALESCE(outcome_failure_code, '') AS outcome_failure_code,
+	asleep_at, message_at, terminal_at, wake_wanted_at, wake_tried_at, wake_tries`
 
 func scanAgent(row interface {
 	Scan(dest ...any) error
@@ -70,7 +71,8 @@ func scanAgent(row interface {
 		&a.CCAccountPinned, &a.CCFailover,
 		&a.Outcome, &a.OutcomeReason, &a.OutcomeAt, &a.ActivityAt, &a.FirstReplyAt, &a.DispatchedBy, &a.OutcomeToldAt,
 		&a.DisplayNameSource, &a.DisplayNameAt, &a.RunsOnHost, &a.OutcomeDismissedAt,
-		&a.OutcomeFailureType, &a.OutcomeFailureCode)
+		&a.OutcomeFailureType, &a.OutcomeFailureCode,
+		&a.AsleepAt, &a.MessageAt, &a.TerminalAt, &a.WakeWantedAt, &a.WakeTriedAt, &a.WakeTries)
 	return a, err
 }
 
@@ -711,11 +713,13 @@ func (s *PGStore) ClaimKickoff(ctx context.Context, id int64, owner string, ttl 
 // is in flight (see the Store contract): one atomic UPDATE, the owner-turn
 // conjunct being ownerTurnLive — the predicate OwnerTurnInFlight reads — so
 // the claim and the marker are judged on one row, at one instant, by one clock.
+// It loses too while the agent sleeps or is being put to sleep (sleep.go).
 func (s *PGStore) ClaimKickoffForDelivery(ctx context.Context, id int64, owner string, ttl time.Duration) (bool, error) {
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE agents
 		   SET kickoff_claim_owner=$2, kickoff_claim_expires_at=now()+make_interval(secs => $3)
 		 WHERE id=$1
+		   AND asleep_at IS NULL
 		   AND (kickoff_claim_expires_at IS NULL OR kickoff_claim_expires_at <= now())
 		   AND NOT (`+ownerTurnLive+`)`,
 		id, owner, ttl.Seconds())

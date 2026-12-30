@@ -114,6 +114,12 @@ var (
 		// from the kickoff deliverer alike — and its sweep (agent_watchdog.go) acts
 		// for every owner. Nothing read under System is returned to a caller.
 		"internal/api.(*Server).AgentWatchdogPass",
+		// Idle agents sleep, and wake (agent_sleep.go, agent_wake.go): the loop
+		// reads every owner's agents and waiting rows. Each agent is stopped and
+		// started, each message sent and each waiting start made AS ITS OWNER
+		// (reapPrincipal, attentionPrincipal); nothing read under System is
+		// returned to a caller.
+		"internal/api.(*Server).RunAgentSleep",
 		// The chief's automatic primary rollover (chief_primary_rollover.go):
 		// one System read of every agent, kept to the owners of the rows
 		// labelled chief. Each owner's chief is then resolved and rolled AS

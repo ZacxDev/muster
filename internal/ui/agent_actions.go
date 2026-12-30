@@ -102,6 +102,7 @@ func agentStripBody(a AgentCardView) g.Node {
 			statusIcon(a.Status),
 			g.If(a.AwaitingApproval, AwaitingApprovalBadge()),
 		),
+		sleepBadge(a),
 		g.If(a.KickoffOwed, kickoffOwedBadge()),
 		g.If(a.KickoffFailed, kickoffFailedBadge()),
 		outcomeBadge(a),
@@ -303,6 +304,7 @@ func agentRenameFields(a AgentCardView) renameDialog {
 // GitHub App problem. Nothing for none.
 func agentNoticesBody(a AgentCardView) g.Node {
 	return g.Group{
+		sleepNotice(a),
 		g.If(a.KickoffFailed, kickoffFailureDetail(a.KickoffFailure,
 			KickoffFailedRemedy(a.KickoffResendSafe, a.Namespace, a.Name))),
 		g.If(a.KickoffAwaitingGrant, kickoffAwaitingGrantNotice()),

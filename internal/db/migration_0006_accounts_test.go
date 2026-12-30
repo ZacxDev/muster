@@ -129,6 +129,7 @@ func applyThroughFrom(ctx context.Context, t *testing.T, pool *pgxpool.Pool, max
 //   - officer_auto_restarts (0170, the wake loop's auto-restart record per officer, day and instance).
 //   - plugin_server_users, plugin_server_tasks (0172, a server app's grants and the tasks it filed, per person).
 //   - managed_sessions and managed_rounds (0272, the sessions an owner asked their chief to keep going).
+//   - agent_wake_queue (0273, what waits for a sleeping agent to be up, or for a slot).
 //   - session_wakes (0177, the lines owed to a mirrored session for its owner's decisions).
 //   - officer_task_handoffs (0208, a builtin officer's tasks handed to its owner's chief).
 //   - plugin_readbacks (0210, an officer's read-back requests to its bound plugin).
@@ -185,6 +186,7 @@ var ownedAfter0006 = []string{"agent_focus", "asks", "ask_attempts", "host_dispa
 	"plugin_server_users", "plugin_server_tasks",
 	"session_wakes",
 	"managed_sessions", "managed_rounds",
+	"agent_wake_queue",
 	"officer_task_handoffs",
 	"plugin_readbacks",
 	"session_shares",
@@ -283,6 +285,9 @@ var wantForeignKeys = []string{
 	"officer_auto_restarts|officer_auto_restarts_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
 	"chief_session_llm_usage|chief_session_llm_usage_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	"chief_session_llm_reservations|chief_session_llm_reservations_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
+	"agent_wake_queue|agent_wake_queue_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
+	"agent_wake_queue|agent_wake_queue_agent_id_fkey|FOREIGN KEY (agent_id) REFERENCES agents(id) ON DELETE CASCADE",
+	"agent_wake_queue|agent_wake_queue_message_id_fkey|FOREIGN KEY (message_id) REFERENCES chat_messages(id) ON DELETE CASCADE",
 	"managed_sessions|managed_sessions_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",
 	"managed_rounds|managed_rounds_managed_fkey|FOREIGN KEY (owner_id, managed_id) REFERENCES managed_sessions(owner_id, id) ON DELETE CASCADE",
 	"managed_rounds|managed_rounds_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",

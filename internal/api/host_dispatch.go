@@ -888,6 +888,7 @@ func (c heldCompletion) approval() briefApproval {
 // connectedRepo); then the owner's gate — owner_asked (ownerTurnFor, under the
 // reservation's lock) or a held card's owner-door tap — the task, the caps.
 func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentDispatchIn, t hostTarget) string {
+	asked := in // the call as it came: what a start that must wait keeps (startWaits)
 	owner := agentOwnerID(a)
 	refuse := func(msg string) string { return dispatchRefusal(msg, s.chiefBudgetNow(ctx)) }
 	st := s.hostDispatches()
@@ -1164,6 +1165,7 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 			return refuse("the start could not be reserved")
 		}
 	}
+	var verified saySo // the say-so check read under the lock, if it read one
 	check := func() error {
 		if byTap {
 			// 🔴 SINGLE USE, UNDER THE LOCK: the hold re-read here, open and
@@ -1185,6 +1187,7 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 				// first; TestATeamChiefsGateReleaseIsWordedForTheTeam).
 				return errTaskDispatch(ownerAskedRefusal(why, k))
 			}
+			verified = so
 			detail["owner_message"] = msg.ID
 			saySoDetail(detail, so)
 		}
@@ -1229,7 +1232,15 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 	if byTap {
 		row.HeldID = comp.hold.ID
 	}
-	res, hd, err := st.ReserveHostDispatch(ctx, object, detail, check, row)
+	var (
+		res plugins.ChiefDispatch
+		hd  plugins.HostDispatch
+	)
+	err := s.withRoom(ctx, owner, func() (*plugins.ChiefBudget, error) {
+		var err error
+		res, hd, err = st.ReserveHostDispatch(ctx, object, detail, check, row)
+		return res.Budget, err
+	})
 	var refusal errTaskDispatch
 	switch {
 	case err == nil:
@@ -1241,7 +1252,7 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 	case errors.Is(err, plugins.ErrRequestKeyReused):
 		return refuse(fmt.Sprintf(agentDispatchKeyReused, in.RequestKey))
 	case errors.Is(err, plugins.ErrChiefLiveCap):
-		return s.liveCapRefusal(ctx, chiefDispatchLiveCap, res.Budget)
+		return s.startWaits(ctx, a, asked, verified, res.Budget)
 	case errors.Is(err, plugins.ErrChiefDailyCap):
 		return dispatchRefusal(chiefDispatchDailyCap, res.Budget)
 	case isOfficerLaneCap(err):

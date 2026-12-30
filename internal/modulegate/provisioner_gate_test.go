@@ -57,15 +57,21 @@ var provisionerGateLedger = map[string]int{
 	"internal/cmd/server/features.go connectorsStatus Provisioner!=nil":                 1, // the key without the agent connect URL is MISCONFIGURED only where agents are dispatched (no ComposeChief clause: that arm has no connect URL, which the Compose chief always has)
 
 	// --- LIFECYCLE: a provisioner is enough (the chief's own, or an agent that exists) ---
-	"internal/cmd/server/features.go (*app).featureStatuses Provisioner==nil":                3, // the Chief entry: no runtime at all, and the host runtime with no database (PR 5c); Codex containers: a chief in a container to start it in
-	"internal/api/chief_host_move.go (*Server).hostChiefMoveOffered Provisioner==nil":        1, // the chief's move out of its container: with none, no instance to retire (its row goes)
-	"internal/api/chief_host_move.go (*Server).moveChiefToHost Provisioner!=nil":             1, // retire the chief's OWN instance before its row is swapped: never a dispatch
-	"internal/cmd/server/features.go chiefMissing Provisioner==nil":                          1, // features that act through the chief
-	"internal/cmd/server/main.go (*app).logBanner Provisioner==nil":                          2, // the boot banner's provisioning lines
-	"internal/api/agent_destroy_tool.go (*Server).toolAgentDestroy Provisioner==nil":         1, // destroy an existing agent (never the chief)
-	"internal/api/end_session.go (*Server).toolEndSessionPropose Provisioner==nil":           1, // propose ending an existing pod agent (never the chief)
-	"internal/api/end_session.go (*Server).acceptEndSession Provisioner==nil":                1, // end it on the owner's tap: destroy, never the chief
-	"internal/api/agent_reap.go (*Server).reapStoppedAgents Provisioner==nil":                1, // the stopped-agent reaper (never the chief)
+	"internal/cmd/server/features.go (*app).featureStatuses Provisioner==nil":         3, // the Chief entry: no runtime at all, and the host runtime with no database (PR 5c); Codex containers: a chief in a container to start it in
+	"internal/api/chief_host_move.go (*Server).hostChiefMoveOffered Provisioner==nil": 1, // the chief's move out of its container: with none, no instance to retire (its row goes)
+	"internal/api/chief_host_move.go (*Server).moveChiefToHost Provisioner!=nil":      1, // retire the chief's OWN instance before its row is swapped: never a dispatch
+	"internal/cmd/server/features.go chiefMissing Provisioner==nil":                   1, // features that act through the chief
+	"internal/cmd/server/main.go (*app).logBanner Provisioner==nil":                   3, // the boot banner's provisioning lines
+	"internal/api/agent_destroy_tool.go (*Server).toolAgentDestroy Provisioner==nil":  1, // destroy an existing agent (never the chief)
+	"internal/api/end_session.go (*Server).toolEndSessionPropose Provisioner==nil":    1, // propose ending an existing pod agent (never the chief)
+	"internal/api/end_session.go (*Server).acceptEndSession Provisioner==nil":         1, // end it on the owner's tap: destroy, never the chief
+	"internal/api/agent_reap.go (*Server).reapStoppedAgents Provisioner==nil":         1, // the stopped-agent reaper (never the chief)
+	// LIFECYCLE: an idle agent's Stop and its Start again (never the chief, never a dispatch).
+	"internal/api/agent_sleep.go (*Server).RunAgentSleep Provisioner==nil":                   1,
+	"internal/api/agent_sleep.go (*Server).putToSleep Provisioner==nil":                      1,
+	"internal/api/agent_sleep.go (*Server).finishInterruptedSleep Provisioner==nil":          1,
+	"internal/api/agent_wake.go (*Server).startWake Provisioner==nil":                        1,
+	"internal/api/agent_wake.go (*Server).sleepAgain Provisioner==nil":                       1,
 	"internal/api/chief_restart_tool.go (*Server).chiefRestartOn Provisioner!=nil":           1, // chief_restart offered
 	"internal/api/chief_restart_tool.go (*Server).toolChiefRestart Provisioner==nil":         1, // chief_restart run
 	"internal/api/chief_toggle.go (*Server).chiefToggleAvailable Provisioner!=nil":           1, // Account → Chief drawn (after the Compose owner check)

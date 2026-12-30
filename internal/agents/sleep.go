@@ -1,0 +1,279 @@
+package agents
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// AN IDLE AGENT SLEEPS (migration 0273; internal/api agent_sleep.go and
+// agent_wake.go hold the rules, docs/provisioner.md "Sleeping agents" the
+// words). This file is the row's half: the one conditional write that starts a
+// sleep, the message fence that races it, the marks a wake reads, and the queue
+// of what waits.
+//
+// 🔴 EVERY CLOCK HERE IS THE DATABASE'S, compared in the same statement, so two
+// replicas with skewed clocks agree.
+
+// TerminalHeld is how long one heartbeat of an open terminal (TouchTerminal)
+// keeps its agent awake: several of the terminal's own beats.
+const TerminalHeld = 2 * time.Minute
+
+// Asleep reports whether muster put the agent to sleep and nothing started it
+// since: `stopped`, by muster and not by a person.
+func (a Agent) Asleep() bool { return a.Status == StatusStopped && a.AsleepAt != nil }
+
+// Waking reports whether something wants the agent up and it is not yet known
+// to run.
+func (a Agent) Waking() bool { return a.WakeWantedAt != nil }
+
+// AwaitsWake reports whether a message to the agent must wait for it: it
+// sleeps, is being put to sleep, or is being woken.
+func (a Agent) AwaitsWake() bool { return a.AsleepAt != nil || a.WakeWantedAt != nil }
+
+// SleepStore is the agents store's sleep half; *PGStore is the one
+// implementation. A store without it (a test fake) puts nothing to sleep.
+type SleepStore interface {
+	// BeginSleep marks seen's agent as going to sleep and takes its session
+	// claim for owner, when — and only when — nothing moved since seen was read
+	// (its status, its activity), no message was handed to it for quiet, no
+	// terminal is open on it, no claim or owner's turn is in flight and nothing
+	// waits for it. From then on a message waits (NoteMessage) and no delivery
+	// starts (ClaimKickoffForDelivery).
+	BeginSleep(ctx context.Context, seen Agent, owner string, quiet, ttl time.Duration) (bool, error)
+	// AbortSleep undoes a BeginSleep whose stop did not happen: awake again.
+	AbortSleep(ctx context.Context, id int64) error
+	// InterruptedSleeps is every agent whose sleep began and never ended: the
+	// process died between the mark and the stop (its claim has lapsed).
+	InterruptedSleeps(ctx context.Context) ([]Agent, error)
+	// NoteMessage is the message fence: it stamps a message handed to agent id
+	// now and reports true, or — the agent sleeps, is going to sleep, is being
+	// woken, or has an older message still waiting — changes nothing and
+	// reports false: the message must wait (EnqueueWake).
+	NoteMessage(ctx context.Context, id int64) (bool, error)
+	// TouchTerminal is an open terminal's heartbeat; false when the agent
+	// sleeps or is going to sleep, and there is nothing to attach to.
+	TouchTerminal(ctx context.Context, id int64) (bool, error)
+
+	// WantWake asks for a sleeping agent to be started; false when it does not
+	// sleep.
+	WantWake(ctx context.Context, id int64) (bool, error)
+	// WakesWanted is every agent something wants awake, oldest first.
+	WakesWanted(ctx context.Context) ([]Agent, error)
+	// BeginWake moves a sleeping agent to `provisioning` just before its
+	// start; false when it does not sleep. (An agent that counts against its
+	// chief's slots goes through plugins.PGStore.ReserveWake, which makes the
+	// same write under the slots' lock.)
+	BeginWake(ctx context.Context, id int64) (bool, error)
+	// SleepAgain puts seen, whose wake did not bring it up, back to asleep with
+	// its wake still wanted, when the row has not moved since.
+	SleepAgain(ctx context.Context, seen Agent) (bool, error)
+	// NoteWakeTry counts one start attempted for a wake; EndWake ends the wake.
+	NoteWakeTry(ctx context.Context, id int64) error
+	EndWake(ctx context.Context, id int64) error
+
+	// EnqueueWake stores w as waiting; false when an open row already has its
+	// dedupe key.
+	EnqueueWake(ctx context.Context, w Waiting) (bool, error)
+	// WaitingWakes is every open row, oldest first.
+	WaitingWakes(ctx context.Context) ([]Waiting, error)
+	// ClaimWaiting moves a row from waiting to sending: one caller wins.
+	ClaimWaiting(ctx context.Context, id int64) (bool, error)
+	// ReturnWaiting moves a claimed row back: it provably was not sent.
+	ReturnWaiting(ctx context.Context, id int64) error
+	// FinishWaiting ends an open row; false when it was ended already.
+	FinishWaiting(ctx context.Context, id int64, done bool, detail string) (bool, error)
+}
+
+var _ SleepStore = (*PGStore)(nil)
+
+// The kinds of a Waiting row.
+const (
+	WaitingMessage   = "message"
+	WaitingDispatch  = "dispatch"
+	WaitingAutostart = "autostart"
+)
+
+// Waiting is one agent_wake_queue row.
+type Waiting struct {
+	ID      int64
+	OwnerID int64
+	Kind    string
+	// AgentID is who a message is for, or the chief that asked for a start.
+	AgentID int64
+	// MessageID is a message's chat row, SenderID whose words it is.
+	MessageID int64
+	SenderID  int64
+	// Payload is a start's call, as its door stored it.
+	Payload json.RawMessage
+	Dedupe  string
+	// Sending: claimed, and not settled; ClaimedAt says since when.
+	Sending   bool
+	CreatedAt time.Time
+	ClaimedAt *time.Time
+}
+
+// claimFree is THE "no session claim is held" predicate (ClaimKickoff's).
+const claimFree = `(kickoff_claim_expires_at IS NULL OR kickoff_claim_expires_at <= now())`
+
+func (s *PGStore) BeginSleep(ctx context.Context, seen Agent, owner string, quiet, ttl time.Duration) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE agents
+		   SET asleep_at=now(), kickoff_claim_owner=$2, kickoff_claim_expires_at=now()+make_interval(secs => $3)
+		 WHERE id=$1 AND status IN ('running', 'error') AND asleep_at IS NULL AND wake_wanted_at IS NULL
+		   AND worker_pool='' AND runs_on_host='' AND (status='error' OR kicked_off OR pending_note='')
+		   AND `+claimFree+` AND NOT (`+ownerTurnLive+`)
+		   AND updated_at=$4 AND activity_at IS NOT DISTINCT FROM $5
+		   AND (message_at IS NULL OR message_at <= now()-make_interval(secs => $6))
+		   AND (terminal_at IS NULL OR terminal_at <= now()-make_interval(secs => $7))
+		   AND NOT EXISTS (SELECT 1 FROM agent_wake_queue q
+		                    WHERE q.agent_id=agents.id AND q.kind='message' AND q.state IN ('waiting', 'sending'))`,
+		seen.ID, owner, ttl.Seconds(), seen.UpdatedAt, seen.ActivityAt, quiet.Seconds(), TerminalHeld.Seconds())
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+func (s *PGStore) AbortSleep(ctx context.Context, id int64) error {
+	_, err := s.pool.Exec(ctx, `UPDATE agents SET asleep_at=NULL WHERE id=$1 AND status <> 'stopped'`, id)
+	return err
+}
+
+func (s *PGStore) InterruptedSleeps(ctx context.Context) ([]Agent, error) {
+	return s.agentsWhere(ctx, `asleep_at IS NOT NULL AND status <> 'stopped' AND `+claimFree+` ORDER BY id`)
+}
+
+func (s *PGStore) WakesWanted(ctx context.Context) ([]Agent, error) {
+	return s.agentsWhere(ctx, `wake_wanted_at IS NOT NULL ORDER BY wake_wanted_at, id`)
+}
+
+// agentsWhere is every visible agent matching a literal condition of this file.
+func (s *PGStore) agentsWhere(ctx context.Context, cond string) ([]Agent, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+agentCols+` FROM agents WHERE `+cond)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Agent
+	for rows.Next() {
+		a, err := scanAgent(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+func (s *PGStore) one(ctx context.Context, sql string, args ...any) (bool, error) {
+	tag, err := s.pool.Exec(ctx, sql, args...)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+func (s *PGStore) NoteMessage(ctx context.Context, id int64) (bool, error) {
+	return s.one(ctx, `
+		UPDATE agents SET message_at=now()
+		 WHERE id=$1 AND asleep_at IS NULL AND wake_wanted_at IS NULL
+		   AND NOT EXISTS (SELECT 1 FROM agent_wake_queue q
+		                    WHERE q.agent_id=agents.id AND q.kind='message' AND q.state='waiting')`, id)
+}
+
+func (s *PGStore) TouchTerminal(ctx context.Context, id int64) (bool, error) {
+	return s.one(ctx, `UPDATE agents SET terminal_at=now() WHERE id=$1 AND asleep_at IS NULL`, id)
+}
+
+func (s *PGStore) WantWake(ctx context.Context, id int64) (bool, error) {
+	return s.one(ctx, `
+		UPDATE agents
+		   SET wake_tries=CASE WHEN wake_wanted_at IS NULL THEN 0 ELSE wake_tries END,
+		       wake_tried_at=CASE WHEN wake_wanted_at IS NULL THEN NULL ELSE wake_tried_at END,
+		       wake_wanted_at=COALESCE(wake_wanted_at, now())
+		 WHERE id=$1 AND asleep_at IS NOT NULL`, id)
+}
+
+func (s *PGStore) BeginWake(ctx context.Context, id int64) (bool, error) {
+	return s.one(ctx, `UPDATE agents SET status='provisioning', updated_at=now()
+		WHERE id=$1 AND status='stopped' AND asleep_at IS NOT NULL`, id)
+}
+
+func (s *PGStore) SleepAgain(ctx context.Context, seen Agent) (bool, error) {
+	return s.one(ctx, `UPDATE agents SET asleep_at=now(), status='stopped', updated_at=now()
+		WHERE id=$1 AND status=$2 AND updated_at=$3 AND asleep_at IS NULL AND wake_wanted_at IS NOT NULL`,
+		seen.ID, seen.Status, seen.UpdatedAt)
+}
+
+func (s *PGStore) NoteWakeTry(ctx context.Context, id int64) error {
+	_, err := s.pool.Exec(ctx, `UPDATE agents SET wake_tried_at=now(), wake_tries=wake_tries+1 WHERE id=$1`, id)
+	return err
+}
+
+func (s *PGStore) EndWake(ctx context.Context, id int64) error {
+	_, err := s.pool.Exec(ctx, `UPDATE agents SET wake_wanted_at=NULL, wake_tried_at=NULL, wake_tries=0 WHERE id=$1`, id)
+	return err
+}
+
+func (s *PGStore) EnqueueWake(ctx context.Context, w Waiting) (bool, error) {
+	payload := w.Payload
+	if len(payload) == 0 {
+		payload = json.RawMessage(`{}`)
+	}
+	var id int64
+	err := s.pool.QueryRow(ctx, `
+		INSERT INTO agent_wake_queue (owner_id, kind, agent_id, message_id, sender_id, payload, dedupe)
+		VALUES ($1, $2, NULLIF($3::bigint, 0), NULLIF($4::bigint, 0), NULLIF($5::bigint, 0), $6, $7)
+		ON CONFLICT (owner_id, dedupe) WHERE state IN ('waiting', 'sending') DO NOTHING
+		RETURNING id`, w.OwnerID, w.Kind, w.AgentID, w.MessageID, w.SenderID, payload, w.Dedupe).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (s *PGStore) WaitingWakes(ctx context.Context) ([]Waiting, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT id, owner_id, kind, COALESCE(agent_id, 0), COALESCE(message_id, 0), COALESCE(sender_id, 0), payload, dedupe,
+		       state='sending', created_at, claimed_at
+		  FROM agent_wake_queue WHERE state IN ('waiting', 'sending') ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Waiting
+	for rows.Next() {
+		var w Waiting
+		if err := rows.Scan(&w.ID, &w.OwnerID, &w.Kind, &w.AgentID, &w.MessageID, &w.SenderID, &w.Payload, &w.Dedupe,
+			&w.Sending, &w.CreatedAt, &w.ClaimedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, w)
+	}
+	return out, rows.Err()
+}
+
+func (s *PGStore) ClaimWaiting(ctx context.Context, id int64) (bool, error) {
+	return s.one(ctx, `UPDATE agent_wake_queue SET state='sending', claimed_at=now() WHERE id=$1 AND state='waiting'`, id)
+}
+
+func (s *PGStore) ReturnWaiting(ctx context.Context, id int64) error {
+	_, err := s.pool.Exec(ctx, `UPDATE agent_wake_queue SET state='waiting', claimed_at=NULL WHERE id=$1 AND state='sending'`, id)
+	return err
+}
+
+func (s *PGStore) FinishWaiting(ctx context.Context, id int64, done bool, detail string) (bool, error) {
+	state := "failed"
+	if done {
+		state = "done"
+	}
+	if r := []rune(detail); len(r) > 1000 {
+		detail = string(r[:1000])
+	}
+	return s.one(ctx, `UPDATE agent_wake_queue SET state=$2, detail=$3, finished_at=now()
+		WHERE id=$1 AND state IN ('waiting', 'sending')`, id, state, detail)
+}

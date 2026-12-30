@@ -50,6 +50,12 @@ type StoppedAgent struct {
 //     agent saved for later and never started is never reaped.
 //   - stopped_at <= now() - window: stopped for at least the window.
 //   - no live claim: another pod is not already tearing it down.
+//   - NOT ASLEEP, or asleep with its task finished for the whole window
+//     (migration 0273): muster stopped a sleeping agent, nobody else did, so
+//     its volume holds work nobody decided to throw away. While its task is
+//     open, or it has none, it is never reaped; once the task is complete the
+//     window counts from the task's last change AND from the sleep, so nothing
+//     goes sooner than a stop on completion would have made it go.
 //
 // The chief is NOT excluded here: the chief rule is internal/api's
 // chiefPredicate, and the reaper reaches the teardown only through
@@ -59,7 +65,12 @@ const reapableStopped = `status = 'stopped'
 	AND runs_on_host = ''
 	AND first_started_at IS NOT NULL
 	AND stopped_at <= now() - ($1::bigint * interval '1 microsecond')
-	AND (reap_claimed_at IS NULL OR reap_claimed_at <= now() - ($2::bigint * interval '1 microsecond'))`
+	AND (reap_claimed_at IS NULL OR reap_claimed_at <= now() - ($2::bigint * interval '1 microsecond'))
+	AND wake_wanted_at IS NULL
+	AND (asleep_at IS NULL OR EXISTS (
+		SELECT 1 FROM notes n
+		 WHERE n.id = agents.note_id AND n.status = 'complete'
+		   AND n.updated_at <= now() - ($1::bigint * interval '1 microsecond')))`
 
 // ListReapableStopped returns every agent the caller can see that matches
 // reapableStopped for the window after, oldest stop first.

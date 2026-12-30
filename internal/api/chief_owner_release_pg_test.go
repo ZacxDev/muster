@@ -462,7 +462,14 @@ func TestTaskDispatchARefusedStartLeavesTheGateOn(t *testing.T) {
 	}
 	n := f.fileGated(t, "capped")
 	f.ownerTurn(t, f.chief, f.owner, ownersTypedWords)
-	f.mustRefuseRelease(t, f.call(f.chief, agentDispatchTool, ownerAsked(n.ID)), chiefDispatchLiveCap, n)
+	// The start waits for a slot (agent_start_queue.go); nothing is released
+	// until it is made.
+	if text := f.call(f.chief, agentDispatchTool, ownerAsked(n.ID)); !startWaitsText(text) {
+		t.Fatalf("at the live cap the start answered %s; want it to wait", text)
+	}
+	if got, err := f.notes.Get(f.asOwner, n.ID); err != nil || !notes.IsGated(got.Tags) || got.Status != notes.StatusOpen {
+		t.Fatalf("while its start waits the task is %+v (%v); want it open and gated", got, err)
+	}
 }
 
 // betweenDispatch is the chief-dispatch ledger with a hook run just before the

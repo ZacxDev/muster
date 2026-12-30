@@ -138,6 +138,11 @@ func (s *Server) drainJobsOnce(agentID int64) {
 		if len(heads) == 0 {
 			return
 		}
+		// An agent that sleeps is woken first; the wake kicks this queue again
+		// once it runs (wakeStep), and so does the reaper's pass.
+		if s.jobWakes(agentID) {
+			return
+		}
 		h := heads[0]
 		if h.ID == last {
 			// The job just run is still queued: its outcome could not be
@@ -246,6 +251,22 @@ func (s *Server) dispatchQueuedJobs(ctx context.Context) {
 		}
 		fcancel()
 	}
+}
+
+// jobWakes reports whether agentID sleeps, or is being put to sleep or woken —
+// its jobs then wait — and asks for its wake.
+func (s *Server) jobWakes(agentID int64) bool {
+	if s.sleepStore() == nil {
+		return false
+	}
+	ctx, cancel := outcomeCtx(context.Background())
+	defer cancel()
+	a, err := s.ext.Agents.Get(ctx, agentID)
+	if err != nil || !a.AwaitsWake() {
+		return false
+	}
+	s.wantWake(ctx, a)
+	return true
 }
 
 // StopJobs is the FIRST step of a graceful shutdown (internal/cmd/server's

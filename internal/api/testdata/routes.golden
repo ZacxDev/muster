@@ -389,6 +389,7 @@ POST /agents/{id}/sessions/{sid}/switch-back
 POST /agents/{id}/sessions/{sid}/unarchive
 POST /agents/{id}/start
 POST /agents/{id}/stop
+POST /agents/{id}/wake
 POST /agents/{name}/send
 POST /api/agents
 POST /api/agents/{name}/messages

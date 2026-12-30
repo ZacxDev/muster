@@ -163,6 +163,9 @@ const (
 	// may stay stopped before it is destroyed. A Go duration, 336h when unset,
 	// "0"/"off" turns the reaper off, refused below 1h otherwise.
 	envAgentReapStoppedAfter = "MUSTER_AGENT_REAP_STOPPED_AFTER"
+	// envAgentSleepAfter is how long an agent is idle before muster puts it to
+	// sleep (internal/api agent_sleep.go): done=15m,failed=1h,idle=2h; 0 or off.
+	envAgentSleepAfter = "MUSTER_AGENT_SLEEP_AFTER"
 	// The officer runtime (internal/officers, docs/officers.md): MUSTER_OFFICERS
 	// is a JSON array of declared officers, each officer's HQ token is read from
 	// MUSTER_OFFICER_TOKEN_<NAME> (officers.TokenEnvPrefix, read inside
@@ -976,6 +979,9 @@ type config struct {
 	// AgentReapStoppedAfter is MUSTER_AGENT_REAP_STOPPED_AFTER
 	// (api.DefaultAgentReapStoppedAfter when unset; 0 = the reaper is off).
 	AgentReapStoppedAfter time.Duration
+	// AgentSleep is MUSTER_AGENT_SLEEP_AFTER (api.DefaultAgentSleepAfter when
+	// unset; the zero value = no agent sleeps).
+	AgentSleep api.AgentSleepAfter
 	// Officers is MUSTER_OFFICERS parsed, each with its token
 	// (officers.Parse). Empty: the officer runtime is off.
 	Officers []officers.Officer
@@ -2207,6 +2213,9 @@ func loadConfig(getenv func(string) string) (config, error) {
 		return config{}, err
 	}
 	c.AgentReapStoppedAfter = d
+	if c.AgentSleep, err = api.ParseAgentSleepAfter(getenv(envAgentSleepAfter)); err != nil {
+		return config{}, fmt.Errorf("invalid %s: %w", envAgentSleepAfter, err)
+	}
 	if c.Officers, err = officers.Parse(getenv(envOfficers), getenv, c.AgentNamespacePrefix); err != nil {
 		return config{}, err
 	}
