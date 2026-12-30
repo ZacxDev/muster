@@ -265,6 +265,7 @@ buys only a word.
 | `0267` | A session of **any runtime** may decide, ask and route through the mirror door ([attention.md](attention.md#mirrored-opencode-and-codex-sessions)): `attention_asks.answered_via_session`, `connector_grants.decided_via_session`, `officer_items.requested_session` and `session_routes.from_session` take `opencode:<id>` and `codex:<id>` beside a Claude Code session id. Constraints only, each a superset of the old one, added `NOT VALID` and then validated. Rollback: an older image writes none of these; the steps to narrow them are in the file's header. |
 | `0269` | `codex_llm_requests`: one row per model request the LLM proxy served for a container's [Codex](codex-containers.md): owner, agent, chat key, model, UTC day, `held_usd` (the most it could cost, written before it is sent), then once `cost_usd` with its tokens (`estimated`: not known, so the hold). Unsettled, it counts at the hold for good. Only grows, by trigger; owner-isolated. `chat_sessions.runtime` also takes `codex`, always with a `gpt-…` model |
 | `0270` | A `claude-code` agent whose model is one of OpenAI's (`gpt-…`) runs [Codex](codex-containers.md) in its container, and needs no `cc_account`; `officer_defs.agent_cli` takes `codex` beside `runtime` `pod` too |
+| `0271` | `plugins.chief_judges_since` (timestamp, NULL for every existing plugin, which is off): when its owner last let the chief [choose the session for its messages](plugins.md#letting-the-chief-choose-for-a-plugins-messages) |
 
 To change the schema, add a new numbered file.
 

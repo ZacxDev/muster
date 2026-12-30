@@ -631,9 +631,9 @@ func (m crowdMirror) Hosts(ctx context.Context) []mirror.HostView {
 
 // TestTheRightSessionIsListedAmongSixty: sixty sessions, and the one that did
 // this work was last active three days ago, its focus now on something else. It is
-// near the top, by what it was on; the block stays inside its bound; the chief is
-// told how many are not shown and how to look; and a session not shown can be
-// named.
+// first, by what it was on, of exactly eight; the block is as small as eight lines
+// are; the chief is told how many are not shown and how to look; and a session not
+// shown can be named.
 func TestTheRightSessionIsListedAmongSixty(t *testing.T) {
 	f := newJudgeFixture(t)
 	now := time.Now()
@@ -672,10 +672,10 @@ func TestTheRightSessionIsListedAmongSixty(t *testing.T) {
 		t.Fatalf("the session that did this work is at %d of %d shown:\n%s", at, len(shown), block)
 	}
 	total := len(f.srv.routableSessions(f.asOwner))
-	if total != 59 || len(shown) < 30 || len(block) > plugins.MaxCandidatesBytes || len(turn) > mirror.MaxPaste {
-		t.Fatalf("%d sessions, %d shown in %d bytes, a turn of %d", total, len(shown), len(block), len(turn))
+	if total != 59 || len(shown) != 8 || len(block) > maxShortListBytes || len(turn) > mirror.MaxPaste {
+		t.Fatalf("%d sessions, %d shown in %d bytes, a turn of %d; want 59, 8 and at most %d", total, len(shown), len(block), len(turn), maxShortListBytes)
 	}
-	if !strings.Contains(block, "("+strconv.Itoa(total-len(shown))+" more not shown)") || !strings.Contains(block, "look with focus_search, and you may name a session it finds") {
+	if !strings.Contains(block, " 51 more not shown: use focus_search, and you may name one it finds. ") {
 		t.Fatalf("the ones left out are not said:\n%s", block)
 	}
 	hidden := ""
