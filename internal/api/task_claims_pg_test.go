@@ -335,6 +335,7 @@ func TestAnUnclaimReopensTheTask(t *testing.T) {
 	})
 	t.Run("the upstream's claim, dropped by a later snapshot", func(t *testing.T) {
 		f := newTriageFixture(t, false)
+		f.noSessionToJudge()
 		key := refKey()
 		claimed := claimSnap("open", "to do", map[string]any{"claimants": []map[string]any{{"agent": "ag_fitter01", "agent_session": claimantSID, "name": "A. Fitter"}}})
 		id, first := f.assignRef(t, key, claimed)

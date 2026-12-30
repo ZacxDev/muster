@@ -382,7 +382,7 @@ func TestNoTextReachesTheSupervisorPromptWithoutAPin(t *testing.T) {
 		{
 			name: "chiefPluginSection",
 			text: chiefPluginSection,
-			want: "7ee4c7e84c3ed0034ef0e43925ff32065a7f0dab331a28d2d6a7f4a2fdbcc6ec",
+			want: "81d63d747274dfdfab0bc74e1d2eba19fa5c98414280ff1b992d7375cf3ebf5e",
 			min:  1000,
 		},
 		{
@@ -394,7 +394,7 @@ func TestNoTextReachesTheSupervisorPromptWithoutAPin(t *testing.T) {
 		{
 			name: "chiefPluginSectionClaudeCode",
 			text: chiefPluginSectionClaudeCode,
-			want: "17634fd680ea7886af8b24199dfe94b5e3d3ef49c6313abcda875272f8b30c52",
+			want: "043535a27cc428f0ba2e082dd9b09f9b08a39b1b244da3ebed18cec1654a806d",
 			min:  1000,
 		},
 		{
@@ -822,6 +822,7 @@ func TestTheClaudeCodePluginSectionIsTheGatewaysWithMCPNames(t *testing.T) {
 		"`plugin_message_settle`", "`mcp__muster__plugin_message_settle`",
 		"`agent_dispatch`", "`mcp__muster__agent_dispatch`",
 		"`task_route_attention`", "`mcp__muster__task_route_attention`",
+		"`task_get`", "`mcp__muster__task_get`",
 		"`ask_owner`", "`mcp__muster__ask_owner`",
 		"`routing_rule_propose`", "`mcp__muster__routing_rule_propose`",
 	).Replace(chiefPluginSection)
