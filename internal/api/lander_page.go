@@ -11,6 +11,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/lander"
+	"github.com/ZacxDev/muster/internal/stepup"
 	"github.com/ZacxDev/muster/internal/textplain"
 	"github.com/ZacxDev/muster/internal/ui"
 )
@@ -35,12 +36,36 @@ const (
 )
 
 // landerDecisions are the buttons that answer a change that needs its owner.
-var landerDecisions = map[string]string{lander.DecisionAllow: "Land it anyway", lander.DecisionAgain: "Check it again", lander.DecisionTurnDown: "Turn it down"}
+var landerDecisions = map[string]string{lander.DecisionAllow: "Land it anyway", lander.DecisionAgain: "Check it again", lander.DecisionTurnDown: "Turn it down",
+	lander.DecisionAllowGate: "Yes, it may change the checks"}
+
+// landerAllows are the buttons that let something through (POST
+// /lander/allow). 🔴 EVERY OTHER ONE ONLY SLOWS THE LANDER DOWN, so it needs no
+// fresh sign-in; a new button that lets anything go on belongs here.
+var landerAllows = map[string]bool{landerDoStart: true, landerDoRelease: true, landerDoConfirm: true,
+	lander.DecisionAllow: true, lander.DecisionAgain: true, lander.DecisionAllowGate: true}
+
+// LanderStepUp refuses one of them on a stale sign-in, and LanderStepUpWhy is
+// the confirm dialog's sentence.
+const LanderStepUp = "Letting a change go on needs a recent sign-in. Confirm it's you, then press it again."
+
+func LanderStepUpWhy() string {
+	return "Letting a change go on needs a sign-in from the last " + stepup.WindowText() + "."
+}
+
+var landerAllowGate = freshGate{route: "POST " + landerPath + "/allow", refusal: LanderStepUp, why: LanderStepUpWhy,
+	page: func(s *Server, w http.ResponseWriter, r *http.Request, msg string) {
+		s.renderLanderPage(w, r, http.StatusForbidden, msg)
+	}}
 
 // landerButton is one form of one button. fields are name, value pairs.
 func landerButton(label, do string, fields ...string) string {
 	var b strings.Builder
-	b.WriteString(`<form method="POST" action="` + landerPath + `/do" hx-boost="false"><input type="hidden" name="do" value="` + do + `">`)
+	to, gate := landerPath+"/do", ""
+	if landerAllows[do] {
+		to, gate = landerPath+"/allow", " data-step-up-form"
+	}
+	b.WriteString(`<form method="POST" action="` + to + `" hx-boost="false"` + gate + `><input type="hidden" name="do" value="` + do + `">`)
 	for i := 0; i+1 < len(fields); i += 2 {
 		b.WriteString(`<input type="hidden" name="` + fields[i] + `" value="` + html.EscapeString(fields[i+1]) + `">`)
 	}
@@ -49,6 +74,10 @@ func landerButton(label, do string, fields ...string) string {
 }
 
 func (s *Server) handleLanderPage(w http.ResponseWriter, r *http.Request) {
+	s.renderLanderPage(w, r, http.StatusOK, landerSaid[r.URL.Query().Get("said")])
+}
+
+func (s *Server) renderLanderPage(w http.ResponseWriter, r *http.Request, code int, said string) {
 	if !s.landerOn() || requestOwner(r.Context()) != authz.OperatorUserID {
 		http.NotFound(w, r)
 		return
@@ -59,7 +88,7 @@ func (s *Server) handleLanderPage(w http.ResponseWriter, r *http.Request) {
 		s.writeNavDocument(w, r, http.StatusInternalServerError, "Landing changes", "", true, problemNode("This could not be read. Try again in a moment."))
 		return
 	}
-	s.writeNavDocument(w, r, http.StatusOK, "Landing changes", "", true, landerPageHTML(v, landerSaid[r.URL.Query().Get("said")], s.lander.now()))
+	s.writeNavDocument(w, r, code, "Landing changes", "", true, landerPageHTML(v, said, s.lander.now())+s.stepUpFormsHTML(r, LanderStepUpWhy()))
 }
 
 // landerSaid is what the page says after a button that could not do what it
@@ -102,8 +131,15 @@ func landerPageHTML(v landerView, said string, now time.Time) string {
 	if v.Rule != "" {
 		section("The main version's lock", "lander-rule")
 		b.WriteString(`<p class="text-sm text-fg">` + esc(v.Rule) + `</p>`)
-		if v.Rule == lander.RuleEdited {
-			b.WriteString(`<p class="text-sm text-fg2">If you changed it yourself, say so. If not, look at it before you do.</p>` +
+		if v.Rule == lander.RuleEdited || v.Rule == lander.RuleUnconfirmed {
+			ask := "If you changed it yourself, say so. If not, look at it before you do."
+			if v.Rule == lander.RuleUnconfirmed {
+				ask = "Look at it once, then say it is right."
+			}
+			if v.state.RuleHidden {
+				ask += " The Lander could not read one part of it: who else may pass it. Only you can see that."
+			}
+			b.WriteString(`<div class="flex items-center gap-1"><p class="text-sm text-fg2">` + ask + `</p>` + landerRuleHelp + `</div>` +
 				landerButton("It is as I want it", landerDoConfirm, "rule", v.state.RuleNow))
 		}
 		b.WriteString("</section>\n")
@@ -153,12 +189,14 @@ func landerPageHTML(v landerView, said string, now time.Time) string {
 
 	list("Needs you", "lander-needs", "", pick(v.live, lander.NeedsOwner), func(c lander.Change) {
 		bs := []string{}
-		if c.Kind == lander.KindReview {
-			bs = append(bs, landerButton(landerDecisions[lander.DecisionAllow], lander.DecisionAllow, "id", id(c)))
+		for _, d := range lander.Decisions(c.Kind) {
+			bs = append(bs, landerButton(landerDecisions[d], d, "id", id(c)))
 		}
-		bs = append(bs, landerButton(landerDecisions[lander.DecisionAgain], lander.DecisionAgain, "id", id(c)),
-			landerButton(landerDecisions[lander.DecisionTurnDown], lander.DecisionTurnDown, "id", id(c)))
-		row(c, c.Reason, bs...)
+		line := c.Reason
+		if c.Kind == lander.KindUnseen {
+			line = "Part of it cannot be shown to the reviewers, so they cannot judge it. The details say which files." // the names are behind the ⓘ
+		}
+		row(c, line, bs...)
 	})
 	hold := func(c lander.Change) []string {
 		if c.Held {
@@ -206,6 +244,17 @@ func landerPageHTML(v landerView, said string, now time.Time) string {
 	return b.String()
 }
 
+// landerRuleHelp is how to check the rule, and what of it the Lander cannot
+// read.
+var landerRuleHelp = ui.InfoSheetHTML(ui.InfoSheet{ID: "lander-rule-help", Label: "How to check it", Heading: "How to check it",
+	Lead: "On GitHub, open the repository's Settings, then Rules, then Rulesets, and open the one that protects the main branch.",
+	Code: "Bypass list: only the Lander's own app. No role, no team, no person, no other app.\n" +
+		"Target: the main branch, and nothing under Exclude.\n" +
+		"Rules: Restrict updates, Restrict deletions and Block force pushes are ticked.\n" +
+		"Enforcement: Active.\n\n" +
+		"The bypass list is the part the Lander may not be allowed to read, so only you can say it is right.",
+	Multiline: true, Inline: true})
+
 // landerAgo is how long ago t was, in words.
 func landerAgo(t, now time.Time) string {
 	d := now.Sub(t)
@@ -233,6 +282,12 @@ func landerDetails(c lander.Change, j landerChange) string {
 	if c.Core {
 		b.WriteString("\nTouches a core path: tested alone")
 	}
+	if len(c.GateFiles) > 0 {
+		b.WriteString("\nChanges the checks themselves: " + strings.Join(c.GateFiles, ", "))
+	}
+	if c.Kind == lander.KindUnseen {
+		b.WriteString("\n" + c.Reason)
+	}
 	if c.OwnerAllowed {
 		b.WriteString("\nYou let it past the reviewers")
 	}
@@ -259,10 +314,16 @@ func landerDetails(c lander.Change, j landerChange) string {
 		Code: b.String(), Multiline: true, Inline: true})
 }
 
-// handleLanderDo is the page's buttons. 🔴 THE ONLY DOOR THAT LETS ANYTHING
-// THROUGH: starting, releasing a hold, landing without an approval, confirming
-// the rule. It is the browser's alone (requireOperatorWrite).
-func (s *Server) handleLanderDo(w http.ResponseWriter, r *http.Request) {
+// handleLanderAllow is the page's buttons that let something through. 🔴 THE
+// ONLY DOOR THAT DOES: starting, releasing a hold, landing without an approval,
+// taking back a refusal, allowing a change to the checks, confirming the rule.
+// It is the browser's alone, after a fresh sign-in (landerAllowGate).
+func (s *Server) handleLanderAllow(w http.ResponseWriter, r *http.Request) { s.landerPress(w, r, true) }
+
+// handleLanderDo is the buttons that only slow it down, and the scoreboard's.
+func (s *Server) handleLanderDo(w http.ResponseWriter, r *http.Request) { s.landerPress(w, r, false) }
+
+func (s *Server) landerPress(w http.ResponseWriter, r *http.Request, allow bool) {
 	if !s.landerOn() || requestOwner(r.Context()) != authz.OperatorUserID {
 		http.NotFound(w, r)
 		return
@@ -270,21 +331,25 @@ func (s *Server) handleLanderDo(w http.ResponseWriter, r *http.Request) {
 	ctx, st, now := r.Context(), s.lander.store, s.lander.now()
 	id, _ := strconv.ParseInt(r.PostFormValue("id"), 10, 64)
 	do := r.PostFormValue("do")
+	if landerAllows[do] != allow {
+		http.Error(w, "that is not one of this page's buttons", http.StatusBadRequest)
+		return
+	}
 	var err error
 	switch do {
 	case landerDoStop:
-		err = st.SetMode(ctx, lander.ModeOff, now)
+		err = st.SetMode(ctx, lander.ModeOff, s.lander.cfg.Mode, "", now)
 	case landerDoPractise:
-		err = st.SetMode(ctx, lander.ModeShadow, now)
+		err = st.SetMode(ctx, lander.ModeShadow, s.lander.cfg.Mode, "", now)
 	case landerDoStart:
-		err = st.SetMode(ctx, lander.ModeOn, now)
+		err = st.SetMode(ctx, lander.ModeOn, s.lander.cfg.Mode, "", now)
 	case landerDoHold:
 		err = st.Hold(ctx, id, true)
 	case landerDoRelease:
 		err = st.Hold(ctx, id, false)
 	case landerDoWithdraw:
 		err = st.Withdraw(ctx, id, now)
-	case lander.DecisionAllow, lander.DecisionAgain, lander.DecisionTurnDown:
+	case lander.DecisionAllow, lander.DecisionAgain, lander.DecisionTurnDown, lander.DecisionAllowGate:
 		err = st.Decide(ctx, id, do, now)
 	case landerDoConfirm:
 		err = st.ConfirmRule(ctx, r.PostFormValue("rule"))

@@ -156,7 +156,9 @@ func TestAReviewIsAnsweredOnlyByTheRunThatHoldsIt(t *testing.T) {
 	if !ok || err != nil {
 		t.Fatal(ok, err)
 	}
-	finish := func(id int64, lease string) error { return w.pg.FinishReview(w.ctx, id, lease, approve(), "", w.now) }
+	finish := func(id int64, lease string) error {
+		return w.pg.FinishReview(w.ctx, id, lease, lander.Answer{Verdict: approve()}, w.now)
+	}
 	if err := finish(first.ID, strings.Repeat("0", 64)); !errors.Is(err, lander.ErrStale) {
 		t.Fatalf("a guessed lease: %v", err)
 	}

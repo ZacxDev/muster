@@ -45,6 +45,13 @@ func TestARequestTheLanderDoesNotTake(t *testing.T) {
 	}
 }
 
+func exclude(p string) func([]officership.Ruleset) []officership.Ruleset {
+	return func(rs []officership.Ruleset) []officership.Ruleset {
+		rs[0].Exclude = []string{p}
+		return rs
+	}
+}
+
 // TestTheRuleIsWatched: every way the ruleset can stop being the Lander's
 // lock.
 func TestTheRuleIsWatched(t *testing.T) {
@@ -70,6 +77,11 @@ func TestTheRuleIsWatched(t *testing.T) {
 			rs[0].Exclude = []string{"refs/heads/main"}
 			return rs
 		}, want: "No rule"},
+		// What may or may not take the branch out again is read as doing it.
+		"every branch excluded": {edit: exclude("~ALL"), want: "No rule"},
+		"the default excluded":  {edit: exclude("~DEFAULT_BRANCH"), want: "No rule"},
+		"a pattern is excluded": {edit: exclude("refs/heads/m*"), want: "No rule"},
+		"another branch is not": {edit: exclude("refs/heads/release")},
 		"anyone may update": {edit: func(rs []officership.Ruleset) []officership.Ruleset {
 			delete(rs[0].Rules, "update")
 			return rs
@@ -92,16 +104,16 @@ func TestTheRuleIsWatched(t *testing.T) {
 			return rs
 		}, want: "someone other"},
 	} {
-		_, why := lander.JudgeRule(c.edit([]officership.Ruleset{goodRule()}), cfg())
+		_, _, why := lander.JudgeRule(c.edit([]officership.Ruleset{goodRule()}), cfg())
 		if (c.want == "") != (why == "") || !strings.Contains(why, c.want) {
 			t.Errorf("%s: %q, want %q", name, why, c.want)
 		}
 	}
 	// A bypass list GitHub does not show changes only the edit time.
 	r := goodRule()
-	was, _ := lander.JudgeRule([]officership.Ruleset{r}, cfg())
+	was, _, _ := lander.JudgeRule([]officership.Ruleset{r}, cfg())
 	r.UpdatedAt = r.UpdatedAt.Add(time.Second)
-	if now, _ := lander.JudgeRule([]officership.Ruleset{r}, cfg()); now == was {
+	if now, _, _ := lander.JudgeRule([]officership.Ruleset{r}, cfg()); now == was {
 		t.Fatal("an edited rule has the same fingerprint")
 	}
 }

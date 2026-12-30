@@ -2,6 +2,7 @@ package landreview
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -14,13 +15,15 @@ import (
 type Queue interface {
 	// Claim takes the next review due for vendor; ok is false for none.
 	Claim(ctx context.Context, vendor string) (c landverdict.Claim, ok bool, err error)
-	// Finish gives its verdict back, or, with v nil, why there is none.
-	Finish(ctx context.Context, c landverdict.Claim, v *landverdict.Verdict, why string) error
+	// Finish gives its answer back.
+	Finish(ctx context.Context, c landverdict.Claim, a landverdict.Answer) error
 }
 
 // Result is what one pass did.
 type Result struct {
 	Reviewed int `json:"reviewed"`
+	// Refused are changes nobody can review as they are.
+	Refused int `json:"cannot_be_reviewed,omitempty"`
 	// Problems are why reviews got no verdict, or could not be asked for.
 	Problems []string `json:"problems,omitempty"`
 	// NotReady are the reviewers that cannot run on this machine, and why.
@@ -60,19 +63,30 @@ func Run(ctx context.Context, q Queue, g Git, reviewers []Reviewer) Result {
 					return
 				}
 				v, err := one(ctx, g, r, c)
+				var cannot *landverdict.Cannot
+				if errors.As(err, &cannot) {
+					// The change's own fault, not the reviewer's: said at once,
+					// and the next change is looked at.
+					if err := q.Finish(ctx, c, landverdict.Answer{Cannot: cannot}); err != nil {
+						note(func() { res.Problems = append(res.Problems, fmt.Sprintf("%s: %v", name(r.Vendor), err)) })
+						return
+					}
+					note(func() { res.Refused++ })
+					continue
+				}
 				if err != nil {
 					note(func() { res.Problems = append(res.Problems, fmt.Sprintf("%s: %v", name(r.Vendor), err)) })
 					// 🔴 NO VERDICT IS SAID AS THAT. Even when this pass is being
 					// stopped the server is told, so the review is not held until
 					// its lease ends.
-					if ferr := q.Finish(context.WithoutCancel(ctx), c, nil, err.Error()); ferr != nil {
+					if ferr := q.Finish(context.WithoutCancel(ctx), c, landverdict.Answer{Why: err.Error()}); ferr != nil {
 						note(func() { res.Problems = append(res.Problems, fmt.Sprintf("%s: %v", name(r.Vendor), ferr)) })
 					}
 					// The next one would most likely end the same way (no
 					// allowance left, signed out): leave it for later.
 					return
 				}
-				if err := q.Finish(ctx, c, &v, ""); err != nil {
+				if err := q.Finish(ctx, c, landverdict.Answer{Verdict: &v}); err != nil {
 					note(func() {
 						res.Problems = append(res.Problems, fmt.Sprintf("%s: give its verdict: %v", name(r.Vendor), err))
 					})
@@ -109,6 +123,9 @@ func (r Result) Text() string {
 		b.WriteString("One review was finished in the last run.\n")
 	default:
 		fmt.Fprintf(&b, "%d reviews were finished in the last run.\n", r.Reviewed)
+	}
+	if r.Refused > 0 {
+		b.WriteString("\nSome changes could not be reviewed as they are. The Lander's page says why.\n")
 	}
 	for _, p := range append(append([]string{}, r.NotReady...), r.Problems...) {
 		b.WriteString("\n- " + p)

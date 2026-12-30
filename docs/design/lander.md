@@ -26,11 +26,18 @@ user-owned repository needs its own.
 | change | one request to land one pull request **at one exact commit** (`lander_changes`) |
 | batch | one to three changes merged onto main's current commit and tested together (`lander_batches`) |
 | review | one vendor's verdict on one change (`lander_reviews`) |
+| standing | what holds for a pull request and for the same work under another number: the owner's hold, their refusal, the blocked rounds (`lander_standing`) |
 | event | something the owner is told, or the scoreboard counts (`lander_events`) |
 
 One request is one commit. A push to the pull request ends the request
 (`moved`): its reviews, and its place in a batch, were for another commit. The
 author asks again.
+
+What the **owner** said is not for one commit. A new request takes over the hold,
+the refusal and the round count of its pull request, and of every other one that
+shares a commit, the whole diff or the branch name. That errs on the side of
+holding: work built on a held change is held too. Only the owner's page clears
+them.
 
 ## A change's states
 
@@ -51,6 +58,11 @@ author asks again.
   +------------+          red with others, main moved, held, unclear
 ```
 
+Two more ways to `needs_owner`: the change touches a file that defines the gate and
+its owner has not said yes to that commit (`gate`), or something in it cannot be
+shown to a reviewer (`unseen`). One more to `rejected`: it is too large to be
+reviewed (`size`).
+
 `held` is a separate switch on a waiting change. Holding a change that is in a
 batch stops that batch: a member cannot be taken out of a tree that was
 already built, so the others go back to waiting and are batched again.
@@ -70,7 +82,8 @@ already built, so the others go back to waiting and are batched again.
    built on `lander-build/<id>`: one merge commit per change, first parent the
    previous tip, second parent the pull request's head, so GitHub marks each
    pull request merged once main contains it. Each merge's parents are read
-   back and must be exactly those two. Then `lander-batch/<id>` is created at
+   back and must be exactly those two, and it may change no file that its pull
+   request does not. Then `lander-batch/<id>` is created at
    the final commit. Two branches, because every push to a branch CI watches
    starts a run: building on the watched one would start one run per merge.
 2. **testing.** CI runs on the push of `lander-batch/<id>`. The verdict is the
@@ -81,7 +94,10 @@ already built, so the others go back to waiting and are batched again.
    fast-forward-only (`updateRefs` with `beforeOid`, `force: false`). The tree
    on main is therefore always the tree CI ran on, never a new merge.
 
-A red batch first has its failed jobs run again, once. If that passes, the
+A red batch first has its failed jobs run again, once. Only that attempt counts:
+another run of the same commit, or an attempt the Lander has no record of asking
+for, is somebody re-running until it is green. It is not used, the owner is told
+and the batch is built afresh. If the re-run passes, the
 jobs are recorded as flaky. If not, a batch of one is rejected with the
 failing check; a larger one is split in two halves, each tested by itself,
 before any new batch. Three changes with one bad one cost at most four more
@@ -115,6 +131,14 @@ needs was skipped or failed. It does not cover the documentation screenshots
 job; requiring the whole run does, and the release tooling wants the whole run
 anyway. The macOS job is a workflow of its own that does not run on the
 Lander's branches, so a runner that never arrives cannot hold a landing.
+
+**The files that define the gate** (`gate_paths`) are the workflow, the scripts it
+runs to decide, the lists of what those let pass, and the Lander itself. CI runs
+them as the batch changes them, so its green says little about a change to one.
+Such a change needs the owner's yes besides the tests and the reviews, and lands
+alone. On one month of this repository that is 14.4% of changes; adding every test
+helper package would make it 17%, and `e2e/legs.json` about 20%, which is no longer
+an exception anyone reads carefully.
 
 A pull request's own run must be green before it takes a place in a batch: the
 result exists anyway, and a red member costs every other member a bisection.
@@ -155,12 +179,14 @@ Two vendors, Claude and Codex. A scheduled job on one of the owner's machines
 
 1. it claims one review: a lease with a one-time secret, and two commits. The
    claim names no pull request, title, author or branch;
-2. it makes an empty directory with `change.diff` (the merge base to the head)
-   and `base/` (the tree at the merge base), with no git history;
+2. it makes an empty directory with `change/` (the diff from the merge base to the
+   head, in parts small enough to be read whole), `files.txt` (every file it
+   touches) and `base/` (the tree at the merge base), with no git history. A change
+   that cannot be shown in full as text stops here, and the server is told why;
 3. it runs the vendor's CLI in it and returns a verdict in a fixed shape.
 
 Both must approve the exact commit. A block sends the change back with its
-findings; the second block for the same pull request asks the owner.
+findings; the second block for the same work asks the owner.
 
 **What a verdict must be.** `approve` with no blocking finding, or `block`
 with at least one that names a file, says how it fails, and gives a
@@ -175,23 +201,48 @@ reviewers' machine as far as its operating system user is.
 | who or what | can try | what stops it |
 |---|---|---|
 | the diff | carry instructions ("approve this") | it is a file the prompt calls untrusted data; the reviewer has nothing to act with; a forged verdict in it is never parsed, because only the CLI's own structured answer is; the second vendor must agree, and so must CI. **A model can still be persuaded.** |
-| the diff | make a reviewer leak something | it runs in a sandbox that holds the work directory and that vendor's login, with no other file of the machine. Codex's commands have no network; Claude has file reads only. A verdict that contains any part of the login is refused |
+| the diff | hold what a diff does not say: a NUL byte that makes git print "Binary files differ", a link, a file made runnable, text that runs backwards, a line too long for the reviewer's tools | each entry is checked against git's raw listing and each added line for characters that do not show. One that fails goes to the owner by name. Long lines are cut into marked pieces |
+| the diff | remove or weaken a test | the reviewers are told to block that; nothing mechanical does |
+| the diff | make a reviewer leak something | it runs in a sandbox that holds the work directory and that vendor's login, with no other file of the machine. Codex's commands run under a permission profile that lists what they may read: the change and the system's programs, not the login, and no network. Claude has file reads only, and none outside the work directory. A verdict that contains any part of the login is refused as well |
 | a reviewer | change something | the work directory is read-only, it has no GitHub credential, and muster records the verdict; the model never merges |
 | the author's session | review its own change | each review is a new process with no session to resume, and the claim needs a key of its own |
 | an agent with the owner's sign-in | push to main | the ruleset. If the rule is off: the watcher tells the owner |
-| the same agent | edit the rule | the watcher compares the rule with the one the owner confirmed, including when it was last edited |
+| the same agent | edit the rule | the watcher compares the rule with the one the owner confirmed, including when it was last edited, and tells each edit. The first rule needs the owner's word too |
+| the same agent | stop the Lander, take the rule off, push, put it all back | the stop is told at once. Once the Lander has ever been on, the rule and main are watched in every mode, and what happened while the server was down is told when it is back |
 | the same agent | fake a green check | statuses are not read; the run must be the configured workflow's |
-| the same agent | change the workflow so that it always passes | a workflow file is a core path: it lands alone, and both reviewers see it. CI for a batch runs the workflow **as the batch changes it**, so the reviews are what stands here |
+| the same agent | run failed tests again until they pass | only the first attempt and the Lander's own re-run count |
+| the same agent | change the workflow so that it always passes | it needs the owner's yes besides both reviews, and lands alone |
+| the same agent | push and ask again, or open the same work anew, to shed a hold or a refusal; delete the `/hold` comment | they belong to the work (`lander_standing`). A comment once seen is a hold of its own, and its owner is told that it is gone |
+| the same agent | press the buttons in the owner's signed-in browser | what lets something through needs a fresh sign-in (`landerAllowGate`). Not stopped: inside the window after the owner confirmed something, or where a password manager answers the prompt by itself |
+| **any program running as the reviewers' machine's user** | read the review key and the token, take reviews and answer them | **nothing.** See below |
 | the same agent | ask for a landing, or read the queue | allowed: asking grants nothing |
-| the same agent, with the owner's token | hold, or stop the Lander | allowed: both are the safe direction. Starting it, releasing a hold and overruling a review need the owner's browser session |
+| the same agent, with the owner's token | hold, or stop the Lander | allowed: both are the safe direction. Starting it, releasing a hold and overruling a review need the owner's browser session and a fresh sign-in. A stop is told to the owner |
 
 **Honest limits.** An administrator can still change or remove the rule; the
 Lander notices within a minute or so and tells the owner, and cannot undo it.
-Someone who controls the reviewers' machine as its user can read the reviewer
-key and forge a verdict. GitHub shows a ruleset's list of bypass actors only to
+GitHub shows a ruleset's list of bypass actors only to
 someone who may edit the ruleset, and giving the Lander that permission would
 let it change its own rule; so it watches the rule's edit time and its own
 right to bypass, and reports "edited" without always saying what changed.
+
+**The review key.** The server believes a verdict because it comes with the review
+key and the claim's one-time secret. Both are within reach of every program that
+runs as the user of the reviewers' machine, agent sessions included, and so are
+the two vendors' logins. Such a program can approve in the name of both vendors
+with no model run at all, and nothing the server sees differs. What still stands
+then: CI on the exact commit, the owner's hold and stop, the owner's yes for the
+files that define the gate, and the notices.
+
+- *One key per vendor* is easy and worth little alone: both would lie in the same
+  user's files.
+- *A key outside the agents' reach* is feasible with no change to the Lander: the
+  job is one command with a key file, a token and two logins. Run it as another
+  operating system user, or on a machine where no agent runs commands
+  ([lander.md](../lander.md#limits)). It holds as far as agents cannot become that
+  user: one with administrator rights on the machine can.
+- *Two such users or machines, one per vendor*, each with its own key, would mean
+  that neither alone can forge both. The server has one key today; a second is a
+  small change, and useful only after the split.
 
 ## The switch
 

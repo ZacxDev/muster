@@ -79,6 +79,21 @@ var DefaultCorePaths = []string{
 	"Dockerfile*", "install.sh", "go.mod",
 }
 
+// DefaultGatePaths are the files that decide what CI's answer means, for
+// muster's own repository: the workflows, the scripts they run as checks and
+// judges, the lists of what those let pass, and the Lander itself. A batch's
+// CI runs these as the batch changes them, so a change to one could make its
+// own verdict.
+//
+// e2e/legs.json is left out on purpose: nearly every new browser test touches
+// it, and the judge (e2e/verdict.mjs) already fails a test file in no leg.
+var DefaultGatePaths = []string{
+	".github/", "Makefile", "tests/*.py", "tests/*.sh", "tests/leakscan*", "tests/chart/",
+	"e2e/verdict*.mjs", "e2e/pick-legs*.mjs", "e2e/legs.mjs", "e2e/playwright.config.ts", "e2e/global-setup.ts",
+	"internal/modulegate/ci_*_test.go", "scripts/release-build.sh",
+	"internal/lander/", "internal/landreview/", "internal/landverdict/", "internal/api/lander*.go", "internal/cmd/server/lander.go",
+}
+
 // Config is the Lander's configuration (MUSTER_LANDER, a JSON object).
 type Config struct {
 	// Repo is owner/name.
@@ -93,6 +108,9 @@ type Config struct {
 	RequiredJobs []string `json:"required_jobs"`
 	// CorePaths land alone (default DefaultCorePaths).
 	CorePaths []string `json:"core_paths"`
+	// GatePaths are the files that define the gate: a change to one also needs
+	// its owner's yes, and lands alone (default DefaultGatePaths).
+	GatePaths []string `json:"gate_paths"`
 	// Mode is what it does until the owner chooses on its page (default
 	// shadow).
 	Mode Mode `json:"mode"`
@@ -135,9 +153,12 @@ func ParseConfig(raw string) (Config, error) {
 			return Config{}, errors.New("required_jobs holds an empty name")
 		}
 	}
-	for _, p := range c.CorePaths {
+	if len(c.GatePaths) == 0 {
+		c.GatePaths = DefaultGatePaths
+	}
+	for _, p := range append(append([]string{}, c.CorePaths...), c.GatePaths...) {
 		if _, err := path.Match(strings.TrimSuffix(p, "/"), ""); err != nil || strings.Trim(p, "/ ") == "" {
-			return Config{}, fmt.Errorf("core_paths: %q is not a pattern", p)
+			return Config{}, fmt.Errorf("core_paths or gate_paths: %q is not a pattern", p)
 		}
 	}
 	return c, nil
@@ -168,6 +189,11 @@ const (
 	KindConflict = "conflict"
 	KindOwner    = "owner"
 	KindUnclear  = "unclear"
+	// KindGate: it changes the checks themselves, so it needs the owner's yes.
+	KindGate = "gate"
+	// KindUnseen and KindSize: no reviewer can judge it (landverdict.Cannot).
+	KindUnseen = landverdict.Unseen
+	KindSize   = landverdict.TooLarge
 )
 
 // What the owner may decide about a change that needs them.
@@ -175,6 +201,9 @@ const (
 	DecisionAllow    = "allow"     // land it without the reviewers' approval (checks still decide)
 	DecisionAgain    = "again"     // review it, or test it, again
 	DecisionTurnDown = "turn_down" // do not land it
+	// DecisionAllowGate: yes, it may change the checks. Tests and reviewers
+	// still decide the rest.
+	DecisionAllowGate = "allow_gate"
 )
 
 // Change is one request to land one pull request at one commit.
@@ -197,8 +226,13 @@ type Change struct {
 	WaitingOn string
 	Held      bool
 	Core      bool
-	HasTests  bool
-	Files     int
+	// GateFiles are the files it changes that define the gate itself
+	// (Config.GatePaths): GateAllowed is its owner's yes to that, for this
+	// commit alone.
+	GateFiles   []string
+	GateAllowed bool
+	HasTests    bool
+	Files       int
 	// Blocked: a reviewer blocked it. Round counts from 1.
 	Blocked      bool
 	Round        int
@@ -213,6 +247,15 @@ type Change struct {
 	AskedAt      time.Time
 	EndedAt      time.Time
 	Told         string // the outcome its asker was last told
+	// Commits, Diff and Branch are how the same work is recognised under
+	// another pull request (lander_standing); set by Prepare, not read back.
+	Commits []string
+	Diff    string
+	Branch  string
+	// HoldSeen are the /hold comments GitHub showed on it, HoldLifted those
+	// its owner let go (lander_standing's).
+	HoldSeen   []string
+	HoldLifted []string
 }
 
 // Outcome is what the asker is told, "" while there is nothing to say.
@@ -249,20 +292,23 @@ const (
 
 // Batch is one to three changes merged onto main and tested together.
 type Batch struct {
-	ID       int64
-	State    BatchState
-	Mode     Mode // the mode it was built in
-	BaseSHA  string
-	HeadSHA  string
-	Size     int // how many changes it was built of
-	Group    string
-	RunID    int64
-	RunURL   string
-	RerunAt  time.Time
-	Suspects []string // the jobs that failed before the re-run
-	Flaky    []string // …and passed in it
-	Detail   string
-	Cleaned  bool // its branches are gone
+	ID      int64
+	State   BatchState
+	Mode    Mode // the mode it was built in
+	BaseSHA string
+	HeadSHA string
+	Size    int // how many changes it was built of
+	Group   string
+	RunID   int64
+	RunURL  string
+	RerunAt time.Time
+	// RerunAsked: GitHub took the Lander's own request for the one re-run.
+	// Without it a second attempt is somebody else's, and decides nothing.
+	RerunAsked bool
+	Suspects   []string // the jobs that failed before the re-run
+	Flaky      []string // …and passed in it
+	Detail     string
+	Cleaned    bool // its branches are gone
 	// MoveSentAt is when moving main to HeadSHA was first about to be sent:
 	// only such a batch can have landed. Its head on main without it was put
 	// there by someone else.
@@ -284,6 +330,8 @@ const (
 	EventMode    = "mode"    // the switch was moved (Detail: the new mode)
 	EventReview  = "review"  // a reviewer has not answered for hours
 	EventOwner   = "owner"   // a change needs its owner
+	EventRerun   = "rerun"   // someone else ran a batch's tests again
+	EventHold    = "hold"    // a /hold comment was taken away
 )
 
 // Event is something the owner is told once, or the scoreboard counts.
@@ -310,6 +358,7 @@ type State struct {
 	RulePin    string // the rule as the owner confirmed it
 	RuleNow    string
 	RuleWhy    string    // what is wrong with the rule, "" for nothing
+	RuleHidden bool      // GitHub did not show who may pass the rule
 	RuleSince  time.Time // when RuleWhy last changed
 	RuleReadAt time.Time // the last time it could be read
 	FirstOnAt  time.Time
@@ -317,6 +366,11 @@ type State struct {
 	WeekDone   time.Time // the last week the scoreboard was published for
 	PublishNow bool
 }
+
+// EverOn reports whether the Lander has ever landed for real. From then on its
+// owner relies on it, so what goes around it is told whatever its mode is: a
+// stop is not a way to change main unseen.
+func (s State) EverOn() bool { return !s.FirstOnAt.IsZero() }
 
 // Mode is what the Lander does: the owner's choice, else the configuration's.
 func (s State) Mode(configured Mode) Mode {

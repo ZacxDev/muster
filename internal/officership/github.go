@@ -109,6 +109,9 @@ type CheckRun struct {
 // Comment is any human-or-bot text on a pull request: a conversation comment,
 // a review body or a review comment.
 type Comment struct {
+	// Key names the comment among all of a repository's: GitHub numbers
+	// conversation comments, reviews and review comments apart.
+	Key        string
 	Author     string
 	AuthorType string // User | Bot | Organization
 	Body       string
@@ -553,6 +556,7 @@ func (g *REST) PRComments(ctx context.Context, n int) ([]Comment, error) {
 				return nil, fmt.Errorf("pull request #%d has more comments than muster reads (%s)", n, src)
 			}
 			var batch []struct {
+				ID   int64  `json:"id"`
 				Body string `json:"body"`
 				User *struct {
 					Login string `json:"login"`
@@ -564,7 +568,7 @@ func (g *REST) PRComments(ctx context.Context, n int) ([]Comment, error) {
 				return nil, err
 			}
 			for _, c := range batch {
-				cm := Comment{Body: c.Body}
+				cm := Comment{Key: src + "/" + strconv.FormatInt(c.ID, 10), Body: c.Body}
 				if c.User != nil {
 					cm.Author, cm.AuthorType = c.User.Login, c.User.Type
 				}

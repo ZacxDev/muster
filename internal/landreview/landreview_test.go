@@ -59,7 +59,7 @@ exec "$prog" "$@"
 	}
 	return []Reviewer{
 		{Vendor: landverdict.Claude, Program: write("claude", "#!/bin/sh\n"+claude+"\n"), Login: login("cl", ".credentials.json", `{"claudeAiOauth":{"accessToken":"`+token+`"}}`)},
-		{Vendor: landverdict.Codex, Program: write("codex", "#!/bin/sh\n"+codex+"\n"), Login: login("cx", "auth.json", `{"OPENAI_API_KEY":null,"tokens":{"access_token":"`+token+`"}}`)},
+		{Vendor: landverdict.Codex, Program: write("codex", "#!/bin/sh\n[ \"$1\" = sandbox ] && { echo ${WALL-walled}; exit; }\n"+codex+"\n"), Login: login("cx", "auth.json", `{"OPENAI_API_KEY":null,"tokens":{"access_token":"`+token+`"}}`)},
 	}
 }
 
@@ -177,6 +177,29 @@ func TestTheSandboxHoldsTwoThings(t *testing.T) {
 	}
 }
 
+// TestACodexThatDoesNotKeepTheWallIsNotRun: an older one ignores the profile
+// in silence, and its commands could read the sign-in.
+func TestACodexThatDoesNotKeepTheWallIsNotRun(t *testing.T) {
+	r := setup(t, "", say(goodAnswer))[1]
+	if _, err := r.Review(context.Background(), t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(r.Program)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(r.Program, []byte(strings.Replace(string(b), "${WALL-walled}", "", 1)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := r.Review(context.Background(), t.TempDir()); err == nil || !strings.Contains(err.Error(), "was not run") {
+		t.Fatalf("it ran: %+v, %v", v, err)
+	}
+	r.ReadOnly = []string{filepath.Dir(r.Login)}
+	if _, err := newSandbox(r, t.TempDir()); err == nil {
+		t.Fatal("--show may show the sign-in")
+	}
+}
+
 // TestTheReviewersHaveNoHands: the switches that take a CLI's tools, network
 // and settings away. A flag that goes missing here is a wall gone.
 func TestTheReviewersHaveNoHands(t *testing.T) {
@@ -191,7 +214,7 @@ func TestTheReviewersHaveNoHands(t *testing.T) {
 		}
 	}
 	x := Reviewer{Vendor: landverdict.Codex}.command()
-	for _, seq := range [][]string{{"--sandbox", "read-only"}, {"--ephemeral"}, {"--ignore-user-config"}, {"--ignore-rules"}, {"--web-search", "disabled"},
+	for _, seq := range [][]string{{"-c", `default_permissions="review"`}, {"--disable", "view_image"}, {"--disable", "shell_snapshot"}, {"--ephemeral"}, {"--ignore-user-config"}, {"--ignore-rules"}, {"--web-search", "disabled"},
 		{"--output-schema", "/work/answer.schema.json"}} {
 		if !has(x, seq...) {
 			t.Errorf("codex runs without %v", seq)
@@ -201,6 +224,19 @@ func TestTheReviewersHaveNoHands(t *testing.T) {
 		if strings.Contains(a, "dangerously") || a == "resume" || a == "--continue" || a == "--resume" {
 			t.Errorf("a reviewer is run with %s", a)
 		}
+	}
+	// Codex's own commands see the change and the system's programs. The
+	// login is on neither list, and "--sandbox read-only" would show it.
+	profile := Reviewer{Vendor: landverdict.Codex, ReadOnly: []string{"/opt/more"}}.codexReads()
+	want := `permissions.review={filesystem={":minimal"="read","/work"="read"`
+	for _, d := range append(slices.Clone(systemDirs), "/opt/more") {
+		want += `,"` + d + `"="read"`
+	}
+	if want += `},network={enabled=false}}`; profile != want {
+		t.Errorf("codex's commands run under %s, want %s", profile, want)
+	}
+	if slices.Contains(x, "--sandbox") || slices.ContainsFunc(systemDirs, func(d string) bool { return strings.HasPrefix(loginDir, d) }) {
+		t.Error("codex's commands can read its sign-in")
 	}
 	if x[1] != "exec" || !slices.Contains(c, "-p") {
 		t.Error("a reviewer is not a fresh one-off run")
@@ -275,7 +311,7 @@ func TestThePreparedChangeSaysNothingAboutWhose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"answer.schema.json", "base/.gitattributes", "base/a.txt", "base/hidden/b.txt", "change.diff"}; !slices.Equal(files, want) {
+	if want := []string{"answer.schema.json", "base/.gitattributes", "base/a.txt", "base/hidden/b.txt", "change/001.diff", "files.txt"}; !slices.Equal(files, want) {
 		t.Fatalf("it holds %v, want %v", files, want)
 	}
 	for _, tell := range []string{"Wilhelmina", "example.test", "secret-topic", "session 12345", head, "#", "main went on"} {
@@ -305,6 +341,7 @@ type queue struct {
 	due      map[string]int
 	verdicts []string
 	whys     []string
+	cannots  []landverdict.Cannot
 	head     string
 }
 
@@ -316,9 +353,14 @@ func (q *queue) Claim(_ context.Context, vendor string) (landverdict.Claim, bool
 	return landverdict.Claim{ID: int64(q.due[vendor] + 1), Lease: "l", Vendor: vendor, Repo: "acme/widgets", Base: "main", HeadSHA: q.head}, true, nil
 }
 
-func (q *queue) Finish(_ context.Context, c landverdict.Claim, v *landverdict.Verdict, why string) error {
+func (q *queue) Finish(_ context.Context, c landverdict.Claim, a landverdict.Answer) error {
+	v := a.Verdict
+	if a.Cannot != nil {
+		q.cannots = append(q.cannots, *a.Cannot)
+		return nil
+	}
 	if v == nil {
-		q.whys = append(q.whys, why)
+		q.whys = append(q.whys, a.Why)
 		return nil
 	}
 	q.verdicts = append(q.verdicts, c.Vendor+" "+v.Verdict)
@@ -329,7 +371,7 @@ func (q *queue) Finish(_ context.Context, c landverdict.Claim, v *landverdict.Ve
 // before a reviewer that blocks and one that only repeats what it read.
 func TestTheChangeCannotAnswerForTheReviewer(t *testing.T) {
 	url, head := repo(t)
-	rs := setup(t, say(strings.Replace(claudeOK, goodAnswer, blockAnswer, 1)), "cat change.diff")
+	rs := setup(t, say(strings.Replace(claudeOK, goodAnswer, blockAnswer, 1)), "cat change/001.diff")
 	q := &queue{due: map[string]int{landverdict.Claude: 1}, head: head}
 	g := Git{Cache: t.TempDir(), URL: func(string) string { return url }}
 	if res := Run(context.Background(), q, g, rs[:1]); res.Reviewed != 1 || !slices.Equal(q.verdicts, []string{"claude block"}) {

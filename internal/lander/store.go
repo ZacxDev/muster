@@ -52,6 +52,10 @@ type Store interface {
 	BatchByHead(ctx context.Context, sha string) (*Batch, error)
 	NewBatch(ctx context.Context, l Lead, b Batch) (Batch, error)
 	SaveBatch(ctx context.Context, l Lead, b Batch) error
+	// HoldComments records the /hold comments now on pull request pr. With
+	// hold, one of them is new: the pull request is held from here on, whatever
+	// becomes of the comment.
+	HoldComments(ctx context.Context, l Lead, pr int, seen []string, hold bool) error
 	// BeginTesting moves b from building to testing and gives it members (in
 	// order, each with its merge commit); false, and nothing changes, unless
 	// every one is still waiting and not held.
@@ -89,7 +93,7 @@ type Store interface {
 type RuleSeen struct {
 	Fingerprint string
 	Why         string    // what is wrong with it, "" for nothing
+	Hidden      bool      // GitHub did not show who may pass it
 	Since       time.Time // when Why last changed
 	ReadAt      time.Time // zero: it could not be read
-	Pin         string    // when not "", the rule is now confirmed as this
 }

@@ -57,6 +57,9 @@ func newSandbox(r Reviewer, work string) (sandbox, error) {
 	if err != nil {
 		return sandbox{}, fmt.Errorf("the reviewer's login directory: %w", err)
 	}
+	if within(login, r.ReadOnly) {
+		return sandbox{}, errors.New("a path shown to the reviewers (--show) holds a reviewer's sign-in: show a narrower one")
+	}
 	etc, err := os.MkdirTemp("", "muster-review-etc-")
 	if err != nil {
 		return sandbox{}, err

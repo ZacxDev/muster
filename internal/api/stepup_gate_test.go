@@ -124,6 +124,7 @@ func TestTheFreshGatesAreExactlyTheseRoutes(t *testing.T) {
 		"POST /admin/users/{id}/reset-link",
 		"POST /agents/{id}/start",
 		"POST /flows/runner-tokens",
+		"POST /lander/allow",
 		"POST /session-shares/{id}/repoint",
 		"POST /tasks/{id}/start-agent",
 		"POST /ui/connector-requests/{id}/approve",
@@ -161,7 +162,10 @@ func TestEveryFreshGateRefusesAStaleSession(t *testing.T) {
 		// Start agent on a task's page needs Postgres (the task, the ledger):
 		// driven stale and fresh by TestStartAgentOnATasksPage
 		// (task_start_agent_pg_test.go).
-		taskStartAgentGate.route: true}
+		taskStartAgentGate.route: true,
+		// The Lander's page needs Postgres (the queue): driven stale and fresh
+		// by TestLettingAnythingThroughNeedsAFreshSignIn (lander_pg_test.go).
+		landerAllowGate.route: true}
 	defer func() {
 		for _, g := range freshGates {
 			if !covered[g.route] {

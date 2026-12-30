@@ -591,7 +591,7 @@ const teamPagesMigrationVersion = 165
 // 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
 const hostJobsMigrationVersion = 166
 
-// landerMigrationVersion is 0273: the Lander's five tables (internal/lander),
+// landerMigrationVersion is 0273: the Lander's six tables (internal/lander),
 // owned and under the same row-level security, personal; same treatment
 // again. Its body is idempotent, and it restates the session wakes' checks,
 // which it widens: it must be re-applied after 0177.

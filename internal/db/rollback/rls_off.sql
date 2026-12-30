@@ -361,7 +361,7 @@ BEGIN
         ALTER TABLE public.plugin_server_tasks DISABLE ROW LEVEL SECURITY;
         ALTER TABLE public.plugin_server_tasks ALTER COLUMN owner_id SET DEFAULT 1;
     END IF;
-    -- 0273 (the Lander's five tables), when this schema has them; same reason as 0011.
+    -- 0273 (the Lander's six tables), when this schema has them; same reason as 0011.
     IF to_regclass('public.lander_state') IS NOT NULL THEN
         ALTER TABLE public.lander_batches NO FORCE ROW LEVEL SECURITY;
         ALTER TABLE public.lander_batches DISABLE ROW LEVEL SECURITY;
@@ -372,6 +372,9 @@ BEGIN
         ALTER TABLE public.lander_events NO FORCE ROW LEVEL SECURITY;
         ALTER TABLE public.lander_events DISABLE ROW LEVEL SECURITY;
         ALTER TABLE public.lander_events ALTER COLUMN owner_id SET DEFAULT 1;
+        ALTER TABLE public.lander_standing NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.lander_standing DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.lander_standing ALTER COLUMN owner_id SET DEFAULT 1;
         ALTER TABLE public.lander_reviews NO FORCE ROW LEVEL SECURITY;
         ALTER TABLE public.lander_reviews DISABLE ROW LEVEL SECURITY;
         ALTER TABLE public.lander_reviews ALTER COLUMN owner_id SET DEFAULT 1;

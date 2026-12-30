@@ -40,6 +40,8 @@ type (
 	Verdict = landverdict.Verdict
 	Finding = landverdict.Finding
 	Claim   = landverdict.Claim
+	Answer  = landverdict.Answer
+	Cannot  = landverdict.Cannot
 )
 
 // ErrVerdict is an answer that is not a verdict: the change waits.

@@ -2,9 +2,12 @@ package lander
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -67,21 +70,50 @@ func Prepare(ctx context.Context, cfg Config, gh GitHub, r Request, now time.Tim
 	if err != nil {
 		return Change{}, fmt.Errorf("list the files of #%d: %w", r.PR, err)
 	}
-	msgs, err := gh.PRCommitMessages(ctx, r.PR)
+	commits, err := gh.PRCommits(ctx, r.PR)
 	if err != nil {
 		return Change{}, fmt.Errorf("read the commits of #%d: %w", r.PR, err)
+	}
+	var msgs []string
+	shas := []string{pr.HeadSHA}
+	for _, c := range commits {
+		msgs = append(msgs, c.Message)
+		if fullSHA.MatchString(c.SHA) && c.SHA != pr.HeadSHA {
+			shas = append(shas, c.SHA)
+		}
 	}
 	c := Change{PR: r.PR, HeadSHA: pr.HeadSHA, Title: clean(strings.ReplaceAll(pr.Title, "\n", " "), 300), AskedBy: clean(r.AskedBy, 200),
 		AskHost: r.AskHost, AskSession: r.AskSession, State: Waiting, WaitingOn: "The Lander has not looked at it yet.", Files: len(files), AskedAt: now}
 	if c.Title == "" {
 		c.Title = fmt.Sprintf("Change %d", r.PR)
 	}
-	c.Core = len(officership.SensitiveFiles(cfg.CorePaths, files)) > 0
+	c.Commits, c.Diff, c.Branch = shas, diffKey(files), clean(pr.HeadRef, 300)
+	c.GateFiles = officership.SensitiveFiles(cfg.GatePaths, files)
+	c.Core = len(c.GateFiles) > 0 || len(officership.SensitiveFiles(cfg.CorePaths, files)) > 0
 	for _, f := range files {
 		c.HasTests = c.HasTests || (f.Status != "removed" && isTest(f.Path))
 	}
 	c.RevertsPRs, c.RevertsSHAs = Reverts(pr.Title, pr.Body, msgs)
 	return c, nil
+}
+
+// diffKey names a whole diff by its content, "" for one GitHub does not show
+// all of: the same change under other commits (a rebase, a new branch) has the
+// same key.
+func diffKey(files []officership.File) string {
+	var lines []string
+	for _, f := range files {
+		if f.Patch == "" {
+			return ""
+		}
+		lines = append(lines, fmt.Sprintf("%q %q %q %q", f.Status, f.Previous, f.Path, f.Patch))
+	}
+	if len(lines) == 0 {
+		return ""
+	}
+	slices.Sort(lines)
+	sum := sha256.Sum256([]byte(strings.Join(lines, "\n")))
+	return hex.EncodeToString(sum[:])
 }
 
 // isTest reports whether a path is a test, by the names this kind of

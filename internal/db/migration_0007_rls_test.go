@@ -146,6 +146,7 @@ func writeEveryOwnedTable(ctx context.Context, pool *pgxpool.Pool, tag string) e
 		{`INSERT INTO lander_state (mode) VALUES ('shadow')`, func() []any { return nil }, nil},
 		{`INSERT INTO lander_batches (state, mode, base_sha, created_at, ended_at) VALUES ('dropped', 'shadow', repeat('a', 40), now(), now())`, func() []any { return nil }, nil},
 		{`INSERT INTO lander_changes (pr, head_sha, title, asked_at) VALUES (7, repeat('b', 40), $1, now()) RETURNING id`, func() []any { return []any{tag} }, &landerChange},
+		{`INSERT INTO lander_standing (pr, branch) VALUES (7, $1)`, func() []any { return []any{tag} }, nil},
 		{`INSERT INTO lander_reviews (change_id, vendor, head_sha, queued_at) VALUES ($1, 'codex', repeat('b', 40), now())`, func() []any { return []any{landerChange} }, nil},
 		{`INSERT INTO lander_events (kind, key, at) VALUES ('mode', $1, now())`, func() []any { return []any{"mode:" + tag} }, nil},
 		{`INSERT INTO officer_auto_restarts (officer, day, instance, restarts) VALUES ('draft:example-' || lower($1), current_date, 'officer-example-1', 1)`, func() []any { return []any{tag} }, nil},

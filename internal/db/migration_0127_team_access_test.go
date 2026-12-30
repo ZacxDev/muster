@@ -27,7 +27,7 @@ var ownedAfter0127 = []string{
 	"morning_reports",                    // 0161
 	"page_assets", "page_version_assets", // 0164
 	"host_jobs", "host_job_runs", // 0166
-	"lander_batches", "lander_changes", "lander_events", "lander_reviews", "lander_state", // 0273
+	"lander_batches", "lander_changes", "lander_events", "lander_reviews", "lander_standing", "lander_state", // 0273
 	"officer_pr_queue",                           // 0169
 	"officer_auto_restarts",                      // 0170
 	"plugin_server_users", "plugin_server_tasks", // 0172

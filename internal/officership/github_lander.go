@@ -158,12 +158,12 @@ func (g *REST) CommitDetail(ctx context.Context, sha string) (CommitDetail, erro
 	return c, nil
 }
 
-// PRCommitMessages is the message of every commit of pull request n (GitHub
-// lists at most 250).
-func (g *REST) PRCommitMessages(ctx context.Context, n int) ([]string, error) {
-	var out []string
+// PRCommits is every commit of pull request n (GitHub lists at most 250).
+func (g *REST) PRCommits(ctx context.Context, n int) ([]CommitDetail, error) {
+	var out []CommitDetail
 	for page := 1; page <= 3; page++ {
 		var r []struct {
+			SHA    string `json:"sha"`
 			Commit struct {
 				Message string `json:"message"`
 			} `json:"commit"`
@@ -173,7 +173,7 @@ func (g *REST) PRCommitMessages(ctx context.Context, n int) ([]string, error) {
 			return nil, err
 		}
 		for _, c := range r {
-			out = append(out, c.Commit.Message)
+			out = append(out, CommitDetail{SHA: c.SHA, Message: c.Commit.Message})
 		}
 		if len(r) < 100 {
 			break
@@ -269,17 +269,26 @@ func (g *REST) Rulesets(ctx context.Context) ([]Ruleset, error) {
 	return out, nil
 }
 
+// HoldComments is the comments that say /hold, a bot's never counted.
+func HoldComments(comments []Comment) []Comment {
+	var out []Comment
+	for _, c := range comments {
+		if c.AuthorType != "Bot" && holdRE.MatchString(c.Body) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 // HeldBy is who wrote a /hold on a pull request, "" for nobody: the one
 // reading of the hold comment, shared by the officers' merge gate and the
 // Lander.
 func HeldBy(comments []Comment) string {
-	for _, c := range comments {
-		if c.AuthorType != "Bot" && holdRE.MatchString(c.Body) {
-			if c.Author == "" {
-				return "someone" // a deleted account's comment has no author
-			}
-			return c.Author
+	for _, c := range HoldComments(comments) {
+		if c.Author == "" {
+			return "someone" // a deleted account's comment has no author
 		}
+		return c.Author
 	}
 	return ""
 }

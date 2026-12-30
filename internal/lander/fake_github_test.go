@@ -36,6 +36,11 @@ type fakeGitHub struct {
 	ci func(heads []string, attempt int) string
 	// The failures a test asks for.
 	errPR, errRuns, errRules, errMove, errMerge, errRef error
+	// onMerge runs before a merge, tamper changes the commit it made, and
+	// smuggled are files a merge changes that its pull request does not.
+	onMerge  func(branch string)
+	tamper   func(c *officership.CommitDetail)
+	smuggled []officership.File
 	// onMove runs inside the request that moves main, before it.
 	onMove func()
 	// lateMove makes the move happen and its answer an error.
@@ -193,8 +198,28 @@ func (g *fakeGitHub) PRComments(_ context.Context, n int) ([]officership.Comment
 	return g.comments[n], nil
 }
 
-func (g *fakeGitHub) PRCommitMessages(_ context.Context, n int) ([]string, error) {
-	return []string{g.commits[g.prs[n].HeadSHA].Message}, nil
+// PRCommits is the head and what it stands on, down to the first commit.
+func (g *fakeGitHub) PRCommits(_ context.Context, n int) ([]officership.CommitDetail, error) {
+	var out []officership.CommitDetail
+	for c := g.commits[g.prs[n].HeadSHA]; len(c.Parents) > 0; c = g.commits[c.Parents[0]] {
+		out = append(out, c)
+	}
+	return out, nil
+}
+
+func (g *fakeGitHub) Compare(_ context.Context, base, head string) (officership.Compare, error) {
+	c := g.commits[head]
+	if len(c.Parents) != 2 || c.Parents[0] != base {
+		return officership.Compare{}, errors.New("these tests compare only a merge with what it was made on")
+	}
+	var out officership.Compare
+	for n, pr := range g.prs {
+		if pr.HeadSHA == c.Parents[1] {
+			out.Files = append(out.Files, g.files[n]...)
+		}
+	}
+	out.Files = append(out.Files, g.smuggled...)
+	return out, nil
 }
 
 func (g *fakeGitHub) BranchSHA(_ context.Context, b string) (string, error) {
@@ -237,7 +262,15 @@ func (g *fakeGitHub) MergeInto(_ context.Context, base, head, msg string) (strin
 	if g.errMerge != nil {
 		return "", g.errMerge
 	}
+	if g.onMerge != nil {
+		g.onMerge(base)
+	}
 	sha := g.commit(msg, g.branches[base], head)
+	if g.tamper != nil {
+		c := g.commits[sha]
+		g.tamper(&c)
+		g.commits[sha] = c
+	}
 	g.branches[base] = sha
 	return sha, nil
 }

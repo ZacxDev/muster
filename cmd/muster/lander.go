@@ -233,14 +233,17 @@ func (q landerQueue) Claim(ctx context.Context, vendor string) (landverdict.Clai
 	return *out.Review, true, nil
 }
 
-func (q landerQueue) Finish(ctx context.Context, c landverdict.Claim, v *landverdict.Verdict, why string) error {
+func (q landerQueue) Finish(ctx context.Context, c landverdict.Claim, a landverdict.Answer) error {
 	path, err := expandPath(landerVerdictRoute, map[string]string{"id": strconv.FormatInt(c.ID, 10)})
 	if err != nil {
 		return err
 	}
-	body := map[string]string{"key": q.key, "lease": c.Lease, "why": why}
-	if v != nil {
-		b, err := json.Marshal(v)
+	body := map[string]any{"key": q.key, "lease": c.Lease, "why": a.Why}
+	if a.Cannot != nil {
+		body["cannot"] = a.Cannot
+	}
+	if a.Verdict != nil {
+		b, err := json.Marshal(a.Verdict)
 		if err != nil {
 			return err
 		}

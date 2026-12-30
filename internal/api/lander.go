@@ -38,14 +38,17 @@ import (
 //	POST /api/lander/reviews/claim          a review run takes the next review
 //	POST /api/lander/reviews/{id}/verdict   and answers it
 //	GET  /lander, POST /lander/do           the owner's page (lander_page.go)
+//	POST /lander/allow                      its buttons that let something through
 //
 // 🔴 IT BELONGS TO THE OPERATOR (user 1), whose repository it lands on; anyone
 // else gets 404 on every route.
 //
 // 🔴 A TOKEN CAN ONLY SLOW IT DOWN. Asking, holding and stopping are open to
-// the operator's own tokens, which agents hold too. Starting it, letting a
-// held change go, overruling a reviewer and confirming the protecting rule are
-// the browser's alone (POST /lander/do: a session and the same-origin check).
+// the operator's own tokens, which agents hold too, and a stop made with one is
+// told to the owner at once. Starting it, letting a held change go, overruling
+// a reviewer, allowing a change to the checks and confirming the protecting
+// rule are the browser's alone, after a fresh sign-in (POST /lander/allow,
+// landerAllowGate): an agent that drives the signed-in browser has none.
 //
 // 🔴 A REVIEW NEEDS ITS OWN KEY besides the token (MUSTER_LANDER_REVIEW_KEY), so
 // a session holding the operator's token cannot answer a review of its own
@@ -77,6 +80,8 @@ type landerRuntime struct {
 	store  *lander.PG
 	engine *lander.Engine
 	now    func() time.Time
+	// kick asks RunLander for a pass now, for news that is not to wait.
+	kick chan struct{}
 }
 
 // EnableLander turns the Lander on over store.
@@ -95,7 +100,7 @@ func (s *Server) EnableLander(cfg LanderConfig, store *lander.PG) error {
 		gh = &officership.REST{Base: strings.TrimRight(github.APIBaseURL(), "/"), Repo: cfg.Repo,
 			Token: func(ctx context.Context) (string, error) { return app.OwnToken(ctx, cfg.Repo) }, Slug: app.Slug, Created: app.CreatedAt}
 	}
-	rt := &landerRuntime{cfg: cfg, gh: gh, store: store, now: time.Now}
+	rt := &landerRuntime{cfg: cfg, gh: gh, store: store, now: time.Now, kick: make(chan struct{}, 1)}
 	rt.engine = &lander.Engine{Cfg: cfg.Config, GH: gh, Store: store, Tell: landerVoice{s}, Holder: landerHolder(), Now: func() time.Time { return rt.now() },
 		Logf: s.logger.Printf, Publish: s.publishScoreboard}
 	s.lander = rt
@@ -130,6 +135,7 @@ func (s *Server) RunLander(ctx context.Context, interval time.Duration) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		case <-s.lander.kick:
 		}
 	}
 }
@@ -200,6 +206,8 @@ func landerOutcomeLine(outcome string, pr int) string {
 		return "the Lander did not land " + n + ": a reviewer found a problem." + why + again
 	case "rejected-" + lander.KindConflict:
 		return "the Lander did not land " + n + ": it conflicts with the main branch. Merge that into it, push, and call land_request again."
+	case "rejected-" + lander.KindSize:
+		return "the Lander did not land " + n + ": it is too large to be reviewed. Split it into smaller pull requests and ask for each."
 	case "rejected-" + lander.KindOwner:
 		return "you turned " + n + " down, which this session asked the Lander to land."
 	}
@@ -276,6 +284,7 @@ type landerChange struct {
 	CheckURL  string         `json:"failed_check_url,omitempty"`
 	Held      bool           `json:"held"`
 	Alone     bool           `json:"lands_alone"`
+	Checks    []string       `json:"changes_the_checks,omitempty"`
 	Round     int            `json:"review_round"`
 	AskedBy   string         `json:"asked_by"`
 	AskedAt   time.Time      `json:"asked_at"`
@@ -285,7 +294,7 @@ type landerChange struct {
 
 func landerChangeOf(c lander.Change, rs []lander.Review) landerChange {
 	out := landerChange{PR: c.PR, SHA: c.HeadSHA, Title: c.Title, State: string(c.State), WaitingOn: c.WaitingOn, Reason: c.Reason, Check: c.CheckName, CheckURL: c.CheckURL,
-		Held: c.Held, Alone: c.Core, Round: c.Round, AskedBy: c.AskedBy, AskedAt: c.AskedAt, Reviews: []landerReview{}}
+		Held: c.Held, Alone: c.Core, Checks: c.GateFiles, Round: c.Round, AskedBy: c.AskedBy, AskedAt: c.AskedAt, Reviews: []landerReview{}}
 	if !c.EndedAt.IsZero() {
 		out.EndedAt = &c.EndedAt
 	}
@@ -401,6 +410,7 @@ func (s *Server) registerLanderRoutes(mux Mux) {
 	mux.HandleFunc("POST /api/lander/reviews/{id}/verdict", h(s.handleLanderVerdict))
 	mux.HandleFunc("GET "+landerPath, s.requireSession(s.handleLanderPage))
 	mux.HandleFunc("POST "+landerPath+"/do", s.requireOperatorWrite(s.handleLanderDo))
+	mux.HandleFunc(landerAllowGate.route, s.requireOperatorWrite(s.requireFreshSignIn(s.handleLanderAllow, landerAllowGate)))
 }
 
 // requireLander answers 404 while the Lander is off, and to everyone but the
@@ -490,11 +500,15 @@ func (s *Server) handleLanderHold(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleLanderStop(w http.ResponseWriter, r *http.Request) {
-	if err := s.lander.store.SetMode(r.Context(), lander.ModeOff, s.lander.now()); err != nil {
+	if err := s.lander.store.SetMode(r.Context(), lander.ModeOff, s.lander.cfg.Mode, "with an access key", s.lander.now()); err != nil {
 		s.answerLanderErr(w, "stop", err)
 		return
 	}
 	s.logger.Printf("lander: STOPPED through the API")
+	select {
+	case s.lander.kick <- struct{}{}: // its owner is told now
+	default: // a pass is asked for already
+	}
 	s.writeJSON(w, http.StatusOK, map[string]any{"mode": lander.ModeOff})
 }
 
@@ -542,12 +556,19 @@ func (s *Server) handleLanderVerdict(w http.ResponseWriter, r *http.Request) {
 		// none, and Why says why.
 		Verdict string `json:"verdict"`
 		Why     string `json:"why"`
+		// Cannot is why no reviewer can judge the change.
+		Cannot *lander.Cannot `json:"cannot"`
 	}
 	if !s.decodeAdmin(w, r, &in) || !s.landerReviewKey(w, in.Key) {
 		return
 	}
 	var v *lander.Verdict
-	if in.Verdict != "" {
+	if in.Cannot != nil {
+		if in.Verdict != "" || !in.Cannot.Valid() {
+			s.writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": "that is no reason a change cannot be reviewed"})
+			return
+		}
+	} else if in.Verdict != "" {
 		// 🔴 READ AGAIN HERE: the host's reading is not taken on its word, and
 		// one that is no verdict is recorded as that.
 		if got, err := lander.ParseVerdict([]byte(in.Verdict)); err == nil {
@@ -558,7 +579,7 @@ func (s *Server) handleLanderVerdict(w http.ResponseWriter, r *http.Request) {
 	} else if in.Why == "" {
 		in.Why = "it gave no verdict and no reason"
 	}
-	if err := s.lander.store.FinishReview(r.Context(), id, in.Lease, v, in.Why, s.lander.now()); err != nil {
+	if err := s.lander.store.FinishReview(r.Context(), id, in.Lease, lander.Answer{Verdict: v, Cannot: in.Cannot, Why: in.Why}, s.lander.now()); err != nil {
 		s.answerLanderErr(w, "record a review", err)
 		return
 	}

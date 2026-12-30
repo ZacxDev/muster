@@ -164,7 +164,7 @@ var personalOwned = []string{
 	// owner's personal pages, so a team host's jobs are refused.
 	"host_jobs", "host_job_runs",
 	// 0273: the Lander's queue, reviews and events; a team has no Lander.
-	"lander_batches", "lander_changes", "lander_events", "lander_reviews", "lander_state",
+	"lander_batches", "lander_changes", "lander_events", "lander_reviews", "lander_standing", "lander_state",
 	// 0170: an officer's auto-restart record; only its owner's loop writes it.
 	"officer_auto_restarts",
 	// 0177: the lines owed to a mirrored session for its owner's decisions;

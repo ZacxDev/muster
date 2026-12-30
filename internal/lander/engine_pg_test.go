@@ -67,6 +67,8 @@ func newWorld(t *testing.T, mode lander.Mode) *world {
 		ctx: authz.WithPrincipal(ctx, authz.Principal{UserID: id, Role: authz.RoleMember, Via: authz.ViaSession})}
 	w.eng = w.engine("a", mode)
 	w.tick() // the first look at main
+	w.confirmRule()
+	w.told.owner = nil // that there is a rule to confirm
 	return w
 }
 
@@ -74,6 +76,28 @@ func (w *world) engine(holder string, mode lander.Mode) *lander.Engine {
 	return &lander.Engine{Cfg: lander.Config{Repo: testRepo, Base: "main", AppID: appID, Workflow: workflow, RequiredJobs: []string{gateJob},
 		CorePaths: []string{"internal/auth/"}, Mode: mode}, GH: w.gh, Store: w.pg, Tell: w.told, Holder: holder, Now: func() time.Time { return w.now },
 		Logf: w.t.Logf}
+}
+
+func (w *world) confirmRule() {
+	w.t.Helper()
+	st, err := w.pg.State(w.ctx)
+	if err == nil {
+		err = w.pg.ConfirmRule(w.ctx, st.RuleNow)
+	}
+	if err != nil {
+		w.t.Fatal(err)
+	}
+}
+
+// toldOf is how many notices of a kind the owner had.
+func (w *world) toldOf(kind string) int {
+	n := 0
+	for _, e := range w.told.owner {
+		if e.Kind == kind {
+			n++
+		}
+	}
+	return n
 }
 
 func (w *world) tick() {
@@ -116,7 +140,7 @@ func (w *world) review(vendor string, v *lander.Verdict, why string) int {
 			return n
 		}
 		n++
-		if err := w.pg.FinishReview(w.ctx, c.ID, c.Lease, v, why, w.now); err != nil {
+		if err := w.pg.FinishReview(w.ctx, c.ID, c.Lease, lander.Answer{Verdict: v, Why: why}, w.now); err != nil {
 			w.t.Fatal(err)
 		}
 	}
@@ -474,7 +498,7 @@ func TestAHoldStopsALandingUntilTheLastMoment(t *testing.T) {
 		w := newWorld(t, lander.ModeOn)
 		w.ready(1)
 		w.tick()
-		w.gh.comments[1] = []officership.Comment{{Author: "someone", AuthorType: "User", Body: "/hold please"}}
+		w.gh.comments[1] = []officership.Comment{{Key: "issues/1", Author: "someone", AuthorType: "User", Body: "/hold please"}}
 		w.gh.finishCI()
 		w.tick()
 		w.want(1, lander.Waiting)
@@ -517,7 +541,7 @@ func TestTheStopSwitchStopsATestedBatch(t *testing.T) {
 	w.ready(1)
 	w.tick()
 	b := w.active()
-	if err := w.pg.SetMode(w.ctx, lander.ModeOff, w.now); err != nil {
+	if err := w.pg.SetMode(w.ctx, lander.ModeOff, lander.ModeOn, "", w.now); err != nil {
 		t.Fatal(err)
 	}
 	_, l, _, err := w.pg.Lead(w.ctx, "a", w.now, time.Minute)
@@ -553,9 +577,12 @@ func TestACrashAroundTheMove(t *testing.T) {
 		}
 		// The process that comes back reads everything again: a red answer
 		// now stops it.
+		w.gh.ci = func([]string, int) string { return "failure" }
 		w.gh.batchRun().finish("failure")
-		w.gh.batchRun().Attempt = 2
-		w.tick()
+		for range 3 {
+			w.tick()
+			w.gh.finishCI()
+		}
 		if w.gh.moves != 0 {
 			t.Fatal("it landed on what it remembered")
 		}

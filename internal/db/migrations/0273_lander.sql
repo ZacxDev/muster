@@ -13,6 +13,10 @@
 --       is serial, whatever a restart or a second replica does.
 --       move_sent_at is written before main is moved: a batch without it never
 --       landed.
+--   lander_standing  what holds for a PULL REQUEST whatever it is asked again
+--       as: the owner's hold, their refusal, and how many reviews in a row
+--       blocked it. Its commits, diffs and branch are how the same work under
+--       another number is recognised. 🔴 Only the owner's page clears any of it.
 --   lander_reviews  one vendor's verdict on one change. A running one is held
 --       by a lease whose secret is stored hashed.
 --   lander_events   what the owner is told and the scoreboard counts, once per
@@ -39,7 +43,7 @@
 --   DELETE FROM public.session_wakes WHERE kind = 'change_outcome';
 -- Then roll the image back, restore 0191's session_wakes_kind_check and 0202's
 -- session_wakes_subject (re-run those statements of the two files), and
---   DROP TABLE public.lander_reviews, public.lander_changes, public.lander_batches, public.lander_events, public.lander_state;
+--   DROP TABLE public.lander_reviews, public.lander_standing, public.lander_changes, public.lander_batches, public.lander_events, public.lander_state;
 --   DELETE FROM schema_migrations WHERE version = 273;
 
 SET LOCAL lock_timeout = '3s';
@@ -59,6 +63,7 @@ CREATE TABLE IF NOT EXISTS public.lander_state (
     rule_pin      TEXT        NOT NULL DEFAULT '' CHECK (char_length(rule_pin) <= 64),
     rule_now      TEXT        NOT NULL DEFAULT '' CHECK (char_length(rule_now) <= 64),
     rule_why      TEXT        NOT NULL DEFAULT '' CHECK (char_length(rule_why) <= 500),
+    rule_hidden   BOOLEAN     NOT NULL DEFAULT false,
     rule_since    TIMESTAMPTZ,
     rule_read_at  TIMESTAMPTZ,
     page_id       BIGINT      CHECK (page_id > 0),
@@ -82,6 +87,7 @@ CREATE TABLE IF NOT EXISTS public.lander_batches (
     run_id        BIGINT      NOT NULL DEFAULT 0,
     run_url       TEXT        NOT NULL DEFAULT '' CHECK (char_length(run_url) <= 500),
     rerun_at      TIMESTAMPTZ,
+    rerun_asked   BOOLEAN     NOT NULL DEFAULT false,
     suspects      TEXT[]      NOT NULL DEFAULT '{}',
     flaky         TEXT[]      NOT NULL DEFAULT '{}',
     detail        TEXT        NOT NULL DEFAULT '' CHECK (char_length(detail) <= 2000),
@@ -112,19 +118,21 @@ CREATE TABLE IF NOT EXISTS public.lander_changes (
     ask_session    TEXT        NOT NULL DEFAULT '' CHECK (char_length(ask_session) <= 200),
     state          TEXT        NOT NULL DEFAULT 'waiting'
                    CHECK (state IN ('waiting', 'in_batch', 'needs_owner', 'landed', 'would_land', 'rejected', 'moved', 'gone')),
-    kind           TEXT        NOT NULL DEFAULT '' CHECK (kind IN ('', 'checks', 'review', 'conflict', 'owner', 'unclear')),
+    kind           TEXT        NOT NULL DEFAULT '' CHECK (kind IN ('', 'checks', 'review', 'conflict', 'owner', 'unclear', 'gate', 'unseen', 'size')),
     reason         TEXT        NOT NULL DEFAULT '' CHECK (char_length(reason) <= 1000),
     check_name     TEXT        NOT NULL DEFAULT '' CHECK (char_length(check_name) <= 300),
     check_url      TEXT        NOT NULL DEFAULT '' CHECK (char_length(check_url) <= 500),
     waiting_on     TEXT        NOT NULL DEFAULT '' CHECK (char_length(waiting_on) <= 500),
     held           BOOLEAN     NOT NULL DEFAULT false,
     core           BOOLEAN     NOT NULL DEFAULT false,
+    gate_files     TEXT[]      NOT NULL DEFAULT '{}',
+    gate_allowed   BOOLEAN     NOT NULL DEFAULT false,
     has_tests      BOOLEAN     NOT NULL DEFAULT false,
     files          INTEGER     NOT NULL DEFAULT 0 CHECK (files >= 0),
     blocked        BOOLEAN     NOT NULL DEFAULT false,
     round          INTEGER     NOT NULL DEFAULT 1 CHECK (round >= 1),
     owner_allowed  BOOLEAN     NOT NULL DEFAULT false,
-    owner_decision TEXT        NOT NULL DEFAULT '' CHECK (owner_decision IN ('', 'allow', 'again', 'turn_down')),
+    owner_decision TEXT        NOT NULL DEFAULT '' CHECK (owner_decision IN ('', 'allow', 'again', 'turn_down', 'allow_gate')),
     unclear        INTEGER     NOT NULL DEFAULT 0 CHECK (unclear >= 0),
     batch_id       BIGINT,
     pos            INTEGER     NOT NULL DEFAULT 0 CHECK (pos BETWEEN 0 AND 3),
@@ -144,6 +152,24 @@ CREATE TABLE IF NOT EXISTS public.lander_changes (
 CREATE UNIQUE INDEX IF NOT EXISTS lander_changes_one_live
     ON public.lander_changes (owner_id, pr) WHERE state IN ('waiting', 'in_batch', 'needs_owner');
 CREATE INDEX IF NOT EXISTS lander_changes_ended_at ON public.lander_changes (owner_id, ended_at DESC);
+
+CREATE TABLE IF NOT EXISTS public.lander_standing (
+    id           BIGINT      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    owner_id     BIGINT      NOT NULL
+                 DEFAULT nullif(current_setting('muster.uid', true), '')::bigint
+                 REFERENCES public.users (id) ON DELETE CASCADE,
+    pr           INTEGER     NOT NULL CHECK (pr BETWEEN 1 AND 100000),
+    held         BOOLEAN     NOT NULL DEFAULT false,
+    refused      BOOLEAN     NOT NULL DEFAULT false,
+    rounds       INTEGER     NOT NULL DEFAULT 0 CHECK (rounds >= 0),
+    -- the /hold comments seen on GitHub, and those the owner let go
+    hold_seen    TEXT[]      NOT NULL DEFAULT '{}',
+    hold_lifted  TEXT[]      NOT NULL DEFAULT '{}',
+    branch       TEXT        NOT NULL DEFAULT '' CHECK (char_length(branch) <= 300),
+    commits      TEXT[]      NOT NULL DEFAULT '{}',
+    diffs        TEXT[]      NOT NULL DEFAULT '{}',
+    CONSTRAINT lander_standing_one UNIQUE (owner_id, pr)
+);
 
 CREATE TABLE IF NOT EXISTS public.lander_reviews (
     id           BIGINT      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -175,7 +201,7 @@ CREATE TABLE IF NOT EXISTS public.lander_events (
     owner_id    BIGINT      NOT NULL
                 DEFAULT nullif(current_setting('muster.uid', true), '')::bigint
                 REFERENCES public.users (id) ON DELETE CASCADE,
-    kind        TEXT        NOT NULL CHECK (kind IN ('direct', 'rule', 'refused', 'mode', 'review', 'owner')),
+    kind        TEXT        NOT NULL CHECK (kind IN ('direct', 'rule', 'refused', 'mode', 'review', 'owner', 'rerun', 'hold')),
     key         TEXT        NOT NULL CHECK (char_length(key) BETWEEN 1 AND 200),
     text        TEXT        NOT NULL DEFAULT '' CHECK (char_length(text) <= 2000),
     count       INTEGER     NOT NULL DEFAULT 1 CHECK (count >= 0),
@@ -192,13 +218,14 @@ CREATE TABLE IF NOT EXISTS public.lander_events (
 ALTER TABLE public.lander_state   ALTER COLUMN owner_id SET DEFAULT nullif(current_setting('muster.uid', true), '')::bigint;
 ALTER TABLE public.lander_batches ALTER COLUMN owner_id SET DEFAULT nullif(current_setting('muster.uid', true), '')::bigint;
 ALTER TABLE public.lander_changes ALTER COLUMN owner_id SET DEFAULT nullif(current_setting('muster.uid', true), '')::bigint;
+ALTER TABLE public.lander_standing ALTER COLUMN owner_id SET DEFAULT nullif(current_setting('muster.uid', true), '')::bigint;
 ALTER TABLE public.lander_reviews ALTER COLUMN owner_id SET DEFAULT nullif(current_setting('muster.uid', true), '')::bigint;
 ALTER TABLE public.lander_events  ALTER COLUMN owner_id SET DEFAULT nullif(current_setting('muster.uid', true), '')::bigint;
 
 DO $rls$
 DECLARE t TEXT;
 BEGIN
-    FOREACH t IN ARRAY ARRAY['lander_state', 'lander_batches', 'lander_changes', 'lander_reviews', 'lander_events'] LOOP
+    FOREACH t IN ARRAY ARRAY['lander_state', 'lander_batches', 'lander_changes', 'lander_standing', 'lander_reviews', 'lander_events'] LOOP
         EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t);
         EXECUTE format('ALTER TABLE public.%I FORCE ROW LEVEL SECURITY', t);
         EXECUTE format('DROP POLICY IF EXISTS owner_isolation ON public.%I', t);

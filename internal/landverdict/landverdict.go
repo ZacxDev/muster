@@ -29,6 +29,42 @@ const (
 	Block   = "block"
 )
 
+// Why a change cannot be reviewed at all (Cannot.Kind).
+const (
+	// Unseen: something in it cannot be shown to a reviewer in full as text.
+	Unseen = "unseen"
+	// TooLarge: nobody could say it was read.
+	TooLarge = "size"
+)
+
+// Cannot is a change no reviewer can judge, said at once and never as a
+// reviewer that did not answer. Files names what cannot be shown, each with
+// why.
+type Cannot struct {
+	Kind  string   `json:"kind"`
+	Files []string `json:"files,omitempty"`
+}
+
+func (c *Cannot) Error() string {
+	if c.Kind == TooLarge {
+		return "the change is too large to be reviewed: split it"
+	}
+	return "it holds what cannot be shown to a reviewer as text: " + strings.Join(c.Files, "; ")
+}
+
+// Valid reports whether c is one of the two.
+func (c *Cannot) Valid() bool {
+	return c.Kind == TooLarge || (c.Kind == Unseen && len(c.Files) > 0)
+}
+
+// Answer is what a run says of a review it claimed: a verdict, that the change
+// cannot be reviewed, or (both nil) why it has none.
+type Answer struct {
+	Verdict *Verdict
+	Cannot  *Cannot
+	Why     string
+}
+
 // Lease is how long a claimed review may take before another run may claim it.
 const Lease = 45 * time.Minute
 

@@ -483,6 +483,7 @@ POST /flows/requests/{id}/deny
 POST /flows/runner-tokens
 POST /flows/runner-tokens/{id}/revoke
 POST /invite
+POST /lander/allow
 POST /lander/do
 POST /llm/v1/messages
 POST /llm/v1/responses

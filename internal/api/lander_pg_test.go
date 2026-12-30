@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"github.com/ZacxDev/muster/internal/officership"
 	"github.com/ZacxDev/muster/internal/pages"
 	"github.com/ZacxDev/muster/internal/sessionwake"
+	"github.com/ZacxDev/muster/internal/stepup"
 )
 
 // THE LANDER'S DOORS (lander.go, lander_tools.go, lander_page.go) over a real
@@ -44,13 +46,15 @@ func (g *landerGitHub) PR(_ context.Context, n int) (officership.PR, error) {
 func (g *landerGitHub) PRFiles(context.Context, int) ([]officership.File, error) {
 	return []officership.File{{Path: "a_test.go", Status: "added"}}, nil
 }
-func (g *landerGitHub) PRCommitMessages(context.Context, int) ([]string, error) { return nil, nil }
+func (g *landerGitHub) PRCommits(context.Context, int) ([]officership.CommitDetail, error) {
+	return nil, nil
+}
 
 func withLander(t *testing.T, s *Server, pool *pgxpool.Pool) *landerGitHub {
 	t.Helper()
 	gh := &landerGitHub{pr: officership.PR{Number: 7, State: "open", Title: "Make it faster", HeadSHA: landerTestHead, HeadRef: "topic", HeadRepo: "acme/widgets", BaseRef: "main", BaseRepo: "acme/widgets"}}
 	clean := func() {
-		for _, q := range []string{"lander_reviews", "lander_changes", "lander_batches", "lander_events", "lander_state"} {
+		for _, q := range []string{"lander_reviews", "lander_standing", "lander_changes", "lander_batches", "lander_events", "lander_state"} {
 			if _, err := pool.Exec(authz.System(context.Background()), `DELETE FROM `+q+` WHERE owner_id = 1`); err != nil {
 				t.Error(err)
 			}
@@ -111,6 +115,7 @@ func TestTheLanderIsItsOwnersAlone(t *testing.T) {
 		{"POST", "/api/lander/reviews/1/verdict", f.srv.requireLander(f.srv.handleLanderVerdict)},
 		{"GET", landerPath, f.srv.handleLanderPage},
 		{"POST", landerPath + "/do", f.srv.handleLanderDo},
+		{"POST", landerPath + "/allow", f.srv.handleLanderAllow},
 	} {
 		if code := serve(f.member, x.method, x.path, x.h); code != http.StatusNotFound {
 			t.Errorf("%s %s as someone else: %d, want 404", x.method, x.path, code)
@@ -215,7 +220,103 @@ func TestASessionAsksAndReadsWhy(t *testing.T) {
 func (f *attnFixture) landerDo(t *testing.T, v url.Values) *httptest.ResponseRecorder {
 	t.Helper()
 	body, hdr := form(v)
-	return f.call(t, "POST", landerPath+"/do", body, merge(f.operator(), hdr))
+	return f.call(t, "POST", landerDoor(v), body, merge(f.operator(), hdr))
+}
+
+// landerDoor is where the page sends button v.
+func landerDoor(v url.Values) string {
+	if strings.Contains(landerButton("x", v.Get("do")), `action="/lander/allow"`) {
+		return "/lander/allow"
+	}
+	return "/lander/do"
+}
+
+// TestLettingAnythingThroughNeedsAFreshSignIn: an agent that drives the
+// signed-in browser can slow the Lander down and nothing else. Each button that
+// lets something through is refused on a stale sign-in, with the page and its
+// dialog, and is not taken at the other door either.
+func TestLettingAnythingThroughNeedsAFreshSignIn(t *testing.T) {
+	f, _, _, _ := newLanderFixture(t)
+	if code, _ := f.landerAPI(t, "POST", "/api/lander/changes", map[string]any{"pr": 7}); code != http.StatusCreated {
+		t.Fatal(code)
+	}
+	store := f.srv.lander.store
+	c, err := store.Latest(asUser(1), 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Hold(asUser(1), c.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	id := strconv.FormatInt(c.ID, 10)
+	f.srv.stepUpClock = func() time.Time { return time.Now().Add(stepup.Window() + time.Minute) }
+	press := func(path, do string) *httptest.ResponseRecorder {
+		body, hdr := form(url.Values{"do": {do}, "id": {id}})
+		return f.call(t, "POST", path, body, merge(f.operator(), hdr))
+	}
+	for _, do := range []string{"start", "release", "allow", "again", "allow_gate", "confirm-rule"} {
+		w := press("/lander/allow", do)
+		if w.Code != http.StatusForbidden || w.Header().Get("X-Muster-Step-Up") == "" || !says(w.Body.String(), LanderStepUp) || !strings.Contains(w.Body.String(), "window.musterStepUpForms") {
+			t.Errorf("%s on a stale sign-in: %d", do, w.Code)
+		}
+		if w := press("/lander/do", do); w.Code != http.StatusBadRequest {
+			t.Errorf("%s at the door without the sign-in: %d", do, w.Code)
+		}
+		if b := landerButton("x", do); !strings.Contains(b, `action="/lander/allow"`) || !strings.Contains(b, "data-step-up-form") {
+			t.Errorf("%s: its button does not ask for the sign-in: %s", do, b)
+		}
+	}
+	st, err := store.State(asUser(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, _ = store.Latest(asUser(1), 7); !c.Held || st.Mode(lander.ModeShadow) != lander.ModeShadow {
+		t.Fatal("it was let through")
+	}
+	// What slows it down needs none.
+	for _, do := range []string{"hold", "practise", "stop", "withdraw"} {
+		if w := press("/lander/do", do); w.Code != http.StatusSeeOther || strings.Contains(w.Header().Get("Location"), "said") {
+			t.Errorf("%s: %d %s", do, w.Code, w.Header().Get("Location"))
+		}
+	}
+	f.srv.stepUpClock = nil
+	if w := press("/lander/allow", "start"); w.Code != http.StatusSeeOther {
+		t.Fatalf("start on a fresh sign-in: %d", w.Code)
+	}
+}
+
+// TestAStopWithATokenIsToldAtOnce, not at the next pass.
+func TestAStopWithATokenIsToldAtOnce(t *testing.T) {
+	f, _, _, _ := newLanderFixture(t)
+	if code, _ := f.landerAPI(t, "POST", "/api/lander/stop", nil); code != http.StatusOK {
+		t.Fatal(code)
+	}
+	select {
+	case <-f.srv.lander.kick:
+	default:
+		t.Fatal("no pass was asked for")
+	}
+	_, es, _, err := f.srv.lander.store.Report(asUser(1), time.Now().Add(time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+	told := false
+	for _, e := range es {
+		told = told || e.Kind == lander.EventMode && e.Tell && strings.Contains(e.Text, "with an access key")
+	}
+	if !told {
+		t.Fatalf("no notice of the stop: %+v", es)
+	}
+}
+
+// TestACannotIsTakenOnlyAsOneOfTheTwo.
+func TestACannotIsTakenOnlyAsOneOfTheTwo(t *testing.T) {
+	f, _, _, _ := newLanderFixture(t)
+	for _, bad := range []any{map[string]any{"kind": "approve"}, map[string]any{"kind": "unseen"}} {
+		if code, _ := f.landerAPI(t, "POST", "/api/lander/reviews/1/verdict", map[string]any{"key": landerTestKey, "lease": "l", "cannot": bad}); code != http.StatusUnprocessableEntity {
+			t.Errorf("%v: %d", bad, code)
+		}
+	}
 }
 
 // TestOnlyThePageLetsAnythingThrough: a token stops and holds; starting and
@@ -248,12 +349,12 @@ func TestOnlyThePageLetsAnythingThrough(t *testing.T) {
 	id := strconv.FormatInt(change().ID, 10)
 	for _, v := range []url.Values{{"do": {landerDoStart}}, {"do": {landerDoRelease}, "id": {id}}} {
 		body, hdr := form(v)
-		if w := f.call(t, "POST", landerPath+"/do", body, merge(hdr, map[string]string{"X-Muster-Token": connTestHookToken})); w.Code < 300 {
+		if w := f.call(t, "POST", landerDoor(v), body, merge(hdr, map[string]string{"X-Muster-Token": connTestHookToken})); w.Code < 300 {
 			t.Fatalf("a token pressed %v: %d", v, w.Code)
 		}
 		body, _ = form(v)
 		cross := merge(merge(f.operator(), hdr), map[string]string{"Origin": "https://elsewhere.example"})
-		if w := f.call(t, "POST", landerPath+"/do", body, cross); w.Code < 400 {
+		if w := f.call(t, "POST", landerDoor(v), body, cross); w.Code < 400 {
 			t.Fatalf("another site pressed %v: %d", v, w.Code)
 		}
 	}
@@ -289,7 +390,16 @@ func TestTheLandersPageIsPlain(t *testing.T) {
 		live: []lander.Change{mk(1, lander.InBatch, nil), mk(2, lander.Waiting, func(c *lander.Change) { c.WaitingOn = "Two reviewers are reading it." }),
 			mk(3, lander.NeedsOwner, func(c *lander.Change) { c.Kind, c.Reason = lander.KindReview, "A reviewer found a problem again." }),
 			mk(4, lander.NeedsOwner, func(c *lander.Change) { c.Kind, c.Reason = lander.KindUnclear, "Its tests gave no clear answer." }),
-			mk(5, lander.Waiting, func(c *lander.Change) { c.Held, c.WaitingOn = true, "You put it on hold." })},
+			mk(5, lander.Waiting, func(c *lander.Change) { c.Held, c.WaitingOn = true, "You put it on hold." }),
+			mk(8, lander.NeedsOwner, func(c *lander.Change) {
+				c.Kind, c.Reason, c.GateFiles = lander.KindGate, "It changes the checks that every change has to pass, so it needs your yes as well.", []string{"internal/gate.yml"}
+			}),
+			mk(9, lander.NeedsOwner, func(c *lander.Change) {
+				c.Kind, c.Reason = lander.KindUnseen, "The reviewers cannot be shown all of it: internal/tool (it is not text)"
+			}),
+			mk(10, lander.NeedsOwner, func(c *lander.Change) {
+				c.Kind, c.Reason = lander.KindOwner, "You turned this down before, and it was asked for again."
+			})},
 		recent: []lander.Change{mk(6, lander.Landed, nil), mk(7, lander.Rejected, func(c *lander.Change) {
 			c.Reason, c.CheckName, c.CheckURL = "A test failed.", "test (postgres, shard 3)", "https://example.test/job"
 		})}}
@@ -312,13 +422,16 @@ func TestTheLandersPageIsPlain(t *testing.T) {
 	}
 	noJargonInTopLayer(t, "the Lander's page", markup)
 	for id, want := range map[string][]string{
-		"1": {"together with the others", `value="hold"`},
-		"2": {"Two reviewers are reading it.", `value="hold"`},
-		"3": {"Land it anyway", "Check it again", "Turn it down"},
-		"4": {"Check it again", "Turn it down"},
-		"5": {"Let it go on", "Take it out"},
-		"6": {"Landed 3 hours ago."},
-		"7": {"A test failed. (3 hours ago)"},
+		"1":  {"together with the others", `value="hold"`},
+		"2":  {"Two reviewers are reading it.", `value="hold"`},
+		"3":  {"Land it anyway", "Check it again", "Turn it down"},
+		"4":  {"Check it again", "Turn it down"},
+		"5":  {"Let it go on", "Take it out"},
+		"8":  {"Yes, it may change the checks", "Turn it down"},
+		"9":  {"Part of it cannot be shown", "Land it anyway", "Turn it down"},
+		"10": {"Check it again", "Turn it down"},
+		"6":  {"Landed 3 hours ago."},
+		"7":  {"A test failed. (3 hours ago)"},
 	} {
 		_, row, ok := strings.Cut(top, `data-lander-change="`+id+`"`)
 		if !ok {
@@ -330,8 +443,16 @@ func TestTheLandersPageIsPlain(t *testing.T) {
 				t.Errorf("change %s does not say %q", id, w)
 			}
 		}
-		if id == "4" && strings.Contains(row, "Land it anyway") {
-			t.Error("a change whose tests gave no answer may be landed anyway")
+		if slices.Contains([]string{"4", "8", "10"}, id) && strings.Contains(row, "Land it anyway") {
+			t.Errorf("change %s may be landed anyway", id)
+		}
+	}
+	// The first rule is the owner's to confirm, told what could not be read.
+	first := landerPageHTML(landerView{Mode: lander.ModeOn, Rule: lander.RuleUnconfirmed, state: lander.State{RuleNow: "f00d", RuleHidden: true}}, "", now)
+	noJargonInTopLayer(t, "the Lander's page, before the rule is confirmed", first)
+	for _, want := range []string{"You have not confirmed the rule", "could not read one part of it: who else may pass it", `value="confirm-rule"`, "Bypass list"} {
+		if !strings.Contains(first, want) {
+			t.Errorf("the unconfirmed rule does not say %q", want)
 		}
 	}
 	for m, want := range map[lander.Mode]string{lander.ModeOff: "Start landing", lander.ModeShadow: "Start landing", lander.ModeOn: "Stop"} {
@@ -434,7 +555,7 @@ func TestTheSessionThatAskedIsTold(t *testing.T) {
 	seen := map[string]bool{}
 	for _, c := range []lander.Change{{State: lander.Landed}, {State: lander.WouldLand}, {State: lander.Moved}, {State: lander.Gone}, {State: lander.NeedsOwner},
 		{State: lander.Rejected, Kind: lander.KindChecks}, {State: lander.Rejected, Kind: lander.KindReview}, {State: lander.Rejected, Kind: lander.KindConflict},
-		{State: lander.Rejected, Kind: lander.KindOwner}} {
+		{State: lander.Rejected, Kind: lander.KindOwner}, {State: lander.Rejected, Kind: lander.KindSize}} {
 		line := landerOutcomeLine(c.Outcome(), 7)
 		if seen[line] || strings.HasPrefix(line, "the request this session made to land") {
 			t.Errorf("%s has no words of its own: %q", c.Outcome(), line)

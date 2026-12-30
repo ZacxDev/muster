@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/officership"
@@ -28,7 +29,7 @@ const ruleUnread = time.Hour
 // Lander's own right to pass.
 func (p *pass) watchRule(ctx context.Context) error {
 	now := p.Now()
-	seen := RuleSeen{Fingerprint: p.st.RuleNow, Since: p.st.RuleSince}
+	seen := RuleSeen{Fingerprint: p.st.RuleNow, Since: p.st.RuleSince, Hidden: p.st.RuleHidden}
 	rs, err := p.GH.Rulesets(ctx)
 	if err != nil {
 		last := p.st.RuleReadAt
@@ -41,11 +42,13 @@ func (p *pass) watchRule(ctx context.Context) error {
 		seen.Why = "The rule that protects the main version could not be read for over an hour."
 	} else {
 		seen.ReadAt = now
-		seen.Fingerprint, seen.Why = JudgeRule(rs, p.Cfg)
+		seen.Fingerprint, seen.Hidden, seen.Why = JudgeRule(rs, p.Cfg)
 		switch {
 		case seen.Why != "":
 		case p.st.RulePin == "":
-			seen.Pin = seen.Fingerprint // the first good one it saw
+			// 🔴 THE FIRST ONE IS NOT TAKEN ON ITS LOOKS: what the Lander cannot
+			// read of it (who may pass) is what matters most.
+			seen.Why = RuleUnconfirmed
 		case p.st.RulePin != seen.Fingerprint:
 			seen.Why = RuleEdited
 		}
@@ -56,20 +59,26 @@ func (p *pass) watchRule(ctx context.Context) error {
 	if err := p.Store.SetRule(ctx, p.l, seen); err != nil {
 		return err
 	}
-	if seen.Why == "" || p.mode != ModeOn {
+	if seen.Why == "" || !p.relied() {
 		return nil
 	}
-	return p.Store.AddEvent(ctx, p.l, Event{Kind: EventRule, Key: EventRule + ":" + strconv.FormatInt(seen.Since.Unix(), 10), Tell: true, At: now, Count: 1,
+	// Once per problem AND per edit: the fingerprint holds the rule's edit time,
+	// so a second edit while the first is unconfirmed is news again.
+	return p.Store.AddEvent(ctx, p.l, Event{Kind: EventRule, Key: fmt.Sprintf("%s:%d:%.16s", EventRule, seen.Since.Unix(), seen.Fingerprint), Tell: true, At: now, Count: 1,
 		Detail: seen.Fingerprint, Text: seen.Why + " Until it is right, others may be able to change the main version directly. Look at it on the Lander's page."})
 }
 
-// RuleEdited is the one problem the owner settles by confirming the rule as it
-// is now.
-const RuleEdited = "The rule that protects the main version was edited since you last confirmed it."
+// The two problems the owner settles by confirming the rule as it is now.
+const (
+	RuleEdited      = "The rule that protects the main version was edited since you last confirmed it."
+	RuleUnconfirmed = "You have not confirmed the rule that protects the main version yet."
+)
 
 // JudgeRule reads the rulesets that cover the branch: their fingerprint, and
 // what is wrong with them as the Lander's lock, "" for nothing.
-func JudgeRule(rs []officership.Ruleset, cfg Config) (fingerprint, why string) {
+//
+// hidden: GitHub did not say who may pass a rule that locks the branch.
+func JudgeRule(rs []officership.Ruleset, cfg Config) (fingerprint string, hidden bool, why string) {
 	var cover []officership.Ruleset
 	off := false
 	for _, r := range rs {
@@ -94,6 +103,7 @@ func JudgeRule(rs []officership.Ruleset, cfg Config) (fingerprint, why string) {
 		if _, locks := r.Rules["update"]; !locks {
 			continue
 		}
+		hidden = hidden || !r.BypassSeen
 		if r.CanBypass != "always" && r.CanBypass != "exempt" {
 			why = "The rule that protects the main version does not let the Lander through."
 		}
@@ -103,29 +113,33 @@ func JudgeRule(rs []officership.Ruleset, cfg Config) (fingerprint, why string) {
 	}
 	switch {
 	case len(cover) == 0:
-		return fingerprint, "No rule protects the main version."
+		return fingerprint, hidden, "No rule protects the main version."
 	case !have["update"] && off:
-		return fingerprint, "The rule that protects the main version is switched off."
+		return fingerprint, hidden, "The rule that protects the main version is switched off."
 	case !have["update"]:
-		return fingerprint, "The rule on the main version does not stop others from changing it."
+		return fingerprint, hidden, "The rule on the main version does not stop others from changing it."
 	case !have["deletion"] || !have["non_fast_forward"]:
-		return fingerprint, "The rule on the main version does not stop its history from being rewritten or deleted."
+		return fingerprint, hidden, "The rule on the main version does not stop its history from being rewritten or deleted."
 	}
-	return fingerprint, why
+	return fingerprint, hidden, why
 }
 
+// covers reports whether r surely applies to base. 🔴 WHAT IS NOT CERTAIN IS
+// READ AS NOT COVERED, on both lists, so the owner is told rather than
+// reassured: an include must name the branch, and an exclude that is anything
+// but another branch's plain name (a pattern, ~ALL, ~DEFAULT_BRANCH) may
+// take it out again.
 func covers(r officership.Ruleset, base string) bool {
-	hit := func(pats []string) bool {
-		for _, p := range pats {
-			// A pattern that is not one of these is read as not covering, so
-			// the owner is told rather than reassured.
-			if p == "~ALL" || p == "~DEFAULT_BRANCH" || p == "refs/heads/"+base {
-				return true
-			}
-		}
-		return false
+	in := false
+	for _, p := range r.Include {
+		in = in || p == "~ALL" || p == "~DEFAULT_BRANCH" || p == "refs/heads/"+base
 	}
-	return hit(r.Include) && !hit(r.Exclude)
+	for _, p := range r.Exclude {
+		if name, plain := strings.CutPrefix(p, "refs/heads/"); !plain || name == base || strings.ContainsAny(name, "*?[]{}\\!") {
+			return false
+		}
+	}
+	return in
 }
 
 var (

@@ -101,6 +101,12 @@ do this **last**, once the Lander has practised:
 gh api -X POST repos/OWNER/REPO/rulesets --input lander-ruleset.json
 ```
 
+Then open the Lander's page and **confirm the rule** there. It takes no rule on
+trust, the first one included, because GitHub does not show it who else may pass.
+Check that yourself on GitHub: Settings → Rules → Rulesets → the rule → *Bypass
+list* holds the Lander's App and nothing else, *Target* is main, and *Exclude* is
+empty (a pattern there is read as "main is not covered").
+
 The rule must not ask for a pull request or for linear history: the Lander moves
 main to a merge commit itself. Classic branch protection may stay beside it.
 Required status checks there are met, because the batch's commit already carries
@@ -144,7 +150,8 @@ Then have it run on its own, as a [scheduled host job](host-jobs.md):
 
 Its credential is the `muster` CLI's own ([cli.md](cli.md#configuration)): your
 personal token in `~/.muster/muster.env`. A program outside the system's
-directories may need `--show <directory>`, and a full path in `--claude` or
+directories may need `--show <directory>` (for Codex, the directory of its whole
+installation, which holds the sandbox it brings along), and a full path in `--claude` or
 `--codex`.
 
 ## Asking
@@ -163,7 +170,9 @@ In order, a change waits for:
 
 1. its own tests to pass;
 2. both reviewers to approve that exact commit;
-3. its turn. At most three are tested together. A change that touches a core
+3. **your yes, only if it changes the checks themselves**
+   ([below](#changes-to-the-checks-themselves));
+4. its turn. At most three are tested together. A change that touches a core
    path (sign-in, permissions, migrations, release and CI code, the Lander) is
    tested alone.
 
@@ -171,18 +180,54 @@ When the tests of several fail together, the failed ones are run once more; if
 they fail again the batch is halved until the bad change is alone. It is sent
 back, and the others land.
 
+Only the one second run the Lander asked for itself counts. If somebody else runs
+a batch's tests again, the result is not used: the batch is tested afresh, and you
+are told.
+
+What you decided holds for the **work**, not for one request. A hold, a refusal
+and the number of blocked rounds stay when the author pushes, asks again, or opens
+the same commits, the same diff or the same branch under another number. Only your
+page clears them.
+
+### Changes to the checks themselves
+
+CI runs a batch as the batch changes it. A pull request that edits the workflow, or
+a script the workflow runs as a check, could make its own tests pass. So a change
+to one of those files needs both reviewers, its tests, **and your yes** on the page,
+for that commit alone. It lands by itself, never together with others.
+
+`gate_paths` names the files. The default fits muster's own repository: `.github/`,
+the `Makefile`, the check scripts in `tests/`, the end-to-end judge
+(`e2e/verdict.mjs` and its helpers), the tests of the workflow, the release build
+script, and the Lander's own code. Of one month of muster's changes, 14.4% (50 of
+347) touched one. `e2e/legs.json` is not among them: nearly every new browser test
+edits it, and the judge already fails a test file that is in no leg. For another
+repository, list your workflow and every script it runs to decide pass or fail.
+
+A test is not such a file. The reviewers are told to block a test, a check or an
+assertion that is removed, skipped or weakened without a reason they can confirm.
+
 ## The reviewers
 
 One is Claude, one is Codex, and neither knows of the other. Each gets the change
-as a diff and the code it applies to, and nothing about who wrote it, which
+as a diff, a list of its files and the code it applies to, and nothing about who wrote it, which
 session, branch or pull request it is, or what was said about it. Each runs in a
-sandbox that shows it those two things and its own sign-in, and no other file of
-the machine; it cannot write, and has no tool that reaches the network.
+sandbox that shows it those things and its own sign-in, and no other file of
+the machine; it cannot write, and has no tool that reaches the network. The commands
+Codex runs cannot read the sign-in either; that is tried before each review, and a
+Codex that does not keep to it (an old one) is not run.
 
+- **They see all of it, or they are not asked.** A file that is not text, a link, a
+  file only made runnable, another repository, or a character that does not show:
+  the change comes to you with the file's name. Pictures in `docs/img/`,
+  `docs/brand/` and `web/static/` may pass; the reviewers are told that they were
+  not shown. Very long lines are cut into pieces, never left out.
+- **More than 700 KiB of diff is too large to review.** It is sent back at once, to
+  be split.
 - **Both must approve.** A block needs a finding that says how the change fails
   and shows it.
-- After two blocked rounds the change comes to you, and pushing again does not
-  start a third.
+- After two blocked rounds the change comes to you. Pushing again, or a new pull
+  request with the same work, does not start a third.
 - **A reviewer that does not answer is not a yes.** Out of its allowance, signed
   out, stopped after 30 minutes, or an answer that cannot be read: the change
   waits and it is asked again, after 10 minutes at first and 2 hours at most.
@@ -200,17 +245,32 @@ are the pull request, the commit, the failed test and the reviewers' words.
 - **Hold** keeps a change from landing. If it is being tested, that test is thrown
   away and the changes with it are tested again without it. In the seconds when it
   is already landing, it says it was too late. A `/hold` comment on the pull
-  request does the same.
+  request does the same. Once the Lander has seen the comment, the hold stays
+  although the comment is deleted or edited, and you are told that it is gone. Only
+  **Let it go on** lifts it.
 - **Needs you**: *Land it anyway* overrules the reviewers for that commit, never
   the tests. *Check it again* starts over. *Turn it down* ends it.
+  *Yes, it may change the checks* says that and nothing more: the tests and the
+  reviewers still decide.
 - **Stop**, **Only practise**, **Start landing**: at once, with no restart.
+
+Every button that lets something through asks you to confirm it's you, unless you
+did so a short while ago: **Start landing**, **Let it go on**, **Land it anyway**,
+**Check it again**, **Yes, it may change the checks**, **It is as I want it**. A
+program that drives your signed-in browser is stopped there, with two exceptions:
+right after you confirmed something yourself, and where a password manager answers
+the question without asking you. Have yours ask. Holding, stopping, practising and
+turning down need no confirmation.
 
 Holding and stopping also work from a token (`muster lander hold <pr>`, `muster
 lander stop`). Letting something through works only here.
 
 You get a notice when a change needs you, when a commit reaches main without the
-Lander, and when the rule on main is missing, off, weaker, or edited. After you
-edited it yourself, press **It is as I want it**.
+Lander, when the rule on main is missing, off, weaker, or edited (once for each
+edit), and when the Lander is stopped or switched anywhere but on your page. Once
+it has ever been on, this goes on **while it is stopped or practising too**, and
+what happened while muster was down is told when it is back. After you edited the
+rule yourself, press **It is as I want it**.
 
 ## The scoreboard
 
@@ -272,10 +332,17 @@ notes read.
   changed.
 - A reviewer is a model reading text that may try to persuade it. Two vendors and
   the tests make that harder, not impossible. A change to the workflow itself is
-  tested by the workflow as that change leaves it, so there the reviews are the
-  main defence.
-- Whoever can act as the user of the reviewers' machine can read the reviewers'
-  key and answer in their name.
-- A change of more than 3 MiB of diff is not reviewed: split it.
+  tested by the workflow as that change leaves it, which is why it needs you.
+- **A program that runs as you on the reviewers' machine can forge both
+  approvals.** It can read the reviewers' key and your token there, take a review
+  and answer it, without either model having run. That includes every agent
+  session on that machine that may run commands. The tests, your hold and the yes
+  for changes to the checks still stand; the two reviews do not. A key per vendor
+  does not help, because the same program reads both.
+
+  What does help is a key it cannot read: run `muster lander review` as a separate
+  user of that machine, or on a machine with no agents, with its own key file, its
+  own `~/.muster/muster.env` and its own two sign-ins, readable by that user only.
+  Your everyday user must not be able to become that one without a password.
 - Each change costs one full CI run for its batch, besides the pull request's own
   and main's.

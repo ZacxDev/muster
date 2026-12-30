@@ -16,12 +16,10 @@ import (
 )
 
 const (
-	diffFile   = "change.diff"
+	changeDir  = "change"
+	filesFile  = "files.txt"
 	baseDir    = "base"
 	schemaFile = "answer.schema.json"
-	// maxDiff is the largest change a reviewer is given: past it, nobody can
-	// say it was read.
-	maxDiff = 3 << 20
 	// fetchLimit bounds the fetch and the checkout.
 	fetchLimit = 10 * time.Minute
 )
@@ -40,8 +38,9 @@ var (
 	refRE  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]*$`)
 )
 
-// Prepare makes the directory a reviewer reads: the change as a diff, and the
-// code it applies to. 🔴 NOTHING IN IT SAYS WHOSE IT IS: no history, no commit
+// Prepare makes the directory a reviewer reads: the whole change as text
+// (shown.go; a *landverdict.Cannot when it cannot be), and the code it applies
+// to. 🔴 NOTHING IN IT SAYS WHOSE IT IS: no history, no commit
 // message, author, branch or pull request. The caller removes it.
 func (g Git) Prepare(ctx context.Context, c landverdict.Claim) (dir string, err error) {
 	if !repoRE.MatchString(c.Repo) || !shaRE.MatchString(c.HeadSHA) || !refRE.MatchString(c.Base) || strings.Contains(c.Base, "..") {
@@ -78,15 +77,6 @@ func (g Git) Prepare(ctx context.Context, c landverdict.Claim) (dir string, err 
 	if !shaRE.MatchString(base) {
 		return "", errors.New("the change has no common ancestor with the main version")
 	}
-	diff, err := g.git(ctx, clone, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", base, c.HeadSHA)
-	switch {
-	case err != nil:
-		return "", err
-	case len(diff) == 0:
-		return "", errors.New("the change is empty")
-	case len(diff) > maxDiff:
-		return "", fmt.Errorf("the change is too large to be reviewed (%d KiB of diff): split it", len(diff)>>10)
-	}
 	if dir, err = os.MkdirTemp("", "muster-review-"); err != nil {
 		return "", err
 	}
@@ -96,7 +86,7 @@ func (g Git) Prepare(ctx context.Context, c landverdict.Claim) (dir string, err 
 			dir = ""
 		}
 	}()
-	if err := os.WriteFile(filepath.Join(dir, diffFile), diff, 0o600); err != nil {
+	if err := g.shown(ctx, clone, base, c.HeadSHA, dir); err != nil {
 		return dir, err
 	}
 	if err := os.WriteFile(filepath.Join(dir, schemaFile), []byte(landverdict.Schema), 0o600); err != nil {

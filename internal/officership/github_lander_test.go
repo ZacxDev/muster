@@ -106,3 +106,24 @@ func TestHeldBy(t *testing.T) {
 		}
 	}
 }
+
+// TestCommentsAndCommitsAreNamed: GitHub numbers the three kinds of comment
+// apart, so a hold is told from another by kind and number.
+func TestCommentsAndCommitsAreNamed(t *testing.T) {
+	var asked []string
+	one := `[{"id":5,"body":"/hold","user":{"login":"a","type":"User"}}]`
+	srv := answers(t, map[string]string{"GET /issues/7/comments": one, "GET /pulls/7/reviews": one, "GET /pulls/7/comments": one,
+		"GET /pulls/7/commits": `[{"sha":"abc","commit":{"message":"m"}}]`}, &asked)
+	cs, err := restFor(srv).PRComments(context.Background(), 7)
+	keys := map[string]bool{}
+	for _, c := range HoldComments(cs) {
+		keys[c.Key] = true
+	}
+	if err != nil || len(cs) != 3 || len(keys) != 3 {
+		t.Fatalf("%+v, %v: want three keys", cs, err)
+	}
+	commits, err := restFor(srv).PRCommits(context.Background(), 7)
+	if err != nil || len(commits) != 1 || commits[0].SHA != "abc" || commits[0].Message != "m" {
+		t.Fatalf("%+v, %v", commits, err)
+	}
+}
