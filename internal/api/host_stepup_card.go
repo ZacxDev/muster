@@ -217,6 +217,9 @@ func (s *Server) stepUpCardFor(ctx context.Context, host string, c toolCaller, n
 		if name == pluginContentSetDecideTool {
 			s.stepUpContentSetCard(ctx, args, card)
 		}
+		if name == routeToSessionToolName {
+			s.stepUpTaskRouteCard(ctx, args, card)
+		}
 		if name == pluginOutboundBatchDecideTool {
 			card.Projects = s.stepUpBatchProjects(ctx, args)
 		}

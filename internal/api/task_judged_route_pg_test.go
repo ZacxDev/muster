@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/mirror"
@@ -654,5 +655,48 @@ func TestACancelledJudgedPasteGoesToTheOwner(t *testing.T) {
 	}
 	if n := f.turns.count(); n != 1 {
 		t.Fatalf("the chief took %d turns, want 1", n)
+	}
+}
+
+// TestAChiefThatAsksFirstShowsTheOwnerTheTaskTheSessionAndWhy: a Codex chief's
+// judged route is confirmed on a card (session_tap.go). The card names the task,
+// the session and the reason; a pick the tool would refuse is refused before any
+// card; and what is not a judged task keeps the card it had.
+func TestAChiefThatAsksFirstShowsTheOwnerTheTaskTheSessionAndWhy(t *testing.T) {
+	f := newJudgeFixture(t)
+	id, _ := f.assign(t, judTitle, judBody, false, 0)
+	args := func(sid, why string) string {
+		raw, _ := json.Marshal(map[string]any{"task_id": id, "subject": "mirror:" + sid, "why": why})
+		return string(raw)
+	}
+	refusal := func(name, args string) string {
+		return refusedAs(f.srv.judgedRouteRefusal(f.asOwner, f.chief, name, args))
+	}
+	for _, c := range []struct{ name, tool, args, want string }{
+		{"a pick that can be made", routeToSessionToolName, args(routeSID, judWhy), ""},
+		{"no reason", routeToSessionToolName, args(routeSID, ""), RefusedNoReason},
+		{"an invented session", routeToSessionToolName, args("5e55a1d0-0000-4000-8000-00000000f0f0", judWhy), RefusedWindowGone},
+		{"a message", routeToSessionToolName, `{"message_id":7}`, ""},
+		{"another tool", routeManyToolName, args("5e55a1d0-0000-4000-8000-00000000f0f0", judWhy), ""},
+	} {
+		if got := refusal(c.tool, c.args); got != c.want {
+			t.Errorf("%s: refused before the card as %q, want %q", c.name, got, c.want)
+		}
+	}
+	if len(f.routes(t, id)) != 0 {
+		t.Fatal("checking a pick routed it")
+	}
+	what, tap := chiefStepUpAsks(routeToSessionToolName)
+	if !tap {
+		t.Fatal("a chief that asks first routes a task with no card")
+	}
+	caller := toolCaller{asker: attention.Asker{Label: ChiefDisplayName}}
+	card := f.srv.stepUpCardFor(f.asOwner, "tower", caller, routeToSessionToolName, args(routeSID, judWhy), what, "", "")
+	if card.Title != "Send this task to one of your sessions?" || card.Preview != judTitle+"\n\nWhy that session: "+judWhy ||
+		!strings.HasPrefix(card.About, "Task #"+strconv.FormatInt(id, 10)+", to ") || strings.HasSuffix(card.About, "already on it") {
+		t.Errorf("the card: %+v", card)
+	}
+	if other := f.srv.stepUpCardFor(f.asOwner, "tower", caller, routeToSessionToolName, `{"message_id":7}`, what, "", ""); other.Title == card.Title {
+		t.Errorf("a message's card: %+v", other)
 	}
 }

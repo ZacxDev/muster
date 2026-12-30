@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"sort"
@@ -12,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/fence"
 	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/mirror"
@@ -249,6 +251,68 @@ func (s *Server) judgedTaskRoute(ctx context.Context, chief agents.Agent, n note
 			"judgement: say why in one plain sentence (why), or use task_route_attention when you are not sure")
 	}
 	return true, ""
+}
+
+// judgedRouteRefusal is why route_to_session would refuse the chief's pick of a
+// task's session right now, "" when it would not or the call is no such pick.
+//
+// 🔴 A CHIEF THAT ASKS BEFORE IT ACTS (a Codex one: hostChiefMirrorTool) STILL
+// ASKS FOR A JUDGED ROUTE, as for every task it hands over: its owner confirms
+// the card, which names the task, the session and the reason
+// (stepUpTaskRouteCard), and the confirmed call is checked again from the
+// start. This check comes before the card, so a pick that cannot be made goes
+// back to the chief at once and the owner is never asked about it. A card
+// refused or left alone routes nothing, and the task stays on "Task to route".
+func (s *Server) judgedRouteRefusal(ctx context.Context, chief agents.Agent, name, arguments string) string {
+	if name != routeToSessionToolName || !routesOn(s.ext) || s.ext.Notes == nil {
+		return ""
+	}
+	var in struct {
+		TaskID  int64  `json:"task_id"`
+		Subject string `json:"subject"`
+		Why     string `json:"why"`
+	}
+	if json.Unmarshal([]byte(orEmptyJSON(arguments)), &in) != nil || in.TaskID <= 0 || in.Subject == "" {
+		return ""
+	}
+	sub, err := focus.ParseSubject(in.Subject)
+	if err != nil {
+		return ""
+	}
+	n, ok := s.ownersTask(ctx, chief, in.TaskID)
+	if !ok {
+		return ""
+	}
+	_, refused := s.judgedTaskRoute(ctx, chief, n, sub, cleanJudgedWhy(in.Why))
+	return refused
+}
+
+// stepUpTaskRouteCard is the confirmation card of a chief's route of a task: the
+// task and the session by muster's own names, and the chief's reason. Any other
+// route_to_session keeps the card it has.
+func (s *Server) stepUpTaskRouteCard(ctx context.Context, args string, card *attention.StepUpCard) {
+	var in struct {
+		TaskID  int64  `json:"task_id"`
+		Subject string `json:"subject"`
+		Why     string `json:"why"`
+	}
+	if json.Unmarshal([]byte(orEmptyJSON(args)), &in) != nil || in.TaskID <= 0 || s.ext.Notes == nil {
+		return
+	}
+	n, err := s.ext.Notes.Get(ctx, in.TaskID)
+	if err != nil {
+		return
+	}
+	card.Title, card.Preview = "Send this task to one of your sessions?", fence.Sanitize(taskLabelPlain(n))
+	card.About = "Task #" + strconv.FormatInt(n.ID, 10) + ", to the session already on it"
+	if sub, err := focus.ParseSubject(in.Subject); err == nil && sub.Kind == focus.KindMirror {
+		if e, ok := s.mirrorFocusEntryFor(ctx, sub.Key); ok {
+			card.About = "Task #" + strconv.FormatInt(n.ID, 10) + ", to " + fence.Sanitize(fence.Cut(s.mirrorLabel(ctx, e), 80))
+		}
+	}
+	if why := cleanJudgedWhy(in.Why); why != "" {
+		card.Preview += "\n\nWhy that session: " + fence.Sanitize(why)
+	}
 }
 
 // cleanJudgedWhy is the chief's reason as stored: one line, no control or

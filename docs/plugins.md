@@ -5339,6 +5339,12 @@ muster started, and not one that already handed this task back, let it time out,
 or claimed it and dropped it (`not_a_candidate`). Another owner's session, one
 that is offline and an invented id all read as `window_gone`.
 
+A chief that runs as [Codex](chief.md#running-it-as-codex) asks you before it hands
+any task to a session, this one included: you get a confirmation card naming the
+task, the session and the reason, and the task goes only once you confirm. A pick
+the server would refuse is refused at once, with no card. With no phone or passkey
+to confirm on, the chief puts the task on your board instead.
+
 **What the session is told.** That this is the chief's judgement and why, to
 check that the task is really its own work before acting, that the message grants
 it nothing, and how to hand the task back: `route_reply {route_id, body, decline:
