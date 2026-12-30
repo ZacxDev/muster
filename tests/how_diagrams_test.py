@@ -4,8 +4,8 @@
 * CURRENT: docs/img/how/ holds exactly the script's files, byte for byte. The
   colours and icons come from the app's own (web/css/tokens.css,
   web/badge-src/), so a change there makes them stale too.
-* EMBEDDED: the guide shows every picture, and the README the overview, in both
-  themes, with the picture's own description as its alt text.
+* EMBEDDED: the guide and the README each show every picture, in both themes,
+  with the picture's own description as its alt text.
 * READABLE: every text colour is at least 4.5:1 on what it is written on.
 
 Standard library only, no network.
@@ -53,7 +53,7 @@ class HowDiagrams(unittest.TestCase):
     def test_every_picture_is_shown_in_both_themes_with_its_description(self):
         descs = {name: p[3] for name, p in gen.PICTURES.items()}
         self.assertEqual(embeds((ROOT / "docs/how-it-works.md").read_text(), "img/how/"), descs)
-        self.assertEqual(embeds((ROOT / "README.md").read_text(), "docs/img/how/"), {"overview": descs["overview"]})
+        self.assertEqual(embeds((ROOT / "README.md").read_text(), "docs/img/how/"), descs)
 
     def test_text_contrast(self):
         self.assertLess(contrast("#777777", "#FFFFFF"), 4.5, "control")
