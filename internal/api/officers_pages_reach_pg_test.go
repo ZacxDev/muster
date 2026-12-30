@@ -562,7 +562,7 @@ func TestATeamHostOfficersInstancesShowTheirWindows(t *testing.T) {
 	}
 	octx := r.s.officerPrincipal(context.Background(), declTeam)
 	hs := officers.NewPGHostSpawnStore(r.f.pool)
-	row, err := hs.InsertHostSpawn(octx, declID, o.InstanceName(1), hostOffHost)
+	row, err := hs.InsertHostSpawn(octx, declID, o.InstanceName(1), hostOffHost, "claude")
 	if err != nil {
 		t.Fatal(err)
 	}

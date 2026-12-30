@@ -260,7 +260,7 @@ func (s *Server) logDeclaredChanges(prev, now map[string]declaredState) {
 		}
 		where := "in pods"
 		if st.officer.OnHost() {
-			where = "on host " + st.officer.Host
+			where = "on host " + st.officer.Host + " as " + hostRuntimeName(st.officer.CLI())
 		}
 		s.logger.Printf("officers: %s on: %s, instances %s..%s", who, where, st.officer.InstanceName(1), st.officer.InstanceName(st.officer.MaxInstances))
 	}
@@ -389,7 +389,7 @@ type autoPlacement struct {
 // yet (an officer placed before this) is taken from the host its instance
 // agent rows run on, and stored.
 func (s *Server) autoHostFor(ctx context.Context, d officers.Declaration, stored autoPlacement) (string, string) {
-	opts := s.ownerHostOptions(ctx, d.Owner, d.Repo)
+	opts := s.ownerHostOptions(ctx, d.Owner, mirror.SpawnRuntimeOr(d.AgentCLI), d.Repo)
 	qualifies := func(host string) bool {
 		return slices.ContainsFunc(opts, func(h hostOption) bool { return h.Host == host && h.Qualifies })
 	}
@@ -516,8 +516,10 @@ func (s *Server) hostRuntimeRefusal() string {
 type hostOption struct {
 	Host   string `json:"host"`
 	Online bool   `json:"online"`
-	// Spawnable: it starts Claude Code agents now (hostSpawnable).
+	// Spawnable: it starts agents of the CLI asked about now (hostSpawnable).
 	Spawnable bool `json:"spawnable"`
+	// AgentCLIs is what an officer can run as there now (agent_cli), Claude Code first.
+	AgentCLIs []string `json:"agent_clis,omitempty"`
 	// Closable: it ends an agent window on muster's request (AgentClose), so
 	// muster can scale the officer to zero.
 	Closable bool `json:"closable"`
@@ -536,32 +538,37 @@ type hostOption struct {
 }
 
 // ownerHostOptions is owner's hosts, sorted, each with whether a host officer
-// of repo ("" for none: a scratch directory) could run there and why not.
+// that runs as cli, of repo ("" for none: a scratch directory) could run there and why not.
 // The signals are the ones the host fleet itself refuses a start on
 // (officerFleet.hostStart: online, spawnable, closable), and the host's spawn
 // readiness (hostReadyRefusal: the allow-list, scratch spawns, claude found
 // and logged in) — so auto placement never picks a host whose window would
 // sit at Claude Code's login screen.
-func (s *Server) ownerHostOptions(ctx context.Context, owner int64, repo string) []hostOption {
+func (s *Server) ownerHostOptions(ctx context.Context, owner int64, cli, repo string) []hostOption {
 	if s.ext.Mirror == nil {
 		return nil
 	}
 	repo = strings.TrimSpace(repo)
 	var out []hostOption
 	for _, v := range s.ext.Mirror.Hosts(s.officerPrincipal(ctx, owner)) {
-		h := hostOption{Host: v.Host, Online: v.Online, Spawnable: hostSpawnable(v, mirror.SpawnRuntimeClaude), Closable: v.AgentClose,
+		h := hostOption{Host: v.Host, Online: v.Online, Spawnable: hostSpawnable(v, cli), Closable: v.AgentClose,
 			RepoAllowed: hostRepoAllowed(v, repo)}
 		if r := v.SpawnReady; r != nil {
 			h.Scratch, h.Claude, h.Login = r.Scratch, r.Claude, r.Login
 		}
-		ready := hostReadyRefusal(v, repo, true)
+		for _, as := range mirror.StandingRuntimes(mirror.SpawnKindOfficer) {
+			if hostRunsAs(v, as) {
+				h.AgentCLIs = append(h.AgentCLIs, as)
+			}
+		}
+		ready := hostReadyRefusal(v, cli, repo, true)
 		switch {
 		case !v.Online:
 			h.Reason = "not connected"
 		case !h.Spawnable && ready != "":
 			h.Reason = ready
 		case !h.Spawnable:
-			h.Reason = "it does not start Claude Code agents (it needs a current muster-mirror with -interactive and -agent-spawn)"
+			h.Reason = "it does not start " + hostRuntimeName(cli) + " agents (it needs a current muster-mirror with -interactive and -agent-spawn)"
 		case !h.Closable:
 			h.Reason = "it does not close windows (an older muster-mirror), so muster could never scale an officer there to zero"
 		case ready != "":
@@ -597,18 +604,18 @@ type runtimeOptions struct {
 // rule remembers nothing for it.
 const runtimeProbeSlug = "probe-probe"
 
-func (s *Server) runtimeOptionsFor(ctx context.Context, owner int64, repo string) runtimeOptions {
+func (s *Server) runtimeOptionsFor(ctx context.Context, owner int64, cli, repo string) runtimeOptions {
 	var out runtimeOptions
 	out.Pod.Reason = s.podRuntimeRefusal()
 	out.Pod.Available = out.Pod.Reason == ""
 	out.HostReason = s.hostRuntimeRefusal()
-	out.Hosts = s.ownerHostOptions(ctx, owner, repo)
+	out.Hosts = s.ownerHostOptions(ctx, owner, mirror.SpawnRuntimeOr(cli), repo)
 	if out.Hosts == nil {
 		out.Hosts = []hostOption{}
 	}
 	// 🔴 THE ONE AUTO RULE: what the wake loop's roster load resolves a stored
 	// "auto" to (resolveRuntime), asked of a probe declaration of repo.
-	probe := officers.Declaration{ID: "probe:probe", Owner: owner, Runtime: officers.RuntimeAuto, Repo: strings.TrimSpace(repo), InstanceSlug: runtimeProbeSlug}
+	probe := officers.Declaration{ID: "probe:probe", Owner: owner, Runtime: officers.RuntimeAuto, AgentCLI: cli, Repo: strings.TrimSpace(repo), InstanceSlug: runtimeProbeSlug}
 	out.Auto.Runtime, out.Auto.Host, out.Auto.Reason = s.resolveRuntime(ctx, probe, autoPlacement{})
 	return out
 }
@@ -617,7 +624,7 @@ func (s *Server) handleOfficerRuntimeOptions(w http.ResponseWriter, r *http.Requ
 	if !s.requireDeclared(w) {
 		return
 	}
-	s.writeJSON(w, http.StatusOK, s.runtimeOptionsFor(r.Context(), adminOwner(r), r.URL.Query().Get("repo")))
+	s.writeJSON(w, http.StatusOK, s.runtimeOptionsFor(r.Context(), adminOwner(r), strings.TrimSpace(r.URL.Query().Get("agent_cli")), r.URL.Query().Get("repo")))
 }
 
 // --- the views ----------------------------------------------------------------
@@ -634,10 +641,12 @@ type declaredOfficerView struct {
 	Backend   string `json:"backend"`
 	// Runtime is what is declared (pod, host or auto); RunsOn is where it
 	// runs now ("" when it does not, Reason says why).
-	Runtime      string   `json:"runtime"`
-	Host         string   `json:"host,omitempty"`
-	RunsOn       string   `json:"runs_on,omitempty"`
-	RunsOnHost   string   `json:"runs_on_host,omitempty"`
+	Runtime    string `json:"runtime"`
+	Host       string `json:"host,omitempty"`
+	RunsOn     string `json:"runs_on,omitempty"`
+	RunsOnHost string `json:"runs_on_host,omitempty"`
+	// AgentCLI is what its instances run as on a machine: "claude" or "codex".
+	AgentCLI     string   `json:"agent_cli"`
 	Running      bool     `json:"running"`
 	Reason       string   `json:"reason,omitempty"`
 	Repo         string   `json:"repo,omitempty"`
@@ -689,7 +698,7 @@ func viewOfDeclared(st declaredState) declaredOfficerView {
 	f := st.row.Fields
 	paused := !st.row.Enabled
 	v := declaredOfficerView{ID: st.row.Officer, Owner: st.row.Owner, ManagedBy: officers.ManagedByDB, Name: st.row.TypeName,
-		Backend: officers.BackendBuiltin, Runtime: f.Runtime, Host: f.Host, Reason: st.reason, Repo: f.Repo,
+		Backend: officers.BackendBuiltin, Runtime: f.Runtime, Host: f.Host, AgentCLI: mirror.SpawnRuntimeOr(f.AgentCLI), Reason: st.reason, Repo: f.Repo,
 		Connectors: noneIfNil(f.Connectors), ReadRepos: noneIfNil(f.ReadRepos), MaxInstances: f.MaxInstances, Model: f.Model,
 		InstanceSlug: f.InstanceSlug, Paused: &paused, Mode: st.row.Mode, EscalateTo: st.row.EscalateTo, Instances: []string{},
 		// A declared officer's model is its declaration's, which runs on one
@@ -721,7 +730,7 @@ func viewOfEnv(o officers.Officer, d *builtin.DefInfo) declaredOfficerView {
 		o, chosen = o.WithModelSet(*d.ModelSet), true
 	}
 	v := declaredOfficerView{ModelChosen: chosen, DeclaredModel: declared, ModelSettable: o.ModelSettable(), noRecord: d == nil, ID: o.ID, Owner: o.Owner, ManagedBy: officers.ManagedByEnv, ReadOnly: true, Backend: o.BackendKind(),
-		Runtime: o.RuntimeKind(), Host: o.Host, RunsOn: o.RuntimeKind(), RunsOnHost: o.Host, Running: true, Repo: o.Repo,
+		Runtime: o.RuntimeKind(), Host: o.Host, AgentCLI: o.CLI(), RunsOn: o.RuntimeKind(), RunsOnHost: o.Host, Running: true, Repo: o.Repo,
 		Connectors: noneIfNil(o.Connectors), ReadRepos: noneIfNil(o.ReadRepos), MaxInstances: o.MaxInstances, IdleAfter: o.IdleAfter.String(),
 		PollInterval: o.PollInterval.String(), Model: o.Model, InstanceSlug: o.AgentSlug(), Instances: instanceNames(o)}
 	if d != nil {
@@ -852,6 +861,7 @@ type declaredIn struct {
 	Policy       json.RawMessage `json:"policy"`
 	Runtime      string          `json:"runtime"`
 	Host         string          `json:"host"`
+	AgentCLI     string          `json:"agent_cli"`
 	Repo         string          `json:"repo"`
 	Connectors   []string        `json:"connectors"`
 	ReadRepos    []string        `json:"read_repos"`
@@ -955,7 +965,7 @@ func typePolicyRefusal(policy json.RawMessage, create bool) error {
 // parsed, the runtime defaulted to auto), or the field it refuses.
 func (in declaredIn) declaration(owner int64, id, slug string) (officers.Declaration, error) {
 	d := officers.Declaration{ID: strings.TrimSpace(id), Owner: owner, Runtime: strings.TrimSpace(in.Runtime), Host: strings.TrimSpace(in.Host),
-		Repo: strings.TrimSpace(in.Repo), Connectors: in.Connectors, ReadRepos: in.ReadRepos, MaxInstances: in.MaxInstances,
+		AgentCLI: mirror.SpawnRuntimeOr(strings.TrimSpace(in.AgentCLI)), Repo: strings.TrimSpace(in.Repo), Connectors: in.Connectors, ReadRepos: in.ReadRepos, MaxInstances: in.MaxInstances,
 		Model: strings.TrimSpace(in.Model), InstanceSlug: slug}
 	if d.Runtime == "" {
 		d.Runtime = officers.RuntimeAuto

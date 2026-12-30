@@ -190,7 +190,7 @@ var runtimes = []RuntimeSpec{
 		Caps:       Capabilities{View: true, Send: true, Prompts: true},
 		TurnErrors: true, LastMessage: true, QuestionTool: "AskUserQuestion", Wakes: true, ActsUnasked: true,
 		HostMenu: true, BuiltinMenu: BuiltinCommands,
-		Spawns: &SpawnSpec{},
+		Spawns: &SpawnSpec{Kinds: standingKinds},
 		// Its session is Window.ClaudeSession; a message naming none (a
 		// person's Send, an older row) goes as before.
 		ShownRefusal: func(w Window, shown string) error { return claudeShownSessionCheck(shown, w.ClaudeSession) },
@@ -214,7 +214,8 @@ var runtimes = []RuntimeSpec{
 		},
 		Gated: GatedRefusals{
 			NotIdle: PasteRefusalOpenCodeNotIdle, Moved: PasteRefusalOpenCodeMoved, Unconfirmed: PasteRefusalOpenCodeUnconfirmed,
-			Busy: PasteRefusedOpenCodeBusyText, Waiting: PasteRefusedOpenCodeWaitingText, Unknown: PasteRefusedOpenCodeUnknownText,
+			ForGood: []string{PasteRefusalOpenCodeSlash},
+			Busy:    PasteRefusedOpenCodeBusyText, Waiting: PasteRefusedOpenCodeWaitingText, Unknown: PasteRefusedOpenCodeUnknownText,
 			MovedText: PasteRefusedOpenCodeMovedText, UnnamedText: PasteRefusedOpenCodeUnnamedText,
 			BindWords: AgentBindWords, Setting: OpenCodeSendSetting,
 		},
@@ -248,7 +249,8 @@ var runtimes = []RuntimeSpec{
 		},
 		Gated: GatedRefusals{
 			NotIdle: PasteRefusalCodexNotIdle, Moved: PasteRefusalCodexMoved, Unconfirmed: PasteRefusalCodexUnconfirmed,
-			Busy: PasteRefusedCodexBusyText, Waiting: PasteRefusedCodexWaitingText, Unknown: PasteRefusedCodexUnknownText,
+			ForGood: []string{PasteRefusalCodexSlash, PasteRefusalCodexSecret},
+			Busy:    PasteRefusedCodexBusyText, Waiting: PasteRefusedCodexWaitingText, Unknown: PasteRefusedCodexUnknownText,
 			MovedText: PasteRefusedCodexMovedText, UnnamedText: PasteRefusedCodexUnnamedText,
 			BindWords: codexBindWords, Setting: CodexSendSetting,
 		},
@@ -260,7 +262,7 @@ var runtimes = []RuntimeSpec{
 		// Its skills, which a message names in its text. Its own commands run only
 		// from its terminal's box: queued, they are text for the model.
 		HostMenu: true, MenuSigil: "$", MenuNote: "Codex's own commands, like /compact, work only in its terminal.",
-		Spawns: &SpawnSpec{ReadsReply: true, NamesSessionLate: true},
+		Spawns: &SpawnSpec{ReadsReply: true, NamesSessionLate: true, Kinds: standingKinds},
 	},
 }
 
@@ -326,6 +328,17 @@ func SessionIDOf(key string) string {
 		}
 	}
 	return key
+}
+
+// RuntimeOfKey is the name of the runtime whose session key key is: the one whose
+// KeyPrefix it starts with, else Claude Code, whose keys have none.
+func RuntimeOfKey(key string) string {
+	for _, r := range runtimes {
+		if r.KeyPrefix != "" && strings.HasPrefix(key, r.KeyPrefix) {
+			return r.Name
+		}
+	}
+	return RuntimeClaude
 }
 
 // cleanPending is p as a window of r keeps it (CleanPending first).

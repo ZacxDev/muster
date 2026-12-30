@@ -335,7 +335,7 @@ func whereItRuns(v declaredOfficerView) string {
 		return "in a pod"
 	case officers.RuntimeHost:
 		if host != "" {
-			return "on " + host + " (a Claude Code window)"
+			return "on " + host + " (a " + hostRuntimeName(mirror.SpawnRuntimeOr(v.AgentCLI)) + " window)"
 		}
 		return "on a host"
 	case officers.RuntimeAuto, "":
@@ -362,10 +362,14 @@ func plainWhere(v declaredOfficerView) string {
 	case officers.RuntimePod:
 		return plainWherePod
 	case officers.RuntimeHost:
-		if host != "" {
-			return "on " + host
+		as := ""
+		if cli := mirror.SpawnRuntimeOr(v.AgentCLI); cli != mirror.SpawnRuntimeClaude {
+			as = ", with " + hostRuntimeName(cli)
 		}
-		return "on one of your machines"
+		if host != "" {
+			return "on " + host + as
+		}
+		return "on one of your machines" + as
 	}
 	if v.ManagedBy == managedByDef {
 		return "nowhere yet"
@@ -771,7 +775,7 @@ func (s *Server) officerList(ctx context.Context, sc officerScope, list []declar
 // (runtimeOptionsFor: the agent plane, the mirror hub, each host's readiness,
 // what auto picks), never guessed.
 func (s *Server) runtimeAvailability(ctx context.Context, owner int64, id string) string {
-	return runtimeAvailabilityHTML(id, s.runtimeOptionsFor(ctx, owner, ""), authz.IsAdmin(ctx))
+	return runtimeAvailabilityHTML(id, s.runtimeOptionsFor(ctx, owner, "", ""), authz.IsAdmin(ctx))
 }
 
 // runtimeAvailabilityHTML is runtimeAvailability's section for opts, as
@@ -829,6 +833,10 @@ func hostReasonWords(reason string) string {
 		return "can't find Claude Code"
 	case strings.Contains(reason, "not logged in"):
 		return "needs Claude Code signed in"
+	case strings.HasPrefix(reason, "it does not run Codex"):
+		return "can't run Codex officers"
+	case strings.HasSuffix(reason, "is not signed in there"):
+		return "needs Codex signed in"
 	case strings.HasPrefix(reason, "repo "):
 		return "can't open that repository"
 	}
@@ -860,6 +868,8 @@ type formValues struct {
 	Charter  string
 	Runtime  string // auto, pod or host
 	Host     string
+	// AgentCLI is what it runs as on a machine; "" when the form drew no choice.
+	AgentCLI string
 	Repo     string
 	// Wake is "schedule" or "manual" ("" until chosen); Preset a named cron or
 	// "custom", Cron the custom expression.
@@ -975,7 +985,7 @@ func splitList(v string) []string {
 // readForm is r's officer form.
 func readForm(r *http.Request) formValues {
 	f := formValues{Template: r.FormValue("template"), Name: strings.TrimSpace(r.FormValue("name")), ID: strings.TrimSpace(r.FormValue("id")),
-		Charter: r.FormValue("charter"), Runtime: r.FormValue("runtime"), Host: r.FormValue("host"), Repo: strings.TrimSpace(r.FormValue("repo")),
+		Charter: r.FormValue("charter"), Runtime: r.FormValue("runtime"), Host: r.FormValue("host"), AgentCLI: r.FormValue(agentCLIField), Repo: strings.TrimSpace(r.FormValue("repo")),
 		Wake: r.FormValue("wake"), Preset: r.FormValue("schedule_preset"), Cron: strings.TrimSpace(r.FormValue("cron")),
 		Caps: r.Form["cap"], Connectors: r.FormValue("connectors"), ReadRepos: r.FormValue("read_repos"), Mode: r.FormValue("mode"),
 		ModeWas: r.FormValue(editModeWasField), Model: strings.TrimSpace(r.FormValue("model")), ModelShown: r.FormValue(editModelShownField) == "1",
@@ -987,6 +997,9 @@ func readForm(r *http.Request) formValues {
 	}
 	return f
 }
+
+// agentCLIField is the form's "Runs as" on a machine.
+const agentCLIField = "agent_cli"
 
 // policyWith is base (a type's policy, nil for none) with its capabilities
 // set to caps (only the ones the form offers), every other key kept.
@@ -1094,7 +1107,15 @@ func declaredInOf(f formValues, edit bool) (declaredIn, fieldErrs) {
 		mode = "shadow" // 🔴 Start in Shadow: the default, and what anything else means
 	}
 	paused := f.Paused
-	in := declaredIn{ID: id, Name: f.Name, Charter: f.Charter, Runtime: runtime, Host: host, Repo: f.Repo,
+	// What it runs as is a machine's choice alone; a form that drew none keeps the stored.
+	cli := f.AgentCLI
+	if cli == "" && f.Kept != nil {
+		cli = f.Kept.AgentCLI
+	}
+	if runtime == officers.RuntimePod {
+		cli = ""
+	}
+	in := declaredIn{ID: id, Name: f.Name, Charter: f.Charter, Runtime: runtime, Host: host, AgentCLI: cli, Repo: f.Repo,
 		Connectors: splitList(f.Connectors), ReadRepos: splitList(f.ReadRepos), Mode: &mode, Paused: &paused, EscalateTo: f.Escalate}
 	if k := f.Kept; k != nil {
 		in.MaxInstances, in.Model = k.MaxInstances, k.Model
@@ -1619,7 +1640,7 @@ func (s *Server) runtimeChoices(fp formPage) string {
 	// to another machine or to auto.
 	stored := runtime == officers.RuntimeHost && f.Host != "" && !slices.ContainsFunc(opts.Hosts, func(h hostOption) bool { return h.Host == f.Host })
 	hostOff := ""
-	hostWhy := "A Claude Code window on one of your connected computers."
+	hostWhy := "A window on one of your connected computers."
 	switch {
 	case stored:
 		hostWhy = f.Host + " is not connected to this server now; it stays on it."
@@ -1666,8 +1687,35 @@ func (s *Server) runtimeChoices(fp formPage) string {
 		}
 		b.WriteString(`</div>`)
 	}
-	b.WriteString(fieldErrNode(fp.errs, "runtime") + fieldErrNode(fp.errs, "host"))
+	b.WriteString(agentCLIChoice(fp) + fieldErrNode(fp.errs, "runtime") + fieldErrNode(fp.errs, "host"))
 	return b.String()
+}
+
+// agentCLIChoice is what the officer runs as on a machine, drawn when a machine of the
+// owner's offers more than Claude Code, or the officer runs as something else already.
+func agentCLIChoice(fp formPage) string {
+	picked := mirror.SpawnRuntimeOr(fp.f.AgentCLI)
+	offered := map[string]bool{mirror.SpawnRuntimeClaude: true, picked: slices.Contains(mirror.StandingRuntimes(mirror.SpawnKindOfficer), picked)}
+	for _, h := range fp.opts.Hosts {
+		for _, cli := range h.AgentCLIs {
+			offered[cli] = true
+		}
+	}
+	var opts strings.Builder
+	n := 0
+	for _, cli := range mirror.StandingRuntimes(mirror.SpawnKindOfficer) {
+		if offered[cli] {
+			n++
+			opts.WriteString(`<option value="` + cli + `"` + map[bool]string{true: " selected", false: ""}[cli == picked] + `>` + html.EscapeString(hostRuntimeName(cli)) + `</option>`)
+		}
+	}
+	if n < 2 && fp.errs[agentCLIField] == "" {
+		return ""
+	}
+	return `<div class="pl-5 flex flex-col gap-1"><label for="officer-agent-cli" class="text-xs text-fg2">On a machine it runs</label><select id="officer-agent-cli" name="` + agentCLIField +
+		`" class="w-full min-w-0 ` + adminInput + `"` + describedBy(fp.errs, agentCLIField) + `>` + opts.String() + `</select>` +
+		`<p class="text-xs text-fg2" id="officer-agent-cli-why">A machine needs it installed and signed in. A change counts from the next window that opens.</p>` +
+		fieldErrNode(fp.errs, agentCLIField) + `</div>`
 }
 
 // wizardScript steps the wizard: one fieldset at a time, Next checks the
@@ -1763,12 +1811,21 @@ func (s *Server) formPageFor(ctx context.Context, sc officerScope, f formValues,
 	if errs == nil {
 		errs = fieldErrs{}
 	}
-	fp := formPage{sc: sc, f: f, errs: errs, top: top, edit: edit, id: id, opts: s.runtimeOptionsFor(ctx, sc.Owner, ""),
+	fp := formPage{sc: sc, f: f, errs: errs, top: top, edit: edit, id: id, opts: s.runtimeOptionsFor(ctx, sc.Owner, formCLI(f.AgentCLI), ""),
 		people: s.escalationChoices(ctx, sc, f.Escalate)}
 	if !edit {
 		fp.scopes = s.managedScopes(ctx)
 	}
 	return fp
+}
+
+// formCLI is a form's agent_cli when it is one an officer can run as, else "": the
+// machines are then read for Claude Code, and the declaration's check says what is wrong.
+func formCLI(cli string) string {
+	if slices.Contains(mirror.StandingRuntimes(mirror.SpawnKindOfficer), cli) {
+		return cli
+	}
+	return ""
 }
 
 // wizardRefreshField is the wizard's "redraw for this owner" submission: the
@@ -1892,7 +1949,7 @@ func joinQuery(sc officerScope, q string) string {
 // 🔴 An error reading its type is answered, never drawn as an empty charter
 // and policy: a save of that form would write them as `{}` (round 0's 🟢).
 func (s *Server) declaredFormOf(ctx context.Context, owner int64, row builtin.DeclaredRow) (formValues, error) {
-	f := formValues{Name: row.TypeName, Runtime: row.Fields.Runtime, Host: row.Fields.Host, Repo: row.Fields.Repo,
+	f := formValues{Name: row.TypeName, Runtime: row.Fields.Runtime, Host: row.Fields.Host, AgentCLI: row.Fields.AgentCLI, Repo: row.Fields.Repo,
 		Connectors: strings.Join(row.Fields.Connectors, ", "), ReadRepos: strings.Join(row.Fields.ReadRepos, ", "),
 		Escalate: row.EscalateTo, Mode: row.Mode, ModeWas: row.Mode, Paused: !row.Enabled, Kept: &row.Fields, Model: row.Fields.Model}
 	t, err := s.officerStore.GetType(ctx, owner, row.TypeKey)

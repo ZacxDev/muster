@@ -173,7 +173,7 @@ func (r codexRuntime) LocatePanes(panes []pane, procs map[int]procInfo, children
 		}
 		files, err := codexOpenFiles(r.proc, pid)
 		ap := r.src.resolve(p.ID, pid, codexStarted(r.proc, procs[pid].start), title, files, err,
-			r.src.record(pid, procs[pid].start, p.ID))
+			r.src.record(pid, procs[pid].start, p.ID), p.Dispatch > 0)
 		ap.Codex.Proc = r.proc
 		ap.Codex.ProjectOff = codexProjectOff(procs[pid].argv)
 		out[p.ID] = ap
@@ -187,7 +187,7 @@ func (r codexRuntime) LocatePanes(panes []pane, procs map[int]procInfo, children
 // title: the browser suite's fake
 // host, which has no process to read, asks it.
 func ResolveCodexPane(src *CodexSource, paneID string, started int64, title string, files []string) AgentPane {
-	return src.resolve(paneID, 1, started, title, files, nil, codexRecord{})
+	return src.resolve(paneID, 1, started, title, files, nil, codexRecord{}, false)
 }
 
 // resolve is the pane's AgentPane. Its session (Gen, Transcript, Source) comes
@@ -199,14 +199,15 @@ func ResolveCodexPane(src *CodexSource, paneID string, started int64, title stri
 //     (codex_bind.go): exact, whatever the title says. Without the hook:
 //   - one: that is the session. ⚠ After /new it is still the EARLIER
 //     conversation until the new one's first message, so Bind says whether the
-//     title agrees (titleSays), and the window's Note that it may not;
+//     title agrees (titleSays), and the window's Note that it may not. In a window
+//     muster started (ours) its lock can say so alone (onlyLoaded);
 //   - several (Codex keeps the earlier conversation's file open): the one the
 //     title names, when it names exactly one;
 //   - a file that cannot be read could be another root: no session.
 //
 // 🔴 Bind IS THE FACT A SEND MUST CHECK: only mirror.AgentBindVerified says the
-// title names this very session.
-func (s *CodexSource) resolve(paneID string, pid int, started int64, title string, files []string, err error, rec codexRecord) AgentPane {
+// title names this very session, or its process has loaded no other.
+func (s *CodexSource) resolve(paneID string, pid int, started int64, title string, files []string, err error, rec codexRecord, ours bool) AgentPane {
 	_, asks := cutActionRequired(title)
 	ap := AgentPane{Runtime: mirror.RuntimeCodex, Pane: paneID, PID: pid, Source: SourceProcess,
 		Codex: &CodexPane{Waiting: asks, Started: started}}
@@ -254,7 +255,9 @@ func (s *CodexSource) resolve(paneID string, pid int, started int64, title strin
 		for _, f := range roots {
 			ap.Gen, ap.Transcript, ap.Source = f.meta.ThreadID, f.path, SourceOpenFile
 		}
-		if ap.Bind = says.bind; says.bind == mirror.AgentBindTitleOther {
+		if ap.Bind = says.bind; ours && onlyLoaded(ap.Gen, locks, ap.Codex.Parents) {
+			ap.Bind = mirror.AgentBindVerified
+		} else if says.bind == mirror.AgentBindTitleOther {
 			ap.Note = NoteCodexNewer
 		}
 	case says.id != "":
@@ -266,6 +269,22 @@ func (s *CodexSource) resolve(paneID string, pid int, started int64, title strin
 	ap.Codex.Cwd = roots[ap.Gen].meta.Cwd
 	s.attach(&ap)
 	return ap
+}
+
+// onlyLoaded reports whether thread id is the one conversation a Codex has loaded, by the
+// locks it holds: it holds id's, and any other is a subagent's, which no window shows. It
+// is what a hook's record is checked by (codexRecord.current), and needs neither that hook
+// nor a title. Measured on 0.180.0: the lock is there with the session file, during the
+// first turn; the title names the conversation only once Codex has made it a name, after
+// that turn, and never where the owner's tui.terminal_title leaves it out; /new locks the
+// new conversation at once, so that from then on this says nothing.
+func onlyLoaded(id string, locks, subagents map[string]string) bool {
+	for l := range locks {
+		if _, sub := subagents[l]; !sub && l != id {
+			return false
+		}
+	}
+	return locks[id] != ""
 }
 
 // goesOnFrom reports whether f, not old, is where the thread both files are of goes

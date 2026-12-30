@@ -10,7 +10,6 @@ import (
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/chiefpref"
 	"github.com/ZacxDev/muster/internal/mirror"
-	"github.com/ZacxDev/muster/internal/officers"
 )
 
 // ---------------------------------------------------------------------------
@@ -301,7 +300,7 @@ func (s *Server) retireHostChiefRow(ctx context.Context, owner int64, old agents
 	}
 	pctx := s.hostDispatchPrincipal(ctx, owner)
 	v, online := s.officerHostView(pctx, rec.Host)
-	w, listed := hostSpawnWindow(officers.HostSpawn{ID: rec.SpawnID, Host: rec.Host, Window: rec.Window, AgentSession: rec.Session}, v.Windows)
+	w, listed := hostSpawnWindow(hostChiefSpawnRow(rec), v.Windows)
 	closer, ok := s.ext.Mirror.(agentCloser)
 	if !online || !listed || !ok || !v.AgentClose {
 		s.logger.Printf("chief: owner %d: the old chief's window %s on %s was not closed (it is no chief's now: close it by hand)", owner, rec.Window, rec.Host)

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -129,20 +130,20 @@ func (s *Server) hostChiefOn() bool {
 	return s.ext.ChiefHost != nil && s.ext.ChiefPrefs != nil && s.ext.Mirror != nil && s.ext.Agents != nil
 }
 
-// hostChiefReadyRefusal is why owner's host v cannot run the chief, or "": it
-// must be connected, start claude (-interactive -agent-spawn, claude found)
+// hostChiefReadyRefusal is why owner's host v cannot run the chief as cli, or "": it
+// must be connected, start cli (-interactive -agent-spawn, its binary found)
 // and start a scratch spawn (a current muster-mirror). Closing windows is not
 // asked for: nothing in 5a closes the chief's window (choosing again while it
 // runs is refused, hostChiefRunning); the restart that will is 5b's.
-func hostChiefReadyRefusal(v mirror.HostView, online bool) string {
+func hostChiefReadyRefusal(v mirror.HostView, cli string, online bool) string {
 	switch {
 	case !online:
 		return "it is not connected"
-	case !hostSpawnable(v, mirror.SpawnRuntimeClaude):
-		if why := hostReadyRefusal(v, "", false); why != "" {
+	case !hostSpawnable(v, cli):
+		if why := hostReadyRefusal(v, cli, "", false); why != "" {
 			return why
 		}
-		return "it does not start Claude Code agents (it needs muster-mirror with -interactive and -agent-spawn)"
+		return "it does not start " + hostRuntimeName(cli) + " agents (it needs muster-mirror with -interactive and -agent-spawn)"
 	case v.SpawnReady != nil && !v.SpawnReady.Chief && v.SpawnReady.ChiefNoMCP:
 		// It would, but its MCP endpoint is not up: it refuses the chief's
 		// spawn without it.
@@ -153,7 +154,10 @@ func hostChiefReadyRefusal(v mirror.HostView, online bool) string {
 		// it would only record a refusal.
 		return hostChiefOldMirror
 	}
-	return hostReadyRefusal(v, "", false)
+	// Another runtime than Claude Code names its conversation only once it is past its
+	// first screen, and until then muster can neither turn to that window nor close it:
+	// one that is not signed in is not started.
+	return hostReadyRefusal(v, cli, "", cli != mirror.SpawnRuntimeClaude)
 }
 
 // hostChiefOldMirror is why a host whose muster-mirror does not advertise
@@ -171,14 +175,38 @@ func (s *Server) hostOnline(ctx context.Context, host string) bool {
 	return online
 }
 
-// hostChiefCandidates is the owner's hosts (ctx acts as the owner), each with
-// why it cannot run the chief ("" when it can).
-func (s *Server) hostChiefCandidates(ctx context.Context) []struct{ Host, Why string } {
-	var out []struct{ Host, Why string }
+// hostChiefCandidate is one of the owner's hosts: what the chief can run there as,
+// Claude Code first, and with nothing why not (Claude Code's reason).
+type hostChiefCandidate struct {
+	Host, Why string
+	As        []string
+}
+
+// hostChiefCandidates is the owner's hosts (ctx acts as the owner).
+func (s *Server) hostChiefCandidates(ctx context.Context) []hostChiefCandidate {
+	var out []hostChiefCandidate
 	for _, v := range s.ext.Mirror.Hosts(ctx) {
-		out = append(out, struct{ Host, Why string }{v.Host, hostChiefReadyRefusal(v, v.Online)})
+		c := hostChiefCandidate{Host: v.Host}
+		for _, cli := range mirror.StandingRuntimes(mirror.SpawnKindChief) {
+			switch why := hostChiefReadyRefusal(v, cli, v.Online); {
+			case why == "":
+				c.As = append(c.As, cli)
+			case cli == mirror.SpawnRuntimeClaude:
+				c.Why = why
+			}
+		}
+		if len(c.As) > 0 {
+			c.Why = ""
+		}
+		out = append(out, c)
 	}
 	return out
+}
+
+// hostChiefSpawnRow is rec as the host officers' window rules read a spawn.
+func hostChiefSpawnRow(rec chiefpref.HostChief) officers.HostSpawn {
+	return officers.HostSpawn{ID: rec.SpawnID, Host: rec.Host, Runtime: mirror.SpawnRuntimeOr(rec.Runtime), Window: rec.Window, AgentSession: rec.Session,
+		Refusal: rec.Refusal, CreatedAt: rec.SpawnedAt}
 }
 
 // ensureHostChiefRow is owner's chief row on host: the existing one when it
@@ -239,20 +267,20 @@ func (s *Server) ensureHostChiefRow(ctx context.Context, owner int64, host strin
 	return a, nil
 }
 
-// startHostChief records a new spawn of owner's chief on host and sends it in
+// startHostChief records a new spawn of owner's chief on host, as cli, and sends it in
 // the background (a host may take 150 s to answer); the reply is applied by
 // applyChiefSpawnReply, here or on the hub's late-reply hook.
-func (s *Server) startHostChief(ctx context.Context, owner int64, host string) (chiefpref.HostChief, error) {
+func (s *Server) startHostChief(ctx context.Context, owner int64, host, cli string) (chiefpref.HostChief, error) {
 	sp, ok := s.ext.Mirror.(mirrorSpawner)
 	if !ok {
 		return chiefpref.HostChief{}, errors.New("this muster cannot reach hosts")
 	}
-	rec, err := s.ext.ChiefHost.BeginChiefSpawn(ctx, owner, host)
+	rec, err := s.ext.ChiefHost.BeginChiefSpawn(ctx, owner, host, cli)
 	if err != nil {
 		return chiefpref.HostChief{}, fmt.Errorf("record the chief's spawn: %w", err)
 	}
-	s.hostChiefSpawnSent(owner, rec.SpawnID, host)
-	req := mirror.AgentSpawnReq{Runtime: mirror.SpawnRuntimeClaude, Prompt: hostChiefSpawnPrompt(), Name: agents.ChiefNameFor(owner), Scratch: true}
+	s.hostChiefSpawnSent(owner, rec.SpawnID, host, cli)
+	req := mirror.AgentSpawnReq{Runtime: cli, Prompt: hostChiefSpawnPrompt(), Name: agents.ChiefNameFor(owner), Scratch: true}
 	sctx, end := s.streamContext(context.WithoutCancel(ctx))
 	safeGo(s.logger, "host chief spawn", func() {
 		defer end()
@@ -275,7 +303,7 @@ func (s *Server) startHostChief(ctx context.Context, owner int64, host string) (
 		defer cancel()
 		s.applyChiefSpawnReply(rctx, owner, host, m)
 	})
-	s.logger.Printf("chief: owner %d: asked host %s to start the chief (spawn %d, in a scratch directory)", owner, host, rec.SpawnID)
+	s.logger.Printf("chief: owner %d: asked host %s to start the chief as %s (spawn %d, in a scratch directory)", owner, host, cli, rec.SpawnID)
 	return rec, nil
 }
 
@@ -301,18 +329,18 @@ func (s *Server) applyChiefSpawnReply(ctx context.Context, owner int64, host str
 	if rec.SpawnID != m.Dispatch {
 		// A chief spawn this process sent to this host, replaced since (PR 5b
 		// round 1, F2): its window is no chief's now, so it is closed.
-		if s.hostChiefSpawnWasSent(owner, m.Dispatch, host, answered) {
-			s.closeReplacedChiefWindow(pctx, owner, host, m)
+		if cli := s.hostChiefSpawnWasSent(owner, m.Dispatch, host, answered); cli != "" {
+			s.closeReplacedChiefWindow(pctx, owner, host, cli, m)
 			return true
 		}
 		return false
 	}
 	s.hostChiefSpawnWasSent(owner, m.Dispatch, host, answered)
-	w, rerr := mirror.SpawnReplyResult(m)
+	w, rerr := lateSpawnWindow(rec.Runtime, m)
 	var refused *mirror.SpawnRefusedError
 	switch {
 	case rerr == nil:
-		if ok, err := st.RecordChiefSpawnWindow(pctx, owner, m.Dispatch, host, w.Window, w.AgentSession); err != nil {
+		if ok, err := st.RecordChiefSpawnWindow(pctx, owner, m.Dispatch, host, w.Window, mirror.SpawnSessionKey(rec.Runtime, w.AgentSession)); err != nil {
 			s.logger.Printf("chief: owner %d: record spawn %d's window: %v", owner, m.Dispatch, err)
 		} else if ok {
 			s.logger.Printf("chief: owner %d: the chief started on %s in window %s (spawn %d)", owner, host, w.Window, m.Dispatch)
@@ -366,21 +394,22 @@ func (s *Server) hostChiefOf(ctx context.Context, host string) (agents.Agent, ch
 }
 
 // hostChiefCaller is THE one place a mirrored caller is resolved to its
-// owner's host chief: a Claude Code session (never opencode, never a remote
-// caller) on host, the owner's chosen host, in the window the chief's spawn
-// reply named, running the Claude session that reply named; and the owner's
-// chief row runs on that host. Anything else is ok false.
+// owner's host chief: a session of the runtime the chief was started as (never
+// a remote caller, never one its host could not find in the process it names) on
+// host, the owner's chosen host, in the window the chief's spawn reply named,
+// running the conversation muster recorded there; and the owner's chief row runs
+// on that host. Anything else is ok false.
 func (s *Server) hostChiefCaller(ctx context.Context, host string, c toolCaller) (agents.Agent, bool) {
 	// A remote caller is never bound (it names no listed window). ⚠ The rest
-	// of the first line and the refusal are INVARIANT GUARDS: the door builds
-	// no opencode, agent or other-host caller that could also carry the
-	// recorded Claude session, and the store never records a refusal beside a
-	// window. They keep a future caller shape from binding.
-	if c.remote || c.unproven || c.notClaudeCode() || c.agent != nil || c.asker.MirrorHost != host {
+	// of the first line, the runtime and the refusal are INVARIANT GUARDS: the
+	// door builds no agent or other-host caller, and none of another runtime, that
+	// could also carry the recorded session's key, and the store never records a
+	// refusal beside a window. They keep a future caller shape from binding.
+	if c.remote || c.unproven || c.agent != nil || c.asker.MirrorHost != host {
 		return agents.Agent{}, false
 	}
 	a, rec, ok := s.hostChiefOf(ctx, host)
-	if !ok || rec.Refusal != "" || rec.Window == "" || rec.Session == "" {
+	if !ok || c.runtime().Name != mirror.SpawnRuntimeOr(rec.Runtime) || rec.Refusal != "" || rec.Window == "" || rec.Session == "" {
 		return agents.Agent{}, false
 	}
 	if c.mirrorWindow != rec.Window || c.asker.MirrorSession != rec.Session {
@@ -404,14 +433,14 @@ func (s *Server) hostChiefCallContext(ctx context.Context, a agents.Agent) (cont
 // hostChiefToolDefs is the chief-only tools the mirror door lists on host for
 // the principal: exactly what the agent door lists the same chief row
 // (toolsFor's chief-only MCP subset — off with the chief turned off), when
-// host is the principal's chosen host and its chief row runs there; nil
-// otherwise. tools/list carries no session, so every session of that host is
+// host is the principal's chosen host, its chief row runs there and its chief
+// runs as rt, the caller's runtime; nil otherwise. tools/list carries no session, so every session of that host is
 // listed them; the CALL binds (hostChiefMirrorTool). No chief-only name is a
 // mirror door tool (TestBothDoorsListTheSameChiefTools asserts the two sets
 // are disjoint).
-func (s *Server) hostChiefToolDefs(ctx context.Context, host string) []agents.ToolDef {
-	a, _, ok := s.hostChiefOf(ctx, host)
-	if !ok {
+func (s *Server) hostChiefToolDefs(ctx context.Context, host string, rt mirror.RuntimeSpec) []agents.ToolDef {
+	a, rec, ok := s.hostChiefOf(ctx, host)
+	if !ok || rt.Name != mirror.SpawnRuntimeOr(rec.Runtime) {
 		return nil
 	}
 	cctx, ok := s.hostChiefCallContext(ctx, a)
@@ -433,10 +462,14 @@ func (s *Server) hostChiefToolDefs(ctx context.Context, host string) []agents.To
 // (hostChiefCaller); refused to every other caller. ok false: not a
 // chief-only name — the door routes it as before.
 //
-// 🔴 NO STEP-UP PER CALL, BY OPERATOR DECISION (three components PR 5a, round
-// 0's Q1): the chosen machine is the trust boundary, as a machine whose join
-// the owner approved already is. Every name this serves is classified so in
-// hostChiefStepUpExempt (host_stepup.go), which a test holds to the registry.
+// 🔴 NO STEP-UP PER CALL OF CLAUDE CODE'S, BY OPERATOR DECISION (three components
+// PR 5a, round 0's Q1): the chosen machine is the trust boundary, as a machine
+// whose join the owner approved already is. Every name this serves is classified so
+// in hostChiefStepUpExempt (host_stepup.go), which a test holds to the registry.
+//
+// 🔴 A CHIEF THAT ASKS BEFORE IT ACTS (asksBeforeActing: Codex) files the owner's
+// confirmation card for every tool that is not in chiefNoTapTools (session_tap.go),
+// and the confirmed call comes back here, bound again.
 func (s *Server) hostChiefMirrorTool(ctx context.Context, host string, team bool, c toolCaller, name, arguments string) (string, bool) {
 	if chiefOnly, _ := s.toolAxis(name); !chiefOnly {
 		return "", false
@@ -451,6 +484,16 @@ func (s *Server) hostChiefMirrorTool(ctx context.Context, host string, team bool
 	cctx, ok := s.hostChiefCallContext(ctx, a)
 	if !ok {
 		return toolErr(hostChiefToolRefusal, name), true
+	}
+	if c.asksBeforeActing() {
+		if what, tap := chiefStepUpAsks(name); tap && !stepUpConfirmed(ctx) {
+			// Refused whatever its owner answers: said now, never a card for it.
+			if !s.chiefActing(cctx, a) || s.chiefHasNoTurnFor(cctx, a, name, arguments) {
+				return s.dispatchAgentTool(cctx, a, name, arguments), true
+			}
+			return s.chiefStepUp(ctx, host, c, name, arguments, what), true
+		}
+		cctx = withOwnersCardOnly(cctx)
 	}
 	return s.dispatchAgentTool(cctx, a, name, arguments), true
 }
@@ -468,8 +511,29 @@ func (s *Server) hostChiefRunning(ctx context.Context, owner int64, host string)
 		return false, nil
 	}
 	v, _ := s.officerHostView(ctx, host)
-	return hostSpawnUp(officers.HostSpawn{ID: rec.SpawnID, Host: rec.Host, Window: rec.Window, AgentSession: rec.Session,
-		Refusal: rec.Refusal, CreatedAt: rec.SpawnedAt}, v.Windows, s.now()), nil
+	return hostSpawnUp(hostChiefSpawnRow(rec), v.Windows, s.now()), nil
+}
+
+// closeHostChiefFor closes owner's chief running on host so that it can be started
+// again as cli: "" once its window is closed, else the result code that says why
+// nothing changed. A chief that runs as cli already is left alone.
+func (s *Server) closeHostChiefFor(ctx context.Context, owner int64, host, cli string) string {
+	rec, err := s.ext.ChiefHost.HostChief(ctx, owner)
+	closer, ok := s.ext.Mirror.(agentCloser)
+	switch {
+	case err != nil || rec.Host != host || mirror.SpawnRuntimeOr(rec.Runtime) == cli || rec.Window == "" || rec.Session == "":
+		return "hostrunning"
+	case !ok:
+		return "hostclosing"
+	}
+	switch _, _, err := s.closeHostChiefWindow(ctx, closer, owner, rec, false, false); {
+	case errors.As(err, new(*hostChiefBusyError)):
+		return "movebusy"
+	case err != nil:
+		s.logger.Printf("chief: owner %d: close the chief's window %s on %s to start it as %s: %v", owner, rec.Window, host, cli, err)
+		return "hostclosing"
+	}
+	return ""
 }
 
 // --- Account → Chief: Runs on --------------------------------------------------
@@ -492,6 +556,37 @@ const (
 	ChiefHostMoveNote = "Moving it removes its container first: its conversation ends there, and its chat history in muster is deleted with it, " +
 		"as replacing the chief does. Then muster starts the chief on the machine you choose, in a new conversation whose first message says who it is."
 )
+
+// ChiefCodexNote is what differs when the chief runs as Codex, said where it is chosen.
+const ChiefCodexNote = "With Codex, your chief asks you before it does something for you, like sending a message to a session or changing an officer. " +
+	"You confirm on your paired phone, or with a passkey."
+
+// runsAsField is the form field that says what the chief or an update agent runs as.
+const runsAsField = "runs_as"
+
+// runsAsSelect is the choice between the CLIs offered, picked already chosen; "" while
+// Claude Code is all there is, since a choice of one is none.
+func runsAsSelect(id string, offered map[string]bool, picked string) string {
+	picked = mirror.SpawnRuntimeOr(picked)
+	var b strings.Builder
+	n := 0
+	for _, cli := range mirror.SpawnRuntimes(nil) {
+		if !offered[cli] {
+			continue
+		}
+		sel := ""
+		if cli == picked {
+			sel = " selected"
+		}
+		n++
+		b.WriteString(`<option value="` + cli + `"` + sel + `>` + html.EscapeString(hostRuntimeName(cli)) + `</option>`)
+	}
+	if n == 0 || n == 1 && offered[mirror.SpawnRuntimeClaude] {
+		return ""
+	}
+	return `
+<select name="` + runsAsField + `" id="` + id + `" aria-label="Runs as" class="min-h-[44px] rounded-md bg-bg px-3 text-base text-fg ring-1 ring-inset ring-edge">` + b.String() + `</select>`
+}
 
 // ChiefHostStepUpWhy is the confirm dialog's sentence for the Runs on form.
 func ChiefHostStepUpWhy() string {
@@ -551,12 +646,20 @@ func (s *Server) accountChiefHostBlock(r *http.Request, owner int64) string {
 		state("starting", "Starting on "+html.EscapeString(rec.Host)+" (spawn "+strconv.FormatInt(rec.SpawnID, 10)+").")
 	default:
 		// Its chat is the window's Rendered view (chief_host_turns.go).
-		state("running", "On "+html.EscapeString(rec.Host)+", in window "+html.EscapeString(rec.Window)+" of its "+mirror.AgentSpawnSession+
+		as := ""
+		if cli := mirror.SpawnRuntimeOr(rec.Runtime); cli != mirror.SpawnRuntimeClaude {
+			as = ", as " + hostRuntimeName(cli)
+		}
+		state("running", "On "+html.EscapeString(rec.Host)+as+", in window "+html.EscapeString(rec.Window)+" of its "+mirror.AgentSpawnSession+
 			` session. <a id="chief-host-chat" class="underline" href="`+html.EscapeString(hostChiefViewPath(rec))+`">Open the chief</a>`)
 	}
 	var opts strings.Builder
 	var notReady []string
+	offered := map[string]bool{}
 	for _, c := range s.hostChiefCandidates(ctx) {
+		for _, cli := range c.As {
+			offered[cli] = true
+		}
 		if c.Why != "" {
 			notReady = append(notReady, html.EscapeString(c.Host)+": "+html.EscapeString(c.Why))
 			continue
@@ -579,11 +682,15 @@ func (s *Server) accountChiefHostBlock(r *http.Request, owner int64) string {
 		if pod.ID != 0 {
 			hidden, label = `<input type="hidden" name="move" value="1">`, "Move the chief there"
 		}
-		b.WriteString(`<form method="POST" action="` + accountChiefHostPath + `" class="flex gap-2" id="chief-host-form" data-step-up-form data-step-up-why="` +
+		b.WriteString(`<form method="POST" action="` + accountChiefHostPath + `" class="flex flex-wrap gap-2" id="chief-host-form" data-step-up-form data-step-up-why="` +
 			html.EscapeString(ChiefHostStepUpWhy()) + `">` + hidden + `
-<select name="host" id="chief-host-select" class="min-h-[44px] flex-1 rounded-md bg-bg px-3 text-base text-fg ring-1 ring-inset ring-edge">` + opts.String() + `</select>
+<select name="host" id="chief-host-select" class="min-h-[44px] flex-1 rounded-md bg-bg px-3 text-base text-fg ring-1 ring-inset ring-edge">` + opts.String() + `</select>` + runsAsSelect("chief-host-runs-as", offered, rec.Runtime) + `
 <button type="submit" id="chief-host-start" class="press min-h-[44px] rounded-md bg-bg px-3 py-2 text-base font-semibold text-fg ring-1 ring-inset ring-edge">` + label + `</button></form>
 `)
+		if offered[mirror.SpawnRuntimeCodex] {
+			b.WriteString(`<p class="text-sm text-fg2" id="chief-host-codex">` + ChiefCodexNote + `</p>
+`)
+		}
 	default:
 		b.WriteString(`<p class="text-sm text-fg2">None of your machines can start the chief now. It needs a connected machine running a current muster-mirror with -interactive and -agent-spawn, where claude is found.</p>
 `)
@@ -608,6 +715,8 @@ func accountChiefHostNotice(code string) string {
 	msg := map[string]string{
 		"hostsaved":     "Starting the chief on that machine.",
 		"hostmovedin":   "Your chief's container was removed, with its conversation and chat history. Starting the chief on that machine.",
+		"hostbadcli":    "That machine cannot run the chief as you chose now. Choose another machine, or Claude Code. Nothing was changed.",
+		"hostclosing":   "Your chief's window could not be closed, so it still runs as before. Close it there, then choose again.",
 		"hostbad":       "That machine cannot start the chief now (see Not offered below). Nothing was changed.",
 		"hostcontainer": "You already have a chief that runs in a container. It was not moved.",
 		"movebusy":      "Your chief is in the middle of a turn. Nothing was changed: try again in a moment.",
@@ -627,8 +736,8 @@ func accountChiefHostNotice(code string) string {
 `
 }
 
-// handleAccountChiefHost is POST /account/chief/host (host=<name>): the
-// caller's chief runs on one of their own machines. Under the owner's switch
+// handleAccountChiefHost is POST /account/chief/host (host=<name>, and runs_as, Claude
+// Code without it): the caller's chief runs on one of their own machines. Under the owner's switch
 // lock: the host must be the caller's, connected and able to start the chief;
 // the chief's row is made (or is already on that host); a spawn is recorded
 // and sent; the chief is turned on. Back to the Account page.
@@ -655,14 +764,19 @@ func (s *Server) handleAccountChiefHost(w http.ResponseWriter, r *http.Request) 
 	mu := s.chiefSwitchLock(owner)
 	mu.Lock()
 	defer mu.Unlock()
-	ready := false
+	cli := mirror.SpawnRuntimeOr(strings.TrimSpace(r.PostFormValue(runsAsField)))
+	ready, can := false, false
 	for _, c := range s.hostChiefCandidates(ctx) {
 		if c.Host == host && c.Why == "" {
-			ready = true
+			ready, can = true, slices.Contains(c.As, cli)
 		}
 	}
-	if host == "" || !ready {
+	switch {
+	case host == "" || !ready:
 		back("hostbad")
+		return
+	case !can:
+		back("hostbadcli")
 		return
 	}
 	a, err := s.ensureHostChiefRow(ctx, owner, host)
@@ -707,10 +821,14 @@ func (s *Server) handleAccountChiefHost(w http.ResponseWriter, r *http.Request) 
 		back("hostfailed")
 		return
 	case running:
-		back("hostrunning")
-		return
+		// Chosen again to run as something else: its window is closed first, and
+		// only while the chief is idle.
+		if code := s.closeHostChiefFor(ctx, owner, host, cli); code != "" {
+			back(code)
+			return
+		}
 	}
-	if _, err := s.startHostChief(ctx, owner, host); err != nil {
+	if _, err := s.startHostChief(ctx, owner, host, cli); err != nil {
 		s.logger.Printf("chief: owner %d: start on %s: %v", owner, host, err)
 		back("hostfailed")
 		return

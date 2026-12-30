@@ -1,6 +1,7 @@
 package mirror
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -86,5 +87,48 @@ func TestTheSpawnModelIsReadAsOpenCodeReadsIt(t *testing.T) {
 	}
 	if w := SpawnModelWire("z-ai/glm-4.6"); w != "openrouter/z-ai/glm-4.6" {
 		t.Fatalf("the wire form: %q", w)
+	}
+}
+
+// TestWhatEachRuntimeCanBeStartedAs, literally: every runtime an agent of the chief's;
+// the chief, an officer and an update agent Claude Code or Codex.
+func TestWhatEachRuntimeCanBeStartedAs(t *testing.T) {
+	for kind, want := range map[string][]string{
+		"agent": {"claude", "opencode", "codex"}, "chief": {"claude", "codex"}, "officer": {"claude", "codex"}, "update": {"claude", "codex"}, "other": nil,
+	} {
+		if got := StandingRuntimes(kind); !slices.Equal(got, want) {
+			t.Errorf("%s: %v, want %v", kind, got, want)
+		}
+	}
+	for _, c := range [][3]string{{"claude", "s-1", "s-1"}, {"", "s-1", "s-1"}, {"codex", "s-1", "codex:s-1"}, {"codex", "", ""}, {"nobody", "s-1", ""}} {
+		if got := SpawnSessionKey(c[0], c[1]); got != c[2] {
+			t.Errorf("%q in %q: %q, want %q", c[1], c[0], got, c[2])
+		}
+	}
+}
+
+// TestAHostsWordOnWhatElseItRuns: kept for the runtimes that can be the chief, with a
+// login muster knows; a change of it is a change of the readiness.
+func TestAHostsWordOnWhatElseItRuns(t *testing.T) {
+	r := CleanSpawnReady(&SpawnReadiness{Standing: map[string]string{"codex": "sideways", "opencode": "yes", "claude": "yes", "sh": "yes"}})
+	if len(r.Standing) != 1 || r.Standing["codex"] != LoginUnknown {
+		t.Fatalf("kept %v", r.Standing)
+	}
+	if c := r.clone(); !c.Same(r) {
+		t.Error("a copy differs")
+	} else if c.Standing["codex"] = LoginYes; c.Same(r) || r.Standing["codex"] != LoginUnknown {
+		t.Error("a changed login is no change, or the copy is the original")
+	}
+}
+
+// TestSomeRefusalsAreForGood: those of the message itself, which would be refused again.
+func TestSomeRefusalsAreForGood(t *testing.T) {
+	for kind, want := range map[string]bool{"codex-secret": true, "codex-slash": true, "opencode-slash": true, "codex-not-idle": false, "codex-moved": false, "codex-off": false, "": false} {
+		if got := GatedRefusedForGood(fmt.Errorf("x: %w", &PasteRefusedError{Refusal: kind})); got != want {
+			t.Errorf("%q: %v", kind, got)
+		}
+	}
+	if GatedRefusedForGood(nil) || GatedRefusedForGood(ErrStepUpRequired) {
+		t.Error("an error that is no refusal is one for good")
 	}
 }

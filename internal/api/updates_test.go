@@ -299,7 +299,7 @@ func TestTheCommandsFollowTheDeployMode(t *testing.T) {
 // steps: stop where muster does not run, the release's installer, the
 // checks, the report. Each mode's steps are its own.
 func TestTheUpdateAgentsPromptIsAnUpdateKind(t *testing.T) {
-	p := updateSpawnPrompt("host-bravo", usageping.DeployCompose, "0.413.0", "0.414.0", "https://muster.example.test", false)
+	p := updateSpawnPrompt("host-bravo", "claude", usageping.DeployCompose, "0.413.0", "0.414.0", "https://muster.example.test", false)
 	if k, ok := mirror.SpawnKindOf(p); !ok || k != mirror.SpawnKindUpdate {
 		t.Fatalf("the prompt's kind is %q (%v), want %q", k, ok, mirror.SpawnKindUpdate)
 	}
@@ -320,7 +320,7 @@ func TestTheUpdateAgentsPromptIsAnUpdateKind(t *testing.T) {
 			t.Errorf("compose prompt: no %q", want)
 		}
 	}
-	k := updateSpawnPrompt("host-bravo", usageping.DeployKubernetes, "0.413.0", "0.414.0", "https://muster.example.test", false)
+	k := updateSpawnPrompt("host-bravo", "claude", usageping.DeployKubernetes, "0.413.0", "0.414.0", "https://muster.example.test", false)
 	for _, want := range []string{"muster-0.414.0.tgz -n <namespace> --reset-then-reuse-values --set image.tag=0.414.0 --set image.digest=",
 		"`helm version`", "do NOT use --reuse-values", "-f <values file> --set image.tag=0.414.0 --set image.digest="} {
 		if !strings.Contains(k, want) {

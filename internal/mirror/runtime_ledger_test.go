@@ -147,7 +147,7 @@ func TestEveryPlaceThatNamesARuntimeIsListed(t *testing.T) {
 		// one that runs none is gone. It is nudgeWindowKey's runtime set.
 		"internal/api/session_state.go listedUnkeyed ×2",
 		// Its rule for acting without the owner's tap.
-		"internal/api/session_tap.go toolCaller.asksBeforeActing ×1",
+		"internal/api/session_tap.go toolCaller.runtime ×1",
 		// A chief subject's runtime LABEL (view_chief.go): a Claude Code window
 		// has no RuntimeSpec (Spec is false for it), so it is named "claude"
 		// here; every other runtime's name comes from its spec. It decides
@@ -165,6 +165,8 @@ func TestEveryPlaceThatNamesARuntimeIsListed(t *testing.T) {
 		"internal/mirror/hub.go hostConn.target ×1",
 		"internal/mirror/hub.go hostConn.targetRuntime ×1",
 		"internal/mirror/runtime.go (declarations) ×7",
+		// A session key with no runtime's prefix is Claude Code's.
+		"internal/mirror/runtime.go RuntimeOfKey ×1",
 		"internal/mirror/transcript.go hostConn.claudeWaiting ×1",
 		// (boundTurnError asks RuntimeSpec.TurnErrors now: Claude Code and
 		// opencode both report how a turn ended.)

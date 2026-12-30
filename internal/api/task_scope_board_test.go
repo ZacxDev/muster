@@ -39,7 +39,7 @@ func TestAHostOfficersSessionIsNeverWidenedToTheBoard(t *testing.T) {
 	if sc, err := s.taskScopeOf(ctx, c); err != nil || !sc.all {
 		t.Fatalf("CONTROL: no spawn recorded: scope %+v %v, want the board", sc, err)
 	}
-	sp, err := spawns.InsertHostSpawn(ctx, "watcher", "watcher-1", "ws")
+	sp, err := spawns.InsertHostSpawn(ctx, "watcher", "watcher-1", "ws", "claude")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -101,7 +101,7 @@ func (s *Server) raiseUnclaimed(ctx context.Context, st officers.HostSpawnStore,
 			return // nothing for it to claim: not stuck
 		}
 		w, _ := hostSpawnWindow(r, v.Windows)
-		s.raiseUnclaimedNotice(ctx, st, o, r, unclaimedCause(o, v, w))
+		s.raiseUnclaimedNotice(ctx, st, o, r, unclaimedCause(o, mirror.SpawnRuntimeOr(r.Runtime), v, w))
 	}
 }
 
@@ -137,11 +137,17 @@ func (s *Server) openWork(ctx context.Context, o officers.Officer) int {
 	return n
 }
 
-// unclaimedCause is the notice's likely cause, from what the host reported:
-// its readiness (Claude Code's login), then the window itself (no
+// unclaimedCause is the notice's likely cause for a window of runtime cli, from what
+// the host reported: its readiness (the login), then the window itself (no
 // conversation started in it: a first-run, login or trust screen).
-func unclaimedCause(o officers.Officer, v mirror.HostView, w mirror.Window) string {
+func unclaimedCause(o officers.Officer, cli string, v mirror.HostView, w mirror.Window) string {
+	kind := hostRuntimeName(cli)
 	switch {
+	case cli != mirror.SpawnRuntimeClaude && v.SpawnReady != nil && v.SpawnReady.Standing[cli] == mirror.LoginNo:
+		return fmt.Sprintf("%s is not signed in on %s: open the window and sign in there; the instance picks its item up once it can", kind, o.Host)
+	case cli != mirror.SpawnRuntimeClaude && w.SessionKey() == "":
+		return kind + " has not started a conversation in it: it is most likely waiting at a first screen — open the window and answer it"
+	case cli != mirror.SpawnRuntimeClaude:
 	case v.SpawnReady != nil && v.SpawnReady.Login == mirror.LoginNo:
 		return fmt.Sprintf("Claude Code is not logged in on %s: open the window and log in there (or run `claude` once on %s as that user); the instance picks its item up once it can", o.Host, o.Host)
 	case w.ClaudeSession == "":

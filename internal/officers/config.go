@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -172,6 +173,10 @@ type Officer struct {
 	// Host is the mirror host (its token's name) a RuntimeHost officer's
 	// instances are spawned on; "" for a pod officer.
 	Host string `json:"-"`
+	// AgentCLI is what a RuntimeHost officer's instances run as
+	// (mirror.SpawnRuntimeClaude, SpawnRuntimeCodex: agent_cli). "" reads as
+	// Claude Code (Officer.CLI).
+	AgentCLI string `json:"-"`
 	// InstanceSlug is a DB-declared officer's server-allocated agent slug
 	// (officer_defs.instance_slug, migration 0136): globally unique, so two
 	// owners' `marketing:main` never build the same agent name. "" for an env
@@ -250,6 +255,10 @@ func (o Officer) IsBuiltin() bool { return o.BackendKind() == BackendBuiltin }
 // the tool rule, the kickoff and the boot lines all ask it.
 func (o Officer) OnHost() bool { return o.Runtime == RuntimeHost }
 
+// CLI is what o's instances run as on a machine: Claude Code unless it declares
+// another. THE one read of Officer.AgentCLI.
+func (o Officer) CLI() string { return mirror.SpawnRuntimeOr(o.AgentCLI) }
+
 // RuntimeKind is o's runtime: RuntimeHost, or RuntimePod (also for an Officer
 // built outside Parse with no Runtime).
 func (o Officer) RuntimeKind() string {
@@ -293,6 +302,9 @@ func (o Officer) String() string {
 	}
 	if o.OnHost() {
 		where += ", runtime host on " + o.Host
+		if o.CLI() != mirror.SpawnRuntimeClaude {
+			where += " as " + o.CLI()
+		}
 	}
 	if o.Tiers != nil {
 		return fmt.Sprintf("officer %s (%s, judgement max %d, routine max %d, idle %s, poll %s)", o.ID, where, o.Tiers.Judgement.MaxInstances, o.Tiers.Routine.MaxInstances, o.IdleAfter, o.PollInterval)
@@ -341,6 +353,8 @@ type declared struct {
 	// parseRuntime.
 	Runtime string `json:"runtime"`
 	Host    string `json:"host"`
+	// AgentCLI is what a host officer's instances run as: parseAgentCLI.
+	AgentCLI string `json:"agent_cli"`
 	// DailyBudgetUSD, RoutineKinds and RoutineWakeAt are a builtin officer's
 	// spend cap and routine batching: parseBudget (budget.go).
 	DailyBudgetUSD float64  `json:"daily_budget_usd"`
@@ -369,6 +383,21 @@ const (
 	// the mirror host `host` (docs/design/officers-on-hosts.md).
 	RuntimeHost = "host"
 )
+
+// parseAgentCLI is what the instances of an officer on runtime run as: "" is Claude
+// Code, else one a host starts an officer as (mirror.SpawnSpec.Kinds). A container
+// runs Claude Code only.
+func (d declared) parseAgentCLI(runtime string) (string, error) {
+	cli := mirror.SpawnRuntimeOr(strings.TrimSpace(d.AgentCLI))
+	all := mirror.StandingRuntimes(mirror.SpawnKindOfficer)
+	switch {
+	case !slices.Contains(all, cli):
+		return "", fieldErr("agent_cli", fmt.Errorf("agent_cli %q is not one of %s", d.AgentCLI, strings.Join(all, ", ")))
+	case cli != mirror.SpawnRuntimeClaude && runtime != RuntimeHost:
+		return "", fieldErr("agent_cli", fmt.Errorf("agent_cli %q runs on a machine only (\"runtime\": %q): a container runs Claude Code", cli, RuntimeHost))
+	}
+	return cli, nil
+}
 
 // parseRuntime is the declaration's runtime and host: "" and "pod" are
 // RuntimePod (and `host` is refused beside it), "host" is RuntimeHost —
@@ -852,6 +881,9 @@ func (d declared) officer(getenv func(string) string, maxName int, images []stri
 		return Officer{}, fmt.Errorf("officer %s: %w", o.ID, err)
 	}
 	o.Runtime, o.Host = runtime, host
+	if o.AgentCLI, err = d.parseAgentCLI(runtime); err != nil {
+		return Officer{}, fmt.Errorf("officer %s: %w", o.ID, err)
+	}
 	// 🔴 hq_url and the token are HQ's: a builtin officer has neither
 	// (parseBackend refused both), and its backend is muster's own database.
 	if !o.IsBuiltin() {

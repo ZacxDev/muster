@@ -118,6 +118,10 @@ func (s *Server) doctorRuntime(ctx context.Context, d *DoctorOfficer, o officers
 		switch r := v.SpawnReady; {
 		case r == nil:
 			d.Notes = append(d.Notes, "host "+o.Host+"'s muster-mirror reports no spawn readiness (an older one), so claude, its login and the allow-list cannot be checked from here")
+		case o.CLI() != mirror.SpawnRuntimeClaude:
+			if r.Standing[o.CLI()] == mirror.LoginUnknown {
+				d.Notes = append(d.Notes, "host "+o.Host+" could not say whether "+hostRuntimeName(o.CLI())+" is signed in: check with `"+o.CLI()+" login status` there")
+			}
 		case r.Login == mirror.LoginUnknown && r.Claude == mirror.ClaudeFound:
 			d.Notes = append(d.Notes, "host "+o.Host+" could not say whether Claude Code is logged in (an older claude): check with `claude auth status` there")
 		}
@@ -140,12 +144,12 @@ func (s *Server) doctorHost(ctx context.Context, o officers.Officer) []DoctorPro
 			Fix: "on " + o.Host + ", start muster-mirror (`systemctl --user status muster-mirror` shows why it is down), or check its token with `muster doctor` there"}}
 	}
 	var out []DoctorProblem
-	if why, fix := hostReadyProblem(v, o.Repo, true); why != "" {
+	if why, fix := hostReadyProblem(v, o.CLI(), o.Repo, true); why != "" {
 		out = append(out, DoctorProblem{Problem: "host " + o.Host + ": " + why, Fix: fix})
 	}
 	switch {
-	case !hostSpawnable(v, mirror.SpawnRuntimeClaude) && len(out) == 0:
-		out = append(out, DoctorProblem{Problem: "host " + o.Host + " does not start Claude Code agents",
+	case !hostSpawnable(v, o.CLI()) && len(out) == 0:
+		out = append(out, DoctorProblem{Problem: "host " + o.Host + " does not start " + hostRuntimeName(o.CLI()) + " agents",
 			Fix: "on " + o.Host + ", run a current muster-mirror with -interactive -agent-spawn (MUSTER_MIRROR_INTERACTIVE=1, MUSTER_MIRROR_AGENT_SPAWN=1)"})
 	case !v.AgentClose:
 		out = append(out, DoctorProblem{Problem: "host " + o.Host + " does not close windows (an older muster-mirror), so muster could never scale this officer to zero",

@@ -966,7 +966,8 @@ moment of sending (most by muster too, before):
   other conversation that Codex has loaded has the same name. The host knows
   which are loaded from the locks Codex holds on them, so a closed conversation
   with the same name does not matter. (A Codex that holds no such locks is judged
-  against every conversation it ever named);
+  against every conversation it ever named.) In a window muster started, a Codex that has
+  loaded only one conversation needs neither the hook nor the title;
 - Codex is idle, and not waiting on an approval;
 - your sign-in is fresh, as for every send.
 

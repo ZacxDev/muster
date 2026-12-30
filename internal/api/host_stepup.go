@@ -521,6 +521,11 @@ func (s *Server) stepUpCoverage(ctx context.Context, host string, c toolCaller) 
 // true, the tool's answer is the card); any other call is not the gate's (ok
 // false). Which window the call names plays no part.
 func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, name, args string) (string, bool) {
+	// A chief-only tool's door asks for itself, once it knows the caller is the chief
+	// (hostChiefMirrorTool); to anybody else it refuses.
+	if chiefOnly, _ := s.toolAxis(name); chiefOnly {
+		return "", false
+	}
 	asks := c.asksBeforeActing()
 	what, gated := stepUpAsks(name, asks)
 	if !gated {
@@ -532,7 +537,6 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 			return text, true
 		}
 	}
-	p, _ := authz.From(ctx)
 	// A call the tool itself refuses as a session muster started for the
 	// chief files no card: the owner is never asked to confirm a call that
 	// could only be refused (ownersOwnSession runs again inside the tool).
@@ -630,7 +634,7 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 		why = "This machine " + spawn + "; such an agent runs as the machine's user"
 		ids = []string{"none; it starts agents for the chief"}
 	case !c.remote && c.unproven:
-		why = "This call names a Claude Code session, and muster could not confirm it came from there: another program on that machine may have made it"
+		why = "This call names a " + sessionRuntimeWord(c.asker.MirrorSession) + " session, and muster could not confirm it came from there: another program on that machine may have made it"
 		ids = []string{"none"}
 	case !c.remote:
 		why = "muster asks you before " + aRuntimesSession(c.asker.MirrorSession) + " does this, on every machine"
@@ -639,24 +643,41 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 		why = "This call came from a host that is mirrored to another muster, so this one cannot tell whether that machine runs a host officer"
 		ids = []string{"unknown: mirrored elsewhere"}
 	}
+	say := stepUpDetailsWhy
+	if covered {
+		say = stepUpDetails
+	}
+	return s.fileStepUp(ctx, host, c, stepUpCall{name: name, args: args, what: what, why: why, held: held, say: say,
+		log: "host officer " + strings.Join(ids, ", ") + " on the machine; " + firstNonBlank(spawn, "no agent spawn")}), true
+}
+
+// stepUpCall is a call a confirmation card is filed for: what the card says it asks to
+// do and why it needs the owner, how its Details say so, a held start's summary, and
+// what the log adds.
+type stepUpCall struct {
+	name, args, what, why, held, log string
+	say                              func(host, label, what, name, args, why string) string
+}
+
+// fileStepUp files the confirmation card for c's call and keeps the call until it is
+// answered, running nothing: THE one way a card of a mirror door call is filed. The
+// answer tells the session so.
+func (s *Server) fileStepUp(ctx context.Context, host string, c toolCaller, call stepUpCall) string {
+	p, _ := authz.From(ctx)
+	name, args, why := call.name, call.args, call.why
 	if s.ext.Attention == nil {
 		return toolErr("%s from %s needs your owner's confirmation on their phone (%s), and this server has no "+
-			"attention store to ask through; decide it in muster's web UI", name, host, strings.ToLower(why[:1])+why[1:]), true
+			"attention store to ask through; decide it in muster's web UI", name, host, strings.ToLower(why[:1])+why[1:])
 	}
 	// The card's parts (host_stepup_card.go): its title, why and preview on
 	// its face, the boilerplate in its Details. Its question is built from
 	// them (attention.Clean), the one text the push, the page and the
 	// phone's prompt read.
-	say := stepUpDetailsWhy
-	if covered {
-		say = stepUpDetails
-	}
 	label := firstNonBlank(c.asker.Label, c.asker.MirrorSession)
 	if c.unproven {
 		label = "not confirmed; it names " + label
 	}
-	details := say(host, label, what, name, args, why)
-	card := s.stepUpCardFor(ctx, host, c, name, args, what, held, details)
+	card := s.stepUpCardFor(ctx, host, c, name, args, call.what, call.held, call.say(host, label, call.what, name, args, why))
 	// The session the call came from, as muster bound it (never the call's
 	// arguments): it is told how the owner settles the card
 	// (session_wake_requests.go).
@@ -674,11 +695,11 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 	})
 	if err != nil {
 		s.logger.Printf("step-up: file a card for %s from %s/%s: %v", name, host, c.asker.MirrorSession, err)
-		return toolErr("%s needs your owner's confirmation on their phone, and the confirmation could not be filed; try again", name), true
+		return toolErr("%s needs your owner's confirmation on their phone, and the confirmation could not be filed; try again", name)
 	}
 	s.hostDecisions.put(ask.ID, hostDecision{owner: p.UserID, host: host, caller: c, tool: name, args: args, question: ask.Question})
 	s.askFiled(ask)
-	s.logger.Printf("step-up: %s from %s/%s waits for card %d (host officer %s on the machine; %s)", name, host, c.asker.MirrorSession, ask.ID, strings.Join(ids, ", "), firstNonBlank(spawn, "no agent spawn"))
+	s.logger.Printf("step-up: %s from %s/%s waits for card %d (%s)", name, host, c.asker.MirrorSession, ask.ID, call.log)
 	where := "on their phone"
 	if s.passkeysServed(ctx) {
 		// Only where a passkey can decide a card at all.
@@ -686,7 +707,7 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 	}
 	return toolJSON(map[string]any{"status": "awaiting_owner_confirmation", "card": ask.ID,
 		"next": "Nothing was done yet. Your owner confirms or refuses this " + where + "; it then runs once, exactly as asked. " +
-			"Do not call it again; read the outcome with the list tools later."}), true
+			"Do not call it again; read the outcome with the list tools later."})
 }
 
 // errHostDecisionNeedsPhone refuses a confirmation card's answer from any door
@@ -918,6 +939,11 @@ const stepUpTeamRefusal = "step-up: a team has no phone, and a team host files n
 // door would have, for caller c of host. ONLY hostDecisionForAnswer calls it
 // (TestTheStepUpGateIsALedger).
 func (s *Server) runStepUpTool(ctx context.Context, host string, c toolCaller, name, args string) string {
+	// The chief's own: through its door, which binds the caller again (a chief
+	// replaced, moved on or turned off since runs nothing).
+	if text, ok := s.hostChiefMirrorTool(context.WithValue(ctx, stepUpConfirmedKey{}, true), host, false, c, name, args); ok {
+		return text
+	}
 	if name == routeReplyToolName {
 		return s.toolRouteReply(ctx, c, args)
 	}
@@ -1244,7 +1270,8 @@ func (s *Server) stepUpCardConfirms(ctx context.Context, target string) string {
 	return d.question
 }
 
-// hostChiefStepUpExempt is EVERY chief-only tool the mirror door can serve to
+// hostChiefStepUpExempt (a chief that is Claude Code; one that is not asks first:
+// session_tap.go's chiefNoTapTools) is EVERY chief-only tool the mirror door can serve to
 // the window muster started for the owner's chief on its chosen host
 // (chief_host.go, MUSTER_CHIEF_RUNTIME=host), with why it files no step-up
 // card there. 🔴 A RECORDED OPERATOR DECISION, NOT AN OMISSION (three

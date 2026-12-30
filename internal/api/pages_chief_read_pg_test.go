@@ -186,7 +186,7 @@ func TestTheHostChiefReadsItsOwnersPages(t *testing.T) {
 	hosts := chiefpref.NewMemHost()
 	f.srv.ext.ChiefHost, f.srv.ext.ChiefPrefs, f.srv.ext.Mirror = hosts, &memChiefPrefs{}, newHostOfficerMirror()
 	f.newPageChief(t, f.owner, host)
-	h, err := hosts.BeginChiefSpawn(context.Background(), f.owner, host)
+	h, err := hosts.BeginChiefSpawn(context.Background(), f.owner, host, "claude")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -374,7 +374,7 @@ func TestTheHostChiefReadsATeamPageAsNotItsOwn(t *testing.T) {
 	hosts := chiefpref.NewMemHost()
 	f.srv.ext.ChiefHost, f.srv.ext.ChiefPrefs, f.srv.ext.Mirror = hosts, &memChiefPrefs{}, newHostOfficerMirror()
 	f.newPageChief(t, f.creator, host)
-	h, err := hosts.BeginChiefSpawn(context.Background(), f.creator, host)
+	h, err := hosts.BeginChiefSpawn(context.Background(), f.creator, host, "claude")
 	if err != nil {
 		t.Fatal(err)
 	}

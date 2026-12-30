@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -161,13 +162,14 @@ func codexLimits(home, system string, trusted bool) []string {
 // other tool follows Codex's own approval setting.
 var codexToolsUnasked = []string{"attention_ask", "attention_wait", "attention_cancel", "chief_ask", "track_task", "agent_report_done", "task_get"}
 
-// codexMCP is the words that give one run this mirror's own MCP endpoint as
+// codexMCP is the words that give one run of kind this mirror's own MCP endpoint as
 // `muster`, as a started Claude Code is given it (agentspawn_mcp.go); none without
-// one. 🔴 THE SECRET IS ON NO COMMAND LINE: Codex runs the helper, which reads the
+// one. The chief and an officer run every one of its tools without Codex's own
+// question: muster serves them their own set, and decides each call itself. 🔴 THE SECRET IS ON NO COMMAND LINE: Codex runs the helper, which reads the
 // secret's file, when it connects. Codex merges the table into the owner's own
 // `muster` entry key by key, so every key that says where to connect and as whom is
 // set here.
-func codexMCP(ep *spawnMCPEndpoint) ([]string, error) {
+func codexMCP(ep *spawnMCPEndpoint, kind string) ([]string, error) {
 	if ep == nil {
 		return nil, nil
 	}
@@ -183,16 +185,158 @@ func codexMCP(ep *spawnMCPEndpoint) ([]string, error) {
 	for _, t := range codexToolsUnasked {
 		tools = append(tools, t+`={approval_mode="approve"}`)
 	}
-	return []string{"-c", "mcp_servers." + spawnMCPServerName + `={enabled=true,url="` + ep.URL + `",http_headers={"` + mirror.MCPClientHeader + `"="` +
-		mirror.SpawnRuntimeCodex + `"},http_headers_helper=` + string(helper) + `,tool_timeout_sec=660,tools={` + strings.Join(tools, ",") + `}}`}, nil
+	headers, unasked := `"`+mirror.MCPClientHeader+`"="`+mirror.SpawnRuntimeCodex+`"`, `tools={`+strings.Join(tools, ",")+`}`
+	if codexServesOwnTools(kind) {
+		unasked = `default_tools_approval_mode="approve"`
+	}
+	if kind == mirror.SpawnKindOfficer {
+		headers += `,"` + mirror.MCPSpawnKindHeader + `"="` + mirror.SpawnKindOfficer + `"`
+	}
+	return []string{"-c", "mcp_servers." + spawnMCPServerName + `={enabled=true,url="` + ep.URL + `",http_headers={` + headers +
+		`},http_headers_helper=` + string(helper) + `,tool_timeout_sec=660,` + unasked + `}`}, nil
+}
+
+// codexServesOwnTools reports whether a spawn of kind is one muster serves a set of
+// tools of its own: the chief, an officer's instance.
+func codexServesOwnTools(kind string) bool {
+	return kind == mirror.SpawnKindChief || kind == mirror.SpawnKindOfficer
+}
+
+// 🔴 MUSTER'S SERVER ALONE. The chief reads text from outside, so every MCP server it
+// has is reachable by a prompt injection (agentspawn_mcp.go, "THE CHIEF GETS MUSTER
+// ONLY"), and an officer starts lean. Claude Code has --strict-mcp-config for it. Codex
+// has nothing: a server on its command line is merged into the owner's configuration.
+// So this host asks Codex itself which servers it would load, turns each other one off
+// for the run, and asks again with the very words the run gets. It fails closed: an
+// answer that cannot be read, or still names another server, refuses the start.
+
+// codexNoExtras turns off what brings servers of its own: plugins, ChatGPT's apps, and
+// a skill's offer to install one.
+var codexNoExtras = []string{"--disable", "plugins", "--disable", "apps", "--disable", "skill_mcp_dependency_install"}
+
+// codexNoDaemon keeps the window's Codex a process of its own where the owner runs
+// Codex's shared server: the window's session and its MCP calls are found by that
+// process (codex_bind.go, mcpproxy_peer.go).
+const codexNoDaemon = "--no-daemon"
+
+// codexEnvCommand sets the run's CODEX_HOME before Codex, for every kind but an agent the
+// chief starts.
+const codexEnvCommand = "env"
+
+// codexServerName is an MCP server's name that can stand in a TOML key as it is.
+var codexServerName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+// errCodexServers refuses a start that would load another server.
+var errCodexServers = errors.New("muster could not make sure that Codex here would load muster's own tools and no other server's: " +
+	"check `codex mcp list` on this machine")
+
+// codexMusterAlone is mcp, the words that give a run muster's server, with those that
+// leave it the only one.
+func (c *Client) codexMusterAlone(ctx context.Context, bin string, mcp []string) ([]string, error) {
+	others, err := c.codexServers(ctx, bin, append(slices.Clone(codexNoExtras), mcp...))
+	if err != nil {
+		return nil, err
+	}
+	words := slices.Clone(codexNoExtras)
+	var off []string
+	for _, name := range others {
+		if !codexServerName.MatchString(name) {
+			return nil, errCodexServers
+		}
+		off = append(off, name+"={enabled=false}")
+	}
+	if len(off) > 0 {
+		words = append(words, "-c", "mcp_servers={"+strings.Join(off, ",")+"}")
+	}
+	words = append(words, mcp...)
+	left, err := c.codexServers(ctx, bin, words)
+	if err != nil || len(left) > 0 {
+		return nil, errors.Join(errCodexServers, err)
+	}
+	return words, nil
+}
+
+// codexAskEnv is what a Codex this host only asks something runs with: where its files
+// are, and the PATH a window has, since an npm install's codex is a script. Nothing of
+// muster-mirror's own settings, which hold its token.
+func (c *Client) codexAskEnv(ctx context.Context) []string {
+	path := "/usr/bin:/bin"
+	if t, ok := tmuxOf(c.cfg.Backend); ok {
+		if p, err := c.tmuxServerPath(ctx, t); err == nil && p != "" {
+			path = p
+		}
+	}
+	home, _ := os.UserHomeDir()
+	return []string{"HOME=" + home, "CODEX_HOME=" + c.codexHome(), "PATH=" + path}
+}
+
+// codexServers is the MCP servers beside muster's that a Codex run with words would
+// load, by Codex's own word. An answer without muster's is an error.
+func (c *Client) codexServers(ctx context.Context, bin string, words []string) ([]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, append(slices.Clone(words), "mcp", "list", "--json")...)
+	cmd.Dir, cmd.Env = c.codexHome(), c.codexAskEnv(ctx)
+	// Where the window will run, so that a project's servers around it are seen.
+	if d := c.spawnDir(); os.MkdirAll(d, 0o700) == nil {
+		cmd.Dir = d
+	}
+	cmd.WaitDelay = time.Second
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, errCodexServers
+	}
+	var all []struct {
+		Name    string `json:"name"`
+		Enabled *bool  `json:"enabled"`
+	}
+	if json.Unmarshal(out, &all) != nil {
+		return nil, errCodexServers
+	}
+	var others []string
+	muster := false
+	for _, s := range all {
+		switch {
+		case s.Enabled == nil:
+			return nil, errCodexServers // not the answer this was written for
+		case s.Name == spawnMCPServerName:
+			muster = *s.Enabled
+		case *s.Enabled:
+			others = append(others, s.Name)
+		}
+	}
+	if !muster {
+		return nil, errCodexServers
+	}
+	return others, nil
+}
+
+// codexLogin is whether the Codex at bin is signed in, by its own `login status`: its
+// exit status and one sentence are read, and nothing of the answer is kept.
+func (c *Client) codexLogin(ctx context.Context, bin string) string {
+	ctx, cancel := context.WithTimeout(ctx, claudeAuthTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, bin, "login", "status")
+	cmd.Dir, cmd.Env = c.codexHome(), c.codexAskEnv(ctx)
+	cmd.WaitDelay = time.Second
+	out, err := cmd.CombinedOutput()
+	if err == nil {
+		return mirror.LoginYes
+	}
+	// Another provider needs no sign-in of Codex's.
+	conf, cerr := os.ReadFile(filepath.Join(c.codexHome(), "config.toml"))
+	if !strings.Contains(string(out), "Not logged in") || (cerr != nil && !errors.Is(cerr, os.ErrNotExist)) || strings.Contains(string(conf), "model_provider") {
+		return mirror.LoginUnknown
+	}
+	return mirror.LoginNo
 }
 
 // codexSpawnArgv is the argv a started Codex window runs: claudeWrapper reads the
 // prompt from promptFile and appends it after `--`, so the prompt is never an option
-// nor a subcommand. mcp is codexMCP's words, trust codexTrust's, limits codexLimits's,
+// nor a subcommand. cmd is what runs Codex. mcp is codexMCP's words, trust codexTrust's, limits codexLimits's,
 // which the opt-in replaces.
-func codexSpawnArgv(shell, promptFile, bin string, trust, mcp, limits []string, noSandbox bool) []string {
-	argv := []string{shell, "-l", "-c", claudeWrapper, shell, promptFile, bin}
+func codexSpawnArgv(shell, promptFile string, cmd, trust, mcp, limits []string, noSandbox bool) []string {
+	argv := append([]string{shell, "-l", "-c", claudeWrapper, shell, promptFile}, cmd...)
 	argv = append(argv, codexNoUpdateScreen...)
 	argv = append(argv, trust...)
 	argv = append(argv, mcp...)

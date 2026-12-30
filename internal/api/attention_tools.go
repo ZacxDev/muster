@@ -230,7 +230,7 @@ type toolCaller struct {
 	// own officer registry says.
 	remote bool
 	// unproven: its host says the call did not come from the process of the
-	// Claude Code session it names (mirror.MCPUnprovenHeader).
+	// session it names (mirror.MCPUnprovenHeader).
 	unproven bool
 }
 
@@ -273,12 +273,6 @@ func (c toolCaller) refOrigin() refOrigin {
 // attention_answer's caller-kind rule, and ownersOwnSession's.
 func (c toolCaller) mirroredSession() bool {
 	return c.agent == nil && c.asker.AgentID == 0 && !c.asker.System && c.asker.MirrorHost != "" && c.asker.MirrorSession != ""
-}
-
-// notClaudeCode reports whether c is a mirrored session of another runtime.
-func (c toolCaller) notClaudeCode() bool {
-	_, _, ok := mirror.AgentMCPCaller(c.asker.MirrorSession)
-	return ok
 }
 
 // askerKey names the caller for the wait bounds.

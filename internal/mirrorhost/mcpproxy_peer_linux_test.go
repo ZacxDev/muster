@@ -135,3 +135,58 @@ func TestAnotherInstanceIsToldTheCallerIsUnproven(t *testing.T) {
 		}
 	}
 }
+
+// TestACodexCallFromAnotherProgramIsUnproven: a call names its thread, which anything
+// that holds the endpoint's secret can write. It is still bound to the window that shows
+// that thread, and muster is told whether the window's own Codex made it.
+func TestACodexCallFromAnotherProgramIsUnproven(t *testing.T) {
+	other := exec.Command("sleep", "60")
+	must(t, other.Start())
+	t.Cleanup(func() { _ = other.Process.Kill(); _ = other.Wait() })
+	d := t.TempDir()
+	for name, c := range map[string]struct {
+		pid      int
+		unproven string
+	}{
+		"the window's Codex":                {os.Getpid(), ""},
+		"another program naming its thread": {other.Process.Pid, "1"},
+		"a process this host did not read":  {0, "1"},
+	} {
+		up, srv := newUpstream(t, jsonAnswer(`{"jsonrpc":"2.0","id":7,"result":{"content":[]}}`))
+		p := proxyFor(srv.URL)
+		p.Proc = "/proc"
+		ws := codexCallWindows(t, d, d, d)
+		for i := range ws {
+			if ws[i].ID == "@3" {
+				ws[i].Agent.PID = c.pid
+			}
+		}
+		p.Windows = ws
+		front := httptest.NewServer(p)
+		for _, thread := range []string{cxRoot, cxSub} { // a subagent's calls are the same process's
+			req, _ := http.NewRequest(http.MethodPost, front.URL+"/mcp", strings.NewReader(cxCall(thread, "tasks_list", nil, nil)))
+			for k, v := range cxHeaders() {
+				req.Header.Set(k, v)
+			}
+			req.Header.Set("X-Muster-Spawn-Kind", "officer")
+			resp, err := (&http.Client{Transport: &http.Transport{}}).Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+		}
+		front.Close()
+		if up.n() != 2 {
+			t.Fatalf("%s: %d calls forwarded", name, up.n())
+		}
+		for _, call := range up.calls {
+			h := call.Header
+			if h.Get("X-Muster-Caller-Unproven") != c.unproven || h.Get(MCPAgentSessionHeader) != "codex:"+cxRoot || h.Get(MCPSessionHeader) != "" {
+				t.Errorf("%s: unproven %q as %q, want %q", name, h.Get("X-Muster-Caller-Unproven"), h.Get(MCPAgentSessionHeader), c.unproven)
+			}
+			if h.Get("X-Muster-Spawn-Kind") != "officer" {
+				t.Errorf("%s: an officer's client is not told apart", name)
+			}
+		}
+	}
+}
