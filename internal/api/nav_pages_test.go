@@ -49,7 +49,7 @@ var apiNavWriters = []string{
 	"renderPagesList",              // /pages (shareable pages)
 	"renderPageDetail",             // /pages/{id} (one page: versions, links, responses)
 	"renderSessionSharesStatus",    // /session-shares (one mirrored session's share links)
-	"handleLanderPage",             // /lander (the merge queue)
+	"renderLanderPage",             // /lander (the merge queue)
 	"handleUsagePage",              // /usage (what the chief costs)
 	"handleAnswersPage",            // /answers (how answering question cards went)
 	"handleErrorsPage",             // /errors (the error log, admins)
@@ -433,7 +433,7 @@ var apiNavSecret = map[string]bool{
 	"renderPagesList":              true,  // each row's Share button carries its live link: a bearer capability
 	"renderPageDetail":             true,  // shows each live share link: a bearer capability
 	"renderSessionSharesStatus":    true,  // shows a new session share link once: a bearer capability
-	"handleLanderPage":             true,  // change titles and reviewers' findings about code, which no RUM script records
+	"renderLanderPage":             true,  // change titles and reviewers' findings about code, which no RUM script records
 	"handleUsagePage":              false, // token counts and senders the owner already sees; no secret
 	"handleAnswersPage":            false, // reason codes, shapes and redacted pane snapshots the owner's own terminal showed; no secret
 	"handleErrorsPage":             false, // error kinds, redacted messages, code locations and versions; no secret
