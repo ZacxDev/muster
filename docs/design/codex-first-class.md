@@ -410,18 +410,29 @@ can read it. So no container has one, and the image has no command that could ma
 **A process a turn, not one a session.** opencode's server idles between turns and has to be
 stopped to make room. Codex's app-server starts in well under a second and opens a
 conversation from the volume, so ccd starts it for a turn and ends it after. Nothing idles,
-nothing is evicted, and a crash costs one turn. The cost: what a turn left running ends with it.
+nothing is evicted, and a crash costs one turn.
+
+🔴 **No shell for a chat with the chief.** Codex always needs the owner's tap, and muster knows
+its calls by a header. A chief's container has one token for every session in it, Claude Code's
+included, so a program Codex ran there could read the token from another process of the same
+user and leave the header out. A token of its own would not help while that one stays readable.
+So there it has muster's tools and nothing else, on Kubernetes as on Compose.
+
+🔴 **The request is written from a list** (`internal/openaireq`): each field of each kind of item,
+tool and content that muster knows the cost of. Checking a request for what must not be in it
+missed an item that adds tools in the middle of a conversation (`configuration_update`).
 
 **Measured on 0.180.0, and held by `ccd codex-check` on whatever the image pins:**
 
 - a directory marked untrusted keeps a repository's `.codex` out whole: provider, servers,
-  hooks, notifier, approvals. It drops the repository's `AGENTS.md` too, so Codex is told to
-  read it. Skills still load, as Claude Code's do;
+  hooks, notifier, approvals. It drops the repository's `AGENTS.md` too. Skills still load, as
+  Claude Code's do;
 - a refusal of muster's (400) ends the turn at once, with its words;
 - a conversation that is opened again keeps the permissions it was started with, whatever the
   config says by then. So ccd states them each time it opens one;
 - in read-only mode with nobody to ask, a patch is refused by Codex itself, with no sandbox.
-  That is how a pod whose Claude Code would ask gets a Codex that can only call muster's tools;
+  That, and its shell features turned off, leaves muster's tools: the check has Codex list what
+  it can call;
 - newer models send their tools as an item of the input, so the proxy reads both places;
 - the newer models' tools run in a second program, `codex-code-mode-host`. The image takes
   OpenAI's app-server package, which has both.
@@ -430,6 +441,8 @@ nothing is evicted, and a crash costs one turn. The cost: what a turn left runni
 key the request in the shape Codex sends it for the newer models (the
 `x-openai-internal-codex-responses-lite` header, which muster passes on). The first person to
 turn it on finds out with their first message, which either works or says what OpenAI said.
+Nor that OpenAI counts a request (`/responses/input_tokens`) as it bills it; its documentation
+says the count is exact. What a request costs is booked from its own usage either way.
 
 ## Closing the gaps
 

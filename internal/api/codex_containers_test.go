@@ -121,6 +121,10 @@ func newCodexRig(t *testing.T, off bool, chiefOff map[int64]bool) *codexRig {
 		return r
 	}
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, q *http.Request) {
+		if strings.HasSuffix(q.URL.Path, llmproxy.ResponsesCountPath) {
+			http.NotFound(w, q)
+			return
+		}
 		r.sent = append(r.sent, q.Header.Clone())
 		w.Header().Set("Content-Type", "text/event-stream")
 		_, _ = io.WriteString(w, `data: {"type":"response.completed","response":{"id":"r","usage":{"input_tokens":1,"output_tokens":1}}}`+"\n\n")

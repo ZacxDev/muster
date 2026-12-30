@@ -35,10 +35,11 @@ func TestARequestHoldsTheMostItCanCostOrIsRefused(t *testing.T) {
 	}{
 		{"room for all of it", Limits{DailyUSD: 20}, Spent{Day: 5}, ask(0.5, 1e-5), 64_000, 1.14, ""},
 		{"a shorter answer when there is less", Limits{DailyUSD: 20}, Spent{Day: 19}, ask(0.5, 1e-5), 50_000, 1, ""},
-		{"not one too short to be of use", Limits{DailyUSD: 20}, Spent{Day: 19.49}, ask(0.5, 1e-5), 0, 0, "$19.49 of the $20.00 it may spend today"},
-		{"over the day already", Limits{DailyUSD: 20}, Spent{Day: 25}, ask(0.5, 1e-5), 0, 0, "today"},
-		{"over the chat's own", Limits{DailyUSD: 20, SessionUSD: 2}, Spent{Day: 3, Session: 1.9}, ask(0.5, 1e-5), 0, 0, "$1.90 of the $2.00 a Codex chat may spend"},
-		{"a request with no price", Limits{DailyUSD: 20}, Spent{}, ask(0.5, 0), 0, 0, "nothing was sent"},
+		{"not one too short to be of use", Limits{DailyUSD: 20}, Spent{Day: 19.49}, ask(0.5, 1e-5), 0, 0, "$0.51 is left of the $20.00 for today, and muster first sets aside the most a message could cost, here $0.53. What it does not use is given back"},
+		{"over the day already", Limits{DailyUSD: 20}, Spent{Day: 25}, ask(0.5, 1e-5), 0, 0, "Codex has used $25.00 of the $20.00 it may spend today, so this message was not answered"},
+		{"over the chat's own", Limits{DailyUSD: 20, SessionUSD: 2}, Spent{Day: 3, Session: 1.9}, ask(0.5, 1e-5), 0, 0, "$0.10 is left of the $2.00 for this chat"},
+		{"the chat's own used up", Limits{DailyUSD: 20, SessionUSD: 2}, Spent{Day: 3, Session: 2}, ask(0.5, 1e-5), 0, 0, "$2.00 of the $2.00 a Codex chat may spend"},
+		{"a request with no price", Limits{DailyUSD: 20}, Spent{}, ask(0.5, 0), 0, 0, "not known"},
 	} {
 		h := c.l.decide(c.s, c.ask)
 		if h.MaxOutput < c.out-1 || h.MaxOutput > c.out || math.Abs(h.USD-c.usd) > 1e-4 || !strings.Contains(h.Refusal, c.words) || (h.Refusal == "") != (c.words == "") {

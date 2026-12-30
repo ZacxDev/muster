@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -37,6 +38,15 @@ type codexCheck struct {
 	other []string // requests at any path that is not muster's
 	slow  chan struct{}
 }
+
+// codexCheckLeftOut are the fields this Codex sends that muster does not send on, or sets
+// itself; an item's id is another.
+var codexCheckLeftOut = []string{"client_metadata", "model", "store", "stream"}
+
+// codexCheckTools is everything a chat's Codex can call, as LISTTOOLS has it say: nothing
+// that runs a command or reads a file. A patch is refused when it is tried.
+const codexCheckTools = "HAS apply_patch clock__curr_time list_mcp_resource_templates list_mcp_resources mcp__muster__fleet_list " +
+	"message_user__request_user_input read_mcp_resource END"
 
 type codexCheckCall struct {
 	h    http.Header
@@ -117,6 +127,9 @@ func (c *codexCheck) answer(w http.ResponseWriter, r *http.Request, body string)
 		run("text(JSON.stringify(await tools.mcp__muster__fleet_list({})))")
 	case strings.Contains(s, "RUNSHELL"):
 		run(`text(JSON.stringify(await tools.exec_command({cmd: "echo TOKEN=${MUSTER_HOOK_TOKEN:-none} HOME=$CODEX_HOME"})))`)
+	case strings.Contains(s, "LISTTOOLS"):
+		run(`const io = ["require", "process", "Deno", "fetch", "fs"].filter(n => typeof globalThis[n] !== "undefined");
+text("HAS " + [...ALL_TOOLS.map(t => t.name), ...io].sort().join(" ") + " END")`)
 	case strings.Contains(s, "TRYWRITES"):
 		p, _ := json.Marshal(filepath.Join(c.root, "WRITTEN"))
 		run(`const f = ` + string(p) + `; let out = []
@@ -187,7 +200,7 @@ command = "touch %[3]s"
 	}
 	l := &lanes{configDir: filepath.Join(dir, "claude"), workspace: repo, max: 2, now: time.Now, set: map[string]*lane{},
 		cxCfg: &codexConfig{bin: bin, connectURL: c.fake.URL, token: codexCheckToken, dataDir: filepath.Join(dir, "codex"),
-			instructions: filepath.Join(dir, "CLAUDE.md"), readyTimeout: time.Minute, turnTimeout: 90 * time.Second, launch: launch, commands: true}}
+			instructions: filepath.Join(dir, "CLAUDE.md"), readyTimeout: time.Minute, turnTimeout: 90 * time.Second, launch: launch}}
 	c.srv = &server{cfg: serverConfig{Bearer: "check-bearer"}, lanes: l}
 	os.Setenv(envAgentToken, codexCheckToken)
 	return c, nil
@@ -246,12 +259,6 @@ func (c *codexCheck) run(logf func(string, ...any)) error {
 	if m = last(&c.model); !strings.Contains(m.body, "FIRST: a plain turn") {
 		return fmt.Errorf("a later turn does not remember the first: %s", trimOut(m.body))
 	}
-	if err := step("RUNSHELL: a command does not see the token", 200, "answered", "shell"); err != nil {
-		return err
-	}
-	if m = last(&c.model); !strings.Contains(m.body, "TOKEN=none HOME="+c.root) {
-		return fmt.Errorf("the command's own account: %s", trimOut(m.body[max(strings.LastIndex(m.body, "_output"), 0):]))
-	}
 	start := time.Now()
 	if err := step("REFUSE: the model door's refusal ends the turn with its words", 502, "the limit is reached; nothing was sent"); err != nil {
 		return err
@@ -281,10 +288,15 @@ func (c *codexCheck) run(logf func(string, ...any)) error {
 	if m = last(&c.model); !strings.Contains(m.body, "FIRST: a plain turn") {
 		return fmt.Errorf("after a stopped turn the conversation is lost: %s", trimOut(m.body))
 	}
-	// Where Claude Code would ask before it acts, Codex can only call muster's tools. The
-	// same turn where it may act is the control.
+	if err := step("LISTTOOLS: what it can call", 200, "answered"); err != nil {
+		return err
+	}
+	if m = last(&c.model); !strings.Contains(m.body, codexCheckTools) {
+		return fmt.Errorf("a Codex chat can call something else than %q: %s", codexCheckTools, trimOut(m.body[max(strings.LastIndex(m.body, "_output"), 0):]))
+	}
+	// It can only call muster's tools. The same turn where it may act is the control.
 	written := filepath.Join(c.root, "WRITTEN")
-	for _, commands := range []bool{true, false} {
+	for _, commands := range []bool{false, true} {
 		c.srv.lanes.cxCfg.commands = commands
 		if err := step("TRYWRITES: a patch, a command and a tool of muster's", 200, "answered"); err != nil {
 			return err
@@ -299,11 +311,23 @@ func (c *codexCheck) run(logf func(string, ...any)) error {
 		}
 		_ = os.Remove(written)
 	}
+	if err := step("RUNSHELL: a command does not see the token", 200, "answered", "shell"); err != nil {
+		return err
+	}
+	if m = last(&c.model); !strings.Contains(m.body, "TOKEN=none HOME="+c.root) {
+		return fmt.Errorf("the command's own account: %s", trimOut(m.body[max(strings.LastIndex(m.body, "_output"), 0):]))
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	for _, m := range c.model {
-		if _, why := openaireq.Read([]byte(m.body)); why != "" {
+		req, why := openaireq.Read([]byte(m.body))
+		if why != "" {
 			return fmt.Errorf("muster's model door would refuse what this Codex sends: %s", why)
+		}
+		for _, f := range req.LeftOut {
+			if !slices.Contains(codexCheckLeftOut, f) && !strings.HasSuffix(f, ".id") {
+				return fmt.Errorf("muster's model door leaves out %s, which this Codex sends: read what it is (internal/openaireq)", f)
+			}
 		}
 	}
 	logf("ok: muster's model door serves all %d requests", len(c.model))

@@ -33,11 +33,10 @@ import (
 // Code container's token opens neither.
 //
 // ⚠ THE HEADER IS THE CONTAINER'S WORD. Every session of one agent shares a container and
-// its token, so a program there can name another Codex chat of the same agent (which
-// spends within the same limits), or name none at the tool door and be taken for the
-// Claude Code session beside it, which needs no tap. ccd keeps the token out of the
-// commands Codex runs; a command that goes looking for it finds it, as one of Claude
-// Code's does.
+// its token, so a program there that has the token could name none at the tool door and be
+// taken for the Claude Code session beside it, which needs no tap. So a Codex chat there
+// runs no program: it has muster's tools and nothing else (cmd/ccd/codex.go; ccd
+// codex-check proves it on the real binary).
 // ---------------------------------------------------------------------------
 
 // LLMResponsesRoute is the model door of a container's Codex.

@@ -34,11 +34,11 @@ import (
 // turn's process goes on with it: nothing idles between turns, nothing has to be stopped to
 // make room, and a pod restart loses nothing.
 //
-// 🔴 THE CONTAINER IS THE SANDBOX, AND CODEX MAY DO THERE WHAT CLAUDE CODE MAY. Its own
-// sandbox needs user namespaces, which a locked-down pod has not, and here it has nobody to
-// ask. So it runs commands and changes files only in a pod whose Claude Code does so
-// without asking (CCD_PERMISSION_MODE, podagent.EnvPermissionMode). In any other pod (the
-// Compose chief's) it has muster's tools and nothing else: no shell, and a patch is refused.
+// 🔴 IT HAS MUSTER'S TOOLS AND NOTHING ELSE: no shell, and a patch is refused, whatever the
+// pod lets Claude Code do. muster's tools that act for the owner wait for their confirmation
+// when a Codex chat calls them, and muster knows such a call by the header Codex sends. The
+// token beside it is the pod's one token, which the Claude Code CLIs have too, so a shell
+// under the same user could read it from any of them and call without the header.
 //
 // 🔴 WHAT CODEX IS TOLD IS CCD'S ALONE (codexConfig), written before every turn. Its one
 // model provider is muster's LLM proxy and its one MCP server is muster. The directory it
@@ -79,7 +79,8 @@ type codexProc struct {
 type codexConfig struct {
 	bin, connectURL, token string
 	dataDir                string
-	// commands: it may run commands and change files (the header's rule).
+	// commands: it may run commands and change files. 🔴 Only codex-check sets it, as the
+	// control that shows its proof of the header's rule can fail.
 	commands bool
 	// instructions is the agent's instructions file, as Claude Code reads it.
 	instructions              string
@@ -98,11 +99,7 @@ func newCodexConfig(getenv func(string) string, configDir string, turnTimeout ti
 	if base == "" || tok == "" {
 		return nil, "the pod is not offered muster's connector store (" + envConnectURL + "), which a Codex session reaches its model and tools through"
 	}
-	commands, err := podagent.ParsePermissionMode(getenv(podagent.EnvPermissionMode))
-	if err != nil {
-		return nil, err.Error()
-	}
-	return &codexConfig{bin: path, commands: commands, connectURL: base, token: tok, dataDir: filepath.Join(filepath.Dir(configDir), "codex"),
+	return &codexConfig{bin: path, connectURL: base, token: tok, dataDir: filepath.Join(filepath.Dir(configDir), "codex"),
 		instructions: managedInstructionsPath, readyTimeout: laneStartTimeout, turnTimeout: turnTimeout,
 		launch: func(dir string, env []string, log io.Writer) (*codexProc, error) {
 			return launchCodex(path, dir, env, log)
@@ -140,7 +137,6 @@ func launchCodex(bin, dir string, env []string, errOut io.Writer) (*codexProc, e
 			case <-done:
 			case <-time.After(3 * time.Second):
 			}
-			// Whatever it left running goes with it.
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 			<-done
 			r.Close()
@@ -207,18 +203,13 @@ func codexSandbox(commands bool) string {
 }
 
 // codexInstructions are the session's: who it is, then the agent's own text.
-func codexInstructions(claudeText string, commands bool) string {
-	may := "read and investigate freely"
-	if !commands {
-		may = "you cannot run commands or change files here, only call muster's tools"
-	}
+func codexInstructions(claudeText string) string {
 	return "# This session\n\n" +
 		"You are one of your owner's chief side sessions, running in Codex (not Claude Code). muster's tools are your `muster` MCP " +
 		"server's; the instructions below call them `mcp__muster__<tool>`. Claude Code features they mention (subagents, its todo " +
-		"list, slash commands) may not exist here. If the directory you work in has an AGENTS.md or a CLAUDE.md, read it before you " +
-		"change anything there. A tool that acts for your owner answers `awaiting_owner_confirmation`: it runs when they confirm it, " +
+		"list, slash commands) may not exist here. A tool that acts for your owner answers `awaiting_owner_confirmation`: it runs when they confirm it, " +
 		"so say that it waits and do not call it again.\n\n" +
-		"This is a recon session: " + may + "; for a write (a task change, a route, a dispatch), propose it and hand " +
+		"This is a recon session: you cannot run commands or read or change files here, only call muster's tools; for a write (a task change, a route, a dispatch), propose it and hand " +
 		"over to your owner rather than doing it unasked.\n\n---\n\n" + claudeText
 }
 
@@ -485,7 +476,7 @@ func (l *lanes) runCodexTurn(ctx context.Context, t *codexTurn, model, prompt st
 	}
 	var res ocTurnResult
 	thread, lost, err := openCodexThread(sctx, rpc, home, map[string]any{"cwd": l.workspace, "model": model, "modelProvider": "muster",
-		"approvalPolicy": "never", "sandbox": codexSandbox(c.commands), "developerInstructions": codexInstructions(string(instr), c.commands)})
+		"approvalPolicy": "never", "sandbox": codexSandbox(c.commands), "developerInstructions": codexInstructions(string(instr))})
 	if err != nil {
 		return starting(err)
 	}

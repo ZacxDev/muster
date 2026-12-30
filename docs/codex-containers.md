@@ -36,8 +36,14 @@ admin's chief is offered it: the key is theirs.
 In the chat list, open the arrow beside **New chat**, pick a model under **Codex**, and tap
 **Start**. **Continue in a new session** offers it too. A chat keeps its model for its life.
 
-Claude Code stays the default everywhere. A Codex chat cannot be made the primary chat, since
-every message to your chief would then be billed.
+Claude Code stays the default everywhere. A Codex chat cannot be made the primary chat, and
+the primary chat cannot be put on Codex, since every message to your chief would then be
+billed.
+
+**Going back to a version of muster from before this feature:** turn it off, then delete the
+Codex chats, then go back. The older version does not know them, and would hand what is
+written in one to the chief's primary Claude Code chat. The statements are at the top of
+`internal/db/migrations/0269_codex_containers.sql`.
 
 ## What it costs, and the limits
 
@@ -46,7 +52,9 @@ every message to your chief would then be billed.
 | `MUSTER_CODEX_DAILY_USD` | `20` | the most all Codex chats together may spend in a day (UTC) |
 | `MUSTER_CODEX_CHAT_USD` | none | the most one chat may ever spend |
 
-At a limit the chat shows a card and nothing is sent.
+At a limit the chat shows a card and nothing is sent. Close to one, a message can be refused
+with some money left: muster first sets aside the most that message could cost, and the refusal
+says how much that is and how much is left.
 
 OpenAI reports how many tokens a request used and not what it cost, so muster counts the
 money from [OpenAI's published prices](https://developers.openai.com/api/docs/pricing), in US
@@ -70,7 +78,10 @@ an ordinary chat stays under that.
 - **A model that is not in this table is never run.** The table is
   `internal/openaiprice`; a new model needs a release of muster.
 - **Before a request is sent, the most it can cost is set aside**, so several chats at once
-  cannot pass the limit together. Afterwards it is replaced by what the request did cost.
+  cannot pass the limit together. Afterwards it is replaced by what the request did cost. How
+  much there is to read is [OpenAI's own count](https://developers.openai.com/api/docs/guides/token-counting),
+  asked for just before; where it gives none, muster counts a token for every byte, which is
+  several times too many and never too few. The rest is the longest answer the request may get.
 - **When that is not known** (you stopped the turn, the connection broke, muster restarted)
   the whole amount set aside is counted. A day with many stopped turns therefore counts more
   than OpenAI charges, never less.
@@ -84,30 +95,22 @@ Like Codex on a machine, it **asks you before it acts for you**: a tool that sen
 restarts, renames or lends something waits for your confirmation on your phone, or with your
 passkey. Reading, and asking you a question, need none. Claude Code's chats are unchanged.
 
-In its container it may do what Claude Code there may do, and no more. Where Claude Code runs
-commands without asking (a chief on Kubernetes), so does Codex. Where it would have to ask
-(the Compose chief), Codex has nobody to ask, so it cannot run commands or change files at
-all, only use muster's tools.
+It has **muster's tools and nothing else**: it cannot run commands, or read or change files, in
+the container, also where Claude Code there can. A command could find the container's muster
+token and use it as the Claude Code chat beside it, which is not asked for your confirmation.
 
 ### How it differs from Claude Code beside it
 
 | | Claude Code | Codex |
 |---|---|---|
 | the model's credential in the container | a Claude account's token, unless the chief is on a key of muster's | none |
-| muster's own token, and the files and network of the container | yes | the same; a command Codex runs is not given the token, but can read it where Claude Code's can |
-| its own sandbox | none | none: it needs what a locked-down pod does not allow |
+| commands, and the files and network of the container | yes, as the chief's setup allows | none |
 | muster's tools that act for you | run at once | wait for your confirmation |
 | other MCP servers | those the image and the chief's setup register | muster's only |
 | a repository's own settings | `.claude/` applies | `.codex/` does not: no provider, server, hook or approval of its own. Its skills do, as Claude Code's do |
-| `AGENTS.md`, `CLAUDE.md` | read by itself | told to read them |
+| `AGENTS.md`, `CLAUDE.md` in a repository | read by itself | not read |
 | web search, image generation, plugins, apps | Claude Code's own | off |
-| something left running after a turn | goes on | is ended with the turn |
 | a terminal in the browser | yes | no |
-
-⚠ Every chat of one chief shares a container and its token. A program in there that goes
-looking for the token can call muster's tools as the Claude Code chat beside it, and skip the
-confirmation above. The confirmation is for a Codex that follows its instructions; it is not a
-wall between two chats in one container.
 
 ## How it works
 
@@ -124,9 +127,10 @@ ccd ── starts, one turn ── Codex
   it, so they are neither passed on nor written down.
 - **The model door** (`POST /llm/v1/responses`) serves a request only when it names a Codex
   chat of the agent whose token it carries. The model is the chat's, whatever the request
-  says; the speed is always the standard one; and a request that would have OpenAI search the
-  web, run a program, or fetch a file or a picture is refused, since none of that is in the
-  price.
+  says, and the speed is always the standard one. The request is written anew from a list of
+  the fields muster knows the cost of (`internal/openaireq`): a tool that OpenAI itself would
+  run (a web search, a program, another server), a file or picture it would fetch, and any kind
+  of input the list does not name refuse the request, and any other field is left out.
 - **`ccd`** starts Codex's app-server for each turn and ends it with the turn. The
   conversation is on the agent's volume, under `/data/codex`. A turn counts against
   `CCD_MAX_SESSIONS` while it runs.

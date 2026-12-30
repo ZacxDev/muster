@@ -195,7 +195,7 @@ func TestACodexConversationGoesOnOrSaysThatItCouldNot(t *testing.T) {
 		t.Errorf("the second turn: %q %s", calls, out)
 	}
 	if p := f.param("thread/resume"); !strings.Contains(p, `"threadId":"T"`) || !strings.Contains(p, "CHECK-INSTRUCTIONS") ||
-		!strings.Contains(p, `"sandbox":"danger-full-access"`) || !strings.Contains(p, `"approvalPolicy":"never"`) || !strings.Contains(p, `"modelProvider":"muster"`) {
+		!strings.Contains(p, `"sandbox":"read-only"`) || !strings.Contains(p, `"approvalPolicy":"never"`) || !strings.Contains(p, `"modelProvider":"muster"`) {
 		t.Errorf("resumed with %s", p)
 	}
 	// Another chat has a conversation of its own.
@@ -289,24 +289,19 @@ func TestCodexIsHandedNoCredentialButTheAgentsToken(t *testing.T) {
 	}
 }
 
-// Codex may run commands only where the pod's Claude Code does without asking.
-func TestWhetherCodexMayRunCommandsIsThePodsPermissionMode(t *testing.T) {
-	for mode, want := range map[string]bool{"": false, "bypassPermissions": true} {
+// 🔴 A CHIEF'S CODEX CHAT NEVER RUNS A COMMAND, whatever its Claude Code may do.
+func TestACodexChatHasNoShellInAnyPod(t *testing.T) {
+	for _, mode := range []string{"", "bypassPermissions"} {
 		cfg, why := newCodexConfig(func(k string) string {
 			return map[string]string{envCodexBin: "sh", envConnectURL: "http://muster", envAgentToken: "t", "CCD_PERMISSION_MODE": mode}[k]
 		}, t.TempDir(), time.Minute)
-		if cfg == nil || cfg.commands != want {
+		if cfg == nil || cfg.commands {
 			t.Fatalf("mode %q: %+v %s", mode, cfg, why)
 		}
 		s, err := codexSettings("http://muster", "k", "gpt-6.2-sol", "/w", cfg.commands)
-		if err != nil || strings.Contains(s, "danger-full-access") != want || strings.Contains(s, "shell_tool = false") == want {
+		if err != nil || !strings.Contains(s, `sandbox_mode = "read-only"`) || !strings.Contains(s, "shell_tool = false\nunified_exec = false\nview_image = false") {
 			t.Errorf("mode %q: %v\n%s", mode, err, s)
 		}
-	}
-	if cfg, why := newCodexConfig(func(k string) string {
-		return map[string]string{envCodexBin: "sh", envConnectURL: "http://muster", envAgentToken: "t", "CCD_PERMISSION_MODE": "acceptEdits"}[k]
-	}, t.TempDir(), time.Minute); cfg != nil || why == "" {
-		t.Error("a mode ccd does not know was taken for one it does")
 	}
 }
 

@@ -38,12 +38,21 @@ func (l Limits) Left(s Spent) (usd float64, bySession bool) {
 	return usd, false
 }
 
-// refusal is what the person is told when there is no room.
-func (l Limits) refusal(s Spent, bySession bool) string {
-	if bySession {
-		return fmt.Sprintf("this chat has used $%.2f of the $%.2f a Codex chat may spend, so nothing was sent. Continue in a new chat", s.Session, l.SessionUSD)
+// refusal is what the person is told when there is no room; most is what the request could
+// have cost at least, 0 when nothing was asked.
+func (l Limits) refusal(s Spent, bySession bool, most float64) string {
+	if left, _ := l.Left(s); left > 0 && most > 0 {
+		whose, of, next := "for today", l.DailyUSD, "The limit starts again at 00:00 UTC"
+		if bySession {
+			whose, of, next = "for this chat", l.SessionUSD, "Continue in a new chat, which has less to read again"
+		}
+		return fmt.Sprintf("this message was not answered: $%.2f is left of the $%.2f %s, and muster first sets aside the most a message "+
+			"could cost, here $%.2f. What it does not use is given back when the answer ends. %s", math.Floor(left*100)/100, of, whose, math.Ceil(most*100)/100, next)
 	}
-	return fmt.Sprintf("Codex has used $%.2f of the $%.2f it may spend today, so nothing was sent. The limit starts again at 00:00 UTC", s.Day, l.DailyUSD)
+	if bySession {
+		return fmt.Sprintf("this chat has used $%.2f of the $%.2f a Codex chat may spend, so this message was not answered. Continue in a new chat", s.Session, l.SessionUSD)
+	}
+	return fmt.Sprintf("Codex has used $%.2f of the $%.2f it may spend today, so this message was not answered. The limit starts again at 00:00 UTC", s.Day, l.DailyUSD)
 }
 
 // decide is THE budget decision: what to hold for ask and how long an answer it may
@@ -52,8 +61,11 @@ func (l Limits) refusal(s Spent, bySession bool) string {
 func (l Limits) decide(s Spent, ask llmproxy.ResponsesAsk) llmproxy.ResponsesHold {
 	left, bySession := l.Left(s)
 	out := min(ask.MaxOutput, int64(math.Floor((left-ask.InputUSD)/ask.USDPerOutput)))
-	if !(ask.InputUSD > 0 && ask.USDPerOutput > 0) || out < llmproxy.ResponsesMinOutput {
-		return llmproxy.ResponsesHold{Refusal: l.refusal(s, bySession)}
+	if !(ask.InputUSD > 0 && ask.USDPerOutput > 0) {
+		return llmproxy.ResponsesHold{Refusal: "what this message would cost is not known, so it was not answered"}
+	}
+	if out < llmproxy.ResponsesMinOutput {
+		return llmproxy.ResponsesHold{Refusal: l.refusal(s, bySession, ask.InputUSD+llmproxy.ResponsesMinOutput*ask.USDPerOutput)}
 	}
 	return llmproxy.ResponsesHold{MaxOutput: out, USD: ask.InputUSD + float64(out)*ask.USDPerOutput}
 }
@@ -61,7 +73,7 @@ func (l Limits) decide(s Spent, ask llmproxy.ResponsesAsk) llmproxy.ResponsesHol
 // Refusal is why a chat that has spent s may not start a turn, "" when it may.
 func (l Limits) Refusal(s Spent) string {
 	if left, bySession := l.Left(s); left <= 0 {
-		return l.refusal(s, bySession)
+		return l.refusal(s, bySession, 0)
 	}
 	return ""
 }
