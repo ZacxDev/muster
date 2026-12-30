@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/landverdict"
 	"github.com/ZacxDev/muster/internal/officers"
 )
 
@@ -39,14 +40,14 @@ const (
 // Valid reports whether m is a mode.
 func (m Mode) Valid() bool { return m == ModeOff || m == ModeShadow || m == ModeOn }
 
-// The reviewers. 🔴 TWO VENDORS, and both must approve.
+// The reviewers.
 const (
-	VendorClaude = "claude"
-	VendorCodex  = "codex"
+	VendorClaude = landverdict.Claude
+	VendorCodex  = landverdict.Codex
 )
 
 // Vendors is every reviewer a change needs.
-var Vendors = []string{VendorClaude, VendorCodex}
+var Vendors = landverdict.Vendors
 
 const (
 	// MaxBatch is the most changes tested together.
@@ -60,11 +61,11 @@ const (
 )
 
 // The branches a batch is built and tested on. CI's push trigger names
-// TestPrefix (.github/workflows/ci.yml) and must not match BuildPrefix: each
+// BatchPrefix (.github/workflows/ci.yml) and must not match BuildPrefix: each
 // merge is a push.
 const (
 	BuildPrefix = "lander-build/"
-	TestPrefix  = "lander-batch/"
+	BatchPrefix  = "lander-batch/"
 )
 
 // DefaultCorePaths are the paths whose changes land alone when the
@@ -118,7 +119,7 @@ func ParseConfig(raw string) (Config, error) {
 		return Config{}, errors.New(`repo is "owner/name"`)
 	case !officers.ValidRefSuffix(c.Base):
 		return Config{}, fmt.Errorf("base %q is not a branch name", c.Base)
-	case strings.HasPrefix(c.Base+"/", BuildPrefix) || strings.HasPrefix(c.Base+"/", TestPrefix):
+	case strings.HasPrefix(c.Base+"/", BuildPrefix) || strings.HasPrefix(c.Base+"/", BatchPrefix):
 		return Config{}, fmt.Errorf("base %q is one of the Lander's own branches", c.Base)
 	case c.AppID <= 0:
 		return Config{}, errors.New("app_id is the Lander's own GitHub App's id")
@@ -271,9 +272,9 @@ type Batch struct {
 	EndedAt    time.Time
 }
 
-// BuildBranch and TestBranch are b's branches.
+// BuildBranch and BatchBranch are b's branches.
 func (b Batch) BuildBranch() string { return fmt.Sprintf("%s%d", BuildPrefix, b.ID) }
-func (b Batch) TestBranch() string  { return fmt.Sprintf("%s%d", TestPrefix, b.ID) }
+func (b Batch) BatchBranch() string  { return fmt.Sprintf("%s%d", BatchPrefix, b.ID) }
 
 // Event kinds.
 const (

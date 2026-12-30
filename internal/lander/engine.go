@@ -293,7 +293,7 @@ func (p *pass) progress(ctx context.Context, b Batch) error {
 	if p.mode == ModeOn && p.main != b.BaseSHA {
 		return p.drop(ctx, b, "main moved", nil)
 	}
-	g, err := p.gate(ctx, b.HeadSHA, "push", b.TestBranch())
+	g, err := p.gate(ctx, b.HeadSHA, "push", b.BatchBranch())
 	if err != nil {
 		return err // unreadable: wait
 	}
@@ -737,7 +737,7 @@ func (p *pass) build(ctx context.Context, b Batch, pick []Change) error {
 	if len(in) == 0 {
 		return p.drop(ctx, b, "no change could be merged", nil)
 	}
-	if err := p.GH.CreateRef(ctx, "refs/heads/"+b.TestBranch(), tip); err != nil {
+	if err := p.GH.CreateRef(ctx, "refs/heads/"+b.BatchBranch(), tip); err != nil {
 		return err
 	}
 	b.State, b.HeadSHA, b.Size, b.TestingAt = BatchTesting, tip, len(in), p.Now()
@@ -766,7 +766,7 @@ func (p *pass) clean(ctx context.Context) error {
 			runs, err := p.GH.WorkflowRuns(ctx, p.Cfg.Workflow, b.HeadSHA, "push")
 			if err == nil {
 				for _, r := range runs {
-					if r.Branch == b.TestBranch() && r.Status != "completed" {
+					if r.Branch == b.BatchBranch() && r.Status != "completed" {
 						err = errors.Join(err, p.GH.CancelRun(ctx, r.ID))
 					}
 				}
@@ -776,7 +776,7 @@ func (p *pass) clean(ctx context.Context) error {
 			}
 		}
 		gone := true
-		for _, br := range []string{b.BuildBranch(), b.TestBranch()} {
+		for _, br := range []string{b.BuildBranch(), b.BatchBranch()} {
 			if derr := p.GH.DeleteBranch(ctx, br); derr != nil {
 				if _, err := p.GH.BranchSHA(ctx, br); !errors.Is(err, officership.ErrRefMissing) {
 					gone = false

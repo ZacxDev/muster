@@ -679,17 +679,6 @@ func (s *PG) Report(ctx context.Context, to time.Time) ([]Change, []Event, []Bat
 
 // --- the reviewers ------------------------------------------------------------
 
-// Claim is a review handed to a run: what it may know, and nothing that says
-// whose change it is.
-type Claim struct {
-	ID      int64  `json:"id"`
-	Lease   string `json:"lease"`
-	Vendor  string `json:"vendor"`
-	Repo    string `json:"repo"`
-	Base    string `json:"base"`
-	HeadSHA string `json:"head_sha"`
-}
-
 func hashLease(v string) string {
 	sum := sha256.Sum256([]byte(v))
 	return hex.EncodeToString(sum[:])

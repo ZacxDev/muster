@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/lander"
+	"github.com/ZacxDev/muster/internal/landverdict"
 )
 
 // THE TWO REVIEWS, as the queue and its tables treat them.
@@ -220,7 +221,7 @@ func TestAnAnswerThatIsNotAVerdict(t *testing.T) {
 		"blocks for nothing":                 `{"verdict":"block","summary":"no","findings":[]}`,
 		"blocks without saying how it fails": `{"verdict":"block","summary":"no","findings":[{"file":"a.go","line":1,"blocking":true,"scenario":"","evidence":"e"}]}`,
 		"blocks without evidence":            `{"verdict":"block","summary":"no","findings":[{"file":"a.go","line":1,"blocking":true,"scenario":"s","evidence":" "}]}`,
-		"too long":                           `{"verdict":"approve","summary":"` + strings.Repeat("a", lander.MaxVerdictBytes) + `","findings":[]}`,
+		"too long":                           `{"verdict":"approve","summary":"` + strings.Repeat("a", landverdict.MaxBytes) + `","findings":[]}`,
 	} {
 		if v, err := lander.ParseVerdict([]byte(raw)); !errors.Is(err, lander.ErrVerdict) {
 			t.Errorf("%s: read as %+v, %v", name, v, err)
@@ -231,7 +232,7 @@ func TestAnAnswerThatIsNotAVerdict(t *testing.T) {
 			t.Errorf("%s: %v", raw, err)
 		}
 	}
-	if !json.Valid([]byte(lander.VerdictSchema)) {
+	if !json.Valid([]byte(landverdict.Schema)) {
 		t.Fatal("the schema the reviewers are given is not JSON")
 	}
 }

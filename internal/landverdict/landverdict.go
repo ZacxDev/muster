@@ -1,0 +1,146 @@
+// Package landverdict is what the Lander (internal/lander) and the runs that do
+// its reviews (internal/landreview) say to each other: a claim, and a verdict
+// with its one reading. It needs nothing of either, so the muster client can
+// carry it.
+package landverdict
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+)
+
+// The reviewers. 🔴 TWO VENDORS, and both must approve.
+const (
+	Claude = "claude"
+	Codex  = "codex"
+)
+
+// Vendors is every reviewer a change needs.
+var Vendors = []string{Claude, Codex}
+
+// What a verdict may be.
+const (
+	Approve = "approve"
+	Block   = "block"
+)
+
+// Lease is how long a claimed review may take before another run may claim it.
+const Lease = 45 * time.Minute
+
+// Claim is a review handed to a run: what it may know, and nothing that says
+// whose change it is.
+type Claim struct {
+	ID      int64  `json:"id"`
+	Lease   string `json:"lease"`
+	Vendor  string `json:"vendor"`
+	Repo    string `json:"repo"`
+	Base    string `json:"base"`
+	HeadSHA string `json:"head_sha"`
+}
+
+// Finding is one thing a reviewer says is wrong.
+type Finding struct {
+	File string `json:"file"`
+	Line int    `json:"line"`
+	// Blocking: the change must not land with it.
+	Blocking bool `json:"blocking"`
+	// Scenario is how it fails: the input or state, and the wrong result.
+	Scenario string `json:"scenario"`
+	// Evidence is a reproduction, or the code that proves it.
+	Evidence string `json:"evidence"`
+}
+
+// Verdict is a reviewer's answer.
+type Verdict struct {
+	Verdict  string    `json:"verdict"` // approve or block
+	Summary  string    `json:"summary"`
+	Findings []Finding `json:"findings"`
+}
+
+// Schema is the JSON Schema both CLIs are given for their answer.
+// Every property is required and none is extra, which Codex's structured
+// output demands.
+const Schema = `{"type":"object","additionalProperties":false,"required":["verdict","summary","findings"],"properties":{` +
+	`"verdict":{"type":"string","enum":["approve","block"]},"summary":{"type":"string"},` +
+	`"findings":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["file","line","blocking","scenario","evidence"],` +
+	`"properties":{"file":{"type":"string"},"line":{"type":"integer"},"blocking":{"type":"boolean"},"scenario":{"type":"string"},"evidence":{"type":"string"}}}}}}`
+
+const (
+	maxFindings    = 50
+	maxFindingText = 4000
+	// MaxBytes bounds a verdict as it is sent and stored.
+	MaxBytes = 256 << 10
+)
+
+// ErrUnreadable is an answer that is not a verdict: the change waits.
+var ErrUnreadable = errors.New("not a verdict muster can read")
+
+// Parse reads a reviewer's answer. 🔴 THE ONE READING, used on the host
+// and again on the server. An answer that contradicts itself (approve with a
+// blocking finding, block without one that says how it fails and shows it) is
+// no verdict.
+func Parse(raw []byte) (Verdict, error) {
+	var v Verdict
+	if len(raw) > MaxBytes {
+		return v, fmt.Errorf("%w: it is over %d bytes", ErrUnreadable, MaxBytes)
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&v); err != nil {
+		return Verdict{}, fmt.Errorf("%w: %v", ErrUnreadable, err)
+	}
+	if dec.More() {
+		return Verdict{}, fmt.Errorf("%w: something follows it", ErrUnreadable)
+	}
+	if len(v.Findings) > maxFindings {
+		return Verdict{}, fmt.Errorf("%w: %d findings", ErrUnreadable, len(v.Findings))
+	}
+	blocking := 0
+	for i := range v.Findings {
+		f := &v.Findings[i]
+		f.File, f.Scenario, f.Evidence = Clean(f.File, 500), Clean(f.Scenario, maxFindingText), Clean(f.Evidence, maxFindingText)
+		if !f.Blocking {
+			continue
+		}
+		blocking++
+		if f.File == "" || f.Scenario == "" || f.Evidence == "" {
+			return Verdict{}, fmt.Errorf("%w: a blocking finding names its file, how it fails and the evidence", ErrUnreadable)
+		}
+	}
+	if v.Summary = Clean(v.Summary, maxFindingText); v.Summary == "" {
+		return Verdict{}, fmt.Errorf("%w: it has no summary", ErrUnreadable)
+	}
+	switch v.Verdict {
+	case Approve:
+		if blocking > 0 {
+			return Verdict{}, fmt.Errorf("%w: it approves with %d blocking findings", ErrUnreadable, blocking)
+		}
+	case Block:
+		if blocking == 0 {
+			return Verdict{}, fmt.Errorf("%w: it blocks with no blocking finding", ErrUnreadable)
+		}
+	default:
+		return Verdict{}, fmt.Errorf("%w: verdict is approve or block", ErrUnreadable)
+	}
+	return v, nil
+}
+
+// Clean is s as valid text without control characters, at most max runes.
+func Clean(s string, max int) string {
+	s = strings.Map(func(r rune) rune {
+		if r == utf8.RuneError || (r < ' ' && r != '\n' && r != '\t') || r == 0x7f {
+			return -1
+		}
+		return r
+	}, strings.ToValidUTF8(s, ""))
+	s = strings.TrimSpace(s)
+	if utf8.RuneCountInString(s) > max {
+		s = string([]rune(s)[:max]) + "…"
+	}
+	return s
+}
