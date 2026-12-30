@@ -118,6 +118,15 @@ type Ledger struct {
 
 var _ llmproxy.ResponsesLedger = Ledger{}
 
+// Room implements llmproxy.ResponsesLedger.
+func (l Ledger) Room(ctx context.Context, ask llmproxy.ResponsesAsk) (string, error) {
+	sp, err := l.Store.Spent(ctx, l.Session, ask.Day)
+	if err != nil {
+		return "", fmt.Errorf("codexspend: room: %w", err)
+	}
+	return l.Limits.decide(sp, ask).Refusal, nil
+}
+
 // Hold implements llmproxy.ResponsesLedger.
 func (l Ledger) Hold(ctx context.Context, ask llmproxy.ResponsesAsk) (llmproxy.ResponsesHold, error) {
 	o, err := owner(ctx)

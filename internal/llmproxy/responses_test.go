@@ -32,6 +32,20 @@ type memLedger struct {
 	lastHold ResponsesAsk
 }
 
+func (l *memLedger) Room(ctx context.Context, a ResponsesAsk) (string, error) {
+	probe := memLedger{budget: l.budget, readErr: l.readErr, held: map[int64]float64{}}
+	l.mu.Lock()
+	for _, u := range l.settled {
+		probe.budget -= u.USD
+	}
+	for _, h := range l.held {
+		probe.budget -= h
+	}
+	l.mu.Unlock()
+	h, err := probe.Hold(ctx, a)
+	return h.Refusal, err
+}
+
 func (l *memLedger) Hold(_ context.Context, a ResponsesAsk) (ResponsesHold, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -77,6 +91,10 @@ type responsesRig struct {
 	// count answers a question for a request's size: 0, as a server that has no such answer.
 	count  int64
 	counts []map[string]any
+	// countHold, when set, keeps each such answer waiting until it is closed.
+	countHold chan struct{}
+	// ahead is how far the proxy's clock is moved on.
+	ahead time.Duration
 }
 
 // newResponsesRig is a proxy between a client and a stand-in OpenAI that answers with h.
@@ -89,8 +107,14 @@ func newResponsesRig(t *testing.T, budget float64, h http.HandlerFunc) *response
 		_ = json.Unmarshal(b, &m)
 		if q.URL.Path == "/v1/responses/input_tokens" {
 			r.mu.Lock()
-			defer r.mu.Unlock()
 			r.counts = append(r.counts, m)
+			hold := r.countHold
+			r.mu.Unlock()
+			if hold != nil {
+				<-hold
+			}
+			r.mu.Lock()
+			defer r.mu.Unlock()
 			if r.count == 0 {
 				w.WriteHeader(http.StatusNotFound)
 				_, _ = io.WriteString(w, `{"error":{"message":"no such path, `+fakeKey+`"}}`)
@@ -108,7 +132,9 @@ func newResponsesRig(t *testing.T, budget float64, h http.HandlerFunc) *response
 		h(w, q)
 	}))
 	t.Cleanup(up.Close)
+	at := time.Now()
 	px, err := New(Config{Upstream: up.URL + "/v1", Logger: log.New(r.logs, "", 0),
+		Now:   func() time.Time { r.mu.Lock(); defer r.mu.Unlock(); return at.Add(r.ahead) },
 		Audit: func(_ context.Context, rec Record) { r.mu.Lock(); r.recs = append(r.recs, rec); r.mu.Unlock() }})
 	if err != nil {
 		t.Fatal(err)
@@ -119,6 +145,19 @@ func newResponsesRig(t *testing.T, budget float64, h http.HandlerFunc) *response
 	}))
 	t.Cleanup(r.door.Close)
 	return r
+}
+
+func (r *responsesRig) passes(d time.Duration) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.ahead += d
+}
+
+// answered is how many requests reached the model.
+func (r *responsesRig) answered() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.bodies)
 }
 
 func (r *responsesRig) post(t *testing.T, body string) (int, string) {

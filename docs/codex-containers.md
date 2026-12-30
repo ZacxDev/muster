@@ -40,8 +40,8 @@ Claude Code stays the default everywhere. A Codex chat cannot be made the primar
 the primary chat cannot be put on Codex, since every message to your chief would then be
 billed.
 
-**Going back to a version of muster from before this feature:** turn it off, then delete the
-Codex chats, then go back. The older version does not know them, and would hand what is
+**Going back to a version of muster from before this feature:** unset all four
+`MUSTER_CODEX_*` settings and restart, delete the Codex chats, messages included, then go back. The older version does not know them, and would hand what is
 written in one to the chief's primary Claude Code chat. The statements are at the top of
 `internal/db/migrations/0269_codex_containers.sql`.
 
@@ -54,7 +54,8 @@ written in one to the chief's primary Claude Code chat. The statements are at th
 
 At a limit the chat shows a card and nothing is sent. Close to one, a message can be refused
 with some money left: muster first sets aside the most that message could cost, and the refusal
-says how much that is and how much is left.
+says how much that is and how much is left. Such a message was sent to OpenAI to be counted (see
+below), and no model was run on it.
 
 OpenAI reports how many tokens a request used and not what it cost, so muster counts the
 money from [OpenAI's published prices](https://developers.openai.com/api/docs/pricing), in US
@@ -80,8 +81,9 @@ an ordinary chat stays under that.
 - **Before a request is sent, the most it can cost is set aside**, so several chats at once
   cannot pass the limit together. Afterwards it is replaced by what the request did cost. How
   much there is to read is [OpenAI's own count](https://developers.openai.com/api/docs/guides/token-counting),
-  asked for just before; where it gives none, muster counts a token for every byte, which is
-  several times too many and never too few. The rest is the longest answer the request may get.
+  asked for just before, at most 60 times a minute for one agent. Where there is none, muster
+  counts a token for every byte, which is several times too many; after three failures in a row
+  it does so for five minutes before it asks again. The rest is the longest answer the request may get.
 - **When that is not known** (you stopped the turn, the connection broke, muster restarted)
   the whole amount set aside is counted. A day with many stopped turns therefore counts more
   than OpenAI charges, never less.

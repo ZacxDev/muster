@@ -41,7 +41,9 @@ import (
 // 🔴 HOLD, SEND, SETTLE. Before it is sent, a request holds the most it can cost
 // (openaiprice.MostInputUSD on its size, max_output_tokens on its answer) against the
 // budget. Its size is what OpenAI counts it to be (countInput); when that cannot be had, a
-// token for every byte, which is several times too many and never too few. Then it is settled at what it cost, or, whenever that is not known (cancelled,
+// token for every byte, several times too many. To be counted it is sent whole, so a
+// request the budget has no room for whatever its size (Room) is refused before that, and
+// how often an agent may ask is bounded (responses_count.go). Then it is settled at what it cost, or, whenever that is not known (cancelled,
 // broken off, timed out, an answer with no usage), at the WHOLE hold: what is booked is
 // never below what OpenAI may charge. Only a request that never reached OpenAI, or that it
 // refused (4xx), settles at nothing.
@@ -106,11 +108,13 @@ type ResponsesUsage struct {
 	Estimated bool
 }
 
-// ResponsesLedger is the budget: Hold before a request is sent, Settle once after it.
+// ResponsesLedger is the budget: Hold before a request is sent, Settle once after it. Room
+// holds nothing: it is the refusal Hold would give ask as things are, "" when there is none.
 //
 // 🔴 A HOLD THAT IS NEVER SETTLED KEEPS COUNTING, in full: muster died, or the write
 // failed, and the request may have been charged.
 type ResponsesLedger interface {
+	Room(ctx context.Context, ask ResponsesAsk) (refusal string, err error)
 	Hold(ctx context.Context, ask ResponsesAsk) (ResponsesHold, error)
 	Settle(ctx context.Context, id int64, u ResponsesUsage) error
 }
@@ -199,7 +203,19 @@ func setResponsesHeaders(up, r *http.Request, key string) {
 
 // countInput is how many tokens OpenAI counts req's input to be: "the exact count the model
 // will receive" (developers.openai.com/api/docs/guides/token-counting).
-func (p *Proxy) countInput(r *http.Request, c ResponsesCaller, req openaireq.Request) (int64, error) {
+func (p *Proxy) countInput(r *http.Request, c ResponsesCaller, req openaireq.Request) (tokens int64, err error) {
+	if err := p.counts.enter(c.AgentID, p.now()); err != nil {
+		return 0, err
+	}
+	defer func() {
+		end := countGiven
+		if r.Context().Err() != nil {
+			end = countLeft
+		} else if err != nil {
+			end = countFailed
+		}
+		p.counts.done(c.AgentID, p.now(), end)
+	}()
 	body, err := req.EncodeCount(c.Model.ID)
 	if err != nil {
 		return 0, err
@@ -268,6 +284,22 @@ func (p *Proxy) ServeResponses(w http.ResponseWriter, r *http.Request, c Respons
 		refuse("refused_bad_request", "the request could not be read; nothing was sent")
 		return
 	}
+	noBudget := func(err error) {
+		p.log.Printf("llm proxy: %s agent=%q: the budget could not be read (nothing run): %v", c.Label, c.AgentName, err)
+		refuse("refused_store", "the budget could not be read just now, so this was not answered. Try again shortly")
+	}
+	asking := func(input, answer int64) ResponsesAsk {
+		return ResponsesAsk{Day: Day(start), Model: c.Model.ID, InputUSD: c.Model.MostInputUSD(input), USDPerOutput: c.Model.MostOutputUSD(input), MaxOutput: answer}
+	}
+	// 🔴 BEFORE IT IS COUNTED: what the smallest request there is would hold.
+	switch why, err := c.Ledger.Room(r.Context(), asking(responsesOverheadTokens, ResponsesMinOutput)); {
+	case err != nil:
+		noBudget(err)
+		return
+	case why != "":
+		refuse("refused_budget", why)
+		return
+	}
 	// 🔴 A TOKEN IS AT LEAST A BYTE, so a request's bytes, and the most an image can be,
 	// are the most tokens it can have. The API takes none longer than MaxInputTokens.
 	size, err := p.countInput(r, c, req)
@@ -277,11 +309,9 @@ func (p *Proxy) ServeResponses(w http.ResponseWriter, r *http.Request, c Respons
 		size = int64(len(body)) + req.Images*openaiprice.MaxImageTokens
 	}
 	input := min(size+responsesOverheadTokens, openaiprice.MaxInputTokens)
-	hold, err := c.Ledger.Hold(r.Context(), ResponsesAsk{Day: Day(start), Model: c.Model.ID, InputUSD: c.Model.MostInputUSD(input),
-		USDPerOutput: c.Model.MostOutputUSD(input), MaxOutput: ResponsesMaxOutput})
+	hold, err := c.Ledger.Hold(r.Context(), asking(input, ResponsesMaxOutput))
 	if err != nil {
-		p.log.Printf("llm proxy: %s agent=%q: the budget could not be read (nothing sent): %v", c.Label, c.AgentName, err)
-		refuse("refused_store", "the budget could not be read just now; nothing was sent. Try again shortly")
+		noBudget(err)
 		return
 	}
 	if hold.Refusal != "" {

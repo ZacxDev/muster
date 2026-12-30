@@ -72,6 +72,15 @@ func TestTheBookCountsWhatIsInFlightAndWhatWasNeverSettled(t *testing.T) {
 	if err != nil || h.ID == 0 {
 		t.Fatalf("%+v, %v", h, err)
 	}
+	// Room is what Hold would say, and holds nothing.
+	for _, c := range []struct {
+		ask     llmproxy.ResponsesAsk
+		refused bool
+	}{{ask(0.5, 1e-5), false}, {ask(18.85, 1e-5), true}} {
+		if why, err := l.Room(as(2), c.ask); err != nil || (why != "") != c.refused {
+			t.Errorf("room for $%v: %q %v", c.ask.InputUSD, why, err)
+		}
+	}
 	spent := func(uid int64, session string, d time.Time) Spent {
 		t.Helper()
 		sp, err := s.Spent(as(uid), session, d)

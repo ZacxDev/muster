@@ -82,6 +82,8 @@ type roomyLedger struct {
 	who  string
 }
 
+func (roomyLedger) Room(context.Context, llmproxy.ResponsesAsk) (string, error) { return "", nil }
+
 func (l roomyLedger) Hold(_ context.Context, a llmproxy.ResponsesAsk) (llmproxy.ResponsesHold, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
