@@ -2002,13 +2002,17 @@ optional and they combine:
 | parameter | meaning |
 |---|---|
 | `since` | only posts sent at or after it: RFC 3339 (`2026-01-01T00:00:00Z`) or a date (`2026-01-01`, midnight UTC). Default 30 days back |
+| `until` | only posts sent **before** it (exclusive), in `since`'s formats. Default none |
 | `venue` | only posts on this venue (`instagram`) |
 | `draft_id` | only this draft's reads |
 | `officer` | only this officer's drafts (`marketing:example`) |
 
-`200 {"rows": [...]}`, newest post first and each post's reads in due order,
-at most 200. A row is the officer's row plus `officer`; `detail` is there only
-when the read has one:
+`200 {"rows": [...], "truncated": false}`, newest post first and each post's
+reads in due order, at most 200. **`truncated` is `true` when the cap cut
+reads**: the page then holds only whole posts (it may be a little under 200),
+and the next page is the same query with `until` set to the last row's
+`sent_at`; repeat until `truncated` is `false`. A row is the officer's row plus
+`officer`; `detail` is there only when the read has one:
 
 ```json
 {"read_id": 31, "plugin": "example-social", "draft_id": 42, "content_entry_id": null,
@@ -2022,7 +2026,7 @@ when the read has one:
 
 As everywhere here, `counters` is `null` on a `pending`, `claimed`,
 `unavailable` or `missing` read, and a `null` counter is "not reported" — never
-`0`. A bad `since`, `draft_id` or `venue` is `400`; no credential is `401`.
+`0`. A bad `since`, `until`, `draft_id` or `venue` is `400`; no credential is `401`.
 
 ##### Acceptance: coverage of the 7-day read
 

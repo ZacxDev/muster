@@ -161,7 +161,7 @@ var pluginRowReads = map[string]string{
 	// would be filed as the team's rows and refused by its RLS.
 	"schedulePostMetricsTx":    "own",
 	"PGStore.AnswerPostMetric": "the presenting plugin's own read (m.plugin_id = its id): its name, read with it",
-	"PGStore.ListPostMetrics":  "an officer's reads of a named owner (m.owner_id = $1): each read's plugin name",
+	"PGStore.ListPostMetrics":  "a named owner's reads (m.owner_id = $1), an officer's own (officer_post_metrics) or every officer's (GET /api/post-metrics): each read's plugin name",
 	// JOIN plugins readers (the ledger matches JOIN since 0248; each existing
 	// one classed by what bounds its rows):
 	"PGStore.ApprovedChiefSections":    "a named owner's approved sections: c.owner_id = p.owner_id = $1",

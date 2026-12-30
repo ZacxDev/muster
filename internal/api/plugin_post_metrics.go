@@ -28,7 +28,7 @@ import (
 //	POST /plugin/v1/post-metrics/{id}/answer {…}   and answers each, once:
 //	    measured (counters) or unavailable (none)
 //	officer_post_metrics{since?, venue?, draft_id?}   the officer reads its own
-//	GET /api/post-metrics?since&venue&draft_id&officer   the OWNER reads theirs
+//	GET /api/post-metrics?since&until&venue&draft_id&officer   the OWNER reads theirs
 //	    (a personal token, full or content-sets, or the hook token as user 1:
 //	    GET /api/content-sets' door), every officer's unless officer narrows it
 //
@@ -138,7 +138,7 @@ type postMetricRow struct {
 	Officer *string `json:"officer"`
 }
 
-// parsePostMetricsSince reads ?since: an RFC 3339 time, or a date
+// parsePostMetricsSince reads ?since or ?until: an RFC 3339 time, or a date
 // (YYYY-MM-DD, midnight UTC). Empty is the zero time (the store's default).
 func parsePostMetricsSince(v string) (time.Time, bool) {
 	v = strings.TrimSpace(v)
@@ -154,10 +154,33 @@ func parsePostMetricsSince(v string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// handlePostMetricsList is GET /api/post-metrics[?since&venue&draft_id&officer]:
-// 200 {rows: [...]}, the caller's OWN post-metric reads (every officer's,
-// unless officer names one), newest post first, at most
-// plugins.MaxPostMetricsList; since defaults to 30 days back. Read-only.
+// wholePostsPage cuts rows (read with one row past max) to at most max, and
+// reports whether it cut any. A cut never splits a post: the rows sent at the
+// first cut row's sent_at are all dropped (unless that would drop every row),
+// so the next page — until = the LAST row's sent_at, exclusive — starts with
+// them whole and nothing is lost between pages.
+func wholePostsPage(rows []plugins.PostMetric, max int) ([]plugins.PostMetric, bool) {
+	if len(rows) <= max {
+		return rows, false
+	}
+	cut := rows[max].SentAt
+	n := max
+	for n > 0 && rows[n-1].SentAt.Equal(cut) {
+		n--
+	}
+	if n == 0 {
+		n = max
+	}
+	return rows[:n], true
+}
+
+// handlePostMetricsList is GET /api/post-metrics[?since&until&venue&draft_id&officer]:
+// 200 {rows: [...], truncated}, the caller's OWN post-metric reads (every
+// officer's, unless officer names one), newest post first, at most
+// plugins.MaxPostMetricsList; since defaults to 30 days back, until (an
+// exclusive bound on sent_at) to none. truncated is true when the cap cut
+// rows: page back with until = the last row's sent_at (a page holds whole
+// posts: wholePostsPage). Read-only.
 // 🔴 The owner is the principal's user, and ListPostMetrics reads only that
 // owner's rows (and row-level security only theirs): no parameter names
 // another owner. A store without post metrics is 503, as the officer tool.
@@ -180,6 +203,14 @@ func (s *Server) handlePostMetricsList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q.Since = since
+	until, ok := parsePostMetricsSince(qv.Get("until"))
+	if !ok {
+		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": `until is an RFC 3339 time ("2026-01-01T00:00:00Z") or a date ("2026-01-01")`})
+		return
+	}
+	q.Until = until
+	// one past the cap, to know whether the cap cut rows
+	q.Limit = plugins.MaxPostMetricsList + 1
 	if d := strings.TrimSpace(qv.Get("draft_id")); d != "" {
 		n, err := strconv.ParseInt(d, 10, 64)
 		if err != nil || n <= 0 {
@@ -199,11 +230,12 @@ func (s *Server) handlePostMetricsList(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "the post metrics could not be read"})
 		return
 	}
+	rows, truncated := wholePostsPage(rows, plugins.MaxPostMetricsList)
 	out := make([]postMetricRow, 0, len(rows))
 	for _, pm := range rows {
 		out = append(out, postMetricRow{PostMetric: pm, Officer: pm.Officer})
 	}
-	s.writeJSON(w, http.StatusOK, map[string]any{"rows": out})
+	s.writeJSON(w, http.StatusOK, map[string]any{"rows": out, "truncated": truncated})
 }
 
 // handlePluginPostMetricsClaim is POST /plugin/v1/post-metrics/claim {limit}:

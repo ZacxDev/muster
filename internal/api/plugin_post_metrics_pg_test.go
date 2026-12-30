@@ -371,7 +371,10 @@ func TestTheOwnersPostMetricsFilters(t *testing.T) {
 		"officer=" + builtinOfficerID:              draft,
 		"officer=social:another":                   older,
 		"draft_id=" + strconv.FormatInt(older, 10): older,
-		"draft_id=" + strconv.FormatInt(draft, 10) + "&venue=x": draft,
+		"draft_id=" + strconv.FormatInt(draft, 10) + "&venue=x":                                                                          draft,
+		"until=" + fiveDaysAgo.Format(time.DateOnly):                                                                                     older,
+		"until=" + url.QueryEscape(fiveDaysAgo.Format(time.RFC3339)):                                                                     older,
+		"since=" + fiveDaysAgo.Format(time.DateOnly) + "&until=" + url.QueryEscape(time.Now().UTC().Add(time.Hour).Format(time.RFC3339)): draft,
 	} {
 		if got := drafts(q); !same(got, want, 3) {
 			t.Errorf("?%s: %v; want draft %d's three rows only", q, got, want)
@@ -380,9 +383,19 @@ func TestTheOwnersPostMetricsFilters(t *testing.T) {
 	if got := drafts("since=" + time.Now().UTC().AddDate(0, 0, 1).Format(time.DateOnly)); len(got) != 0 {
 		t.Errorf("since tomorrow: %v; want none", got)
 	}
+	// until is EXCLUSIVE: the older post's own sent_at leaves it out.
+	var olderSent time.Time
+	if err := w.f.pool.QueryRow(dbtest.AsOperator(w.ctx), `SELECT sent_at FROM plugin_post_metrics WHERE draft_id = $1 LIMIT 1`, older).Scan(&olderSent); err != nil {
+		t.Fatal(err)
+	}
+	if got := drafts("until=" + url.QueryEscape(olderSent.UTC().Format(time.RFC3339Nano)) + "&since=2000-01-01"); len(got) != 0 {
+		t.Errorf("until = the older post's sent_at: %v; want none (exclusive)", got)
+	}
 	for q, want := range map[string]string{
 		"since=yesterday":  "since is an RFC 3339 time",
 		"since=2026-13-01": "since is an RFC 3339 time",
+		"until=yesterday":  "until is an RFC 3339 time",
+		"until=2026-13-01": "until is an RFC 3339 time",
 		"draft_id=abc":     "draft_id is a draft's id",
 		"draft_id=-4":      "draft_id is a draft's id",
 		"venue=Not%20One":  "venue is 1-64 lower-case",
@@ -390,5 +403,76 @@ func TestTheOwnersPostMetricsFilters(t *testing.T) {
 		if code, _, body := w.ownerPostMetrics(tok, q); code != http.StatusBadRequest || !strings.Contains(body, want) {
 			t.Errorf("?%s: %d %s; want 400 saying %q", q, code, body, want)
 		}
+	}
+}
+
+// TestTheOwnersPostMetricsSayWhenTheCapCutThem: 201 reads (67 posts: the cap,
+// 200, plus one) answer truncated true with 198 rows — 66 whole posts, never
+// a post split — and the next page, until = the last row's sent_at, answers
+// the 67th post's 3 rows, truncated false: nothing is lost between pages. At
+// exactly 200 reads it is all 200 rows, truncated false.
+func TestTheOwnersPostMetricsSayWhenTheCapCutThem(t *testing.T) {
+	w, draft := metricsWorld(t)
+	dsn := dbtest.DSN(t)
+	// 66 more sent posts, copies of draft sent g hours before it, each with
+	// its three reads: 67 posts, 201 reads.
+	dbtest.OwnerExec(t, dsn, `WITH src AS (SELECT * FROM plugin_reply_drafts WHERE id = $1),
+		d AS (INSERT INTO plugin_reply_drafts (owner_id, agent_id, agent_name, body, expires_at, plugin_id, officer, venue, target_kind,
+				target_ref, status, decided_at, approved_at, claimed_at, lease_until, finished_at, external_ref, approved_body_sha256, approved_media_sha256)
+			SELECT owner_id, agent_id, agent_name, body, expires_at, plugin_id, officer, venue, target_kind,
+				target_ref, status, decided_at, approved_at, claimed_at, lease_until, finished_at - make_interval(hours => g), external_ref,
+				approved_body_sha256, approved_media_sha256
+			  FROM src, generate_series(1, 66) g RETURNING id, owner_id, plugin_id, officer, venue, finished_at)
+		INSERT INTO plugin_post_metrics (owner_id, plugin_id, draft_id, officer, venue, post_id, post_ref, sent_at, offset_label, due_at)
+		SELECT d.owner_id, d.plugin_id, d.id, d.officer, d.venue, 'copy' || d.id, 'https://social.example/p/COPY/', d.finished_at, o.label,
+		       d.finished_at + o.after
+		  FROM d, (VALUES ('24h', interval '24 hours'), ('72h', interval '72 hours'), ('7d', interval '7 days')) o(label, after)`, draft)
+	type page struct {
+		Rows      []map[string]any `json:"rows"`
+		Truncated *bool            `json:"truncated"`
+	}
+	read := func(q string) page {
+		t.Helper()
+		rec := w.do("GET", "/api/post-metrics?"+q, "", bearerTok(w.ownerToken(t)))
+		var p page
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &p) != nil || p.Truncated == nil {
+			t.Fatalf("?%s: %d %.300s; want 200 with rows and truncated", q, rec.Code, rec.Body.String())
+		}
+		return p
+	}
+	posts := func(rows []map[string]any) map[string]int {
+		out := map[string]int{}
+		for _, r := range rows {
+			out[r["post_id"].(string)]++
+		}
+		return out
+	}
+	first := read("since=2000-01-01")
+	if !*first.Truncated || len(first.Rows) != 198 {
+		t.Fatalf("201 reads: truncated %v, %d rows; want true and 198 (66 whole posts)", *first.Truncated, len(first.Rows))
+	}
+	onFirst := posts(first.Rows)
+	for id, n := range onFirst {
+		if n != 3 {
+			t.Fatalf("post %s has %d of its 3 reads on the page: a post was split", id, n)
+		}
+	}
+	if first.Rows[0]["post_id"] != "2122495152350453999" || first.Rows[0]["offset"] != "24h" {
+		t.Fatalf("the newest row: %v; want the fixture post's 24h read", first.Rows[0])
+	}
+	last := first.Rows[len(first.Rows)-1]
+	next := read("since=2000-01-01&until=" + url.QueryEscape(last["sent_at"].(string)))
+	if *next.Truncated || len(next.Rows) != 3 {
+		t.Fatalf("the next page: truncated %v, %d rows; want false and the 67th post's 3", *next.Truncated, len(next.Rows))
+	}
+	for id := range posts(next.Rows) {
+		if _, dup := onFirst[id]; dup {
+			t.Fatalf("post %s is on both pages", id)
+		}
+	}
+	// Exactly the cap: drop one read of the oldest post.
+	dbtest.OwnerExec(t, dsn, `DELETE FROM plugin_post_metrics WHERE id = (SELECT id FROM plugin_post_metrics ORDER BY sent_at, due_at DESC LIMIT 1)`)
+	if all := read("since=2000-01-01"); *all.Truncated || len(all.Rows) != 200 {
+		t.Fatalf("200 reads: truncated %v, %d rows; want false and all 200", *all.Truncated, len(all.Rows))
 	}
 }

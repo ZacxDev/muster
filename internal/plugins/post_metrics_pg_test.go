@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -602,5 +603,24 @@ func TestTheOwnerReadsEveryOfficersReads(t *testing.T) {
 	}
 	if got := count(PostMetricsQuery{Officer: "social:example"}); len(got) != 1 || got[mine] != 3 {
 		t.Fatalf("CONTROL: the officer's own read: %v; want draft %d's three", got, mine)
+	}
+	// Until is an exclusive bound on sent_at: 10 hours ago keeps only mine
+	// (sent 25 hours ago); mine's own sent_at keeps neither.
+	if got := count(PostMetricsQuery{AllOfficers: true, Until: time.Now().Add(-10 * time.Hour)}); len(got) != 1 || got[mine] != 3 {
+		t.Fatalf("until 10 hours ago: %v; want draft %d's three", got, mine)
+	}
+	var mineSent time.Time
+	if err := w.pool.QueryRow(authz.System(context.Background()), `SELECT sent_at FROM plugin_post_metrics WHERE draft_id = $1 LIMIT 1`, mine).Scan(&mineSent); err != nil {
+		t.Fatal(err)
+	}
+	if got := count(PostMetricsQuery{AllOfficers: true, Until: mineSent}); len(got) != 0 {
+		t.Fatalf("until = mine's sent_at: %v; want none (exclusive)", got)
+	}
+	// Limit: one past the cap is honoured; more is the cap.
+	for limit, want := range map[int]int{1: 1, MaxPostMetricsList + 1: 6, MaxPostMetricsList + 2: 6} {
+		rows, err := w.s.ListPostMetrics(owner2(), 2, PostMetricsQuery{AllOfficers: true, Limit: limit})
+		if err != nil || len(rows) != want {
+			t.Fatalf("limit %d: %d rows %v; want %d", limit, len(rows), err, want)
+		}
 	}
 }
