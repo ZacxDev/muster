@@ -109,6 +109,13 @@ cluster. */}}
 {{- include "muster.env" (dict "name" "MUSTER_CHIEF_SESSIONS_DAILY_USD" "value" $v.chief.openrouterSessions.dailyUSD) }}
 {{- include "muster.env" (dict "name" "MUSTER_CHIEF_SESSIONS_SESSION_USD" "value" $v.chief.openrouterSessions.sessionUSD) }}
 {{- end }}
+{{- if $v.codexContainers.enabled }}
+- name: MUSTER_CODEX_CONTAINERS
+  value: "1"
+{{ include "muster.secretEnv" (dict "name" "MUSTER_CODEX_OPENAI_API_KEY" "existing" (required "codexContainers.existingSecret is required (key MUSTER_CODEX_OPENAI_API_KEY)" $v.codexContainers.existingSecret) "ctx" .) }}
+{{- include "muster.env" (dict "name" "MUSTER_CODEX_DAILY_USD" "value" $v.codexContainers.dailyUSD) }}
+{{- include "muster.env" (dict "name" "MUSTER_CODEX_CHAT_USD" "value" $v.codexContainers.chatUSD) }}
+{{- end }}
 {{- if include "muster.connectOn" . }}
 - name: MUSTER_CONNECT_PORT
   value: {{ $v.service.connectPort | quote }}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/llmproxy"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -33,6 +34,9 @@ import (
 // chief_primary_model.go), so the turn reaches the check that moves it rather
 // than a card that would leave every delivery on a chat that cannot answer.
 func (s *Server) chiefSessionCapBefore(ctx context.Context, sess agents.ChatSession) ([]agents.TurnPart, bool) {
+	if card, ok := s.codexCapCard(ctx, sess); ok {
+		return card, true
+	}
 	if sess.Runtime != agents.SessionRuntimeOpencode || s.chiefSessions == nil || sess.IsDefault {
 		return nil, false
 	}
@@ -63,7 +67,25 @@ func (s *Server) chiefSessionCapAfter(ctx context.Context, sess agents.ChatSessi
 	if err == nil || ctx.Err() != nil || sess.IsDefault {
 		return nil, false
 	}
+	if card, ok := s.codexCapCard(ctx, sess); ok {
+		return card, true
+	}
 	return s.chiefSessionCapCard(ctx, sess)
+}
+
+// codexCapCard is the same card for a Codex chat (codex_containers.go) whose own limits
+// are reached.
+func (s *Server) codexCapCard(ctx context.Context, sess agents.ChatSession) ([]agents.TurnPart, bool) {
+	if sess.Runtime != agents.SessionRuntimeCodex || s.codex == nil {
+		return nil, false
+	}
+	sp, why := s.codexSpendRefusal(ctx, sess)
+	if why == "" {
+		return nil, false
+	}
+	b, _ := json.Marshal(ui.SpendCapCard{Codex: true, DaySpentUSD: sp.Day, DailyCapUSD: s.codex.limits.DailyUSD,
+		SessionSpentUSD: sp.Session, SessionCapUSD: s.codex.limits.SessionUSD, ResetsAt: llmproxy.Day(s.codex.now()).AddDate(0, 0, 1), Refusal: why})
+	return []agents.TurnPart{{Kind: ui.ChatKindSpendCap, Content: string(b)}}, true
 }
 
 // chiefSessionCapPart is the card's stored part: ui.SpendCapCard's fields as

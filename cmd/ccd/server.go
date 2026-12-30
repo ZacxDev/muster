@@ -234,6 +234,8 @@ func (s *server) gatewayHandler() http.Handler {
 	// An opencode session's turn (opencode.go): a path of its own, so a ccd
 	// without it answers 404 rather than running the turn in a Claude CLI.
 	mux.HandleFunc("POST "+opencodeResponsesPath, s.handleOpencodeResponses)
+	// A Codex session's turn (codex.go), likewise.
+	mux.HandleFunc("POST "+agents.CodexResponsesPath, s.handleCodexResponses)
 	// An opencode session's Terminal: its TUI, started on demand, and the
 	// turns typed in it (opencode_tui.go).
 	mux.HandleFunc("POST "+agents.OpencodeTerminalPath, s.handleOpencodeTerminal)
@@ -1380,6 +1382,8 @@ type health struct {
 	// not: no binary, no muster connector). Reported, never gating.
 	OpencodeLanes []ocLaneHealth `json:"opencode_lanes,omitempty"`
 	Opencode      string         `json:"opencode,omitempty"`
+	// Codex says the same of Codex sessions (codex.go).
+	Codex string `json:"codex,omitempty"`
 	authSnapshot
 }
 
@@ -1440,6 +1444,10 @@ func (s *server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		h.Opencode = "on"
 		if s.lanes.ocCfg == nil {
 			h.Opencode = "off: " + s.lanes.ocOff
+		}
+		h.Codex = "on"
+		if s.lanes.cxCfg == nil {
+			h.Codex = "off: " + s.lanes.cxOff
 		}
 	}
 	h.NewConversation = true

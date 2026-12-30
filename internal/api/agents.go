@@ -2547,7 +2547,7 @@ func (s *Server) runEnteredTurn(ctx context.Context, a agents.Agent, session age
 	// limit card. Only the chief, only a chat on a Claude account (an
 	// OpenRouter chat's failure is not a Claude limit), only the usage limit.
 	var lead []agents.TurnPart
-	if err != nil && session.Runtime != agents.SessionRuntimeOpencode && chatTurnUsageLimit(err) && s.isChiefAgent(ctx, a) {
+	if err != nil && agents.OnClaude(session.Runtime) && chatTurnUsageLimit(err) && s.isChiefAgent(ctx, a) {
 		// What the limited attempt already did: a tool call means it acted, so
 		// it is not sent again (chief_limit.go).
 		tried := pc.Parts()

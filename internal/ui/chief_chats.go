@@ -153,6 +153,9 @@ type ChiefChatBar struct {
 	// (the opencode runtime, found by search: openRouterModelField), where the
 	// deployment offers it to this chief (internal/api opencodeOffered).
 	OpenRouter bool
+	// Codex: it also offers one in Codex, on an OpenAI model billed by use
+	// (internal/api codexOffered; codex_model_pick.go).
+	Codex bool
 	// Runtimes are the runtimes a session may be started on (internal/api
 	// pickerRuntimes, the gate NewChatModels and OpenRouter come from too):
 	// "Continue in a new session"'s forms (chiefContinuePicker, in the open
@@ -971,7 +974,7 @@ func chiefChipMenu(b *ChiefChatBar, sess SessionView, kind, label string, surfac
 		// (chiefModelChoices), each storing the primary's model and starting a
 		// fresh primary on it, after the confirm. Where the "+" menu offers a
 		// model at all (b.NewChatModels, b.OpenRouter).
-		if len(b.NewChatModels) > 0 || b.OpenRouter {
+		if len(b.NewChatModels) > 0 || b.OpenRouter || b.Codex {
 			post := chiefChatPost(surface, withCurrent(onSurface(surface, ChiefPrimaryModelPathFor(b.AgentID, sess.ID)), b.SessionID))
 			items = append(items, Div(Class("my-1 border-t border-line")),
 				Div(g.Attr(chiefPrimaryModelAttr, ""), Class("flex flex-col gap-1"),
@@ -1203,7 +1206,7 @@ func chiefNewChatControl(b *ChiefChatBar, surface ChatSurface, menuID string, co
 			words,
 		),
 	)
-	if len(b.NewChatModels) == 0 && !b.OpenRouter {
+	if len(b.NewChatModels) == 0 && !b.OpenRouter && !b.Codex {
 		if compact {
 			return plus
 		}
@@ -1211,8 +1214,11 @@ func chiefNewChatControl(b *ChiefChatBar, surface ChatSurface, menuID string, co
 	}
 	items := chiefModelChoices(b, chiefModelChoice{post: post, fieldID: menuID + "-or",
 		modelAttr: chiefNewChatModelAttr, openRouterAttr: chiefNewChatOpenRouterAttr, start: "Start"})
+	if b.Codex {
+		items = append(items, codexNewChatForm(post, "Start"))
+	}
 	width := "w-56"
-	if b.OpenRouter {
+	if b.OpenRouter || b.Codex {
 		width = "w-80"
 	}
 	menu := chiefPopoverMenuWidth(menuID, chiefNewChatMenuAttr, "New chat on", width, items)
