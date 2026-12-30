@@ -68,6 +68,8 @@ GET /api/host-jobs	csp1	pp2
 GET /api/host-jobs/{name}/runs	csp1	pp2
 GET /api/instance	csp1	pp2
 GET /api/jobs/{id}	csp1	pp2
+GET /api/lander	csp1	pp2
+GET /api/lander/changes/{pr}	csp1	pp2
 GET /api/officers/declared	csp1	pp2
 GET /api/officers/declared/{officer}	csp1	pp2
 GET /api/officers/defs	csp1	pp2
@@ -131,6 +133,7 @@ GET /fleet-report	csp1	pp2
 GET /flows	csp1	pp2
 GET /health	csp1	pp2
 GET /invite	csp1	pp2
+GET /lander	csp1	pp2
 GET /login	csp1	pp2
 GET /login/app/status	csp1	pp2
 GET /manifest.webmanifest	csp1	pp2

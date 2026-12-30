@@ -11,6 +11,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/lander"
+	"github.com/ZacxDev/muster/internal/textplain"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -115,7 +116,7 @@ func landerPageHTML(v landerView, said string, now time.Time) string {
 	row := func(c lander.Change, line string, buttons ...string) {
 		id := strconv.FormatInt(c.ID, 10)
 		b.WriteString(`<li class="` + flowsCardClass + `" data-lander-change="` + id + `" data-state="` + string(c.State) + `">
-<div class="flex items-center gap-1"><span class="min-w-0 break-words text-sm font-semibold text-fg">` + esc(c.Title) + `</span>` + landerDetails(c, byID[strconv.Itoa(c.PR)+c.HeadSHA]) + `</div>
+<div class="flex items-center gap-1"><span class="min-w-0 break-words text-sm font-semibold text-fg">` + esc(textplain.Title(c.Title)) + `</span>` + landerDetails(c, byID[strconv.Itoa(c.PR)+c.HeadSHA]) + `</div>
 <span class="text-sm text-fg2" data-lander-line>` + esc(line) + `</span>`)
 		if len(buttons) > 0 {
 			b.WriteString(`<div class="flex flex-wrap gap-2">` + strings.Join(buttons, "") + `</div>`)
@@ -254,7 +255,7 @@ func landerDetails(c lander.Change, j landerChange) string {
 			fmt.Fprintf(&b, "\n- %s, %s:%d: %s\n  Evidence: %s", kind, f.File, f.Line, f.Scenario, f.Evidence)
 		}
 	}
-	return ui.InfoSheetHTML(ui.InfoSheet{ID: "lander-change-" + strconv.FormatInt(c.ID, 10), Label: "Details of this change", Heading: "Details", Lead: c.Title,
+	return ui.InfoSheetHTML(ui.InfoSheet{ID: "lander-change-" + strconv.FormatInt(c.ID, 10), Label: "Details of this change", Heading: "Details", Lead: textplain.Title(c.Title),
 		Code: b.String(), Multiline: true, Inline: true})
 }
 

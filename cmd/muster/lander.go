@@ -168,6 +168,11 @@ reviewer is not set up here yet.`,
 				fmt.Fprintf(a.stderr, "muster-reason: the reviewers' key is not on this machine yet (%s)\n", keyFile)
 				return wrapf(exitWaitingOnSetup, nil, "no reviewers' key in %s", keyFile)
 			}
+			// Resolved here, once: the two reviewers call the server side by side,
+			// and the first call is what reads the configuration.
+			if _, err := a.api(); err != nil {
+				return err
+			}
 			claude.ReadOnly, codex.ReadOnly = readOnly, readOnly
 			res := landreview.Run(cmd.Context(), landerQueue{a, key}, landreview.Git{Cache: cache,
 				URL: func(repo string) string { return "https://github.com/" + repo + ".git" }}, []landreview.Reviewer{claude, codex})
