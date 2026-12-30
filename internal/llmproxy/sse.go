@@ -2,6 +2,7 @@ package llmproxy
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 )
 
@@ -135,7 +136,10 @@ type framer struct {
 	buf   []byte
 	m     *meter
 	emit  func([]byte) error
-	large bool // the current event outgrew maxEventBytes: relayed, not parsed
+	large bool // the current event outgrew the limit: relayed, not parsed
+	// limit is maxEventBytes when 0. data, when set, reads each event in m's place.
+	limit int
+	data  func([]byte)
 }
 
 // write feeds p; every complete event (ending in a blank line) is emitted.
@@ -144,7 +148,7 @@ func (f *framer) write(p []byte) error {
 	for {
 		i, n := eventEnd(f.buf)
 		if i < 0 {
-			if len(f.buf) > maxEventBytes {
+			if len(f.buf) > cmp.Or(f.limit, maxEventBytes) {
 				// Relay what there is; this event is not parsed.
 				f.large = true
 				out := f.buf
@@ -203,7 +207,11 @@ func (f *framer) parse(ev []byte) {
 			data = append(data, bytes.TrimPrefix(d, []byte(" "))...)
 		}
 	}
-	if len(data) > 0 {
+	switch {
+	case len(data) == 0:
+	case f.data != nil:
+		f.data(data)
+	default:
 		f.m.observe(data)
 	}
 }

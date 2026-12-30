@@ -92,9 +92,12 @@ type serverConfig struct {
 }
 
 type server struct {
-	cfg  serverConfig
-	term terminal
-	auth *authTracker
+	// codexModel, when set, is what this container was started to run Codex on, and it
+	// runs nothing else (codex.go codexContainerTurn).
+	codexModel string
+	cfg        serverConfig
+	term       terminal
+	auth       *authTracker
 
 	slot chan struct{} // capacity 1: one ccd-driven turn at a time
 
@@ -234,6 +237,8 @@ func (s *server) gatewayHandler() http.Handler {
 	// An opencode session's turn (opencode.go): a path of its own, so a ccd
 	// without it answers 404 rather than running the turn in a Claude CLI.
 	mux.HandleFunc("POST "+opencodeResponsesPath, s.handleOpencodeResponses)
+	// A Codex session's turn (codex.go), likewise.
+	mux.HandleFunc("POST "+agents.CodexResponsesPath, s.handleCodexResponses)
 	// An opencode session's Terminal: its TUI, started on demand, and the
 	// turns typed in it (opencode_tui.go).
 	mux.HandleFunc("POST "+agents.OpencodeTerminalPath, s.handleOpencodeTerminal)
@@ -634,6 +639,10 @@ func (s *server) handleResponses(w http.ResponseWriter, r *http.Request) {
 	}
 	if strings.TrimSpace(prompt) == "" {
 		writeFailure(w, &failure{Status: http.StatusBadRequest, Type: failBadRequest, Message: "empty prompt"})
+		return
+	}
+	if s.codexModel != "" {
+		s.codexContainerTurn(w, r, req, prompt)
 		return
 	}
 	prompt = neutralizeInputMode(prompt)
@@ -1380,6 +1389,8 @@ type health struct {
 	// not: no binary, no muster connector). Reported, never gating.
 	OpencodeLanes []ocLaneHealth `json:"opencode_lanes,omitempty"`
 	Opencode      string         `json:"opencode,omitempty"`
+	// Codex says the same of Codex sessions (codex.go).
+	Codex string `json:"codex,omitempty"`
 	authSnapshot
 }
 
@@ -1422,7 +1433,11 @@ func (s *server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		h.Repo = &st
 		waitingCheckout = st.State != checkoutReady && ref == (paneRef{})
 	}
-	if waitingCheckout {
+	if s.codexModel != "" {
+		// Codex has no terminal, and no CLI of ccd's to be up: the container is as
+		// healthy as ccd is, and Codex below says why it cannot run a turn.
+		h.Terminal = "ok"
+	} else if waitingCheckout {
 		h.Terminal = "not started: waiting for the repository checkout"
 	} else if err := s.term.Alive(ctx, ref); err != nil {
 		h.Terminal = err.Error()
@@ -1432,6 +1447,9 @@ func (s *server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	h.Busy = s.busy
 	s.mu.Unlock()
 	h.Session = s.sessionState(started, ended)
+	if s.codexModel != "" {
+		h.Session = sessionStartedState
+	}
 	if s.lanes != nil {
 		h.Lanes = s.lanes.health()
 		h.ToollessLanes = true
@@ -1440,6 +1458,10 @@ func (s *server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		h.Opencode = "on"
 		if s.lanes.ocCfg == nil {
 			h.Opencode = "off: " + s.lanes.ocOff
+		}
+		h.Codex = "on"
+		if s.lanes.cxCfg == nil {
+			h.Codex = "off: " + s.lanes.cxOff
 		}
 	}
 	h.NewConversation = true

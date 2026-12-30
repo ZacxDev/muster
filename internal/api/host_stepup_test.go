@@ -155,7 +155,7 @@ func TestEveryMirrorToolIsClassifiedForTheStepUp(t *testing.T) {
 func TestTheStepUpGateIsALedger(t *testing.T) {
 	assertCallers(t, ".", "hostStepUpGate", []string{"mirror_mcp.go:handleMirrorMCP"})
 	assertCallers(t, ".", "runStepUpTool", []string{"host_stepup.go:hostDecisionForAnswer"})
-	assertCallers(t, ".", "fileStepUp", []string{"host_stepup.go:hostStepUpGate", "session_tap.go:chiefStepUp"})
+	assertCallers(t, ".", "fileStepUp", []string{"host_stepup.go:hostStepUpGate", "session_tap.go:chiefStepUp", "codex_containers.go:codexTool"})
 	assertCallers(t, ".", "chiefStepUp", []string{"chief_host.go:hostChiefMirrorTool"})
 	assertCallers(t, ".", "hostDecisionForAnswer", []string{"attention.go:answerAskFrom"})
 	assertCallers(t, ".", "destroyHostRow", nil)

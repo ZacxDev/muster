@@ -498,6 +498,24 @@
         }
       }
     },
+    "codexContainers": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "existingSecret": {
+          "type": "string"
+        },
+        "dailyUSD": {
+          "type": "string"
+        },
+        "chatUSD": {
+          "type": "string"
+        }
+      }
+    },
     "plugins": {
       "type": "boolean"
     },

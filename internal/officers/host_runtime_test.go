@@ -9,6 +9,7 @@ import (
 	"github.com/ZacxDev/muster/internal/db"
 	"github.com/ZacxDev/muster/internal/dbtest"
 	"github.com/ZacxDev/muster/internal/officers"
+	"github.com/ZacxDev/muster/internal/openaiprice"
 )
 
 // ---------------------------------------------------------------------------
@@ -48,8 +49,8 @@ func TestAHostOfficerParses(t *testing.T) {
 	}
 }
 
-// TestAnOfficerSaysWhatItRunsAs: Claude Code unless it says Codex, which is a machine's
-// alone.
+// TestAnOfficerSaysWhatItRunsAs: Claude Code unless it says Codex, on a machine or on
+// muster's servers.
 func TestAnOfficerSaysWhatItRunsAs(t *testing.T) {
 	for extra, want := range map[string]string{``: "claude", `,"agent_cli":""`: "claude", `,"agent_cli":"claude"`: "claude", `,"agent_cli":"codex"`: "codex"} {
 		list, err := officers.Parse(hostDecl(extra), noEnv, "muster-agent-")
@@ -58,12 +59,27 @@ func TestAnOfficerSaysWhatItRunsAs(t *testing.T) {
 		}
 	}
 	for raw, want := range map[string]string{
-		hostDecl(`,"agent_cli":"opencode"`):                                    `agent_cli "opencode" is not one of claude, codex`,
-		hostDecl(`,"agent_cli":"sh"`):                                          `agent_cli "sh" is not one of claude, codex`,
-		`[{"id":"marketing:example","backend":"builtin","agent_cli":"codex"}]`: "a container runs Claude Code",
+		hostDecl(`,"agent_cli":"opencode"`): `agent_cli "opencode" is not one of claude, codex`,
+		hostDecl(`,"agent_cli":"sh"`):       `agent_cli "sh" is not one of claude, codex`,
+		`[{"id":"marketing:example","hq_url":"https://hq.example.com/api/v1","agent_cli":"codex","llm":{"daily_budget_usd":1}}]`:         "not beside `llm`",
+		`[{"id":"marketing:example","hq_url":"https://hq.example.com/api/v1","agent_cli":"codex","tiers":{"routine":{"model":"opus"}}}]`: "takes no `tiers`",
 	} {
 		if _, err := officers.Parse(raw, noEnv, "muster-agent-"); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s: %v, want %q", raw, err, want)
+		}
+	}
+	// The model it runs Codex on is muster's to pay for only on muster's servers, and always
+	// one with a price.
+	for raw, want := range map[string]string{
+		`[{"id":"marketing:example","backend":"builtin"}]`:                                          "",
+		`[{"id":"marketing:example","backend":"builtin","agent_cli":"codex"}]`:                      openaiprice.DefaultModel,
+		`[{"id":"marketing:example","backend":"builtin","agent_cli":"codex","model":"opus"}]`:       openaiprice.DefaultModel,
+		`[{"id":"marketing:example","backend":"builtin","agent_cli":"codex","model":"gpt-6-luna"}]`: "gpt-6-luna",
+		hostDecl(`,"agent_cli":"codex"`):                                                            "",
+	} {
+		list, err := officers.Parse(raw, noEnv, "muster-agent-")
+		if err != nil || list[0].CodexModel() != want {
+			t.Errorf("%s: %+v, %v, want Codex on %q", raw, list, err, want)
 		}
 	}
 	if got := (officers.Officer{}).CLI(); got != "claude" {

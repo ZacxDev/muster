@@ -58,6 +58,10 @@
 #      why, and no CLI session is started.
 #  13. the pinned opencode is on PATH with ripgrep, and `ccd opencode-check`
 #      runs an opencode lane end to end against a FAKE muster in ccd itself.
+#  15. the pinned Codex app-server is on PATH, there is no `codex` command to
+#      sign in with, and `ccd codex-check` runs a Codex session end to end
+#      against a FAKE muster in ccd itself, in a repository whose own .codex is
+#      hostile.
 #  14. (runs early, after step 2) the pinned Nix runs as uid 1000 and owns its
 #      store, evaluates a flake, and builds a derivation unsandboxed.
 #
@@ -490,4 +494,14 @@ if ! out="$(timeout 480 ccd opencode-check 2>&1)"; then
 fi
 printf '%s\n' "$out" | sed 's/^/cc-smoke: opencode: /'
 [[ "$out" == *'ccd opencode-check: PASS'* ]] || fail "ccd opencode-check did not pass: $out"
+
+# 15. Codex sessions (cmd/ccd/codex.go; what is checked is cmd/ccd/codex_check.go's
+# to say). No credential, no real model, nothing off loopback.
+codex-app-server --version | grep -qF "$CODEX_VERSION" || fail "Codex is not the pinned $CODEX_VERSION: $(codex-app-server --version 2>&1)"
+! command -v codex >/dev/null || fail "the image has a codex command, which can be signed in"
+if ! out="$(timeout 400 ccd codex-check 2>&1)"; then
+  fail "ccd codex-check: $out"
+fi
+printf '%s\n' "$out" | sed 's/^/cc-smoke: codex: /'
+[[ "$out" == *'ccd codex-check: PASS'* ]] || fail "ccd codex-check did not pass: $out"
 echo "cc-smoke: PASS"

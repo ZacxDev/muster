@@ -8,6 +8,7 @@ import (
 	g "maragu.dev/gomponents"
 
 	"github.com/ZacxDev/muster/internal/officers"
+	"github.com/ZacxDev/muster/internal/openaiprice"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -229,6 +230,9 @@ func modelWords(m string) string {
 	long := strings.HasSuffix(m, "[1m]")
 	base := strings.ToLower(strings.TrimSuffix(m, "[1m]"))
 	words := ""
+	if p, ok := openaiprice.Lookup(m); ok {
+		return ui.CodexModelLabel(p)
+	}
 	switch {
 	case base == "":
 		return "Your account's default"
@@ -281,9 +285,9 @@ func officerModelPickerHTML(f formValues, errs fieldErrs) string {
 		`<label for="officer-model" class="text-sm font-medium text-fg">Model</label>` +
 		`<p class="text-xs text-fg2" id="officer-model-note">It switches to the model you choose the next time it starts. On one of your machines it uses that machine's own default.</p>` +
 		`<select id="officer-model" name="model" class="` + adminInput + `"` + described + ` data-model-picker>`)
-	for _, m := range officerModelChoices(stored) {
+	for _, m := range officerModelChoices(stored, keptOnCodex(f)) {
 		sel := ""
-		if m == f.Model {
+		if m == f.Model || keptOnCodex(f) && f.Model == "" && m == openaiprice.DefaultModel {
 			sel = " selected"
 		}
 		b.WriteString(`<option value="` + esc(m) + `"` + sel + `>` + esc(modelWords(m)) + `</option>`)

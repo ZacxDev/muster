@@ -46,6 +46,9 @@ const (
 	// EnvModel is the model the pod's primary Claude Code session runs
 	// ("opus", "sonnet", a full model id); unset leaves the account's default.
 	EnvModel = "CCD_MODEL"
+	// EnvCodexModel is set in a pod that runs Codex and no Claude Code, on this model
+	// (docs/codex-containers.md): ccd starts no Claude Code, and the pod has no Claude token.
+	EnvCodexModel = "CCD_CODEX_MODEL"
 	// EnvPermissionMode is the permission mode the pod's sessions start in:
 	// unset is the image's default posture (prompts routed for approval,
 	// bypass disabled); PermissionModeBypass is every tool allowed, no prompt.

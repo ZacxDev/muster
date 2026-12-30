@@ -500,6 +500,21 @@ func TestThePrimaryModelPickIsCheckedStoredAndStartsAFreshPrimary(t *testing.T) 
 // model while the day's budget is spent stores the choice but starts no fresh
 // primary (it would open on the default the primary is already on); the
 // sweep moves it once the day has room.
+// 🔴 A CODEX PICK IS REFUSED, though a side chat may have it: the primary takes every
+// message, and Codex in a container is billed by use.
+func TestThePrimaryIsNeverPutOnCodex(t *testing.T) {
+	f := newPMFixture(t, 0, 0)
+	f.s.codex = &codexContainers{}
+	was, opened := f.pa.choice(), len(f.pa.opened())
+	w := f.pmPost(t, url.Values{"runtime": {agents.SessionRuntimeCodex}, "model": {"gpt-6.2-sol"}})
+	if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "cannot be the primary chat") {
+		t.Errorf("answered %d %s", w.Code, w.Body)
+	}
+	if f.pa.choice() != was || len(f.pa.opened()) != opened {
+		t.Errorf("stored %+v, opened %v", f.pa.choice(), f.pa.opened())
+	}
+}
+
 func TestAnOpenRouterPickOnASpentDayIsStoredWithoutASwitch(t *testing.T) {
 	f := newPMFixture(t, 150_000, 25)
 	f.pa.setPrimary(agents.SessionRuntimeClaudeCode, "")

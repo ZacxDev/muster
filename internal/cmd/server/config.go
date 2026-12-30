@@ -577,6 +577,12 @@ const (
 	// envChiefFallbackModel is the OpenRouter model the chief's "Continue on
 	// OpenRouter" starts on (chiefsessions.go, api chief_limit.go).
 	envChiefFallbackModel = "MUSTER_CHIEF_FALLBACK_MODEL"
+	// Codex in muster's containers (codexcontainers.go): the switch, the OpenAI
+	// key it spends on, and the limits on a day and on one chat.
+	envCodexContainers = "MUSTER_CODEX_CONTAINERS"
+	envCodexOpenAIKey  = "MUSTER_CODEX_OPENAI_API_KEY"
+	envCodexDailyUSD   = "MUSTER_CODEX_DAILY_USD"
+	envCodexChatUSD    = "MUSTER_CODEX_CHAT_USD"
 	// Chat inside a preview (previewchat.go): the OpenRouter management key's
 	// file (the switch), the minted key's USD limit, each preview's daily cap
 	// and the model.
@@ -1307,6 +1313,9 @@ type config struct {
 	// ChiefSessions is the chief's OpenRouter sessions' spend door
 	// (chiefsessions.go): On when MUSTER_CHIEF_SESSIONS_OPENROUTER=1.
 	ChiefSessions chiefSessionsConfig
+	// CodexContainers is Codex in muster's containers (codexcontainers.go): On
+	// when MUSTER_CODEX_CONTAINERS=1.
+	CodexContainers codexContainersConfig
 	// PreviewChat is chat inside a preview (previewchat.go): On when
 	// MUSTER_OPENROUTER_PROVISIONING_KEY_FILE is set.
 	PreviewChat previewChatConfig
@@ -2558,6 +2567,9 @@ func loadConfig(getenv func(string) string) (config, error) {
 	if err := c.applyChiefSessions(getenv); err != nil {
 		return config{}, err
 	}
+	if err := c.applyCodexContainers(getenv); err != nil {
+		return config{}, err
+	}
 	if err := c.applyPreviewChat(getenv); err != nil {
 		return config{}, err
 	}
@@ -3576,6 +3588,9 @@ func (c config) validateProvisioner() error {
 		return err
 	}
 	if err := c.validateSessionRuntimes(); err != nil {
+		return err
+	}
+	if err := c.validateCodexOfficers(); err != nil {
 		return err
 	}
 

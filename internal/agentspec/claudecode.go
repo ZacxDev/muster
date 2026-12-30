@@ -637,7 +637,13 @@ func buildClaudeCode(a agents.Agent, cfg Config, opts Options) (provision.Spec, 
 		return provision.Spec{}, fmt.Errorf("agentspec: agent %q is kind %s, which takes no seed files, extra "+
 			"environment or subsystem-store credential", a.Name, agents.KindClaudeCode)
 	}
-	if a.CCAccount == "" {
+	codex := opts.ClaudeCodeSession.CodexModel
+	if codex != "" {
+		if err := codexPodRefusal(a, cfg, opts.ClaudeCodeSession); err != nil {
+			return provision.Spec{}, err
+		}
+	}
+	if a.CCAccount == "" && codex == "" {
 		return provision.Spec{}, fmt.Errorf("agentspec: agent %q is kind %s but names no Claude account", a.Name, agents.KindClaudeCode)
 	}
 	// 🔴 A SESSION ON THE LLM ROUTE NEEDS NO TOKEN: it places none
@@ -645,7 +651,7 @@ func buildClaudeCode(a agents.Agent, cfg Config, opts Options) (provision.Spec, 
 	// has its account but no token at all. Every other session still refuses a
 	// missing one.
 	token, ok := cc.Accounts[a.CCAccount]
-	if !opts.ClaudeCodeSession.LLMRoute && (!ok || token == "") {
+	if !opts.ClaudeCodeSession.LLMRoute && codex == "" && (!ok || token == "") {
 		// The account NAME only — never a token, and not the configured set's
 		// values either.
 		return provision.Spec{}, fmt.Errorf("agentspec: agent %q runs on Claude account %q, which is not "+
@@ -721,7 +727,7 @@ func buildClaudeCode(a agents.Agent, cfg Config, opts Options) (provision.Spec, 
 		// 🔴 A POD ON THE LLM ROUTE CARRIES NO SUBSCRIPTION TOKEN: its model is
 		// reached through muster's proxy with its own muster token, and the
 		// entrypoint refuses a routed pod that also holds one.
-		Secrets:   claudeCodeSecrets(a, token, route),
+		Secrets:   claudeCodeSecrets(a, token, route || codex != ""),
 		Resources: claudeCodeResourcesFor(cfg),
 		Workspace: provision.Workspace{Path: ClaudeCodeDataPath, Size: size, Persist: true},
 		Ports:     []provision.Port{{Name: provision.DefaultPortName, Port: DefaultGatewayPort}},
@@ -813,6 +819,9 @@ func buildClaudeCode(a agents.Agent, cfg Config, opts Options) (provision.Spec, 
 		}
 		spec.Env = append(spec.Env, provision.EnvVar{Name: podagent.EnvAllowMCPTools, Value: v})
 	}
+	if codex != "" {
+		spec.Env = append(spec.Env, provision.EnvVar{Name: podagent.EnvCodexModel, Value: codex})
+	}
 	if m := opts.ClaudeCodeSession.Model; m != "" {
 		if err := podagent.ValidModel(m); err != nil {
 			return provision.Spec{}, fmt.Errorf("agentspec: agent %q: %w", a.Name, err)
@@ -850,15 +859,38 @@ func buildClaudeCode(a agents.Agent, cfg Config, opts Options) (provision.Spec, 
 	return spec, nil
 }
 
+// codexPodRefusal is why agent a's pod may not run Codex as sess asks, nil when it may.
+//
+// 🔴 ONLY WHERE CLAUDE CODE WOULD RUN COMMANDS WITHOUT ASKING: Codex has nobody to ask in
+// a pod, so anywhere else it could do nothing it was started for.
+func codexPodRefusal(a agents.Agent, cfg Config, sess ClaudeCodeSession) error {
+	why := ""
+	switch {
+	case agents.IsChiefName(a.Name):
+		why = "a chief's container runs Claude Code; a chat with it can run in Codex"
+	case a.WorkerPool != "":
+		why = "a worker pool's jobs run in Claude Code"
+	case sess.Model != "" || sess.LLMRoute:
+		why = "it names a second model"
+	case cfg.ConnectURL == "":
+		why = "it reaches its model through muster (MUSTER_AGENT_CONNECT_URL), which is not set"
+	case !sess.BypassPermissions && !sess.TaskBypass:
+		why = "it could not run a command: agents started for a task run commands without asking only with MUSTER_AGENT_CC_BYPASS_TASKS=1"
+	default:
+		return nil
+	}
+	return fmt.Errorf("agentspec: agent %q cannot run Codex: %s", a.Name, why)
+}
+
 // claudeCodeSecrets is a claude-code pod's secrets: its muster identity, its
-// turn credential and — unless it is on the LLM route — its account's
-// subscription token.
-func claudeCodeSecrets(a agents.Agent, token string, llmRoute bool) []provision.EnvVar {
+// turn credential and — unless it is on the LLM route or runs Codex — its
+// account's subscription token.
+func claudeCodeSecrets(a agents.Agent, token string, noToken bool) []provision.EnvVar {
 	s := []provision.EnvVar{
 		{Name: EnvToken, Value: a.HooksToken},
 		{Name: EnvGatewayBearer, Value: a.GatewaySecret},
 	}
-	if !llmRoute {
+	if !noToken {
 		s = append(s, provision.EnvVar{Name: EnvClaudeOAuthToken, Value: token})
 	}
 	return s

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/ui"
@@ -97,11 +98,19 @@ func officerModelEditable(ctx context.Context, sc officerScope, v declaredOffice
 	return modelChangeAllowed(ctx, sc) && modelFixedReason(v) == ""
 }
 
+// viewOnCodex reports whether v runs in Codex on muster's servers.
+func viewOnCodex(v declaredOfficerView) bool {
+	return !officerOnHost(v) && v.AgentCLI == mirror.SpawnRuntimeCodex
+}
+
 // modelChoicesOf is every model v's page offers (officerModelChoices: the
 // account's default, then the models muster names), its current one and, for
 // an env officer, its declared one too — so neither is ever lost by a save.
 func modelChoicesOf(v declaredOfficerView) []string {
-	out := officerModelChoices(v.Model)
+	out := officerModelChoices(v.Model, viewOnCodex(v))
+	if viewOnCodex(v) {
+		return out
+	}
 	if v.ManagedBy == officers.ManagedByEnv && !slices.Contains(out, v.DeclaredModel) {
 		out = append(out, v.DeclaredModel)
 	}

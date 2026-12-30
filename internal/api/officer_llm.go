@@ -32,35 +32,37 @@ import (
 // instance of an officer that declares `llm`, and proxies the request with
 // that officer's model, budget and key.
 //
-// 🔴 EXACTLY ONE PATH IS SERVED: POST /llm/v1/messages. It is the only path
-// Claude Code was measured to call against its base URL (no count_tokens, no
-// model list). Every other method or path under /llm/ answers 404, before any
+// 🔴 EXACTLY TWO PATHS ARE SERVED: POST /llm/v1/messages, the only path Claude
+// Code was measured to call against its base URL (no count_tokens, no model
+// list), and POST /llm/v1/responses, a container's Codex's only one
+// (codex_containers.go). Every other method or path under /llm/ answers 404, before any
 // authentication, and is counted as refused (reason path).
 
 // llmPathPrefix is the proxy's mount point on the connect surface.
 const llmPathPrefix = "/llm/"
 
-// LLMMessagesRoute is the one route the proxy serves.
+// LLMMessagesRoute is the route the proxy serves everything but Codex on.
 const LLMMessagesRoute = "POST /llm/v1/messages"
 
 func (s *Server) registerLLMRoutes(mux Mux) {
 	mux.HandleFunc(LLMMessagesRoute, s.requireConnectorAgent(s.serveLLMMessages))
+	mux.HandleFunc(LLMResponsesRoute, s.requireConnectorAgent(s.serveCodexResponses))
 	mux.HandleFunc(llmPathPrefix, s.handleLLMOtherPath)
 	mux.HandleFunc(ChiefSessionModelsRoute, s.requireSession(s.handleChiefSessionModels))
 	// The picker's own answer to the same search (ui.OpenRouterModelsOptionsPath).
 	mux.HandleFunc("GET "+ui.OpenRouterModelsOptionsPath, s.requireSession(s.handleChiefSessionModelOptions))
 }
 
-// handleLLMOtherPath refuses every /llm/ request but POST /llm/v1/messages.
+// handleLLMOtherPath refuses every /llm/ request but the two served.
 func (s *Server) handleLLMOtherPath(w http.ResponseWriter, r *http.Request) {
 	metrics.OfficerLLMRefused.WithLabelValues("none", "path").Inc()
 	// At most one line a minute: this answers before any authentication, so an
 	// unthrottled line per request let anyone write muster's log at line rate.
 	// The metric counts every one.
 	s.llmRefusedLog.do(time.Now(), func(suppressed int) {
-		s.logger.Printf("llm proxy: refused %s on a path it does not serve (only %s)%s", r.Method, LLMMessagesRoute, suppressedNote(suppressed))
+		s.logger.Printf("llm proxy: refused %s on a path it does not serve (only %s and %s)%s", r.Method, LLMMessagesRoute, LLMResponsesRoute, suppressedNote(suppressed))
 	})
-	llmproxy.Refuse(w, http.StatusNotFound, "not_found_error", "only POST /llm/v1/messages is served here")
+	llmproxy.Refuse(w, http.StatusNotFound, "not_found_error", "only POST /llm/v1/messages and POST /llm/v1/responses are served here")
 }
 
 // LLM requests are admitted by requireConnectorAgent, the connector
@@ -287,6 +289,11 @@ func (s *Server) newLLMProxy(cfg OfficersConfig) (*llmproxy.Proxy, error) {
 // request, its host the provider's (upstream, or llmproxy.DefaultUpstream
 // when ""). The officer and the chief proxies share it.
 func (s *Server) llmAudit(upstream string) func(ctx context.Context, rec llmproxy.Record) {
+	return s.llmAuditAt(upstream, "/api"+llmproxy.UpstreamPath)
+}
+
+// llmAuditAt is llmAudit for requests sent to path.
+func (s *Server) llmAuditAt(upstream, path string) func(ctx context.Context, rec llmproxy.Record) {
 	host := ""
 	if u, err := url.Parse(upstream); err == nil && u.Host != "" {
 		host = u.Host
@@ -299,7 +306,7 @@ func (s *Server) llmAudit(upstream string) func(ctx context.Context, rec llmprox
 			return
 		}
 		if err := s.ext.Connectors.Audit(ctx, connectors.AuditEntry{Kind: "llm", AgentID: rec.AgentID, AgentName: rec.AgentName,
-			Connector: "llm", Method: http.MethodPost, Host: host, Path: "/api" + llmproxy.UpstreamPath, Status: rec.Status,
+			Connector: "llm", Method: http.MethodPost, Host: host, Path: path, Status: rec.Status,
 			Detail: rec.Detail()}); err != nil {
 			s.logger.Printf("llm proxy: audit for agent %q: %v", rec.AgentName, err)
 		}

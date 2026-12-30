@@ -971,6 +971,7 @@ type Reconciler struct {
 	budgetAlert func(o Officer, a BudgetAlert)
 	// poolLLMSpent is Config.PoolLLMSpent (nil: no pool's proxy spend is read).
 	poolLLMSpent func(ctx context.Context, pool Officer, day time.Time) (float64, error)
+	codexSpent   func(ctx context.Context, o Officer, day time.Time) (float64, float64, error)
 	// chats is Config.Chats (nil: no chat turns are run).
 	chats *ChatRunner
 	// kickoff is Config.Kickoff (never nil: KickoffText by default).
@@ -1035,6 +1036,10 @@ type Config struct {
 	// new work until the next UTC midnight (Observation.LLMOverBudget); an
 	// unreadable spend holds that pool alone for the pass. nil reads none.
 	PoolLLMSpent func(ctx context.Context, pool Officer, day time.Time) (float64, error)
+	// CodexSpent, when set, is the same for an officer whose containers run Codex
+	// (Officer.CodexModel): what everything on its owner's OpenAI key spent that day, and
+	// the limit it shares.
+	CodexSpent func(ctx context.Context, o Officer, day time.Time) (spent, limit float64, err error)
 	// Kickoff is the first message instance n of officer o starts with: nil
 	// is KickoffText. internal/api reads a builtin officer's type grants into
 	// it (KickoffTextWith), so a granted tool is listed.
@@ -1090,7 +1095,7 @@ func NewReconciler(cfg Config) (*Reconciler, error) {
 		cfg.Kickoff = func(_ context.Context, o Officer, n int) string { return KickoffText(o, n) }
 	}
 	return &Reconciler{kickoff: cfg.Kickoff, reg: cfg.Registry, hq: cfg.HQ, fleet: cfg.Fleet, log: cfg.Logger, now: cfg.Now, observed: cfg.Observed,
-		judgement: cfg.Judgement, capHold: cfg.CapHold, budgetAlert: cfg.BudgetAlert, poolLLMSpent: cfg.PoolLLMSpent, autoRestart: cfg.AutoRestart, restartNotice: cfg.AutoRestartNotice,
+		judgement: cfg.Judgement, capHold: cfg.CapHold, budgetAlert: cfg.BudgetAlert, poolLLMSpent: cfg.PoolLLMSpent, codexSpent: cfg.CodexSpent, autoRestart: cfg.AutoRestart, restartNotice: cfg.AutoRestartNotice,
 		restartStore: cfg.Restarts, restartContext: cfg.RestartContext, refresh: cfg.Refresh, refreshEvery: cfg.RefreshEvery, chats: cfg.Chats,
 		state: map[string]*officerState{}, passing: map[string]bool{}, done: make(chan struct{})}, nil
 }
@@ -1708,18 +1713,24 @@ func (r *Reconciler) observe(ctx context.Context, pools []Officer) ([]Observatio
 // waking a pool exactly when the proxy starts refusing it. An unreadable
 // spend holds this pool alone (fail closed), logged every pass it fails.
 func (r *Reconciler) observePoolLLM(ctx context.Context, p Officer, obs *Observation) {
-	l := p.PoolLLM()
-	if l == nil || r.poolLLMSpent == nil {
+	var spent, limit float64
+	var err error
+	switch l := p.PoolLLM(); {
+	case p.CodexModel() != "" && r.codexSpent != nil:
+		spent, limit, err = r.codexSpent(ctx, p, llmproxy.Day(r.now()))
+	case l != nil && r.poolLLMSpent != nil:
+		limit = l.DailyBudgetUSD
+		spent, err = r.poolLLMSpent(ctx, p, llmproxy.Day(r.now()))
+	default:
 		return
 	}
-	spent, err := r.poolLLMSpent(ctx, p, llmproxy.Day(r.now()))
 	if err != nil {
 		r.log.Printf("officers: %s: reading its LLM proxy spend: %v — not waking it for new work this pass", p.label(), err)
 		obs.LLMOverBudget, obs.LLMSpendUnreadable = true, true
 		return
 	}
-	obs.LLMSpendRead, obs.LLMSpent, obs.LLMBudget = true, spent, l.DailyBudgetUSD
-	obs.LLMOverBudget = llmproxy.BudgetSpent(spent, l.DailyBudgetUSD)
+	obs.LLMSpendRead, obs.LLMSpent, obs.LLMBudget = true, spent, limit
+	obs.LLMOverBudget = llmproxy.BudgetSpent(spent, limit)
 }
 
 // act moves pool o's instances as d says.

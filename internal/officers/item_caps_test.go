@@ -342,3 +342,46 @@ func TestMaxAttemptsPerItemIsJudgementOnlyBoundedAndHQOnly(t *testing.T) {
 		t.Errorf("a builtin officer with max_attempts_per_item: err = %v, want the HQ-only refusal", err)
 	}
 }
+
+// An officer whose containers run Codex shares its owner's one limit there: at it, it is not
+// woken, and an unreadable spending holds it as well.
+func TestAnOfficerInCodexIsNotWokenAtTheLimit(t *testing.T) {
+	for name, c := range map[string]struct {
+		cli   string
+		spent float64
+		err   error
+		wake  bool
+	}{
+		"room left":              {"codex", 19.99, nil, true},
+		"at the limit":           {"codex", 20, nil, false},
+		"spending not readable":  {"codex", 0, errors.New("down"), false},
+		"Claude Code, unchanged": {"claude", 999, errors.New("down"), true},
+	} {
+		hq := hqtest.New(map[string]string{tierTok: tierID})
+		clk := &clock{t: time.Date(2000, 1, 1, 9, 0, 0, 0, time.UTC)}
+		hq.Now = clk.Now
+		list, err := officers.Parse(`[{"id":"`+tierID+`","hq_url":"`+hq.BaseURL()+`","agent_cli":"`+c.cli+`"}]`,
+			env(map[string]string{officers.TokenEnvPrefix + officers.TokenEnvSuffix(tierID): tierTok}), "muster-agent-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		hq.AddTieredItem(tierID, "gpu.alert", "node-j", "")
+		fleet := &promptFleet{poolFleet: &poolFleet{up: map[string]bool{}, kickoff: map[string]string{}}}
+		rec, err := officers.NewReconciler(officers.Config{Registry: officers.NewRegistry(list), HQ: officers.NewBackends(nil), Fleet: fleet,
+			Logger: log.New(&bytes.Buffer{}, "", 0), Now: clk.Now,
+			CodexSpent: func(context.Context, officers.Officer, time.Time) (float64, float64, error) {
+				return c.spent, 20, c.err
+			}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res := rec.Check(context.Background(), tierID, true); res.Err != nil {
+			t.Fatalf("%s: %v", name, res.Err)
+		}
+		if started, _ := fleet.take(); (len(started) > 0) != c.wake {
+			woken := len(started) > 0
+			t.Errorf("%s: woken %v", name, woken)
+		}
+		hq.Close()
+	}
+}

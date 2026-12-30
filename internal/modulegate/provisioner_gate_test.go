@@ -57,7 +57,7 @@ var provisionerGateLedger = map[string]int{
 	"internal/cmd/server/features.go connectorsStatus Provisioner!=nil":                 1, // the key without the agent connect URL is MISCONFIGURED only where agents are dispatched (no ComposeChief clause: that arm has no connect URL, which the Compose chief always has)
 
 	// --- LIFECYCLE: a provisioner is enough (the chief's own, or an agent that exists) ---
-	"internal/cmd/server/features.go (*app).featureStatuses Provisioner==nil":                2, // the Chief entry: no runtime at all, and the host runtime with no database (PR 5c)
+	"internal/cmd/server/features.go (*app).featureStatuses Provisioner==nil":                3, // the Chief entry: no runtime at all, and the host runtime with no database (PR 5c); Codex containers: a chief in a container to start it in
 	"internal/api/chief_host_move.go (*Server).hostChiefMoveOffered Provisioner==nil":        1, // the chief's move out of its container: with none, no instance to retire (its row goes)
 	"internal/api/chief_host_move.go (*Server).moveChiefToHost Provisioner!=nil":             1, // retire the chief's OWN instance before its row is swapped: never a dispatch
 	"internal/cmd/server/features.go chiefMissing Provisioner==nil":                          1, // features that act through the chief

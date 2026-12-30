@@ -1794,16 +1794,21 @@ is how an instance reaches its officer tools.
 
 <a id="running-one-as-codex"></a>
 
-- **Running one as Codex.** Where one of your machines can, its form has **On a machine it
-  runs**: Claude Code (the default) or Codex (`"agent_cli": "codex"` in `MUSTER_OFFICERS`
-  and in the API, `--agent-cli codex` in the CLI). The machine needs the Codex CLI, signed
-  in, and a current `muster-mirror` that also sends to Codex (`-codex-send`). An `auto`
-  officer set to Codex goes to such a machine and never to a container, which runs Claude
-  Code only. A change counts from the next window that opens. The officer's tools, its queue and
-  what waits for you are the same; what differs is that Codex's own sandbox stays on, also where your own Codex has none
-  (`-agent-spawn-codex-no-sandbox` turns it off for that machine; with settings that leave
-  muster unsure of a sandbox it is not started, and says why), its window is closed at once
-  rather than asked to exit, and it still reads your own `AGENTS.md`.
+- **Running one as Codex.** Its form has **It runs**, where that is offered: Claude Code (the
+  default) or Codex (`"agent_cli": "codex"` in `MUSTER_OFFICERS` and in the API, `--agent-cli
+  codex` in the CLI). A change counts from its next start.
+  - *On one of your machines*, on that machine's own sign-in. It needs the Codex CLI, signed
+    in, and a current `muster-mirror` that also sends to Codex (`-codex-send`). The officer's
+    tools, its queue and what waits for you are the same; what differs is that Codex's own
+    sandbox stays on, also where your own Codex has none (`-agent-spawn-codex-no-sandbox`
+    turns it off for that machine; with settings that leave muster unsure of a sandbox it is
+    not started, and says why), its window is closed at once rather than asked to exit, and it
+    still reads your own `AGENTS.md`.
+  - *On muster's own servers*, **billed by use** to an OpenAI key, where [Codex in
+    containers](codex-containers.md) is on. Its page then offers OpenAI's models. At the day's
+    limit it is not woken for new work until 00:00 UTC.
+  - `auto` never chooses the second: a Codex officer that muster places goes to one of your
+    machines, or its page says that none is ready.
 - **No repository.** An officer with nothing to do with a repository (a
   session minder, a marketing officer) declares none: each instance then starts
   in a private scratch directory of its own on the host,

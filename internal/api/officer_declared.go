@@ -1,6 +1,7 @@
 package api
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -316,6 +317,11 @@ func (s *Server) resolveRuntime(ctx context.Context, d officers.Declaration, sto
 		if r := s.podRuntimeRefusal(); r != "" {
 			return "", "", "it runs in pods, and " + r
 		}
+		if mirror.SpawnRuntimeOr(d.AgentCLI) == mirror.SpawnRuntimeCodex {
+			if r := s.codexRefusal(d.Owner); r != "" {
+				return "", "", "it runs in Codex on muster's servers, and " + r
+			}
+		}
 		return officers.RuntimePod, "", ""
 	case officers.RuntimeHost:
 		if r := s.hostRuntimeRefusal(); r != "" {
@@ -325,6 +331,11 @@ func (s *Server) resolveRuntime(ctx context.Context, d officers.Declaration, sto
 	}
 	_, podInvalid := d.Officer(officers.RuntimePod, "", s.ext.AgentNamespacePrefix)
 	podWhy := s.podRuntimeRefusal()
+	if mirror.SpawnRuntimeOr(d.AgentCLI) == mirror.SpawnRuntimeCodex {
+		// 🔴 NEVER CHOSEN FOR A PERSON: Codex is billed by use there, and by their own
+		// sign-in on a machine. They say so by choosing muster's servers.
+		podWhy = "Codex there is billed by use, so it is used only when you choose muster's servers"
+	}
 	if podWhy == "" && podInvalid == nil {
 		return officers.RuntimePod, "", ""
 	}
@@ -588,7 +599,9 @@ type runtimeOptions struct {
 		Available bool   `json:"available"`
 		Reason    string `json:"reason,omitempty"`
 	} `json:"pod"`
-	Hosts []hostOption `json:"hosts"`
+	// PodCodex: on muster's servers it may run in Codex, billed by use (codexRefusal).
+	PodCodex bool         `json:"pod_codex,omitempty"`
+	Hosts    []hostOption `json:"hosts"`
 	// HostReason is why no host officer can run on this server at all.
 	HostReason string `json:"host_reason,omitempty"`
 	// Auto is what "runtime": "auto" resolves to now, for an officer of repo.
@@ -608,6 +621,7 @@ func (s *Server) runtimeOptionsFor(ctx context.Context, owner int64, cli, repo s
 	var out runtimeOptions
 	out.Pod.Reason = s.podRuntimeRefusal()
 	out.Pod.Available = out.Pod.Reason == ""
+	out.PodCodex = out.Pod.Available && s.codexRefusal(owner) == ""
 	out.HostReason = s.hostRuntimeRefusal()
 	out.Hosts = s.ownerHostOptions(ctx, owner, mirror.SpawnRuntimeOr(cli), repo)
 	if out.Hosts == nil {
@@ -699,7 +713,7 @@ func viewOfDeclared(st declaredState) declaredOfficerView {
 	paused := !st.row.Enabled
 	v := declaredOfficerView{ID: st.row.Officer, Owner: st.row.Owner, ManagedBy: officers.ManagedByDB, Name: st.row.TypeName,
 		Backend: officers.BackendBuiltin, Runtime: f.Runtime, Host: f.Host, AgentCLI: mirror.SpawnRuntimeOr(f.AgentCLI), Reason: st.reason, Repo: f.Repo,
-		Connectors: noneIfNil(f.Connectors), ReadRepos: noneIfNil(f.ReadRepos), MaxInstances: f.MaxInstances, Model: f.Model,
+		Connectors: noneIfNil(f.Connectors), ReadRepos: noneIfNil(f.ReadRepos), MaxInstances: f.MaxInstances, Model: cmp.Or(officers.ContainerCodexModel(f.Runtime, f.AgentCLI, f.Model), f.Model),
 		InstanceSlug: f.InstanceSlug, Paused: &paused, Mode: st.row.Mode, EscalateTo: st.row.EscalateTo, Instances: []string{},
 		// A declared officer's model is its declaration's, which runs on one
 		// model unless it runs on a machine (its own default).
@@ -732,7 +746,7 @@ func viewOfEnv(o officers.Officer, d *builtin.DefInfo) declaredOfficerView {
 	v := declaredOfficerView{ModelChosen: chosen, DeclaredModel: declared, ModelSettable: o.ModelSettable(), noRecord: d == nil, ID: o.ID, Owner: o.Owner, ManagedBy: officers.ManagedByEnv, ReadOnly: true, Backend: o.BackendKind(),
 		Runtime: o.RuntimeKind(), Host: o.Host, AgentCLI: o.CLI(), RunsOn: o.RuntimeKind(), RunsOnHost: o.Host, Running: true, Repo: o.Repo,
 		Connectors: noneIfNil(o.Connectors), ReadRepos: noneIfNil(o.ReadRepos), MaxInstances: o.MaxInstances, IdleAfter: o.IdleAfter.String(),
-		PollInterval: o.PollInterval.String(), Model: o.Model, InstanceSlug: o.AgentSlug(), Instances: instanceNames(o)}
+		PollInterval: o.PollInterval.String(), Model: cmp.Or(o.CodexModel(), o.Model), InstanceSlug: o.AgentSlug(), Instances: instanceNames(o)}
 	if d != nil {
 		paused := !d.Enabled
 		v.Paused, v.Mode, v.EscalateTo = &paused, d.Mode, d.EscalateTo

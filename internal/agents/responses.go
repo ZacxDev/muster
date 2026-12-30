@@ -351,10 +351,10 @@ func streamResponses(ctx context.Context, client *http.Client, url, token, sessi
 	defer resp.Body.Close()
 	observeTurnRoute(req, resp)
 	if resp.StatusCode == http.StatusNotFound {
-		if opencodeRoute(ctx) {
+		if _, unsupported, ok := ownPath(ctx); ok {
 			// 🔴 NEVER ErrResponsesUnsupported here: its callers retry the turn
 			// toolless on the Claude CLI (ErrOpencodeUnsupported).
-			return nil, ErrOpencodeUnsupported
+			return nil, unsupported
 		}
 		return nil, ErrResponsesUnsupported
 	}

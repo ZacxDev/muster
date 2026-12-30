@@ -598,6 +598,7 @@ var isolationClasses = map[string]routeClass{
 	"POST /mcp":                             classConnect,
 	"GET /mcp/ready":                        classConnect,
 	"POST /llm/v1/messages":                 classConnect,
+	"POST /llm/v1/responses":                classConnect,
 	// Refused 404 for every caller, before any credential is read.
 	"/llm/": classPublic,
 

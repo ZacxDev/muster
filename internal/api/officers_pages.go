@@ -21,6 +21,7 @@ import (
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
+	"github.com/ZacxDev/muster/internal/openaiprice"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -358,14 +359,17 @@ func plainWhere(v declaredOfficerView) string {
 	if on == "" {
 		on, host = v.Runtime, v.Host
 	}
+	as := ""
+	if cli := mirror.SpawnRuntimeOr(v.AgentCLI); cli != mirror.SpawnRuntimeClaude {
+		as = ", with " + hostRuntimeName(cli)
+	}
 	switch on {
 	case officers.RuntimePod:
-		return plainWherePod
-	case officers.RuntimeHost:
-		as := ""
-		if cli := mirror.SpawnRuntimeOr(v.AgentCLI); cli != mirror.SpawnRuntimeClaude {
-			as = ", with " + hostRuntimeName(cli)
+		if as != "" {
+			as += ", billed by use"
 		}
+		return plainWherePod + as
+	case officers.RuntimeHost:
 		if host != "" {
 			return "on " + host + as
 		}
@@ -868,7 +872,7 @@ type formValues struct {
 	Charter  string
 	Runtime  string // auto, pod or host
 	Host     string
-	// AgentCLI is what it runs as on a machine; "" when the form drew no choice.
+	// AgentCLI is what it runs as; "" when the form drew no choice.
 	AgentCLI string
 	Repo     string
 	// Wake is "schedule" or "manual" ("" until chosen); Preset a named cron or
@@ -909,12 +913,27 @@ const editModelShownField = "model_shown"
 // picker offers (agents.ClaudeCodeModels: aliases, so a model release needs
 // no muster release) — and the officer's stored model when it is none of
 // those (a full id set through the API), so a save never drops it.
-func officerModelChoices(stored string) []string {
+//
+// codex: it runs in Codex on muster's servers, so they are OpenAI's (Officer.CodexModel).
+func officerModelChoices(stored string, codex bool) []string {
+	if codex {
+		out := []string{}
+		for _, m := range openaiprice.Models {
+			out = append(out, m.ID)
+		}
+		return out
+	}
 	out := append([]string{""}, agents.ClaudeCodeModels...)
 	if stored != "" && !slices.Contains(out, stored) {
 		out = append(out, stored)
 	}
 	return out
+}
+
+// keptOnCodex reports whether the officer the form edits runs in Codex on muster's servers
+// as it is stored, which is what its form's models were drawn for.
+func keptOnCodex(f formValues) bool {
+	return f.Kept != nil && officers.ContainerCodexModel(f.Kept.Runtime, f.Kept.AgentCLI, "") != ""
 }
 
 // schedulePresets are the wizard's named schedules (cron, UTC). Their words
@@ -998,7 +1017,7 @@ func readForm(r *http.Request) formValues {
 	return f
 }
 
-// agentCLIField is the form's "Runs as" on a machine.
+// agentCLIField is the form's "It runs".
 const agentCLIField = "agent_cli"
 
 // policyWith is base (a type's policy, nil for none) with its capabilities
@@ -1107,13 +1126,10 @@ func declaredInOf(f formValues, edit bool) (declaredIn, fieldErrs) {
 		mode = "shadow" // 🔴 Start in Shadow: the default, and what anything else means
 	}
 	paused := f.Paused
-	// What it runs as is a machine's choice alone; a form that drew none keeps the stored.
+	// A form that drew no choice of what it runs as keeps the stored.
 	cli := f.AgentCLI
 	if cli == "" && f.Kept != nil {
 		cli = f.Kept.AgentCLI
-	}
-	if runtime == officers.RuntimePod {
-		cli = ""
 	}
 	in := declaredIn{ID: id, Name: f.Name, Charter: f.Charter, Runtime: runtime, Host: host, AgentCLI: cli, Repo: f.Repo,
 		Connectors: splitList(f.Connectors), ReadRepos: splitList(f.ReadRepos), Mode: &mode, Paused: &paused, EscalateTo: f.Escalate}
@@ -1137,7 +1153,7 @@ func declaredInOf(f formValues, edit bool) (declaredIn, fieldErrs) {
 		switch {
 		case runtime == officers.RuntimeHost:
 			in.Model = ""
-		case !slices.Contains(officerModelChoices(stored), f.Model):
+		case !slices.Contains(officerModelChoices(stored, keptOnCodex(f)), f.Model):
 			errs["model"] = "Choose one of the models offered."
 		default:
 			in.Model = f.Model
@@ -1691,8 +1707,8 @@ func (s *Server) runtimeChoices(fp formPage) string {
 	return b.String()
 }
 
-// agentCLIChoice is what the officer runs as on a machine, drawn when a machine of the
-// owner's offers more than Claude Code, or the officer runs as something else already.
+// agentCLIChoice is what the officer runs as, drawn when a machine of the owner's, or
+// muster's own servers, offer more than Claude Code, or it runs as something else already.
 func agentCLIChoice(fp formPage) string {
 	picked := mirror.SpawnRuntimeOr(fp.f.AgentCLI)
 	offered := map[string]bool{mirror.SpawnRuntimeClaude: true, picked: slices.Contains(mirror.StandingRuntimes(mirror.SpawnKindOfficer), picked)}
@@ -1700,6 +1716,12 @@ func agentCLIChoice(fp formPage) string {
 		for _, cli := range h.AgentCLIs {
 			offered[cli] = true
 		}
+	}
+	why := "A machine needs it installed and signed in."
+	if fp.opts.PodCodex {
+		offered[mirror.SpawnRuntimeCodex] = true
+		why = "On muster's own servers, Codex is billed by use to this server's OpenAI key, not to a ChatGPT plan, and runs there only when you choose them above. " +
+			"One of your machines needs it installed and signed in."
 	}
 	var opts strings.Builder
 	n := 0
@@ -1712,9 +1734,9 @@ func agentCLIChoice(fp formPage) string {
 	if n < 2 && fp.errs[agentCLIField] == "" {
 		return ""
 	}
-	return `<div class="pl-5 flex flex-col gap-1"><label for="officer-agent-cli" class="text-xs text-fg2">On a machine it runs</label><select id="officer-agent-cli" name="` + agentCLIField +
+	return `<div class="pl-5 flex flex-col gap-1"><label for="officer-agent-cli" class="text-xs text-fg2">It runs</label><select id="officer-agent-cli" name="` + agentCLIField +
 		`" class="w-full min-w-0 ` + adminInput + `"` + describedBy(fp.errs, agentCLIField) + `>` + opts.String() + `</select>` +
-		`<p class="text-xs text-fg2" id="officer-agent-cli-why">A machine needs it installed and signed in. A change counts from the next window that opens.</p>` +
+		`<p class="text-xs text-fg2" id="officer-agent-cli-why">` + html.EscapeString(why) + ` A change counts from its next start.</p>` +
 		fieldErrNode(fp.errs, agentCLIField) + `</div>`
 }
 
