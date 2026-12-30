@@ -2,8 +2,10 @@ import { Page, TestInfo } from '@playwright/test';
 import { test, expect } from '../lib/fixtures';
 import { signIn } from '../lib/signin';
 import { headerEntry, openHeaderMenu } from '../lib/agent-menu';
+import { writeFileAtomic } from '../lib/atomic';
+import { clsInit, readCls, settle } from '../lib/cls';
 import { managedSessionsPort } from '../lib/env';
-import { entryMatches, mirroredEntries, MirrorRig } from '../lib/mirrorhost';
+import { cc, entryMatches, mirroredEntries, MirrorRig } from '../lib/mirrorhost';
 
 // KEEPING A SESSION GOING (internal/api managed_sessions_ui.go), against a REAL
 // muster-server with MUSTER_MANAGED_SESSIONS=1 and a REAL muster-mirror built
@@ -17,7 +19,7 @@ test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true
 const rig = new MirrorRig(managedSessionsPort, 'e2e-managed', { MUSTER_MANAGED_SESSIONS: '1' });
 const origin = rig.origin;
 const host = rig.host;
-const at = `host=${encodeURIComponent(host)}&session=main`;
+const at = `host=${encodeURIComponent(host)}&session=main&window=${encodeURIComponent('@1')}`;
 
 test.beforeAll(async () => {
   await rig.start();
@@ -27,15 +29,13 @@ test.afterAll(async () => {
   await rig.stop();
 });
 
-const rec = (o: object) => JSON.stringify(o) + '\n';
-const prompt = (t: string) => rec({ type: 'user', promptId: 'p', origin: { kind: 'human' }, message: { role: 'user', content: t } });
-const reply = (t: string) => rec({ type: 'assistant', message: { content: [{ type: 'text', text: t }] } });
-
 async function hostReady(page: Page, interactive: boolean) {
-  const transcript = rig.transcript(prompt('Watch how fast the pages load') + reply('The new cache is live and the pages load faster.'), 'e2e-managed');
+  const transcript = rig.transcript(cc.prompt('Watch how fast the pages load') + cc.reply('The new cache is live and the pages load faster.'), 'e2e-managed');
+  // One window, addressed by its id, idle since a minute ago.
+  writeFileAtomic(transcript + '.status', JSON.stringify({ status: 'idle', statusUpdatedAt: Date.now() - 60_000 }));
   await rig.startHost({
-    MUSTER_MIRROR_E2E_SESSIONS: 'main',
-    MUSTER_MIRROR_E2E_CLAUDE: 'main=' + transcript,
+    MUSTER_MIRROR_E2E_WINDOWS_FILE: rig.transcript(`main|@1|1|1|claude|${Math.floor(Date.now() / 1000)}|${transcript}\n`, 'windows'),
+    MUSTER_MIRROR_E2E_REFRESH: '300ms',
     ...(interactive ? { MUSTER_MIRROR_INTERACTIVE: '1' } : {}),
   });
   await signIn(page, origin);
@@ -109,6 +109,17 @@ test('a session is kept going from its own page: filled in, turned on, paused, r
     .toContain('data-nav-managed="active"');
   await pause.click();
   await expect(strip).toContainText('Paused: you paused it');
+
+  // Neither page moves as it loads (cls.spec.ts names them here: its servers
+  // run with managed sessions off).
+  await page.addInitScript(clsInit);
+  for (const [path, ready] of [['/managed-sessions?' + at, '#managed-form'], ['/managed-sessions', '#managed-sessions']]) {
+    await page.goto(origin + path);
+    await expect(page.locator(ready)).toBeVisible();
+    await settle(page);
+    const cls = await readCls(page);
+    expect(cls.total, `layout shift on ${path}: ${JSON.stringify(cls.shifts)}`).toBeLessThan(0.01);
+  }
 
   // The list says the same, and resumes it.
   await page.goto(origin + '/managed-sessions');
