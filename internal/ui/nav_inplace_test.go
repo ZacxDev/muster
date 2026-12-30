@@ -253,6 +253,7 @@ var navPageScriptLedger = []string{
 // is meant to outlive the page, and released on a leave it would never be
 // made again.
 var navWindowOnceLedger = []string{
+	"window.musterStepUpForms = true;",                                    // the step-up forms' ask (StepUpFormScript): delegated on the document, for a managed session's Resume
 	"if (window.__musterNavInPlace) return;",                              // the router itself
 	"var firstRun = !window.__cgTaskModalInit;",                           // task modal
 	"if (window.musterViews) return;",                                     // view frames
@@ -494,7 +495,7 @@ func navLedgerView(t *testing.T) string {
 func navLedgerViewView() MirrorViewView {
 	feat := Features{Connectors: true, Admin: true, Attention: true, Push: true, SnapUser: 7, SnapBuild: "b1"}
 	return MirrorViewView{
-		Share: "/share", PlaceAddress: "h · s", DraftUser: 7, AgentSession: "as-1",
+		Share: "/share", ManagedHref: "/managed", Managed: &ManagedState{ID: 1, Line: "Next check in 1 h", Paused: true}, PlaceAddress: "h · s", DraftUser: 7, AgentSession: "as-1",
 		Host: "h", HostIcon: "laptop", Session: "s", Window: "@1", Title: "Work", Label: "mango:1",
 		Drift: &SessionDrift{}, Qualifier: "q", Tags: []string{"t"},
 		Interactive: true, Agent: "Claude Code", StepUp: stepUpFixture(), Nonce: "0123456789abcdef",

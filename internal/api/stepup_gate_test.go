@@ -125,6 +125,8 @@ func TestTheFreshGatesAreExactlyTheseRoutes(t *testing.T) {
 		"POST /agents/{id}/start",
 		"POST /flows/runner-tokens",
 		"POST /lander/allow",
+		"POST /managed-sessions",
+		"POST /managed-sessions/{id}/resume",
 		"POST /session-shares/{id}/repoint",
 		"POST /tasks/{id}/start-agent",
 		"POST /ui/connector-requests/{id}/approve",
@@ -159,6 +161,9 @@ func TestEveryFreshGateRefusesAStaleSession(t *testing.T) {
 		// mirror and Postgres: driven stale and fresh by
 		// TestARepointNeedsAFreshSignIn (session_share_repoint_pg_test.go).
 		sessionShareRepointGate.route: true,
+		// Keeping a session going needs a real mirror and Postgres: driven stale
+		// and fresh by TestOnlyAFreshSignInTurnsItOn (managed_sessions_pg_test.go).
+		managedSaveGate.route: true, managedResumeGate.route: true,
 		// Start agent on a task's page needs Postgres (the task, the ledger):
 		// driven stale and fresh by TestStartAgentOnATasksPage
 		// (task_start_agent_pg_test.go).

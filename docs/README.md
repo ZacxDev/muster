@@ -72,6 +72,7 @@ it off. The full list of features, with every `.env` line, is
 - [chief.md](chief.md) — the chief on each agent kind, and replacing it (runbook)
 - [codex-containers.md](codex-containers.md) — Codex in muster's own containers, for a chat with the chief, an officer or an agent: billed by use to an OpenAI key, its limits, and how it differs from Claude Code there
 - [chief-cookbook.md](chief-cookbook.md) — what to ask the chief: fleet summaries, who is on what, what needs you, routing a request or a task to a session, with real example replies
+- [managed-sessions.md](managed-sessions.md) — keep a session going: a prompt you save for it, sent word for word when it goes idle, with a gap, a daily limit and a stop when it needs you
 - [chief-nudges.md](chief-nudges.md) — the chief's stall nudges: finding stalled sessions (Claude Code and opencode), nudging them with your own words or pointing you at them with a notice, shadow mode first
 - [browser-flows.md](browser-flows.md) — the browser-job queue and its runner protocol
 - [connectors.md](connectors.md) — credentials agents use without seeing them, and deciding an agent's request from your own mirrored session (`connector_request_decide`)

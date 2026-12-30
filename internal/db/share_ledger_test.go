@@ -170,6 +170,10 @@ var personalOwned = []string{
 	// 0177: the lines owed to a mirrored session for its owner's decisions;
 	// a team's sessions get none in this phase.
 	"session_wakes",
+	// 0272: the sessions an owner asked their chief to keep going, and each
+	// check; only the session's owner saves a prompt (a team's session is never
+	// managed).
+	"managed_sessions", "managed_rounds",
 	// 0208: an officer's tasks handed to its owner's chief; only the
 	// officer's owner's principal (the officer's tool, the sweep) writes it.
 	"officer_task_handoffs",

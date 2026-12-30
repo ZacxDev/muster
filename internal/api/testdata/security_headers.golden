@@ -136,6 +136,8 @@ GET /invite	csp1	pp2
 GET /lander	csp1	pp2
 GET /login	csp1	pp2
 GET /login/app/status	csp1	pp2
+GET /managed-sessions	csp1	pp2
+GET /managed-sessions/line	csp1	pp2
 GET /manifest.webmanifest	csp1	pp2
 GET /mcp/ready	csp1	pp2
 GET /mirror/connect	csp1	pp2

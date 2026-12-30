@@ -718,6 +718,7 @@ func navAgentRow(e listEntry, it SwitcherItem, now time.Time) g.Node {
 			navRowName(shown, it),
 			g.If(e.mirror != nil && !e.mirror.Online, navOffline()),
 			navChiefChip(e.mirror),
+			navRowManaged(e.mirror),
 			navOutcome(e.agent),
 			navWork(e.work()),
 			navPreviewOf(e),

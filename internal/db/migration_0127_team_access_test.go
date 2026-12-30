@@ -31,7 +31,8 @@ var ownedAfter0127 = []string{
 	"officer_pr_queue",                           // 0169
 	"officer_auto_restarts",                      // 0170
 	"plugin_server_users", "plugin_server_tasks", // 0172
-	"session_wakes",                                 // 0177
+	"session_wakes",                      // 0177
+	"managed_sessions", "managed_rounds", // 0272
 	"plugin_content_sets", "plugin_content_entries", // 0199
 	"officer_task_handoffs",                                    // 0208
 	"plugin_readbacks",                                         // 0210

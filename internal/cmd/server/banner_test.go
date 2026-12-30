@@ -24,6 +24,7 @@ import (
 	"github.com/ZacxDev/muster/internal/connectors"
 	"github.com/ZacxDev/muster/internal/githubapp"
 	"github.com/ZacxDev/muster/internal/lander"
+	"github.com/ZacxDev/muster/internal/managed"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/morning"
 	"github.com/ZacxDev/muster/internal/push"
@@ -480,6 +481,9 @@ var bannerLedger = []string{
 	// 30 s and, where the chief's nudges classify, the same classifier runs on
 	// it — so the log must say which state this is.
 	envSessionState,
+	// MANAGED SESSIONS ARE LEDGERED: ON, muster types a saved prompt into the
+	// sessions their owners chose — so the log must say which state this is.
+	envManagedSessions,
 	// THE FLEET DIGEST IS LEDGERED: ON, the chief panel draws a card over
 	// every one of the owner's sessions and fleet_list reads their stops and
 	// pull requests (the GitHub App) — so the log must say which state this is.
@@ -1057,6 +1061,7 @@ func bannerBothDirections(t *testing.T) (onOut, offOut string) {
 		// The chief's stall nudges: the banner branches on ext.ChiefNudge (below).
 		ChiefNudges:          true,
 		Lander:               &api.LanderConfig{Config: lander.Config{Repo: "acme/widgets", Base: "main", AppID: 1, Mode: lander.ModeShadow}},
+		ManagedSessions:      true,
 		ChiefNudgeIdle:       15 * time.Minute,
 		ChiefNudgeHourlyCap:  4,
 		ChiefNudgeLiveOwners: map[int64]bool{1: true},
@@ -1136,6 +1141,7 @@ func bannerBothDirections(t *testing.T) (onOut, offOut string) {
 		TaskRouting:     &api.TaskRouting{DispatchOwners: map[int64]bool{1: true}},
 		SessionRuntimes: []string{"claude-code"},
 		ChiefNudge:      &api.ChiefNudges{Idle: 15 * time.Minute, HourlyCap: 4, Live: map[int64]bool{1: true}},
+		Managed:         managed.NewPG(nil),
 
 		// The automatic primary rollover: ON is a threshold and the usage store.
 		ChiefPrimaryRolloverTokens: on.ChiefPrimaryRolloverTokens,

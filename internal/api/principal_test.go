@@ -284,6 +284,13 @@ var routeVias = map[authz.Via][]string{
 		"POST /session-shares",
 		"POST /session-shares/{id}/revoke",
 		"POST /session-shares/{id}/repoint",
+		// Managed sessions (managed_sessions_ui.go).
+		"GET /managed-sessions",
+		"GET /managed-sessions/line",
+		"POST /managed-sessions",
+		"POST /managed-sessions/{id}/pause",
+		"POST /managed-sessions/{id}/resume",
+		"POST /managed-sessions/{id}/off",
 		"POST /pages/{id}/share/rotate",
 		"POST /pages/{id}/share/revoke",
 		"GET /pages/{id}/card",

@@ -172,6 +172,10 @@ type statePass struct {
 	// hs is the owner's windows, the pass's one read: an episode's push names
 	// its window from it (settleEpisode, episodeNotification).
 	hs []mirror.HostView
+	// managed is the conversations the owner asked to be kept going
+	// (managedKeys): a judged stall of one is quiet, and no chief's decision is
+	// waited for.
+	managed map[string]bool
 }
 
 // sessionStateOwner is one owner's part of the pass, as that owner.
@@ -247,6 +251,7 @@ func (s *Server) sessionStateOwner(octx context.Context, o sessionstate.Owner, b
 	// stops are not designed in 2b.
 	if !team {
 		sp.cl, sp.judges = s.stateClassifier(octx), s.episodeChiefJudges(octx, owner)
+		sp.managed = s.managedKeys(octx)
 	}
 	// The restart rule's clear first: an ended stop's notification is closed
 	// whether it ended in a pass, or while muster was down.
@@ -636,15 +641,18 @@ func (s *Server) sessionStateStep(octx context.Context, sp statePass, c nudgeCan
 	}
 	// The stop's one push (session_push.go): what this pass saw of it now.
 	ep.State, ep.StreakKey = state, anchor
+	kept := c.Kind == chiefnudge.KindMirror && sp.managed[c.Key]
 	s.settleEpisode(octx, ep, episodeFacts{
-		Waiting: f.Waiting,
-		Asked:   !f.Stalled || sessionstate.Asked(classified, jev.Err, f.AskStall),
+		Managed:    kept,
+		Classified: classified,
+		Waiting:    f.Waiting,
+		Asked:      !f.Stalled || sessionstate.Asked(classified, jev.Err, f.AskStall),
 		// N5 (coordinator default): with no classifier, an agent conversation
 		// whose newest message is the owner's is not stopped on its own word —
 		// a quiet row, never a push. A mirrored window's last word is unknown
 		// without a transcript, so it pushes.
 		OwnerLast:   c.Kind == chiefnudge.KindAgent && c.ownerLast && sp.cl == nil,
-		ChiefJudges: sp.judges,
+		ChiefJudges: sp.judges && !kept,
 		OpenFor:     now.Sub(ep.OpenedAt),
 		Now:         now,
 	}, c.IdleFor, sp.hs)

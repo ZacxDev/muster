@@ -177,6 +177,8 @@ GET /invite
 GET /lander
 GET /login
 GET /login/app/status
+GET /managed-sessions
+GET /managed-sessions/line
 GET /manifest.webmanifest
 GET /mcp/ready
 GET /mirror/connect
@@ -491,6 +493,10 @@ POST /login
 POST /login/app
 POST /login/app/redeem
 POST /logout
+POST /managed-sessions
+POST /managed-sessions/{id}/off
+POST /managed-sessions/{id}/pause
+POST /managed-sessions/{id}/resume
 POST /mcp
 POST /mirror/ask
 POST /mirror/ask-attachments

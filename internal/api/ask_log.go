@@ -638,6 +638,10 @@ func askLogProvenanceOf(reply string, sent []sendqueue.SentBody) string {
 			// muster's own line relaying the owner's decision (session_wake.go):
 			// a relayed answer in 0089's words, never the person's own send.
 			return asklog.ProvNudge
+		case b.ManagedRoundID > 0:
+			// A managed session's saved prompt: sent by muster, no answer of the
+			// owner's to anything.
+			return asklog.ProvNudge
 		default:
 			return asklog.ProvMusterSend
 		}
