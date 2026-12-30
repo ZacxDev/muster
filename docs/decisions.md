@@ -452,7 +452,7 @@ not belong in it. They reach the owner through the queue and the notifications
 that already exist. So a chief chat draws an ask only when a call in that same
 chat raised it (or a reply in it names the ask), and there is no second list,
 no new surface and no extra notification to make up for the pin: the Asks page
-lists every open ask, its badge counts them, and each was notified when it was
-filed. `TestAChiefChatDrawsOnlyTheAsksRaisedInIt` and
+lists every open ask, its badge counts them, and each is notified, or not, by the
+rule it had before. `TestAChiefChatDrawsOnlyTheAsksRaisedInIt` and
 `TestEveryAskOutsideItsChatIsInTheAsksQueue` hold the two halves together: an
 ask that leaves the chats must be in the queue.

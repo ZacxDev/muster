@@ -1071,11 +1071,15 @@ where it was asked, so you can answer it without leaving the chat:
 - **an officer's Chat tab**, where the officer asked;
 - **the chief's reply** naming an ask ([above](#asks-the-chief-names)).
 
-**Only in its own chat.** An ask is never drawn in a chat it was not raised in,
-the chief's primary included (only a reply that names it draws it there). One
-raised in another chat or in none, such as muster's own task triage, a plugin
-message, an officer's hand-off or the slots card of an automatic start, is
-reached here: on this view, in its count, and by its notification.
+**Only in its own chat.** A chief's ask is drawn in the chat of the session that
+raised it and in no other, the primary included, unless a reply there names it.
+[Which chat that is](chief.md#asks-in-the-chiefs-chat) does not depend on what
+else is running; an ask whose chat cannot be told is drawn in none. One raised
+in another chat or in none, such as muster's own task triage, a plugin message,
+an officer's hand-off or the slots card of an automatic start, is reached here:
+on this view and in its count, and by its notification, except the kinds that
+[are never pushed](push.md#what-is-not-pushed) (muster asking where a message
+belongs).
 
 It is one card everywhere: the question, who asked, how long ago and its state
 (**open**, **answered**, **expired** or **cancelled**). An open one you may

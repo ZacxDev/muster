@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"path/filepath"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -41,11 +43,15 @@ import (
 // answered its tools (GET /mcp/ready). A restarted CLI has a new name, so the
 // connection of the process before it never answers for it.
 //
-// The wait is bounded (toolWait). Past it the turn is refused as not_ready —
-// NOTHING WAS TYPED, so muster's own senders send it again and a person is
-// offered Retry — and, when muster answers and only the CLI's connection is
-// missing, the CLI is restarted: one that gave up on a server does not try it
-// again by itself.
+// The wait is bounded (toolWait). Past it the turn is refused as not_ready:
+// NOTHING WAS TYPED. A person is offered Retry; muster sends an agent's first
+// message, a job, a plugin's message and an owner's answer again by itself, and
+// any other sender gets the refusal. And when muster answers and only the CLI's
+// connection is missing, the CLI is restarted: one that gave up on a server
+// does not try it again by itself.
+//
+// A CLI whose user turned muster's server off (/mcp disable) never connects:
+// its turns are typed without it, as they were (toolsDisabled).
 //
 // ⚠ A muster that predates the route (404) cannot say: the turn is typed as
 // before.
@@ -238,10 +244,36 @@ func (g *toolGate) wait(ctx context.Context) (ok, restart bool) {
 	}
 }
 
+// isReady reports whether the running start has its tools, settled or not.
+func (g *toolGate) isReady() bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.ready
+}
+
+// toolsDisabled reports whether muster's MCP server is turned off in the CLI's
+// own state for workspace: `/mcp disable` lists it under
+// projects[<cwd>].disabledMcpServers in .claude.json, and a CLI started there
+// then never contacts it, a lane with an MCP config of its own included
+// (measured on the pinned CLI). A state that cannot be read says no.
+func toolsDisabled(configDir, workspace string) bool {
+	st, err := readJSONObject(filepath.Join(configDir, ".claude.json"), nil)
+	if err != nil {
+		return false
+	}
+	projects, _ := st["projects"].(map[string]any)
+	p, _ := projects[workspace].(map[string]any)
+	off, _ := p["disabledMcpServers"].([]any)
+	return slices.Contains(off, any(mcpServerName))
+}
+
 // waitTools holds a turn until the CLI has muster's tools; nil when it does,
 // or when ccd holds none for them (no muster MCP server, a tool-less check).
 func (s *server) waitTools(ctx context.Context) *failure {
 	if s.sup == nil || s.sup.tools == nil {
+		return nil
+	}
+	if !s.sup.tools.isReady() && toolsDisabled(s.sup.configDir, s.sup.workspace) {
 		return nil
 	}
 	ok, restart := s.sup.tools.wait(ctx)

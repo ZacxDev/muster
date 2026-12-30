@@ -72,7 +72,7 @@ func TestTheFailedTurnNoticeSaysTheStoredKindInWords(t *testing.T) {
 	}
 	// No connection to muster yet: said in plain words, and that nothing was sent.
 	if w, _ := TurnFailureWords(TurnFailureKind{Type: "not_ready", Code: "tools_not_connected"}); w != "The agent could not connect to muster in time, "+
-		"so your message was not sent. It is trying again, which usually takes less than a minute. Retry sends the same message again." {
+		"so your message was not sent. Retry sends the same message again." {
 		t.Errorf("no connection to muster: %q", w)
 	}
 	if w, _ := TurnFailureWords(TurnFailureKind{Type: "turn_timeout"}); w != "" {

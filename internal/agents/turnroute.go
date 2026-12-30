@@ -78,10 +78,9 @@ const (
 	// that THIS start has been given its tools (internal/api mcp_ready.go).
 	HeaderCCStart = "X-Muster-CC-Start"
 	// HeaderCCLane, on an MCP request too, is the lane of the CLI it comes
-	// from (CCLaneID of its session's key), "" for the original CLI. It names
-	// which of the agent's RUNNING turns a call was made in when several chats'
-	// turns run at once (internal/api turnSessionRegistry.named); it proves
-	// nothing and grants nothing.
+	// from (CCLaneID of its session's key), "" for the original CLI: which of
+	// the agent's chats a call belongs to (internal/api laneSession). It proves
+	// nothing and grants nothing. A ccd that predates it sends no such header.
 	HeaderCCLane = "X-Muster-CC-Lane"
 	// HeaderCCPinned, "1", marks an explicit session (HeaderCCSession) as the
 	// chief's PRIMARY chat (internal/api withRoute, chief_chats.go): ccd never

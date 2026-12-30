@@ -213,6 +213,11 @@ func TestEveryAskOutsideItsChatIsInTheAsksQueue(t *testing.T) {
 	for _, a := range all {
 		pushFor(t, p.phone, a.ID)
 	}
+	// The one kind listed and counted but never pushed, as before: muster
+	// asking where a message belongs (mustersRoutingAsk).
+	if !askPushedWhenFiled(p.noChat) || askPushedWhenFiled(attention.Ask{Kind: attention.KindAsk, Asker: attention.Asker{System: true}, PluginMessageID: 7}) {
+		t.Error("which asks are pushed when filed changed")
+	}
 	// Answered in the queue, the count follows.
 	if w := f.answerFromCard(t, askAnswerPath(strconv.FormatInt(p.noChat.ID, 10)), p.noChat.Options[0], true); w.Code/100 != 2 {
 		t.Fatalf("answering the task's card: %d %s", w.Code, w.Body)
@@ -321,31 +326,80 @@ func TestTheHeldAskRuleTable(t *testing.T) {
 	}
 }
 
-// 🔴 AN ASK IS THE CHAT'S WHOSE CALL RAISED IT, ALSO WHILE ANOTHER CHAT'S TURN
-// RUNS. Side chat A's turn is running when the owner writes in side chat B, so
-// B's turn began last; a question A's CLI then asks (POST /mcp, naming its
-// lane) is A's, and one B's asks is B's. RED before the CLI named its lane:
-// both were stamped with B, and A's question was drawn in B. A lane no turn of
-// the agent's runs in names nothing: such a call is stamped as one that names
-// none, with the latest turn.
-func TestAnAskOfOneChatIsNotAnothersWhileBothTurnsRun(t *testing.T) {
+// heldTurns is a gateway whose turns run until released: started names each
+// one's session once its request is with the runtime.
+type heldTurns struct {
+	Gateway
+	started chan string
+	release map[string]chan struct{}
+}
+
+func (g *heldTurns) ChatWithTools(_ context.Context, _ agents.Agent, key, _, _ string, _ []agents.ToolDef, _ agents.ToolDispatch, _ agents.StreamEmit) (string, error) {
+	g.started <- key
+	<-g.release[key]
+	return "done", nil
+}
+
+func (g *heldTurns) Chat(_ context.Context, _ agents.Agent, key, _ string, _ func(string)) (string, error) {
+	g.started <- key
+	<-g.release[key]
+	return "done", nil
+}
+
+// 🔴 AN ASK IS THE CHAT'S WHOSE CLI RAISED IT, WHATEVER ELSE RUNS. The primary
+// is an ordinary one (no runtime of its own: its turns run in the original CLI),
+// its turn is running, and a side chat's turn began after it. Each CLI asks
+// over POST /mcp, naming its lane as ccd's config has it do — the original CLI
+// with an EMPTY header:
+//
+//   - the primary's ask is the primary's, not the side chat's whose turn began
+//     last (RED: stamped with the side chat);
+//   - a side chat with NO turn running (work left in the background, its owner
+//     typing in its Terminal) asks in its own chat (RED: the running one's);
+//   - the original CLI with no turn of its own running asks in no chat (RED: the
+//     running side chat's): it is drawn in none, its notification opens its own
+//     page, and its answer goes to the primary.
+//
+// The notification and the answer follow the chat in every case. A ccd that
+// names no CLI keeps the turn begun last, the best there is to go by.
+func TestAnAskIsItsOwnCLIsChatsWhateverElseRuns(t *testing.T) {
 	f := newAskChatFixture(t)
-	var chats []agents.ChatSession
-	for i := 0; i < 3; i++ {
-		c, err := f.st.CreateSession(f.asOwner, f.chief.ID, f.chief.Name)
+	lane := func() agents.ChatSession {
+		c, err := f.st.CreateSessionOn(f.asOwner, f.chief.ID, f.chief.Name, agents.SessionRuntimeClaudeCode, "opus")
 		if err != nil {
 			t.Fatal(err)
 		}
-		chats = append(chats, c)
+		return c
 	}
-	a, b, idle := chats[0], chats[1], chats[2]
-	defer f.srv.turnSessions.begin(f.chief.ID, a.SessionKey)()
-	defer f.srv.turnSessions.begin(f.chief.ID, b.SessionKey)()
-	ask := func(lane, question string) attention.Ask {
+	side, idle := lane(), lane()
+	if f.primary.Runtime != "" {
+		t.Fatalf("control: the primary has runtime %q, want none", f.primary.Runtime)
+	}
+	gw := &heldTurns{Gateway: f.srv.ext.Gateway, started: make(chan string, 1),
+		release: map[string]chan struct{}{f.primary.SessionKey: make(chan struct{}), side.SessionKey: make(chan struct{})}}
+	f.srv.ext.Gateway = gw
+	run := func(sess agents.ChatSession) (end func()) {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			if _, err := f.srv.chatTurn(f.asOwner, f.chief, sess.SessionKey, "go on", nil); err != nil {
+				t.Errorf("the turn in %s: %v", sess.SessionKey, err)
+			}
+		}()
+		select {
+		case <-gw.started:
+		case <-done:
+			t.Fatalf("control: the turn in %s never reached the runtime", sess.SessionKey)
+		}
+		return func() { close(gw.release[sess.SessionKey]); <-done }
+	}
+	ask := func(question string, lane ...string) attention.Ask {
 		t.Helper()
 		body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + attentionAskTool + `","arguments":{"question":"` + question + `","headline":"` + question + `","options":["Yes","No"]}}}`
 		r := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(body))
-		r.Header.Set("X-Muster-CC-Lane", lane)
+		if len(lane) > 0 {
+			r.Header["X-Muster-Cc-Lane"] = lane
+		}
 		w := httptest.NewRecorder()
 		f.srv.handleMCP(w, r.WithContext(context.WithValue(f.asOwner, agentCtxKey{}, f.chief)))
 		m := regexp.MustCompile(`\\"id\\":([0-9]+)`).FindStringSubmatch(w.Body.String())
@@ -355,20 +409,93 @@ func TestAnAskOfOneChatIsNotAnothersWhileBothTurnsRun(t *testing.T) {
 		id, _ := strconv.ParseInt(m[1], 10, 64)
 		return f.askStatus2(t, id)
 	}
-	fromA := ask(agents.CCLaneID(a.SessionKey), "Dredge the canal basin?")
-	fromB := ask(agents.CCLaneID(b.SessionKey), "Resand the bowling green?")
-	if fromA.AskedSession != a.SessionKey || fromB.AskedSession != b.SessionKey {
-		t.Fatalf("A's ask is stamped %q and B's %q; want %q and %q", fromA.AskedSession, fromB.AskedSession, a.SessionKey, b.SessionKey)
-	}
-	for _, c := range []struct {
-		sess agents.ChatSession
-		ask  attention.Ask
-	}{{a, fromA}, {b, fromB}} {
-		if got, want := askRows(f.chat(t, c.sess, true)), strconv.FormatInt(c.ask.ID, 10); got != want {
-			t.Errorf("chat %s draws asks %q, want its own %s alone", c.sess.SessionKey, got, want)
+	// follows: the ask's chat is want ("" for none), and its notification and
+	// its answer go there (none: its own page, and the primary).
+	follows := func(who string, a attention.Ask, want string) {
+		t.Helper()
+		if a.AskedSession != want {
+			t.Errorf("%s: asked in %q, want %q", who, a.AskedSession, want)
+			return
+		}
+		wantOpen, wantAnswer := askPagePath(a.ID), f.primary.SessionKey
+		if want != "" {
+			sess, err := f.st.SessionByKey(f.asOwner, f.chief.ID, want)
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantOpen, wantAnswer = ui.AskInChatHref(ui.AgentSessionHref(f.chief.Name, sess.ID), a.ID), want
+		}
+		if got := f.srv.openTarget(f.asOwner, attentionAskKey(a.ID)); got != wantOpen {
+			t.Errorf("%s: its notification opens %q, want %q", who, got, wantOpen)
+		}
+		if got, err := f.srv.answerSession(f.asOwner, f.chief, a.AskedSession); err != nil || got.SessionKey != wantAnswer {
+			t.Errorf("%s: its answer goes to %q (%v), want %q", who, got.SessionKey, err, wantAnswer)
 		}
 	}
-	if got := ask(agents.CCLaneID(idle.SessionKey), "Repoint the churchyard wall?"); got.AskedSession != b.SessionKey {
-		t.Errorf("a lane with no running turn is stamped %q; want the latest turn's %q", got.AskedSession, b.SessionKey)
+	endPrimary := run(f.primary)
+	endSide := run(side)
+	inPrimary := ask("Dredge the canal basin?", "")
+	follows("the original CLI, the primary's turn running", inPrimary, f.primary.SessionKey)
+	inSide := ask("Resand the bowling green?", agents.CCLaneID(side.SessionKey))
+	follows("the side chat's CLI", inSide, side.SessionKey)
+	inIdle := ask("Repoint the churchyard wall?", agents.CCLaneID(idle.SessionKey))
+	follows("a CLI with no turn running", inIdle, idle.SessionKey)
+	follows("a lane that is no chat's", ask("Rehang the lych gate?", agents.CCLaneID("no-such-chat")), "")
+	endPrimary()
+	noChat := ask("Relag the pump house?", "")
+	follows("the original CLI, no turn of its own running", noChat, "")
+	follows("a ccd that names no CLI", ask("Regrade the towpath?"), side.SessionKey)
+	endSide()
+
+	for _, c := range []struct {
+		sess    agents.ChatSession
+		has     attention.Ask
+		foreign []attention.Ask
+	}{
+		{f.primary, inPrimary, []attention.Ask{inSide, inIdle, noChat}},
+		{side, inSide, []attention.Ask{inPrimary, inIdle, noChat}},
+		{idle, inIdle, []attention.Ask{inPrimary, inSide, noChat}},
+	} {
+		page := f.chat(t, c.sess, true)
+		if ccCard(page, c.has.ID) == "" {
+			t.Errorf("chat %s does not draw its own ask %d", c.sess.SessionKey, c.has.ID)
+		}
+		for _, a := range c.foreign {
+			if ccCard(page, a.ID) != "" {
+				t.Errorf("chat %s draws ask %d (%q), asked in %q", c.sess.SessionKey, a.ID, a.Question, a.AskedSession)
+			}
+		}
+	}
+}
+
+// Turns of two chats that both claim the original CLI: it runs one at a time,
+// and which one is not known, so neither is named.
+func TestTheOriginalCLIsChatIsNamedOnlyWhenItIsOne(t *testing.T) {
+	var r turnSessionRegistry
+	if got := r.original(1); got != "" {
+		t.Errorf("no turn: %q", got)
+	}
+	endLane := r.beginIn(1, turnSessionRun{key: "side", lane: true})
+	if got := r.original(1); got != "" {
+		t.Errorf("a lane's turn alone: %q", got)
+	}
+	endA := r.begin(1, "a")
+	endA2 := r.begin(1, "a")
+	if got := r.original(1); got != "a" {
+		t.Errorf("one chat's turns: %q, want a", got)
+	}
+	endB := r.begin(1, "b")
+	if got := r.original(1); got != "" {
+		t.Errorf("two chats' turns: %q, want none", got)
+	}
+	endB()
+	endA2()
+	if got := r.original(1); got != "a" {
+		t.Errorf("after b's ended: %q, want a", got)
+	}
+	endA()
+	endLane()
+	if len(r.runs) != 0 {
+		t.Errorf("left over: %v", r.runs)
 	}
 }

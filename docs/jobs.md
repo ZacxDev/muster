@@ -620,7 +620,10 @@ owner's accounts**:
   nor moves the agent. A job's turn is sent again on the same account up to 2
   times, 30 seconds and then 60 seconds later (within the job's `timeout_s`);
   if the last one is rate-limited too, the job fails `rate_limited` on its
-  account. A chat or officer turn is retried there with its own backoff, as
+  account. (A turn the agent's session was not ready for, `not_ready`, was never
+  typed: it is sent again every 5 seconds for up to 3 minutes, within the same
+  `timeout_s`, and the job then fails `not_ready`.) A chat or officer turn is
+  retried there with its own backoff, as
   before. A `claude-code` image from before the `usage_limit` mark sends none,
   so its usage-limit 429 is read the same way: the account is marked when a
   turn meets the CLI's usage-limit menu (the `409`). A job's retry is sent in

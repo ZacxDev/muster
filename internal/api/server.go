@@ -348,6 +348,9 @@ type Server struct {
 	// jobRateLimitBackoff is the first wait before a job's turn is sent again
 	// after a transient 429 (zero: JobRateLimitBackoff; jobs.go runJobTurn).
 	jobRateLimitBackoff time.Duration
+	// jobNotReadyWait and jobNotReadyPoll are JobNotReadyWait and
+	// JobNotReadyPoll when set (tests).
+	jobNotReadyWait, jobNotReadyPoll time.Duration
 	// poolNoFailoverLog rate-limits a pool's "no worker failed over" line per
 	// (owner, pool) (jobs.go failoverBlockedWorker).
 	poolNoFailoverLog repeatlog.Limiter

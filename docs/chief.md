@@ -902,12 +902,21 @@ it, in the primary as in a side chat: one from another chat (open, archived or
 an earlier primary), one asked in no chat (muster's own task triage, a plugin
 message, an officer's hand-off, a task's card), and the slots card when another
 chat or an automatic start raised it. Those wait on the [Asks](attention.md)
-page, count in its badge and send their notification, as every ask does,
-the chat's own included. The one exception is an ask the chief names in a reply
+page and count in its badge, and send the notification they always sent
+([what is not pushed](push.md#what-is-not-pushed)). The one exception is an ask the chief names in a reply
 ([the marker](attention.md#asks-the-chief-names)): it is drawn there. Answered in
 either place, an ask closes in both, and a second answer, from a card drawn
 before the first, is refused.
 ([Why](decisions.md#a-chief-chat-shows-its-own-asks).)
+
+**Whose chat an ask is.** The chat of the session that asked, whatever else is
+running: a side chat's session asks in its own chat also when it works on in the
+background or you type in its Terminal. The chief's original session, which
+several older chats can share, asks in the chat whose message it is working on;
+between messages it asks in no chat, so the ask waits on the Asks page and your
+answer goes to the primary chat. The notification opens, and the answer reaches,
+the same chat the card is drawn in. (A `ccd` older than muster does not say which
+session asks: its ask goes to the chat whose turn began last.)
 
 **A session the chief names in a question.** The chief names a session in an
 ask the way it does in a reply, `[[session:<id>]]`, and the card draws it as
@@ -952,9 +961,12 @@ new or restarted chat's first message goes in about 1 to 1.5 seconds later than
 it used to; every later one at once. This holds for every session `ccd` runs
 with muster's tools: the chief's chats, an officer's, a dispatched agent's. If
 the tools are not there within 30 seconds nothing is sent: the chat says the
-agent could not connect to muster and offers **Retry**, a delivery is sent again
-by itself, and `ccd` restarts a session that muster is up for but that never
-connected, so the next try finds it connected. (An
+agent could not connect to muster and offers **Retry**. An agent's first message,
+a [job](jobs.md), a plugin's message and your answer to an ask are sent again by
+muster itself, the first two for up to three minutes. `ccd` restarts a session
+that muster is up for but that never connected, so the next try finds it
+connected. A session in which muster's server was turned off (`/mcp disable
+muster` in its Terminal) is not waited for. (An
 [OpenRouter chat](#openrouter-sessions-on-opencode) has waited for its tools
 the same way from the start: opencode reports its own connection.) With a
 muster older than `ccd`, which cannot say, messages go in as before.

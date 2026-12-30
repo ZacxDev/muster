@@ -268,6 +268,29 @@ func TestAnOlderMusterHoldsNoTurn(t *testing.T) {
 	}
 }
 
+// 🔴 A SERVER ITS USER TURNED OFF IS NOT WAITED FOR: `/mcp disable muster`
+// leaves it in the CLI's own state for the directory it runs in (the file's
+// shape is the pinned CLI's), and no start of that CLI ever connects to it. Its
+// turns are typed, as they were; another directory's state changes nothing.
+func TestAServerTurnedOffInTheCLIHoldsNoTurn(t *testing.T) {
+	for _, c := range []struct {
+		dir  string
+		held bool
+	}{{"/data/workspace", false}, {"/data/elsewhere", true}} {
+		pane := newKillablePane()
+		gate, _ := testGate(50 * time.Millisecond)
+		s, sup := gatedPrimary(t, pane, gate, 0)
+		if err := writeJSONAtomic(filepath.Join(sup.configDir, ".claude.json"), map[string]any{"projects": map[string]any{
+			c.dir: map[string]any{"disabledMcpServers": []any{"muster"}}}}); err != nil {
+			t.Fatal(err)
+		}
+		a := <-goTurn(t, s)
+		if held := a.code == http.StatusServiceUnavailable && pane.pasted() == 0; held != c.held {
+			t.Errorf("turned off in %s: %d %s, %d paste(s); want held=%v", c.dir, a.code, a.body, pane.pasted(), c.held)
+		}
+	}
+}
+
 // What ccd asks, and how it reads muster's answers.
 func TestAskMusterTools(t *testing.T) {
 	var got *http.Request

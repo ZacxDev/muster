@@ -44,8 +44,7 @@ const (
 	turnFailedNotReady = "The agent's session was not ready for a message yet (it was starting or restarting), so nothing was sent."
 	turnFailedDraft    = "The agent's session has text typed in its input that muster did not put there (someone's draft), " +
 		"so your message was not added to it: nothing was sent."
-	turnFailedTools = "The agent could not connect to muster in time, so your message was not sent. It is trying again, " +
-		"which usually takes less than a minute."
+	turnFailedTools = "The agent could not connect to muster in time, so your message was not sent."
 	turnFailedCapacity = "The agent was busy in all of its sessions, so this message was not started."
 	// TurnFailedGeneric is the notice's words for a failure whose kind was
 	// not stored (one recorded before it was).

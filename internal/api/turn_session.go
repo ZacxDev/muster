@@ -15,10 +15,11 @@ import (
 //
 // Two doors reach a tool call: an in-process turn's dispatch, whose ctx is the
 // turn's own (withTurnSession), and a claude-code chief's CLI calling /mcp on a
-// request of its own — for that one, the running turn the request names
-// (turnSessionRegistry.named: its CLI's lane), or, when it names none, the
-// session of the turn muster is running for the agent at that moment
-// (turnSessions, set by chatTurn for the turn's whole run).
+// request of its own. That request names the CLI it comes from
+// (agents.HeaderCCLane, withCallLane), and the chat is that CLI's: laneSession.
+// Only a ccd that predates the header names none, and only for it is the chat
+// the turn muster is running for the agent at that moment (turnSessions, set by
+// chatTurn for the turn's whole run).
 
 type turnSessionKey struct{}
 
@@ -27,27 +28,39 @@ func withTurnSession(ctx context.Context, key string) context.Context {
 	return context.WithValue(ctx, turnSessionKey{}, key)
 }
 
-// turnSessionRegistry is agent id -> the session keys of its running turns
-// (the latest begun answers, when two overlap).
+// turnSessionRegistry is agent id -> its running turns, in the order they
+// began.
 type turnSessionRegistry struct {
 	mu   sync.Mutex
-	runs map[int64][]string
+	runs map[int64][]turnSessionRun
 }
 
-// begin records agent's turn in key until the returned func is called.
+// turnSessionRun is one running turn: its session's key, and whether it runs in
+// a lane of its own (a turn route) rather than in the agent's original CLI.
+type turnSessionRun struct {
+	key  string
+	lane bool
+}
+
+// begin records agent's turn in key, in the original CLI, until the returned
+// func is called; beginIn also takes a lane's.
 func (r *turnSessionRegistry) begin(agent int64, key string) func() {
+	return r.beginIn(agent, turnSessionRun{key: key})
+}
+
+func (r *turnSessionRegistry) beginIn(agent int64, run turnSessionRun) func() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.runs == nil {
-		r.runs = map[int64][]string{}
+		r.runs = map[int64][]turnSessionRun{}
 	}
-	r.runs[agent] = append(r.runs[agent], key)
+	r.runs[agent] = append(r.runs[agent], run)
 	return func() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		l := r.runs[agent]
 		for i := len(l) - 1; i >= 0; i-- {
-			if l[i] == key {
+			if l[i] == run {
 				l = append(l[:i:i], l[i+1:]...)
 				break
 			}
@@ -64,32 +77,81 @@ func (r *turnSessionRegistry) begin(agent int64, key string) func() {
 func (r *turnSessionRegistry) open(agent int64) []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return append([]string(nil), r.runs[agent]...)
+	var out []string
+	for _, run := range r.runs[agent] {
+		out = append(out, run.key)
+	}
+	return out
 }
 
-// named is the session of agent's RUNNING turn a tool call names itself as
-// made in: by its CLI's lane (agents.HeaderCCLane), or by its opencode session
-// (agents.HeaderOCSession, the key itself); "" for none.
-//
-// 🔴 WHY: with two chats' turns running, "the latest begun" (current) is the
-// other chat's as often as not, and an ask stamped with it is drawn in a chat
-// it is not about, its answer delivered there too. It only chooses AMONG the
-// turns muster is running for this agent now, so a call cannot name a chat no
-// turn runs in.
-func (r *turnSessionRegistry) named(agent int64, lane, ocSession string) string {
-	for _, k := range r.open(agent) {
-		if (lane != "" && agents.CCLaneID(k) == lane) || (ocSession != "" && k == ocSession) {
-			return k
+// original is the session whose turn runs in agent's original CLI now; "" when
+// none does, or when turns of several chats claim it (that CLI runs one at a
+// time, so which of them it is cannot be told).
+func (r *turnSessionRegistry) original(agent int64) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	key := ""
+	for _, run := range r.runs[agent] {
+		switch {
+		case run.lane || run.key == key:
+		case key != "":
+			return ""
+		default:
+			key = run.key
 		}
 	}
-	return ""
+	return key
 }
 
+// current is the session of agent's turn begun last.
 func (r *turnSessionRegistry) current(agent int64) string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if l := r.runs[agent]; len(l) > 0 {
-		return l[len(l)-1]
+		return l[len(l)-1].key
+	}
+	return ""
+}
+
+type callLaneKey struct{}
+
+// withCallLane marks ctx as a tool call of the CLI whose lane is lane: "" is
+// the original CLI, which says so with an EMPTY header (measured on the pinned
+// CLI); a ccd that predates the header sends none, and its ctx is not marked.
+func withCallLane(ctx context.Context, lane string) context.Context {
+	return context.WithValue(ctx, callLaneKey{}, lane)
+}
+
+// laneSession is the chat a tool call from agent's CLI in lane belongs to.
+//
+// 🔴 THE CLI'S OWN CHAT, OR NONE; NEVER "THE TURN THAT RUNS NOW". An ask
+// stamped with another chat is drawn in it, its notification opens it and its
+// answer is delivered there. And a CLI calls tools with no turn of its own
+// running: work it left in the background, or its owner typing in its
+// Terminal. So a lane is its session, running turn or not; the original CLI is
+// the chat whose turn runs in it, and with none, no chat: the ask waits on the
+// Asks page and its answer goes to the primary chat.
+func (s *Server) laneSession(ctx context.Context, agent int64, lane string) string {
+	if lane == "" {
+		return s.turnSessions.original(agent)
+	}
+	for _, k := range s.turnSessions.open(agent) {
+		if agents.CCLaneID(k) == lane {
+			return k
+		}
+	}
+	if s.ext.Agents == nil {
+		return ""
+	}
+	list, err := s.ext.Agents.ListSessions(ctx, agent)
+	if err != nil {
+		s.logger.Printf("agents: the chat of agent %d's lane %q: %v (naming none)", agent, lane, err)
+		return ""
+	}
+	for _, sess := range list {
+		if agents.CCLaneID(sess.SessionKey) == lane {
+			return sess.SessionKey
+		}
 	}
 	return ""
 }
@@ -169,9 +231,6 @@ func (s *Server) turnInputOf(ctx context.Context, agent int64) int64 {
 	return s.turnInputs.only(agent)
 }
 
-// turnSessionOf is the chat session key agent's tool call runs in: ctx's turn,
-// else the turn muster is running for it now, else "" (unknown: the answer
-// goes to its default session).
 // chiefAskedSession is the chat an ask agent agentID files now is asked in
 // (attention.New.AskedSession): its turn's chat (turnSessionOf) when the agent
 // is the chief, "" for any other agent, for none (0), and outside a chat's
@@ -189,9 +248,16 @@ func (s *Server) chiefAskedSession(ctx context.Context, agentID int64) string {
 	return s.turnSessionOf(ctx, agentID)
 }
 
+// turnSessionOf is the chat session key agent's tool call belongs to: ctx's
+// turn, else its CLI's own chat (laneSession), else (a ccd that names no CLI)
+// that of the turn muster is running for it now; "" for unknown: the answer
+// goes to its default session.
 func (s *Server) turnSessionOf(ctx context.Context, agent int64) string {
 	if k, _ := ctx.Value(turnSessionKey{}).(string); k != "" {
 		return k
+	}
+	if lane, ok := ctx.Value(callLaneKey{}).(string); ok {
+		return s.laneSession(ctx, agent, lane)
 	}
 	return s.turnSessions.current(agent)
 }
