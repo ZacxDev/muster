@@ -93,7 +93,7 @@ func TestTheSlotsReadDrawsADispatchedAgentsTurnAsks(t *testing.T) {
 
 // TestTheSlotsReadDrawsTheChiefsStampedAskOnly: in the chief's chat the slot
 // draws the ask the chief stamped with THIS chat after its newest stored reply
-// (608, the chief's card), and not its unstamped one (607: the pin's) —
+// (608, the chief's card), and not its unstamped one (607: asked in no chat) —
 // whether or not a turn is still counted there: the stored rows decide, and a
 // turn's count ends before its rows are stored ("THE ROWS DECIDE").
 func TestTheSlotsReadDrawsTheChiefsStampedAskOnly(t *testing.T) {

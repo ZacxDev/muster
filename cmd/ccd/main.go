@@ -364,6 +364,14 @@ func serve() error {
 		if err != nil {
 			return err
 		}
+		if base, tok := strings.TrimRight(os.Getenv(envConnectURL), "/"), os.Getenv(envAgentToken); base != "" && tok != "" {
+			// Every CLI with muster's MCP server gets its first message only
+			// once it has the server's tools (toolgate.go).
+			srv.sup.tools = newToolGate(base, tok)
+			if ls != nil {
+				ls.newTools = func() *toolGate { return newToolGate(base, tok) }
+			}
+		}
 		if ls != nil {
 			// opencode sessions (opencode.go): on when the image carries the
 			// binary and the pod is offered muster's connector store.

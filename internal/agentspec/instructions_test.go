@@ -388,7 +388,7 @@ func TestNoTextReachesTheSupervisorPromptWithoutAPin(t *testing.T) {
 		{
 			name: "chiefIdentityClaudeCode",
 			text: chiefIdentityClaudeCode,
-			want: "b6bb364754ec14646aac5c1789b750df82b3cccf564b88702d709f12749aa5de",
+			want: "d6fa3f080fafc005f3c63faffd2bc923b4c194d3cb11dbda755450db0561dd2e",
 			min:  1000,
 		},
 		{
@@ -436,7 +436,7 @@ func TestNoTextReachesTheSupervisorPromptWithoutAPin(t *testing.T) {
 		{
 			name: "chiefHQSectionClaudeCode",
 			text: chiefHQSectionClaudeCode,
-			want: "8505d4d483224d83c2b2cf180c352f4272c9b180354b48bb9d1de876a2f8a379",
+			want: "1ce209a195345e576e60f890c9cb31bf634d4e6edcccfaf187b5cd16ff1c2f38",
 			min:  1000,
 		},
 		{
@@ -847,7 +847,11 @@ func TestTheClaudeCodeSupervisorProseIsTrueInItsImage(t *testing.T) {
 			"You are NOT a task-executing worker.",
 			"In this session those tools are named `mcp__muster__<tool>`.",
 			"There is NO `muster` CLI in this instance",
-			"muster's MCP server did not connect",
+			"If no `mcp__muster__` tool is in your list at all, do not conclude that they are gone: muster's MCP server may only be " +
+				"slow to start, above all on a session's first turn. Look again first, with a tool search for `muster`, which waits " +
+				"for a server that is still connecting. Only if they are still missing after that, tell the operator in plain words " +
+				"that you cannot reach muster right now and that sending the message again in a minute usually works, rather than " +
+				"guessing at another route.",
 			"You have NO durable surface in this deployment.",
 		} {
 			if !strings.Contains(cc, must) {
@@ -1013,7 +1017,8 @@ func TestTheClaudeCodeChiefIsToldHQRequestsGoToTheHQServer(t *testing.T) {
 		"owner's own, so \"me\" in HQ is your owner. An HQ request is never a task on muster's board: " +
 		"do not file one with muster's task tools in its place. " +
 		"muster reaches HQ for you through its connector proxy; the HQ credential stays in muster. " +
-		"If no `mcp__hq__` tool is in your tool list, say exactly that — you have no HQ tools in this " +
+		"If no `mcp__hq__` tool is in your tool list, look once more with a tool search for `hq`: its server " +
+		"may still be starting. If there is still none, say exactly that — you have no HQ tools in this " +
 		"session — and tell your owner to create the `hq` connector in muster (and approve your request " +
 		"for it when muster asks), then restart you. Do not substitute a task on muster's board or any " +
 		"other route. If an HQ tool answers that your request for the connector is pending, tell your " +

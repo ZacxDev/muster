@@ -279,7 +279,9 @@ type Deliverer struct {
 	turn   time.Duration
 	// notReadyWait / notReadyPoll: see deliver's not_ready re-send.
 	notReadyWait, notReadyPoll time.Duration
-	notify                     func(name string)
+	// clock measures notReadyWait (time.Now; tests set it).
+	clock  func() time.Time
+	notify func(name string)
 	// turnCtx is Config.TurnContext (nil: none).
 	turnCtx func(ctx context.Context, a agents.Agent) context.Context
 	outcome OutcomeReporter
@@ -331,7 +333,7 @@ func New(cfg Config) (*Deliverer, error) {
 	if d.turn <= 0 {
 		d.turn = DefaultTurnTimeout
 	}
-	d.notReadyWait, d.notReadyPoll = defaultNotReadyWait, defaultNotReadyPoll
+	d.notReadyWait, d.notReadyPoll, d.clock = defaultNotReadyWait, defaultNotReadyPoll, time.Now
 	if d.notify == nil {
 		d.notify = func(string) {}
 	}
@@ -789,8 +791,11 @@ func (d *Deliverer) deliver(parent context.Context, a agents.Agent, inst provisi
 		sendCtx = d.turnCtx(ctx, fresh)
 	}
 	send := d.firstTurnSender(sendCtx, target, sess.SessionKey, fresh)
+	sentAt := d.clock()
 	reply, err := send()
-	for waited := time.Duration(0); err != nil && runtimeRefusedUnsent(err) && waited < d.notReadyWait; waited += d.notReadyPoll {
+	// By the clock, the sends included: ccd holds a turn for up to a minute and a
+	// half before it refuses one (its CLI's start, then its tools).
+	for err != nil && runtimeRefusedUnsent(err) && d.clock().Sub(sentAt) < d.notReadyWait {
 		select {
 		case <-ctx.Done():
 		case <-time.After(d.notReadyPoll):

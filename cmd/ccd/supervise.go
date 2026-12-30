@@ -143,6 +143,9 @@ type supervisor struct {
 	// is recorded and so before any restart: the server served by this CLI
 	// clears its SessionStart (server.cliExited). Set before run.
 	onExit func()
+	// tools, when set, is told of every CLI start and holds turns until that
+	// start has muster's tools (toolgate.go). Set before run.
+	tools *toolGate
 
 	mu       sync.Mutex
 	st       cliState
@@ -224,6 +227,20 @@ func (s *supervisor) argv() ([]string, string) {
 	}
 	log.Printf("ccd: starting fresh: no primary transcript")
 	return []string{s.bin}, modeFresh
+}
+
+// nextStart is argv for the start about to happen, carrying its name in the
+// CLI's environment when turns are held for its tools (toolGate.begin).
+func (s *supervisor) nextStart(ctx context.Context) (argv []string, mode string, err error) {
+	argv, mode = s.argv()
+	if s.tools == nil {
+		return argv, mode, nil
+	}
+	start, err := s.tools.begin(ctx)
+	if err != nil {
+		return nil, "", err
+	}
+	return append([]string{"env", envCLIStart + "=" + start}, argv...), mode, nil
 }
 
 // inputPane is the pane the server pastes into: the CLI's paneRef, and only while
@@ -383,7 +400,13 @@ func (s *supervisor) run(ctx context.Context) error {
 	if err := stripSettingsFile(s.configDir, log.Writer()); err != nil {
 		return fmt.Errorf("before starting the CLI: %w", err)
 	}
-	argv, mode := s.argv()
+	if s.tools != nil {
+		defer s.tools.end()
+	}
+	argv, mode, err := s.nextStart(ctx)
+	if err != nil {
+		return err
+	}
 	pane, err := s.pane.Start(ctx, s.workspace, argv)
 	if err != nil {
 		return err
@@ -473,7 +496,10 @@ func (s *supervisor) run(ctx context.Context) error {
 			s.restartFailed("before restarting the CLI: " + err.Error())
 			continue
 		}
-		argv, mode = s.argv()
+		if argv, mode, err = s.nextStart(ctx); err != nil {
+			s.restartFailed(err.Error())
+			continue
+		}
 		if err := s.pane.Respawn(ctx, pane, s.workspace, argv); err != nil {
 			if errors.Is(err, errTerminalLost) {
 				s.lose(err)

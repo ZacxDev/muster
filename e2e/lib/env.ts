@@ -824,7 +824,7 @@ export const officerStarterTapConnectPort = port + 885;
 // blocks above.
 export const chiefSlotsPort = port + 880;
 // tests/chief-chat-asks.spec.ts: every ask the chief raises answered in its
-// chat, and the pin of an earlier primary's — its own password-mode server
+// chat, and drawn in no other — its own password-mode server
 // (+890), clear of the blocks above.
 export const chiefChatAsksPort = port + 890;
 // tests/asks-one-feed.spec.ts: the Asks page as the owner works through it —

@@ -107,6 +107,8 @@ type Server struct {
 	// muster-mirror ask hook registered, shown in the rendered view while the
 	// terminal shows its own picker, until the CLI's record resolves them.
 	asks *askq.Store
+	// mcpStarts is which CLI starts have been given their tools (mcp_ready.go).
+	mcpStarts mcpStarts
 	// askWatch is the running question watches (mirror_ask.go).
 	askWatch askWatchers
 	// askAttemptPrune is when the answer-attempt log was last pruned
@@ -349,6 +351,9 @@ type Server struct {
 	// jobRateLimitBackoff is the first wait before a job's turn is sent again
 	// after a transient 429 (zero: JobRateLimitBackoff; jobs.go runJobTurn).
 	jobRateLimitBackoff time.Duration
+	// jobNotReadyWait and jobNotReadyPoll are JobNotReadyWait and
+	// JobNotReadyPoll when set (tests).
+	jobNotReadyWait, jobNotReadyPoll time.Duration
 	// poolNoFailoverLog rate-limits a pool's "no worker failed over" line per
 	// (owner, pool) (jobs.go failoverBlockedWorker).
 	poolNoFailoverLog repeatlog.Limiter

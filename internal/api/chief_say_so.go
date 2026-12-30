@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -133,7 +134,12 @@ func (s *Server) answerSaySo(ctx context.Context, chief agents.Agent) (saySo, bo
 		return saySo{}, true, chiefReleaseAnswerNotChained
 	}
 	// 2. The chief's own question, asked in the chat this turn runs in.
+	// 🔴 A RUNNING turn's chat: a call's CLI names its own chat even with no
+	// turn running in it (laneSession), and such a call is not this delivery's.
 	key := s.turnSessionOf(ctx, chief.ID)
+	if !slices.Contains(s.turnSessions.open(chief.ID), key) {
+		return saySo{}, true, chiefReleaseAnswerNotChained
+	}
 	if a.ID != r.trigger.AskID || a.Asker.AgentID != chief.ID || owner <= 0 || a.Owner != owner || a.Kind != attention.KindAsk ||
 		a.ToChief || a.Status != attention.Answered || a.AskedSession == "" || a.AskedSession != key {
 		return saySo{}, true, chiefReleaseAnswerNotChained

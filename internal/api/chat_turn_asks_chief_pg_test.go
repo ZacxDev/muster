@@ -22,7 +22,7 @@ import (
 // chat draws it even when the call's stored result names nothing
 // (chiefAskedSession; chat_turn_asks.go chiefHeldAsk), over a real Postgres.
 // A gateway-route chief's results are stored EMPTY: its page share's and its
-// task's cards, filed with no chat, were the pin's alone.
+// task's cards, filed with no chat, would be drawn in none.
 
 // gwSeedEmpty stores, in chat sess, a gateway chief's call of tool (args)
 // with its result stored EMPTY, then a reply line, as such a turn stores them.
@@ -43,8 +43,8 @@ func (f *askChatFixture) gwSeedEmpty(t *testing.T, sess agents.ChatSession, tool
 // TestAChiefsPageShareAndTaskCardsReachTheChatThatAsked: page_share_request
 // and task_route_attention, called by the chief in a turn of its primary,
 // file cards that name that chat; with their results stored empty, the chat
-// draws each once, at its end (after the turn's reply), and pins neither.
-// RED before chiefAskedSession: both asks named no chat and were pinned.
+// draws each once, at its end (after the turn's reply).
+// RED before chiefAskedSession: both asks named no chat.
 func TestAChiefsPageShareAndTaskCardsReachTheChatThatAsked(t *testing.T) {
 	f := newAskChatFixture(t)
 	ctx := f.in(f.primary)
@@ -85,16 +85,12 @@ func TestAChiefsPageShareAndTaskCardsReachTheChatThatAsked(t *testing.T) {
 	f.gwSeedEmpty(t, f.primary, "call_gw_task", "muster_task_route_attention", ccJSON(t, map[string]any{"task_id": n.ID, "note": "which sensor?"}), "Marker task: the kiln task needs you.")
 
 	page := f.chat(t, f.primary, true)
-	pin := ccPin(page)
 	slot, reply := strings.Index(page, `id="`+ui.TurnAsksID+`"`), strings.Index(page, "Marker task: the kiln task needs you.")
 	for _, id := range []int64{share.ID, routed.ID} {
 		row := `data-ask-card-row="` + strconv.FormatInt(id, 10) + `"`
 		at := strings.Index(page, row)
 		if strings.Count(page, row) != 1 || reply < 0 || slot < reply || at < slot {
 			t.Errorf("ask %d is not drawn once at the chat's end (reply %d, slot %d, card %d):\n%s", id, reply, slot, at, page)
-		}
-		if strings.Contains(pin, row) {
-			t.Errorf("ask %d is pinned:\n%s", id, pin)
 		}
 	}
 }
@@ -202,8 +198,10 @@ func TestTheChiefsSlotReadsInBoundedStatements(t *testing.T) {
 	// The held path places the cards as the log's own draw does, and costs
 	// no more than that draw at either size (both grow with N alike: a cost
 	// of the log's raised cards, not of the slot).
-	if held2 > log2 || held10 > log10 {
-		t.Errorf("the held path sends more statements than the log's own draw (%d > %d at N=2, %d > %d at N=10)", held2, log2, held10, log10)
+	// logDraw is given its rows and its agent; the slot reads both itself.
+	const ownReads = 2
+	if held2 > log2+ownReads || held10 > log10+ownReads {
+		t.Errorf("the held path sends more statements than the log's own draw and its own two reads (%d > %d at N=2, %d > %d at N=10)", held2, log2, held10, log10)
 	}
 	if none >= held2 {
 		t.Errorf("the path with no held card sends %d statements, not fewer than the held path's %d", none, held2)

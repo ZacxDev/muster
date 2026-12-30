@@ -226,7 +226,7 @@ for (const [label, viewport] of sizes) {
     // whole time (no reload): the question is in the chat while the turn
     // that asked it is still running (its rows not stored), and once the
     // turn's rows land it is the question card under its call — exactly one
-    // card for the ask, nothing left at the chat's end or in the pin.
+    // card for the ask, nothing left at the chat's end.
     // 🔴 AN INVARIANT GUARD, NOT REGRESSION COVERAGE: this passes on the tree
     // before the fix as well (the turn is still counted while held, and the
     // in-process result names the card). It pins the live path end to end

@@ -92,6 +92,8 @@ func (s *Server) registerConnectorRoutes(mux Mux) {
 	// The same tools over MCP (mcp.go). POST only: GET /mcp answers 405, which
 	// MCP's streamable-HTTP transport reads as "no server-initiated stream".
 	mux.HandleFunc("POST /mcp", s.requireConnectorAgent(s.handleMCP))
+	// Whether a CLI start has been given those tools (mcp_ready.go): ccd's.
+	mux.HandleFunc("GET /mcp/ready", s.requireConnectorAgent(s.handleMCPReady))
 
 	// --- the operator ---
 	mux.HandleFunc("GET /ui/connectors", s.requireSession(s.handleConnectorsContent))
