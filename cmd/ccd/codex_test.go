@@ -195,7 +195,7 @@ func TestACodexConversationGoesOnOrSaysThatItCouldNot(t *testing.T) {
 		t.Errorf("the second turn: %q %s", calls, out)
 	}
 	if p := f.param("thread/resume"); !strings.Contains(p, `"threadId":"T"`) || !strings.Contains(p, "CHECK-INSTRUCTIONS") ||
-		!strings.Contains(p, `"sandbox":"danger-full-access"`) || !strings.Contains(p, `"approvalPolicy":"never"`) || !strings.Contains(p, `"modelProvider":"muster"`) {
+		!strings.Contains(p, `"sandbox":"read-only"`) || !strings.Contains(p, `"approvalPolicy":"never"`) || !strings.Contains(p, `"modelProvider":"muster"`) {
 		t.Errorf("resumed with %s", p)
 	}
 	// Another chat has a conversation of its own.
@@ -295,18 +295,32 @@ func TestCodexIsHandedNoCredentialButTheAgentsToken(t *testing.T) {
 	}
 }
 
-// Codex may run commands only where the pod's Claude Code does without asking.
-func TestWhetherCodexMayRunCommandsIsThePodsPermissionMode(t *testing.T) {
-	for mode, want := range map[string]bool{"": false, "bypassPermissions": true} {
-		cfg, why := newCodexConfig(func(k string) string {
-			return map[string]string{envCodexBin: "sh", envConnectURL: "http://muster", envAgentToken: "t", "CCD_PERMISSION_MODE": mode}[k]
-		}, t.TempDir(), time.Minute)
-		if cfg == nil || cfg.commands != want {
-			t.Fatalf("mode %q: %+v %s", mode, cfg, why)
+// 🔴 A CHAT BESIDE CLAUDE CODE NEVER RUNS A COMMAND, whatever Claude Code may do there. A
+// container that runs Codex alone does where Claude Code would without asking.
+func TestWhereCodexMayRunCommands(t *testing.T) {
+	for mode, may := range map[string]bool{"": false, "bypassPermissions": true} {
+		env := map[string]string{envCodexBin: "sh", envConnectURL: "http://muster", envAgentToken: "t", "CCD_PERMISSION_MODE": mode}
+		cfg, why := newCodexConfig(func(k string) string { return env[k] }, t.TempDir(), time.Minute)
+		if cfg == nil {
+			t.Fatalf("mode %q: %s", mode, why)
 		}
-		s, err := codexSettings("http://muster", "/w", &codexTurn{key: "k", model: "gpt-6.2-sol"}, cfg.commands)
-		if err != nil || strings.Contains(s, "danger-full-access") != want || strings.Contains(s, "shell_tool = false") == want {
-			t.Errorf("mode %q: %v\n%s", mode, err, s)
+		for _, alone := range []bool{false, true} {
+			f := &fakeCodex{turn: []string{completedItem("T", helloItem)}}
+			c := codexPod(t, f)
+			c.srv.lanes.cxCfg.commands = cfg.commands
+			key := "k"
+			if alone {
+				key, c.srv.codexModel, c.srv.auth = codexPrimaryKey, "gpt-6.2-sol", newAuthTracker()
+				c.turnOn(context.Background(), "/v1/responses", http.Header{}, "hi")
+			} else {
+				c.turn(context.Background(), key, "hi")
+			}
+			b, _ := os.ReadFile(filepath.Join(c.root, "codex", laneID(key), "config.toml"))
+			s, start := string(b), f.param("thread/start")
+			if want := may && alone; s == "" || strings.Contains(s, `sandbox_mode = "danger-full-access"`) != want || strings.Contains(start, `"sandbox":"danger-full-access"`) != want ||
+				strings.Contains(s, "shell_tool = false\nunified_exec = false\nview_image = false") == want || strings.Contains(start, "cannot run commands") == want {
+				t.Errorf("mode %q, alone %v: %s\n%s", mode, alone, start, s)
+			}
 		}
 	}
 	if cfg, why := newCodexConfig(func(k string) string {

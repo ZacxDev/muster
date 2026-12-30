@@ -91,12 +91,18 @@ func (s *Server) podCardOptions(ctx context.Context) (labels []string, values ma
 }
 
 // podCardNext is what the chief is told once the card is raised.
-const podCardNext = "muster asked your owner which model to run this with, on a card it built from the models this " +
+func (s *Server) podCardNext(ctx context.Context) string {
+	codex := ""
+	if s.codexTaskRefusal(callerID(ctx)) == "" {
+		codex = ", or pod/claude-code with model " + openaiprice.DefaultModel + " for Codex"
+	}
+	return podCardNextWords + codex + ". Do not choose one yourself, and do not offer other models."
+}
+
+const podCardNextWords = "muster asked your owner which model to run this with, on a card it built from the models this " +
 	"deployment offers. When their answer arrives, call agent_dispatch again with the same request_key, the same " +
 	"arguments, and the target and model they chose: pod/gateway with model set to the OpenRouter id they chose or typed, " +
-	"or pod/claude-code with model " + agents.ClaudePoolDispatchModel + " for " + agents.ClaudePoolDispatchLabel +
-	", or pod/claude-code with model " + openaiprice.DefaultModel + " for Codex" +
-	". Do not choose one yourself, and do not offer other models."
+	"or pod/claude-code with model " + agents.ClaudePoolDispatchModel + " for " + agents.ClaudePoolDispatchLabel
 
 // toolPodModelCard is agent_dispatch with no target and a request_key, on a
 // person's chief (the caller, toolAgentDispatch, decided that): the pod model
@@ -145,7 +151,7 @@ func (s *Server) toolPodModelCard(ctx context.Context, a agents.Agent, in agentD
 	// The same call again while its card waits: a replay.
 	if comp := s.completeHeld(ctx, in, nil, []string{blankPodModel}, "", prompt); comp.replay {
 		out := map[string]any{"held": true, "replayed": true, ui.OwnerCardAskIDKey: comp.detail.AskID,
-			"blanks": comp.detail.Blanks, "next": podCardNext}
+			"blanks": comp.detail.Blanks, "next": s.podCardNext(ctx)}
 		if b := s.chiefBudgetNow(ctx); b != nil {
 			out["budget"] = b
 		}

@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -34,11 +35,11 @@ import (
 // turn's process goes on with it: nothing idles between turns, nothing has to be stopped to
 // make room, and a pod restart loses nothing.
 //
-// 🔴 THE CONTAINER IS THE SANDBOX, AND CODEX MAY DO THERE WHAT CLAUDE CODE MAY. Its own
-// sandbox needs user namespaces, which a locked-down pod has not, and here it has nobody to
-// ask. So it runs commands and changes files only in a pod whose Claude Code does so
-// without asking (CCD_PERMISSION_MODE, podagent.EnvPermissionMode). In any other pod (the
-// Compose chief's) it has muster's tools and nothing else: no shell, and a patch is refused.
+// 🔴 A CHAT BESIDE CLAUDE CODE HAS MUSTER'S TOOLS AND NOTHING ELSE: no shell, and a patch is refused, whatever the
+// pod lets Claude Code do. muster's tools that act for the owner wait for their confirmation
+// when a Codex chat calls them, and muster knows such a call by the header Codex sends. The
+// token beside it is the pod's one token, which the Claude Code CLIs have too, so a shell
+// under the same user could read it from any of them and call without the header.
 //
 // 🔴 WHAT CODEX IS TOLD IS CCD'S ALONE (codexConfig), written before every turn. Its one
 // model provider is muster's LLM proxy and its one MCP server is muster. The directory it
@@ -49,7 +50,11 @@ import (
 // TWO KINDS OF CONTAINER run it. In a chief's, beside its Claude Code CLIs, each Codex chat
 // comes on its own path. In one that was started to run Codex and nothing else (CCD_CODEX_MODEL:
 // an agent started for a task, an officer's instance), no Claude Code is started and every
-// turn is Codex's, on the ordinary path (codexContainerTurn).
+// turn is Codex's, on the ordinary path (codexContainerTurn). There muster knows it by its
+// own record, whatever a call says, so it may run commands and change files where Claude Code
+// would do so without asking (CCD_PERMISSION_MODE); Codex has nobody to ask, so in any other it
+// may not. Its own sandbox needs user namespaces, which a locked-down pod has not: the
+// container is the sandbox, as it is Claude Code's.
 // ---------------------------------------------------------------------------
 
 // envCodexModel is podagent.EnvCodexModel: the container runs Codex, on this model.
@@ -94,7 +99,8 @@ type codexProc struct {
 type codexConfig struct {
 	bin, connectURL, token string
 	dataDir                string
-	// commands: it may run commands and change files (the header's rule).
+	// commands: a container that runs Codex alone may run commands and change files (the
+	// header's rule). 🔴 Never a chat beside Claude Code (runCodexTurn).
 	commands bool
 	// instructions is the agent's instructions file, as Claude Code reads it.
 	instructions              string
@@ -155,12 +161,63 @@ func launchCodex(bin, dir string, env []string, errOut io.Writer) (*codexProc, e
 			case <-done:
 			case <-time.After(3 * time.Second):
 			}
-			// Whatever it left running goes with it.
+			// What it left running goes with it, also what has a session of its own.
 			_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 			<-done
+			killCodexLeftovers(procRoot, env)
 			r.Close()
 		})
 	}}, nil
+}
+
+// clearCodexHome leaves of home what holds the conversation, and nothing else: Codex reads
+// instructions, skills and rules there too, which a command run for another chat of the same
+// container could have written.
+func clearCodexHome(home string) error {
+	ents, err := os.ReadDir(home)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	for _, e := range ents {
+		switch n := e.Name(); {
+		case n == codexThreadFile, n == "sessions", n == "thread-writer-locks", n == "installation_id", n == ".sandbox_migration":
+		case strings.HasSuffix(n, ".sqlite"), strings.HasSuffix(n, ".sqlite-wal"), strings.HasSuffix(n, ".sqlite-shm"):
+		default:
+			if err := os.RemoveAll(filepath.Join(home, n)); err != nil {
+				return err
+			}
+		}
+	}
+	return os.MkdirAll(filepath.Join(home, "tmp"), 0o700)
+}
+
+// killCodexLeftovers ends every process started with env's CODEX_HOME, which is one
+// session's: a command keeps it however it detaches itself. ⚠ Not one that took it out of
+// its own environment.
+func killCodexLeftovers(root string, env []string) {
+	i := slices.IndexFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "CODEX_HOME=") })
+	if i < 0 {
+		return
+	}
+	// Again while there were any: one may have started another meanwhile.
+	for range 5 {
+		found := false
+		ents, _ := os.ReadDir(root)
+		for _, d := range ents {
+			pid, err := strconv.Atoi(d.Name())
+			if err != nil || pid <= 1 || pid == os.Getpid() {
+				continue
+			}
+			b, err := os.ReadFile(filepath.Join(root, d.Name(), "environ"))
+			if err == nil && slices.Contains(strings.Split(string(b), "\x00"), env[i]) {
+				found = syscall.Kill(pid, syscall.SIGKILL) == nil || found
+			}
+		}
+		if !found {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 // codexTurn is a turn that is running, by lane id in lanes.cx.
@@ -242,20 +299,21 @@ func codexSandbox(commands bool) string {
 
 // codexInstructions are the session's: who it is, then the agent's own text.
 func codexInstructions(claudeText string, agent, commands bool) string {
-	who, how := "one of your owner's chief side sessions", "This is a recon session: read and investigate freely; for a write (a task "+
-		"change, a route, a dispatch), propose it and hand over to your owner rather than doing it unasked."
+	who, how := "one of your owner's chief side sessions", "This is a recon session: for a write (a task change, a route, a dispatch), propose it "+
+		"and hand over to your owner rather than doing it unasked."
 	if agent {
 		who, how = "an agent your owner runs in one of muster's containers", "Nobody is watching this container. Finish what you were asked "+
 			"to do; if a decision is your owner's, ask it with muster's tools."
 	}
-	if !commands {
-		how += " You cannot run commands or change files here, only call muster's tools."
+	if commands {
+		how += " If the directory you work in has an AGENTS.md or a CLAUDE.md, read it before you change anything there."
+	} else {
+		how += " You cannot run commands or read or change files here, only call muster's tools."
 	}
 	return "# This session\n\n" +
 		"You are " + who + ", running in Codex (not Claude Code). muster's tools are your `muster` MCP " +
 		"server's; the instructions below call them `mcp__muster__<tool>`. Claude Code features they mention (subagents, its todo " +
-		"list, slash commands) may not exist here. If the directory you work in has an AGENTS.md or a CLAUDE.md, read it before you " +
-		"change anything there. A tool that acts for your owner answers `awaiting_owner_confirmation`: it runs when they confirm it, " +
+		"list, slash commands) may not exist here. A tool that acts for your owner answers `awaiting_owner_confirmation`: it runs when they confirm it, " +
 		"so say that it waits and do not call it again.\n\n" + how + "\n\n---\n\n" + claudeText
 }
 
@@ -513,10 +571,11 @@ func (l *lanes) runCodexTurn(ctx context.Context, t *codexTurn, prompt string, a
 		return ocTurnResult{}, &failure{Status: http.StatusInternalServerError, Type: typ, Message: "Codex session: " + err.Error()}
 	}
 	home := filepath.Join(c.dataDir, laneID(t.key))
-	if err := os.MkdirAll(filepath.Join(home, "tmp"), 0o700); err != nil {
+	if err := clearCodexHome(home); err != nil {
 		return internal(failNotReady, err)
 	}
-	cfg, err := codexSettings(c.connectURL, l.workspace, t, c.commands)
+	commands := t.agent && c.commands
+	cfg, err := codexSettings(c.connectURL, l.workspace, t, commands)
 	if err != nil {
 		return internal(failMCPConfig, err)
 	}
@@ -572,7 +631,7 @@ func (l *lanes) runCodexTurn(ctx context.Context, t *codexTurn, prompt string, a
 	}
 	var res ocTurnResult
 	thread, lost, err := openCodexThread(sctx, rpc, home, map[string]any{"cwd": l.workspace, "model": t.model, "modelProvider": "muster",
-		"approvalPolicy": "never", "sandbox": codexSandbox(c.commands), "developerInstructions": codexInstructions(string(instr), t.agent, c.commands)})
+		"approvalPolicy": "never", "sandbox": codexSandbox(commands), "developerInstructions": codexInstructions(string(instr), t.agent, commands)})
 	if err != nil {
 		return starting(err)
 	}

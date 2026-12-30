@@ -11,6 +11,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/codexspend"
+	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/openaiprice"
 )
@@ -36,8 +37,8 @@ func TestAContainerThatRunsCodexIsKnownByMustersOwnRecord(t *testing.T) {
 			t.Errorf("named %q: %d %s", session, st, out)
 		}
 	}
-	if !slices.Equal(r.held, []string{"calm-heron calm-heron/primary gpt-6.1-terra", "calm-heron calm-heron/ gpt-6.1-terra", "calm-heron calm-heron/" + keyClaudeSide + " gpt-6.1-terra"}) {
-		t.Errorf("held for %q", r.held)
+	if !slices.Equal(r.held, []string{"calm-heron agent:77 gpt-6.1-terra", "calm-heron agent:77 gpt-6.1-terra", "calm-heron agent:77 gpt-6.1-terra"}) {
+		t.Errorf("a name the container gives has a limit of its own: held for %q", r.held)
 	}
 	// It is on no Claude account: a refusal of OpenAI's cools none.
 	if !r.s.NoClaudeAccount(context.Background(), a) || r.s.NoClaudeAccount(context.Background(), chiefRowByID(t, 10)) {
@@ -57,6 +58,71 @@ func TestAContainerThatRunsCodexIsKnownByMustersOwnRecord(t *testing.T) {
 	r.ag.rows[len(r.ag.rows)-1].OwnerID = 2
 	if st, out := r.ask(t, tokCodexTask, "primary"); st != http.StatusBadRequest || !strings.Contains(out, "admin's agents only") {
 		t.Errorf("another owner's: %d %s", st, out)
+	}
+}
+
+// What the chief is told of starting an agent names Codex only where one may be started.
+func TestTheChiefIsToldOfCodexOnlyWhereItIsOffered(t *testing.T) {
+	r := newCodexRig(t, false, nil)
+	says := func(ctx context.Context) (when, next bool) {
+		return strings.Contains(r.s.dispatchTargetWhen(ctx, "pod/claude-code"), "Codex"), strings.Contains(r.s.podCardNext(ctx), "Codex")
+	}
+	r.s.codex.tasks = true
+	if when, next := says(chiefHostAs(1)); !when || !next {
+		t.Errorf("offered: %v %v", when, next)
+	}
+	if when, next := says(chiefHostAs(2)); when || next {
+		t.Errorf("a member's chief, which is not: %v %v", when, next)
+	}
+	r.s.codex.tasks = false
+	if when, next := says(chiefHostAs(1)); when || next {
+		t.Errorf("where agents ask before a command: %v %v", when, next)
+	}
+	r.s.codex = nil
+	if when, next := says(chiefHostAs(1)); when || next {
+		t.Errorf("off: %v %v", when, next)
+	}
+}
+
+// trackerNotes is one task, of an outside tracker's or of muster's own, that takes writes.
+type trackerNotes struct{ refFlipNotes }
+
+func (trackerNotes) AddComment(_ context.Context, c notes.Comment) (notes.Comment, error) { return c, nil }
+
+func (n trackerNotes) SetStatus(ctx context.Context, id int64, status string) (notes.Note, error) {
+	out, err := n.Get(ctx, id)
+	out.Status = status
+	return out, err
+}
+
+// 🔴 NOR IS THE TAP SKIPPED OVER THE API: an agent that runs Codex reports on a task of
+// muster's own there, and not on an outside tracker's, whose tool waits for its owner.
+func TestACodexAgentWritesToNoOutsideTrackerOverTheAPI(t *testing.T) {
+	r := newCodexRig(t, false, nil)
+	const task = 41
+	id := int64(task)
+	r.withTaskAgent()
+	codex := &r.ag.rows[len(r.ag.rows)-1]
+	codex.NoteID = &id
+	claude := *codex
+	claude.ID, claude.Model, claude.HooksToken = 78, "opus", "tok-claude-task-agent"
+	r.ag.rows = append(r.ag.rows, claude)
+	call := func(tok string, reference bool, method, path, body string) (int, string) {
+		var enqueued, added int
+		r.s.ext.Notes = trackerNotes{refFlipNotes{ref: reference, enqueued: &enqueued, added: &added}}
+		w := serveCall(t, r.h, method, path, strings.NewReader(body), map[string]string{"X-Muster-Token": tok})
+		return w.Code, w.Body.String()
+	}
+	for _, c := range [][3]string{{http.MethodPost, "/agent/task/comment", `{"body":"done"}`}, {http.MethodPatch, "/agent/task/status", `{"status":"in_progress"}`}} {
+		if st, out := call(tokCodexTask, true, c[0], c[1], c[2]); st != http.StatusForbidden || !strings.Contains(out, "task_comment") {
+			t.Errorf("%s of an outside task from Codex: %d %s", c[1], st, out)
+		}
+		if st, out := call(tokCodexTask, false, c[0], c[1], c[2]); st >= 300 {
+			t.Errorf("%s of muster's own from Codex: %d %s", c[1], st, out)
+		}
+		if st, out := call("tok-claude-task-agent", true, c[0], c[1], c[2]); st != http.StatusAccepted {
+			t.Errorf("%s of an outside task from Claude Code, unchanged: %d %s", c[1], st, out)
+		}
 	}
 }
 

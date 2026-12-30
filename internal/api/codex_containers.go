@@ -37,12 +37,11 @@ import (
 // runs in Codex, and has a model with a price. A Claude Code container's token opens
 // neither.
 //
-// ⚠ IN A CHIEF'S CONTAINER THE HEADER IS THE CONTAINER'S WORD. Its chats share it and
-// its token, so a program there can name another Codex chat of the same agent (which
-// spends within the same limits), or name none at the tool door and be taken for the
-// Claude Code session beside it, which needs no tap. ccd keeps the token out of the
-// commands Codex runs; a command that goes looking for it finds it, as one of Claude
-// Code's does.
+// ⚠ IN A CHIEF'S CONTAINER THE HEADER IS THE CONTAINER'S WORD. Its chats share it and its
+// token, so a program there that has the token could name none at the tool door and be taken
+// for the Claude Code session beside it, which needs no tap. So a Codex chat there runs no
+// program: it has muster's tools and nothing else (cmd/ccd/codex.go; ccd codex-check proves
+// it on the real binary).
 // ---------------------------------------------------------------------------
 
 // LLMResponsesRoute is the model door of a container's Codex.
@@ -175,8 +174,10 @@ func (s *Server) codexSession(ctx context.Context, a agents.Agent, key string) (
 	if why := s.codexRefusal(agentOwnerID(a)); why != "" {
 		return sess, m, "not_offered", why
 	}
+	// 🔴 ONE LIMIT FOR THE WHOLE CONTAINER, on the agent's own id: a name it gives, key,
+	// would be a fresh limit for each name it makes up.
 	if m, whole := openaiprice.Lookup(s.codexAgentModel(a)); whole {
-		return agents.ChatSession{AgentID: a.ID, SessionKey: clipKey(a.Name + "/" + key), Runtime: agents.SessionRuntimeCodex, Model: m.ID}, m, "", ""
+		return agents.ChatSession{AgentID: a.ID, SessionKey: fmt.Sprintf("agent:%d", a.ID), Runtime: agents.SessionRuntimeCodex, Model: m.ID}, m, "", ""
 	}
 	switch {
 	case key == "" || len(key) > chiefSessionMaxKeyLen || !ok:
@@ -249,14 +250,6 @@ func (s *Server) codexSpendRefusal(ctx context.Context, sess agents.ChatSession)
 var containerNoTapTools = map[string]bool{
 	"connectors_list": true, "connector_request": true, "connector_status": true, postgresQueryToolName: true, internalHTTPToolName: true,
 	"browser_flow_request": true, "browser_flow_status": true,
-}
-
-// clipKey is key within what a session key may be.
-func clipKey(key string) string {
-	if len(key) > chiefSessionMaxKeyLen {
-		key = key[:chiefSessionMaxKeyLen]
-	}
-	return key
 }
 
 // containerTapAsks is what the card of a container's Codex says tool name asks to do, and

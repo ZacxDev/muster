@@ -317,13 +317,16 @@ var rawPodTargetRE = regexp.MustCompile(`^pod/[a-z-]+$`)
 
 // dispatchTargetWhen is when a pod target is the one, in the mapping the
 // tool's description states.
-func dispatchTargetWhen(target string) string {
+func (s *Server) dispatchTargetWhen(ctx context.Context, target string) string {
 	switch target {
 	case "pod/claude-code":
+		codex := ""
+		if s.codexTaskRefusal(callerID(ctx)) == "" {
+			codex = ". Or your owner said Codex: pass " + openaiprice.DefaultModel + ", or the OpenAI model they named; it is billed by use"
+		}
 		return "your owner said Claude, or named a Claude model; pass the Claude model they named as model (" +
 			strings.Join(append(slices.Clone(agents.ClaudeCodeModels), agents.ClaudePoolDispatchModel), ", ") +
-			"; " + agents.ClaudePoolDispatchModel + " is Claude Opus 5.5), or no model for the account's default. Or your owner said Codex: pass " +
-			openaiprice.DefaultModel + ", or the OpenAI model they named; it is billed by use, and muster says if it is off"
+			"; " + agents.ClaudePoolDispatchModel + " is Claude Opus 5.5), or no model for the account's default" + codex
 	case "pod/gateway":
 		return "your owner named any other model; pass it as model: its OpenRouter model id or name; muster resolves it"
 	}
@@ -344,7 +347,7 @@ func (s *Server) dispatchTargetsNow(ctx context.Context) dispatchTargets {
 		}
 		if t := plugins.PodTarget(kind); podTargetRE.MatchString(t) {
 			out.Pods = append(out.Pods, t)
-			out.Choices = append(out.Choices, dispatchChoice{Target: t, Label: dispatchTargetLabel(t), When: dispatchTargetWhen(t)})
+			out.Choices = append(out.Choices, dispatchChoice{Target: t, Label: dispatchTargetLabel(t), When: s.dispatchTargetWhen(ctx, t)})
 		}
 	}
 	// The owner's hosts that can spawn NOW (hostSpawnable): the same predicate

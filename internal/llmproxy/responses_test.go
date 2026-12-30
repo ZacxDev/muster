@@ -74,6 +74,9 @@ type responsesRig struct {
 	mu     sync.Mutex
 	bodies []map[string]any
 	heads  []http.Header
+	// count answers a question for a request's size: 0, as a server that has no such answer.
+	count  int64
+	counts []map[string]any
 }
 
 // newResponsesRig is a proxy between a client and a stand-in OpenAI that answers with h.
@@ -84,6 +87,18 @@ func newResponsesRig(t *testing.T, budget float64, h http.HandlerFunc) *response
 		b, _ := io.ReadAll(q.Body)
 		var m map[string]any
 		_ = json.Unmarshal(b, &m)
+		if q.URL.Path == "/v1/responses/input_tokens" {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			r.counts = append(r.counts, m)
+			if r.count == 0 {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w, `{"error":{"message":"no such path, `+fakeKey+`"}}`)
+				return
+			}
+			_, _ = fmt.Fprintf(w, `{"object":"response.input_tokens","input_tokens":%d}`, r.count)
+			return
+		}
 		r.mu.Lock()
 		r.bodies, r.heads = append(r.bodies, m), append(r.heads, q.Header.Clone())
 		r.mu.Unlock()
@@ -353,6 +368,43 @@ func TestWhatThePriceDoesNotCoverIsNotSent(t *testing.T) {
 		if st, out := r.post(t, body); st != 400 || !strings.Contains(out, "nothing was sent") || len(r.bodies) != 0 || r.led.next != 0 {
 			t.Errorf("%s: %d %s (sent %d, held %d)", name, st, out, len(r.bodies), r.led.next)
 		}
+	}
+}
+
+// 🔴 WHAT IS HELD IS WHAT OPENAI COUNTS, and a token for every byte when it does not say.
+func TestALongRequestHoldsWhatOpenAICountsItToBe(t *testing.T) {
+	body := `{"stream":true,"instructions":"i","prompt_cache_key":"k","reasoning":{"effort":"high"},"input":"` + strings.Repeat("four", 100_000) + `"}`
+	for _, tc := range []struct {
+		count int64
+		held  float64
+	}{
+		{100_000, (100_000 + 2_000) * 2.50 / 1e6},
+		{300_000, (300_000 + 2_000) * 5.00 / 1e6}, // over the line where the whole request costs double
+		{5_000_000, 922_000 * 5.00 / 1e6},
+	} {
+		r := newResponsesRig(t, 100, func(w http.ResponseWriter, _ *http.Request) { writeEvents(w, ended("completed", "")) })
+		r.count = tc.count
+		if st, out := r.post(t, body); st != 200 {
+			t.Fatalf("%d %s", st, out)
+		}
+		if got := r.led.lastHold.InputUSD; math.Abs(got-tc.held) > 1e-9 {
+			t.Errorf("counted %d: held $%v for its input, want $%v", tc.count, got, tc.held)
+		}
+		// It counts what is sent: the same input and settings, on the same model.
+		if len(r.counts) != 1 || r.counts[0]["model"] != "gpt-6.2-sol" || r.counts[0]["input"] != r.bodies[0]["input"] ||
+			r.counts[0]["instructions"] != "i" || r.counts[0]["reasoning"] == nil || r.counts[0]["max_output_tokens"] != nil {
+			t.Errorf("asked to count %.300v", r.counts)
+		}
+	}
+	r := newResponsesRig(t, 100, func(w http.ResponseWriter, _ *http.Request) { writeEvents(w, ended("completed", "")) })
+	if st, out := r.post(t, body); st != 200 {
+		t.Fatalf("%d %s", st, out)
+	}
+	if got := r.led.lastHold.InputUSD; got < 400_000*5.00/1e6 || got > 403_000*5.00/1e6 {
+		t.Errorf("not counted: held $%v for 400 kB", got)
+	}
+	if strings.Contains(r.logs.String(), fakeKey) {
+		t.Errorf("the key is in the log: %s", r.logs)
 	}
 }
 

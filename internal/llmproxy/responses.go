@@ -22,7 +22,7 @@ import (
 // OPENAI'S RESPONSES API, FOR A CONTAINER'S CODEX (docs/codex-containers.md).
 //
 // Codex in a container calls POST /llm/v1/responses with its container's own muster
-// token. The door (internal/api codex_llm.go) decides who may, on which model; this
+// token. The door (internal/api codex_containers.go) decides who may, on which model; this
 // proxies the request with muster's OpenAI key, which exists nowhere else.
 //
 // 🔴 THE API REPORTS TOKENS, NEVER DOLLARS, so what muster books is its own price table
@@ -40,7 +40,8 @@ import (
 //
 // 🔴 HOLD, SEND, SETTLE. Before it is sent, a request holds the most it can cost
 // (openaiprice.MostInputUSD on its size, max_output_tokens on its answer) against the
-// budget. Then it is settled at what it cost, or, whenever that is not known (cancelled,
+// budget. Its size is what OpenAI counts it to be (countInput); when that cannot be had, a
+// token for every byte, which is several times too many and never too few. Then it is settled at what it cost, or, whenever that is not known (cancelled,
 // broken off, timed out, an answer with no usage), at the WHOLE hold: what is booked is
 // never below what OpenAI may charge. Only a request that never reached OpenAI, or that it
 // refused (4xx), settles at nothing.
@@ -51,11 +52,15 @@ import (
 const (
 	OpenAIUpstream = "https://api.openai.com/v1"
 	ResponsesPath  = "/responses"
+	// ResponsesCountPath says how many tokens a request's input is, and runs no model.
+	ResponsesCountPath = ResponsesPath + "/input_tokens"
 )
 
 const (
 	// responsesTimeout ends a request that OpenAI neither finishes nor fails.
 	responsesTimeout = 30 * time.Minute
+	// responsesCountTimeout is how long a count may keep the request itself waiting.
+	responsesCountTimeout = 10 * time.Second
 	// responsesMaxEvent bounds one event: the last one carries the whole answer.
 	responsesMaxEvent = 32 << 20
 	// responsesOverheadTokens is what the API may add to a request's own input.
@@ -181,6 +186,51 @@ func redactOpenAI(b []byte, key string) []byte {
 	return openAIKeyish.ReplaceAll(redactError(b, key), []byte("[redacted]"))
 }
 
+func setResponsesHeaders(up, r *http.Request, key string) {
+	for _, h := range responsesHeaders {
+		if v := r.Header.Get(h); v != "" {
+			up.Header.Set(h, v)
+		}
+	}
+	up.Header.Set("Content-Type", "application/json")
+	up.Header.Set("Accept-Encoding", "identity")
+	up.Header.Set("Authorization", "Bearer "+key)
+}
+
+// countInput is how many tokens OpenAI counts req's input to be: "the exact count the model
+// will receive" (developers.openai.com/api/docs/guides/token-counting).
+func (p *Proxy) countInput(r *http.Request, c ResponsesCaller, req openaireq.Request) (int64, error) {
+	body, err := req.EncodeCount(c.Model.ID)
+	if err != nil {
+		return 0, err
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), responsesCountTimeout)
+	defer cancel()
+	up, err := http.NewRequestWithContext(ctx, http.MethodPost, p.upstream+ResponsesCountPath, bytes.NewReader(body))
+	if err != nil {
+		return 0, err
+	}
+	setResponsesHeaders(up, r, c.Key)
+	up.Header.Set("Accept", "application/json")
+	resp, err := p.http.Do(up)
+	if err != nil {
+		return 0, err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodyBytes))
+	if err != nil {
+		return 0, err
+	}
+	var n struct {
+		Object string `json:"object"`
+		Tokens int64  `json:"input_tokens"`
+	}
+	if resp.StatusCode != http.StatusOK || json.Unmarshal(b, &n) != nil || n.Object != "response.input_tokens" || n.Tokens <= 0 {
+		return 0, fmt.Errorf("HTTP %d: %s", resp.StatusCode, upstreamError(b, c.Key))
+	}
+	return n.Tokens, nil
+}
+
 // ServeResponses proxies one POST /llm/v1/responses for c.
 func (p *Proxy) ServeResponses(w http.ResponseWriter, r *http.Request, c ResponsesCaller) {
 	start := p.now()
@@ -220,7 +270,13 @@ func (p *Proxy) ServeResponses(w http.ResponseWriter, r *http.Request, c Respons
 	}
 	// 🔴 A TOKEN IS AT LEAST A BYTE, so a request's bytes, and the most an image can be,
 	// are the most tokens it can have. The API takes none longer than MaxInputTokens.
-	input := min(int64(len(body))+req.Images*openaiprice.MaxImageTokens+responsesOverheadTokens, openaiprice.MaxInputTokens)
+	size, err := p.countInput(r, c, req)
+	if err != nil {
+		p.log.Printf("llm proxy: %s agent=%q: OpenAI did not count a request, so a token is held for every byte of it: %s",
+			c.Label, c.AgentName, redactOpenAI([]byte(err.Error()), c.Key))
+		size = int64(len(body)) + req.Images*openaiprice.MaxImageTokens
+	}
+	input := min(size+responsesOverheadTokens, openaiprice.MaxInputTokens)
 	hold, err := c.Ledger.Hold(r.Context(), ResponsesAsk{Day: Day(start), Model: c.Model.ID, InputUSD: c.Model.MostInputUSD(input),
 		USDPerOutput: c.Model.MostOutputUSD(input), MaxOutput: ResponsesMaxOutput})
 	if err != nil {
@@ -268,14 +324,7 @@ func (p *Proxy) ServeResponses(w http.ResponseWriter, r *http.Request, c Respons
 		RefuseResponses(w, http.StatusBadGateway, "OpenAI could not be reached")
 		return
 	}
-	for _, h := range responsesHeaders {
-		if v := r.Header.Get(h); v != "" {
-			up.Header.Set(h, v)
-		}
-	}
-	up.Header.Set("Content-Type", "application/json")
-	up.Header.Set("Accept-Encoding", "identity")
-	up.Header.Set("Authorization", "Bearer "+c.Key)
+	setResponsesHeaders(up, r, c.Key)
 	resp, err := p.http.Do(up)
 	if err != nil {
 		if !sent.Load() {

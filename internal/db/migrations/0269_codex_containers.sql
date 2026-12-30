@@ -29,10 +29,16 @@
 -- Must apply after its predecessor (the contiguity test refuses a gap).
 -- 🔴 RENUMBER IT (and db.codexContainersMigrationVersion) if main takes 0269 first.
 --
--- ROLLBACK (after rolling the image back; an older image never reads the table, and
--- refuses nothing about a 'codex' chat but cannot run it):
---   DELETE FROM public.chat_sessions WHERE runtime = 'codex';
---   (then 0184's ALTER TABLE statements, to put its CHECK back)
+-- 🔴 ROLLBACK: THE CODEX CHATS GO BEFORE THE IMAGE DOES. An older image does not know the
+-- runtime and does not refuse it: it sends what is written in such a chat, or to it, to the
+-- chief's PRIMARY Claude Code conversation. Nothing here can make it refuse, since it reads
+-- a chat's row and runs the turn with no check of the runtime.
+--   1. Switch it off (unset MUSTER_CODEX_CONTAINERS) and restart, so no new one is opened.
+--   2. DELETE FROM public.chat_sessions WHERE runtime = 'codex';
+--   3. 0184's ALTER TABLE statements, to put its CHECK back: from here no such row can be
+--      written, by any image.
+--   4. Roll the image back.
+-- The rest can wait; an older image never reads it:
 --   DROP TABLE IF EXISTS public.codex_llm_requests;
 --   DROP FUNCTION IF EXISTS public.codex_llm_requests_only_grow();
 --   DELETE FROM schema_migrations WHERE version = 269;

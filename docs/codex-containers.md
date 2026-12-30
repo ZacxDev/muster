@@ -44,7 +44,14 @@ admin's chief, officers and agents are offered it: the key is theirs.
   model to run. In the API it is `POST /api/agents` with `"kind": "claude-code"` and
   `"model": "gpt-6.2-sol"`, or another model from the table below.
 
-Each keeps its model. Claude Code stays the default everywhere.
+Each keeps its model. Claude Code stays the default everywhere. The chief's primary chat cannot
+be put on Codex.
+
+**Going back to a version of muster from before this feature:** turn it off, then delete the
+Codex chats, then go back. The older version does not know them, and would hand what is
+written in one to the chief's primary Claude Code chat. The statements are at the top of
+`internal/db/migrations/0269_codex_containers.sql`, and of `0270_codex_container_agents.sql` for
+agents and officers.
 
 ## What it costs, and the limits
 
@@ -54,7 +61,9 @@ Each keeps its model. Claude Code stays the default everywhere.
 | `MUSTER_CODEX_CHAT_USD` | none | the most one conversation may ever spend: a chat's, or an agent's for its task. An officer goes by the day's limit alone |
 
 At a limit nothing is sent. A chat shows a card, an officer is not woken for new work, and an
-agent's turn ends saying so.
+agent's turn ends saying so. Close to one, a message can be refused with some money left: muster
+first sets aside the most that message could cost, and the refusal says how much that is and
+how much is left.
 
 OpenAI reports how many tokens a request used and not what it cost, so muster counts the
 money from [OpenAI's published prices](https://developers.openai.com/api/docs/pricing), in US
@@ -78,7 +87,10 @@ an ordinary chat stays under that.
 - **A model that is not in this table is never run.** The table is
   `internal/openaiprice`; a new model needs a release of muster.
 - **Before a request is sent, the most it can cost is set aside**, so several chats at once
-  cannot pass the limit together. Afterwards it is replaced by what the request did cost.
+  cannot pass the limit together. Afterwards it is replaced by what the request did cost. How
+  much there is to read is [OpenAI's own count](https://developers.openai.com/api/docs/guides/token-counting),
+  asked for just before; where it gives none, muster counts a token for every byte, which is
+  several times too many and never too few. The rest is the longest answer the request may get.
 - **When that is not known** (you stopped the turn, the connection broke, muster restarted)
   the whole amount set aside is counted. A day with many stopped turns therefore counts more
   than OpenAI charges, never less.
@@ -93,31 +105,38 @@ restarts, renames or lends something waits for your confirmation on your phone, 
 passkey. Reading, and asking you a question, need none. An officer's own tools need none
 either: each that reaches further already waits for you. Claude Code is unchanged.
 
-In its container it may do what Claude Code there may do, and no more. Where Claude Code runs
-commands without asking (a chief on Kubernetes, an officer, an agent where you turned that
-on), so does Codex. Where it would have to ask (the Compose chief), Codex has nobody to ask,
-so it cannot run commands or change files at all, only use muster's tools.
+**In a chat with the chief it has muster's tools and nothing else**: it cannot run commands, or
+read or change files, in the container, also where Claude Code there can. A command could find
+the container's muster token and use it as the Claude Code chat beside it, which is not asked
+for your confirmation.
+
+**An officer or an agent has a container to itself.** muster knows it runs Codex by its own
+record, whatever a call from there says or leaves out. So it may run commands there where
+Claude Code would without asking (an officer, an agent where you turned that on).
 
 ### How it differs from Claude Code beside it
 
 | | Claude Code | Codex |
 |---|---|---|
 | the model's credential in the container | a Claude account's token, unless it is on a key of muster's | none of OpenAI's, ever. A container that runs Codex alone has no Claude token either |
-| muster's own token, and the files and network of the container | yes | the same. In the chief's container a command Codex runs is not given the token, but can read it where Claude Code's can; in one that runs Codex alone it is, for git and `gh` |
+| commands, and the files and network of the container | yes, as its setup allows | in a chat with the chief none; in a container that runs Codex alone the same, muster's own token included, for git and `gh` |
 | its own sandbox | none | none: it needs what a locked-down pod does not allow |
 | muster's tools that act for you | run at once | wait for your confirmation |
 | other MCP servers | those the image and the chief's setup register | muster's only |
 | a repository's own settings | `.claude/` applies | `.codex/` does not: no provider, server, hook or approval of its own. Its skills do, as Claude Code's do |
-| `AGENTS.md`, `CLAUDE.md` | read by itself | told to read them |
+| `AGENTS.md`, `CLAUDE.md` in a repository | read by itself | where it can read files, it is told to read them |
 | web search, image generation, plugins, apps | Claude Code's own | off |
 | something left running after a turn | goes on | is ended with the turn |
 | a terminal in the browser | yes | no |
 
-⚠ In the chief's container only: every chat of one chief shares a container and its token. A program in there that goes
-looking for the token can call muster's tools as the Claude Code chat beside it, and skip the
-confirmation above. The confirmation is for a Codex that follows its instructions; it is not a
-wall between two chats in one container. An officer or an agent that runs Codex has a
-container to itself, and muster asks you whatever its calls say.
+What an agent's or officer's Codex can do with the container's token and no tap from you is what
+needs none as a tool either: report on its own task, and use the connectors you gave it. It
+can report over muster's API as well as by tool. Where the task belongs to an outside tracker, the
+API refuses it, and the tool waits for your confirmation (an officer's is refused).
+
+⚠ An officer's chats share one container, as in Claude Code. Its Codex keeps each chat's
+conversation apart and drops instructions one left in another's folder, and ends what a turn left
+running. That is order, not a wall: a program that sets out to can still change shared files.
 
 ## How it works
 
@@ -134,9 +153,11 @@ ccd ── starts, one turn ── Codex
   it, so they are neither passed on nor written down.
 - **The model door** (`POST /llm/v1/responses`) serves an agent whose container runs Codex,
   by muster's own record of it, or a request that names a Codex chat of the agent whose token
-  it carries. The model is the one recorded, whatever the request says; the speed is always the standard one; and a request that would have OpenAI search the
-  web, run a program, or fetch a file or a picture is refused, since none of that is in the
-  price.
+  it carries. The model is the one recorded, whatever the request says, and the speed is always
+  the standard one. The request is written anew from a list of the fields muster knows the cost
+  of (`internal/openaireq`): a tool that OpenAI itself would run (a web search, a program,
+  another server), a file or picture it would fetch, and any kind of input the list does not
+  name refuse the request, and any other field is left out.
 - **`ccd`** starts Codex's app-server for each turn and ends it with the turn. The
   conversation is on the agent's volume, under `/data/codex`. A turn counts against
   `CCD_MAX_SESSIONS` while it runs.
