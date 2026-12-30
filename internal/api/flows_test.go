@@ -429,6 +429,13 @@ func TestFlowCancelOverTheAPI(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Only one enabled admin is left behind: tests that count them share this
+	// database.
+	t.Cleanup(func() {
+		if _, err := pool.Exec(authz.System(context.Background()), `UPDATE users SET role = 'member' WHERE id = ANY($1)`, []int64{a, b}); err != nil {
+			t.Errorf("demote: %v", err)
+		}
+	})
 	asUser := func(uid int64) context.Context {
 		return authz.WithPrincipal(ctx, authz.Principal{UserID: uid, Role: authz.RoleMember, Via: authz.ViaSession})
 	}

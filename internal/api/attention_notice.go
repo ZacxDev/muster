@@ -114,12 +114,24 @@ func (s *Server) noticeDecisions(ctx context.Context, asks []attention.Ask) (map
 			ids = append(ids, a.ID)
 		}
 	}
-	if len(ids) == 0 || s.ext.ChiefNudges == nil {
+	if len(ids) == 0 {
 		return nil, nil
 	}
-	out, err := s.ext.ChiefNudges.ByAsks(ctx, ids)
+	// A managed session's notice names its session the same way
+	// (managed_sessions.go).
+	out, err := s.managedNotices(ctx, ids)
 	if err != nil {
 		return nil, fmt.Errorf("the sessions of %d notice(s): %w", len(ids), err)
+	}
+	if s.ext.ChiefNudges == nil {
+		return out, nil
+	}
+	nudges, err := s.ext.ChiefNudges.ByAsks(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("the sessions of %d notice(s): %w", len(ids), err)
+	}
+	for id, d := range nudges {
+		out[id] = d
 	}
 	return out, nil
 }

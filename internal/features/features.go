@@ -54,6 +54,7 @@ const (
 	CodexContainers      = "codex-containers"
 	ChiefNudges          = "chief-nudges"
 	SessionState         = "session-state"
+	ManagedSessions      = "managed-sessions"
 	AskLog               = "ask-log"
 	FleetDigest          = "fleet-digest"
 	FleetCairn           = "fleet-cairn"

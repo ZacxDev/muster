@@ -91,6 +91,7 @@ import (
 	"github.com/ZacxDev/muster/internal/jobs"
 	"github.com/ZacxDev/muster/internal/limitpark"
 	"github.com/ZacxDev/muster/internal/llmproxy"
+	"github.com/ZacxDev/muster/internal/managed"
 	"github.com/ZacxDev/muster/internal/metrics"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/morning"
@@ -769,6 +770,12 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		// MUSTER_SESSION_STATE=1, and then independent of the chief's nudges.
 		if cfg.SessionState {
 			ext.Episodes = sessionstate.NewPG(a.pool)
+		}
+		// Managed sessions (migration 0272): off unless
+		// MUSTER_MANAGED_SESSIONS=1. A day is counted in the zone the owner's
+		// browser names, else the morning report's.
+		if cfg.ManagedSessions {
+			ext.Managed, ext.ManagedZone = managed.NewPG(a.pool), cfg.MorningReportAt.Loc.String()
 		}
 		// The fleet digest's marks (migration 0148): the "since you last
 		// looked" baseline and the Fleet side chat (internal/api fleet_digest.go).
@@ -1859,6 +1866,11 @@ func (a *app) startBackgroundLoops(ctx context.Context) {
 	a.loop(ctx, "a.srv.RunClaimSweep", func(ctx context.Context) { a.srv.RunClaimSweep(ctx, api.ClaimSweepInterval) })
 	// The chief's stall nudges (MUSTER_CHIEF_NUDGES=1; returns at once when off).
 	a.loop(ctx, "a.srv.RunChiefNudgeSweep", func(ctx context.Context) { a.srv.RunChiefNudgeSweep(ctx, api.ChiefNudgeInterval) })
+	// Managed sessions (MUSTER_MANAGED_SESSIONS=1; returns at once when off).
+	// Unguarded at replicas > 1: each round is recorded under its session's row
+	// lock, where every limit and an earlier check's wait are asked again, and its
+	// message is one unique row. Two pods can each ask the chief once; one counts.
+	a.loop(ctx, "a.srv.RunManagedSweep", func(ctx context.Context) { a.srv.RunManagedSweep(ctx, api.ManagedSweepInterval) })
 	// The chief's automatic primary rollover (returns at once when off: no
 	// threshold, gateway or chat store). Unguarded at replicas > 1 like the
 	// sweeps around it: the switch is the store's one transaction under the
@@ -2531,6 +2543,15 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 		l.Printf("chief nudges: INERT — %s=1 but there is no database", envChiefNudges)
 	default:
 		l.Printf("chief nudges: OFF — %s is unset", envChiefNudges)
+	}
+	switch why := managedSessionsProblem(a.cfg, ext); {
+	case !a.cfg.ManagedSessions:
+		l.Printf("managed sessions: OFF — %s is unset", envManagedSessions)
+	case why != "":
+		l.Printf("managed sessions: MISCONFIGURED — %s; nothing is sent", why)
+	default:
+		l.Printf("managed sessions: ON (%s=1) — every %s the sessions their owners asked their chief to keep going are looked at, and a saved prompt sent to one that is due",
+			envManagedSessions, api.ManagedSweepInterval)
 	}
 	switch {
 	case ext.ChiefPrimaryRolloverTokens > 0 && ext.Gateway != nil && ext.ChiefUsage != nil:

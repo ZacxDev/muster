@@ -382,6 +382,15 @@ BEGIN
         ALTER TABLE public.officer_connector_blocks DISABLE ROW LEVEL SECURITY;
         ALTER TABLE public.officer_connector_blocks ALTER COLUMN owner_id SET DEFAULT 1;
     END IF;
+    -- 0272 (managed_sessions, managed_rounds), when this schema has them; same reason as 0011.
+    IF to_regclass('public.managed_sessions') IS NOT NULL THEN
+        ALTER TABLE public.managed_sessions NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.managed_sessions DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.managed_sessions ALTER COLUMN owner_id SET DEFAULT 1;
+        ALTER TABLE public.managed_rounds NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.managed_rounds DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.managed_rounds ALTER COLUMN owner_id SET DEFAULT 1;
+    END IF;
     -- 0177 (session_wakes), when this schema has it; same reason as 0011.
     IF to_regclass('public.session_wakes') IS NOT NULL THEN
         ALTER TABLE public.session_wakes NO FORCE ROW LEVEL SECURITY;

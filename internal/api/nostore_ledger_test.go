@@ -114,6 +114,7 @@ var noStoreLiterals = map[string]string{
 	"asksCardFailed":              "an Asks card's refusal fragment",
 	"asksInlineGone":              "an Asks card's refusal fragment (an inline action on a card that is gone)",
 	"asksInlineFailed":            "an Asks card's refusal fragment (an inline action the server could not take)",
+	"handleManagedLine":           "a session page's managed line, polled: where it stands now",
 	"handleLegacyAttention":       "the old /attention address's 301 (never cached: a rollback must not strand cached links)",
 	"writeSettledCard":            "an Asks card settled in place",
 	"handleAttentionOpen":         "an ask opened from a push",

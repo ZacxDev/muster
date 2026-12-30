@@ -233,6 +233,10 @@ cookie POST /flows/requests/{id}/approve
 cookie POST /flows/requests/{id}/deny
 cookie POST /flows/runner-tokens
 cookie POST /flows/runner-tokens/{id}/revoke
+cookie POST /managed-sessions
+cookie POST /managed-sessions/{id}/off
+cookie POST /managed-sessions/{id}/pause
+cookie POST /managed-sessions/{id}/resume
 cookie POST /mirror/confirm-send
 cookie POST /mirror/terminal/scroll
 cookie POST /mirror/terminal/send

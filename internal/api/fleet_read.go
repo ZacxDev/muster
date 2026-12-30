@@ -220,6 +220,7 @@ func (s *Server) attachFleetEpisodes(ctx context.Context, subs []fleetSubject) b
 		s.logger.Printf("fleet: open episodes: %v", err)
 		return false
 	}
+	kept := s.managedKeys(ctx)
 	mirrorEp := map[string]*sessionstate.Episode{}
 	agentEp := map[string]*sessionstate.Episode{}
 	for i := range open {
@@ -243,6 +244,11 @@ func (s *Server) attachFleetEpisodes(ctx context.Context, subs []fleetSubject) b
 			subs[i].episode = agentEp[subs[i].key]
 		}
 		subs[i].state = fleet.StateOf(subs[i].waitingNow, fleetEpisodeOf(subs[i].episode))
+		if subs[i].state == fleet.StateStalled && subs[i].kind == chiefnudge.KindMirror && kept[subs[i].key] {
+			// Its chief is keeping it going (managed_sessions.go): idle between
+			// two rounds is part of its work, not a stall.
+			subs[i].state = fleet.StateWorking
+		}
 	}
 	return true
 }

@@ -28,6 +28,7 @@ import (
 	"github.com/ZacxDev/muster/internal/github"
 	"github.com/ZacxDev/muster/internal/githubapp"
 	"github.com/ZacxDev/muster/internal/jobs"
+	"github.com/ZacxDev/muster/internal/managed"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/notifypref"
@@ -472,6 +473,13 @@ type Extensions struct {
 	// database): the digest keeps no "since you last looked" baseline and no
 	// Fleet chat.
 	Fleet fleet.Store
+	// Managed is managed sessions (MUSTER_MANAGED_SESSIONS=1;
+	// managed_sessions.go): their store, and ManagedZone the zone a day is
+	// counted in for an owner whose browser named none. nil (the default, or no
+	// database): no route answers, nothing is swept, and every session behaves as
+	// it did before.
+	Managed     managed.Store
+	ManagedZone string
 	// MorningReport is the morning report (MUSTER_MORNING_REPORT=1;
 	// morning_report.go): its store and the server's report time. nil (the
 	// default, or no database): no job runs and /morning answers 404.

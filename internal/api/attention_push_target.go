@@ -263,15 +263,23 @@ func (s *Server) attentionSessionPathIn(ctx context.Context, owner int64, it att
 // security, and the explicit check holds with it rolled back — another
 // owner's decision that names this ask id never becomes a link.
 func (s *Server) nudgeSessionPathIn(ctx context.Context, owner, askID int64, hosts func() []mirror.HostView) string {
-	if s.ext.ChiefNudges == nil {
-		return ""
-	}
-	d, err := s.ext.ChiefNudges.ByAsk(ctx, askID)
-	if err != nil {
-		if !errors.Is(err, chiefnudge.ErrNotFound) {
+	d, ok := chiefnudge.Decision{}, false
+	if s.ext.ChiefNudges != nil {
+		var err error
+		if d, err = s.ext.ChiefNudges.ByAsk(ctx, askID); err != nil && !errors.Is(err, chiefnudge.ErrNotFound) {
 			s.logger.Printf("attention: the session of ask %d's chief nudge: %v", askID, err)
+			return ""
 		}
-		return ""
+		ok = err == nil
+	}
+	if !ok {
+		// Not a nudge's: a managed session's notice (managed_sessions.go).
+		m, err := s.managedNotices(ctx, []int64{askID})
+		if err != nil {
+			s.logger.Printf("attention: the session of ask %d's managed session: %v", askID, err)
+			return ""
+		}
+		d = m[askID]
 	}
 	if d.Owner != owner || d.AskID != askID {
 		return ""

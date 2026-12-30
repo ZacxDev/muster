@@ -1097,8 +1097,13 @@ test.describe('a failed card, phone 412×915 touch', () => {
     await c.getByRole('button', { name: 'Send as a message' }).tap();
     await expect(c, `sent as a message (log:\n${mirrorLog})`).toContainText('Sent as a message', { timeout: 10_000 });
     await expect(c.getByRole('button', { name: 'Send as a message' }), 'the answer is not offered twice').toHaveCount(0);
-    await rp.reload();
-    await expect(tl).toHaveAttribute('data-attempts', '2');
+    // The attempt log is written in the background (internal/api ask_attempts.go),
+    // so the page is read again until the second one is in it. One that never
+    // arrives still fails here.
+    await expect(async () => {
+      await rp.reload();
+      await expect(tl).toHaveAttribute('data-attempts', '2', { timeout: 1_000 });
+    }, 'the second attempt is recorded').toPass({ timeout: 15_000 });
     const second = tl.locator('[data-attempt-number="2"]');
     await expect(second).toHaveAttribute('data-reason', 'queued');
     await expect(second).toHaveAttribute('data-method', 'message');

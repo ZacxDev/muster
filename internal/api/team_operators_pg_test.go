@@ -354,6 +354,7 @@ func TestEveryQueueTargetNamesItsOwner(t *testing.T) {
 		"Server.sendQueueNotePaste":  "the window ctx's mirror calls touch (windowOwner)",
 		"Server.queueChiefForward":   "a chief's forward (task_forward's, and the owner's request route_to_session forwards), as the chief's owner (the caller's own)",
 		"Server.queueNudgeText":      "a chief nudge, as the nudge's owner (the caller's own)",
+		"Server.queueManaged":        "a managed session's saved prompt, as the session's owner (the caller's own; managed_sessions is personal)",
 		"Server.handWake":            "a session wake's line, as the wake's owner (the caller's own; session_wakes is personal, a team owner files none)",
 		"Server.injectRoute":         "a routed message, as the route's owner (the caller's own)",
 		"Server.askLogProvenance":    "the ask log's read of the caller's OWN sent bodies",

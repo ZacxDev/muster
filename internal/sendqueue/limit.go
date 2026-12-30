@@ -108,14 +108,9 @@ func breakerBackoff(quick int) time.Duration {
 	return BreakerBackoff[min(max(quick-BreakerAfter, 0), len(BreakerBackoff)-1)]
 }
 
-// holdFor is the hold st's latest turn error — or its host's limit — puts on
-// its queue at now: a usage limit until it resets (plus LimitMargin), or until
-// a real answer when it names no reset; the breaker on BreakerAfter quick
-// failures in a row, until its back-off has run from st.Observed. false: no
-// hold — no error, a limit that has reset or that an answer since has lifted, a back-off that has run, or fewer
-// quick failures. A limit that has reset is NOT then held by the breaker: the
-// quick turns it counted were the limit's.
-func holdFor(st AgentState, now time.Time) (Decision, bool) {
+// newestError is the error that holds st: its last turn's, or its computer's
+// usage limit when that is the newer limit.
+func newestError(st AgentState) *mirror.TurnError {
 	e := st.TurnError
 	if l := st.HostLimit; l != nil && (e == nil || e.Kind != mirror.TurnErrorLimit || l.At > e.At) {
 		// The account is limited and this window's own latest turn does not
@@ -125,6 +120,36 @@ func holdFor(st AgentState, now time.Time) (Decision, bool) {
 		// the window list's bound).
 		e = &mirror.TurnError{Kind: mirror.TurnErrorLimit, At: l.At, ResetsAt: l.ResetsAt}
 	}
+	return e
+}
+
+// LimitOn is the usage limit that holds st at now, by the queue's own rule
+// (holdFor): ok false for none, or one that is over. at is when it was hit, and
+// until when the queue sends again, zero when the limit names no reset.
+func LimitOn(st AgentState, now time.Time) (at int64, until time.Time, ok bool) {
+	e := newestError(st)
+	if e == nil || e.Kind != mirror.TurnErrorLimit {
+		return 0, time.Time{}, false
+	}
+	d, held := holdFor(st, now)
+	if !held {
+		return 0, time.Time{}, false
+	}
+	if !d.ResumeAt.IsZero() {
+		until = d.ResumeAt.Add(LimitMargin)
+	}
+	return e.At, until, true
+}
+
+// holdFor is the hold st's latest turn error — or its host's limit — puts on
+// its queue at now: a usage limit until it resets (plus LimitMargin), or until
+// a real answer when it names no reset; the breaker on BreakerAfter quick
+// failures in a row, until its back-off has run from st.Observed. false: no
+// hold — no error, a limit that has reset or that an answer since has lifted, a back-off that has run, or fewer
+// quick failures. A limit that has reset is NOT then held by the breaker: the
+// quick turns it counted were the limit's.
+func holdFor(st AgentState, now time.Time) (Decision, bool) {
+	e := newestError(st)
 	switch {
 	case e == nil || e.Lifted:
 		return Decision{}, false
