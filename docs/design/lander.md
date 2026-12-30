@@ -1,7 +1,7 @@
 # The Lander: one merge queue, two blinded reviewers, a weekly scoreboard
 
 **Status: built in this pull request; off unless a server is configured for
-it.** The guide comes with it.
+it.** How to set it up and use it: [lander.md](../lander.md).
 
 Decided by the operator:
 

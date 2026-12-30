@@ -461,6 +461,19 @@ configuration:
 For example, in a `jq` filter that reads `MUSTER_CONFIG` as `$mc`:
 `| if ($mc[0].workspace // null) then .agents.defaults.workspace = $mc[0].workspace else . end`.
 
+## muster-server: the Lander
+
+The merge queue ([lander.md](lander.md)). Off unless `MUSTER_LANDER` is set; then
+the other two are required, with a database, or the server refuses to boot. The
+Compose file forwards all three; with the Helm chart, pass them as extra
+environment.
+
+| variable | default | required | what it does |
+|---|---|---|---|
+| `MUSTER_LANDER` | none (off) | no | A JSON object: `repo` (`"owner/name"`), `owner_id` (the numeric GitHub id of the account that owns it), `app_id` (the Lander's own GitHub App), `workflow` (the workflow file whose run is the gate, `".github/workflows/ci.yml"`), `required_jobs` (the names of the jobs that must each have succeeded in that run), and optionally `base` (default `"main"`), `core_paths` (patterns of paths whose changes are tested and landed alone; the default is a list for muster's own repository) and `mode` (`"off"`, `"shadow"` or `"on"`, default `"shadow"`: what it does until its owner chooses on its page). An unknown field refuses the boot. |
+| `MUSTER_LANDER_APP_KEY` | none | with `MUSTER_LANDER` | The private key of the Lander's own GitHub App, as the `.pem` file GitHub generated (line breaks may be written `\n`). A secret. |
+| `MUSTER_LANDER_REVIEW_KEY` | none | with `MUSTER_LANDER` | A random value of at least 32 characters that the machine doing the reviews presents ([lander.md](lander.md#the-reviewers)). A secret: whoever holds it, and a token of yours, can answer a review. |
+
 ## muster-server: officers
 
 The officer runtime ([officers.md](officers.md)). Off unless `MUSTER_OFFICERS`
