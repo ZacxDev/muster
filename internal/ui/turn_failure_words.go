@@ -32,6 +32,7 @@ const (
 	turnFailCapacity      = "capacity"
 	turnCodeInputCleared  = "input_cleared"
 	turnCodeInputNotEmpty = "input_not_empty"
+	turnCodeToolsMissing  = "tools_not_connected"
 )
 
 // The words. Each says what is TRUE of that kind: whether the message ran.
@@ -43,6 +44,8 @@ const (
 	turnFailedNotReady = "The agent's session was not ready for a message yet (it was starting or restarting), so nothing was sent."
 	turnFailedDraft    = "The agent's session has text typed in its input that muster did not put there (someone's draft), " +
 		"so your message was not added to it: nothing was sent."
+	turnFailedTools = "The agent could not connect to muster in time, so your message was not sent. It is trying again, " +
+		"which usually takes less than a minute."
 	turnFailedCapacity = "The agent was busy in all of its sessions, so this message was not started."
 	// TurnFailedGeneric is the notice's words for a failure whose kind was
 	// not stored (one recorded before it was).
@@ -67,6 +70,9 @@ func turnFailureBase(k TurnFailureKind) (words string, unrun bool) {
 	case turnFailNotReady:
 		if k.Code == turnCodeInputNotEmpty {
 			return turnFailedDraft, true
+		}
+		if k.Code == turnCodeToolsMissing {
+			return turnFailedTools, true
 		}
 		return turnFailedNotReady, true
 	case turnFailCapacity:

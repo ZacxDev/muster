@@ -719,6 +719,9 @@ func opencodeMCPServers(configDir, key string) (map[string]any, error) {
 			}
 			if name == mcpServerName {
 				headers[headerOCSession] = key
+				// The Claude Code CLI's own start (toolgate.go): opencode
+				// reports its MCP connection itself (waitMCP).
+				delete(headers, headerCCStart)
 			}
 			out[name] = map[string]any{"type": "remote", "url": m["url"], "oauth": false, "headers": headers, "codemode": false}
 		case "stdio", nil:

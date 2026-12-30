@@ -571,6 +571,9 @@ type lanes struct {
 	// requests (laneLLMEnv): on any other route they would go to the
 	// provider.
 	llmRouted bool
+	// newTools builds a lane's toolGate (toolgate.go); nil when the pod is not
+	// offered muster's MCP server. A tool-less lane gets none.
+	newTools func() *toolGate
 
 	// ocCfg runs opencode sessions (opencode.go); nil when ccd runs none, and
 	// ocOff then says why.
@@ -733,6 +736,9 @@ func (l *lanes) acquireIn(ctx context.Context, key, model, workdir string, mode 
 	}
 	ln := l.newLane(id, key, model, workdir)
 	ln.ephemeral, ln.toolless, ln.mcpSession, ln.mcpSecret = ephemeral, mode.toolless, mode.mcpSession, mode.mcpSecret
+	if l.newTools != nil && !mode.toolless {
+		ln.sup.tools = l.newTools()
+	}
 	l.setPinnedLocked(ln, mode.pinned)
 	// Detached from the turn's request: the CLI outlives the turn that started it.
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))

@@ -941,6 +941,24 @@ was stored reads "The agent's last turn failed."), and clears itself once a
 later turn of the chief's answers. The first message of a new chat also
 takes "No messages yet" away at once.
 
+**A chat's first message waits for its tools.** A Claude Code session is at
+its prompt before it has connected to muster, and it fixes the tools a message
+has when the message is sent: one sent at once ran with none of muster's tools
+and was answered that they were missing. So `ccd` holds a message until the
+session has them. It names every start of a session's CLI, muster notes when it
+has answered that start's tool list, and `ccd` asks for it
+(`GET /mcp/ready`) and gives the CLI one second more to take the list in. A
+new or restarted chat's first message goes in about 1 to 1.5 seconds later than
+it used to; every later one at once. This holds for every session `ccd` runs
+with muster's tools: the chief's chats, an officer's, a dispatched agent's. If
+the tools are not there within 30 seconds nothing is sent: the chat says the
+agent could not connect to muster and offers **Retry**, a delivery is sent again
+by itself, and `ccd` restarts a session that muster is up for but that never
+connected, so the next try finds it connected. (An
+[OpenRouter chat](#openrouter-sessions-on-opencode) has waited for its tools
+the same way from the start: opencode reports its own connection.) With a
+muster older than `ccd`, which cannot say, messages go in as before.
+
 **While the chief is still waiting.** A turn's rows, the call that raised an
 ask among them, are stored when the turn ends, so a question the chief asks
 and then waits on would have no call to be drawn under. Every question the
