@@ -293,6 +293,9 @@ func (s *Server) codexTool(ctx context.Context, a agents.Agent, key, name, args 
 		// Refused whatever its owner answers: said now, never a card for it.
 		return s.dispatchAgentTool(ctx, a, name, args)
 	}
+	if refused := s.judgedRouteRefusal(ctx, a, name, args); refused != "" {
+		return refused // the same, for a session the chief picked
+	}
 	c := callerOfAgent(a)
 	if _, taskWrite := upstreamTaskTools[name]; taskWrite {
 		if out, done := s.tapOnTaskWrite(ctx, c, name, args); done {

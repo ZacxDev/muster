@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/plugins"
 )
 
@@ -168,4 +169,64 @@ func TestAMessageThatListsNobodyKeepsItsHint(t *testing.T) {
 		t.Errorf("switched on:\n%s\nswitched off:\n%s", hintOf(on), hintOf(off))
 	}
 	t.Logf("a notice with a hint: %d bytes switched off, %d on", len(off), len(on))
+}
+
+// TestACodexChatInAContainerNeverRoutesUnasked: the chief's chat that runs Codex
+// in a container (codex_containers.go) picks a session for a message and for a
+// task. Nothing is routed: its owner gets one card naming the item, the session
+// and the reason, and a pick the server would refuse is refused with no card.
+func TestACodexChatInAContainerNeverRoutesUnasked(t *testing.T) {
+	const key = "agent:example:side:codex"
+	for _, kind := range []string{"message", "task"} {
+		t.Run(kind, func(t *testing.T) {
+			f := newMessageJudgeFixture(t, true)
+			f.srv.codex = &codexContainers{}
+			f.srv.ext.Devices = phoneStore{phones: 1}
+			var id int64
+			routes := func() int { return len(f.messageRoutes(t, id)) }
+			if kind == "message" {
+				id, _, _ = f.chat(t, map[string]any{"body": msgText}, nil)
+			} else {
+				id, _ = f.assign(t, judTitle, judBody, false, 0)
+				routes = func() int { return len(f.routes(t, id)) }
+			}
+			cards := func() (out []attention.Ask) {
+				t.Helper()
+				all, err := f.srv.ext.Attention.Open(f.asOwner)
+				if err != nil {
+					t.Fatal(err)
+				}
+				for _, a := range all {
+					if a.StepUp != nil {
+						out = append(out, a)
+					}
+				}
+				return out
+			}
+			pick := func(sid, why string) string {
+				return `{"` + kind + `_id":` + strconv.FormatInt(id, 10) + `,"subject":"mirror:` + sid + `","why":"` + why + `"}`
+			}
+			for name, c := range map[string]struct{ args, want string }{
+				"no such session": {pick(msgSpare, msgWhy), RefusedWindowGone},
+				"no reason":       {pick(routeSID, ""), RefusedNoReason},
+			} {
+				if out := f.srv.codexTool(f.asOwner, f.chief, key, routeToSessionToolName, c.args); refusedAs(out) != c.want || len(cards()) != 0 {
+					t.Errorf("%s: %s, %d card(s); want it refused at once", name, out, len(cards()))
+				}
+			}
+			before := len(cards())
+			out := f.srv.codexTool(f.asOwner, f.chief, key, routeToSessionToolName, pick(routeSID, msgWhy))
+			got := cards()
+			if !strings.Contains(out, "awaiting_owner_confirmation") || routes() != 0 || len(got) != before+1 {
+				t.Fatalf("%s\n%d route(s), %d card(s); want one more card and nothing routed", out, routes(), len(got))
+			}
+			if !strings.Contains(got[0].Question, "Send this "+kind+" to one of your sessions?") || !strings.Contains(got[0].Question, "Why that session: "+msgWhy) {
+				t.Errorf("the card: %q", got[0].Question)
+			}
+			// By the container's own door, for an owner who may not run Codex there.
+			if out := f.srv.codexToolCall(f.asOwner, f.chief, key, routeToSessionToolName, pick(routeSID, msgWhy)); !isToolErr(out) || routes() != 0 {
+				t.Errorf("through the door: %s", out)
+			}
+		})
+	}
 }

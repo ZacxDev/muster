@@ -5360,8 +5360,9 @@ time out, or claimed it and dropped it (`not_a_candidate`). A session that staye
 busy until the route gave up never saw the task, and may be named again. Another owner's session, one
 that is offline and an invented id all read as `window_gone`.
 
-A chief that runs as [Codex](chief.md#running-it-as-codex) or opencode asks you
-before it hands anything to a session, this included: you get a confirmation card
+A chief that runs as [Codex](chief.md#running-it-as-codex) on your machine, or a chat
+with it that runs [Codex in a container](codex-containers.md), asks you before it
+hands anything to a session, this included: you get a confirmation card
 naming the task or message, the session and the reason, and it goes only once you
 confirm. A pick
 the server would refuse is refused at once, with no card. With no phone or passkey
