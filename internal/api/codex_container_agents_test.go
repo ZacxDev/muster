@@ -125,8 +125,11 @@ func TestAnOfficerInCodexOnMustersServers(t *testing.T) {
 	}
 	// Its own tools need no tap; a write an outside tracker would be sent is refused.
 	r.s.ext.Attention = newMemAttention()
-	if out := r.s.codexTool(context.Background(), a, "", officers.ToolBrief, `{}`); strings.Contains(out, "awaiting_owner") {
+	if out := r.s.codexTool(context.Background(), a, "", officers.ToolBrief, `{}`); strings.Contains(out, "confirmation") {
 		t.Errorf("an officer's own tool: %s", out)
+	}
+	if out := r.s.codexTool(context.Background(), chiefRowByID(t, 10), "", officers.ToolBrief, `{}`); !strings.Contains(out, "confirmation") {
+		t.Errorf("the control, a name that is no tool of the caller's own: %s", out)
 	}
 
 	r = codexPodOfficerRig(t, false)
