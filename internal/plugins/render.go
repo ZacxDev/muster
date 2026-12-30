@@ -178,10 +178,15 @@ const NoReplySentence = "This message cannot be replied to: do not draft a reply
 // A TASK EVENT (m.TaskID set, task_events.go) is rendered as one: muster's
 // structured event, never as mail — followed by the session hint worded for a
 // task (the sessions on the task's words, leaving out the agents already on
-// it; its routing line hands the TASK over with route_to_session(task_id)).
+// it; its routing line hands the TASK over with route_to_session(task_id)), or,
+// when the chief may judge the task's session itself, by the sessions it may
+// choose between (renderCandidates).
 // It carries no author block.
 func RenderMessage(p Plugin, m Message, routing bool, hints Hints, retry Retry, tools ChiefTools) string {
 	if IsTaskEvent(m) {
+		if routing && tools.Has("route_to_session") && len(hints.Candidates.Sessions) > 0 {
+			return renderTaskEvent(p, m, fence.NewNonce(), retry) + renderCandidates(hints.Candidates, fence.NewNonce(), tools)
+		}
 		return renderTaskEvent(p, m, fence.NewNonce(), retry) +
 			renderHintsFor(hints, fence.NewNonce(), hintMode{routing: routing, task: true})
 	}

@@ -193,11 +193,14 @@ Status: open — never updated since creation (20:08:25Z)
 > Route task 1 to whoever is on billing.
 
 `route_to_session` with `task_id`: muster picks the session itself, by an
-exact identifier only — a session it linked to the task as working or creating
+exact identifier — a session it linked to the task as working or creating
 it, or one that created or pushed a pull request the task names — never by
 the words "on billing" ([plugins.md](plugins.md#routing-by-an-exact-identifier)).
 When none or several are named, nothing is routed and the task comes to you as
-its "Task #1 needs you" card. muster pastes the task (id, status, title and
+its "Task #1 needs you" card. A task that arrives from a plugin is different: when
+nothing in it names a session, the chief may pick the one it judges is on that
+work, and says why
+([when the chief judges](plugins.md#when-the-chief-judges)). muster pastes the task (id, status, title and
 body) into the session once it is idle, and its answer is added to the task as
 a comment ([plugins.md](plugins.md#routing-a-task-to-a-session)). A session
 busy past the route's 30-minute deadline still gets it once idle; a route not

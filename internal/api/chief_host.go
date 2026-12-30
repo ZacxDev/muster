@@ -491,6 +491,9 @@ func (s *Server) hostChiefMirrorTool(ctx context.Context, host string, team bool
 			if !s.chiefActing(cctx, a) || s.chiefHasNoTurnFor(cctx, a, name, arguments) {
 				return s.dispatchAgentTool(cctx, a, name, arguments), true
 			}
+			if refused := s.judgedRouteRefusal(cctx, a, name, arguments); refused != "" {
+				return refused, true
+			}
 			return s.chiefStepUp(ctx, host, c, name, arguments, what), true
 		}
 		cctx = withOwnersCardOnly(cctx)

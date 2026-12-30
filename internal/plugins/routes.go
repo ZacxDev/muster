@@ -97,6 +97,12 @@ type RouteStore interface {
 	// session_route call (its batch, the sender, the counts), as the
 	// principal: the call's own record, routed or not.
 	AuditSessionRouteSent(ctx context.Context, batchID string, detail map[string]any) error
+	// TaskRoutes, ChiefTaskEvent and DeclineRoute are a task's routes, the
+	// event a judged one is made on, and its session handing it back
+	// (judged_routes.go).
+	TaskRoutes(ctx context.Context, taskID int64) ([]TaskRoute, error)
+	ChiefTaskEvent(ctx context.Context, chiefID, ownerID, taskID int64) (int64, error)
+	DeclineRoute(ctx context.Context, routeID, why string) (Route, error)
 	// WaitingSessionRoutes counts the principal's session routes still
 	// waiting for an answer (routed, before their deadline) that mirrored
 	// session (host, session) SENT (sent true), or that were routed TO it
@@ -446,6 +452,12 @@ type RouteOrigin struct {
 	// pull request (internal/api's chiefReviewOrigin). It is the same review
 	// route, but its message is already the chief's.
 	ByChief bool
+	// Judged is the chief's reason for the session it JUDGED a task's work to
+	// belong to (judged_routes.go), "" for every other route; only
+	// CreateTaskRouteFrom reads it. taskEvent is the event it was made on, set
+	// there.
+	Judged    string
+	taskEvent int64
 }
 
 // RouteViaRedraft is RouteOrigin.Via for a route muster makes to hand a
@@ -514,12 +526,17 @@ const routeCols = `id, route_id, owner_id, coalesce(plugin_message_id, 0), coale
 	coalesce(pr_head_sha, ''), one_way, heads_up, redraft, coalesce(batch_id, ''), coalesce(target_host, ''), coalesce(paste_sha256, ''),
 	answered_unconfirmed, coalesce(call_invite_id, 0), coalesce(from_host, ''), coalesce(from_session, '')`
 
+// routeDest is routeCols' scan destinations in r, its state into st.
+func routeDest(r *Route, st *string) []any {
+	return []any{&r.ID, &r.RouteID, &r.OwnerID, &r.MessageID, &r.TaskID, &r.RequestText, &r.RequestMessageID, &r.ChiefSessionID, &r.AgentID, &r.TargetKind, &r.TargetKey, &r.TargetLabel,
+		&r.SendQueueID, st, &r.CreatedAt, &r.TimeoutAt, &r.AnsweredAt, &r.FinishedAt, &r.ReplyBody, &r.DraftID, &r.Error, &r.OwnerRepliedAt,
+		&r.PRHeadSHA, &r.OneWay, &r.HeadsUp, &r.Redraft, &r.BatchID, &r.TargetHost, &r.PasteSHA256, &r.AnsweredUnconfirmed, &r.CallInviteID, &r.FromHost, &r.FromSession}
+}
+
 func scanRoute(row pgx.Row) (Route, error) {
 	var r Route
 	var st string
-	err := row.Scan(&r.ID, &r.RouteID, &r.OwnerID, &r.MessageID, &r.TaskID, &r.RequestText, &r.RequestMessageID, &r.ChiefSessionID, &r.AgentID, &r.TargetKind, &r.TargetKey, &r.TargetLabel,
-		&r.SendQueueID, &st, &r.CreatedAt, &r.TimeoutAt, &r.AnsweredAt, &r.FinishedAt, &r.ReplyBody, &r.DraftID, &r.Error, &r.OwnerRepliedAt,
-		&r.PRHeadSHA, &r.OneWay, &r.HeadsUp, &r.Redraft, &r.BatchID, &r.TargetHost, &r.PasteSHA256, &r.AnsweredUnconfirmed, &r.CallInviteID, &r.FromHost, &r.FromSession)
+	err := row.Scan(routeDest(&r, &st)...)
 	r.State = RouteState(st)
 	return r, err
 }
@@ -662,6 +679,12 @@ func (s *PGStore) CreateTaskRouteFrom(ctx context.Context, chiefID, ownerID, tas
 	var r Route
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
 		var err error
+		if origin.Judged != "" {
+			// One judged route per task event (judged_routes.go).
+			if origin.taskEvent, err = lockUnjudgedEvent(ctx, tx, chiefID, ownerID, taskID); err != nil {
+				return err
+			}
+		}
 		r, err = insertRouteTx(ctx, tx, chiefID, ownerID, "task_id", "task_id", taskID, target, timeout, origin, nil, false, false)
 		var pg *pgconn.PgError
 		// Another owner's task (the trigger) and a missing one (the key) alike.
@@ -722,6 +745,9 @@ func insertRouteTx(ctx context.Context, tx pgx.Tx, chiefID, ownerID int64, col, 
 	}
 	if r.PRHeadSHA != "" {
 		detail["pr_head_sha"] = r.PRHeadSHA
+	}
+	if origin.Judged != "" {
+		detail["judged_why"], detail["task_event"] = origin.Judged, origin.taskEvent
 	}
 	if r.OneWay {
 		detail["one_way"] = true

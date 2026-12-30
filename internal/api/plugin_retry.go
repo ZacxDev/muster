@@ -101,6 +101,7 @@ func (s *Server) startPluginDelivery(ctx context.Context, pluginID, messageID in
 			s.logger.Printf("plugins: message %d: resolve the chief: %v", messageID, err)
 		}
 		s.pluginDeliverer.Deliver(dctx, pluginID, messageID, chief)
+		s.taskTurnEnded(dctx, messageID)
 	})
 }
 

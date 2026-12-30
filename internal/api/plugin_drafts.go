@@ -598,6 +598,11 @@ func (s *Server) retryQueuedForOwner(parent context.Context, owner int64) {
 		// Stops at the chief's own refusal (busy, not running); never at one
 		// message's (plugins.Deliverer.DeliverQueued).
 		s.pluginDeliverer.DeliverQueued(ctx, msgs, chief)
+		for _, m := range msgs {
+			if plugins.IsTaskEvent(m) {
+				s.taskTurnEnded(ctx, m.ID)
+			}
+		}
 	})
 }
 
