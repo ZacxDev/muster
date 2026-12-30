@@ -564,3 +564,43 @@ func TestTheDocumentedAcceptanceQuery(t *testing.T) {
 		t.Fatalf("90%% on time but every likes/reach zero: %+v; want nonzero 0, fail (the positive control)", v)
 	}
 }
+
+// TestTheOwnerReadsEveryOfficersReads: with AllOfficers (the owner's route)
+// ListPostMetrics returns every officer's reads of the owner's, narrowed by
+// Officer when it is set too; WITHOUT it an empty Officer is still refused,
+// so an officer's read can never widen to its owner's other officers.
+func TestTheOwnerReadsEveryOfficersReads(t *testing.T) {
+	w := newPMWorld(t)
+	mine := w.sent(t, "instagram", "https://social.example/p/MINE/", "25 hours")
+	theirs := w.draft(t, w.p, "social:another", "instagram", "post", "https://social.example/p/THEIRS/", "2 hours", "sent")
+	if _, _, err := w.s.SweepPostMetrics(owner2()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.s.ListPostMetrics(owner2(), 2, PostMetricsQuery{}); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("no officer, not AllOfficers: %v; want ErrInvalid", err)
+	}
+	count := func(q PostMetricsQuery) map[int64]int {
+		t.Helper()
+		rows, err := w.s.ListPostMetrics(owner2(), 2, q)
+		if err != nil {
+			t.Fatalf("%+v: %v", q, err)
+		}
+		out := map[int64]int{}
+		for _, pm := range rows {
+			out[pm.DraftID]++
+			if pm.Officer == nil {
+				t.Fatalf("a row without its officer: %+v", pm)
+			}
+		}
+		return out
+	}
+	if got := count(PostMetricsQuery{AllOfficers: true}); len(got) != 2 || got[mine] != 3 || got[theirs] != 3 {
+		t.Fatalf("every officer's: %v; want three reads each of drafts %d and %d", got, mine, theirs)
+	}
+	if got := count(PostMetricsQuery{AllOfficers: true, Officer: "social:another"}); len(got) != 1 || got[theirs] != 3 {
+		t.Fatalf("narrowed to social:another: %v; want draft %d's three", got, theirs)
+	}
+	if got := count(PostMetricsQuery{Officer: "social:example"}); len(got) != 1 || got[mine] != 3 {
+		t.Fatalf("CONTROL: the officer's own read: %v; want draft %d's three", got, mine)
+	}
+}
