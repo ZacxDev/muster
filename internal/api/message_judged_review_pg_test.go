@@ -154,7 +154,8 @@ func hintOf(turn string) string {
 }
 
 // TestAMessageThatListsNobodyKeepsItsHint: with the switch on and nothing listed,
-// the session hint is the one the same message has with it off.
+// the session hint is the one the same message has with it off, but for the one
+// clause the switch makes untrue: muster raises such a message with nobody.
 func TestAMessageThatListsNobodyKeepsItsHint(t *testing.T) {
 	f := newMessageJudgeFixture(t, false)
 	f.srv.ext.Mirror = oneRepo{f.mirror}
@@ -162,7 +163,8 @@ func TestAMessageThatListsNobodyKeepsItsHint(t *testing.T) {
 	_, off, _ := f.chat(t, notice, nil)
 	f.chiefJudges(t, f.p.ID, true)
 	_, on, _ := f.chat(t, notice, nil)
-	if hintOf(off) == "" || hintOf(on) != hintOf(off) || strings.Contains(on, plugins.MessageCandidatesHeader) {
+	const raises, refuses = ", or itself raises it with your owner;", ", or refuses and leaves the message to you;"
+	if strings.Count(hintOf(off), raises) != 1 || hintOf(on) != strings.Replace(hintOf(off), raises, refuses, 1) || strings.Contains(on, plugins.MessageCandidatesHeader) {
 		t.Errorf("switched on:\n%s\nswitched off:\n%s", hintOf(on), hintOf(off))
 	}
 	t.Logf("a notice with a hint: %d bytes switched off, %d on", len(off), len(on))

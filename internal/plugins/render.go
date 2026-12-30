@@ -219,7 +219,7 @@ func RenderMessage(p Plugin, m Message, routing bool, hints Hints, retry Retry, 
 		return head + renderCandidates(hints.Candidates, true, fence.NewNonce(), tools) + renderAuthor(hints.Author, fence.NewNonce(), tools)
 	}
 	return head +
-		renderHintsFor(hints, fence.NewNonce(), hintMode{routing: routing, oneWay: m.NoReply, tools: tools}) +
+		renderHintsFor(hints, fence.NewNonce(), hintMode{routing: routing, oneWay: m.NoReply, judges: hints.ChiefJudges, tools: tools}) +
 		renderAuthor(hints.Author, fence.NewNonce(), tools)
 }
 

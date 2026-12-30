@@ -5342,7 +5342,8 @@ listed. A **message** lists only sessions that share at least two telling words 
 an identifier with its **body**. Its subject only breaks ties in the order: a chat
 plugin's subject says where messages came from and how many there are, not what was
 said. So an ordinary notice carries no list, and keeps the session hint it would have
-had.
+had. Words are split at spaces and punctuation, so a text in a script written without
+spaces, such as Chinese or Japanese, rarely gets a list.
 
 muster finds those sessions from what it already stores about them, and nothing
 else: it reads no conversation and asks no model. muster chooses who is listed; the
