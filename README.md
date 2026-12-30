@@ -35,6 +35,19 @@ your tailnet.
 
 ## How it works
 
+<p align="center">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/how/overview-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/img/how/overview-light.svg">
+  <img src="docs/img/how/overview-light.svg" width="480" alt="You, on your phone or computer, are at the top. Below you are three things. The chief: you talk to it, and it finds the right session for the work. Asks: questions waiting for your answer, which goes back to the agent that asked. Pages: results from your agents to look at and share. Below those are your agents: sessions, which are Claude Code, Codex and others on your machines, and officers, which each have one standing job and wake to do it. At the bottom are tasks, the shared to-do list your agents work from and add to.">
+</picture>
+</p>
+
+The chief, officers and pages are optional. Each part in one picture, with an
+example: **[How muster works](docs/how-it-works.md)**.
+
+What runs where:
+
 ```mermaid
 flowchart LR
   phone["Your phone<br/>(installable web app)"]

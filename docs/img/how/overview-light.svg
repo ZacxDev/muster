@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 632" width="400" height="632" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif">
+<title id="t">How the parts of muster fit together</title>
+<desc id="d">You, on your phone or computer, are at the top. Below you are three things. The chief: you talk to it, and it finds the right session for the work. Asks: questions waiting for your answer, which goes back to the agent that asked. Pages: results from your agents to look at and share. Below those are your agents: sessions, which are Claude Code, Codex and others on your machines, and officers, which each have one standing job and wake to do it. At the bottom are tasks, the shared to-do list your agents work from and add to.</desc>
+<rect x="0.75" y="0.75" width="398.5" height="630.5" rx="18" fill="#F6F4FB" stroke="#DCD7EA" stroke-width="1.5"/>
+<rect x="14" y="14" width="372" height="64" rx="14" fill="#FFFFFF" stroke="#835D0F" stroke-width="1.5"/>
+<rect x="28.0" y="28.0" width="36" height="36" rx="18.0" fill="#E3DFEF" stroke="#835D0F" stroke-width="1.5"/>
+<g transform="translate(35.56 35.56) scale(0.2175)"><rect fill="none" stroke="#835D0F" stroke-width="8" x="26" y="8" width="44" height="80" rx="11"/><path fill="none" stroke="#835D0F" stroke-width="8" stroke-linecap="round" d="M43 72 H53"/></g>
+<text x="76" y="41.5" font-size="16" font-weight="700" fill="#1A1630" text-anchor="start">You</text>
+<text x="76" y="61.5" font-size="14" font-weight="400" fill="#443E5E" text-anchor="start">on your phone or computer</text>
+<rect x="14" y="130" width="118" height="134" rx="14" fill="#FFFFFF" stroke="#7428B5" stroke-width="1.5"/>
+<rect x="55.0" y="142.0" width="36" height="36" rx="18.0" fill="#F3E8FF" stroke="#7428B5" stroke-width="1.5"/>
+<g transform="translate(62.56 149.56) scale(0.2175)"><path fill="none" stroke="#7428B5" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M18 16 H78 A8 8 0 0 1 86 24 V58 A8 8 0 0 1 78 66 H46 L28 82 V66 H18 A8 8 0 0 1 10 58 V24 A8 8 0 0 1 18 16 Z"/><path fill="none" stroke="#7428B5" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M28 34 H68 M28 48 H56"/></g>
+<text x="73.0" y="198" font-size="16" font-weight="700" fill="#1A1630" text-anchor="middle">Chief</text>
+<text x="73.0" y="218" font-size="14" font-weight="400" fill="#443E5E" text-anchor="middle">Finds the</text>
+<text x="73.0" y="236" font-size="14" font-weight="400" fill="#443E5E" text-anchor="middle">right session</text>
+<text x="73.0" y="254" font-size="14" font-weight="400" fill="#443E5E" text-anchor="middle">for the work</text>
+<rect x="141" y="130" width="118" height="134" rx="14" fill="#FFFFFF" stroke="#9A4B00" stroke-width="1.5"/>
+<rect x="182.0" y="142.0" width="36" height="36" rx="8" fill="#FFEEDB" stroke="#9A4B00" stroke-width="1.5"/>
+<g transform="translate(189.56 149.56) scale(0.2175)"><path fill="none" stroke="#9A4B00" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M33 34 A15 15 0 1 1 55 47 C50 50 48 53 48 60"/><circle cx="48" cy="77" r="6" fill="#9A4B00"/></g>
+<text x="200.0" y="198" font-size="16" font-weight="700" fill="#1A1630" text-anchor="middle">Asks</text>
+<text x="200.0" y="218" font-size="14" font-weight="400" fill="#443E5E" text-anchor="middle">Questions</text>
+<text x="200.0" y="236" font-size="14" font-weight="400" fill="#443E5E" text-anchor="middle">waiting for</text>
+<text x="200.0" y="254" font-size="14" font-weight="400" fill="#443E5E" text-anchor="middle">your answer</text>
+<rect x="268" y="130" width="118" height="134" rx="14" fill="#FFFFFF" stroke="#4F4870" stroke-width="1.5"/>
+<rect x="309.0" y="142.0" width="36" height="36" rx="8" fill="#ECE9F5" stroke="#4F4870" stroke-width="1.5"/>
+<g transform="translate(316.56 149.56) scale(0.2175)"><path fill="none" stroke="#4F4870" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M22 8 H58 L76 26 V88 H22 Z"/><path fill="none" stroke="#4F4870" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M56 10 V28 H74"/><path fill="none" stroke="#4F4870" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M34 48 H64 M34 62 H64 M34 76 H52"/></g>
+<text x="327.0" y="198" font-size="16" font-weight="700" fill="#1A1630" text-anchor="middle">Pages</text>
+<text x="327.0" y="218" font-size="14" font-weight="400" fill="#443E5E" text-anchor="middle">Results to</text>
+<text x="327.0" y="236" font-size="14" font-weight="400" fill="#443E5E" text-anchor="middle">look at</text>
+<text x="327.0" y="254" font-size="14" font-weight="400" fill="#443E5E" text-anchor="middle">and share</text>
+<path d="M73 130 L67 120 L79 120 Z" fill="#443E5E"/>
+<path d="M73 78 L79 88 L67 88 Z" fill="#443E5E"/>
+<path d="M73 86 L73 122" fill="none" stroke="#443E5E" stroke-width="2.5" stroke-linejoin="round"/>
+<path d="M200 130 L194 120 L206 120 Z" fill="#443E5E"/>
+<path d="M200 78 L206 88 L194 88 Z" fill="#443E5E"/>
+<path d="M200 86 L200 122" fill="none" stroke="#443E5E" stroke-width="2.5" stroke-linejoin="round"/>
+<path d="M327 78 L333 88 L321 88 Z" fill="#443E5E"/>
+<path d="M327 130 L327 86" fill="none" stroke="#443E5E" stroke-width="2.5" stroke-linejoin="round"/>
+<rect x="14" y="316" width="372" height="186" rx="14" fill="#EEEBF6" stroke="#7D7699" stroke-width="1.5"/>
+<text x="232" y="337" font-size="14" font-weight="700" fill="#1A1630" text-anchor="middle">Your agents</text>
+<rect x="24" y="350" width="172" height="142" rx="14" fill="#FFFFFF" stroke="#1F4FB0" stroke-width="1.5"/>
+<rect x="92.0" y="362.0" width="36" height="36" rx="18.0" fill="#E3ECFF" stroke="#1F4FB0" stroke-width="1.5"/>
+<g transform="translate(99.56 369.56) scale(0.2175)"><rect fill="none" stroke="#1F4FB0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" x="10" y="16" width="76" height="64" rx="9"/><path fill="none" stroke="#1F4FB0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M25 38 L38 49 L25 60"/><path fill="none" stroke="#1F4FB0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M46 62 H68"/></g>
+<text x="110.0" y="418" font-size="16" font-weight="700" fill="#1A1630" text-anchor="middle">Sessions</text>
+<text x="110.0" y="438" font-size="14" font-weight="400" fill="#443E5E" text-anchor="middle">Claude Code, Codex</text>
+<text x="110.0" y="456" font-size="14" font-weight="400" fill="#443E5E" text-anchor="middle">and others, on</text>
+<text x="110.0" y="474" font-size="14" font-weight="400" fill="#443E5E" text-anchor="middle">your machines</text>
+<rect x="204" y="350" width="172" height="142" rx="14" fill="#FFFFFF" stroke="#0D6B5A" stroke-width="1.5"/>
+<rect x="272.0" y="362.0" width="36" height="36" rx="18.0" fill="#DDF5EF" stroke="#0D6B5A" stroke-width="1.5"/>
+<g transform="translate(279.56 369.56) scale(0.2175)"><polygon points="48.0,12.0 57.4,37.1 84.1,38.3 63.2,54.9 70.3,80.7 48.0,66.0 25.7,80.7 32.8,54.9 11.9,38.3 38.6,37.1" fill="#0D6B5A" stroke="#0D6B5A" stroke-width="4" stroke-linejoin="round"/></g>
+<text x="290.0" y="418" font-size="16" font-weight="700" fill="#1A1630" text-anchor="middle">Officers</text>
+<text x="290.0" y="438" font-size="14" font-weight="400" fill="#443E5E" text-anchor="middle">Each has one</text>
+<text x="290.0" y="456" font-size="14" font-weight="400" fill="#443E5E" text-anchor="middle">standing job and</text>
+<text x="290.0" y="474" font-size="14" font-weight="400" fill="#443E5E" text-anchor="middle">wakes to do it</text>
+<path d="M73 350 L67 340 L79 340 Z" fill="#443E5E"/>
+<path d="M73 264 L73 342" fill="none" stroke="#443E5E" stroke-width="2.5" stroke-linejoin="round"/>
+<path d="M200 316 L194 306 L206 306 Z" fill="#443E5E"/>
+<path d="M200 264 L206 274 L194 274 Z" fill="#443E5E"/>
+<path d="M200 272 L200 308" fill="none" stroke="#443E5E" stroke-width="2.5" stroke-linejoin="round"/>
+<path d="M327 264 L333 274 L321 274 Z" fill="#443E5E"/>
+<path d="M327 316 L327 272" fill="none" stroke="#443E5E" stroke-width="2.5" stroke-linejoin="round"/>
+<rect x="14" y="554" width="372" height="64" rx="14" fill="#FFFFFF" stroke="#1C6B3F" stroke-width="1.5"/>
+<rect x="28.0" y="568.0" width="36" height="36" rx="8" fill="#E2F5E9" stroke="#1C6B3F" stroke-width="1.5"/>
+<g transform="translate(35.56 575.56) scale(0.2175)"><rect fill="none" stroke="#1C6B3F" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" x="14" y="14" width="68" height="68" rx="11"/><path fill="none" stroke="#1C6B3F" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M29 49 L42 62 L67 34"/></g>
+<text x="76" y="581.5" font-size="16" font-weight="700" fill="#1A1630" text-anchor="start">Tasks</text>
+<text x="76" y="601.5" font-size="14" font-weight="400" fill="#443E5E" text-anchor="start">The shared to-do list</text>
+<path d="M200 554 L194 544 L206 544 Z" fill="#443E5E"/>
+<path d="M200 502 L206 512 L194 512 Z" fill="#443E5E"/>
+<path d="M200 510 L200 546" fill="none" stroke="#443E5E" stroke-width="2.5" stroke-linejoin="round"/>
+</svg>
