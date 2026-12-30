@@ -100,6 +100,11 @@ func (s *Server) EnableCodexContainers(c CodexContainers) error {
 		ledger: func(a agents.Agent, session string) llmproxy.ResponsesLedger {
 			return codexspend.Ledger{Store: c.Store, Limits: c.Limits, AgentID: a.ID, Session: session}
 		}}
+	per := "no limit on one chat"
+	if c.Limits.SessionUSD > 0 {
+		per = fmt.Sprintf("$%.2f a chat", c.Limits.SessionUSD)
+	}
+	s.logger.Printf("codex containers: ON, billed by use to MUSTER_CODEX_OPENAI_API_KEY: $%.2f a UTC day, %s", c.Limits.DailyUSD, per)
 	return nil
 }
 
