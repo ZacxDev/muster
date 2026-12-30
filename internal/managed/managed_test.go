@@ -204,16 +204,16 @@ func TestSettingsAreBounded(t *testing.T) {
 func TestTheLineSaysWhereItStands(t *testing.T) {
 	m := Session{Status: Active, Zone: "Europe/Berlin", Daily: 6}
 	for want, got := range map[string]string{
-		"Next check in 1 h 20 m":                                         m.Line(HoldTime, t0.Add(80*time.Minute-30*time.Second), t0, false),
-		"Next check in 2 h":                                              m.Line(HoldTime, t0.Add(2*time.Hour), t0, false),
-		"Next check in 1 min":                                            m.Line(HoldTime, t0.Add(time.Second), t0, false),
-		"Waiting for results until 18:00":                                m.Line(HoldWait, t0.Add(5*time.Hour), t0, false),
-		"Waiting for results until Thu 01:00":                            m.Line(HoldWait, t0.Add(12*time.Hour), t0, false),
-		"That's all 6 for today. The next one is tomorrow":               m.Line(HoldDaily, t0, t0, false),
-		"Ready for a check. Your chief is busy right now":                m.Line(Due, time.Time{}, t0, true),
-		"Paused: no progress in 3 rounds":                                Session{Status: Paused, PauseReason: PauseNoProgress}.Line(HoldPaused, time.Time{}, t0, false),
-		"Paused: It asks which region to use":                            Session{PauseReason: PauseStopped, PauseLine: "It asks which region to use"}.Line(HoldPaused, time.Time{}, t0, false),
-		"Nothing is sent: your chief is off, or can't make these checks": m.Line(HoldChiefOff, time.Time{}, t0, false),
+		"Next check in 1 h 20 m":                                         m.Line(HoldTime, t0.Add(80*time.Minute-30*time.Second), t0, ""),
+		"Next check in 2 h":                                              m.Line(HoldTime, t0.Add(2*time.Hour), t0, ""),
+		"Next check in 1 min":                                            m.Line(HoldTime, t0.Add(time.Second), t0, ""),
+		"Waiting for results until 18:00":                                m.Line(HoldWait, t0.Add(5*time.Hour), t0, ""),
+		"Waiting for results until Thu 01:00":                            m.Line(HoldWait, t0.Add(12*time.Hour), t0, ""),
+		"That's all 6 for today. The next one is tomorrow":               m.Line(HoldDaily, t0, t0, ""),
+		"Ready for a check. Your chief is busy right now":                m.Line(Due, time.Time{}, t0, NoteBusy),
+		"Paused: no progress in 3 rounds":                                Session{Status: Paused, PauseReason: PauseNoProgress}.Line(HoldPaused, time.Time{}, t0, ""),
+		"Paused: It asks which region to use":                            Session{PauseReason: PauseStopped, PauseLine: "It asks which region to use"}.Line(HoldPaused, time.Time{}, t0, ""),
+		"Nothing is sent: your chief is off, or can't make these checks": m.Line(HoldChiefOff, time.Time{}, t0, ""),
 	} {
 		if got != want {
 			t.Errorf("line %q; want %q", got, want)

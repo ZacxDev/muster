@@ -6,8 +6,9 @@ import (
 )
 
 // Line is where m stands, in one line for its owner: hold and until are
-// Judge's; busy: its last check found the chief busy.
-func (m Session) Line(hold Hold, until, now time.Time, busy bool) string {
+// Judge's; note is why its last check did not run, though one was due (a Note
+// constant, "" for none).
+func (m Session) Line(hold Hold, until, now time.Time, note string) string {
 	switch hold {
 	case HoldPaused:
 		return "Paused: " + m.pausedWhy()
@@ -36,11 +37,18 @@ func (m Session) Line(hold Hold, until, now time.Time, busy bool) string {
 	case HoldTime:
 		return "Next check in " + forWords(until.Sub(now))
 	}
-	if busy {
-		return "Ready for a check. Your chief is busy right now"
+	if note != "" {
+		return note
 	}
 	return "Checking soon"
 }
+
+// Why a check that was due did not run, as the owner reads it.
+const (
+	NoteBusy      = "Ready for a check. Your chief is busy right now"
+	NoteOwnerLast = "Waiting: you wrote to it last, and it hasn't answered"
+	NoteUnread    = "Ready for a check. muster can't read the conversation right now"
+)
 
 // clock is t in the owner's zone: "18:00" today, "Tue 18:00" on another day.
 func (m Session) clock(t, now time.Time) string {

@@ -314,7 +314,7 @@ func (s *Server) sweepOwnerManaged(octx context.Context, owner int64, budget *in
 			continue
 		}
 		if n.hold != managed.Due {
-			s.managedBusy.Delete(m.ID)
+			s.managedNote.Delete(m.ID)
 			continue
 		}
 		// 🔴 A SIGN-OUT EVERYWHERE ENDS WHAT WAS TURNED ON BEFORE IT, asked before
@@ -380,11 +380,19 @@ func (s *Server) checkManaged(octx context.Context, r managedRead, m managed.Ses
 	read, err := s.nudgeTranscript(octx, c)
 	if err != nil {
 		s.logger.Printf("managed sessions: %d: transcript: %v", m.ID, err)
+		s.managedNote.Store(m.ID, managed.NoteUnread)
 		return true
 	}
 	last, ok := chiefnudge.LastIsAssistant(read.Msgs)
 	if !ok {
-		return true // the owner spoke last: it has not stopped on its own word
+		if !savedPromptLast(read.Msgs) {
+			// Its owner spoke last (they may have interrupted it): it has not
+			// stopped on its own word.
+			s.managedNote.Store(m.ID, managed.NoteOwnerLast)
+			return true
+		}
+		// It ended its turn on the saved prompt with no word of its own.
+		last.Text = "(it wrote nothing after the saved prompt)"
 	}
 	rounds, err := s.ext.Managed.Rounds(octx, m.ID, managedRoundsShown)
 	if err != nil {
@@ -401,10 +409,10 @@ func (s *Server) checkManaged(octx context.Context, r managedRead, m managed.Ses
 	key.StreakKey += "/managed/" + strconv.FormatInt(m.ID, 10) + "/" + strconv.FormatInt(r.now.UnixNano(), 10)
 	raw, err := s.askChiefForNudge(octx, r.chief, nudgeSessionName(r.chief.Name, m.Owner, key), check.Text(fence.NewNonce()))
 	if errors.Is(err, errNudgeChiefBusy) {
-		s.managedBusy.Store(m.ID, true)
+		s.managedNote.Store(m.ID, managed.NoteBusy)
 		return false
 	}
-	s.managedBusy.Delete(m.ID)
+	s.managedNote.Delete(m.ID)
 	v := managed.Verdict{ID: m.ID, Rev: m.Rev, Streak: c.StreakKey, Now: s.now()}
 	if err != nil {
 		v.Failed = "The chief's check failed."
@@ -435,6 +443,17 @@ func (s *Server) checkManaged(octx context.Context, r managedRead, m managed.Ses
 		s.queueManaged(octx, d.Session, d.Round)
 	}
 	return true
+}
+
+// savedPromptLast reports whether the newest message of msgs is a saved prompt
+// muster sent, rather than something its owner wrote.
+func savedPromptLast(msgs []chiefnudge.Msg) bool {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == "user" {
+			return strings.HasPrefix(strings.TrimSpace(msgs[i].Text), managed.PasteLabel)
+		}
+	}
+	return false
 }
 
 // managedStreak is m's idle stretch as the nudges' own streak re-read takes it

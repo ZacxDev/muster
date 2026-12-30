@@ -98,8 +98,9 @@ func (s *Server) managedStateNow(r *http.Request, read managedRead, m managed.Se
 		s.logger.Printf("managed sessions: %d: %v", m.ID, err)
 		return &ui.ManagedState{ID: m.ID, Paused: m.Status == managed.Paused, Line: "Its state could not be read just now"}, false
 	}
-	_, busy := s.managedBusy.Load(m.ID)
-	return &ui.ManagedState{ID: m.ID, Paused: m.Status == managed.Paused, Line: m.Line(n.hold, n.until, read.now, busy)}, n.found
+	v, _ := s.managedNote.Load(m.ID)
+	note, _ := v.(string)
+	return &ui.ManagedState{ID: m.ID, Paused: m.Status == managed.Paused, Line: m.Line(n.hold, n.until, read.now, note)}, n.found
 }
 
 // managedForView is the line on window e's own page, nil when it is not

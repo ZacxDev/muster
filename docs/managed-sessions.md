@@ -113,7 +113,8 @@ rounds afresh.
 
 These hold a prompt back **without** pausing, and it carries on when they pass:
 a question waiting on you, today's limit, a computer that is offline, a usage
-limit on the whole computer, and a chief that is off or busy. With the chief
+limit on the whole computer, a message of yours it has not answered (you may have
+interrupted it), and a chief that is off or busy. With the chief
 off, nothing is sent and the page says so.
 
 ## Which conversation it follows
@@ -181,6 +182,11 @@ account.
 | variable | what it does |
 |---|---|
 | `MUSTER_MANAGED_SESSIONS` | `1` turns it on. Off by default, and off changes nothing. Needs a database, mirroring and a chief. |
+
+The chief must be one muster can ask for a check: one on Claude Code or a gateway
+in a container. A chief that runs [on one of your
+machines](chief.md#on-one-of-your-machines) cannot make one, and the session's
+page then says that nothing is sent.
 
 A `claude-code` chief needs the image its checks need
 ([rolling out](chief-nudges.md#rolling-out)). Turning it off stops everything at

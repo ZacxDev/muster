@@ -241,9 +241,9 @@ type Server struct {
 	// nudgeKick wakes the chief nudge sweep (kickNudges), made once.
 	nudgeKick     chan struct{}
 	nudgeKickOnce sync.Once
-	// managedBusy is the managed sessions whose last check their chief could not
-	// take, by id (managed_sessions.go): what the session's page says meanwhile.
-	managedBusy sync.Map
+	// managedNote is why a managed session's last check, though due, did not run
+	// (a managed.Note), by id (managed_sessions.go): its page says so meanwhile.
+	managedNote sync.Map
 	// nudgeRetry is the stall checks the chief refused, retried bounded
 	// (chief_nudge_retry.go).
 	nudgeRetry nudgeRetries

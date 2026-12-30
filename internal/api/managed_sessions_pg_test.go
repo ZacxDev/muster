@@ -744,6 +744,29 @@ func TestCancellingAPromptPausesIt(t *testing.T) {
 	}
 }
 
+// TestWhoSpokeLast: a session its owner wrote to last is left alone and its page
+// says why; one that ended on the saved prompt with no word is still checked.
+func TestWhoSpokeLast(t *testing.T) {
+	f := newManagedFixture(t)
+	f.ready(t)
+	say := func(text string) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.script = []chiefnudge.Msg{{Role: "assistant", Text: "Done."}, {Role: "user", ID: "line:9", Text: text}}
+	}
+	say("stop that for now")
+	f.sweep(t)
+	body := f.serve(authz.OperatorUserID, httptest.NewRequest("GET", ui.ManagedPath, nil), true).Body.String()
+	if f.checks() != 0 || !strings.Contains(body, "Waiting: you wrote to it last") {
+		t.Errorf("its owner spoke last: %d checks; want none, and the list to say why", f.checks())
+	}
+	say(managed.PasteText(managedPrompt))
+	f.sweep(t)
+	if f.checks() != 1 {
+		t.Errorf("it ended on the saved prompt: %d checks; want 1", f.checks())
+	}
+}
+
 // TestAPromptThatStartsNothingComesToTheOwner: sent, and the session never
 // began a turn on it.
 func TestAPromptThatStartsNothingComesToTheOwner(t *testing.T) {
