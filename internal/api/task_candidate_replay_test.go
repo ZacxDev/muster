@@ -52,6 +52,11 @@ func loadReplay(t *testing.T) replayCorpus {
 	return c
 }
 
+// maxShortListBytes is what the block of a list cut to plugins.MaxCandidates stays
+// within, for sessions with ordinary names and focuses. plugins.MaxCandidatesBytes is
+// far above it: only a long list of sessions the item names exactly comes near that.
+const maxShortListBytes = 2200
+
 // replayDecks are the three owners each item is tried on, always sixty sessions.
 var replayDecks = []struct {
 	name string
@@ -188,7 +193,7 @@ func TestTheShortListKeepsTheRightSession(t *testing.T) {
 			if listed < deck.listed[kind] {
 				t.Errorf("%s: the turn lists the right session for %d of %d %ss", deck.name, listed, items, kind)
 			}
-			if most > 2200 {
+			if most > maxShortListBytes {
 				t.Errorf("%s: a %s's block of %d bytes", deck.name, kind, most)
 			}
 		}
