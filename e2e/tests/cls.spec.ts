@@ -246,6 +246,9 @@ const NOT_A_PAGE: Record<string, string> = {
   'GET /asks/asks/{id}/attachments/{upload}': 'a file download, not a rendered page (an ask\'s attachment: its thumbnail and full-size view)',
   'GET /plugins/drafts/{id}/media/{n}': 'a file download (an outbound draft\'s image or video, on its card)',
   'GET /plugins/content-entries/{id}/media/{n}': 'a file download (a content entry\'s bound image or video, on its card)',
+  // The Lander needs a GitHub App of its own, which no server here has. Its page
+  // is drawn whole by the server, with nothing fetched or polled into it.
+  'GET /lander': 'not measured: 404 without MUSTER_LANDER (TestTheLandersPageIsPlain reads its markup)',
   // Shareable pages need MUSTER_PAGES and an agent-made page, which no server
   // here has: pages.spec.ts measures them (its own server, the same bar).
   'GET /pages': 'measured in pages.spec.ts (the Pages screen)',

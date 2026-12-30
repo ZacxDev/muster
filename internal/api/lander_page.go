@@ -56,10 +56,10 @@ func (s *Server) handleLanderPage(w http.ResponseWriter, r *http.Request) {
 	v, err := s.landerView(r.Context())
 	if err != nil {
 		s.logger.Printf("lander: page: %v", err)
-		s.writeNavDocument(w, r, http.StatusInternalServerError, "Landing changes", "", false, problemNode("This could not be read. Try again in a moment."))
+		s.writeNavDocument(w, r, http.StatusInternalServerError, "Landing changes", "", true, problemNode("This could not be read. Try again in a moment."))
 		return
 	}
-	s.writeNavDocument(w, r, http.StatusOK, "Landing changes", "", false, landerPageHTML(v, landerSaid[r.URL.Query().Get("said")], s.lander.now()))
+	s.writeNavDocument(w, r, http.StatusOK, "Landing changes", "", true, landerPageHTML(v, landerSaid[r.URL.Query().Get("said")], s.lander.now()))
 }
 
 // landerSaid is what the page says after a button that could not do what it

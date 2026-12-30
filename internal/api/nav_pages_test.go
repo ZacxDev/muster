@@ -433,6 +433,7 @@ var apiNavSecret = map[string]bool{
 	"renderPagesList":              true,  // each row's Share button carries its live link: a bearer capability
 	"renderPageDetail":             true,  // shows each live share link: a bearer capability
 	"renderSessionSharesStatus":    true,  // shows a new session share link once: a bearer capability
+	"handleLanderPage":             true,  // change titles and reviewers' findings about code, which no RUM script records
 	"handleUsagePage":              false, // token counts and senders the owner already sees; no secret
 	"handleAnswersPage":            false, // reason codes, shapes and redacted pane snapshots the owner's own terminal showed; no secret
 	"handleErrorsPage":             false, // error kinds, redacted messages, code locations and versions; no secret
