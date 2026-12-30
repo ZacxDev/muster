@@ -102,10 +102,13 @@ type Hints struct {
 	// request a review mail is about (pr_sessions.go), which the message did
 	// not reach: its own block (renderAuthor).
 	Author *AuthorHint
-	// Candidates, on a task event no exact identifier places, is the sessions
-	// the chief may judge between (task_candidates.go). With any, that block
-	// replaces the hint's.
-	Candidates TaskCandidates
+	// Candidates, on a task event or a message no exact identifier places, is
+	// the sessions the chief may judge between (task_candidates.go). With any,
+	// that block replaces the hint's.
+	Candidates Candidates
+	// ChiefJudges, on a message, is whether its owner lets the chief judge for
+	// its plugin (chief_judges.go): the preface then says so.
+	ChiefJudges bool
 }
 
 // AuthorHeader begins the author block's preface.

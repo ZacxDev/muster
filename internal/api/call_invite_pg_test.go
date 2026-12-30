@@ -652,7 +652,7 @@ func TestAPasteTimeCheckDropsADeadInvite(t *testing.T) {
 	if err != nil || !owed || why != r.Error {
 		t.Errorf("the hand-back owed: %q %v (%v), want the reason, owed", why, owed, err)
 	}
-	if got := f.srv.handBackText(f.asOwner, r, why); got != callInviteHandBack(why) ||
+	if got := f.srv.handBackText(f.asOwner, r, why, false); got != callInviteHandBack(why) ||
 		!strings.Contains(got, "ask HQ for a new invite (call_agent_invite) and call call_invite again") {
 		t.Errorf("the chief's hand-back: %q", got)
 	}

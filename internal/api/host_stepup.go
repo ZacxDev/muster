@@ -1039,7 +1039,7 @@ const (
 	routeDestRequest = "request" // the owner's own request: the chief's chat
 	routeDestOneWay  = "one_way" // a one-way route: the chief's chat only
 	routeDestTask    = "task"    // a comment on a task that is not a reference
-	routeDestDecline = "decline" // a task handed back: the owner's own card, nothing on the task
+	routeDestDecline = "decline" // a task or message handed back: the owner's own card or the chief, nothing on the task or to the sender
 )
 
 // routeSpared is routeReplySpared's answer: carded, or which rule spares it.
@@ -1140,9 +1140,10 @@ func (s *Server) routeReplySpared(ctx context.Context, c toolCaller, args string
 		return routeCarded
 	}
 	dest := s.routeReplyInternalDest(ctx, r)
-	if in.Decline && r.IsTask() {
+	if in.Decline && (r.IsTask() || r.MessageID > 0) {
 		// A task handed back reaches only the owner, on their own card, whatever
-		// the task is: no comment, nothing upstream (declineRoute).
+		// the task is: no comment, nothing upstream. A message handed back reaches
+		// only the chief, never its sender (declineRoute).
 		dest = routeDestDecline
 	}
 	if dest == "" {

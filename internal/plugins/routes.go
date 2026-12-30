@@ -100,7 +100,9 @@ type RouteStore interface {
 	// TaskRoutes, ChiefTaskEvent and DeclineRoute are a task's routes, the
 	// event a judged one is made on, and its session handing it back
 	// (judged_routes.go).
-	TaskRoutes(ctx context.Context, taskID int64) ([]TaskRoute, error)
+	TaskRoutes(ctx context.Context, taskID int64) ([]JudgedRoute, error)
+	// MessageRoutes is TaskRoutes for a plugin message.
+	MessageRoutes(ctx context.Context, messageID int64) ([]JudgedRoute, error)
 	ChiefTaskEvent(ctx context.Context, chiefID, ownerID, taskID int64) (int64, error)
 	DeclineRoute(ctx context.Context, routeID, why string) (Route, error)
 	// WaitingSessionRoutes counts the principal's session routes still
@@ -452,10 +454,9 @@ type RouteOrigin struct {
 	// pull request (internal/api's chiefReviewOrigin). It is the same review
 	// route, but its message is already the chief's.
 	ByChief bool
-	// Judged is the chief's reason for the session it JUDGED a task's work to
-	// belong to (judged_routes.go), "" for every other route; only
-	// CreateTaskRouteFrom reads it. taskEvent is the event it was made on, set
-	// there.
+	// Judged is the chief's reason for the session it JUDGED a task or a
+	// message to belong to (judged_routes.go), "" for every other route.
+	// taskEvent is the event a task's was made on, set by CreateTaskRouteFrom.
 	Judged    string
 	taskEvent int64
 }
@@ -613,6 +614,12 @@ func (s *PGStore) CreateRouteFrom(ctx context.Context, chiefID, ownerID, message
 		if inFlight != nil {
 			return inFlight
 		}
+		if origin.Judged != "" {
+			// One judged route per message, under its lock (judged_routes.go).
+			if err := unjudgedMessage(ctx, tx, messageID); err != nil {
+				return err
+			}
+		}
 		// A heads-up is one-way; on a no_reply message, already one-way, it
 		// is no more than that (HeadsUp marks a message that CAN be answered).
 		headsUp := origin.HeadsUp && !m.NoReply
@@ -747,7 +754,10 @@ func insertRouteTx(ctx context.Context, tx pgx.Tx, chiefID, ownerID int64, col, 
 		detail["pr_head_sha"] = r.PRHeadSHA
 	}
 	if origin.Judged != "" {
-		detail["judged_why"], detail["task_event"] = origin.Judged, origin.taskEvent
+		detail["judged_why"] = origin.Judged
+		if origin.taskEvent > 0 {
+			detail["task_event"] = origin.taskEvent
+		}
 	}
 	if r.OneWay {
 		detail["one_way"] = true

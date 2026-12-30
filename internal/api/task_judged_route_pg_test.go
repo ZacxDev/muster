@@ -92,7 +92,7 @@ func (f *judgeFixture) judge(id int64, sid, why string) string {
 }
 
 // routes is task id's routes, newest first.
-func (f *judgeFixture) routes(t *testing.T, id int64) []plugins.TaskRoute {
+func (f *judgeFixture) routes(t *testing.T, id int64) []plugins.JudgedRoute {
 	t.Helper()
 	out, err := f.plugins.TaskRoutes(f.asOwner, id)
 	if err != nil {
@@ -102,7 +102,7 @@ func (f *judgeFixture) routes(t *testing.T, id int64) []plugins.TaskRoute {
 }
 
 // judged assigns the plain task and routes it to routeSID in the chief's turn.
-func (f *judgeFixture) judged(t *testing.T) (int64, plugins.TaskRoute) {
+func (f *judgeFixture) judged(t *testing.T) (int64, plugins.JudgedRoute) {
 	t.Helper()
 	var out string
 	f.turn = func(string) {
@@ -137,7 +137,7 @@ func (f *judgeFixture) reply(t *testing.T, sid string, args map[string]any) (str
 }
 
 // pasteSent records route r's paste as made a day ago.
-func (f *judgeFixture) pasteSent(t *testing.T, r plugins.TaskRoute) {
+func (f *judgeFixture) pasteSent(t *testing.T, r plugins.JudgedRoute) {
 	t.Helper()
 	if _, err := f.pool.Exec(f.asOwner, `UPDATE send_queue SET state = 'sent', claimed_at = now() - interval '1 day', finished_at = now() - interval '1 day' WHERE id = $1`, *r.SendQueueID); err != nil {
 		t.Fatal(err)
@@ -197,9 +197,8 @@ func TestAPlainTaskIsJudgedByTheChiefAndAnsweredOnTheTask(t *testing.T) {
 	}
 	block := turn[at:]
 	for _, want := range []string{
-		"| mirror:" + routeSID + " — ", "| mirror:" + triSID2 + " — ", "| mirror:" + thirdRouteSID + " — ", " · Claude Code",
-		"|   working on: " + judFocusOn + " (as of now)", "|   working on: " + judFocusSecond, "|   working on: " + judFocusKeys,
-		"|   linked task: #" + strconv.FormatInt(linked.ID, 10) + " Personal keys on the first cluster",
+		"| mirror:" + routeSID + " — ", " · " + judFocusOn + " · ", " · now\n", "| mirror:" + triSID2 + " — ", " · " + judFocusSecond,
+		"| mirror:" + thirdRouteSID + " — ", " · " + judFocusKeys,
 	} {
 		if !strings.Contains(block, want) {
 			t.Errorf("the block lacks %q:\n%s", want, block)
@@ -289,7 +288,7 @@ func TestADeclinedTaskGoesToItsOwnerOnceAndIsNotGuessedAgain(t *testing.T) {
 	if out := f.judge(id, triSID2, "Maybe this one."); refusedAs(out) != RefusedJudgedOnce {
 		t.Fatalf("a second judged route on the same event: %s", out)
 	}
-	if text, isErr := f.reply(t, routeSID, map[string]any{"route_id": r.RouteID, "body": "on second thought"}); !isErr || !strings.Contains(text, "already handed the task back") {
+	if text, isErr := f.reply(t, routeSID, map[string]any{"route_id": r.RouteID, "body": "on second thought"}); !isErr || !strings.Contains(text, "already handed the task or message back") {
 		t.Fatalf("an answer after declining: %s", text)
 	}
 	if got := f.page(t, id); !strings.HasSuffix(got, "It said it is not its work: “"+words+"”.") {
@@ -809,8 +808,7 @@ func TestACodexOrOpenCodeSessionIsJudgedLikeAnyOther(t *testing.T) {
 				key := runtime + ":" + cxHere
 				f.focusOn(t, key, judFocusOn)
 				id, _ := f.assign(t, judTitle, judBody, false, 0)
-				kind := map[string]string{"codex": "Codex", "opencode": "opencode"}[runtime]
-				listed := strings.Contains(f.turns.sent[0], "| mirror:"+key+" — ") && strings.Contains(f.turns.sent[0], " · "+kind)
+				listed := strings.Contains(f.turns.sent[0], "| mirror:"+key+" — ")
 				out := f.judge(id, key, judWhy)
 				if listed != sends || toolRefused(out) == sends {
 					t.Fatalf("listed %v, routed: %s; want both %v", listed, out, sends)
@@ -893,8 +891,8 @@ func TestAnExactTaskCanBeHandedBackToo(t *testing.T) {
 	if isErr || !f.routes(t, id)[0].Declined() || len(asks) != 1 || strings.Contains(asks[0].Question, "picked because") || f.turns.count() != 0 {
 		t.Fatalf("handing an exact task back: %s, %+v, %d turns", text, asks, f.turns.count())
 	}
-	if out, status := f.srv.declineRoute(f.asOwner, plugins.Route{RouteID: plugins.NewRouteID(), MessageID: 7}, "no"); status != http.StatusBadRequest {
-		t.Fatalf("declining a message: %d %v", status, out)
+	if out, status := f.srv.declineRoute(f.asOwner, plugins.Route{RouteID: plugins.NewRouteID(), RequestMessageID: 7}, "no"); status != http.StatusBadRequest {
+		t.Fatalf("declining the owner's own request: %d %v", status, out)
 	}
 }
 

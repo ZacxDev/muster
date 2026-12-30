@@ -218,7 +218,7 @@ func (s *Server) stepUpCardFor(ctx context.Context, host string, c toolCaller, n
 			s.stepUpContentSetCard(ctx, args, card)
 		}
 		if name == routeToSessionToolName {
-			s.stepUpTaskRouteCard(ctx, args, card)
+			s.stepUpRouteCard(ctx, args, card)
 		}
 		if name == pluginOutboundBatchDecideTool {
 			card.Projects = s.stepUpBatchProjects(ctx, args)
@@ -414,7 +414,7 @@ func stepUpToolSummary(name, args, what, held, route string) (title, preview, wh
 		return "Start this agent?", "The held start: " + held, ""
 	case routeReplyToolName:
 		if in.Decline {
-			return "Hand this task back to you?", in.Body, route
+			return "Hand this back?", in.Body, route
 		}
 		return "Send this answer to a routed message?", in.Body, route
 	case attentionAnswerTool:

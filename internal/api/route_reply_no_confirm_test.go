@@ -420,9 +420,13 @@ func TestHandingATaskBackNeedsNoCardWhateverTheTaskIs(t *testing.T) {
 			t.Errorf("task %d: the audit rows: %+v", rt.TaskID, *r.rows)
 		}
 	}
-	// decline is a task's: on an outside message it spares nothing.
-	if got := r.s.routeReplySpared(r.ctx, c, args(spareMsg, true), true); got != routeCarded {
-		t.Errorf("decline on a plugin message: %v, want its card", got)
+	// A message handed back reaches only the chief; an ANSWER to it, which may
+	// reach its sender, is carded.
+	if got := r.s.routeReplySpared(r.ctx, c, args(spareMsg, false), true); got != routeCarded {
+		t.Errorf("CONTROL: an answer to a plugin message: %v, want its card", got)
+	}
+	if got := r.s.routeReplySpared(r.ctx, c, args(spareMsg, true), true); got != routeSparedBySwitch {
+		t.Errorf("handing a plugin message back: %v, want no card", got)
 	}
 	c.asker.MirrorSession = spareOther
 	if got := r.s.routeReplySpared(r.ctx, c, args(spareRef, true), true); got != routeCarded {

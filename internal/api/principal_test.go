@@ -223,6 +223,7 @@ var routeVias = map[authz.Via][]string{
 		"GET /ui/apps/{id}/alive",
 		"POST /plugins/{id}/revoke",
 		"POST /plugins/{id}/draft-checks",
+		"POST /plugins/{id}/chief-judges",
 		"POST /plugins/{id}/tasks",
 		"POST /plugins/{id}/threads",
 		"POST /plugins/{id}/trusted-senders",

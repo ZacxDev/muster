@@ -87,15 +87,14 @@ var expectedTaskTextReaders = map[string]string{
 	"renderRoutedTask": "a routed task: the session's paste fences every task's title and body (renderRoutedBlock)",
 	"renderJudgedTask": "a task the chief judged to be a session's: the paste fences every task's title and body (renderRoutedBlock)",
 	// Text that never becomes an agent's message or tool answer.
-	"judgeTask":   "looks for a pull request the title and body name, which bars a judged route; the text itself is never sent",
-	"rankForTask": "compares the title's and body's words with each session's to order a list; the text itself is never sent",
+	"rankFor": "compares the title's and body's words with each session's to order a list; the text itself is never sent",
 	"taskNameRaw": "a task's one-line name: pushes, cards, the attention queue, a host window's name, and the " +
 		"chief's task events (stored as TaskEvent.Title and rendered fenced by plugins.renderTaskEvent)",
 	"approvalQuestionFor":   "the owner's approval card (attention), shown to a person",
 	"handleAgentTaskModal":  "the owner's task modal (HTML)",
 	"handlePluginTaskList":  "GET /plugin/v1/tasks: answers the plugin, never an agent",
 	"taskEventHintText":     "word matching for a task event's session hints; the text itself is never sent",
-	"exactRouteTargets":     "extracts pull-request and branch identifiers from the title and body (prHints) to pick a route's session; the text itself is never sent",
+	"itemText":              "the title and body as one text, from which exact identifiers are extracted (prHints) and in which a pull request bars a judged route; the text itself is never sent",
 	"refEditRefusal":        "compares an edit with a reference's current text; nothing is sent",
 	"commentRetractAllowed": "reads comment authors to decide whether a retraction is allowed",
 	"apiTasks":              "GET /api/tasks JSON for the CLI and producers: not an agent tool (docs/limits.md)",

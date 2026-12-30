@@ -296,6 +296,7 @@ cookie POST /plugins/pair/{id}/deny
 cookie POST /plugins/{id}/approve-chief-instructions
 cookie POST /plugins/{id}/autostart
 cookie POST /plugins/{id}/chief-extension
+cookie POST /plugins/{id}/chief-judges
 cookie POST /plugins/{id}/deliver-to
 cookie POST /plugins/{id}/draft-checks
 cookie POST /plugins/{id}/post-metrics
