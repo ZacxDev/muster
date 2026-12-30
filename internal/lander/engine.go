@@ -1,0 +1,872 @@
+package lander
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/ZacxDev/muster/internal/connectors"
+	"github.com/ZacxDev/muster/internal/officership"
+)
+
+// GitHub is what the engine asks of GitHub, for the one repository
+// (*officership.REST, with the Lander App's own token).
+type GitHub interface {
+	PR(ctx context.Context, n int) (officership.PR, error)
+	PRFiles(ctx context.Context, n int) ([]officership.File, error)
+	PRComments(ctx context.Context, n int) ([]officership.Comment, error)
+	PRCommitMessages(ctx context.Context, n int) ([]string, error)
+	BranchSHA(ctx context.Context, branch string) (string, error)
+	CommitDetail(ctx context.Context, sha string) (officership.CommitDetail, error)
+	CreateRef(ctx context.Context, ref, sha string) error
+	MergeInto(ctx context.Context, base, head, message string) (string, error)
+	UpdateBranch(ctx context.Context, branch, before, after string) error
+	DeleteBranch(ctx context.Context, branch string) error
+	WorkflowRuns(ctx context.Context, path, sha, event string) ([]officership.WorkflowRun, error)
+	RunJobs(ctx context.Context, id int64) ([]officership.WorkflowJob, error)
+	RerunFailedJobs(ctx context.Context, id int64) error
+	CancelRun(ctx context.Context, id int64) error
+	Rulesets(ctx context.Context) ([]officership.Ruleset, error)
+}
+
+// Teller tells people. Both may be called again for the same thing after a
+// crash; neither is ever skipped.
+type Teller interface {
+	TellOwner(ctx context.Context, e Event) error
+	TellAsker(ctx context.Context, c Change) error
+}
+
+// The engine's clocks.
+const (
+	// LeaseTTL is how long a leader keeps the lead without renewing it.
+	LeaseTTL = 5 * time.Minute
+	// moveMain bounds the one request that moves main, and landMargin is how
+	// much of the lease must be left before it is sent.
+	moveMain   = 45 * time.Second
+	landMargin = 2 * time.Minute
+	// runAppears is how long a batch's CI run may take to exist.
+	runAppears = 15 * time.Minute
+	// runLimit is how long it may take to finish.
+	runLimit = 4 * time.Hour
+	// rerunSettles is how long GitHub may still show the old attempt after a
+	// re-run was asked for.
+	rerunSettles = 5 * time.Minute
+	// reviewSilence is how long a change may wait for a reviewer before its
+	// owner hears of it.
+	reviewSilence = 6 * time.Hour
+	// maxWalk bounds how far back main's history is read in one pass.
+	maxWalk = 60
+)
+
+// Engine is the queue. One Tick is one pass: it reads GitHub, moves the state
+// at most one step per batch, and returns.
+type Engine struct {
+	Cfg    Config
+	GH     GitHub
+	Store  Store
+	Tell   Teller
+	Holder string // this process, unique
+	Now    func() time.Time
+	Logf   func(format string, args ...any)
+	// Publish rewrites the scoreboard page for the week starting at from (to is
+	// its end, or now for one still going) and answers the page (nil: none).
+	Publish func(ctx context.Context, st State, from, to time.Time) (page int64, err error)
+}
+
+func (e *Engine) logf(format string, args ...any) {
+	if e.Logf != nil {
+		e.Logf("lander: "+format, args...)
+	}
+}
+
+// Tick is one pass. An error means the pass stopped where it could not read
+// or write something; the next one starts from what the tables and GitHub say.
+func (e *Engine) Tick(ctx context.Context) error {
+	st, l, ok, err := e.Store.Lead(ctx, e.Holder, e.Now(), LeaseTTL)
+	if err != nil || !ok {
+		return err
+	}
+	p := &pass{Engine: e, st: st, l: l, mode: st.Mode(e.Cfg.Mode)}
+	err = p.run(ctx)
+	// Told whatever the pass met: what is recorded is owed.
+	return errors.Join(err, p.tell(ctx), p.clean(ctx), p.publish(ctx))
+}
+
+// pass is one Tick's state.
+type pass struct {
+	*Engine
+	st   State
+	l    Lead
+	mode Mode
+	main string
+}
+
+func (p *pass) run(ctx context.Context) error {
+	if err := p.Store.NoteMode(ctx, p.l, p.mode, p.Now()); err != nil {
+		return err
+	}
+	main, err := p.GH.BranchSHA(ctx, p.Cfg.Base)
+	if err != nil {
+		return fmt.Errorf("read %s: %w", p.Cfg.Base, err)
+	}
+	p.main = main
+	if err := p.settleMain(ctx); err != nil {
+		return err
+	}
+	if err := p.watchRule(ctx); err != nil {
+		// Not knowing the rule stops no landing: every landing is checked on
+		// its own. It is shown on the page (SetRule).
+		p.logf("%v", err)
+	}
+	b, err := p.Store.ActiveBatch(ctx)
+	if err != nil {
+		return err
+	}
+	if p.mode == ModeOff {
+		if b != nil {
+			return p.drop(ctx, *b, "the Lander was stopped", nil)
+		}
+		return nil
+	}
+	if b != nil {
+		if err := p.progress(ctx, *b); err != nil {
+			// The others go on: their reviews do not wait for this batch.
+			_, rerr := p.refresh(ctx)
+			return errors.Join(err, rerr)
+		}
+	}
+	ready, err := p.refresh(ctx)
+	if err != nil || b != nil {
+		return err // one batch at a time; the next one is the next pass's
+	}
+	return p.form(ctx, ready)
+}
+
+// settleMain accounts for every commit that is new on main since the last
+// pass: a batch of ours that got there (recorded as landed, whatever its row
+// said: the crash between the move and its record), or a commit the Lander
+// did not land.
+func (p *pass) settleMain(ctx context.Context) error {
+	now := p.Now()
+	if p.st.MainSHA == p.main {
+		return nil
+	}
+	if p.st.MainSHA == "" {
+		// The first look: there is nothing to compare with. A batch cannot
+		// exist yet.
+		p.st.MainSHA = p.main
+		return p.Store.SetMain(ctx, p.l, p.main, now)
+	}
+	var direct []officership.CommitDetail
+	sha, reached := p.main, false
+	for range maxWalk {
+		if sha == p.st.MainSHA {
+			reached = true
+			break
+		}
+		b, err := p.Store.BatchByHead(ctx, sha)
+		if err != nil {
+			return err
+		}
+		if b != nil {
+			if b.State != BatchLanded {
+				if err := p.landed(ctx, *b, sha); err != nil {
+					return err
+				}
+			}
+			sha = b.BaseSHA
+			continue
+		}
+		d, err := p.GH.CommitDetail(ctx, sha)
+		if err != nil {
+			return fmt.Errorf("read main's history: %w", err)
+		}
+		direct = append(direct, d)
+		if len(d.Parents) == 0 {
+			break
+		}
+		sha = d.Parents[0]
+	}
+	if len(direct) > 0 || !reached {
+		if err := p.Store.AddEvent(ctx, p.l, p.directEvent(direct, reached)); err != nil {
+			return err
+		}
+	}
+	p.st.MainSHA = p.main
+	return p.Store.SetMain(ctx, p.l, p.main, now)
+}
+
+// directEvent is what the owner is told about commits the Lander did not
+// land. Only while it is on: in practice, and while it is stopped, people
+// change main as they always did, and those are only counted.
+func (p *pass) directEvent(direct []officership.CommitDetail, reached bool) Event {
+	ev := Event{Kind: EventDirect, Key: EventDirect + ":" + p.main, Count: len(direct), Tell: p.mode == ModeOn, At: p.Now(), Detail: p.main}
+	for _, d := range direct {
+		_, shas := Reverts("", "", []string{d.Message})
+		ev.Reverts = append(ev.Reverts, shas...)
+	}
+	switch {
+	case !reached:
+		ev.Text = "The main version of the code was changed without the Lander, and its earlier history is no longer where it was. " +
+			"Someone may have rewritten it. Check who can change it."
+	case len(direct) == 1:
+		ev.Text = "A change reached the main version of the code without going through the Lander: “" + subject(direct[0].Message) + "”. " +
+			"Nothing was undone. If that was not you, check who can change it."
+	default:
+		ev.Text = fmt.Sprintf("%d changes reached the main version of the code without going through the Lander, the newest “%s”. "+
+			"Nothing was undone. If that was not you, check who can change it.", len(direct), subject(direct[0].Message))
+	}
+	return ev
+}
+
+func subject(message string) string {
+	s, _, _ := strings.Cut(message, "\n")
+	return clean(s, 120)
+}
+
+// landed records that main contains batch b's tested commit.
+func (p *pass) landed(ctx context.Context, b Batch, main string) error {
+	members, err := p.Store.Members(ctx, b)
+	if err != nil {
+		return err
+	}
+	now := p.Now()
+	for i := range members {
+		members[i].State, members[i].EndedAt, members[i].WaitingOn, members[i].Group = Landed, now, "", ""
+	}
+	b.State, b.EndedAt, b.Detail = BatchLanded, now, ""
+	if err := p.Store.EndBatch(ctx, p.l, b, members, main); err != nil {
+		return err
+	}
+	p.logf("batch %d landed: %d change(s), main is %s", b.ID, len(members), short(main))
+	return nil
+}
+
+// drop ends a batch that decided nothing. Its members wait again, in the
+// place they had, unless edit says otherwise.
+func (p *pass) drop(ctx context.Context, b Batch, why string, edit func(*Change)) error {
+	members, err := p.Store.Members(ctx, b)
+	if err != nil {
+		return err
+	}
+	for i := range members {
+		m := &members[i]
+		m.State, m.MergeSHA = Waiting, ""
+		if edit != nil {
+			edit(m)
+		}
+	}
+	b.State, b.EndedAt, b.Detail = BatchDropped, p.Now(), why
+	p.logf("batch %d dropped: %s", b.ID, why)
+	return p.Store.EndBatch(ctx, p.l, b, members, "")
+}
+
+// progress moves the active batch one step.
+func (p *pass) progress(ctx context.Context, b Batch) error {
+	switch b.State {
+	case BatchBuilding:
+		// Building finishes within one pass, so this one was interrupted.
+		return p.drop(ctx, b, "building it was interrupted", nil)
+	case BatchLanding:
+		// 🔴 THE MOVE WAS SENT, OR WAS ABOUT TO BE, and main does not contain
+		// it (settleMain looked). Everything is read again before another try.
+		b.State = BatchTesting
+		if err := p.Store.SaveBatch(ctx, p.l, b); err != nil {
+			return err
+		}
+	}
+	if b.Mode != p.mode {
+		return p.drop(ctx, b, "the Lander's mode changed", nil)
+	}
+	members, why, err := p.checkMembers(ctx, b)
+	if err != nil {
+		return err
+	}
+	if why != "" {
+		return p.drop(ctx, b, why, nil)
+	}
+	// In practice people keep changing main; the batch is still a fair test of
+	// what the Lander would have done.
+	if p.mode == ModeOn && p.main != b.BaseSHA {
+		return p.drop(ctx, b, "main moved", nil)
+	}
+	g, err := p.gate(ctx, b.HeadSHA, "push", b.TestBranch())
+	if err != nil {
+		return err // unreadable: wait
+	}
+	if g.run.ID != b.RunID && g.run.ID != 0 {
+		b.RunID, b.RunURL = g.run.ID, g.run.URL
+		if err := p.Store.SaveBatch(ctx, p.l, b); err != nil {
+			return err
+		}
+	}
+	now := p.Now()
+	if g.state != gatePending && g.run.Conclusion != "success" && g.run.Attempt <= 1 {
+		return p.rerun(ctx, b, g, now)
+	}
+	switch g.state {
+	case gatePending:
+		switch {
+		case g.run.ID == 0 && now.Sub(b.TestingAt) > runAppears:
+			return p.unclear(ctx, b, "its tests never started")
+		case now.Sub(b.TestingAt) > runLimit:
+			return p.unclear(ctx, b, "its tests did not finish")
+		}
+		return nil
+	case gateUnclear:
+		return p.unclear(ctx, b, g.detail)
+	case gateRed:
+		return p.red(ctx, b, members, g)
+	}
+	if g.run.Attempt > 1 {
+		b.Flaky = b.Suspects
+	}
+	if p.mode == ModeShadow {
+		return p.wouldLand(ctx, b, members)
+	}
+	return p.land(ctx, b, members)
+}
+
+// rerun runs a finished, not green batch's failed jobs again, once: GitHub's
+// own attempt number says whether that happened, so a crash cannot make it
+// twice.
+func (p *pass) rerun(ctx context.Context, b Batch, g gate, now time.Time) error {
+	if !b.RerunAt.IsZero() && now.Sub(b.RerunAt) < rerunSettles {
+		return nil // asked; GitHub still shows the first attempt
+	}
+	if b.RerunAt.IsZero() {
+		b.Suspects = g.failedNames()
+	}
+	b.RerunAt = now
+	if err := p.Store.SaveBatch(ctx, p.l, b); err != nil {
+		return err
+	}
+	if now.Sub(b.TestingAt) > runLimit {
+		return p.unclear(ctx, b, "its failed tests could not be run again")
+	}
+	p.logf("batch %d: running its failed jobs again (%s)", b.ID, strings.Join(b.Suspects, ", "))
+	return p.GH.RerunFailedJobs(ctx, g.run.ID)
+}
+
+// unclear drops a batch whose tests said neither yes nor no; the third time
+// its changes go to the owner instead of round again.
+func (p *pass) unclear(ctx context.Context, b Batch, why string) error {
+	return p.drop(ctx, b, why, func(c *Change) {
+		if c.Unclear++; c.Unclear >= MaxUnclear {
+			c.State, c.Kind = NeedsOwner, KindUnclear
+			c.Reason = fmt.Sprintf("Its tests gave no clear answer %d times in a row.", c.Unclear)
+		}
+	})
+}
+
+// red ends a batch whose tests failed twice: a change alone is rejected, more
+// are split in halves that are tested on their own before anything else.
+func (p *pass) red(ctx context.Context, b Batch, members []Change, g gate) error {
+	b.State, b.EndedAt, b.Detail = BatchRed, p.Now(), strings.Join(g.failedNames(), ", ")
+	if len(members) == 1 {
+		c := &members[0]
+		c.State, c.Kind, c.EndedAt, c.Group = Rejected, KindChecks, b.EndedAt, ""
+		c.Reason = "A test failed, twice in a row, with this change on top of the main version."
+		if len(g.failed) > 0 {
+			c.CheckName, c.CheckURL = g.failed[0].Name, g.failed[0].URL
+		}
+		return p.Store.EndBatch(ctx, p.l, b, members, "")
+	}
+	half := (len(members) + 1) / 2
+	for i := range members {
+		n := 1
+		if i >= half {
+			n = 2
+		}
+		members[i].State, members[i].MergeSHA, members[i].Group = Waiting, "", fmt.Sprintf("%d.%d", b.ID, n)
+	}
+	p.logf("batch %d is red (%s): testing its halves", b.ID, b.Detail)
+	return p.Store.EndBatch(ctx, p.l, b, members, "")
+}
+
+// wouldLand is practice mode's landing: everything but the move.
+func (p *pass) wouldLand(ctx context.Context, b Batch, members []Change) error {
+	b.State, b.EndedAt = BatchWouldLand, p.Now()
+	for i := range members {
+		members[i].State, members[i].EndedAt, members[i].Group = WouldLand, b.EndedAt, ""
+	}
+	p.logf("practice: batch %d would have landed (%d change(s))", b.ID, len(members))
+	return p.Store.EndBatch(ctx, p.l, b, members, "")
+}
+
+// land moves main to exactly the commit that was tested.
+func (p *pass) land(ctx context.Context, b Batch, members []Change) error {
+	if why, err := p.verifyChain(ctx, b, members); err != nil {
+		return err
+	} else if why != "" {
+		return p.drop(ctx, b, why, nil)
+	}
+	if err := p.Store.SaveBatch(ctx, p.l, b); err != nil { // its flaky jobs
+		return err
+	}
+	// Enough of the lease must be left for the request to finish inside it.
+	if p.l.Until.Sub(p.Now()) < landMargin {
+		return nil
+	}
+	ok, err := p.Store.BeginLanding(ctx, p.l, b, p.Cfg.Mode)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return nil // held or stopped this moment: the next pass drops it
+	}
+	mctx, cancel := context.WithTimeout(ctx, moveMain)
+	defer cancel()
+	moveErr := p.GH.UpdateBranch(mctx, p.Cfg.Base, b.BaseSHA, b.HeadSHA)
+	// 🔴 MAIN SAYS WHETHER IT LANDED, not the answer to the request.
+	main, err := p.GH.BranchSHA(ctx, p.Cfg.Base)
+	if err != nil {
+		return fmt.Errorf("read %s after moving it: %w", p.Cfg.Base, err)
+	}
+	if main == b.HeadSHA {
+		return p.landed(ctx, b, main)
+	}
+	if moveErr == nil {
+		return nil // moved again already, or not visible yet: settleMain sees it
+	}
+	b.State, b.Detail = BatchTesting, "GitHub refused to move main: "+clean(moveErr.Error(), 300)
+	p.logf("batch %d: %s", b.ID, b.Detail)
+	return errors.Join(p.Store.SaveBatch(ctx, p.l, b), p.Store.AddEvent(ctx, p.l, Event{Kind: EventRefused,
+		Key: fmt.Sprintf("%s:%d", EventRefused, b.ID), Tell: true, At: p.Now(), Count: 1, Detail: b.Detail,
+		Text: "A tested change is ready, but GitHub did not let the Lander land it. It keeps trying. The rule that protects the main version may not name the Lander."}))
+}
+
+// verifyChain reads the tested commit back: its members' merges, in order,
+// straight on the base, and nothing else. "" when it is.
+func (p *pass) verifyChain(ctx context.Context, b Batch, members []Change) (string, error) {
+	sha := b.HeadSHA
+	for i := len(members) - 1; i >= 0; i-- {
+		d, err := p.GH.CommitDetail(ctx, sha)
+		if err != nil {
+			return "", err
+		}
+		if len(d.Parents) != 2 || d.Parents[1] != members[i].HeadSHA {
+			return "the tested commit is not the one that was built", nil
+		}
+		sha = d.Parents[0]
+	}
+	if sha != b.BaseSHA {
+		return "the tested commit does not sit on main", nil
+	}
+	return "", nil
+}
+
+// checkMembers reads b's members fresh: each still in it, not held here or on
+// GitHub, open, at the same commit. why is the first that is not.
+func (p *pass) checkMembers(ctx context.Context, b Batch) (members []Change, why string, err error) {
+	members, err = p.Store.Members(ctx, b)
+	if err != nil {
+		return nil, "", err
+	}
+	if len(members) == 0 || len(members) != b.Size {
+		return members, "a change left it", nil
+	}
+	for _, c := range members {
+		if c.Held {
+			return members, "a change in it is on hold", nil
+		}
+		if s, err := p.look(ctx, c); err != nil {
+			return nil, "", err
+		} else if s.end != "" || s.wait != "" {
+			return members, "a change in it is no longer ready", nil
+		}
+	}
+	return members, "", nil
+}
+
+// sight is what GitHub says of one change now.
+type sight struct {
+	end    ChangeState // it ended: Moved or Gone
+	wait   string      // it cannot go on yet, in plain words
+	branch string
+}
+
+// look reads a change's pull request. An error is "unknown": the caller waits.
+func (p *pass) look(ctx context.Context, c Change) (sight, error) {
+	pr, err := p.GH.PR(ctx, c.PR)
+	if err != nil {
+		return sight{}, err
+	}
+	switch {
+	case pr.HeadSHA != c.HeadSHA && !pr.Merged:
+		return sight{end: Moved}, nil
+	case pr.Merged || pr.State != "open" || pr.BaseRef != p.Cfg.Base || !connectors.SameRepo(pr.HeadRepo, p.Cfg.Repo):
+		return sight{end: Gone}, nil
+	case pr.Draft:
+		return sight{wait: "It is still a draft.", branch: pr.HeadRef}, nil
+	}
+	comments, err := p.GH.PRComments(ctx, c.PR)
+	if err != nil {
+		return sight{}, err
+	}
+	if officership.HeldBy(comments) != "" {
+		return sight{wait: "Someone put it on hold on GitHub.", branch: pr.HeadRef}, nil
+	}
+	return sight{branch: pr.HeadRef}, nil
+}
+
+// refresh reads every waiting change and answers the ones ready for a batch,
+// oldest first.
+func (p *pass) refresh(ctx context.Context) ([]Change, error) {
+	all, err := p.Store.Changes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var ready []Change
+	for _, c := range all {
+		if c.State == InBatch {
+			continue // progress reads those
+		}
+		was := c
+		ok, err := p.consider(ctx, &c)
+		if err != nil {
+			// 🔴 One change that cannot be read waits; the rest go on.
+			p.logf("change %d (#%d): %v", c.ID, c.PR, err)
+			c = was
+			if c.State == Waiting {
+				c.WaitingOn = "GitHub could not be read. It will be tried again."
+			}
+			ok = false
+		}
+		if changed(was, c) {
+			saved, err := p.Store.SaveChange(ctx, p.l, was.State, c)
+			if err != nil {
+				return nil, err
+			}
+			ok = ok && saved
+		}
+		if ok {
+			ready = append(ready, c)
+		}
+	}
+	return ready, nil
+}
+
+func changed(a, b Change) bool {
+	return a.State != b.State || a.WaitingOn != b.WaitingOn || a.Kind != b.Kind || a.Reason != b.Reason || a.Blocked != b.Blocked
+}
+
+// consider moves one waiting change on, and answers whether it is ready.
+func (p *pass) consider(ctx context.Context, c *Change) (bool, error) {
+	s, err := p.look(ctx, *c)
+	if err != nil {
+		return false, err
+	}
+	now := p.Now()
+	if s.end != "" {
+		c.State, c.EndedAt, c.WaitingOn = s.end, now, ""
+		return false, nil
+	}
+	if c.State != Waiting {
+		return false, nil // the owner's turn
+	}
+	if s.wait != "" {
+		c.WaitingOn = s.wait
+		return false, nil
+	}
+	g, err := p.gate(ctx, c.HeadSHA, "pull_request", s.branch)
+	if err != nil {
+		return false, err
+	}
+	switch g.state {
+	case gateRed:
+		c.State, c.Kind, c.EndedAt, c.WaitingOn = Rejected, KindChecks, now, ""
+		c.Reason, c.CheckName, c.CheckURL = "Its own tests failed.", g.failed[0].Name, g.failed[0].URL
+		return false, nil
+	case gateUnclear:
+		c.WaitingOn = "Its own tests have not given a full answer. Running them again may help."
+		return false, nil
+	case gatePending:
+		c.WaitingOn = "Its own tests are still running."
+		return false, nil
+	}
+	// The reviewers are asked only now, so none is spent on a change its own
+	// tests would turn back.
+	if !c.OwnerAllowed {
+		if err := p.Store.EnsureReviews(ctx, p.l, *c, now); err != nil {
+			return false, err
+		}
+		rs, err := p.Store.Reviews(ctx, []int64{c.ID})
+		if err != nil {
+			return false, err
+		}
+		switch judge(*c, rs) {
+		case reviewsBlocked:
+			c.Blocked, c.WaitingOn, c.Kind = true, "", KindReview
+			if c.Round >= MaxRounds {
+				c.State, c.Reason = NeedsOwner, "A reviewer found a problem again, after the first one was sent back."
+				return false, nil
+			}
+			c.State, c.EndedAt, c.Reason = Rejected, now, "A reviewer found a problem."
+			return false, nil
+		case reviewsPending:
+			c.WaitingOn = waitingWords(rs)
+			return false, p.silentReviewer(ctx, rs, now)
+		}
+	}
+	if c.Held {
+		c.WaitingOn = "You put it on hold."
+		return false, nil
+	}
+	c.WaitingOn = "It is ready, and waits for its turn."
+	return true, nil
+}
+
+// waitingWords is why a change's reviews are not finished.
+func waitingWords(rs []Review) string {
+	for _, r := range rs {
+		if !r.Decided() && r.Attempts > 0 {
+			return "A reviewer could not answer (it may be out of its allowance). It will be asked again."
+		}
+	}
+	return "Two reviewers are reading it."
+}
+
+// silentReviewer tells the owner, once a day per reviewer, that changes wait
+// for one.
+func (p *pass) silentReviewer(ctx context.Context, rs []Review, now time.Time) error {
+	for _, r := range rs {
+		if r.Decided() || now.Sub(r.QueuedAt) < reviewSilence {
+			continue
+		}
+		name := map[string]string{VendorClaude: "Claude", VendorCodex: "Codex"}[r.Vendor]
+		if err := p.Store.AddEvent(ctx, p.l, Event{Kind: EventReview, Key: EventReview + ":" + r.Vendor + ":" + now.UTC().Format("2006-01-02"),
+			Tell: true, At: now, Count: 1, Detail: r.Error,
+			Text: "A change has waited more than " + fmt.Sprint(int(reviewSilence.Hours())) + " hours for the " + name + " reviewer. " +
+				"Nothing lands without it. It may be out of its allowance or signed out, or its computer may be off."}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// form picks the next batch and builds it.
+func (p *pass) form(ctx context.Context, ready []Change) error {
+	pick, group := Pick(ready)
+	if len(pick) == 0 {
+		return nil
+	}
+	b, err := p.Store.NewBatch(ctx, p.l, Batch{State: BatchBuilding, Mode: p.mode, BaseSHA: p.main, Group: group, CreatedAt: p.Now()})
+	if err != nil {
+		return err
+	}
+	if err := p.build(ctx, b, pick); err != nil {
+		// The next pass finds it building and drops it.
+		return fmt.Errorf("build batch %d: %w", b.ID, err)
+	}
+	return nil
+}
+
+// Pick is the next batch among the ready changes, oldest first: the halves of
+// a red batch before anything new, a core change alone, else up to MaxBatch
+// others.
+func Pick(ready []Change) (batch []Change, group string) {
+	for _, c := range ready {
+		if c.Group != "" {
+			group = c.Group
+			break
+		}
+	}
+	if group != "" {
+		for _, c := range ready {
+			if c.Group == group {
+				batch = append(batch, c)
+			}
+		}
+		return batch, group
+	}
+	for _, c := range ready {
+		if c.Core {
+			if len(batch) == 0 {
+				return []Change{c}, ""
+			}
+			continue // its turn comes when it is the oldest
+		}
+		if batch = append(batch, c); len(batch) == MaxBatch {
+			break
+		}
+	}
+	return batch, ""
+}
+
+// build makes b's tree: one merge commit per change on top of main, read back
+// one by one, then the branch CI runs on, in one push.
+func (p *pass) build(ctx context.Context, b Batch, pick []Change) error {
+	if err := p.GH.CreateRef(ctx, "refs/heads/"+b.BuildBranch(), b.BaseSHA); err != nil {
+		return err
+	}
+	tip := b.BaseSHA
+	var in []Change
+	for _, c := range pick {
+		// "<title> (#N)" is what the squash merges before it read like, and
+		// what the release notes look for.
+		msg := fmt.Sprintf("%s (#%d)\n\nLanded by the Lander: tested on top of %s.", clean(strings.ReplaceAll(c.Title, "\n", " "), 200), c.PR, short(b.BaseSHA))
+		sha, err := p.GH.MergeInto(ctx, b.BuildBranch(), c.HeadSHA, msg)
+		if errors.Is(err, officership.ErrMergeConflict) {
+			if len(in) > 0 {
+				continue // it conflicts with a change before it: its turn is next
+			}
+			c.State, c.Kind, c.EndedAt, c.WaitingOn, c.Group = Rejected, KindConflict, p.Now(), "", ""
+			c.Reason = "It conflicts with the main version. Merge that into it, and ask again."
+			if _, err := p.Store.SaveChange(ctx, p.l, Waiting, c); err != nil {
+				return err
+			}
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		d, err := p.GH.CommitDetail(ctx, sha)
+		if err != nil {
+			return err
+		}
+		if !slices.Equal(d.Parents, []string{tip, c.HeadSHA}) {
+			return fmt.Errorf("GitHub's merge of #%d is not of the two commits asked for", c.PR)
+		}
+		tip, c.MergeSHA, c.Pos = sha, sha, len(in)+1
+		in = append(in, c)
+	}
+	if len(in) == 0 {
+		return p.drop(ctx, b, "no change could be merged", nil)
+	}
+	if err := p.GH.CreateRef(ctx, "refs/heads/"+b.TestBranch(), tip); err != nil {
+		return err
+	}
+	b.State, b.HeadSHA, b.Size, b.TestingAt = BatchTesting, tip, len(in), p.Now()
+	ok, err := p.Store.BeginTesting(ctx, p.l, b, in)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return p.drop(ctx, b, "a change left it while it was built", nil)
+	}
+	p.logf("batch %d: testing %d change(s) on %s", b.ID, len(in), short(b.BaseSHA))
+	return nil
+}
+
+// clean deletes ended batches' branches and stops their runs. Best effort,
+// again every pass until GitHub says they are gone.
+func (p *pass) clean(ctx context.Context) error {
+	bs, err := p.Store.Uncleaned(ctx)
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, b := range bs {
+		if b.State == BatchDropped && b.HeadSHA != "" {
+			// Its result is not wanted any more.
+			runs, err := p.GH.WorkflowRuns(ctx, p.Cfg.Workflow, b.HeadSHA, "push")
+			if err == nil {
+				for _, r := range runs {
+					if r.Branch == b.TestBranch() && r.Status != "completed" {
+						err = errors.Join(err, p.GH.CancelRun(ctx, r.ID))
+					}
+				}
+			}
+			if err != nil {
+				p.logf("batch %d: stop its run: %v", b.ID, err)
+			}
+		}
+		gone := true
+		for _, br := range []string{b.BuildBranch(), b.TestBranch()} {
+			if derr := p.GH.DeleteBranch(ctx, br); derr != nil {
+				if _, err := p.GH.BranchSHA(ctx, br); !errors.Is(err, officership.ErrRefMissing) {
+					gone = false
+					p.logf("batch %d: delete %s: %v", b.ID, br, derr)
+				}
+			}
+		}
+		if gone {
+			b.Cleaned = true
+			errs = append(errs, p.Store.SaveBatch(ctx, p.l, b))
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// tell passes on what is owed: outcomes to whoever asked, events to the owner.
+func (p *pass) tell(ctx context.Context) error {
+	if p.Tell == nil {
+		return nil
+	}
+	var errs []error
+	cs, err := p.Store.Untold(ctx)
+	errs = append(errs, err)
+	for _, c := range cs {
+		out := c.Outcome()
+		if out == "" || out == c.Told {
+			continue
+		}
+		if c.State == NeedsOwner {
+			if err := p.Store.AddEvent(ctx, p.l, Event{Kind: EventOwner, Key: fmt.Sprintf("%s:%d:%d", EventOwner, c.ID, c.Unclear), Tell: true,
+				At: p.Now(), Count: 1, Text: "“" + clean(c.Title, 120) + "” needs you before it can land. " + c.Reason}); err != nil {
+				errs = append(errs, err)
+				continue
+			}
+		}
+		if err := p.Tell.TellAsker(ctx, c); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		errs = append(errs, p.Store.SetTold(ctx, p.l, c.ID, out))
+	}
+	evs, err := p.Store.UntoldEvents(ctx)
+	errs = append(errs, err)
+	for _, ev := range evs {
+		if err := p.Tell.TellOwner(ctx, ev); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		errs = append(errs, p.Store.SetEventTold(ctx, p.l, ev.ID, p.Now()))
+	}
+	return errors.Join(errs...)
+}
+
+// publish rewrites the scoreboard once per finished week, and when the owner
+// asks (then for the week so far).
+func (p *pass) publish(ctx context.Context) error {
+	if p.Publish == nil || p.st.WatchedAt.IsZero() {
+		return nil
+	}
+	now := p.Now()
+	this := WeekStart(now)
+	from, to := this.AddDate(0, 0, -7), this
+	switch {
+	case p.st.PublishNow:
+		from, to = this, now
+	case !p.st.WeekDone.Before(from) || !p.st.WatchedAt.Before(to):
+		// Published already, or there was no Lander in that week.
+		return nil
+	}
+	page, err := p.Publish(ctx, p.st, from, to)
+	if err != nil {
+		return fmt.Errorf("publish the scoreboard: %w", err)
+	}
+	done := p.st.WeekDone
+	if to.Equal(this) {
+		done = from
+	}
+	return p.Store.SetPublished(ctx, p.l, page, done)
+}
+
+// WeekStart is the Monday 00:00 UTC of t's week.
+func WeekStart(t time.Time) time.Time {
+	t = t.UTC()
+	d := time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC)
+	return d.AddDate(0, 0, -(int(d.Weekday())+6)%7)
+}
+
+func short(sha string) string {
+	if len(sha) > 12 {
+		return sha[:12]
+	}
+	return sha
+}

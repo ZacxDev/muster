@@ -1,0 +1,326 @@
+// Package lander is THE LANDER: the one merge queue that changes a
+// repository's main branch (docs/design/lander.md, docs/lander.md).
+//
+// A session asks for a pull request to be landed at one exact commit. Two
+// reviewers on two vendors judge the change without knowing who wrote it
+// (reviews.go, internal/landreview), CI tests it merged onto main together
+// with at most two others (engine.go), and main is then moved to exactly the
+// commit CI tested. The engine is one leader at a time, fenced (Store).
+//
+// 🔴 EVERY UNREADABLE ANSWER WAITS. Nothing here turns an error, a missing
+// check, a skipped job or a reviewer's silence into a pass.
+package lander
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/ZacxDev/muster/internal/officers"
+)
+
+// Mode is what the Lander does.
+type Mode string
+
+const (
+	// ModeOff: nothing is tested and nothing lands.
+	ModeOff Mode = "off"
+	// ModeShadow is practice: everything except moving main.
+	ModeShadow Mode = "shadow"
+	// ModeOn: it lands changes.
+	ModeOn Mode = "on"
+)
+
+// Valid reports whether m is a mode.
+func (m Mode) Valid() bool { return m == ModeOff || m == ModeShadow || m == ModeOn }
+
+// The reviewers. 🔴 TWO VENDORS, and both must approve.
+const (
+	VendorClaude = "claude"
+	VendorCodex  = "codex"
+)
+
+// Vendors is every reviewer a change needs.
+var Vendors = []string{VendorClaude, VendorCodex}
+
+const (
+	// MaxBatch is the most changes tested together.
+	MaxBatch = 3
+	// MaxRounds is how many blocked reviews of one pull request it takes to
+	// ask the owner.
+	MaxRounds = 2
+	// MaxUnclear is how many tests that said neither yes nor no it takes to
+	// ask the owner.
+	MaxUnclear = 3
+)
+
+// The branches a batch is built and tested on. CI's push trigger names
+// TestPrefix (.github/workflows/ci.yml) and must not match BuildPrefix: each
+// merge is a push.
+const (
+	BuildPrefix = "lander-build/"
+	TestPrefix  = "lander-batch/"
+)
+
+// DefaultCorePaths are the paths whose changes land alone when the
+// configuration names none (officers.SensitiveMatch's patterns).
+var DefaultCorePaths = []string{
+	".github/", "internal/db/", "internal/auth/", "internal/authz/", "internal/stepup/", "internal/apitokens/",
+	"internal/connectors/", "internal/githubapp/", "internal/officership/", "internal/lander/", "internal/landreview/",
+	"internal/api/auth*.go", "internal/api/login*.go", "internal/api/passkey*.go", "internal/api/stepup*.go",
+	"internal/api/host_stepup*.go", "internal/api/principal.go", "internal/api/middleware.go", "internal/api/lander*.go",
+	"internal/cmd/server/bootsecrets.go", "internal/cmd/server/secretfiles.go", "scripts/release*", "scripts/lib/",
+	"Dockerfile*", "install.sh", "go.mod",
+}
+
+// Config is the Lander's configuration (MUSTER_LANDER, a JSON object).
+type Config struct {
+	// Repo is owner/name.
+	Repo string `json:"repo"`
+	// Base is the branch it lands on (default main).
+	Base string `json:"base"`
+	// AppID is the Lander's own GitHub App.
+	AppID int64 `json:"app_id"`
+	// Workflow is the workflow file whose run is the gate.
+	Workflow string `json:"workflow"`
+	// RequiredJobs must each have succeeded in that run.
+	RequiredJobs []string `json:"required_jobs"`
+	// CorePaths land alone (default DefaultCorePaths).
+	CorePaths []string `json:"core_paths"`
+	// Mode is what it does until the owner chooses on its page (default
+	// shadow).
+	Mode Mode `json:"mode"`
+}
+
+var repoRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$`)
+
+// ParseConfig reads MUSTER_LANDER. Strict: an unknown field is refused.
+func ParseConfig(raw string) (Config, error) {
+	c := Config{Base: "main", Mode: ModeShadow}
+	dec := json.NewDecoder(bytes.NewReader([]byte(raw)))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&c); err != nil {
+		return Config{}, fmt.Errorf("not the expected JSON object: %v", err)
+	}
+	if dec.More() {
+		return Config{}, errors.New("more than one JSON value")
+	}
+	if len(c.CorePaths) == 0 {
+		c.CorePaths = DefaultCorePaths
+	}
+	switch {
+	case !repoRE.MatchString(c.Repo):
+		return Config{}, errors.New(`repo is "owner/name"`)
+	case !officers.ValidRefSuffix(c.Base):
+		return Config{}, fmt.Errorf("base %q is not a branch name", c.Base)
+	case strings.HasPrefix(c.Base+"/", BuildPrefix) || strings.HasPrefix(c.Base+"/", TestPrefix):
+		return Config{}, fmt.Errorf("base %q is one of the Lander's own branches", c.Base)
+	case c.AppID <= 0:
+		return Config{}, errors.New("app_id is the Lander's own GitHub App's id")
+	case !strings.HasPrefix(c.Workflow, ".github/workflows/") || path.Clean(c.Workflow) != c.Workflow:
+		return Config{}, errors.New(`workflow is a workflow file, ".github/workflows/<name>.yml"`)
+	case len(c.RequiredJobs) == 0:
+		return Config{}, errors.New("required_jobs names at least one job that must have succeeded")
+	case !c.Mode.Valid():
+		return Config{}, fmt.Errorf("mode %q is not off, shadow or on", c.Mode)
+	}
+	for _, j := range c.RequiredJobs {
+		if strings.TrimSpace(j) == "" {
+			return Config{}, errors.New("required_jobs holds an empty name")
+		}
+	}
+	for _, p := range c.CorePaths {
+		if _, err := path.Match(strings.TrimSuffix(p, "/"), ""); err != nil || strings.Trim(p, "/ ") == "" {
+			return Config{}, fmt.Errorf("core_paths: %q is not a pattern", p)
+		}
+	}
+	return c, nil
+}
+
+// ChangeState is where a change is.
+type ChangeState string
+
+const (
+	Waiting    ChangeState = "waiting"
+	InBatch    ChangeState = "in_batch"
+	NeedsOwner ChangeState = "needs_owner"
+	// The rest are ends.
+	Landed    ChangeState = "landed"
+	WouldLand ChangeState = "would_land" // practice mode's Landed
+	Rejected  ChangeState = "rejected"
+	Moved     ChangeState = "moved" // its pull request has another commit now
+	Gone      ChangeState = "gone"  // merged or closed elsewhere, or withdrawn
+)
+
+// Live reports whether the Lander still has work to do on it.
+func (s ChangeState) Live() bool { return s == Waiting || s == InBatch || s == NeedsOwner }
+
+// Why a change was rejected, or needs its owner.
+const (
+	KindChecks   = "checks"
+	KindReview   = "review"
+	KindConflict = "conflict"
+	KindOwner    = "owner"
+	KindUnclear  = "unclear"
+)
+
+// What the owner may decide about a change that needs them.
+const (
+	DecisionAllow    = "allow"     // land it without the reviewers' approval (checks still decide)
+	DecisionAgain    = "again"     // review it, or test it, again
+	DecisionTurnDown = "turn_down" // do not land it
+)
+
+// Change is one request to land one pull request at one commit.
+type Change struct {
+	ID      int64
+	PR      int
+	HeadSHA string
+	Title   string
+	// AskedBy says who asked, for the owner; AskHost and AskSession are the
+	// mirrored session that did ("" for none), told how it ends.
+	AskedBy    string
+	AskHost    string
+	AskSession string
+	State      ChangeState
+	Kind       string // of a rejection or a question for the owner
+	Reason     string // one plain sentence
+	CheckName  string // the failing check
+	CheckURL   string
+	// WaitingOn is why it has no place in a batch yet, in plain words.
+	WaitingOn string
+	Held      bool
+	Core      bool
+	HasTests  bool
+	Files     int
+	// Blocked: a reviewer blocked it. Round counts from 1.
+	Blocked      bool
+	Round        int
+	OwnerAllowed bool
+	Unclear      int
+	BatchID      int64
+	Pos          int    // its place in the batch, from 1
+	Group        string // the half of a red batch it is tested with
+	MergeSHA     string // its merge commit in the batch
+	RevertsPRs   []int
+	RevertsSHAs  []string
+	AskedAt      time.Time
+	EndedAt      time.Time
+	Told         string // the outcome its asker was last told
+}
+
+// Outcome is what the asker is told, "" while there is nothing to say.
+func (c Change) Outcome() string {
+	switch c.State {
+	case Landed:
+		return "landed"
+	case WouldLand:
+		return "would-land"
+	case Moved:
+		return "moved"
+	case Gone:
+		return "gone"
+	case NeedsOwner:
+		return "needs-owner"
+	case Rejected:
+		return "rejected-" + c.Kind
+	}
+	return ""
+}
+
+// BatchState is where a batch is.
+type BatchState string
+
+const (
+	BatchBuilding  BatchState = "building"
+	BatchTesting   BatchState = "testing"
+	BatchLanding   BatchState = "landing"
+	BatchLanded    BatchState = "landed"
+	BatchWouldLand BatchState = "would_land"
+	BatchRed       BatchState = "red"
+	BatchDropped   BatchState = "dropped"
+)
+
+// Batch is one to three changes merged onto main and tested together.
+type Batch struct {
+	ID       int64
+	State    BatchState
+	Mode     Mode // the mode it was built in
+	BaseSHA  string
+	HeadSHA  string
+	Size     int // how many changes it was built of
+	Group    string
+	RunID    int64
+	RunURL   string
+	RerunAt  time.Time
+	Suspects []string // the jobs that failed before the re-run
+	Flaky    []string // …and passed in it
+	Detail   string
+	Cleaned  bool // its branches are gone
+	// MoveSentAt is when moving main to HeadSHA was first about to be sent:
+	// only such a batch can have landed. Its head on main without it was put
+	// there by someone else.
+	MoveSentAt time.Time
+	CreatedAt  time.Time
+	TestingAt  time.Time
+	EndedAt    time.Time
+}
+
+// BuildBranch and TestBranch are b's branches.
+func (b Batch) BuildBranch() string { return fmt.Sprintf("%s%d", BuildPrefix, b.ID) }
+func (b Batch) TestBranch() string  { return fmt.Sprintf("%s%d", TestPrefix, b.ID) }
+
+// Event kinds.
+const (
+	EventDirect  = "direct"  // commits on main the Lander did not land (Count of them)
+	EventRule    = "rule"    // the ruleset is not as the owner left it
+	EventRefused = "refused" // GitHub refused to move main
+	EventMode    = "mode"    // the switch was moved (Detail: the new mode)
+	EventReview  = "review"  // a reviewer has not answered for hours
+	EventOwner   = "owner"   // a change needs its owner
+)
+
+// Event is something the owner is told once, or the scoreboard counts.
+type Event struct {
+	ID    int64
+	Kind  string
+	Key   string // unique: a repeat is not a second event
+	Text  string // plain words for the owner
+	Count int
+	// Reverts are the commits a direct commit says it reverts.
+	Reverts []string
+	Detail  string
+	Tell    bool
+	At      time.Time
+}
+
+// State is the Lander's one row.
+type State struct {
+	Epoch      int64
+	LeaseUntil time.Time
+	OwnerMode  Mode   // the owner's choice, "" for none
+	MainSHA    string // the last commit of main it accounted for
+	WatchedAt  time.Time
+	RulePin    string // the rule as the owner confirmed it
+	RuleNow    string
+	RuleWhy    string    // what is wrong with the rule, "" for nothing
+	RuleSince  time.Time // when RuleWhy last changed
+	RuleReadAt time.Time // the last time it could be read
+	FirstOnAt  time.Time
+	PageID     int64
+	WeekDone   time.Time // the last week the scoreboard was published for
+	PublishNow bool
+}
+
+// Mode is what the Lander does: the owner's choice, else the configuration's.
+func (s State) Mode(configured Mode) Mode {
+	if s.OwnerMode.Valid() {
+		return s.OwnerMode
+	}
+	return configured
+}

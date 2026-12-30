@@ -84,8 +84,8 @@ already built, so the others go back to waiting and are batched again.
 A red batch first has its failed jobs run again, once. If that passes, the
 jobs are recorded as flaky. If not, a batch of one is rejected with the
 failing check; a larger one is split in two halves, each tested by itself,
-before any new batch. Three changes with one bad one cost at most three more
-runs, and the good ones land.
+before any new batch. Three changes with one bad one cost at most four more
+batches, and the good ones land.
 
 A run that says neither yes nor no (cancelled, never started, still going
 after four hours, a required job missing or skipped) is **unclear**: the batch

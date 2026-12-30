@@ -361,6 +361,25 @@ BEGIN
         ALTER TABLE public.plugin_server_tasks DISABLE ROW LEVEL SECURITY;
         ALTER TABLE public.plugin_server_tasks ALTER COLUMN owner_id SET DEFAULT 1;
     END IF;
+    -- 0273 (the Lander's five tables), when this schema has them; same reason as 0011.
+    IF to_regclass('public.lander_state') IS NOT NULL THEN
+        ALTER TABLE public.lander_batches NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.lander_batches DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.lander_batches ALTER COLUMN owner_id SET DEFAULT 1;
+        ALTER TABLE public.lander_changes NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.lander_changes DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.lander_changes ALTER COLUMN owner_id SET DEFAULT 1;
+        ALTER TABLE public.lander_events NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.lander_events DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.lander_events ALTER COLUMN owner_id SET DEFAULT 1;
+        ALTER TABLE public.lander_reviews NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.lander_reviews DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.lander_reviews ALTER COLUMN owner_id SET DEFAULT 1;
+        ALTER TABLE public.lander_state NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.lander_state DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.lander_state ALTER COLUMN owner_id SET DEFAULT 1;
+    END IF;
+
     -- 0166 (host_jobs, host_job_runs), when this schema has them; same reason as 0011.
     IF to_regclass('public.host_jobs') IS NOT NULL THEN
         ALTER TABLE public.host_jobs NO FORCE ROW LEVEL SECURITY;

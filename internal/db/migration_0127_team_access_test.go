@@ -27,6 +27,7 @@ var ownedAfter0127 = []string{
 	"morning_reports",                    // 0161
 	"page_assets", "page_version_assets", // 0164
 	"host_jobs", "host_job_runs", // 0166
+	"lander_batches", "lander_changes", "lander_events", "lander_reviews", "lander_state", // 0273
 	"officer_pr_queue",                           // 0169
 	"officer_auto_restarts",                      // 0170
 	"plugin_server_users", "plugin_server_tasks", // 0172
@@ -37,7 +38,7 @@ var ownedAfter0127 = []string{
 	"session_shares",                                           // 0211
 	"plugin_content_templates", "plugin_content_template_uses", // 0214
 	"preview_chat_tokens", "preview_chat_closed", "preview_chats", "preview_chat_messages", // 0228
-	"preview_chat_llm_usage", // 0228
+	"preview_chat_llm_usage",  // 0228
 	"asks_wait_done",          // 0243
 	"plugin_content_policies", // 0246
 	"plugin_post_metrics",     // 0248
