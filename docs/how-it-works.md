@@ -113,7 +113,7 @@ something to do and sleeps when there is not.
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="img/how/officers-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="img/how/officers-light.svg">
-  <img src="img/how/officers-light.svg" width="480" alt="A loop of four steps. 1: there is something for the officer to do, because of a schedule, because you pressed Run now, or because a message arrived. 2: the officer wakes and does the work. 3: it asks you first; nothing is posted or sent until you say yes. 4: it goes back to sleep until there is more to do.">
+  <img src="img/how/officers-light.svg" width="480" alt="A loop of four steps. 1: there is something for the officer to do, because of a schedule, because you pressed Run now, or because a message arrived. 2: the officer wakes and does the work. 3: it asks you first; nothing is posted or sent until you say yes. 4: it goes to sleep until there is more to do, and next time it starts again at 1.">
 </picture>
 </p>
 
@@ -146,7 +146,7 @@ call.
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="img/how/tasks-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="img/how/tasks-light.svg">
-  <img src="img/how/tasks-light.svg" width="480" alt="A task moves through four stages. Open: written down, not started. An agent picks it up and it is in progress: someone is on it. The agent has finished and it is ready for review: you are told, and look. You say it is done and it is complete; an agent cannot do this last step. If the work is not right, you move it back.">
+  <img src="img/how/tasks-light.svg" width="480" alt="A task moves through four stages. Open: written down, not started. An agent picks it up and it is in progress: someone is on it. The agent has finished and it is ready for review: you are told, and look. You say it is done and it is complete: you looked, and you agree. If the work is not right yet, it goes from ready for review back to in progress.">
 </picture>
 </p>
 
@@ -174,7 +174,7 @@ fill in.
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="img/how/pages-dark.svg">
   <source media="(prefers-color-scheme: light)" srcset="img/how/pages-light.svg">
-  <img src="img/how/pages-light.svg" width="480" alt="1: an agent makes a page, to show or ask something. 2: the page is private at first, and only you can open it. 3: you share it with one tap, or the agent does and you are told. 4: the page is shared by a link, and anyone with the link can open it. 5: the answers people give go back to the agent.">
+  <img src="img/how/pages-light.svg" width="480" alt="1: an agent makes a page, to show or ask something. 2: the page is private at first, and only you can open it. 3: it is shared, one of two ways: you share it with one tap, or the agent shares it and you are told. 4: it is open to others, and anyone with the link can look. 5: the answers people give come back to the agent that made it.">
 </picture>
 </p>
 

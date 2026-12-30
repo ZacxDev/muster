@@ -1,8 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 496" width="400" height="496" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 466" width="400" height="466" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif">
 <title id="t">A task from open to complete</title>
-<desc id="d">A task moves through four stages. Open: written down, not started. An agent picks it up and it is in progress: someone is on it. The agent has finished and it is ready for review: you are told, and look. You say it is done and it is complete; an agent cannot do this last step. If the work is not right, you move it back.</desc>
-<rect x="0.75" y="0.75" width="398.5" height="494.5" rx="18" fill="#110F1C" stroke="#2F2A48" stroke-width="1.5"/>
-<rect x="14" y="14" width="336" height="66" rx="14" fill="#19162A" stroke="#7FD6A4" stroke-width="1.5"/>
+<desc id="d">A task moves through four stages. Open: written down, not started. An agent picks it up and it is in progress: someone is on it. The agent has finished and it is ready for review: you are told, and look. You say it is done and it is complete: you looked, and you agree. If the work is not right yet, it goes from ready for review back to in progress.</desc>
+<rect x="0.75" y="0.75" width="398.5" height="464.5" rx="18" fill="#110F1C" stroke="#2F2A48" stroke-width="1.5"/>
+<rect x="14" y="14" width="282" height="66" rx="14" fill="#19162A" stroke="#7FD6A4" stroke-width="1.5"/>
 <rect x="28.0" y="29.0" width="36" height="36" rx="8" fill="#163428" stroke="#7FD6A4" stroke-width="1.5"/>
 <g transform="translate(35.56 36.56) scale(0.2175)"><rect fill="none" stroke="#7FD6A4" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" x="14" y="14" width="68" height="68" rx="11"/><path fill="none" stroke="#7FD6A4" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M29 49 L42 62 L67 34"/></g>
 <text x="76" y="42.5" font-size="16" font-weight="700" fill="#EEEBF7" text-anchor="start">Open</text>
@@ -12,7 +12,7 @@
 <rect x="70.0" y="95.0" width="28" height="28" rx="14.0" fill="#1B2547" stroke="#8FB8FF" stroke-width="1.5"/>
 <g transform="translate(75.88 100.88) scale(0.1692)"><rect fill="none" stroke="#8FB8FF" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" x="10" y="16" width="76" height="64" rx="9"/><path fill="none" stroke="#8FB8FF" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M25 38 L38 49 L25 60"/><path fill="none" stroke="#8FB8FF" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M46 62 H68"/></g>
 <text x="106" y="114" font-size="14" font-weight="400" fill="#C3BDD9" text-anchor="start">An agent picks it up</text>
-<rect x="14" y="138" width="336" height="66" rx="14" fill="#19162A" stroke="#7FD6A4" stroke-width="1.5"/>
+<rect x="14" y="138" width="282" height="66" rx="14" fill="#19162A" stroke="#7FD6A4" stroke-width="1.5"/>
 <rect x="28.0" y="153.0" width="36" height="36" rx="8" fill="#163428" stroke="#7FD6A4" stroke-width="1.5"/>
 <g transform="translate(35.56 160.56) scale(0.2175)"><rect fill="none" stroke="#7FD6A4" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" x="14" y="14" width="68" height="68" rx="11"/><path fill="none" stroke="#7FD6A4" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M29 49 L42 62 L67 34"/></g>
 <text x="76" y="166.5" font-size="16" font-weight="700" fill="#EEEBF7" text-anchor="start">In progress</text>
@@ -22,7 +22,7 @@
 <rect x="70.0" y="219.0" width="28" height="28" rx="14.0" fill="#1B2547" stroke="#8FB8FF" stroke-width="1.5"/>
 <g transform="translate(75.88 224.88) scale(0.1692)"><rect fill="none" stroke="#8FB8FF" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" x="10" y="16" width="76" height="64" rx="9"/><path fill="none" stroke="#8FB8FF" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M25 38 L38 49 L25 60"/><path fill="none" stroke="#8FB8FF" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M46 62 H68"/></g>
 <text x="106" y="238" font-size="14" font-weight="400" fill="#C3BDD9" text-anchor="start">The agent has finished</text>
-<rect x="14" y="262" width="336" height="66" rx="14" fill="#19162A" stroke="#7FD6A4" stroke-width="1.5"/>
+<rect x="14" y="262" width="282" height="66" rx="14" fill="#19162A" stroke="#7FD6A4" stroke-width="1.5"/>
 <rect x="28.0" y="277.0" width="36" height="36" rx="8" fill="#163428" stroke="#7FD6A4" stroke-width="1.5"/>
 <g transform="translate(35.56 284.56) scale(0.2175)"><rect fill="none" stroke="#7FD6A4" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" x="14" y="14" width="68" height="68" rx="11"/><path fill="none" stroke="#7FD6A4" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M29 49 L42 62 L67 34"/></g>
 <text x="76" y="290.5" font-size="16" font-weight="700" fill="#EEEBF7" text-anchor="start">Ready for review</text>
@@ -32,12 +32,14 @@
 <rect x="70.0" y="343.0" width="28" height="28" rx="14.0" fill="#2D2846" stroke="#E4B556" stroke-width="1.5"/>
 <g transform="translate(75.88 348.88) scale(0.1692)"><rect fill="none" stroke="#E4B556" stroke-width="8" x="26" y="8" width="44" height="80" rx="11"/><path fill="none" stroke="#E4B556" stroke-width="8" stroke-linecap="round" d="M43 72 H53"/></g>
 <text x="106" y="362" font-size="14" font-weight="400" fill="#C3BDD9" text-anchor="start">You say it is done</text>
-<rect x="14" y="386" width="336" height="66" rx="14" fill="#19162A" stroke="#7FD6A4" stroke-width="1.5"/>
+<rect x="14" y="386" width="282" height="66" rx="14" fill="#19162A" stroke="#7FD6A4" stroke-width="1.5"/>
 <rect x="28.0" y="401.0" width="36" height="36" rx="8" fill="#163428" stroke="#7FD6A4" stroke-width="1.5"/>
 <g transform="translate(35.56 408.56) scale(0.2175)"><rect fill="none" stroke="#7FD6A4" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" x="14" y="14" width="68" height="68" rx="11"/><path fill="none" stroke="#7FD6A4" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M29 49 L42 62 L67 34"/></g>
 <text x="76" y="414.5" font-size="16" font-weight="700" fill="#EEEBF7" text-anchor="start">Complete</text>
-<text x="76" y="434.5" font-size="14" font-weight="400" fill="#C3BDD9" text-anchor="start">An agent cannot do this</text>
-<path d="M350 171 L360 177 L360 165 Z" fill="#C3BDD9"/>
-<path d="M350 295 L376 295 L376 171 L358 171" fill="none" stroke="#C3BDD9" stroke-width="2.5" stroke-linejoin="round"/>
-<text x="200" y="480" font-size="14" font-weight="400" fill="#C3BDD9" text-anchor="middle">Side arrow: not right yet, so it goes back</text>
+<text x="76" y="434.5" font-size="14" font-weight="400" fill="#C3BDD9" text-anchor="start">You looked, and you agree</text>
+<path d="M296 171 L306 177 L306 165 Z" fill="#C3BDD9"/>
+<path d="M296 295 L320 295 L320 171 L304 171" fill="none" stroke="#C3BDD9" stroke-width="2.5" stroke-linejoin="round"/>
+<text x="331" y="219" font-size="14" font-weight="400" fill="#C3BDD9" text-anchor="start">Not</text>
+<text x="331" y="238" font-size="14" font-weight="400" fill="#C3BDD9" text-anchor="start">right</text>
+<text x="331" y="257" font-size="14" font-weight="400" fill="#C3BDD9" text-anchor="start">yet</text>
 </svg>

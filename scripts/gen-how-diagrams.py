@@ -233,53 +233,55 @@ def chief(d):
 
 
 def officers(d):
-    d.rect(14, 14, 336, 112, d.c["s1"], d.c["edge"])
-    d.text(28, 42, "Something for it to do", 270, 16, 700, "text")
-    d.step(328, 37, 1)
-    d.chip(26, 62, 98, "A schedule", h=46)
-    d.chip(133, 62, 98, "Run now", h=46)
-    d.chip(240, 62, 98, "A message", h=46)
-    d.arrow((182, 126), (182, 162))
-    d.card("officer", 14, 162, 336, 70, "The officer wakes", ["and does the work"], 2)
-    d.arrow((182, 232), (182, 268))
-    d.card("ask", 14, 268, 336, 88, "It asks you first", ["Nothing is posted or sent", "until you say yes"], 3)
-    d.arrow((182, 356), (182, 392))
-    d.card("officer", 14, 392, 336, 70, "It goes back to sleep", ["until there is more to do"], 4)
-    d.arrow((350, 427), (376, 427), (376, 70), (350, 70))
+    d.rect(14, 14, 310, 112, d.c["s1"], d.c["edge"])
+    d.text(28, 42, "Something for it to do", 260, 16, 700, "text")
+    d.step(302, 37, 1)
+    d.chip(24, 62, 92, "A schedule", h=46)
+    d.chip(123, 62, 92, "Run now", h=46)
+    d.chip(222, 62, 92, "A message", h=46)
+    d.arrow((169, 126), (169, 162))
+    d.card("officer", 14, 162, 310, 70, "The officer wakes", ["and does the work"], 2)
+    d.arrow((169, 232), (169, 268))
+    d.card("ask", 14, 268, 310, 88, "It asks you first", ["Nothing is posted or sent", "until you say yes"], 3)
+    d.arrow((169, 356), (169, 392))
+    d.card("officer", 14, 392, 310, 70, "It goes to sleep", ["until there is more to do"], 4)
+    d.arrow((324, 427), (344, 427), (344, 70), (324, 70))
+    for i, s in enumerate(("Next", "time")):
+        d.text(353, 244 + 19 * i, s, 36, ground="bg")
 
 
 def tasks(d):
     def moved(y, kind, s):
         d.arrow((46, y), (46, y + 58))
         d.tile(kind, 84, y + 29, 28)
-        d.text(106, y + 34, s, 240)
+        d.text(106, y + 34, s, 190, ground="bg")
 
-    d.card("task", 14, 14, 336, 66, "Open", ["Written down, not started"])
+    d.card("task", 14, 14, 282, 66, "Open", ["Written down, not started"])
     moved(80, "session", "An agent picks it up")
-    d.card("task", 14, 138, 336, 66, "In progress", ["Someone is on it"])
+    d.card("task", 14, 138, 282, 66, "In progress", ["Someone is on it"])
     moved(204, "session", "The agent has finished")
-    d.card("task", 14, 262, 336, 66, "Ready for review", ["You are told, and look"])
+    d.card("task", 14, 262, 282, 66, "Ready for review", ["You are told, and look"])
     moved(328, "you", "You say it is done")
-    d.card("task", 14, 386, 336, 66, "Complete", ["An agent cannot do this"])
-    d.arrow((350, 295), (376, 295), (376, 171), (350, 171))
-    d.text(200, 480, "Side arrow: not right yet, so it goes back", 372, anchor="middle", ground="bg")
+    d.card("task", 14, 386, 282, 66, "Complete", ["You looked, and you agree"])
+    d.arrow((296, 295), (320, 295), (320, 171), (296, 171))
+    for i, s in enumerate(("Not", "right", "yet")):
+        d.text(331, 219 + 19 * i, s, 56, ground="bg")
 
 
 def pages(d):
-    d.card("session", 50, 14, 336, 66, "An agent makes a page", ["to show or ask something"], 1)
-    d.arrow((218, 80), (218, 114))
-    d.card("page", 50, 114, 336, 66, "Private at first", ["Only you can open it"], 2)
-    d.arrow((130, 180), (130, 214))
-    d.arrow((306, 180), (306, 214))
-    d.stack("you", 50, 214, 160, 116, "You share it", ["with one tap"])
-    d.stack("session", 226, 214, 160, 116, "The agent does", ["and you are told"])
-    d.step(218, 236, 3)
-    d.arrow((130, 330), (130, 364))
-    d.arrow((306, 330), (306, 364))
-    d.card("page", 50, 364, 336, 66, "Shared by a link", ["Anyone with it can open it"], 4)
-    d.arrow((50, 397), (24, 397), (24, 47), (50, 47))
-    d.step(24, 222, 5)
-    d.text(218, 458, "5: people's answers go back to the agent", 340, anchor="middle", ground="bg")
+    d.card("session", 14, 14, 372, 66, "An agent makes a page", ["to show or ask something"], 1)
+    d.arrow((200, 80), (200, 114))
+    d.card("page", 14, 114, 372, 66, "Private at first", ["Only you can open it"], 2)
+    d.arrow((200, 180), (200, 214))
+    d.rect(14, 214, 372, 172, d.c["s2"], d.c["edge"])
+    d.text(28, 243, "It is shared, one of two ways", 320, 16, 700, "text", ground="s2")
+    d.step(364, 238, 3)
+    d.stack("you", 24, 260, 172, 116, "You", ["share it", "with one tap"])
+    d.stack("session", 204, 260, 172, 116, "The agent", ["shares it, and", "you are told"])
+    d.arrow((200, 386), (200, 420))
+    d.card("page", 14, 420, 372, 66, "Open to others", ["Anyone with the link can look"], 4)
+    d.arrow((200, 486), (200, 520))
+    d.card("session", 14, 520, 372, 66, "Answers come back", ["to the agent that made it"], 5)
 
 
 # name: (height, draw, title, DESC). DESC is the whole story in words: the
@@ -302,15 +304,17 @@ PICTURES = {
     "officers": (476, officers, "An officer wakes, works, asks you and sleeps",
                  "A loop of four steps. 1: there is something for the officer to do, because of a schedule, because you "
                  "pressed Run now, or because a message arrived. 2: the officer wakes and does the work. 3: it asks you first; "
-                 "nothing is posted or sent until you say yes. 4: it goes back to sleep until there is more to do."),
-    "tasks": (496, tasks, "A task from open to complete",
+                 "nothing is posted or sent until you say yes. 4: it goes to sleep until there is more to do, and "
+                 "next time it starts again at 1."),
+    "tasks": (466, tasks, "A task from open to complete",
               "A task moves through four stages. Open: written down, not started. An agent picks it up and it is in progress: "
               "someone is on it. The agent has finished and it is ready for review: you are told, and look. You say it is done "
-              "and it is complete; an agent cannot do this last step. If the work is not right, you move it back."),
-    "pages": (474, pages, "A page from private to shared, and the answers back",
+              "and it is complete: you looked, and you agree. If the work is not right yet, it goes from ready for review back to "
+              "in progress."),
+    "pages": (600, pages, "A page from private to shared, and the answers back",
               "1: an agent makes a page, to show or ask something. 2: the page is private at first, and only you can open it. "
-              "3: you share it with one tap, or the agent does and you are told. 4: the page is shared by a link, and anyone "
-              "with the link can open it. 5: the answers people give go back to the agent."),
+              "3: it is shared, one of two ways: you share it with one tap, or the agent shares it and you are told. 4: it is open "
+              "to others, and anyone with the link can look. 5: the answers people give come back to the agent that made it."),
 }
 
 

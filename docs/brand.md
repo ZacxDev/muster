@@ -74,7 +74,7 @@ safe zone, and every colour has at least 3:1 contrast with its ground.
 
 ## Colours
 
-Every colour is one of muster's own palette tokens (`web/css/input.css`).
+Every colour is one of muster's own palette tokens (`web/css/tokens.css`).
 
 | name | hex | token | role |
 |---|---|---|---|

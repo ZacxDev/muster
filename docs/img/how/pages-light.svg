@@ -1,53 +1,57 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 474" width="400" height="474" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 600" width="400" height="600" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif">
 <title id="t">A page from private to shared, and the answers back</title>
-<desc id="d">1: an agent makes a page, to show or ask something. 2: the page is private at first, and only you can open it. 3: you share it with one tap, or the agent does and you are told. 4: the page is shared by a link, and anyone with the link can open it. 5: the answers people give go back to the agent.</desc>
-<rect x="0.75" y="0.75" width="398.5" height="472.5" rx="18" fill="#F6F4FB" stroke="#DCD7EA" stroke-width="1.5"/>
-<rect x="50" y="14" width="336" height="66" rx="14" fill="#FFFFFF" stroke="#1F4FB0" stroke-width="1.5"/>
-<rect x="64.0" y="29.0" width="36" height="36" rx="18.0" fill="#E3ECFF" stroke="#1F4FB0" stroke-width="1.5"/>
-<g transform="translate(71.56 36.56) scale(0.2175)"><rect fill="none" stroke="#1F4FB0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" x="10" y="16" width="76" height="64" rx="9"/><path fill="none" stroke="#1F4FB0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M25 38 L38 49 L25 60"/><path fill="none" stroke="#1F4FB0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M46 62 H68"/></g>
-<text x="112" y="42.5" font-size="16" font-weight="700" fill="#1A1630" text-anchor="start">An agent makes a page</text>
-<text x="112" y="62.5" font-size="14" font-weight="400" fill="#443E5E" text-anchor="start">to show or ask something</text>
+<desc id="d">1: an agent makes a page, to show or ask something. 2: the page is private at first, and only you can open it. 3: it is shared, one of two ways: you share it with one tap, or the agent shares it and you are told. 4: it is open to others, and anyone with the link can look. 5: the answers people give come back to the agent that made it.</desc>
+<rect x="0.75" y="0.75" width="398.5" height="598.5" rx="18" fill="#F6F4FB" stroke="#DCD7EA" stroke-width="1.5"/>
+<rect x="14" y="14" width="372" height="66" rx="14" fill="#FFFFFF" stroke="#1F4FB0" stroke-width="1.5"/>
+<rect x="28.0" y="29.0" width="36" height="36" rx="18.0" fill="#E3ECFF" stroke="#1F4FB0" stroke-width="1.5"/>
+<g transform="translate(35.56 36.56) scale(0.2175)"><rect fill="none" stroke="#1F4FB0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" x="10" y="16" width="76" height="64" rx="9"/><path fill="none" stroke="#1F4FB0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M25 38 L38 49 L25 60"/><path fill="none" stroke="#1F4FB0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M46 62 H68"/></g>
+<text x="76" y="42.5" font-size="16" font-weight="700" fill="#1A1630" text-anchor="start">An agent makes a page</text>
+<text x="76" y="62.5" font-size="14" font-weight="400" fill="#443E5E" text-anchor="start">to show or ask something</text>
 <circle cx="364" cy="47.0" r="12" fill="#835D0F"/>
 <text x="364" y="52.0" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">1</text>
-<path d="M218 114 L212 104 L224 104 Z" fill="#443E5E"/>
-<path d="M218 80 L218 106" fill="none" stroke="#443E5E" stroke-width="2.5" stroke-linejoin="round"/>
-<rect x="50" y="114" width="336" height="66" rx="14" fill="#FFFFFF" stroke="#4F4870" stroke-width="1.5"/>
-<rect x="64.0" y="129.0" width="36" height="36" rx="8" fill="#ECE9F5" stroke="#4F4870" stroke-width="1.5"/>
-<g transform="translate(71.56 136.56) scale(0.2175)"><path fill="none" stroke="#4F4870" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M22 8 H58 L76 26 V88 H22 Z"/><path fill="none" stroke="#4F4870" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M56 10 V28 H74"/><path fill="none" stroke="#4F4870" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M34 48 H64 M34 62 H64 M34 76 H52"/></g>
-<text x="112" y="142.5" font-size="16" font-weight="700" fill="#1A1630" text-anchor="start">Private at first</text>
-<text x="112" y="162.5" font-size="14" font-weight="400" fill="#443E5E" text-anchor="start">Only you can open it</text>
+<path d="M200 114 L194 104 L206 104 Z" fill="#443E5E"/>
+<path d="M200 80 L200 106" fill="none" stroke="#443E5E" stroke-width="2.5" stroke-linejoin="round"/>
+<rect x="14" y="114" width="372" height="66" rx="14" fill="#FFFFFF" stroke="#4F4870" stroke-width="1.5"/>
+<rect x="28.0" y="129.0" width="36" height="36" rx="8" fill="#ECE9F5" stroke="#4F4870" stroke-width="1.5"/>
+<g transform="translate(35.56 136.56) scale(0.2175)"><path fill="none" stroke="#4F4870" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M22 8 H58 L76 26 V88 H22 Z"/><path fill="none" stroke="#4F4870" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M56 10 V28 H74"/><path fill="none" stroke="#4F4870" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M34 48 H64 M34 62 H64 M34 76 H52"/></g>
+<text x="76" y="142.5" font-size="16" font-weight="700" fill="#1A1630" text-anchor="start">Private at first</text>
+<text x="76" y="162.5" font-size="14" font-weight="400" fill="#443E5E" text-anchor="start">Only you can open it</text>
 <circle cx="364" cy="147.0" r="12" fill="#835D0F"/>
 <text x="364" y="152.0" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">2</text>
-<path d="M130 214 L124 204 L136 204 Z" fill="#443E5E"/>
-<path d="M130 180 L130 206" fill="none" stroke="#443E5E" stroke-width="2.5" stroke-linejoin="round"/>
-<path d="M306 214 L300 204 L312 204 Z" fill="#443E5E"/>
-<path d="M306 180 L306 206" fill="none" stroke="#443E5E" stroke-width="2.5" stroke-linejoin="round"/>
-<rect x="50" y="214" width="160" height="116" rx="14" fill="#FFFFFF" stroke="#835D0F" stroke-width="1.5"/>
-<rect x="112.0" y="226.0" width="36" height="36" rx="18.0" fill="#E3DFEF" stroke="#835D0F" stroke-width="1.5"/>
-<g transform="translate(119.56 233.56) scale(0.2175)"><rect fill="none" stroke="#835D0F" stroke-width="8" x="26" y="8" width="44" height="80" rx="11"/><path fill="none" stroke="#835D0F" stroke-width="8" stroke-linecap="round" d="M43 72 H53"/></g>
-<text x="130.0" y="282" font-size="16" font-weight="700" fill="#1A1630" text-anchor="middle">You share it</text>
-<text x="130.0" y="302" font-size="14" font-weight="400" fill="#443E5E" text-anchor="middle">with one tap</text>
-<rect x="226" y="214" width="160" height="116" rx="14" fill="#FFFFFF" stroke="#1F4FB0" stroke-width="1.5"/>
-<rect x="288.0" y="226.0" width="36" height="36" rx="18.0" fill="#E3ECFF" stroke="#1F4FB0" stroke-width="1.5"/>
-<g transform="translate(295.56 233.56) scale(0.2175)"><rect fill="none" stroke="#1F4FB0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" x="10" y="16" width="76" height="64" rx="9"/><path fill="none" stroke="#1F4FB0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M25 38 L38 49 L25 60"/><path fill="none" stroke="#1F4FB0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M46 62 H68"/></g>
-<text x="306.0" y="282" font-size="16" font-weight="700" fill="#1A1630" text-anchor="middle">The agent does</text>
-<text x="306.0" y="302" font-size="14" font-weight="400" fill="#443E5E" text-anchor="middle">and you are told</text>
-<circle cx="218" cy="236" r="12" fill="#835D0F"/>
-<text x="218" y="241" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">3</text>
-<path d="M130 364 L124 354 L136 354 Z" fill="#443E5E"/>
-<path d="M130 330 L130 356" fill="none" stroke="#443E5E" stroke-width="2.5" stroke-linejoin="round"/>
-<path d="M306 364 L300 354 L312 354 Z" fill="#443E5E"/>
-<path d="M306 330 L306 356" fill="none" stroke="#443E5E" stroke-width="2.5" stroke-linejoin="round"/>
-<rect x="50" y="364" width="336" height="66" rx="14" fill="#FFFFFF" stroke="#4F4870" stroke-width="1.5"/>
-<rect x="64.0" y="379.0" width="36" height="36" rx="8" fill="#ECE9F5" stroke="#4F4870" stroke-width="1.5"/>
-<g transform="translate(71.56 386.56) scale(0.2175)"><path fill="none" stroke="#4F4870" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M22 8 H58 L76 26 V88 H22 Z"/><path fill="none" stroke="#4F4870" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M56 10 V28 H74"/><path fill="none" stroke="#4F4870" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M34 48 H64 M34 62 H64 M34 76 H52"/></g>
-<text x="112" y="392.5" font-size="16" font-weight="700" fill="#1A1630" text-anchor="start">Shared by a link</text>
-<text x="112" y="412.5" font-size="14" font-weight="400" fill="#443E5E" text-anchor="start">Anyone with it can open it</text>
-<circle cx="364" cy="397.0" r="12" fill="#835D0F"/>
-<text x="364" y="402.0" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">4</text>
-<path d="M50 47 L40 41 L40 53 Z" fill="#443E5E"/>
-<path d="M50 397 L24 397 L24 47 L42 47" fill="none" stroke="#443E5E" stroke-width="2.5" stroke-linejoin="round"/>
-<circle cx="24" cy="222" r="12" fill="#835D0F"/>
-<text x="24" y="227" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">5</text>
-<text x="218" y="458" font-size="14" font-weight="400" fill="#443E5E" text-anchor="middle">5: people's answers go back to the agent</text>
+<path d="M200 214 L194 204 L206 204 Z" fill="#443E5E"/>
+<path d="M200 180 L200 206" fill="none" stroke="#443E5E" stroke-width="2.5" stroke-linejoin="round"/>
+<rect x="14" y="214" width="372" height="172" rx="14" fill="#EEEBF6" stroke="#7D7699" stroke-width="1.5"/>
+<text x="28" y="243" font-size="16" font-weight="700" fill="#1A1630" text-anchor="start">It is shared, one of two ways</text>
+<circle cx="364" cy="238" r="12" fill="#835D0F"/>
+<text x="364" y="243" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">3</text>
+<rect x="24" y="260" width="172" height="116" rx="14" fill="#FFFFFF" stroke="#835D0F" stroke-width="1.5"/>
+<rect x="92.0" y="272.0" width="36" height="36" rx="18.0" fill="#E3DFEF" stroke="#835D0F" stroke-width="1.5"/>
+<g transform="translate(99.56 279.56) scale(0.2175)"><rect fill="none" stroke="#835D0F" stroke-width="8" x="26" y="8" width="44" height="80" rx="11"/><path fill="none" stroke="#835D0F" stroke-width="8" stroke-linecap="round" d="M43 72 H53"/></g>
+<text x="110.0" y="328" font-size="16" font-weight="700" fill="#1A1630" text-anchor="middle">You</text>
+<text x="110.0" y="348" font-size="14" font-weight="400" fill="#443E5E" text-anchor="middle">share it</text>
+<text x="110.0" y="366" font-size="14" font-weight="400" fill="#443E5E" text-anchor="middle">with one tap</text>
+<rect x="204" y="260" width="172" height="116" rx="14" fill="#FFFFFF" stroke="#1F4FB0" stroke-width="1.5"/>
+<rect x="272.0" y="272.0" width="36" height="36" rx="18.0" fill="#E3ECFF" stroke="#1F4FB0" stroke-width="1.5"/>
+<g transform="translate(279.56 279.56) scale(0.2175)"><rect fill="none" stroke="#1F4FB0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" x="10" y="16" width="76" height="64" rx="9"/><path fill="none" stroke="#1F4FB0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M25 38 L38 49 L25 60"/><path fill="none" stroke="#1F4FB0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M46 62 H68"/></g>
+<text x="290.0" y="328" font-size="16" font-weight="700" fill="#1A1630" text-anchor="middle">The agent</text>
+<text x="290.0" y="348" font-size="14" font-weight="400" fill="#443E5E" text-anchor="middle">shares it, and</text>
+<text x="290.0" y="366" font-size="14" font-weight="400" fill="#443E5E" text-anchor="middle">you are told</text>
+<path d="M200 420 L194 410 L206 410 Z" fill="#443E5E"/>
+<path d="M200 386 L200 412" fill="none" stroke="#443E5E" stroke-width="2.5" stroke-linejoin="round"/>
+<rect x="14" y="420" width="372" height="66" rx="14" fill="#FFFFFF" stroke="#4F4870" stroke-width="1.5"/>
+<rect x="28.0" y="435.0" width="36" height="36" rx="8" fill="#ECE9F5" stroke="#4F4870" stroke-width="1.5"/>
+<g transform="translate(35.56 442.56) scale(0.2175)"><path fill="none" stroke="#4F4870" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M22 8 H58 L76 26 V88 H22 Z"/><path fill="none" stroke="#4F4870" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M56 10 V28 H74"/><path fill="none" stroke="#4F4870" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M34 48 H64 M34 62 H64 M34 76 H52"/></g>
+<text x="76" y="448.5" font-size="16" font-weight="700" fill="#1A1630" text-anchor="start">Open to others</text>
+<text x="76" y="468.5" font-size="14" font-weight="400" fill="#443E5E" text-anchor="start">Anyone with the link can look</text>
+<circle cx="364" cy="453.0" r="12" fill="#835D0F"/>
+<text x="364" y="458.0" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">4</text>
+<path d="M200 520 L194 510 L206 510 Z" fill="#443E5E"/>
+<path d="M200 486 L200 512" fill="none" stroke="#443E5E" stroke-width="2.5" stroke-linejoin="round"/>
+<rect x="14" y="520" width="372" height="66" rx="14" fill="#FFFFFF" stroke="#1F4FB0" stroke-width="1.5"/>
+<rect x="28.0" y="535.0" width="36" height="36" rx="18.0" fill="#E3ECFF" stroke="#1F4FB0" stroke-width="1.5"/>
+<g transform="translate(35.56 542.56) scale(0.2175)"><rect fill="none" stroke="#1F4FB0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" x="10" y="16" width="76" height="64" rx="9"/><path fill="none" stroke="#1F4FB0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M25 38 L38 49 L25 60"/><path fill="none" stroke="#1F4FB0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M46 62 H68"/></g>
+<text x="76" y="548.5" font-size="16" font-weight="700" fill="#1A1630" text-anchor="start">Answers come back</text>
+<text x="76" y="568.5" font-size="14" font-weight="400" fill="#443E5E" text-anchor="start">to the agent that made it</text>
+<circle cx="364" cy="553.0" r="12" fill="#835D0F"/>
+<text x="364" y="558.0" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">5</text>
 </svg>
