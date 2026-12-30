@@ -54,11 +54,6 @@ func TestAnAskOfTheRunningTurnIsDrawnAtTheChatsEnd(t *testing.T) {
 	if got := turnAskIDs(v); len(got) != 2 || got[0] != card || got[1] != plain.ID {
 		t.Fatalf("the running turn's asks are %v, want [%d %d] (another chat's is %d)", got, card, plain.ID, elsewhere.ID)
 	}
-	for _, c := range v.PinnedAsks {
-		if c.ID == card || c.ID == plain.ID {
-			t.Errorf("ask %d is pinned as well as drawn at the chat's end", c.ID)
-		}
-	}
 	raw, _, err := ui.ChatLogBody(v)
 	if err != nil {
 		t.Fatal(err)
@@ -97,16 +92,10 @@ func TestAnAskOfTheRunningTurnIsDrawnAtTheChatsEnd(t *testing.T) {
 	running()
 	// The turn's count has ended and its rows are not stored yet (every door
 	// stores them after its count ends: "THE ROWS DECIDE"). The asks stay in
-	// the slot, at the chat's end — never only the pin's, at the top, out of
-	// view — and the slot's re-read still draws them.
+	// the slot, at the chat's end, and the slot's re-read still draws them.
 	v = f.drawn(t)
 	if got := turnAskIDs(v); len(got) != 2 || got[0] != card || got[1] != plain.ID {
 		t.Errorf("between the turn's end and its rows the slot draws %v, want [%d %d]", got, card, plain.ID)
-	}
-	for _, c := range v.PinnedAsks {
-		if c.ID == card || c.ID == plain.ID {
-			t.Errorf("between the turn's end and its rows ask %d is pinned", c.ID)
-		}
 	}
 	w = httptest.NewRecorder()
 	f.srv.serveChatTurnAsks(w, r, f.chief, f.sess)

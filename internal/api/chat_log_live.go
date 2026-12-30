@@ -130,16 +130,17 @@ func (s *Server) withChatLogLive(ctx context.Context, v *ui.AgentDetailView, ses
 	// (#mv-proposal-card), and a second copy in the strip, fixed above the
 	// composer, grew over it and took its taps.
 	v.OwnerCards, v.AskCards = s.chatCallCards(ctx, chat, session, v.Messages, back, v.Surface != ui.ChatSurfaceViewStrip)
-	// Not where the pin is not drawn (the session view's chief strip): its
-	// reads would be thrown away. The asks of the chief's turn still running
-	// are drawn at the chat's end (chat_turn_asks.go), so never pinned too.
+	// Not in the session view's chief strip, which draws no raised card. The
+	// asks of this chat no call here draws — its turn still running, a call
+	// out of the drawn window — are drawn at its end (chat_turn_asks.go). An
+	// ask of any other chat, or of none, is not drawn here at all: it is the
+	// Asks queue's (chief_chat_asks.go).
 	if chief && v.Surface != ui.ChatSurfaceViewStrip {
 		v.TurnAsksLive = true
 		// Whether or not a turn is still COUNTED here (TurnInFlight): the
 		// turn that asked is the one whose rows are not stored yet, and a
 		// turn's count ends before its rows land (chat_turn_asks.go).
 		v.TurnAsks = s.chatTurnAsks(ctx, session, v.Messages, len(v.Messages) >= chatHistoryCap, chiefChatPlaced(v), true, back)
-		v.PinnedAsks = s.chiefPinnedAsks(ctx, a.ID, chiefChatPlaced(v), back)
 	}
 	// A dispatched agent's chat: the asks of its turn not stored yet, at the
 	// chat's end, in a slot that re-reads them on every change of the asks

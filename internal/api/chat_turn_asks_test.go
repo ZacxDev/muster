@@ -211,10 +211,10 @@ func TestAnotherViewerOrAnOlderSessionDrawsNoTurnAsk(t *testing.T) {
 	}
 }
 
-// TestTheChiefsChatDrawsItsAskOnce: the chief's unstamped open ask is its
-// pin's (chiefPinnedAsks), drawn once — never a second time as a turn's ask.
-// An invariant guard across the fold with the chief's own slot wiring.
-func TestTheChiefsChatDrawsItsAskOnce(t *testing.T) {
+// TestTheChiefsChatDrawsNoAskOfNoChat: the chief's open ask stamped with no
+// chat was raised in none, so its chat does not draw it (it is the Asks
+// queue's); the one stamped with this chat is drawn, once.
+func TestTheChiefsChatDrawsNoAskOfNoChat(t *testing.T) {
 	s, turnAt := turnAsksFixture(t, turnSession)
 	v := ui.AgentDetailView{Name: "chief", Status: "running", Messages: []ui.ChatLine{{ID: 1, Role: "assistant", Content: "Done.", At: turnAt}}}
 	s.withChatLogLive(cardsAs(1), &v, agents.ChatSession{ID: turnSession, AgentID: 40, SessionKey: "sk-chief"})
@@ -222,9 +222,8 @@ func TestTheChiefsChatDrawsItsAskOnce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// 607 is the chief's own open ask, stamped with no chat: the pin draws it.
-	if html := string(body); strings.Count(html, `data-ask-card-id="607"`) != 1 || !strings.Contains(html, `data-ask-pin`) {
-		t.Errorf("the chief's chat: want its ask once, in the pin:\n%s", html)
+	if html := string(body); strings.Contains(html, `data-ask-card-id="607"`) || strings.Count(html, `data-ask-card-id="608"`) != 1 {
+		t.Errorf("the chief's chat: want 608 once and 607 (asked in no chat) not at all:\n%s", html)
 	}
 }
 

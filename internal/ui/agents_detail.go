@@ -223,13 +223,6 @@ type AgentDetailView struct {
 	// chief's names (internal/api chiefRaisedCards: call_invite,
 	// task_route_attention, a proposal, a page share, a dispatch hold …).
 	AskCards map[string]AskCard
-	// PinnedAsks are the chief's asks still OPEN that no call in this chat
-	// draws, whichever chat raised them: another chat of the chief's (live,
-	// or archived when a fresh primary replaced it), none (a task's card, a
-	// page share), or muster for it with no call at all (the slots card).
-	// Drawn first in EVERY chief chat, primary and side, as "Open asks"
-	// (internal/api chiefPinnedAsks); empty draws nothing.
-	PinnedAsks []AskCard
 	// TurnAsks are the asks this chat's agent filed IN THIS CHAT since its
 	// newest stored REPLY row — during the turn that is still running, whose
 	// rows (and so whose calls) are stored only when it ends — open or
@@ -1984,12 +1977,6 @@ func chatLogInner(v AgentDetailView) g.Node {
 	}
 	msgs := groupToolRuns(items)
 	return g.Group{
-		// The chief's asks still open that no call here draws (PinnedAsks): at
-		// the top, before the conversation, answerable here — less any the
-		// replies above already drew from an [[ask:N]] marker (the items were
-		// drawn, so v.Mentions knows them).
-		// Folded to one line in a chat with nothing in it yet (askPinGroup).
-		g.If(v.Surface != ChatSurfaceViewStrip, askPinGroup(askPinLessMarked(v.PinnedAsks, v.Mentions), len(v.Messages) == 0)),
 		// 🔴 THE CHIEF INTRO IS INSIDE #chat-log AND NOT IN chiefPanelBody, AND THAT
 		// PLACEMENT IS WHAT MAKES IT DISAPPEAR. The panel body is fetched on OPEN
 		// only; #chat-log re-fetches this very partial on every `sse:chat.reply`. An
@@ -3933,10 +3920,6 @@ func chatClientJS(name string, mode chatClientMode) string {
     // ...or AN ASK'S CARD (ui.AskInChatHref: a chief ask's notification opens
     // its chat at it), the same way.
     var moment = document.getElementById('session-moment') || `+askInChatAnchorJS+`;
-    // An ask's card inside the folded "N open asks" line: opened, so the log
-    // can be laid out at it (askPinGroup).
-    var folded = moment && moment.closest && moment.closest('details[`+askPinFoldedAttr+`]');
-    if (folded && !folded.open) folded.open = true;
     var cf = document.getElementById('chat-form');
     if (moment) {
       log.scrollTop += moment.getBoundingClientRect().top - log.getBoundingClientRect().top - log.clientHeight / 3;
@@ -3977,12 +3960,8 @@ func chatClientJS(name string, mode chatClientMode) string {
     document.body.addEventListener('htmx:beforeSwap', function (e) {
       var t = e.detail && e.detail.target;
       if (t === document.body) disposeChat();
-      // Where a #chat-log refetch found the reader (afterSwap below), and
-      // whether they had opened the folded "N open asks" line (askPinGroup).
-      if (t && t.id === 'chat-log') {
-        t.__cgTop = t.scrollTop;
-        t.__cgPinOpen = !!t.querySelector('details[`+askPinFoldedAttr+`][open]');
-      }
+      // Where a #chat-log refetch found the reader (afterSwap below).
+      if (t && t.id === 'chat-log') t.__cgTop = t.scrollTop;
     });
     // ...and whenever the page is left by any swap, a history restore
     // included, which fires no htmx:beforeSwap (nav_inplace.go's leave).
@@ -4045,9 +4024,6 @@ func chatClientJS(name string, mode chatClientMode) string {
         var xhr = e.detail.xhr;
         var ver = xhr && xhr.getResponseHeader('`+ChatLogVersionHeader+`');
         if (ver) t.setAttribute('data-chat-version', ver); else t.removeAttribute('data-chat-version');
-        // A folded "N open asks" the reader opened stays open across the
-        // re-render (the server draws it closed).
-        if (t.__cgPinOpen) { var fp = t.querySelector('details[`+askPinFoldedAttr+`]'); if (fp) fp.open = true; }
         // While THIS page's own turn streams, the row stays up whatever the
         // render said: the page knows a turn is running that a render can
         // have been drawn before (the guard below cancels most refetches then,

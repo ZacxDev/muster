@@ -179,24 +179,6 @@ func ccBetween(page string, id int64, before, after string) bool {
 	return a > c
 }
 
-// ccPin is page's pinned group ("" for none): the open <section>, or — in a
-// chat with nothing in it yet — the folded <details> (ui askPinGroup), which
-// holds the same cards and their answer forms, collapsed.
-func ccPin(page string) string {
-	for _, tag := range []string{"section", "details"} {
-		i := strings.Index(page, `<`+tag+` data-ask-pin=""`)
-		if i < 0 {
-			continue
-		}
-		j := strings.Index(page[i:], "</"+tag+">")
-		if j < 0 {
-			return page[i:]
-		}
-		return page[i : i+j+len("</"+tag+">")]
-	}
-	return ""
-}
-
 func ccJSON(t *testing.T, v any) string {
 	t.Helper()
 	b, err := json.Marshal(v)
@@ -350,9 +332,9 @@ func TestEveryAskTheChiefRaisesIsACardAtItsCall(t *testing.T) {
 	if ccCard(page, plainID) != "" {
 		t.Error("the plain question is drawn twice (its own card and an inline ask card)")
 	}
-	// Nothing is pinned: every open ask of this chat is at its call.
-	if pin := ccPin(page); pin != "" {
-		t.Errorf("a chat drawing every ask at its call pins some:\n%s", pin)
+	// And none is drawn a second time at the chat's end.
+	if i := strings.Index(page, `id="`+ui.TurnAsksID+`"`); i < 0 || askRows(page[i:]) != "" {
+		t.Errorf("a chat drawing every ask at its call draws some at its end too:\n%s", page)
 	}
 }
 
@@ -431,15 +413,12 @@ func (f *askChatFixture) askStatus(t *testing.T, id int64) attention.Ask {
 	return a
 }
 
-// TestAnOpenAskOfAnEarlierPrimaryIsPinnedInTheNewOne: the chief asked in its
-// primary, then a fresh primary replaced it. The new primary's chat pins the
-// open ask at its top ("Open asks"), answerable there through the answer
-// route; once answered it leaves the pin. An ask asked in a side chat that is
-// still live is pinned in the primary too, and the old primary's in the side
-// chat (every chief chat pins all of the chief's open asks no call there
-// draws: chiefPinnedAsks); an ask already answered is never pinned; and an
-// ask of another owner's, named by a call's result, is drawn nowhere.
-func TestAnOpenAskOfAnEarlierPrimaryIsPinnedInTheNewOne(t *testing.T) {
+// TestAnEarlierPrimarysAskStaysInItsChat: the chief asked in its primary, then
+// a fresh primary replaced it. The new primary draws neither that ask nor a
+// live side chat's; each is drawn, answerable, at the end of the chat that
+// asked it, and an answered one nowhere. And an ask of another owner's, or of
+// another agent's, named by a call's result, is drawn nowhere.
+func TestAnEarlierPrimarysAskStaysInItsChat(t *testing.T) {
 	f := newAskChatFixture(t)
 	old := f.primary
 	side, err := f.st.CreateSession(f.asOwner, f.chief.ID, f.chief.Name)
@@ -492,46 +471,36 @@ func TestAnOpenAskOfAnEarlierPrimaryIsPinnedInTheNewOne(t *testing.T) {
 		ccJSON(t, map[string]any{"id": workers.ID, "status": "pending"}))
 
 	page := f.chat(t, fresh, true)
-	pin := ccPin(page)
-	if !strings.Contains(pin, `>Open asks</h2>`) {
-		t.Fatalf("the new primary pins nothing:\n%s", page)
+	if got := askRows(page); got != "" {
+		t.Errorf("the new primary draws asks %q; none was raised in it", got)
 	}
-	title, options, action := ccParts(ccCard(pin, carried.ID))
-	if title != "Keep the night build on?" || strings.Join(options, "|") != "Keep it|Turn it off" {
-		t.Fatalf("the pinned card reads %q %q", title, options)
+	if strings.Contains(page, "Another owner") || strings.Contains(page, "sluice") {
+		t.Error("another owner's or another agent's ask is drawn in the chief's chat")
 	}
-	if ccCard(pin, sided.ID) == "" {
-		t.Error("an ask of a live side chat is not pinned in the primary")
+	for _, c := range []struct {
+		name string
+		sess agents.ChatSession
+		// The old primary's answered one is drawn too, answered: no reply of
+		// its chat is stored since (turnAskOf).
+		want []attention.Ask
+	}{{"the old primary", old, []attention.Ask{carried, done}}, {"the side chat", side, []attention.Ask{sided}}} {
+		var ids []string
+		for _, a := range c.want {
+			ids = append(ids, strconv.FormatInt(a.ID, 10))
+		}
+		if got, want := askRows(f.chat(t, c.sess, true)), strings.Join(ids, ","); got != want {
+			t.Errorf("%s draws asks %q, want its own %s", c.name, got, want)
+		}
 	}
-	if ccCard(pin, done.ID) != "" {
-		t.Error("an answered ask is pinned")
-	}
-	if strings.Contains(page, "Another owner") || ccCard(page, theirs.ID) != "" {
-		t.Error("another owner's ask is drawn in the chief's chat")
-	}
-	if strings.Contains(page, "sluice") || ccCard(page, workers.ID) != "" {
-		t.Error("another agent's ask is drawn in the chief's chat")
-	}
-	// The side chat pins the old primary's too. Its own is drawn there once,
-	// at its END: the side chat has stored no reply since it was asked, so it
-	// is the ask of a turn not stored yet (chat_turn_asks.go, "THE ROWS
-	// DECIDE") — in the slot, not the pin.
-	sp := f.chat(t, side, true)
-	if ccCard(ccPin(sp), carried.ID) == "" || ccCard(ccPin(sp), sided.ID) != "" {
-		t.Errorf("the side chat's pin:\n%s", ccPin(sp))
-	}
-	if slot, row := strings.Index(sp, `id="`+ui.TurnAsksID+`"`), strings.Index(sp, `data-ask-card-row="`+strconv.FormatInt(sided.ID, 10)+`"`); slot < 0 || row < slot ||
-		strings.Count(sp, `data-ask-card-row="`+strconv.FormatInt(sided.ID, 10)+`"`) != 1 {
-		t.Errorf("the side chat's own ask is not drawn once at its end (slot %d, card %d):\n%s", slot, row, sp)
-	}
-	// Answered from the pin, through the answer route: it leaves the pin.
+	// Answered there, through the answer route, it leaves.
+	_, _, action := ccParts(ccCard(f.chat(t, old, true), carried.ID))
 	if w := f.answerFromCard(t, action, "Turn it off", true); w.Code/100 != 2 {
-		t.Fatalf("the pinned card's answer: %d %s", w.Code, w.Body)
+		t.Fatalf("the card's answer: %d %s", w.Code, w.Body)
 	}
 	if a := f.askStatus(t, carried.ID); a.Status != attention.Answered || a.Answer != "Turn it off" || a.AnsweredVia.Via != attention.ViaBrowser {
-		t.Fatalf("the pinned ask after its answer: %+v %q", a.Status, a.Answer)
+		t.Fatalf("the ask after its answer: %+v %q", a.Status, a.Answer)
 	}
-	if pin := ccPin(f.chat(t, fresh, true)); ccCard(pin, carried.ID) != "" || ccCard(pin, sided.ID) == "" {
-		t.Errorf("after its answer the pin should hold the side chat's ask alone:\n%s", pin)
+	if got := f.slotRead(t, old); strings.Contains(got, `<form`) {
+		t.Errorf("the answered ask can still be answered in its chat:\n%s", got)
 	}
 }

@@ -27,6 +27,12 @@ func TestTheLaneHeadersAreMustersHeaders(t *testing.T) {
 	if headerCCPinned != agents.HeaderCCPinned {
 		t.Fatalf("ccd reads a pinned lane as %q, muster pins one with %q", headerCCPinned, agents.HeaderCCPinned)
 	}
+	if headerCCStart != agents.HeaderCCStart {
+		t.Fatalf("ccd names a CLI start in %q, muster reads %q", headerCCStart, agents.HeaderCCStart)
+	}
+	if headerCCLane != agents.HeaderCCLane {
+		t.Fatalf("ccd names a CLI's lane in %q, muster reads %q", headerCCLane, agents.HeaderCCLane)
+	}
 	if headerCCNewConversation != agents.HeaderCCNewConversation {
 		t.Fatalf("ccd reads a new conversation as %q, muster asks for one with %q", headerCCNewConversation, agents.HeaderCCNewConversation)
 	}

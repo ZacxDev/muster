@@ -122,11 +122,10 @@ const gwCard = `data-ask-card-id="731"`
 // turn is counted in the chat any more — and its rows are not stored yet (the
 // gap every door leaves between its count's end and persistTurn, which the
 // turn's end re-fetches the log into). The chief's question is drawn at the
-// end of the chat, in the slot, after the owner's message, once — not only in
-// the pin at the top of the chat, out of view — and the slot's own read still
+// end of the chat, in the slot, after the owner's message, once, and the slot's own read still
 // answers it, so a re-read in the gap does not empty the slot.
-// RED before "THE ROWS DECIDE": the log pinned it at the top (no slot card)
-// and the slot's read answered nothing.
+// RED before "THE ROWS DECIDE": the slot held no card and its read answered
+// nothing.
 func TestAChiefsAskIsInViewBetweenItsTurnsEndAndItsRows(t *testing.T) {
 	s, turnAt := gwFixture(t, false, false)
 	html := gwLog(t, s, turnAt, false, false, false)
@@ -136,9 +135,6 @@ func TestAChiefsAskIsInViewBetweenItsTurnsEndAndItsRows(t *testing.T) {
 	msg, slot, card := strings.Index(html, "Pick the faster box."), strings.Index(html, `id="chat-turn-asks"`), strings.Index(html, gwCard)
 	if msg < 0 || slot < msg || card < slot {
 		t.Errorf("the ask is not in the slot after the owner's message (message %d, slot %d, card %d):\n%s", msg, slot, card, html)
-	}
-	if strings.Contains(html, "data-ask-pin") {
-		t.Errorf("the ask is pinned at the top of the chat instead:\n%s", html)
 	}
 	if body := gwSlot(t, s, false); strings.Count(body, gwCard) != 1 {
 		t.Errorf("the slot's read, with no turn counted, does not answer the ask once:\n%s", body)
@@ -162,7 +158,7 @@ func TestAChiefsAskIsInTheSlotWhileItsTurnIsCounted(t *testing.T) {
 // TestAChiefsStoredAskIsDrawnOnceAtItsCall: once the turn's rows are stored,
 // the question is the chief's question card under its call — matched by what
 // it asked for the gateway route's EMPTY result, named by the result for a
-// claude-code chief — and NOT also in the slot or the pin, whether or not
+// claude-code chief — and NOT also in the slot, whether or not
 // another turn is counted in the chat (the answer's delivery, say); and the
 // slot's own read answers nothing for it. An INVARIANT GUARD of the "one card"
 // half: it pins that drawing the slot by the rows (not the count) never adds
@@ -175,8 +171,8 @@ func TestAChiefsStoredAskIsDrawnOnceAtItsCall(t *testing.T) {
 			if n := strings.Count(html, `data-owner-ask-id="731"`); n != 1 {
 				t.Errorf("claude-code %v, counted %v: the question card is drawn %d times, want once:\n%s", cc, counted, n, html)
 			}
-			if strings.Contains(html, gwCard) || strings.Contains(html, "data-ask-pin") {
-				t.Errorf("claude-code %v, counted %v: the stored ask is drawn a second time (slot or pin):\n%s", cc, counted, html)
+			if strings.Contains(html, gwCard) {
+				t.Errorf("claude-code %v, counted %v: the stored ask is drawn a second time, in the slot:\n%s", cc, counted, html)
 			}
 			call, reply := strings.Index(html, `data-tool-id="`+gwCall+`"`), strings.Index(html, "Waiting on your pick of box.")
 			if call < 0 || reply < call {
@@ -228,8 +224,8 @@ func gwHoldFixture(t *testing.T, claudeCode bool) (*Server, []agents.ChatMessage
 		AskedSession: gwKey, Question: "Start this agent on the parser fix?", Options: []string{"Approve and start", "Don't start"},
 		Status: attention.Open, CreatedAt: turnAt.Add(-5 * time.Second), ExpiresAt: now.Add(time.Hour)}
 	// The chief's other open asks: one stamped with ANOTHER chat (a side
-	// chat's) and one stamped with none (a task's card): never this chat's
-	// end, always its pin.
+	// chat's) and one stamped with none (a task's card): drawn nowhere in this
+	// chat.
 	other, none := ask, ask
 	other.ID, other.AskedSession, other.Question = gwHoldOther, gwKey+":side", "Rename the side board?"
 	none.ID, none.AskedSession, none.Question = gwHoldNone, "", "Release the stuck task?"
@@ -271,10 +267,11 @@ const gwHoldCard = `data-ask-card-id="761"`
 // TestAChiefsRaisedCardWithAnEmptyResultIsInItsChat: the gateway-route
 // chief's held-start approval card, whose call's result was stored empty, is
 // drawn in the chat that asked — once, at its end (the slot, after the later
-// turn), not only in the pin at the top — and the slot's own read answers it,
+// turn), and the slot's own read answers it,
 // so a re-read keeps it there.
-// RED before chiefHeldAsk: the card was the pin's alone, and the slot's read
-// answered nothing.
+// RED before chiefHeldAsk: the slot held no card, and its read answered
+// nothing. The chief's open asks of another chat and of none are not drawn
+// here at all (RED while every chat pinned them).
 func TestAChiefsRaisedCardWithAnEmptyResultIsInItsChat(t *testing.T) {
 	s, rows := gwHoldFixture(t, false)
 	html := gwHoldLog(t, s, rows)
@@ -285,14 +282,9 @@ func TestAChiefsRaisedCardWithAnEmptyResultIsInItsChat(t *testing.T) {
 	if later < 0 || slot < later || card < slot {
 		t.Errorf("the approval card is not at the chat's end (later reply %d, slot %d, card %d):\n%s", later, slot, card, html)
 	}
-	pin := ccPin(html)
-	if strings.Contains(pin, gwHoldCard) {
-		t.Errorf("the approval card is pinned at the top instead:\n%s", html)
-	}
 	for _, id := range []int64{gwHoldOther, gwHoldNone} {
-		mark := `data-ask-card-id="` + strconv.FormatInt(id, 10) + `"`
-		if strings.Count(html, mark) != 1 || !strings.Contains(pin, mark) {
-			t.Errorf("ask %d (another chat's, or none's) is not drawn once, in the pin:\n%s", id, html)
+		if strings.Contains(html, `data-ask-card-id="`+strconv.FormatInt(id, 10)+`"`) {
+			t.Errorf("ask %d (another chat's, or none's) is drawn in this chat:\n%s", id, html)
 		}
 	}
 	if body := gwSlot(t, s, false); strings.Count(body, gwHoldCard) != 1 || strings.Contains(body, `data-ask-card-id="762"`) || strings.Contains(body, `data-ask-card-id="763"`) {
@@ -312,7 +304,7 @@ func TestAChiefsRaisedCardWithAnEmptyResultIsInItsChat(t *testing.T) {
 // claude-code chief): the same answer route, options and "Confirm it's you"
 // (chiefAskCard, the one composer) — so its answer goes through the ask's own
 // answer route, step-up included. And a claude-code chief's card is drawn
-// under its call only: not also at the end, not pinned, not in the slot's
+// under its call only: not also at the end, not in the slot's
 // read (an INVARIANT GUARD of the "one card" half; green before the fix).
 func TestAChiefsRaisedCardIsTheCardItsCallDraws(t *testing.T) {
 	cs, ccRows := gwHoldFixture(t, true)
@@ -324,9 +316,6 @@ func TestAChiefsRaisedCardIsTheCardItsCallDraws(t *testing.T) {
 		strings.Index(cc, `id="chat-turn-asks"`), strings.Index(cc, gwHoldCard)
 	if card < call || card > held || slot < held {
 		t.Errorf("claude-code: the approval card is not under its call (call %d, card %d, reply %d, slot %d):\n%s", call, card, held, slot, cc)
-	}
-	if strings.Contains(ccPin(cc), gwHoldCard) {
-		t.Errorf("claude-code: the approval card is pinned as well:\n%s", cc)
 	}
 	if body := gwSlot(t, cs, false); strings.Contains(body, gwHoldCard) {
 		t.Errorf("claude-code: the slot's read draws the card its call draws:\n%s", body)

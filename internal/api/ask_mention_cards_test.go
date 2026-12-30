@@ -34,7 +34,7 @@ func (m mentionAsks) Get(_ context.Context, id int64) (attention.Ask, error) {
 }
 
 // Open is the principal's open rows, as the store's row-level security reads
-// them (the chief chat's pin, chiefPinnedAsks).
+// them (chatAsks).
 func (m mentionAsks) Open(ctx context.Context) ([]attention.Ask, error) {
 	return openRowsOf(ctx, m.rows), nil
 }
@@ -120,7 +120,7 @@ func (m mentionAgents) Get(ctx context.Context, id int64) (agents.Agent, error) 
 }
 
 // ListSessions: the fixture's chief keeps no chats of record, so none is its
-// primary and none is archived (the chief chat's pin, chiefPinnedAsks).
+// primary and none is archived.
 func (m mentionAgents) ListSessions(context.Context, int64) ([]agents.ChatSession, error) { return nil, nil }
 
 // mentionServer is cardsServer (session_cards_test.go) with mentionAsks.

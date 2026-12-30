@@ -60,7 +60,7 @@ func TestTheFailedTurnNoticeSaysTheStoredKindInWords(t *testing.T) {
 	for k, want := range map[TurnFailureKind]bool{
 		{Type: "not_submitted", Code: "input_cleared"}: true, {Type: "not_submitted", Code: "unconfirmed"}: false,
 		{Type: "not_submitted"}: false, {Type: "not_ready"}: true, {Type: "capacity"}: true,
-		{Type: "not_ready", Code: "input_not_empty"}: true,
+		{Type: "not_ready", Code: "input_not_empty"}: true, {Type: "not_ready", Code: "tools_not_connected"}: true,
 	} {
 		if _, retry := TurnFailureWords(k); retry != want {
 			t.Errorf("%+v: retry %v, want %v", k, retry, want)
@@ -69,6 +69,11 @@ func TestTheFailedTurnNoticeSaysTheStoredKindInWords(t *testing.T) {
 	// A draft in the box: said as such (nothing was sent), not as "not ready".
 	if w, _ := TurnFailureWords(TurnFailureKind{Type: "not_ready", Code: "input_not_empty"}); !strings.HasPrefix(w, turnFailedDraft) {
 		t.Errorf("a draft in the box: %q", w)
+	}
+	// No connection to muster yet: said in plain words, and that nothing was sent.
+	if w, _ := TurnFailureWords(TurnFailureKind{Type: "not_ready", Code: "tools_not_connected"}); w != "The agent could not connect to muster in time, "+
+		"so your message was not sent. Retry sends the same message again." {
+		t.Errorf("no connection to muster: %q", w)
 	}
 	if w, _ := TurnFailureWords(TurnFailureKind{Type: "turn_timeout"}); w != "" {
 		t.Errorf("turn_timeout has words: %q", w)

@@ -157,11 +157,11 @@ func (s *Server) pushTargetFor(ctx context.Context, owner int64, it attentionIte
 // muster's own, one that names no chat (filed outside a chat turn), one put
 // to the chief, or one whose chat or chief is gone or not owner's.
 //
-// 🔴 THE CARD IS ALWAYS IN THAT CHAT. An open ask of the chief's is drawn in
-// every one of its chats — under the call that raised it, at the end of the
-// chat while the turn that raised it still runs (chatTurnAsks), or pinned
-// among "Open asks" (chiefPinnedAsks) — so a chat that still exists can
-// always place it. A chat that does not (deleted with its agent, or never
+// 🔴 THE CARD IS ALWAYS IN THAT CHAT, AND IN NO OTHER. An open ask a chief
+// chat filed is drawn in that chat — under the call that raised it, or at the
+// end of the chat when no call drawn there draws it (chatTurnAsks,
+// chiefHeldAsk) — so a chat that still exists can always place it. An ask
+// that names no chat is drawn in none, so it opens its own page. A chat that does not (deleted with its agent, or never
 // the chief's) falls back to the ask's page.
 func (s *Server) chiefChatAskPath(ctx context.Context, owner, id int64) string {
 	st, ok := s.sessionRuntimeStore()

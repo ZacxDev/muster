@@ -258,6 +258,11 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 			return s.MCPToolDefsFor(lctx, a)
 		},
 		call: func(ctx context.Context, name, args string) string {
+			// Which of the agent's CLIs it comes from, when its ccd says:
+			// present and empty is the original one (laneSession).
+			if l := r.Header.Values(agents.HeaderCCLane); len(l) > 0 {
+				ctx = withCallLane(ctx, l[0])
+			}
 			// 🔴 A CALL NAMING A CHAT SESSION IS THAT LANE'S ONLY WITH ITS
 			// SECRET (verifyChatLaneCall); without it the call is refused,
 			// never run as the lane nor as the primary.
@@ -270,6 +275,8 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 				if refusal != "" {
 					return refusal
 				}
+				// Its chat is the one it names, running turn or not.
+				sctx = withTurnSession(sctx, ocSession)
 				out := s.dispatchAgentTool(sctx, a, name, args)
 				s.auditOpencodeToolCall(sctx, a, sm, name, out)
 				return out
@@ -282,6 +289,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		// The Compose chief is offered exactly its pre-allowed tools, and
 		// muster_help is not one of them (composeChiefRefuses).
 		noHelp: compose && !agentspec.ComposeChiefAllowed(mcpHelpTool),
+		listed: func() { s.mcpStarts.note(a.ID, r.Header.Get(agents.HeaderCCStart), time.Now()) },
 	})
 }
 
@@ -309,6 +317,9 @@ type mcpSurface struct {
 	// listMeta, when set, is the tools/list result's _meta: the mirror door's
 	// marker that the list is a remote caller's (remoteListMetaKey).
 	listMeta map[string]any
+	// listed, when set, is told once a tools/list has been answered
+	// (mcp_ready.go).
+	listed func()
 }
 
 // explainUnlisted is surface.disabled's answer for name, or "".
@@ -387,6 +398,9 @@ func (s *Server) serveMCP(w http.ResponseWriter, r *http.Request, surface mcpSur
 			result["_meta"] = surface.listMeta
 		}
 		s.writeMCP(w, req.ID, result, nil)
+		if surface.listed != nil {
+			surface.listed()
+		}
 	case "tools/call":
 		var p struct {
 			Name      string          `json:"name"`
