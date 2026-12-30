@@ -13,7 +13,12 @@ name: ci
 # recipe that was known to work on a hosted runner. This repository has its own
 # free tier, so `push` and `pull_request` are real triggers here.
 
-# ⚠ PUSH RUNS ONLY ON `main`; EVERY OTHER BRANCH IS COVERED BY ITS PULL REQUEST.
+# ⚠ PUSH RUNS ONLY ON `main` AND ON THE LANDER'S BATCHES (`lander-batch/<n>`:
+# docs/lander.md; the merge of one to three pull requests onto main, whose run
+# decides whether main moves to exactly that commit); EVERY OTHER BRANCH IS
+# COVERED BY ITS PULL REQUEST. A batch's run is a whole run in a group of its own
+# and PUBLISHES NOTHING: every job that writes anywhere names main or a tag in its
+# condition (TestCILanderBatchesRunTheSuiteAndPublishNothing, internal/modulegate).
 # With an unrestricted `push`, each PR commit ran the whole suite twice, and no
 # concurrency group can merge the two without leaving the loser's cancelled
 # check-runs on the head commit. Trade-off: a branch pushed WITHOUT an open PR
@@ -53,7 +58,7 @@ name: ci
 # `v1.2.3-rc1`, `v1.2` or `vfoo`. (image-muster keeps its own semver check.)
 on:
   push:
-    branches: [main]
+    branches: [main, 'lander-batch/**']
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
   # 🔴 `ready_for_review` IS A TRIGGER BECAUSE A DRAFT PR RUNS NO E2E (the
   # `e2e-leg` and `e2e` jobs). Without it, marking a draft ready starts no run,
@@ -1981,7 +1986,8 @@ jobs:
   #       stamped VERSION=<sha>. The semver is minted at release time, outside
   #       this repository, so a main push has no version to give it.
   #
-  # 🔴 PUSHES ONLY ON A `push` EVENT (main, or a vX.Y.Z tag), AND ONLY AFTER
+  # 🔴 PUSHES ONLY ON A `push` EVENT TO main OR OF A vX.Y.Z TAG (never a Lander
+  # batch's, which may still be thrown away), AND ONLY AFTER
   # EVERY TEST JOB ABOVE IS GREEN (`publish-gate`) — with ONE deliberate
   # exception, `docshots`, which is not in publish-gate's needs (see that job).
   #
@@ -2137,7 +2143,7 @@ jobs:
   image-muster:
     name: muster image (GHCR)
     # 🔴 `!cancelled()` + an explicit result check, NEVER the implicit success(): see publish-gate.
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.publish-gate.result == 'success' }}
+    if: ${{ !cancelled() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag') && needs.publish-gate.result == 'success' }}
     needs: publish-gate
     runs-on: ubuntu-latest
     concurrency:
@@ -2227,7 +2233,7 @@ jobs:
   image-claude-code-agent:
     name: claude-code-agent image (GHCR)
     # 🔴 `!cancelled()` + an explicit result check, NEVER the implicit success(): see publish-gate.
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.publish-gate.result == 'success' }}
+    if: ${{ !cancelled() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag') && needs.publish-gate.result == 'success' }}
     needs: publish-gate
     runs-on: ubuntu-latest
     concurrency:
