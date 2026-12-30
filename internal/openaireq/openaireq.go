@@ -216,6 +216,20 @@ func tool(r *reader, v any) (any, string) {
 	return r.kind(tools, kind, m, "a tool of kind %q runs at OpenAI, not in the container, and is not served")
 }
 
+// blank reports whether v, an item's content, says nothing: then its id is what counts.
+func blank(v any) bool {
+	switch v := v.(type) {
+	case string:
+		return strings.TrimSpace(v) == ""
+	case []any:
+		return !slices.ContainsFunc(v, func(p any) bool {
+			m, _ := p.(map[string]any)
+			return !blank(m["text"]) || !blank(m["refusal"]) || !blank(m["image_url"]) || !blank(m["encrypted_content"])
+		})
+	}
+	return true
+}
+
 func item(r *reader, v any) (any, string) {
 	m, ok := v.(map[string]any)
 	if !ok {
@@ -225,7 +239,7 @@ func item(r *reader, v any) (any, string) {
 	if m["type"] == nil && m["role"] != nil {
 		kind = "message"
 	}
-	if need, ok := idNeeds[kind]; ok && m[need] == nil {
+	if need, ok := idNeeds[kind]; ok && blank(m[need]) {
 		m = maps.Clone(m)
 		delete(m, "id")
 	}

@@ -47,8 +47,8 @@ admin's chief, officers and agents are offered it: the key is theirs.
 Each keeps its model. Claude Code stays the default everywhere. The chief's primary chat cannot
 be put on Codex.
 
-**Going back to a version of muster from before this feature:** turn it off, then delete the
-Codex chats, then go back. The older version does not know them, and would hand what is
+**Going back to a version of muster from before this feature:** unset all four
+`MUSTER_CODEX_*` settings and restart, delete the Codex chats, messages included, then go back. The older version does not know them, and would hand what is
 written in one to the chief's primary Claude Code chat. The statements are at the top of
 `internal/db/migrations/0269_codex_containers.sql`, and of `0270_codex_container_agents.sql` for
 agents and officers.
@@ -63,7 +63,8 @@ agents and officers.
 At a limit nothing is sent. A chat shows a card, an officer is not woken for new work, and an
 agent's turn ends saying so. Close to one, a message can be refused with some money left: muster
 first sets aside the most that message could cost, and the refusal says how much that is and
-how much is left.
+how much is left. Such a message was sent to OpenAI to be counted (see below), and no model was
+run on it.
 
 OpenAI reports how many tokens a request used and not what it cost, so muster counts the
 money from [OpenAI's published prices](https://developers.openai.com/api/docs/pricing), in US
@@ -89,8 +90,9 @@ an ordinary chat stays under that.
 - **Before a request is sent, the most it can cost is set aside**, so several chats at once
   cannot pass the limit together. Afterwards it is replaced by what the request did cost. How
   much there is to read is [OpenAI's own count](https://developers.openai.com/api/docs/guides/token-counting),
-  asked for just before; where it gives none, muster counts a token for every byte, which is
-  several times too many and never too few. The rest is the longest answer the request may get.
+  asked for just before, at most 60 times a minute for one agent. Where there is none, muster
+  counts a token for every byte, which is several times too many; after three failures in a row
+  it does so for five minutes before it asks again. The rest is the longest answer the request may get.
 - **When that is not known** (you stopped the turn, the connection broke, muster restarted)
   the whole amount set aside is counted. A day with many stopped turns therefore counts more
   than OpenAI charges, never less.
@@ -126,7 +128,7 @@ Claude Code would without asking (an officer, an agent where you turned that on)
 | a repository's own settings | `.claude/` applies | `.codex/` does not: no provider, server, hook or approval of its own. Its skills do, as Claude Code's do |
 | `AGENTS.md`, `CLAUDE.md` in a repository | read by itself | where it can read files, it is told to read them |
 | web search, image generation, plugins, apps | Claude Code's own | off |
-| something left running after a turn | goes on | is ended with the turn |
+| something left running after a turn | goes on | is ended with the turn, unless it took `CODEX_HOME` out of its own environment, which is how it is found |
 | a terminal in the browser | yes | no |
 
 What an agent's or officer's Codex can do with the container's token and no tap from you is what
@@ -135,8 +137,8 @@ can report over muster's API as well as by tool. Where the task belongs to an ou
 API refuses it, and the tool waits for your confirmation (an officer's is refused).
 
 ⚠ An officer's chats share one container, as in Claude Code. Its Codex keeps each chat's
-conversation apart and drops instructions one left in another's folder, and ends what a turn left
-running. That is order, not a wall: a program that sets out to can still change shared files.
+conversation apart and drops instructions one left in another's folder, and ends what it can
+find that a turn left running. That is order, not a wall: a program that sets out to can still change shared files.
 
 ## How it works
 

@@ -1032,7 +1032,7 @@ func (s *Server) hostSpawnStepUp(ctx context.Context, host string) string {
 type routeReplySpare struct {
 	route plugins.Route
 	// dest is the destination kind the switch allowed: routeDestRequest,
-	// routeDestOneWay or routeDestTask.
+	// routeDestOneWay, routeDestTask or routeDestDecline.
 	dest string
 }
 
@@ -1041,6 +1041,7 @@ const (
 	routeDestRequest = "request" // the owner's own request: the chief's chat
 	routeDestOneWay  = "one_way" // a one-way route: the chief's chat only
 	routeDestTask    = "task"    // a comment on a task that is not a reference
+	routeDestDecline = "decline" // a task handed back: the owner's own card, nothing on the task
 )
 
 // routeSpared is routeReplySpared's answer: carded, or which rule spares it.
@@ -1080,7 +1081,8 @@ const (
 //  2. THE OWNER'S SWITCH, "Let sessions answer routed requests without
 //     confirming" (route_reply_pref.go; on by default, never for a team), and
 //     the answer stays INSIDE muster (routeReplyInternalDest): the chief's
-//     chat, or a comment on a task that is not a reference. On ANY covered
+//     chat, a comment on a task that is not a reference, or a task handed back
+//     (decline), which reaches the owner's own card only. On ANY covered
 //     machine — a host officer's, or one with spawned agents running — which
 //     is the deliberate exception to "a covered caller always asks"
 //     (docs/decisions.md). Each such skip writes an audit_log row first, and a
@@ -1100,6 +1102,7 @@ func (s *Server) routeReplySpared(ctx context.Context, c toolCaller, args string
 	}
 	var in struct {
 		RouteID string `json:"route_id"`
+		Decline bool   `json:"decline"`
 	}
 	if err := json.Unmarshal([]byte(orEmptyJSON(args)), &in); err != nil || !plugins.ValidRouteID(in.RouteID) {
 		return routeCarded
@@ -1139,6 +1142,11 @@ func (s *Server) routeReplySpared(ctx context.Context, c toolCaller, args string
 		return routeCarded
 	}
 	dest := s.routeReplyInternalDest(ctx, r)
+	if in.Decline && r.IsTask() {
+		// A task handed back reaches only the owner, on their own card, whatever
+		// the task is: no comment, nothing upstream (declineRoute).
+		dest = routeDestDecline
+	}
 	if dest == "" {
 		return routeCarded
 	}

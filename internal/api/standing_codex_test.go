@@ -653,3 +653,34 @@ func TestMustersOwnFirstMessagesCanBeGivenToCodex(t *testing.T) {
 		}
 	}
 }
+
+// TestATaskTurnOnAMachineIsOverWhenItsWindowIsIdle: the delivery to a chief on a
+// machine is only a paste, so what it did with a task is judged once its window is
+// idle again, or after hostTaskTurnMax; a turn its window refused is over at once.
+func TestATaskTurnOnAMachineIsOverWhenItsWindowIsIdle(t *testing.T) {
+	r, rec := codexChief(t)
+	r.m.list(hostOffHost, codexWin(rec.Window, cxChiefKey, rec.SpawnID))
+	chief := r.chiefRow(t)
+	idle := mirror.AgentState{Status: "idle", Key: cxChiefKey, Since: 100}
+	busy := mirror.AgentState{Status: "busy", Key: cxChiefKey, Since: 100}
+	for _, c := range []struct {
+		name   string
+		ago    time.Duration
+		st     mirror.AgentState
+		status plugins.Status
+		over   bool
+	}{
+		{"just pasted", 10 * time.Second, idle, plugins.StatusDelivered, false},
+		{"still at it", 10 * time.Minute, busy, plugins.StatusDelivered, false},
+		{"idle again", 10 * time.Minute, idle, plugins.StatusDelivered, true},
+		{"at it for too long", hostTaskTurnMax, busy, plugins.StatusDelivered, true},
+		{"refused by its window", 0, busy, plugins.StatusRefused, true},
+	} {
+		r.setState(rec, c.st)
+		at := r.s.now().Add(-c.ago)
+		m := plugins.Message{ID: 1, OwnerID: chiefHostOwner, AgentID: &chief.ID, Status: c.status, LastAttemptAt: &at}
+		if got := r.s.hostTaskTurnOver(chiefHostAs(chiefHostOwner), m); got != c.over {
+			t.Errorf("%s: over %v, want %v", c.name, got, c.over)
+		}
+	}
+}

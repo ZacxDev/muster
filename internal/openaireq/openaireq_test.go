@@ -106,6 +106,13 @@ func TestAnInputItemSendsOnlyWhatIsNamed(t *testing.T) {
 	if out, why := send(t, `{"stream":true,"input":[{"role":"user","content":"x"}]}`); !reflect.DeepEqual(out["input"], decode(t, `[{"type":"message","role":"user","content":"x"}]`)) {
 		t.Errorf("sent %v (%s)", out["input"], why)
 	}
+	// Empty content is none.
+	for _, c := range []string{`""`, `" "`, `[]`, `[{"type":"input_text","text":""}]`} {
+		if out, why := send(t, `{"stream":true,"input":[{"type":"message","role":"user","id":"msg_1","content":`+c+`},{"type":"reasoning","id":"rs_1","summary":[],"encrypted_content":""}]}`); !reflect.DeepEqual(out["input"],
+			decode(t, `[{"type":"message","role":"user","content":`+c+`},{"type":"reasoning","summary":[],"encrypted_content":""}]`)) {
+			t.Errorf("content %s: sent %v (%s)", c, out["input"], why)
+		}
+	}
 	// An id without the content asks for what OpenAI has stored.
 	if out, why := send(t, `{"stream":true,"input":[{"type":"message","role":"user","id":"msg_1"},{"type":"reasoning","id":"rs_1","summary":[]}]}`); !reflect.DeepEqual(out["input"],
 		decode(t, `[{"type":"message","role":"user"},{"type":"reasoning","summary":[]}]`)) {

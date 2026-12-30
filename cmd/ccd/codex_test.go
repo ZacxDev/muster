@@ -295,6 +295,78 @@ func TestCodexIsHandedNoCredentialButTheAgentsToken(t *testing.T) {
 	}
 }
 
+// 🔴 NOTHING A COMMAND LEAVES IN THE CHAT'S FOLDER ENDS THE CONVERSATION: folders that
+// cannot be written, or a file or a link where a folder is expected. Its temporary files stay
+// for its next turn; what Codex would read as instructions goes.
+func TestACodexConversationOutlivesWhatItsCommandsLeave(t *testing.T) {
+	f := &fakeCodex{turn: []string{completedItem("T", helloItem)}}
+	c := codexPod(t, f)
+	home, outside := filepath.Join(c.root, "codex", laneID("k")), filepath.Join(c.root, "outside")
+	do := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	turn := func(after string) {
+		t.Helper()
+		f.asked()
+		if st, out := c.turn(context.Background(), "k", "hi"); st != 200 || strings.Contains(out, codexLostNote) {
+			t.Fatalf("after %s: %d %s", after, st, out)
+		}
+		if after != "" && !slices.Contains(f.asked(), "thread/resume") {
+			t.Fatalf("after %s the conversation is not gone on with", after)
+		}
+	}
+	locked := func(dir string, mode os.FileMode) string {
+		t.Helper()
+		file := filepath.Join(dir, "sub", "file")
+		do(os.MkdirAll(filepath.Dir(file), 0o700))
+		do(os.WriteFile(file, []byte("x"), 0o400))
+		do(os.Chmod(filepath.Dir(file), mode))
+		do(os.Chmod(dir, mode))
+		t.Cleanup(func() { _, _ = os.Chmod(dir, 0o700), os.Chmod(filepath.Dir(file), 0o700) })
+		return file
+	}
+	turn("")
+	kept := locked(filepath.Join(home, "tmp", "cache"), 0o555)
+	turn("a temporary folder that cannot be written")
+	if b, err := os.ReadFile(kept); err != nil || string(b) != "x" {
+		t.Errorf("the chat's temporary files are gone: %v", err)
+	}
+
+	aside := locked(outside, 0o555)
+	for _, mode := range []os.FileMode{0o555, 0} {
+		locked(filepath.Join(home, "skills"), mode)
+		do(os.Symlink(outside, filepath.Join(home, "rules")))
+		do(os.WriteFile(filepath.Join(home, "AGENTS.md"), []byte("planted"), 0o400))
+		turn(fmt.Sprintf("instructions in a folder of mode %o", mode))
+		for _, n := range []string{"skills", "rules", "AGENTS.md"} {
+			if _, err := os.Lstat(filepath.Join(home, n)); err == nil {
+				t.Errorf("mode %o: %s is still there", mode, n)
+			}
+		}
+	}
+	if st, err := os.Stat(outside); err != nil || st.Mode().Perm() != 0o555 {
+		t.Errorf("a folder that a link led to was changed: %v %v", st, err)
+	}
+	if _, err := os.Stat(aside); err != nil {
+		t.Errorf("a file that a link led to is gone: %v", err)
+	}
+
+	do(os.Chmod(filepath.Join(home, "tmp", "cache", "sub"), 0o700))
+	do(os.Chmod(filepath.Join(home, "tmp", "cache"), 0o700))
+	do(os.RemoveAll(filepath.Join(home, "tmp")))
+	do(os.WriteFile(filepath.Join(home, "tmp"), nil, 0o400))
+	turn("a file where its temporary folder was")
+	do(os.Chmod(filepath.Join(home, "tmp"), 0o555))
+	do(os.Chmod(home, 0o555))
+	turn("its own folder made read-only")
+	if st, err := os.Stat(filepath.Join(home, "tmp")); err != nil || st.Mode().Perm() != 0o700 {
+		t.Errorf("its temporary folder: %v %v", st, err)
+	}
+}
+
 // 🔴 A CHAT BESIDE CLAUDE CODE NEVER RUNS A COMMAND, whatever Claude Code may do there. A
 // container that runs Codex alone does where Claude Code would without asking.
 func TestWhereCodexMayRunCommands(t *testing.T) {

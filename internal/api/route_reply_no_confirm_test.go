@@ -397,3 +397,35 @@ func TestOnAHostOfficerMachineTheSwitchSparesOnlyAnInternalReply(t *testing.T) {
 		t.Fatalf("the spared reply's audit rows: %+v", *rows)
 	}
 }
+
+// TestHandingATaskBackNeedsNoCardWhateverTheTaskIs: a decline reaches only the
+// owner's own card, so with the switch on it files no confirmation, on a
+// reference task too, whose ANSWER still does (the control), and its audit row
+// says where it went. It is still only for the session the route was sent to.
+func TestHandingATaskBackNeedsNoCardWhateverTheTaskIs(t *testing.T) {
+	r := newSpareRig(t)
+	c := toolCaller{asker: attention.Asker{MirrorHost: spareHost, MirrorSession: spareSID}}
+	args := func(rt plugins.Route, decline bool) string {
+		return `{"route_id":"` + rt.RouteID + `","body":"not mine","decline":` + map[bool]string{true: "true", false: "false"}[decline] + `}`
+	}
+	if got := r.s.routeReplySpared(r.ctx, c, args(spareRef, false), true); got != routeCarded {
+		t.Fatalf("CONTROL: an answer on a reference task: %v, want its card", got)
+	}
+	for _, rt := range []plugins.Route{spareTask, spareRef} {
+		*r.rows = nil
+		if got := r.s.routeReplySpared(r.ctx, c, args(rt, true), true); got != routeSparedBySwitch {
+			t.Errorf("handing task %d back: %v, want no card", rt.TaskID, got)
+		}
+		if len(*r.rows) != 1 || (*r.rows)[0].detail["destination"] != "decline" {
+			t.Errorf("task %d: the audit rows: %+v", rt.TaskID, *r.rows)
+		}
+	}
+	// decline is a task's: on an outside message it spares nothing.
+	if got := r.s.routeReplySpared(r.ctx, c, args(spareMsg, true), true); got != routeCarded {
+		t.Errorf("decline on a plugin message: %v, want its card", got)
+	}
+	c.asker.MirrorSession = spareOther
+	if got := r.s.routeReplySpared(r.ctx, c, args(spareRef, true), true); got != routeCarded {
+		t.Errorf("another session handing it back: %v, want its card", got)
+	}
+}

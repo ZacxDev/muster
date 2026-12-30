@@ -33,11 +33,24 @@
 -- runtime and does not refuse it: it sends what is written in such a chat, or to it, to the
 -- chief's PRIMARY Claude Code conversation. Nothing here can make it refuse, since it reads
 -- a chat's row and runs the turn with no check of the runtime.
---   1. Switch it off (unset MUSTER_CODEX_CONTAINERS) and restart, so no new one is opened.
---   2. DELETE FROM public.chat_sessions WHERE runtime = 'codex';
---   3. 0184's ALTER TABLE statements, to put its CHECK back: from here no such row can be
+--   1. Unset MUSTER_CODEX_CONTAINERS, MUSTER_CODEX_OPENAI_API_KEY, MUSTER_CODEX_DAILY_USD
+--      and MUSTER_CODEX_CHAT_USD (any of the last three without the first refuses to boot),
+--      and restart, so no new chat is opened.
+--   2. As the role that owns the tables, in one transaction. 🔴 THE CHATS' MESSAGES GO WITH
+--      THEM. Without the scope row security hides the chats, from their tables' owner too,
+--      and the DELETE says "DELETE 0". The CHECK is 0184's: from here no such chat can be
 --      written, by any image.
---   4. Roll the image back.
+--      BEGIN;
+--      SET LOCAL muster.scope = 'all';
+--      DELETE FROM public.chat_sessions WHERE runtime = 'codex';
+--      ALTER TABLE public.chat_sessions DROP CONSTRAINT chat_sessions_runtime_check;
+--      ALTER TABLE public.chat_sessions ADD CONSTRAINT chat_sessions_runtime_check CHECK (
+--          runtime IN ('', 'claude-code', 'gateway', 'opencode')
+--          AND (runtime <> '' OR model = '')
+--          AND (runtime <> 'opencode' OR model LIKE 'openrouter/_%')
+--          AND char_length(model) <= 200);
+--      COMMIT;
+--   3. Roll the image back.
 -- The rest can wait; an older image never reads it:
 --   DROP TABLE IF EXISTS public.codex_llm_requests;
 --   DROP FUNCTION IF EXISTS public.codex_llm_requests_only_grow();

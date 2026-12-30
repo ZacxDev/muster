@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"log"
 	"net/http"
 	"os"
@@ -170,25 +171,74 @@ func launchCodex(bin, dir string, env []string, errOut io.Writer) (*codexProc, e
 	}}, nil
 }
 
-// clearCodexHome leaves of home what holds the conversation, and nothing else: Codex reads
+// clearCodexHome readies home for a turn: it leaves what holds the conversation, and the
+// temporary files of the chat's own commands, and takes out everything else. Codex reads
 // instructions, skills and rules there too, which a command run for another chat of the same
 // container could have written.
+//
+// 🔴 WHAT A COMMAND LEFT THERE MUST NOT END THE CONVERSATION, so a folder it made read-only
+// is made writable first. Only what is in home is touched (os.Root), never what a link in it
+// leads to. Instructions that stay there all the same do refuse the turn.
 func clearCodexHome(home string) error {
-	ents, err := os.ReadDir(home)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	if st, err := os.Lstat(home); err == nil && !st.IsDir() {
+		if err := os.Remove(home); err != nil {
+			return err
+		}
+	}
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		return err
+	}
+	if err := os.Chmod(home, 0o700); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(home)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	ents, err := fs.ReadDir(root.FS(), ".")
+	if err != nil {
 		return err
 	}
 	for _, e := range ents {
 		switch n := e.Name(); {
 		case n == codexThreadFile, n == "sessions", n == "thread-writer-locks", n == "installation_id", n == ".sandbox_migration":
 		case strings.HasSuffix(n, ".sqlite"), strings.HasSuffix(n, ".sqlite-wal"), strings.HasSuffix(n, ".sqlite-shm"):
+		case n == codexTempDir && e.IsDir():
 		default:
-			if err := os.RemoveAll(filepath.Join(home, n)); err != nil {
-				return err
+			if err := removeTree(root, n); err != nil {
+				if n != codexTempDir && n != "stderr.log" && n != "mcp-oauth-locks" {
+					return err
+				}
+				log.Printf("ccd: Codex session folder %s: %s could not be cleared: %v", home, n, err)
 			}
 		}
 	}
-	return os.MkdirAll(filepath.Join(home, "tmp"), 0o700)
+	err = root.Mkdir(codexTempDir, 0o700)
+	if errors.Is(err, os.ErrExist) {
+		err = root.Chmod(codexTempDir, 0o700)
+	}
+	if err != nil {
+		log.Printf("ccd: Codex session folder %s: no folder for temporary files: %v", home, err)
+	}
+	return nil
+}
+
+// codexTempDir is the TMPDIR of a session's commands, in its folder.
+const codexTempDir = "tmp"
+
+// removeTree removes name from root, whatever modes its folders have.
+func removeTree(root *os.Root, name string) error {
+	if root.RemoveAll(name) == nil {
+		return nil
+	}
+	_ = fs.WalkDir(root.FS(), name, func(p string, d fs.DirEntry, err error) error {
+		if err == nil && d.IsDir() {
+			_ = root.Chmod(p, 0o700)
+		}
+		return nil
+	})
+	return root.RemoveAll(name)
 }
 
 // killCodexLeftovers ends every process started with env's CODEX_HOME, which is one
@@ -846,7 +896,7 @@ func codexEnv(environ []string, home, laneSecret string) []string {
 	if laneSecret != "" {
 		out = append(out, envCodexLaneSecret+"="+laneSecret)
 	}
-	return append(out, "CODEX_HOME="+home, "TMPDIR="+filepath.Join(home, "tmp"))
+	return append(out, "CODEX_HOME="+home, "TMPDIR="+filepath.Join(home, codexTempDir))
 }
 
 // replaceFile writes a small file whole or not at all.

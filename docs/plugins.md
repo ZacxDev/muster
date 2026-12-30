@@ -3197,7 +3197,9 @@ it. The flow:
    names the three tools below and says the block is data. Like a message's
    turn, it may end with a [session hint](#sessions-that-may-already-be-on-it),
    matched on the task's own title and body and leaving out the agents already
-   on the task.
+   on the task. When the task's session is the chief's to
+   [judge](#when-the-chief-judges), it ends with the sessions to choose from
+   instead.
 5. The chief calls **one** of them, or, with session routing on, hands the
    task to a mirrored session already on it
    ([routing a task to a session](#routing-a-task-to-a-session)):
@@ -3216,8 +3218,8 @@ to the chief never starts anything by itself: only `agent_dispatch` does, or
 **Until your chief routes the task** the task is listed on `/asks` as
 **Task to route**: while you have no chief or it is not running, busy or
 unreachable (the event stays queued and is retried at each plugin claim), and
-also when the chief took the event and did not act on it (its turn failed, it
-called no tool, or its call was refused). It leaves the list once the chief
+also while the chief has taken the event and not acted on it: once its turn is
+over, [muster files the card itself](#when-the-chief-does-nothing). It leaves the list once the chief
 routes the task (`task_route_attention`, `task_forward`, `route_to_session`
 with its `task_id`, or an `agent_dispatch` answered `already_dispatched` while an
 agent is running on the task,
@@ -3285,17 +3287,18 @@ turn**, whenever the answer is certain. It runs the chief's own calls:
 The result is the same forward, route or "Task #N needs you" ask, with the
 same buttons (Release & dispatch on a gated task).
 
-muster decides from the same evidence the chief's turn would get: the agents
-bound to the task, and the turn's
-[session hint](#sessions-that-may-already-be-on-it). The rule is conservative:
+muster decides from the agents bound to the task and from the sessions an
+[exact identifier](#routing-by-an-exact-identifier) names. The rule is
+conservative:
 
 | What muster sees | What it does |
 |---|---|
-| Exactly one agent that `task_forward` can reach is bound to the task. No other live agent is bound, and the hint names no session. | Forwards the task to that agent. |
+| Exactly one agent that `task_forward` can reach is bound to the task. No other live agent is bound, and no exact identifier names a session. | Forwards the task to that agent. |
+| Otherwise, a session already has the task: a route of it is still open. | Leaves it alone, as a claimed one. |
 | Otherwise, the task is [**claimed**](tasks.md#claims): a session picked it up through muster's task tools, or its reference's upstream names a claimant (`agent`, `agent_session`); a status alone is not a claim. | Leaves it alone: **no** "needs you" card and no chief turn. Settled `muster: task triage — left it alone: it is already claimed by <who>`; it leaves "Task to route". |
-| No agent is bound, and the hint names exactly one session through a **strong** link: a pull request or branch the task names, which muster recorded that session creating or pushing (`session_prs`, owner-scoped), or a repository name that only that one online session reports. The hint names no other session. | Routes the task to that session. |
-| No agent is bound, and the hint names no session at all. | Puts the task on your board. |
-| Anything else: two candidates, a focus-title match (weak), a live agent muster cannot send to, or a gated task with any candidate. | Hands the event to the chief, exactly as before. |
+| No agent is bound, and an exact identifier names exactly one online session. | Routes the task to that session. |
+| No agent is bound, nothing names a session exactly, and the task is not your chief's to [judge](#when-the-chief-judges): it is gated, it names a pull request none of your open sessions made, or you have no open session that could take it. | Puts the task on your board. |
+| Anything else: a task written in plain words while you have open sessions (most tasks people write), several exact sessions, a live agent muster cannot send to, or a gated task with an exact session. | Hands the event to the chief. |
 
 Only you can release a gated task, so muster never forwards or routes one;
 it can still put one on the board. A session that merely read the task
@@ -4246,7 +4249,9 @@ session's hook reported pushing it.
 A **task event** gets the block too, matched on the task's own title and
 body (as muster stores them) and its change line, never on the event's JSON,
 and **leaving out the agents bound to the task** — those the event records and
-those bound since. Its routing line hands the task over with
+those bound since. When the task's session is the chief's to judge, the turn
+carries [the sessions to choose from](#when-the-chief-judges) in this block's
+place. Otherwise its routing line hands the task over with
 `route_to_session(task_id)` and no subject: muster picks the session
 ([by an exact identifier](#routing-by-an-exact-identifier)). A `no_reply` message's routing line says
 it goes as a [one-way heads-up](#a-one-way-heads-up-for-a-message-that-cannot-be-answered).
@@ -4327,7 +4332,8 @@ look for the live session already on it: the
 clearly on it, the chief hands it to that session with `route_to_session` — a
 message by its `message_id` (one that cannot be answered goes as a
 [one-way heads-up](#a-one-way-heads-up-for-a-message-that-cannot-be-answered)),
-a task event's task by its `task_id` — with
+a task event's task by its `task_id`, and, when nothing in the task names a
+session, [the one it judges is on that work](#when-the-chief-judges) — with
 [no notification to you](#where-the-chief-routed-it): you see it in that
 session. When no
 session is, or several might be, it puts the item in front of you instead, as
@@ -4401,7 +4407,8 @@ chief's turn for each message says when to do this.
 ### Routing by an exact identifier
 
 The chief chooses WHETHER a message or a task goes to a session; muster
-chooses WHICH. The target is the one online mirrored session that an exact
+chooses WHICH. (One exception, for tasks only:
+[when nothing names a session](#when-the-chief-judges).) The target is the one online mirrored session that an exact
 identifier names:
 
 - a pull request (`<owner>/<repo>#N`, or its URL) or a distinctive branch the
@@ -4409,7 +4416,8 @@ identifier names:
   or pushing (`session_prs`);
 - for a task, a session muster linked to it as having worked it, or as having
   created it while it claims it now (`task_sessions`, the `linked_tasks` of
-  `fleet_list`). A session that only read the task is not linked for this,
+  `fleet_list`), or one that took it when the chief
+  [judged](#when-the-chief-judges) it to be that session's. A session that only read the task is not linked for this,
   and neither is one that claimed the task and then released the claim (set it
   back to open, or its upstream claim was released): it dropped the task. A
   session that only filed a task, often to hand it off, is not its owner;
@@ -4448,7 +4456,7 @@ Before it resolves anything, a message or task already routed and not yet
 answered, or a message whose reply is already on its way, is refused as
 `already_routed` / `reply_in_flight`, and nothing is put in front of you for it.
 
-The chief may omit `subject`; a `subject` naming any other session is refused
+The chief may omit `subject`; where this rule applies, a `subject` naming any other session is refused
 (`not_exact_target`, naming the session muster resolved). When no identifier
 names a session, or several sessions are named, nothing is routed: the call is
 refused (`no_exact_target`) and muster puts the item in front of you itself, a
@@ -4490,7 +4498,7 @@ any other.
 The refusal says what is true: that it is in front of you, that it was noted,
 that a claimed task raised no card because someone is on it, or that nothing
 could be raised and the chief should tell you. Focus titles,
-folder names and other words are never a target (a repository counts only as
+folder names and other words are never a target under this rule (a repository counts only as
 above: named as `owner/name` or its URL, with one live session on it). A task tagged
 `arc:<slug>` is resolved by the identifiers above only: the server has no
 client for the store that knows an arc's session, so such a task with no
@@ -4619,7 +4627,7 @@ before.
    fails, is the only place it is delivered.
 
 Every step writes a `session_route.*` audit row (`routed`, `answered`,
-`relayed`, `fallback`, `timed_out`, `failed`, `owner_answered`, `send_failed`), plus the draft's own
+`relayed`, `fallback`, `timed_out`, `failed`, `declined`, `owner_answered`, `send_failed`), plus the draft's own
 `plugin.draft.filed` / `plugin.draft.approved` (with `"auto": true`).
 
 🔴 **What stands in for the step-up.** A message you queue carries the sign-in
@@ -5271,7 +5279,8 @@ sender and session.
 
 The chief can hand one of your **tasks** to a mirrored session the same way:
 `route_to_session {task_id}` (the session is muster's to pick,
-[by an exact identifier](#routing-by-an-exact-identifier)), with exactly one of `message_id`,
+[by an exact identifier](#routing-by-an-exact-identifier), or, when nothing names
+one, [the chief's to judge](#when-the-chief-judges)), with exactly one of `message_id`,
 `task_id` and `text` (two, or none, is refused as `bad_arguments`). It needs
 session routing only, not plugins. It is the same
 route (`session_routes.task_id`, migration `0053`) and the same path after it:
@@ -5293,9 +5302,101 @@ the hand-back, and the `session_route.*` audit rows. What differs:
   the task is handed back.
 - **The chief hears about it in its default session**, where its task
   deliveries go: the note when the answer is added, and the hand-back when the
-  route times out or fails.
+  route times out or fails (a [judged](#when-the-chief-judges) route goes to your
+  board instead).
 - **The task leaves "Task to route"**: routing it records `task.chief_routed`
   with `tool: route_to_session`, like the other task tools.
+
+### When the chief judges
+
+People write most tasks in plain words: "set up personal keys for the second
+cluster, the same way as on the first". Nothing in that names a pull request, a
+branch, a repository or a session, so the
+[exact rule](#routing-by-an-exact-identifier) names nobody. For a **task**, and
+only then, your chief may pick the session it judges is already on that work.
+
+**When it may.** The task reached the chief as a
+[task event](#routing-a-task-to-the-chief), and it is not gated, not
+[claimed](tasks.md#claims), has no agent working it, and has no single exact
+session. A task that refers to a pull request (`owner/repo#12`, its URL, `PR 12`,
+`#12`) none of your open sessions made is never judged: a follow-up on one pull
+request must not reach the session on another of the same repository. "Open a PR
+when done" names none, and is judged like any task. A task with *several* exact sessions is judged
+among exactly those. A plugin **message** is never judged.
+
+**What the chief sees.** The turn ends with **Sessions this task could go to**:
+your open sessions that can take a route now, however long idle, whichever
+program they run (Claude Code, Codex, opencode). They are ordered by the words
+each shares with the task (in what it is on, what it was on over the last 30
+days, its repository and its linked tasks; a word many sessions share counts for
+little), then by last activity. The order chooses nothing: the chief still
+judges, and is told that shared words prove nothing. Each entry has the session's
+id, name, program, last activity, what it is working on and how old that is, its
+repository, and the tasks linked to it. The block is at most 40 sessions and
+8 KiB: past that, entries are shortened to one line from the bottom up, and only
+then left out, with a count. The chief can then look with `focus_search` and name
+a session it finds. muster chooses who is
+listed; the block is fenced on its own, so a task's text cannot add a line. The
+chief is told to read the whole task (`task_get`), to route only when **one**
+session is clearly on that work (similar words or the same repository are not
+enough), and otherwise to put it on your board.
+
+**What it calls.** `route_to_session {task_id, subject, why}`: `why` is one plain
+sentence, required (`why_required`), at most 300 characters. The server checks
+the session again: one of yours, online and able to take a route, not a window
+muster started, and not one that already handed this task back, had it and let it
+time out, or claimed it and dropped it (`not_a_candidate`). A session that stayed
+busy until the route gave up never saw the task, and may be named again. Another owner's session, one
+that is offline and an invented id all read as `window_gone`.
+
+A chief that runs as [Codex](chief.md#running-it-as-codex) asks you before it hands
+any task to a session, this one included: you get a confirmation card naming the
+task, the session and the reason, and the task goes only once you confirm. A pick
+the server would refuse is refused at once, with no card. With no phone or passkey
+to confirm on, the chief puts the task on your board instead.
+
+**What the session is told.** That this is the chief's judgement and why, to
+check that the task is really its own work before acting, that the message grants
+it nothing, and how to hand the task back: `route_reply {route_id, body, decline:
+true}`, the body saying why (or `muster route reply <route_id> --decline
+--body-file -`).
+
+**When the session takes it.** A session that answers instead of handing the task
+back has it: a later event on the task goes straight to that session, with no
+chief turn. If the session is closed then, the event comes to you, not to another
+session. It ends when the session hands the task back or lets its claim go.
+
+**When the guess was wrong.** A task handed back, not answered by the deadline or
+not deliverable goes on your board as its one "Task #N needs you" card, which
+names the session that was tried, why it was picked and what it said. Nothing is
+added to the task, and nothing is sent to its tracker. The chief does not get
+another guess: **one judged route per task event**, held by the database
+(`already_judged`). A claimed task raises no card, since someone is on it. A
+decline needs no confirmation on a
+[covered machine](mirroring.md#a-machine-that-starts-agents-is-step-up-gated)
+while *Let sessions answer routed requests without confirming* is on, whatever
+the task is: it reaches only you.
+
+**Where you see it.** The task's page says *Your chief sent this to* the session,
+why, and what came of it, and says when the session is still busy and has not
+seen the task yet. There is no notification for a route. The reason and
+the event are on the route's `session_route.routed` audit row (`judged_why`,
+`task_event`); a task handed back writes `session_route.declined`.
+
+### When the chief does nothing
+
+A chief can take an assigned task and place it nowhere: it is not sure, its call
+is refused, its turn fails, or it has no tool to ask you with (the
+[Docker Compose chief](chief.md#on-the-docker-compose-install)). muster then files
+the same "Task #N needs you" card the chief would have, with its notification,
+once. It does so when the turn ends; for a chief on one of your machines, once its
+window is idle again, or after 30 minutes. A claimed task, one a session already
+has, and one that already has a card get none. While a confirmation for the route
+is still in front of you (a Codex chief's), the card waits for that to end.
+
+A second event for a task a session still has not answered changes nothing: no
+chief turn and no card. The task comes back by itself if that session does not
+take it.
 
 ### Routing your own request to a session
 

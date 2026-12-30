@@ -613,6 +613,7 @@ func (s *Server) deliverPluginMessageCtx(parent context.Context, p plugins.Plugi
 			s.logger.Printf("plugins: plugin %d message %d: resolve the chief: %v", p.ID, m.ID, err)
 		}
 		s.pluginDeliverer.Deliver(ctx, p.ID, m.ID, chief)
+		s.taskTurnEnded(ctx, m.ID)
 	})
 }
 

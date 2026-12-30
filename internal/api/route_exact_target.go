@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -18,7 +20,15 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// THE CHIEF ROUTES A TASK OR A MESSAGE BY AN EXACT IDENTIFIER, NEVER BY WORDS.
+// THE CHIEF ROUTES A MESSAGE BY AN EXACT IDENTIFIER, NEVER BY WORDS — AND A
+// TASK BY ONE FIRST.
+//
+// 🔴 A TASK HAS ONE WAY ROUND THIS RULE, AND ONLY WHERE IT NAMES NOBODY: a
+// task whose event the chief was handed, that names no pull request and that
+// no single exact target places, may go to a session the chief JUDGES to be on
+// that work, chosen from muster's own list (task_judged_route.go, whose banner
+// says why and what bounds it). Everything below is unchanged for a message,
+// for a task naming a pull request, and for a task with one exact target.
 //
 // route_to_session used to take whichever session the chief named, and the
 // chief named one by reading focus titles and the session hint: topic words.
@@ -36,6 +46,9 @@ import (
 //     it, or CREATED it and claiming it now (task_sessions; fleet_list's
 //     linked_tasks), and that have not RELEASED a claim on it
 //     (taskLinkOwns). A session that only read the task is not linked for this.
+//     And a session that TOOK the task when the chief judged it to be its work
+//     (sessionsThatTook, task_judged_route.go): it answered, and has not handed
+//     it back since;
 //   - ONLY WHEN NONE OF THOSE NAMES A LIVE SESSION, AND THE ITEM MENTIONS NO
 //     PULL REQUEST (namesPullRequest, route_exact_repo.go's rule: a
 //     "<owner>/<repo>#N" or its URL; PR, PRs, MR, MRs or pull as a word, a CJK
@@ -220,6 +233,14 @@ func (s *Server) exactIDTargets(ctx context.Context, q exactQuery) exactTargets 
 		x.failed = true
 		return x
 	}
+	var took map[string]string
+	if routesOn(s.ext) {
+		if took, err = s.sessionsThatTook(ctx, task.ID); err != nil {
+			s.logger.Printf("routes: task %d: the sessions that took it: %v", task.ID, err)
+			x.failed = true
+			return x
+		}
+	}
 	online := map[string]bool{}
 	for _, e := range s.exactEntries(ctx, q) {
 		online[e.SessionKey()] = true
@@ -235,6 +256,11 @@ func (s *Server) exactIDTargets(ctx context.Context, q exactQuery) exactTargets 
 	for _, l := range links {
 		if online[l.SessionID] && taskLinkOwns(l, claimed[l.SessionID]) {
 			x.add(focus.MirrorSubject(l.SessionID).String(), "linked task #"+strconv.FormatInt(task.ID, 10)+" ("+l.Role+")")
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(took)) {
+		if online[key] {
+			x.add(focus.MirrorSubject(key).String(), "it took task #"+strconv.FormatInt(task.ID, 10)+" when the chief sent it (route "+took[key]+")")
 		}
 	}
 	return x
@@ -267,8 +293,8 @@ func (s *Server) exactIDTargets(ctx context.Context, q exactQuery) exactTargets 
 // trace once its name is cleared: its link reads like one that never claimed,
 // and a worked one still owns the task.
 func taskLinkOwns(l notes.SessionLink, claimedNow bool) bool {
-	completed := l.ClaimedAt == nil && l.ClaimedBy != ""
-	if !claimedNow && (l.UpstreamReleasedRev != "" || (l.ClaimHost != "" && !completed)) {
+	completed := linkCompleted(l)
+	if taskLinkDropped(l, claimedNow) {
 		return false
 	}
 	switch l.Role {
@@ -278,6 +304,16 @@ func taskLinkOwns(l notes.SessionLink, claimedNow bool) bool {
 		return claimedNow || completed
 	}
 	return false
+}
+
+// linkCompleted reports whether l's session ended its claim by completing the
+// task (taskLinkOwns).
+func linkCompleted(l notes.SessionLink) bool { return l.ClaimedAt == nil && l.ClaimedBy != "" }
+
+// taskLinkDropped reports whether l's session claimed its task and let the
+// claim go without completing it (taskLinkOwns says what records it).
+func taskLinkDropped(l notes.SessionLink, claimedNow bool) bool {
+	return !claimedNow && (l.UpstreamReleasedRev != "" || (l.ClaimHost != "" && !linkCompleted(l)))
 }
 
 // exactRouteSubject is the session a chief's route of task or message it goes

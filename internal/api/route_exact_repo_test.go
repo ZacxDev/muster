@@ -145,3 +145,25 @@ func TestRepoExtractionSkipsHTMLCodeAndIndentedLines(t *testing.T) {
 		t.Fatalf("textRepos = %q, want %q", got, want)
 	}
 }
+
+// TestOnlyAReferenceToOnePullRequestBarsJudging: judging a task's session is
+// barred by a reference to one pull request, never by the subject coming up. The
+// repository fallback's wider rule (namesPullRequest) is unchanged: every text
+// here is still one to it.
+func TestOnlyAReferenceToOnePullRequestBarsJudging(t *testing.T) {
+	for text, one := range map[string]bool{
+		"Follow-up on acme/x#12.": true, "See https://github.com/acme/x/pull/12": true, "PR 123 needs a look": true, "PR #9917": true,
+		"pull request 4 is stale": true, "pull request no. 4": true, "merge-request 4": true, "pr1431": true, "MR-12": true, "GH-9917": true,
+		"pulls/9917": true, "Finish #123.": true, "(!9917)": true, "的PR9917": true, "PR\u00a0#９９１７": true, "プルリク 12": true,
+
+		"Open a PR when done.": false, "Pull the usage numbers for 3 teams": false, "Make the button #1a73e8": false,
+		"Two PRs landed last week": false, "Send a pull request for each of the 4 regions": false, "Please pull the latest.": false,
+	} {
+		if got := namesOnePullRequest(text); got != one {
+			t.Errorf("namesOnePullRequest(%q) = %v, want %v", text, got, one)
+		}
+		if !namesPullRequest(text) {
+			t.Errorf("the repository fallback's rule no longer sees %q", text)
+		}
+	}
+}
