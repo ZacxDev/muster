@@ -44,8 +44,9 @@ session.
 
 `/managed-sessions?host=…&session=…&window=…` also takes `prompt`, `gap` (in
 minutes) and `daily`. They only fill in the form: the page says that they were
-filled in for you, shows the exact prompt, and nothing is on until you press
-**Keep it going** and confirm it is you. So an agent can hand you a link to
+filled in for you, shows the whole prompt, and nothing is on until you press
+**Keep it going** and confirm it is you. On a session that is already on, it says
+so, and shows what is sent now beside the changes the link proposes. So an agent can hand you a link to
 review, and has no way to turn anything on.
 
 ## When a prompt is sent
@@ -59,10 +60,13 @@ so a session that is not due costs nothing:
 - at least your chosen **gap** has passed since the last prompt muster sent it
   (30 minutes to 7 days);
 - fewer than your **daily limit** were sent today (1 to 24), counted from
-  midnight in your time zone, which the page takes from your browser;
+  midnight in your time zone, which the page takes from your browser. The gap and
+  the count belong to the conversation: turning it off and on again resets
+  neither;
 - it is not waiting on you: no prompt on its screen, no open question of its
   own, and no last message the [stall classifier](chief-nudges.md#the-stall-classifier)
   read as asking you something;
+- no usage limit holds it, its own or its whole computer's;
 - it is not inside a wait the chief chose, and no earlier prompt is still on
   its way;
 - its computer is connected and can be typed into.
@@ -73,15 +77,22 @@ Then the chief makes one check. What it answers can only narrow this:
   prompts in a row brought no progress (below);
 - **wait** is held to between 15 minutes and 24 hours, and to 3 days in all on
   one message. With no time given it is your gap;
-- an answer muster cannot read, or a failed call, sends nothing. It is tried
-  again after 30 minutes, then after 1, 2 and at most 4 hours while it keeps
-  failing.
+- an answer that is not exactly the one muster asked for (words around it, or a
+  second one, make it unreadable), a failed call, or a conversation that cannot be
+  read sends nothing. It is tried again after 30 minutes, then after an hour. The
+  third try in a row that comes to nothing, a prompt that could not be typed
+  included, pauses it and tells you.
 
 Each prompt is queued through the
 [send queue](sending-and-step-up.md#queue-send-when-claude-code-is-idle), which
 never types into a question or a half-written message. Just before it is typed,
 muster checks again: still on, not paused, the same settings, the same
-conversation, still in the same idle stretch, no open question.
+conversation, still in the same idle stretch, no open question. What it cannot
+read, it waits for.
+
+A saved prompt may not hold characters you cannot see, or ones that change the
+order of what you read: muster refuses to save or send it. Emoji and
+right-to-left text are fine.
 
 **What the session sees** is labelled, then your words exactly:
 
@@ -93,14 +104,30 @@ conversation, still in the same idle stretch, no open question.
 
 ## When it stops by itself
 
-It pauses, says why on the session's page, and puts one notice on your Asks
-list:
+**A question, a usage limit or an error always stops it, and you are always
+told, once.** What happens next differs:
+
+- **A question for you, or a usage limit**, holds it without pausing. Nothing is
+  sent while it lasts, and it carries on by itself once you have answered or the
+  limit is over. You press nothing and confirm nothing.
+  - A question you already know of is not announced again: one on the session's
+    screen or an open ask is on your Asks list as it is for any session, and a last
+    message read as asking you something is pushed as for any session. Only when
+    that did not happen does muster put its own notice there.
+  - A limit gets one notice, however many of your sessions it holds. Its end is the
+    [send queue's rule](sending-and-step-up.md#a-usage-limit-holds-the-queue): the
+    reset time and a minute, or, when the limit names no time, the first answer the
+    session gives again.
+  - The notice goes away by itself when that is over.
+- **Anything in the table below** pauses it, with one notice. It stays paused until
+  you press **Resume**, with a recent sign-in.
 
 | why | when |
 |---|---|
 | no progress | three prompts in a row after which nothing new was shipped or learned. It asks you for a new direction |
 | it needs you | the chief read the last message as asking you something, or as something only you can do |
-| a usage limit or an error | the session's last turn ended in one |
+| an error | the session's last turn ended in one |
+| it keeps failing | 3 tries in a row came to nothing: the check, or typing the prompt |
 | waited too long | it has been waiting on the same results for 3 days |
 | a different conversation | the window holds another conversation now (for example after `/clear`) |
 | closed | its window is gone while its computer is connected |
@@ -111,9 +138,8 @@ A paused session is an ordinary session again: nudges, the Stalled mark and
 notifications work as they do for any other. **Resume** starts the count of
 rounds afresh.
 
-These hold a prompt back **without** pausing, and it carries on when they pass:
-a question waiting on you, today's limit, a computer that is offline, a usage
-limit on the whole computer, a message of yours it has not answered (you may have
+These hold a prompt back too, with nothing to tell you but the line on the page:
+a question the session put to your chief, today's limit, a computer that is offline, a message of yours it has not answered (you may have
 interrupted it), and a chief that is off or busy. With the chief
 off, nothing is sent and the page says so.
 
@@ -170,7 +196,8 @@ does for every session.
 
 **One check on your chief per round**, and none while the session is not due.
 It is one call with a prompt of about 1,000 to 3,000 tokens (your saved prompt,
-the last message cut to 4,000 characters, the last few rounds) and an answer of
+the last message, of which a long one loses its middle and keeps its first 1,000
+and last 3,000 characters, the last few rounds) and an answer of
 under 100, plus whatever the chief's own runtime adds to start a fresh
 conversation. At 6 prompts a day that is 6 checks, plus one for each wait.
 The [Usage page](usage.md) counts them with the chief's other checks
@@ -200,5 +227,7 @@ the next restart: a prompt still queued is not sent. The saved settings are kept
   since the last prompt, and whether its focus changed. It can be wrong in both
   directions; the daily limit is what bounds a session that talks well and does
   little.
+- A chief that is busy, or whose every place is held by your own chats with it, is
+  asked again each minute. The page says so; you are not sent a notice.
 - On a computer whose `muster-mirror` does not report when a status changed,
   nothing is sent.

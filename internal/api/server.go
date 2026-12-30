@@ -244,6 +244,10 @@ type Server struct {
 	// managedNote is why a managed session's last check, though due, did not run
 	// (a managed.Note), by id (managed_sessions.go): its page says so meanwhile.
 	managedNote sync.Map
+	// managedSaid is what an owner's last press on a managed session did, by
+	// owner, until their next page says it once (managedFlash): never read from a
+	// link, which could then claim something was saved.
+	managedSaid sync.Map
 	// nudgeRetry is the stall checks the chief refused, retried bounded
 	// (chief_nudge_retry.go).
 	nudgeRetry nudgeRetries

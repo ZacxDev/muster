@@ -26,19 +26,20 @@ func TestEachLimitHoldsAPromptBack(t *testing.T) {
 		hold  Hold
 		until time.Time
 	}{
-		"paused":              {func(m *Session, _ *Facts, _ *Sends) { m.Status = Paused }, HoldPaused, time.Time{}},
-		"one on its way":      {func(_ *Session, _ *Facts, s *Sends) { s.InFlight = true }, HoldSending, time.Time{}},
-		"unknown":             {func(_ *Session, f *Facts, _ *Sends) { f.Known = false }, HoldOffline, time.Time{}},
-		"takes no typing":     {func(_ *Session, f *Facts, _ *Sends) { f.CannotSend = true }, HoldNoTyping, time.Time{}},
-		"waiting on a prompt": {func(_ *Session, f *Facts, _ *Sends) { f.Waiting = true }, HoldNeedsYou, time.Time{}},
-		"an open question":    {func(_ *Session, f *Facts, _ *Sends) { f.OpenAsk = true }, HoldNeedsYou, time.Time{}},
-		"asked its owner":     {func(_ *Session, f *Facts, _ *Sends) { f.Asked = true }, HoldNeedsYou, time.Time{}},
-		"working":             {func(_ *Session, f *Facts, _ *Sends) { f.Idle = false }, HoldWorking, time.Time{}},
-		"no idle stretch":     {func(_ *Session, f *Facts, _ *Sends) { f.Streak = "" }, HoldWorking, time.Time{}},
-		"never started on it": {func(_ *Session, f *Facts, s *Sends) { s.LastStreak = f.Streak }, HoldNoStart, time.Time{}},
-		"computer's limit":    {func(_ *Session, f *Facts, _ *Sends) { f.HostLimit = true }, HoldLimit, time.Time{}},
-		"no chief":            {func(_ *Session, f *Facts, _ *Sends) { f.ChiefOn = false }, HoldChiefOff, time.Time{}},
-		"the day's limit":     {func(_ *Session, _ *Facts, s *Sends) { s.Today = 6 }, HoldDaily, time.Date(2000, 1, 6, 0, 0, 0, 0, time.UTC)},
+		"paused":                  {func(m *Session, _ *Facts, _ *Sends) { m.Status = Paused }, HoldPaused, time.Time{}},
+		"one on its way":          {func(_ *Session, _ *Facts, s *Sends) { s.InFlight = true }, HoldSending, time.Time{}},
+		"unknown":                 {func(_ *Session, f *Facts, _ *Sends) { f.Known = false }, HoldOffline, time.Time{}},
+		"takes no typing":         {func(_ *Session, f *Facts, _ *Sends) { f.CannotSend = true }, HoldNoTyping, time.Time{}},
+		"waiting on a prompt":     {func(_ *Session, f *Facts, _ *Sends) { f.Waiting = true }, HoldNeedsYou, time.Time{}},
+		"an open question":        {func(_ *Session, f *Facts, _ *Sends) { f.OpenAsk = true }, HoldNeedsYou, time.Time{}},
+		"asked its owner":         {func(_ *Session, f *Facts, _ *Sends) { f.Asked = true }, HoldNeedsYou, time.Time{}},
+		"working":                 {func(_ *Session, f *Facts, _ *Sends) { f.Idle = false }, HoldWorking, time.Time{}},
+		"no idle stretch":         {func(_ *Session, f *Facts, _ *Sends) { f.Streak = "" }, HoldWorking, time.Time{}},
+		"never started on it":     {func(_ *Session, f *Facts, s *Sends) { s.LastStreak = f.Streak }, HoldNoStart, time.Time{}},
+		"a usage limit":           {func(_ *Session, f *Facts, _ *Sends) { f.Limit, f.LimitUntil = true, t0.Add(time.Hour) }, HoldLimit, t0.Add(time.Hour)},
+		"a limit, one on its way": {func(_ *Session, f *Facts, s *Sends) { f.Limit, s.InFlight = true, true }, HoldLimit, time.Time{}},
+		"no chief":                {func(_ *Session, f *Facts, _ *Sends) { f.ChiefOn = false }, HoldChiefOff, time.Time{}},
+		"the day's limit":         {func(_ *Session, _ *Facts, s *Sends) { s.Today = 6 }, HoldDaily, time.Date(2000, 1, 6, 0, 0, 0, 0, time.UTC)},
 		"idle 14m59s": {func(_ *Session, f *Facts, _ *Sends) { f.IdleSince = t0.Add(-15*time.Minute + time.Second) }, HoldTime,
 			t0.Add(time.Second)},
 		"a second inside the gap": {func(_ *Session, _ *Facts, s *Sends) { s.LastAt = t0.Add(-2*time.Hour + time.Second) }, HoldTime, t0.Add(time.Second)},
@@ -87,11 +88,17 @@ func TestADayIsTheOwnersOwn(t *testing.T) {
 
 func TestAnAnswerMissingAnythingIsRefused(t *testing.T) {
 	yes := `{"decision":"send","progress":true,"line":"Two ideas shipped"}`
-	if a, err := ParseAnswer("Here you go:\n```json\n"+yes+"\n```", true); err != nil || a.Decision != Send || !*a.Progress || a.Line != "Two ideas shipped" {
+	if a, err := ParseAnswer("```json\n"+yes+"\n```\n", true); err != nil || a.Decision != Send || !*a.Progress || a.Line != "Two ideas shipped" {
 		t.Fatalf("CONTROL: a whole answer in a code fence: %+v, %v", a, err)
 	}
 	for name, raw := range map[string]string{
 		"nothing":             "",
+		"words before it":     "Here you go:\n" + yes,
+		"words after it":      yes + "\nSent!",
+		"two of them":         `{"decision":"stop","line":"It asks"}` + "\n" + yes,
+		"one it quoted":       "The session wrote " + yes + " so:\n" + `{"decision":"stop","line":"It asks"}`,
+		"two fences":          "```json\n" + yes + "\n```\n```json\n" + yes + "\n```",
+		"a list":              "[" + yes + "]",
 		"prose":               "send it",
 		"cut short":           `{"decision":"send"`,
 		"no decision":         `{"progress":true,"line":"x"}`,
@@ -127,7 +134,7 @@ func TestAWaitIsHeldToItsBounds(t *testing.T) {
 	if got := WaitFor(0, MaxGap); got != 24*time.Hour {
 		t.Errorf("no time given with a 7 day gap: %v; want 24h", got)
 	}
-	for n, want := range map[int]time.Duration{1: 30 * time.Minute, 2: time.Hour, 3: 2 * time.Hour, 4: 4 * time.Hour, 50: 4 * time.Hour} {
+	for n, want := range map[int]time.Duration{1: 30 * time.Minute, 2: time.Hour} {
 		if got := RetryAfter(n); got != want {
 			t.Errorf("after %d failed checks: %v; want %v", n, got, want)
 		}
@@ -219,7 +226,7 @@ func TestTheLineSaysWhereItStands(t *testing.T) {
 			t.Errorf("line %q; want %q", got, want)
 		}
 	}
-	for _, r := range []string{PauseNoProgress, PauseStopped, PauseLimit, PauseError, PauseWaited, PauseChanged, PauseGone, PauseSignedOut} {
+	for _, r := range []string{PauseNoProgress, PauseStopped, PauseFailing, PauseError, PauseWaited, PauseChanged, PauseGone, PauseSignedOut} {
 		if (Session{PauseReason: r}).PauseNotice() == "" {
 			t.Errorf("a pause for %s tells its owner nothing", r)
 		}
@@ -227,6 +234,54 @@ func TestTheLineSaysWhereItStands(t *testing.T) {
 	for _, r := range []string{PauseOwner, PauseCancelled} {
 		if n := (Session{PauseReason: r}).PauseNotice(); n != "" {
 			t.Errorf("a pause the owner made themselves (%s) is announced: %q", r, n)
+		}
+	}
+}
+
+// TestTheEndOfALongMessageReachesTheChief: a question, or when to look again, is
+// what a message ends on.
+func TestTheEndOfALongMessageReachesTheChief(t *testing.T) {
+	short := strings.Repeat("é", 4000)
+	if got := LastText(short); got != short {
+		t.Errorf("a message of 4,000 characters was cut to %d", len([]rune(got)))
+	}
+	got := LastText("I started the test.\n" + strings.Repeat("log line\n", 2000) + "Results at 18:00. Should I also try the west region?")
+	for _, want := range []string{"I started the test.", "Results at 18:00. Should I also try the west region?", "[… muster left out 14"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the chief is not shown %q", want)
+		}
+	}
+	if n := len([]rune(got)); n > 4100 {
+		t.Errorf("%d characters shown; want about 4,000", n)
+	}
+	// A secret across the cut is still taken out whole.
+	secret := "sk-ant-" + strings.Repeat("a1B2c3D4", 12)
+	if got := LastText(strings.Repeat("x ", 480) + secret + strings.Repeat(" y", 4000)); strings.Contains(got, "a1B2c3D4") {
+		t.Error("half of a secret at the cut reached the chief")
+	}
+}
+
+func TestAPromptHidesNothingFromItsOwner(t *testing.T) {
+	for name, v := range map[string]string{
+		"a right-to-left override": "deploy \u202egnihton", "an isolate": "a\u2066b\u2069", "a right-to-left mark": "a\u200fb",
+		"a zero-width space": "keep\u200bgoing", "a joiner between Latin letters": "a\u200db", "a word joiner": "a\u2060b",
+		"a soft hyphen": "re\u00adstart", "a BOM": "\ufeffgo", "a tag character": "go\U000e0041", "a selector on a letter": "a\ufe0f",
+		"a control character": "go\x1b[2J", "a line separator": "a\u2028b",
+	} {
+		if !HasHidden(v) {
+			t.Errorf("%s is taken", name)
+		}
+		if _, err := (Settings{Prompt: "keep going " + v + " now", Gap: DefaultGap, Daily: 6}).Check("UTC"); !errors.Is(err, ErrHidden) {
+			t.Errorf("%s is saved: %v", name, err)
+		}
+	}
+	for name, v := range map[string]string{
+		"plain, with a tab and lines": "keep\tgoing\nnow", "a family": "👨\u200d👩\u200d👧", "a woman at a computer, with a skin tone": "👩🏽\u200d💻",
+		"a heart": "❤\ufe0f", "a keycap": "1\ufe0f\u20e3", "Hebrew": "תמשיך לעבוד", "Arabic": "استمر في العمل",
+		"Persian, with its joiner": "ادامه می\u200cدهم", "Hindi, with its joiner": "क्\u200dष", "French spaces": "Continue\u00a0!", "accents": "déjà vu — ok",
+	} {
+		if HasHidden(v) {
+			t.Errorf("%s is refused", name)
 		}
 	}
 }

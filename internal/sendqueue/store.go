@@ -463,6 +463,14 @@ func (s *PGStore) enqueueTx(ctx context.Context, tx pgx.Tx, it Item) (Item, erro
 	if err != nil {
 		return Item{}, fmt.Errorf("sendqueue: enqueue: %w", err)
 	}
+	if it.ManagedRoundID > 0 {
+		// 🔴 IN THE INSERT'S OWN TRANSACTION: a round that names no message never
+		// had one, so a message that is gone (cancelled and deleted, pruned) can
+		// never be mistaken for one never written, and queued again.
+		if _, err := tx.Exec(ctx, `UPDATE managed_rounds SET send_queue_id = $2 WHERE id = $1`, it.ManagedRoundID, out.ID); err != nil {
+			return Item{}, fmt.Errorf("sendqueue: record the round's message: %w", err)
+		}
+	}
 	where, wargs := targetWhere(it.Target, 1)
 	var n int
 	if err := tx.QueryRow(ctx, `SELECT count(*) FROM send_queue WHERE state IN ('queued', 'sending') AND `+where, wargs...).Scan(&n); err != nil {

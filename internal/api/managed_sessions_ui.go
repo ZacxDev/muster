@@ -126,22 +126,24 @@ func (s *Server) managedForView(r *http.Request, e mirror.SessionView) (*ui.Mana
 // session named the list.
 func (s *Server) handleManagedPage(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("host") == "" {
-		s.renderManagedList(w, r, http.StatusOK, "")
+		s.renderManagedList(w, r, http.StatusOK, s.managedFlash(r))
 		return
 	}
-	s.renderManaged(w, r, http.StatusOK, managedForm{done: managedDone(r)})
+	s.renderManaged(w, r, http.StatusOK, managedForm{done: s.managedFlash(r)})
 }
 
-// managedDone is what the press that led here did.
-func managedDone(r *http.Request) string {
-	switch r.URL.Query().Get("done") {
-	case "on":
-		return "Saved. Your chief keeps this session going from now on."
-	case "off":
-		return "Turned off. Nothing more is sent to that session."
-	}
-	return ""
+// managedFlash is what the caller's last press did, said once.
+func (s *Server) managedFlash(r *http.Request) string {
+	v, _ := s.managedSaid.LoadAndDelete(requestOwner(r.Context()))
+	said, _ := v.(string)
+	return said
 }
+
+// What a press did (managedFlash).
+const (
+	managedSaved     = "Saved."
+	managedTurnedOff = "Turned off. Nothing more is sent to that session."
+)
 
 // managedForm is how the settings page is drawn again.
 type managedForm struct {
@@ -206,6 +208,14 @@ func (s *Server) renderManaged(w http.ResponseWriter, r *http.Request, status in
 			v.Daily = n
 		}
 		v.Offered, v.Prefilled = false, !f.posted
+		if v.Prefilled && on {
+			// 🔴 A LINK NEVER STANDS IN FOR WHAT IS ON: the page shows the prompt
+			// that is sent today beside the one the link proposes.
+			v.Current = &ui.ManagedCurrent{Prompt: m.Prompt, Gap: int(m.Gap / time.Minute), Daily: m.Daily}
+		}
+		if managed.HasHidden(v.Prompt) && v.Problem == "" {
+			v.Problem = managed.ErrHidden.Error()
+		}
 	}
 	s.writeManaged(w, r, status, ui.ManagedLabel, func(b *strings.Builder) error { return ui.ManagedMain(v).Render(b) })
 }
@@ -252,7 +262,7 @@ func (s *Server) renderManagedList(w http.ResponseWriter, r *http.Request, statu
 		rows = append(rows, row)
 	}
 	s.writeManaged(w, r, status, "Managed sessions", func(b *strings.Builder) error {
-		return ui.ManagedListMain(rows, firstNonBlank(said, managedDone(r))).Render(b)
+		return ui.ManagedListMain(rows, said).Render(b)
 	})
 }
 
@@ -349,7 +359,8 @@ func (s *Server) handleManagedSave(w http.ResponseWriter, r *http.Request) {
 		s.dropManagedNotice(r.Context(), old)
 	}
 	s.logger.Printf("managed sessions: %d: saved by its owner", m.ID)
-	http.Redirect(w, r, ui.ManagedHref(mirrorRef(e))+"&done=on", http.StatusSeeOther)
+	s.managedSaid.Store(requestOwner(r.Context()), managedSaved)
+	http.Redirect(w, r, ui.ManagedHref(mirrorRef(e)), http.StatusSeeOther)
 }
 
 // managedNamed is the caller's managed session a press names ({id}); it has
@@ -375,7 +386,7 @@ func (s *Server) managedNamed(w http.ResponseWriter, r *http.Request) (managed.S
 }
 
 // managedBack sends the press back to where it was made (the form's "from").
-func (s *Server) managedBack(w http.ResponseWriter, r *http.Request, m managed.Session, done string) {
+func (s *Server) managedBack(w http.ResponseWriter, r *http.Request, m managed.Session, said string) {
 	ref := ui.MirrorRef{Host: m.Host, Session: m.TmuxSession, Window: m.Window}
 	to := ui.ManagedPath
 	_, _, open := managedWindow(s.ext.Mirror.Hosts(r.Context()), m.Key)
@@ -383,23 +394,19 @@ func (s *Server) managedBack(w http.ResponseWriter, r *http.Request, m managed.S
 	case !open:
 		// No window holds it now: the list, which still names it.
 	case from == ui.ManagedFromSession:
-		to, done = ref.ViewPath(), ""
+		to, said = ref.ViewPath(), "" // the session's own line says it
 	case from == ui.ManagedFromPage:
 		to = ui.ManagedHref(ref)
 	}
-	if done != "" {
-		sep := "?"
-		if strings.Contains(to, "?") {
-			sep = "&"
-		}
-		to += sep + "done=" + done
+	if said != "" {
+		s.managedSaid.Store(requestOwner(r.Context()), said)
 	}
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
 // managedAct is one press on managed session m: act, its notice withdrawn, and
 // back.
-func (s *Server) managedAct(w http.ResponseWriter, r *http.Request, done string, act func(managed.Session) error) {
+func (s *Server) managedAct(w http.ResponseWriter, r *http.Request, said string, act func(managed.Session) error) {
 	m, ok := s.managedNamed(w, r)
 	if !ok {
 		stepup.Abandon(r.Context())
@@ -412,7 +419,7 @@ func (s *Server) managedAct(w http.ResponseWriter, r *http.Request, done string,
 		return
 	}
 	s.dropManagedNotice(r.Context(), m)
-	s.managedBack(w, r, m, done)
+	s.managedBack(w, r, m, said)
 }
 
 // handleManagedResume is POST /managed-sessions/{id}/resume. Behind
@@ -439,7 +446,7 @@ func (s *Server) handleManagedPause(w http.ResponseWriter, r *http.Request) {
 
 // handleManagedOff is POST /managed-sessions/{id}/off.
 func (s *Server) handleManagedOff(w http.ResponseWriter, r *http.Request) {
-	s.managedAct(w, r, "off", func(m managed.Session) error {
+	s.managedAct(w, r, managedTurnedOff, func(m managed.Session) error {
 		_, err := s.ext.Managed.End(r.Context(), m.ID)
 		return err
 	})

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -15,11 +16,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/chiefnudge"
+	"github.com/ZacxDev/muster/internal/chiefpref"
 	"github.com/ZacxDev/muster/internal/managed"
 	"github.com/ZacxDev/muster/internal/mirror"
+	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/sendqueue"
 	"github.com/ZacxDev/muster/internal/sessionstate"
 	"github.com/ZacxDev/muster/internal/stepup"
@@ -149,8 +153,8 @@ func (f *managedFixture) deliver(t *testing.T) sendqueue.Outcome {
 	if out.Sent {
 		state = "sent"
 	}
-	if _, err := f.pool.Exec(authz.System(context.Background()), `UPDATE send_queue SET state = $2, detail = $3, may_have_delivered = $4, claimed_at = now(), claim_since = 0, finished_at = now() WHERE id = $1`,
-		it.ID, state, out.Detail, out.MayHaveDelivered); err != nil {
+	if _, err := f.pool.Exec(authz.System(context.Background()), `UPDATE send_queue SET state = $2, detail = $3, may_have_delivered = $4, claimed_at = now(), claim_since = 0, finished_at = $5 WHERE id = $1`,
+		it.ID, state, out.Detail, out.MayHaveDelivered, f.clock); err != nil {
 		t.Fatal(err)
 	}
 	return out
@@ -541,9 +545,9 @@ func TestAnOfflineComputerNeverPausesIt(t *testing.T) {
 	}
 }
 
-// TestALimitOrAnErrorIsTheOwnersToSee, and Resume carries on from that stop.
-func TestALimitOrAnErrorIsTheOwnersToSee(t *testing.T) {
-	for kind, want := range map[string]string{mirror.TurnErrorLimit: managed.PauseLimit, "server_error": managed.PauseError} {
+// TestAnErrorIsTheOwnersToSee, and Resume carries on from that stop.
+func TestAnErrorIsTheOwnersToSee(t *testing.T) {
+	for kind, want := range map[string]string{"server_error": managed.PauseError, "authentication_failed": managed.PauseError} {
 		f := newManagedFixture(t)
 		m := f.ready(t)
 		f.state(func(st *mirror.AgentState) { st.TurnError = &mirror.TurnError{Kind: kind} })
@@ -622,8 +626,13 @@ func TestWhatTheChiefAnswersCannotSendMore(t *testing.T) {
 	f.clock = f.clock.Add(2 * time.Minute)
 	f.gw.set(managedReply("send", true, 0))
 	f.sweep(t)
-	if m := f.now(t); f.checks() != 3 || m.FailedChecks != 0 || f.row(t).ID == 0 {
-		t.Fatalf("a good answer after them: %d checks, %+v", f.checks(), m)
+	if f.checks() != 3 || f.row(t).ID == 0 {
+		t.Fatalf("a good answer after them: %d checks", f.checks())
+	}
+	f.deliver(t)
+	f.sweep(t)
+	if m := f.now(t); m.FailedChecks != 0 {
+		t.Fatalf("a prompt was typed, and %d tries still count as failed", m.FailedChecks)
 	}
 
 	f = newManagedFixture(t)
@@ -918,5 +927,539 @@ func TestOnlyTheOwnersPagesTurnManagingOn(t *testing.T) {
 	want := "[managed_sessions_ui.go:handleManagedResume:Resume managed_sessions_ui.go:handleManagedSave:Save]"
 	if got := fmt.Sprint(calls); got != want {
 		t.Errorf("callers that turn managing on: %s; want %s", got, want)
+	}
+}
+
+// limited puts the session at the end of a turn a usage limit cut off, resetting
+// at reset (zero: it names none).
+func (f *managedFixture) limited(reset time.Time) {
+	f.state(func(st *mirror.AgentState) {
+		st.TurnError = &mirror.TurnError{Kind: mirror.TurnErrorLimit, At: 77}
+		if !reset.IsZero() {
+			st.TurnError.ResetsAt = reset.UnixMilli()
+		}
+	})
+}
+
+// TestAUsageLimitIsToldOnceAndEndsByItself: nothing is asked or sent while it
+// lasts, the owner is told once however many passes see it, and it carries on
+// with nobody pressing anything.
+func TestAUsageLimitIsToldOnceAndEndsByItself(t *testing.T) {
+	for name, set := range map[string]func(*managedFixture, time.Time){
+		"its own": func(f *managedFixture, at time.Time) { f.limited(at) },
+		"its whole computer's": func(f *managedFixture, at time.Time) {
+			f.state(func(st *mirror.AgentState) { st.HostLimit = &mirror.HostLimit{At: 77, ResetsAt: at.UnixMilli()} })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newManagedFixture(t)
+			f.ready(t)
+			reset := f.clock.Add(3 * time.Hour)
+			set(f, reset)
+			for range 4 {
+				f.sweep(t)
+				f.clock = f.clock.Add(30 * time.Minute)
+			}
+			if m, n := f.now(t), f.notices(t); m.Status != managed.Active || f.checks() != 0 || len(n) != 1 || !strings.Contains(n[0], "usage limit") {
+				t.Fatalf("while it lasts: %s, %d checks, told %q; want active, none, and once", m.Status, f.checks(), n)
+			}
+			f.clock = reset.Add(2 * time.Minute)
+			f.sweep(t)
+			if f.checks() != 1 || len(f.rounds(t)) != 1 || len(f.notices(t)) != 0 {
+				t.Errorf("once it is over: %d checks, %d rounds, notices %q; want it to carry on, and the notice taken back", f.checks(), len(f.rounds(t)), f.notices(t))
+			}
+			if c := f.gw.prompt[0]; name == "its own" && !strings.Contains(c, "cut off by a usage limit, which is over now") {
+				t.Error("the chief is not told the limit is over")
+			}
+		})
+	}
+}
+
+// TestALimitThatNamesNoEndIsLiftedByAnAnswer, as the send queue has it.
+func TestALimitThatNamesNoEndIsLiftedByAnAnswer(t *testing.T) {
+	f := newManagedFixture(t)
+	f.ready(t)
+	f.limited(time.Time{})
+	f.sweep(t)
+	f.clock = f.clock.Add(24 * time.Hour)
+	f.sweep(t)
+	if n := f.notices(t); f.checks() != 0 || len(n) != 1 || !strings.Contains(n[0], "nothing says when it ends") {
+		t.Fatalf("%d checks, told %q", f.checks(), n)
+	}
+	f.state(func(st *mirror.AgentState) { st.TurnError.Lifted = true })
+	f.sweep(t)
+	if f.checks() != 1 {
+		t.Errorf("lifted: %d checks; want 1", f.checks())
+	}
+}
+
+// TestOneLimitIsToldOnceForAllItHolds: two sessions of one computer.
+func TestOneLimitIsToldOnceForAllItHolds(t *testing.T) {
+	f := newManagedFixture(t)
+	f.ready(t)
+	const other = "1c5d7a52-6f1e-4c39-9a3e-2d4c8b1f0e77"
+	f.mirror.mu.Lock()
+	f.mirror.windows = append(f.mirror.windows, mirror.Window{Session: "main", ID: "@2", Index: 2, Claude: true, ClaudeSession: other, Status: mirror.StatusIdle, StatusSince: nudgeSince})
+	f.mirror.mu.Unlock()
+	if _, err := f.ms.Save(asUser(authz.OperatorUserID), other, managed.Place{Host: f.host(), TmuxSession: "main", Window: "@2"},
+		managed.Settings{Prompt: managedPrompt, Gap: 2 * time.Hour, Daily: 6, Zone: "UTC"}, f.clock, ""); err != nil {
+		t.Fatal(err)
+	}
+	f.state(func(st *mirror.AgentState) {
+		st.HostLimit = &mirror.HostLimit{At: 77, ResetsAt: f.clock.Add(time.Hour).UnixMilli()}
+	})
+	f.sweep(t)
+	f.sweep(t)
+	if n := f.notices(t); len(n) != 1 {
+		t.Errorf("one limit over two sessions was told %d times: %q", len(n), n)
+	}
+}
+
+// TestAQuestionIsToldOnceWithNoSecondNotice: a prompt on its screen and an open
+// ask are on the owner's list already; one the classifier read, whose push never
+// went out, is told here. Answered, it carries on by itself.
+func TestAQuestionIsToldOnceWithNoSecondNotice(t *testing.T) {
+	op := asUser(authz.OperatorUserID)
+	t.Run("on its screen", func(t *testing.T) {
+		f := newManagedFixture(t)
+		f.ready(t)
+		f.waiting()
+		if n := len(f.srv.waitingSessions(op)); n != 1 {
+			t.Fatalf("CONTROL: %d waiting rows on the Asks list; want 1", n)
+		}
+		f.sweep(t)
+		f.sweep(t)
+		if m := f.now(t); f.checks() != 0 || len(f.notices(t)) != 0 || m.ToldKey == "" {
+			t.Errorf("%d checks, a second notice %q, told %q; want none, none, and recorded as told", f.checks(), f.notices(t), m.ToldKey)
+		}
+		f.answered()
+		f.clock = f.clock.Add(16 * time.Minute)
+		f.sweep(t)
+		if f.checks() != 1 {
+			t.Errorf("answered: %d checks; want 1", f.checks())
+		}
+	})
+	t.Run("on its screen, and on no list", func(t *testing.T) {
+		f := newManagedFixture(t)
+		f.ready(t)
+		f.state(func(st *mirror.AgentState) { st.Status, st.Since = mirror.StatusWaiting, nudgeSince+5000 })
+		f.sweep(t)
+		f.sweep(t)
+		if n := f.notices(t); len(n) != 1 || !strings.Contains(n[0], "asked you something") {
+			t.Fatalf("told %q; want once", n)
+		}
+		f.stops(6)
+		f.sweep(t)
+		if n := f.notices(t); len(n) != 0 || f.now(t).Status != managed.Active {
+			t.Errorf("answered: notices %q, %s; want none and still on", n, f.now(t).Status)
+		}
+	})
+	t.Run("an open ask", func(t *testing.T) {
+		f := newManagedFixture(t)
+		f.ready(t)
+		ask, err := f.srv.ext.Attention.Create(op, attention.New{Asker: attention.Asker{MirrorHost: f.host(), MirrorSession: nudgeSID}, Question: "Which one?"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.sweep(t)
+		f.sweep(t)
+		if f.checks() != 0 || len(f.notices(t)) != 0 {
+			t.Fatalf("%d checks, a second notice %q; want none", f.checks(), f.notices(t))
+		}
+		if _, err := f.srv.ext.Attention.Cancel(op, ask.ID); err != nil {
+			t.Fatal(err)
+		}
+		f.sweep(t)
+		if f.checks() != 1 {
+			t.Errorf("the ask is gone: %d checks; want 1", f.checks())
+		}
+	})
+	t.Run("read by the classifier", func(t *testing.T) {
+		f := newManagedFixture(t)
+		f.ready(t)
+		eps := sessionstate.NewPG(f.pool)
+		f.srv.ext.Episodes = eps
+		streak := windowStreakKey(*f.mirror.agentState)
+		ep, ok, err := eps.Open(op, sessionstate.Episode{Kind: sessionstate.KindMirror, Key: nudgeSID, State: sessionstate.StateNeedsYou, Host: f.host(), TmuxSession: "main", Window: "@1", StreakKey: streak})
+		if err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+		t.Cleanup(func() {
+			_, _ = f.pool.Exec(authz.System(context.Background()), `DELETE FROM session_episodes WHERE owner_id = $1`, authz.OperatorUserID)
+		})
+		if err := eps.SetClassification(op, ep.ID, streak, sessionstate.Classification{Label: chiefnudge.LabelNeedsInput, NeedsInput: 0.97, AskScore: 0.97}, true); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.pool.Exec(op, `UPDATE session_episodes SET opened_at = $2 WHERE id = $1`, ep.ID, f.clock); err != nil {
+			t.Fatal(err)
+		}
+		f.sweep(t)
+		if f.checks() != 0 || len(f.notices(t)) != 0 {
+			t.Fatalf("its push may still go out: %d checks, told %q; want none yet", f.checks(), f.notices(t))
+		}
+		f.clock = f.clock.Add(episodeChiefWait + time.Minute)
+		f.sweep(t)
+		f.sweep(t)
+		if n := f.notices(t); f.checks() != 0 || len(n) != 1 {
+			t.Errorf("%d checks, told %q; want none asked, told once", f.checks(), n)
+		}
+	})
+}
+
+// waiting puts the window at a prompt, as its host lists it and as the hub reads
+// it; answered takes it back to idle, a new stop.
+func (f *managedFixture) waiting() {
+	f.state(func(st *mirror.AgentState) { st.Status, st.Since = mirror.StatusWaiting, nudgeSince+5000 })
+	f.mirror.mu.Lock()
+	defer f.mirror.mu.Unlock()
+	f.mirror.windows[0].Status, f.mirror.windows[0].StatusSince = mirror.StatusWaiting, nudgeSince+5000
+}
+
+func (f *managedFixture) answered() {
+	f.stops(6)
+	f.mirror.mu.Lock()
+	defer f.mirror.mu.Unlock()
+	f.mirror.windows[0].Status, f.mirror.windows[0].StatusSince = mirror.StatusIdle, nudgeSince+6000
+}
+
+// TestTriesThatKeepFailingReachTheOwner: three in a row of any kind, counted in
+// the database, so a restart does not forgive them.
+func TestTriesThatKeepFailingReachTheOwner(t *testing.T) {
+	for name, c := range map[string]struct {
+		set   func(*managedFixture)
+		after func(*testing.T, *managedFixture)
+	}{
+		"answers nobody can read": {set: func(f *managedFixture) { f.gw.set("no idea") }},
+		"a conversation nobody can read": {set: func(f *managedFixture) {
+			f.srv.nudgeReadHook = func(context.Context, chiefnudge.Session) (nudgeRead, error) {
+				return nudgeRead{}, errors.New("unreadable")
+			}
+		}},
+		"prompts that cannot be typed": {after: func(t *testing.T, f *managedFixture) {
+			f.mirror.v2.mu.Lock()
+			f.mirror.v2.pasteErr = mirror.ErrInteractiveRefused
+			f.mirror.v2.mu.Unlock()
+			if out := f.deliver(t); out.Sent {
+				t.Fatalf("CONTROL: %+v", out)
+			}
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newManagedFixture(t)
+			f.ready(t)
+			if c.set != nil {
+				c.set(f)
+			}
+			for i := 1; i <= 3; i++ {
+				if m := f.now(t); m.Status != managed.Active || len(f.notices(t)) != 0 {
+					t.Fatalf("before try %d: %s, told %q", i, m.Status, f.notices(t))
+				}
+				f.srv.managedNote.Clear() // a restart keeps nothing in memory
+				f.sweep(t)
+				if c.after != nil {
+					c.after(t, f)
+					f.sweep(t)
+				}
+				f.clock = f.clock.Add(3 * time.Hour)
+			}
+			m, n := f.now(t), f.notices(t)
+			if m.PauseReason != managed.PauseFailing || len(n) != 1 || !strings.Contains(n[0], "3 tries in a row") {
+				t.Errorf("after 3: %s (%q), told %q; want paused as failing, told once", m.Status, m.PauseReason, n)
+			}
+		})
+	}
+}
+
+// TestACancelledPromptIsNeverQueuedAgain, wherever muster stops: the cancel and
+// the pause are one write, and a message that is gone was not "never written".
+func TestACancelledPromptIsNeverQueuedAgain(t *testing.T) {
+	op := asUser(authz.OperatorUserID)
+	t.Run("one write", func(t *testing.T) {
+		f := newManagedFixture(t)
+		f.ready(t)
+		f.sweep(t)
+		// The store alone, as a stop right after it leaves things.
+		if d, ok, err := f.ms.Settle(op, f.rounds(t)[0].ID, managed.OutCancelled, "", f.clock); err != nil || !ok || d.Pause != managed.PauseCancelled {
+			t.Fatalf("%+v, %v, %v", d, ok, err)
+		}
+		if m := f.now(t); m.Status != managed.Paused {
+			t.Errorf("cancelled and still %s", m.Status)
+		}
+	})
+	t.Run("its message deleted", func(t *testing.T) {
+		f := newManagedFixture(t)
+		f.ready(t)
+		f.sweep(t)
+		it := f.row(t)
+		if r := f.rounds(t)[0]; r.SendQueueID != it.ID {
+			t.Fatalf("the round names message %d; want %d, written with it", r.SendQueueID, it.ID)
+		}
+		if _, err := f.queue.Cancel(op, it.ID, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.queue.Delete(op, it.ID); err != nil {
+			t.Fatal(err)
+		}
+		f.sweep(t)
+		f.sweep(t)
+		if n := f.queuedRows(t); n != 0 || f.now(t).PauseReason != managed.PauseCancelled {
+			t.Errorf("%d messages queued again, %q; want none, paused as cancelled", n, f.now(t).PauseReason)
+		}
+	})
+}
+
+// TestOffAndOnAgainResetsNoLimit: the gap and the day are the conversation's.
+func TestOffAndOnAgainResetsNoLimit(t *testing.T) {
+	op := asUser(authz.OperatorUserID)
+	f := newManagedFixture(t)
+	f.clock = managed.DayStart(f.clock, "UTC").Add(3 * time.Hour)
+	m := f.on(t, 30*time.Minute, 1)
+	f.sentAt(t, m, "since:1", f.clock.Add(-time.Hour))
+	if _, err := f.ms.End(op, m.ID); err != nil {
+		t.Fatal(err)
+	}
+	m = f.on(t, 30*time.Minute, 1)
+	s, err := f.ms.Sends(op, m, f.clock)
+	if err != nil || s.Today != 1 || !s.LastAt.Equal(f.clock.Add(-time.Hour)) {
+		t.Fatalf("after off and on: %+v, %v; want the prompt an hour ago still counted", s, err)
+	}
+	f.stops(5)
+	f.clock = f.clock.Add(20 * time.Minute)
+	f.sweep(t)
+	if f.checks() != 0 {
+		t.Error("the day's one prompt was spent, and it was checked again")
+	}
+}
+
+// TestAPromptIsSentWhenItWasTyped, not when a pass saw it.
+func TestAPromptIsSentWhenItWasTyped(t *testing.T) {
+	f := newManagedFixture(t)
+	f.ready(t)
+	f.sweep(t)
+	f.deliver(t)
+	typed := f.clock
+	f.clock = f.clock.Add(9 * time.Minute)
+	f.sweep(t)
+	if r := f.rounds(t)[0]; !r.SentAt.Equal(typed) {
+		t.Errorf("sent at %v; want %v", r.SentAt, typed)
+	}
+}
+
+// TestACheckAnotherReplicaMadeIsNotMadeTwice: its wait, or its try again later,
+// holds under the lock.
+func TestACheckAnotherReplicaMadeIsNotMadeTwice(t *testing.T) {
+	op := asUser(authz.OperatorUserID)
+	yes := true
+	send := managed.Answer{Decision: managed.Send, Progress: &yes, Line: "x"}
+	for name, first := range map[string]managed.Verdict{
+		"a wait":         {Answer: managed.Answer{Decision: managed.Wait, WaitMinutes: 60, Line: "x"}},
+		"a failed check": {Failed: "x"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newManagedFixture(t)
+			m := f.on(t, 2*time.Hour, 6)
+			first.ID, first.Rev, first.Streak, first.Now = m.ID, m.Rev, "since:9", f.clock
+			if _, ok, err := f.ms.Decide(op, first); !ok || err != nil {
+				t.Fatal(ok, err)
+			}
+			second := managed.Verdict{ID: m.ID, Rev: m.Rev, Streak: "since:9", Answer: send, Now: f.clock.Add(time.Second)}
+			if _, ok, err := f.ms.Decide(op, second); ok || err != nil {
+				t.Errorf("a send recorded over it: %v, %v", ok, err)
+			}
+			second.Now = f.clock.Add(61 * time.Minute)
+			if _, ok, err := f.ms.Decide(op, second); !ok || err != nil {
+				t.Errorf("CONTROL: after it: %v, %v", ok, err)
+			}
+		})
+	}
+}
+
+// failingAsks is an attention store whose open asks cannot be read.
+type failingAsks struct{ attention.Store }
+
+func (failingAsks) Open(context.Context) ([]attention.Ask, error) {
+	return nil, errors.New("unreadable")
+}
+
+// TestWhatCannotBeReadHoldsThePrompt, in the sweep and as it is typed.
+func TestWhatCannotBeReadHoldsThePrompt(t *testing.T) {
+	op := asUser(authz.OperatorUserID)
+	f := newManagedFixture(t)
+	f.ready(t)
+	asks := f.srv.ext.Attention
+	f.srv.ext.Attention = failingAsks{asks}
+	f.sweep(t)
+	if f.checks() != 0 {
+		t.Fatalf("the open questions could not be read: %d checks; want none", f.checks())
+	}
+	f.srv.ext.Attention = asks
+	f.sweep(t)
+	it := f.row(t)
+	f.srv.ext.Attention = failingAsks{asks}
+	if out := f.srv.sendQueueDeliver(op, it); !out.Superseded || len(f.typed()) != 0 {
+		t.Errorf("typing with the questions unread: %+v, %q; want it held", out, f.typed())
+	}
+	f.srv.ext.Attention = asks
+	f.state(func(st *mirror.AgentState) { st.Unknown = mirror.ErrHostOffline })
+	if out := f.srv.sendQueueDeliver(op, it); !out.Superseded || len(f.typed()) != 0 {
+		t.Errorf("typing with the session's state unknown: %+v, %q; want it held", out, f.typed())
+	}
+	f.state(func(st *mirror.AgentState) { st.Unknown = nil })
+	if out := f.srv.sendQueueDeliver(op, it); !out.Sent {
+		t.Errorf("CONTROL: with all of it read: %+v", out)
+	}
+}
+
+// TestBackgroundWorkIsWork: a shell of its own still running.
+func TestBackgroundWorkIsWork(t *testing.T) {
+	f := newManagedFixture(t)
+	f.ready(t)
+	f.mirror.mu.Lock()
+	f.mirror.work = map[string]mirror.WindowWork{"@1": {Shells: 1}}
+	f.mirror.mu.Unlock()
+	f.sweep(t)
+	if f.checks() != 0 {
+		t.Fatalf("a background job runs: %d checks; want none", f.checks())
+	}
+	f.mirror.mu.Lock()
+	f.mirror.work = nil
+	f.mirror.mu.Unlock()
+	f.sweep(t)
+	if f.checks() != 1 {
+		t.Errorf("CONTROL: it ended: %d checks; want 1", f.checks())
+	}
+}
+
+// chiefOnHost is a store whose owner's chief runs on host in window.
+type chiefOnHost struct {
+	chiefpref.HostStore
+	rec chiefpref.HostChief
+}
+
+func (c chiefOnHost) HostChief(context.Context, int64) (chiefpref.HostChief, error) {
+	return c.rec, nil
+}
+
+// chiefRowOn is an agent store whose owner's chief is a row on host.
+type chiefRowOn struct {
+	agents.Store
+	host string
+}
+
+func (c chiefRowOn) GetByName(ctx context.Context, name string) (agents.Agent, error) {
+	if name == agents.ChiefNameFor(authz.OperatorUserID) {
+		return agents.Agent{ID: 1 << 40, Name: name, OwnerID: authz.OperatorUserID, RunsOnHost: c.host}, nil
+	}
+	return c.Store.GetByName(ctx, name)
+}
+
+func managedChiefWindow(_ *testing.T, f *managedFixture) {
+	f.srv.ext.ChiefPrefs = chiefpref.NewPG(f.pool)
+	f.srv.ext.ChiefHost = chiefOnHost{rec: chiefpref.HostChief{Host: f.host(), Window: "@1", Session: nudgeSID}}
+	f.srv.ext.Agents = chiefRowOn{f.srv.ext.Agents, f.host()}
+}
+
+func managedOfficerWindow(t *testing.T, f *managedFixture) {
+	old := f.srv.officerRT
+	t.Cleanup(func() { f.srv.officerRT = old })
+	f.srv.officerRT = &officerRuntime{reg: &officers.Registry{}, hostSpawns: spawnsIn{window: "@1"}}
+}
+
+// spawnsIn is an officer spawn store with one officer window.
+type spawnsIn struct {
+	officers.HostSpawnStore
+	window string
+}
+
+func (s spawnsIn) HostSpawnsInWindows(_ context.Context, _ string, windows []string) ([]officers.HostSpawn, error) {
+	if slices.Contains(windows, s.window) {
+		return []officers.HostSpawn{{Officer: "draft:example"}}, nil
+	}
+	return nil, nil
+}
+
+// TestTheChiefAndOfficersAreNeverManaged: the page refuses, a save is refused,
+// and one that became theirs later is not checked.
+func TestTheChiefAndOfficersAreNeverManaged(t *testing.T) {
+	for name, set := range map[string]struct {
+		do   func(*testing.T, *managedFixture)
+		want string
+	}{
+		"the chief":  {managedChiefWindow, "This is your chief."},
+		"an officer": {managedOfficerWindow, "an officer"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newManagedFixture(t)
+			f.ready(t)
+			set.do(t, f)
+			f.sweep(t)
+			if f.checks() != 0 {
+				t.Errorf("%d checks; want none", f.checks())
+			}
+			w := f.post(t, authz.OperatorUserID, ui.ManagedPath, f.form(url.Values{"prompt": {"something new"}}), true)
+			if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), set.want) || f.now(t).Prompt != managedPrompt {
+				t.Errorf("a save: %d, prompt %q; want it refused, saying %q", w.Code, f.now(t).Prompt, set.want)
+			}
+		})
+	}
+}
+
+// TestAPromptWithHiddenCharactersIsNeverSent: refused as it is saved, before the
+// chief is asked, and as it is typed.
+func TestAPromptWithHiddenCharactersIsNeverSent(t *testing.T) {
+	op := asUser(authz.OperatorUserID)
+	f := newManagedFixture(t)
+	w := f.post(t, authz.OperatorUserID, ui.ManagedPath, f.form(url.Values{"prompt": {"keep going \u202eeteled"}}), true)
+	if list, _ := f.ms.List(op); w.Code != http.StatusBadRequest || len(list) != 0 || !strings.Contains(w.Body.String(), "characters you can&#39;t see") {
+		t.Fatalf("saved: %d, %d managed", w.Code, len(list))
+	}
+	m := f.ready(t)
+	hide := func() {
+		if _, err := f.pool.Exec(op, `UPDATE managed_sessions SET prompt = $2 WHERE id = $1`, m.ID, "keep\u200bgoing"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.sweep(t)
+	hide()
+	if out := f.srv.sendQueueDeliver(op, f.row(t)); out.Sent || out.Detail != SendQueueManagedHidden || len(f.typed()) != 0 {
+		t.Errorf("typed: %+v, %q", out, f.typed())
+	}
+	f = newManagedFixture(t)
+	m = f.ready(t)
+	hide()
+	f.sweep(t)
+	if f.checks() != 0 || f.now(t).Status != managed.Paused || len(f.notices(t)) != 1 {
+		t.Errorf("%d checks, %s, told %q; want none, paused, told", f.checks(), f.now(t).Status, f.notices(t))
+	}
+}
+
+// TestALinkOnASessionThatIsOnSaysSo: what is sent now stands beside what the link
+// proposes, and no address can claim something was saved.
+func TestALinkOnASessionThatIsOnSaysSo(t *testing.T) {
+	f := newManagedFixture(t)
+	at := url.Values{"host": {f.host()}, "session": {"main"}, "window": {"@1"}, "done": {"on"}}
+	get := func(q url.Values) string {
+		return f.serve(authz.OperatorUserID, httptest.NewRequest("GET", ui.ManagedPath+"?"+q.Encode(), nil), true).Body.String()
+	}
+	if body := get(at); strings.Contains(body, `id="managed-done"`) {
+		t.Error("done=on in an address says something was saved")
+	}
+	if w := f.post(t, authz.OperatorUserID, ui.ManagedPath, f.form(nil), true); w.Code != http.StatusSeeOther {
+		t.Fatal(w.Code)
+	}
+	if body := get(at); !strings.Contains(body, ">Saved.</p>") {
+		t.Error("the page after a save does not say so")
+	}
+	if body := get(at); strings.Contains(body, `id="managed-done"`) {
+		t.Error("it says Saved. a second time")
+	}
+	at.Set("prompt", "delete the old backups")
+	body := get(at)
+	cur, ok := strings.CutPrefix(body[max(strings.Index(body, `id="managed-current"`), 0):], `id="managed-current"`)
+	if !ok || !strings.Contains(cur[:strings.Index(cur, "</section>")], managedPrompt) || !strings.Contains(body, ui.ManagedProposed) || strings.Contains(body, ui.ManagedPrefilled) {
+		t.Error("the page does not say it is on, with the prompt that is sent now")
+	}
+	if !strings.Contains(body, "22 of 4000 characters") {
+		t.Error("the proposed prompt's length is not shown")
 	}
 }

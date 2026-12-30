@@ -689,14 +689,23 @@ func stateWindowKey(w mirror.Window) (key, runtime string) { return nudgeWindowK
 // their own, or an open question to the chief: "mirror:<claude session id>" or
 // "agent:<id>". Such a session is waiting on an answer, not stalled.
 func (s *Server) nudgeOpenAskers(octx context.Context) map[string]bool {
+	out, err := s.openAskers(octx)
+	if err != nil {
+		s.logger.Printf("chief nudges: open asks: %v", err)
+	}
+	return out
+}
+
+// openAskers is nudgeOpenAskers for a caller that must know when the asks could
+// not be read (managed sessions, whose prompt then waits).
+func (s *Server) openAskers(octx context.Context) (map[string]bool, error) {
 	out := map[string]bool{}
 	if s.ext.Attention == nil {
-		return out
+		return out, nil
 	}
 	open, err := s.ext.Attention.Open(octx)
 	if err != nil {
-		s.logger.Printf("chief nudges: open asks: %v", err)
-		return out
+		return out, err
 	}
 	for _, a := range open {
 		switch {
@@ -706,7 +715,7 @@ func (s *Server) nudgeOpenAskers(octx context.Context) map[string]bool {
 			out["agent:"+strconv.FormatInt(a.Asker.AgentID, 10)] = true
 		}
 	}
-	return out
+	return out, nil
 }
 
 // nudgeTitle is c's focus title, "" for none, and its age for the chief's

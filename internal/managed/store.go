@@ -78,9 +78,15 @@ type Store interface {
 	// thinking is missed. recorded is false, and nothing was written, when the
 	// session was paused, changed or already decided meanwhile.
 	Decide(ctx context.Context, v Verdict) (d Decided, recorded bool, err error)
-	LinkQueue(ctx context.Context, round, queueID int64) error
-	// Settle moves a queued round to outcome; false when it was not queued.
-	Settle(ctx context.Context, round int64, outcome, detail string, at time.Time) (bool, error)
+	// Settle moves a queued round to outcome at at. recorded is false when it was
+	// not queued. 🔴 WHAT THE OUTCOME MEANS FOR THE SESSION IS THE SAME
+	// TRANSACTION: a prompt its owner cancelled pauses it, and so does the
+	// MaxFailed-th try in a row that came to nothing (d.Pause), so nothing that
+	// stops in between can queue the same prompt again.
+	Settle(ctx context.Context, round int64, outcome, detail string, at time.Time) (d Decided, recorded bool, err error)
+	// Told records that the owner was told of key, the question or limit that
+	// holds it now; false when they already were. "" clears it.
+	Told(ctx context.Context, id int64, key string) (bool, error)
 }
 
 // ErrNotFound: no such managed session (or round) among the caller's.
@@ -97,7 +103,7 @@ const mine = `owner_id = nullif(current_setting('muster.uid', true), '')::bigint
 
 const sessionCols = `id, owner_id, session_key, mirror_host, mirror_session, mirror_window, prompt, gap_minutes, daily_limit, time_zone,
 	authorized_at, rev, run, status, pause_reason, pause_line, progress_due, no_progress, wait_until, wait_streak, failed_checks, retry_at,
-	ok_streak, missed_passes, coalesce(notice_ask_id, 0), created_at, updated_at, ended_at`
+	ok_streak, missed_passes, coalesce(notice_ask_id, 0), told_key, created_at, updated_at, ended_at`
 
 func scanSession(row pgx.Row) (Session, error) {
 	var m Session
@@ -105,7 +111,7 @@ func scanSession(row pgx.Row) (Session, error) {
 	var wait, retry, ended *time.Time
 	err := row.Scan(&m.ID, &m.Owner, &m.Key, &m.Host, &m.TmuxSession, &m.Window, &m.Prompt, &gap, &m.Daily, &m.Zone,
 		&m.AuthorizedAt, &m.Rev, &m.Run, &m.Status, &m.PauseReason, &m.PauseLine, &m.ProgressDue, &m.NoProgress, &wait, &m.WaitStreak,
-		&m.FailedChecks, &retry, &m.OKStreak, &m.Missed, &m.NoticeAsk, &m.CreatedAt, &m.UpdatedAt, &ended)
+		&m.FailedChecks, &retry, &m.OKStreak, &m.Missed, &m.NoticeAsk, &m.ToldKey, &m.CreatedAt, &m.UpdatedAt, &ended)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Session{}, ErrNotFound
 	}
@@ -211,7 +217,7 @@ func audit(ctx context.Context, tx pgx.Tx, action string, m Session, more map[st
 
 // reactivate is the SET list that makes a paused session active afresh.
 const reactivate = `status = 'active', pause_reason = '', pause_line = '', run = run + 1, no_progress = 0, progress_due = false,
-	wait_until = NULL, wait_streak = '', failed_checks = 0, retry_at = NULL, missed_passes = 0`
+	wait_until = NULL, wait_streak = '', failed_checks = 0, retry_at = NULL, missed_passes = 0, told_key = ''`
 
 // Save implements Store.
 func (p *PG) Save(ctx context.Context, key string, at Place, set Settings, authorized time.Time, okStreak string) (Session, error) {
@@ -344,7 +350,9 @@ type querier interface {
 	QueryRow(ctx context.Context, sql string, args ...any) pgx.Row
 }
 
-// sendsOf is what was sent for m already (Sends). A day counts what was sent in
+// sendsOf is what was sent for m already (Sends). 🔴 COUNTED FOR THE
+// CONVERSATION, NOT THE ROW: turning it off and on again starts a new row, and
+// neither the gap nor the day's limit afresh. A day counts what was sent in
 // it, or decided in it and still on its way: a prompt queued before midnight
 // and typed after it is the new day's, once.
 func sendsOf(ctx context.Context, q querier, m Session, now time.Time) (Sends, error) {
@@ -354,8 +362,9 @@ func sendsOf(ctx context.Context, q querier, m Session, now time.Time) (Sends, e
 	err := q.QueryRow(ctx, `SELECT max(coalesce(sent_at, decided_at)) FILTER (WHERE outcome IN ('queued', 'sent', 'not_sent')),
 			count(*) FILTER (WHERE outcome IN ('queued', 'sent') AND coalesce(sent_at, decided_at) >= $2),
 			coalesce(bool_or(outcome = 'queued'), false),
-			(array_agg(streak_key ORDER BY id DESC) FILTER (WHERE outcome IN ('queued', 'sent') AND run = $3))[1]
-		FROM managed_rounds WHERE managed_id = $1 AND `+mine, m.ID, DayStart(now, m.Zone), m.Run).Scan(&last, &s.Today, &s.InFlight, &streak)
+			(array_agg(streak_key ORDER BY id DESC) FILTER (WHERE outcome IN ('queued', 'sent') AND managed_id = $1 AND run = $3))[1]
+		FROM managed_rounds WHERE managed_id IN (SELECT id FROM managed_sessions WHERE session_key = $4 AND `+mine+`) AND `+mine,
+		m.ID, DayStart(now, m.Zone), m.Run, m.Key).Scan(&last, &s.Today, &s.InFlight, &streak)
 	s.LastAt = timeOf(last)
 	if streak != nil {
 		s.LastStreak = *streak
@@ -419,14 +428,23 @@ func (p *PG) Decide(ctx context.Context, v Verdict) (d Decided, recorded bool, e
 		if hold, _ := LimitHold(m, sends, v.Now); hold != Due {
 			return nil
 		}
+		if hold, _ := checkedHold(m, v.Streak, v.Now); hold != Due {
+			return nil
+		}
 		r := Round{Streak: v.Streak, Decision: v.Answer.Decision, Line: v.Answer.Line}
 		pause := ""
 		if v.Failed != "" {
 			r = Round{Streak: v.Streak, Decision: Invalid, Outcome: OutFailed, Detail: v.Failed}
-			m.FailedChecks++
+			if m.FailedChecks++; m.FailedChecks >= MaxFailed {
+				pause = PauseFailing
+			}
 			m.RetryAt = v.Now.Add(RetryAfter(m.FailedChecks))
 		} else {
-			m.FailedChecks, m.RetryAt = 0, time.Time{}
+			m.RetryAt = time.Time{}
+			if v.Answer.Decision != Send {
+				// A send is not a try that worked until it is typed (Settle).
+				m.FailedChecks = 0
+			}
 			switch v.Answer.Decision {
 			case Wait:
 				r.Outcome = OutWaited
@@ -475,7 +493,7 @@ func (p *PG) Decide(ctx context.Context, v Verdict) (d Decided, recorded bool, e
 			return err
 		}
 		if pause != "" {
-			if m, ok, err = pauseTx(ctx, tx, m.ID, pause, d.Round.Line); err != nil {
+			if m, ok, err = pauseTx(ctx, tx, m.ID, pause, d.Round.Line+d.Round.Detail); err != nil {
 				return err
 			}
 		}
@@ -509,14 +527,8 @@ func waitUntil(ctx context.Context, tx pgx.Tx, m Session, v Verdict) (time.Time,
 	return until, nil
 }
 
-// LinkQueue implements Store.
-func (p *PG) LinkQueue(ctx context.Context, round, queueID int64) error {
-	_, err := p.pool.Exec(ctx, `UPDATE managed_rounds SET send_queue_id = $2 WHERE id = $1 AND outcome = 'queued' AND `+mine, round, queueID)
-	return err
-}
-
 // Settle implements Store.
-func (p *PG) Settle(ctx context.Context, round int64, outcome, detail string, at time.Time) (settled bool, err error) {
+func (p *PG) Settle(ctx context.Context, round int64, outcome, detail string, at time.Time) (d Decided, recorded bool, err error) {
 	var sent any
 	if outcome == OutSent {
 		sent = at
@@ -530,14 +542,45 @@ func (p *PG) Settle(ctx context.Context, round int64, outcome, detail string, at
 		if err != nil {
 			return err
 		}
-		settled = true
-		// Only a prompt that was sent has something to judge at the next check.
-		m, err := scanSession(tx.QueryRow(ctx, `UPDATE managed_sessions SET progress_due = progress_due OR ($2 AND run = $3), updated_at = now()
-			WHERE id = $1 RETURNING `+sessionCols, r.ManagedID, outcome == OutSent, r.Run))
+		// Only a prompt that was sent has something to judge at the next check,
+		// and ends a row of tries that came to nothing.
+		m, err := scanSession(tx.QueryRow(ctx, `UPDATE managed_sessions SET progress_due = progress_due OR ($2 AND run = $3),
+				failed_checks = CASE WHEN $2 THEN 0 WHEN $4 THEN failed_checks + 1 ELSE failed_checks END, updated_at = now()
+			WHERE id = $1 RETURNING `+sessionCols, r.ManagedID, outcome == OutSent, r.Run, outcome == OutNotSent))
 		if err != nil {
 			return err
 		}
-		return audit(ctx, tx, "managed_session.settled", m, map[string]any{"round": r.ID, "outcome": outcome})
+		if err := audit(ctx, tx, "managed_session.settled", m, map[string]any{"round": r.ID, "outcome": outcome}); err != nil {
+			return err
+		}
+		pause, line := "", ""
+		switch {
+		case m.Rev != r.Rev: // paused, changed or turned off since: nothing to add
+		case outcome == OutCancelled:
+			pause = PauseCancelled
+		case outcome == OutNotSent && m.FailedChecks >= MaxFailed:
+			pause, line = PauseFailing, detail
+		}
+		if pause != "" {
+			var ok bool
+			if m, ok, err = pauseTx(ctx, tx, m.ID, pause, line); err != nil {
+				return err
+			}
+			if !ok {
+				pause = ""
+			}
+		}
+		d, recorded = Decided{Session: m, Round: r, Pause: pause}, true
+		return nil
 	})
-	return settled, err
+	if err != nil {
+		return Decided{}, false, err
+	}
+	return d, recorded, nil
+}
+
+// Told implements Store.
+func (p *PG) Told(ctx context.Context, id int64, key string) (bool, error) {
+	tag, err := p.pool.Exec(ctx, `UPDATE managed_sessions SET told_key = $2 WHERE id = $1 AND told_key <> $2 AND `+mine, id, key)
+	return err == nil && tag.RowsAffected() == 1, err
 }

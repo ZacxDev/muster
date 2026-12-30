@@ -25,7 +25,10 @@ func (m Session) Line(hold Hold, until, now time.Time, note string) string {
 	case HoldWorking:
 		return "Working now. The next check comes after it stops"
 	case HoldLimit:
-		return "Waiting: this computer has hit its usage limit"
+		if until.IsZero() {
+			return "Waiting: a usage limit. It carries on when the limit is over"
+		}
+		return "Waiting: a usage limit until " + m.clock(until, now)
 	case HoldChiefOff:
 		return "Nothing is sent: your chief is off, or can't make these checks"
 	case HoldDaily:
@@ -47,7 +50,6 @@ func (m Session) Line(hold Hold, until, now time.Time, note string) string {
 const (
 	NoteBusy      = "Ready for a check. Your chief is busy right now"
 	NoteOwnerLast = "Waiting: you wrote to it last, and it hasn't answered"
-	NoteUnread    = "Ready for a check. muster can't read the conversation right now"
 )
 
 // clock is t in the owner's zone: "18:00" today, "Tue 18:00" on another day.
@@ -89,8 +91,8 @@ func (m Session) pausedWhy() string {
 			return m.PauseLine
 		}
 		return "the session needs you"
-	case PauseLimit:
-		return "the session hit a usage limit"
+	case PauseFailing:
+		return strconv.Itoa(MaxFailed) + " tries in a row didn't work"
 	case PauseError:
 		return "the session stopped on an error"
 	case PauseWaited:
@@ -119,8 +121,8 @@ func (m Session) PauseNotice() string {
 			" prompts brought nothing new. What should it try next? Change its prompt, or write to it, then press Resume."
 	case PauseStopped:
 		text = stopped + "it needs you. Look at its last message, then press Resume."
-	case PauseLimit:
-		text = stopped + "it hit a usage limit. Press Resume to carry on once the limit is over."
+	case PauseFailing:
+		text = stopped + strconv.Itoa(MaxFailed) + " tries in a row to check it or write to it didn't work. Look at it, then press Resume."
 	case PauseError:
 		text = stopped + "its last turn ended in an error. Look at it, then press Resume."
 	case PauseWaited:
@@ -138,6 +140,19 @@ func (m Session) PauseNotice() string {
 		text += "\nWhere it stands: " + m.PauseLine
 	}
 	return text
+}
+
+// HoldNotice is what the owner is told, once, about a question or a usage limit
+// that holds it: nothing for them to press here. until is when a limit ends,
+// zero when nobody says.
+func (m Session) HoldNotice(limit bool, until, now time.Time) string {
+	switch {
+	case !limit:
+		return "Your chief is sending this session nothing for now: it asked you something. Answer it there, and it carries on by itself."
+	case until.IsZero():
+		return "Your chief is sending this session nothing for now: a usage limit, and nothing says when it ends. It carries on by itself once the limit is over."
+	}
+	return "Your chief is sending this session nothing until " + m.clock(until, now) + ": a usage limit. It carries on by itself then."
 }
 
 // Words is what a round came to, for its owner's history.

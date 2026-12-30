@@ -17,6 +17,10 @@
 --   progress_due   a prompt was sent and what it brought is not judged yet
 --   no_progress    the prompts in a row that brought none
 --   wait_streak    the idle stretch wait_until is about
+--   failed_checks  the tries in a row that came to nothing: a check that could
+--                  not be made or read, a prompt that could not be typed
+--   told_key       the question or usage limit holding it now that its owner
+--                  has been told of: once per occurrence
 --   ok_streak      the idle stretch the owner saw when they pressed Resume: an
 --                  error it ended in no longer stops it
 --
@@ -76,7 +80,7 @@ CREATE TABLE IF NOT EXISTS public.managed_sessions (
     rev            INTEGER     NOT NULL DEFAULT 1,
     run            INTEGER     NOT NULL DEFAULT 1,
     status         TEXT        NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'paused')),
-    pause_reason   TEXT        NOT NULL DEFAULT '' CHECK (pause_reason IN ('', 'owner', 'no_progress', 'stopped', 'limit',
+    pause_reason   TEXT        NOT NULL DEFAULT '' CHECK (pause_reason IN ('', 'owner', 'no_progress', 'stopped', 'failing',
                                                           'error', 'waited', 'changed', 'gone', 'signed_out', 'cancelled')),
     pause_line     TEXT        NOT NULL DEFAULT '' CHECK (char_length(pause_line) <= 300),
     progress_due   BOOLEAN     NOT NULL DEFAULT false,
@@ -88,6 +92,7 @@ CREATE TABLE IF NOT EXISTS public.managed_sessions (
     ok_streak      TEXT        NOT NULL DEFAULT '' CHECK (length(ok_streak) <= 100),
     missed_passes  INTEGER     NOT NULL DEFAULT 0 CHECK (missed_passes >= 0),
     notice_ask_id  BIGINT,
+    told_key       TEXT        NOT NULL DEFAULT '' CHECK (length(told_key) <= 200),
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     ended_at       TIMESTAMPTZ,

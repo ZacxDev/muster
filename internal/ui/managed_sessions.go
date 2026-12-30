@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	g "maragu.dev/gomponents"
 	. "maragu.dev/gomponents/html"
@@ -190,8 +191,16 @@ type ManagedPage struct {
 	// Prefilled: a link filled the form in. Offered: the prompt is the one of the
 	// conversation that was in this window before.
 	Prefilled, Offered bool
-	Rounds             []ManagedRound
-	Now                time.Time
+	// Current is what is on now, when a link proposes something else.
+	Current *ManagedCurrent
+	Rounds  []ManagedRound
+	Now     time.Time
+}
+
+// ManagedCurrent is what a session that is on is sent today.
+type ManagedCurrent struct {
+	Prompt     string
+	Gap, Daily int
 }
 
 // The page's words.
@@ -200,7 +209,9 @@ const (
 		"It stops and tells you when the session needs you, or when three prompts in a row bring nothing new."
 	ManagedPromptHint = "Sent word for word. It approves nothing: whatever needs you today still does."
 	ManagedPrefilled  = "These settings were filled in for you. Read the prompt before you turn it on: nothing is on yet."
-	ManagedOffered    = "This is the prompt you saved for the conversation that was in this window before."
+	// ManagedProposed heads a link's form on a session that is already on.
+	ManagedProposed = "This session is already on. A link filled in the changes below: nothing changes until you press Save changes."
+	ManagedOffered  = "This is the prompt you saved for the conversation that was in this window before."
 )
 
 // ManagedMain is the settings page's content.
@@ -212,6 +223,10 @@ func ManagedMain(v ManagedPage) g.Node {
 		if v.State.Paused {
 			button = "Save and resume"
 		}
+	}
+	prefilled := ManagedPrefilled
+	if v.Current != nil {
+		prefilled = ManagedProposed
 	}
 	note := func(id, cls, text string) g.Node {
 		if text == "" {
@@ -243,12 +258,13 @@ func ManagedMain(v ManagedPage) g.Node {
 		note("managed-done", "bg-s2", v.Done),
 		note("managed-problem", "bg-danger/15", v.Problem),
 		managedStateCard(v.State, pw),
+		managedCurrentCard(v, pw),
 		note("managed-refusal", "bg-s2", v.Refusal),
 		g.If(v.Refusal == "", Form(
 			Method("post"), Action(ManagedPath), ID("managed-form"), hx("hx-boost", "false"),
 			g.Attr("data-step-up-form", ""),
 			Class("flex flex-col gap-4 rounded-lg border border-line bg-s1 px-3 py-3"+pw),
-			note("managed-prefilled", "bg-st-warning-bg text-st-warning-fg", when(v.Prefilled, ManagedPrefilled)),
+			note("managed-prefilled", "bg-st-warning-bg text-st-warning-fg", when(v.Prefilled, prefilled)),
 			note("managed-offered", "bg-s2", when(v.Offered, ManagedOffered)),
 			Input(Type("hidden"), Name("host"), Value(v.Host)),
 			Input(Type("hidden"), Name("session"), Value(v.Session)),
@@ -258,9 +274,15 @@ func ManagedMain(v ManagedPage) g.Node {
 			Div(Class("flex flex-col gap-1"),
 				Label(For("managed-prompt"), Class("text-sm font-semibold"), g.Text("What to send")),
 				Textarea(ID("managed-prompt"), Name("prompt"), Rows("8"), Required(), MaxLength(strconv.Itoa(v.PromptMax)),
+					g.Attr("data-managed-grow", ""),
 					g.Attr("aria-describedby", "managed-prompt-hint"),
 					Placeholder("Keep going: pick the next most promising idea, try it, and check the result."),
-					Class(managedField+" py-2"), g.Text(v.Prompt)),
+					// 🔴 AS TALL AS ITS TEXT, WITH NO CAP: what is confirmed is all of it,
+					// so no line may sit below an edge (managedGrowScript where the
+					// browser cannot).
+					Class(managedField+" min-h-[12rem] py-2 [field-sizing:content]"), g.Text(v.Prompt)),
+				P(ID("managed-prompt-length"), Class("text-xs text-muted"), g.Text(managedLength(v.Prompt, v.PromptMax))),
+				managedGrowScript(v.PromptMax),
 				P(ID("managed-prompt-hint"), Class("text-xs text-muted"), g.Text(ManagedPromptHint)),
 			),
 			Div(Class("flex flex-col gap-1"),
@@ -279,6 +301,45 @@ func ManagedMain(v ManagedPage) g.Node {
 		managedHistory(v, pw),
 		A(Href(ManagedPath), ID("managed-all"), Class("inline-flex min-h-[44px] items-center text-sm underline"), g.Text("All managed sessions")),
 	)
+}
+
+// managedLength is a prompt's length in words.
+func managedLength(prompt string, most int) string {
+	return strconv.Itoa(utf8.RuneCountInString(prompt)) + " of " + strconv.Itoa(most) + " characters"
+}
+
+// managedGrowScript keeps the prompt's box as tall as its text where the browser
+// does not (field-sizing), and its length current.
+func managedGrowScript(most int) g.Node {
+	return Script(g.Raw(`(function () {
+  var t = document.getElementById('managed-prompt'), n = document.getElementById('managed-prompt-length');
+  if (!t || !n) return;
+  var fit = function () {
+    t.style.height = 'auto';
+    t.style.height = (t.scrollHeight + 2) + 'px';
+    n.textContent = Array.from(t.value).length + ' of ` + strconv.Itoa(most) + ` characters';
+  };
+  t.addEventListener('input', fit);
+  fit();
+})();`))
+}
+
+// managedCurrentCard is what is on now, above a link's proposed changes: the
+// whole prompt, every character of it visible.
+func managedCurrentCard(v ManagedPage, pw string) g.Node {
+	if v.Current == nil {
+		return nil
+	}
+	gap := strconv.Itoa(v.Current.Gap) + " minutes"
+	for _, c := range v.Gaps {
+		if c.Minutes == v.Current.Gap {
+			gap = c.Words
+		}
+	}
+	return Section(ID("managed-current"), Class("flex flex-col gap-2 rounded-lg border border-line bg-s1 px-3 py-3"+pw),
+		H2(Class("text-sm font-semibold"), g.Text("What is sent now")),
+		Div(ID("managed-current-prompt"), Class("whitespace-pre-wrap break-words text-sm text-fg"), g.Raw(HiddenFlagHTML(v.Current.Prompt))),
+		P(Class("text-xs text-muted"), g.Text("At least "+gap+" apart, at most "+strconv.Itoa(v.Current.Daily)+" a day.")))
 }
 
 // managedStateCard is where it stands, with Pause or Resume, and Turn off.

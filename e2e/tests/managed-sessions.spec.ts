@@ -91,10 +91,25 @@ test('a session is kept going from its own page: filled in, turned on, paused, r
 
   // One press turns it on.
   await page.locator('#managed-save').click();
-  await expect(page.locator('#managed-done')).toContainText('keeps this session going');
+  await expect(page.locator('#managed-done')).toHaveText('Saved.');
   await expect(page.locator('#managed-state [data-managed-line]')).toContainText('Nothing is sent: your chief is off');
   await expect(page.locator('#managed-prompt')).toHaveValue(words);
   await shot(page, info, 'managed-on');
+
+  // A link on a session that is on says so, shows what is sent now beside the
+  // proposed text, and cannot claim something was saved. A long prompt is all on
+  // the page: no line of it below the box's edge.
+  const long = Array.from({ length: 60 }, (_, i) => `Step ${i + 1}: look at the slowest page and write down why.`).join('\n');
+  await page.goto(origin + `/managed-sessions?${at}&done=on&prompt=${encodeURIComponent(long)}`);
+  await expect(page.locator('#managed-prefilled')).toContainText('already on');
+  await expect(page.locator('#managed-current-prompt')).toHaveText(words);
+  await expect(page.locator('#managed-prompt')).toHaveValue(long);
+  await expect(page.locator('#managed-prompt-length')).toHaveText(`${long.length} of 4000 characters`);
+  await expect(page.locator('#managed-done')).toHaveCount(0);
+  const box = await page.locator('#managed-prompt').evaluate((t) => [t.scrollHeight, t.clientHeight]);
+  expect(box[0], 'no text hidden below the box').toBeLessThanOrEqual(box[1]);
+  await noSideways(page);
+  await shot(page, info, 'managed-proposed');
 
   // The session's own page: the line, and Pause in one press.
   await page.goto(origin + '/mirror/view?' + at);

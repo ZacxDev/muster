@@ -98,7 +98,7 @@ var notOfficerRouted = map[string]string{
 	"push_task.go Server.notifyTaskDone -> pushTask":                      "shared: any agent's task moved to ready for review — a review, opening the task",
 	"agent_outcome.go Server.pushOutcome -> pushTask":                     "not officer-reachable: officer instances are not tracked for outcomes",
 	"chief_owner_release.go Server.applyGateRelease -> pushTask":          "not officer-reachable: the chief's gated task",
-	"managed_sessions.go Server.tellManaged -> askFiled":                  "not officer-reachable: muster's own notice that a managed session paused",
+	"managed_sessions.go Server.noticeManaged -> askFiled":                "not officer-reachable: muster's own notice that a managed session paused",
 	"chief_nudge.go Server.actAsk -> askFiled":                            "not officer-reachable: the chief's nudge",
 	"chief_proposal.go Server.fileProposal -> proposalCardFiled":          "not officer-reachable: the chief's proposal",
 	"owner_ask.go Server.toolAskOwner -> proposalCardFiled":               "not officer-reachable: the chief's ask_owner card that proposes a route (ask_owner is the chief's only)",

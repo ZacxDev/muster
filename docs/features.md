@@ -589,7 +589,8 @@ For a session that works in rounds and then goes idle: open it, choose **⋯ →
 Keep this session going**, and save the prompt you would have typed. When the
 session has been idle for 15 minutes your chief reads its last message and
 either sends your prompt, word for word, waits for results that are not in yet,
-or stops and tells you. It grants no approval
+or stops and tells you. A question for you or a usage limit holds it until that
+is over, and you are told once. It grants no approval
 ([managed-sessions.md](managed-sessions.md)).
 
 - **Needs:** the [chief](#chief), running where muster can ask it for a check

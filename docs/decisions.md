@@ -510,8 +510,18 @@ is asked only whether now is the time. What was chosen, and why:
   behind a card, is one more door to a standing permission to type.
 - **Resume is a turning on**, so it needs the recent sign-in too. A reply typed
   into the session does not resume it: muster cannot tell who typed in a pane.
-- **A stop pauses; a question on the screen only holds.** What the owner answers
-  in the session clears by itself. What the chief judged, only the owner undoes.
+- **A question, a usage limit or an error always stops it, and the owner is told
+  once.** The owner's decision. A question and a limit end by themselves, so they
+  hold it without pausing, and it carries on with nothing to press: answering in
+  the session, or the limit lifting, is all it takes. An error, and a stop the
+  chief judged, pause it until the owner resumes it. A question the owner is
+  already told of (on the screen, an open ask, a stop session state pushed) gets no
+  second notice, and one limit gets one, however many sessions it holds.
+- **Three tries in a row that come to nothing are the owner's to know.** Retrying
+  quietly for ever looks the same as working.
+- **The chief's answer is one JSON object and nothing else.** It reads the
+  session's words, and may quote them; an object picked out of prose could be one
+  the session wrote.
 - **Signing out everywhere ends it**, as it cancels queued messages. A prompt a
   stolen session saved must not outlive the sign-out.
 - **An unread stop is still pushed.** Where no classifier can say whether the

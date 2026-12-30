@@ -1867,8 +1867,9 @@ func (a *app) startBackgroundLoops(ctx context.Context) {
 	// The chief's stall nudges (MUSTER_CHIEF_NUDGES=1; returns at once when off).
 	a.loop(ctx, "a.srv.RunChiefNudgeSweep", func(ctx context.Context) { a.srv.RunChiefNudgeSweep(ctx, api.ChiefNudgeInterval) })
 	// Managed sessions (MUSTER_MANAGED_SESSIONS=1; returns at once when off).
-	// Unguarded at replicas > 1: each round is one conditional insert under its
-	// session's row lock, and its message one unique row.
+	// Unguarded at replicas > 1: each round is recorded under its session's row
+	// lock, where every limit and an earlier check's wait are asked again, and its
+	// message is one unique row. Two pods can each ask the chief once; one counts.
 	a.loop(ctx, "a.srv.RunManagedSweep", func(ctx context.Context) { a.srv.RunManagedSweep(ctx, api.ManagedSweepInterval) })
 	// The chief's automatic primary rollover (returns at once when off: no
 	// threshold, gateway or chat store). Unguarded at replicas > 1 like the
