@@ -23,6 +23,7 @@ import (
 	"github.com/ZacxDev/muster/internal/sessionstate"
 	"github.com/ZacxDev/muster/internal/stepup"
 	"github.com/ZacxDev/muster/internal/ui"
+	"github.com/ZacxDev/muster/internal/users"
 )
 
 // MANAGED SESSIONS end to end on a real Postgres (managed_sessions.go): a fake
@@ -752,8 +753,44 @@ func TestASavedPromptIsNeverTheOwnersWord(t *testing.T) {
 	}
 }
 
-// TestASignOutEverywhereEndsIt is in the send queue's own check, which reads the
-// sign-in the prompt was saved under.
+// TestASignOutEverywhereEndsIt: a prompt saved under a sign-in that a later
+// sign-out everywhere revoked is neither checked nor sent.
+func TestASignOutEverywhereEndsIt(t *testing.T) {
+	f := newManagedFixture(t)
+	f.ready(t)
+	store := users.NewPG(f.pool)
+	f.srv.gt = &gotrueState{GoTrueAuth: GoTrueAuth{Users: store}, now: time.Now}
+	t.Cleanup(func() {
+		_, _ = f.pool.Exec(authz.System(context.Background()), `UPDATE users SET signed_out_at = NULL WHERE id = $1`, authz.OperatorUserID)
+	})
+	if _, err := store.RecordSignOutEverywhere(asUser(authz.OperatorUserID), authz.OperatorUserID); err != nil {
+		t.Fatal(err)
+	}
+	f.sweep(t)
+	if m := f.now(t); m.PauseReason != managed.PauseSignedOut || f.checks() != 0 || len(f.rounds(t)) != 0 {
+		t.Errorf("%q, %d checks, %d rounds; want paused as signed_out, and none", m.PauseReason, f.checks(), len(f.rounds(t)))
+	}
+}
+
+// TestTheRegisteredRoutesAskForAFreshSignIn drives the routes as the server
+// registers them, with a real session cookie: a stale one is refused at both
+// gates, a fresh one gets past, and Pause asks for none.
+func TestTheRegisteredRoutesAskForAFreshSignIn(t *testing.T) {
+	s, h, _, _ := freshGateServer(t)
+	stale := passwordCookie(s, time.Now().Add(-stepup.Window()-time.Minute))
+	for path, gated := range map[string]bool{ui.ManagedPath: true, ui.ManagedPath + "/7/resume": true, ui.ManagedPath + "/7/pause": false, ui.ManagedPath + "/7/off": false} {
+		if got := do(h, http.MethodPost, path, url.Values{}, stale).Header().Get("X-Muster-Step-Up") != ""; got != gated {
+			t.Errorf("POST %s on a stale sign-in: asks for a step-up %v; want %v", path, got, gated)
+		}
+		if w := do(h, http.MethodPost, path, url.Values{}, passwordCookie(s, time.Now())); w.Header().Get("X-Muster-Step-Up") != "" {
+			t.Errorf("CONTROL: POST %s on a fresh sign-in was refused", path)
+		}
+		if w := do(h, http.MethodPost, path, url.Values{}); w.Code != http.StatusUnauthorized && w.Code != http.StatusSeeOther {
+			t.Errorf("POST %s with no session: %d; want it refused", path, w.Code)
+		}
+	}
+}
+
 func TestTheQueuedPromptCarriesTheSignInItWasSavedUnder(t *testing.T) {
 	f := newManagedFixture(t)
 	m := f.ready(t)

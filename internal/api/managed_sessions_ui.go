@@ -169,7 +169,7 @@ func (s *Server) renderManaged(w http.ResponseWriter, r *http.Request, status in
 		var old managed.Session
 		var had bool
 		if old, had, err = s.ext.Managed.PromptAt(ctx, managed.Place{Host: e.Host, TmuxSession: e.Session, Window: e.Window}); err == nil && had {
-			v.Prompt, v.Gap, v.Daily, v.Offered = old.Prompt, int(old.Gap/time.Minute), old.Daily, true
+			v.Prompt, v.Gap, v.Daily, v.Offered = old.Prompt, int(old.Gap/time.Minute), old.Daily, old.Key != key
 		}
 	}
 	if err == nil && on {
