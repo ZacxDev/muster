@@ -719,6 +719,11 @@ func opencodeMCPServers(configDir, key string) (map[string]any, error) {
 			}
 			if name == mcpServerName {
 				headers[headerOCSession] = key
+				// The Claude Code CLI's own start and lane, which it expands
+				// from its environment: opencode reports its MCP connection
+				// itself (waitMCP), and names its session above.
+				delete(headers, headerCCStart)
+				delete(headers, headerCCLane)
 			}
 			out[name] = map[string]any{"type": "remote", "url": m["url"], "oauth": false, "headers": headers, "codemode": false}
 		case "stdio", nil:

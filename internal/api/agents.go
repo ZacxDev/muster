@@ -2819,7 +2819,8 @@ func (s *Server) chatTurn(ctx context.Context, a agents.Agent, sessionKey, text 
 	ctx = s.sessionRoute(ctx, a, sessionKey)
 	// The session an owner card raised in this turn is answered in (both doors:
 	// the in-process dispatch reads ctx, a CLI's /mcp call the registry).
-	defer s.turnSessions.begin(a.ID, sessionKey)()
+	_, inLane := agents.TurnRouteFrom(ctx)
+	defer s.turnSessions.beginIn(a.ID, turnSessionRun{key: sessionKey, lane: inLane})()
 	ctx = withTurnSession(ctx, sessionKey)
 	// Its input row (0: one muster did not store first), for the view line a
 	// tool call answers (ownerViewLine): ctx, and the registry for a CLI.

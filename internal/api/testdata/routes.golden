@@ -175,6 +175,7 @@ GET /invite
 GET /login
 GET /login/app/status
 GET /manifest.webmanifest
+GET /mcp/ready
 GET /mirror/connect
 GET /mirror/host
 GET /mirror/terminal

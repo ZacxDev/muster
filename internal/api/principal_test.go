@@ -1085,6 +1085,7 @@ var routeVias = map[authz.Via][]string{
 		"GET /agent/connectors/{name}",
 		"POST /agent/connectors/{name}/request",
 		"POST /mcp",
+		"GET /mcp/ready",
 		// The officer LLM proxy (officer_llm.go): the calling agent's own token.
 		"POST /llm/v1/messages",
 	},

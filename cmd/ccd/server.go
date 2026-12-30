@@ -1087,6 +1087,18 @@ func (s *server) runTurn(ctx context.Context, prompt string) (turnOutcome, *fail
 			"restarting, crash_loop or terminal_lost — see /healthz)")
 	}
 
+	// The CLI is at its prompt, but may not have muster's tools yet: hold the
+	// turn until it does (toolgate.go), then read the pane again — the CLI may
+	// have been restarted meanwhile.
+	if s.started() {
+		if f := s.waitTools(ctx); f != nil {
+			return turnOutcome{}, f
+		}
+		if pane, ok = s.inputPane(); !ok {
+			return turnOutcome{}, paneNotReady("the CLI exited while it connected to its muster tools")
+		}
+	}
+
 	if _, ok := ctx.Value(newConversationKey{}).(func(string)); ok {
 		if f := s.startNewConversation(ctx, pane); f != nil {
 			return turnOutcome{}, f

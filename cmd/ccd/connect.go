@@ -70,7 +70,7 @@ func seedMCP(st map[string]any, connectURL, token string) {
 	servers[mcpServerName] = map[string]any{
 		"type":    "http",
 		"url":     strings.TrimRight(connectURL, "/") + "/mcp",
-		"headers": map[string]any{"X-Muster-Token": token},
+		"headers": map[string]any{"X-Muster-Token": token, headerCCStart: cliStartRef, headerCCLane: laneRef},
 	}
 	st["mcpServers"] = servers
 }

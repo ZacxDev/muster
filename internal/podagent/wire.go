@@ -58,6 +58,9 @@ const (
 	// CodeInputNotEmpty (a not_ready): the input line already held text ccd
 	// did not type, so nothing was typed beside it.
 	CodeInputNotEmpty = "input_not_empty"
+	// CodeToolsNotConnected (a not_ready): the session's CLI had not connected
+	// to muster's tools in time, so nothing was typed (cmd/ccd toolgate.go).
+	CodeToolsNotConnected = "tools_not_connected"
 )
 
 type Failure struct {

@@ -410,6 +410,33 @@ func TestAnAnswerWhoseRootIsInAnotherChatIsNotThisChatsSaySo(t *testing.T) {
 	f.mustRefuseRelease(t, f.call(f.chief, agentDispatchTool, ownerAsked(n.ID)), chiefReleaseAnswerNotChained, n)
 }
 
+// TestACallFromAnotherChatsCLIIsNotTheDeliverysSaySo: the answer to the chief's
+// question is being delivered in ANOTHER chat than the one that asked, and the
+// call that acts on it names the asking chat's own CLI, in which no turn runs
+// (withCallLane). A call's CLI names its own chat, turn or not (laneSession),
+// but the say-so is a RUNNING turn's: refused. RED without the open-turn check
+// in ownerSaySo: the asking chat matched the ask and the start counted.
+func TestACallFromAnotherChatsCLIIsNotTheDeliverysSaySo(t *testing.T) {
+	f := newSayFixture(t)
+	n := f.fileGated(t, "another chat's CLI")
+	other, err := agents.NewPG(f.pool).CreateSession(f.asOwner, f.chief.ID, f.chief.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, end := f.typed(t, "Dispatch an agent to do it. Ask clarifying questions first.")
+	id := f.ask(t, "Which repository should it work in?")
+	end()
+	f.answer(t, id, true)
+	raw, _ := json.Marshal(f.withTarget(agentDispatchTool, ownerAsked(n.ID)))
+	fromAsker := withCallLane(f.asOwner, agents.CCLaneID(f.sess.SessionKey))
+	endOther := f.delivering(t, id, other.SessionKey)
+	f.mustRefuseRelease(t, f.srv.dispatchAgentTool(fromAsker, f.chief, agentDispatchTool, string(raw)), chiefReleaseAnswerNotChained, n)
+	endOther()
+	// The control: delivered in the chat that asked, the same call counts.
+	defer f.delivering(t, id, f.sess.SessionKey)()
+	f.startedOne(t, f.srv.dispatchAgentTool(fromAsker, f.chief, agentDispatchTool, string(raw)), n.ID)
+}
+
 // TestAnAskSettledInTheChatIsNoAnswerToActOn: the chief's say-so ask settled
 // as answered IN the session (the owner wrote to the chief directly:
 // answered_in_session, recorded as theirs, noted fresh) — the delivery turn

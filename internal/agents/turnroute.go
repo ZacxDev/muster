@@ -72,6 +72,16 @@ const (
 	// (HeaderCCSession) is that lane's only with it. Fixed for the lane's
 	// life.
 	HeaderCCLaneSecret = "X-Muster-CC-Lane-Secret"
+	// HeaderCCStart is not a turn's header but an MCP request's: the name ccd
+	// gave the CLI start the request comes from, fresh on every start and
+	// restart. ccd seeds it into the CLI's MCP config, so muster can tell ccd
+	// that THIS start has been given its tools (internal/api mcp_ready.go).
+	HeaderCCStart = "X-Muster-CC-Start"
+	// HeaderCCLane, on an MCP request too, is the lane of the CLI it comes
+	// from (CCLaneID of its session's key), "" for the original CLI: which of
+	// the agent's chats a call belongs to (internal/api laneSession). It proves
+	// nothing and grants nothing. A ccd that predates it sends no such header.
+	HeaderCCLane = "X-Muster-CC-Lane"
 	// HeaderCCPinned, "1", marks an explicit session (HeaderCCSession) as the
 	// chief's PRIMARY chat (internal/api withRoute, chief_chats.go): ccd never
 	// stops its CLI to make room for another session, and does not count it

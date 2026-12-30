@@ -112,6 +112,35 @@ func TestALastingNotReadyEndsAsAFailedKickoffNotALoop(t *testing.T) {
 	}
 }
 
+// slowRefusal is a runtime that takes 40ms of the test's clock over each
+// refusal, as ccd holds a turn before it answers not_ready.
+type slowRefusal struct {
+	*notReadyGateway
+	now time.Time
+}
+
+func (g *slowRefusal) Send(ctx context.Context, t agentgateway.Target, key, msg string, emit func(string)) (string, error) {
+	g.now = g.now.Add(40 * time.Millisecond)
+	return g.notReadyGateway.Send(ctx, t, key, msg, emit)
+}
+
+// TestTheNotReadyBoundCountsTheSends: the bound is time that passed, a slow
+// refusal's included: 100ms of it is three sends of 40ms. RED before: only the
+// polls were counted, so it was 21 sends (and three minutes could be twenty).
+func TestTheNotReadyBoundCountsTheSends(t *testing.T) {
+	h, g := notReadyHarness(t, 1<<30)
+	slow := &slowRefusal{notReadyGateway: g, now: fixedNow}
+	h.d.gw, h.d.clock = slow, func() time.Time { return slow.now }
+	h.d.notReadyWait, h.d.notReadyPoll = 100*time.Millisecond, 5*time.Millisecond
+	h.tick(t)
+	if n := h.gw.callCount(); n != 3 {
+		t.Fatalf("%d sends within a bound of 100ms at 40ms each, want 3", n)
+	}
+	if r := h.store.row(7301); !agents.KickoffFailed(r) || !agents.KickoffResendSafe(r) {
+		t.Fatalf("recorded %q, want a failed kickoff that is safe to send again", r.KickoffError)
+	}
+}
+
 // TestAShutdownDuringTheNotReadyWaitIsRecordedAsNotAccepted: the stamp is down
 // and nothing was sent; a shutdown mid-wait must not read as "cancelled after it
 // was handed to the gateway" (which tells the operator to check before re-sending).

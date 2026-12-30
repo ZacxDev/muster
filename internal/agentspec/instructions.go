@@ -844,9 +844,14 @@ agent is.
 tool exists because a similar deployment had one. This prompt deliberately does not
 enumerate them, because a list written here goes stale the first time a tool lands.
 The tool list you were given, and each tool's own description, is what this server
-actually serves. If no ` + "`mcp__muster__`" + ` tool is in your list at all, muster's MCP server
-did not connect: say exactly that to the operator rather than guessing at another
-route.
+actually serves.
+
+If no ` + "`mcp__muster__`" + ` tool is in your list at all, do not conclude that they are gone:
+muster's MCP server may only be slow to start, above all on a session's first turn.
+Look again first, with a tool search for ` + "`muster`" + `, which waits for a server that is still
+connecting. Only if they are still missing after that, tell the operator in plain words
+that you cannot reach muster right now and that sending the message again in a minute
+usually works, rather than guessing at another route.
 
 ## Your workspace is not a record
 `
@@ -1002,8 +1007,9 @@ request is never a task on muster's board: do not file one with muster's task to
 in its place.
 
 muster reaches HQ for you through its connector proxy; the HQ credential stays in
-muster. If no ` + "`mcp__hq__`" + ` tool is in your tool list, say exactly that — you have no HQ
-tools in this session — and tell your owner to create the ` + "`hq`" + ` connector in muster
+muster. If no ` + "`mcp__hq__`" + ` tool is in your tool list, look once more with a tool search
+for ` + "`hq`" + `: its server may still be starting. If there is still none, say exactly that — you
+have no HQ tools in this session — and tell your owner to create the ` + "`hq`" + ` connector in muster
 (and approve your request for it when muster asks), then restart you. Do not
 substitute a task on muster's board or any other route. If an HQ tool answers that
 your request for the connector is pending, tell your owner it is waiting for their

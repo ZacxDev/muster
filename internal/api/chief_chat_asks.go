@@ -3,7 +3,6 @@ package api
 import (
 	"context"
 	"encoding/json"
-	"sort"
 	"strings"
 
 	"github.com/ZacxDev/muster/internal/agents"
@@ -28,11 +27,18 @@ import (
 //     card, the result is a key only: an ask the chat's agent raised (or,
 //     for the slots card and a host step-up card, muster's own for it), the
 //     viewer's own.
-//   - PINNED (chiefPinnedAsks): every one of the chief's asks still OPEN that
-//     no call in THIS chat draws — raised in another chat (live or archived),
-//     in no chat at all (a task's card, a page share), or by muster for it
-//     with no call (the slots card) — at the top of EVERY chief chat, primary
-//     and side alike, as "Open asks", until it closes.
+//   - AT THE END OF THE CHAT THAT RAISED IT, while it is open and no call
+//     drawn there draws it (chat_turn_asks.go chiefHeldAsk): the call's turn
+//     is still running, its result names no card, or it is out of the window
+//     the chat draws.
+//
+// 🔴 AND IN NO OTHER CHAT (owner decision, docs/decisions.md "A chief chat
+// shows its own asks"). An ask raised in another chat (live, archived, an
+// earlier primary), in none (muster's own task triage, an ask filed outside a
+// chat's turn) or by muster for the chief elsewhere (the slots card) is about
+// something else: it reaches its owner through the Asks queue, its count and
+// its notification, as every ask does. Only a reply that NAMES one
+// ([[ask:<id>]], ui ask_mention_card.go) draws it here.
 //
 // 🔴 ONE ANSWER PATH: every one of these cards posts to the ask's own answer
 // route (askAnswerPath → handleAttentionAnswerForm → answerAsk), the Asks
@@ -228,58 +234,6 @@ func (s *Server) chiefAskCard(ctx context.Context, a attention.Ask, back string)
 		}
 	}
 	return c, true
-}
-
-// chiefPinnedAsks is the chief's (agent chiefID's) asks still OPEN that no
-// call in THIS chat draws (placed: the asks it draws), as their cards, newest
-// first, at most ui.AskCardsMax — in EVERY one of its chats, the primary and
-// each side chat alike (operator decision: the chief page opens on the chat
-// last viewed, and a side chat that pinned only its own unplaced asks hid
-// every ask raised in the primary). Which chat raised an ask does not matter:
-// one raised in another chat, live or archived, in no chat at all (a task's
-// card, a page share), or by muster for the chief with no call (the slots
-// card) is pinned here unless a call here draws it. An ask drawn at its call
-// in chat A is pinned in chat B; answering it in either closes it in both
-// (the one answer route refuses a second answer).
-//
-// The viewer's own only (askCardOf). A read that fails pins nothing (logged).
-func (s *Server) chiefPinnedAsks(ctx context.Context, chiefID int64, placed map[int64]bool, back string) []ui.AskCard {
-	if s.ext.Attention == nil || chiefID <= 0 {
-		return nil
-	}
-	open, err := s.ext.Attention.Open(ctx)
-	if err != nil {
-		s.logger.Printf("chief chat: the open asks for chief %d's pin: %v", chiefID, err)
-		return nil
-	}
-	var pinned []attention.Ask
-	for _, a := range open {
-		if placed[a.ID] || a.Status != attention.Open || a.ToChief || !(a.Asker.AgentID == chiefID || a.ChiefSlots) {
-			continue
-		}
-		if a.Kind != attention.KindAsk && !a.ChiefSlots {
-			continue
-		}
-		pinned = append(pinned, a)
-	}
-	sort.SliceStable(pinned, func(i, j int) bool { return pinned[i].ID > pinned[j].ID })
-	if len(pinned) > ui.AskCardsMax {
-		pinned = pinned[:ui.AskCardsMax]
-	}
-	if len(pinned) == 0 {
-		return nil
-	}
-	// Everything their cards read, once for all of them (ask_card_facts.go).
-	ctx = s.withAskCardFacts(ctx, pinned)
-	var out []ui.AskCard
-	for _, a := range pinned {
-		c, ok := s.chiefAskCard(ctx, a, back)
-		if !ok || c.Status != ui.AskCardOpen {
-			continue
-		}
-		out = append(out, c)
-	}
-	return out
 }
 
 // chiefChatPlaced is the asks a chief's chat draws in place: its inline ask
