@@ -64,9 +64,9 @@ var sessionNameCallers = []string{
 	"session_cards.go Server.sessionCards",                       // a session card's title in the chief's chat
 	"task_actions.go Server.chiefTaskActions",                    // task_forward's label
 	"task_claims.go Server.knownMirrorSession",                   // the name a session claims a task under (the board's claim chip)
-	"task_candidate_rank.go Server.rankForTask",                  // words a task's sessions are ordered by, never shown
-	"task_judged_route.go Server.stepUpTaskRouteCard",            // the session on the card confirming a Codex chief's route
-	"task_judged_route.go Server.taskCandidates",                 // the sessions a chief's task turn lists
+	"task_candidate_rank.go Server.rankFor",                      // words a task's or a message's sessions are ordered by, never shown
+	"task_judged_route.go Server.stepUpRouteCard",                // the session on the card confirming a Codex chief's route
+	"task_judged_route.go Server.candidates",                     // the sessions a chief's task or message turn lists
 	"task_routing.go Server.handTaskToChief",                     // a task event's agents (plugins)
 	"token_request.go Server.tokenRequestSessionName",            // the session a machine's key request card (a push) names
 	"terminal.go Server.handleAgentTerminalPage",                 // an agent's terminal page's header and <title>
@@ -134,9 +134,9 @@ var noTmuxAddress = map[string]string{
 	"session_cards.go Server.sessionCards":                       "a card in the chief's chat, not a notification: its tmux address is behind the card's ⓘ",
 	"task_actions.go Server.chiefTaskActions":                    "a chief tool",
 	"task_claims.go Server.knownMirrorSession":                   "a board chip, not a notification",
-	"task_candidate_rank.go Server.rankForTask":                  "an ordering, not a notification",
-	"task_judged_route.go Server.stepUpTaskRouteCard":            "a confirmation card's where line: the task and the session's name, no address",
-	"task_judged_route.go Server.taskCandidates":                 "the chief's turn, which gives each session's id",
+	"task_candidate_rank.go Server.rankFor":                      "an ordering, not a notification",
+	"task_judged_route.go Server.stepUpRouteCard":                "a confirmation card's where line: the task or message and the session's name, no address",
+	"task_judged_route.go Server.candidates":                     "the chief's turn, which gives each session's id",
 	"task_routing.go Server.handTaskToChief":                     "a task event for plugins",
 	"terminal.go Server.handleAgentTerminalPage":                 "a page header, not a notification",
 	"view_chief.go Server.sessionSubject":                        "the chief's turn header and a chief tool (it is given the place itself)",

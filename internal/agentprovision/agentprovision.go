@@ -1598,7 +1598,11 @@ func (a *Adapter) buildClaudeCodeSpec(ag agents.Agent, cfg agentspec.Config, job
 		// its pod's primary session on it (podagent.EnvModel). With none on
 		// the row the spec is the one it always was: the account's default.
 		// An officer's model is its session source's.
-		if !officer && ag.Model != "" {
+		switch {
+		case officer:
+		case agents.RunsCodex(ag.Kind, ag.Model):
+			opts.ClaudeCodeSession.CodexModel = ag.Model
+		case ag.Model != "":
 			opts.ClaudeCodeSession.Model = ag.Model
 		}
 		opts.GitAuthorEmail = a.gitAuthorEmail()

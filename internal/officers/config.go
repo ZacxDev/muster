@@ -31,6 +31,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/github"
 	"github.com/ZacxDev/muster/internal/mirror"
+	"github.com/ZacxDev/muster/internal/openaiprice"
 	"github.com/ZacxDev/muster/internal/podagent"
 )
 
@@ -173,7 +174,7 @@ type Officer struct {
 	// Host is the mirror host (its token's name) a RuntimeHost officer's
 	// instances are spawned on; "" for a pod officer.
 	Host string `json:"-"`
-	// AgentCLI is what a RuntimeHost officer's instances run as
+	// AgentCLI is what the officer's instances run as
 	// (mirror.SpawnRuntimeClaude, SpawnRuntimeCodex: agent_cli). "" reads as
 	// Claude Code (Officer.CLI).
 	AgentCLI string `json:"-"`
@@ -255,9 +256,27 @@ func (o Officer) IsBuiltin() bool { return o.BackendKind() == BackendBuiltin }
 // the tool rule, the kickoff and the boot lines all ask it.
 func (o Officer) OnHost() bool { return o.Runtime == RuntimeHost }
 
-// CLI is what o's instances run as on a machine: Claude Code unless it declares
-// another. THE one read of Officer.AgentCLI.
+// CLI is what o's instances run as: Claude Code unless it declares another. THE one read
+// of Officer.AgentCLI.
 func (o Officer) CLI() string { return mirror.SpawnRuntimeOr(o.AgentCLI) }
+
+// CodexModel is the OpenAI model o's instances run Codex on in their containers, "" for
+// any other officer: one on a machine, whose Codex has its own, included. A model that is
+// not one of OpenAI's (left from when it ran Claude Code) is the default one.
+func (o Officer) CodexModel() string {
+	return ContainerCodexModel(o.RuntimeKind(), o.AgentCLI, o.Model)
+}
+
+// ContainerCodexModel is CodexModel for an officer declared to run as cli on runtime.
+func ContainerCodexModel(runtime, cli, model string) string {
+	if runtime != RuntimePod || cli != mirror.SpawnRuntimeCodex {
+		return ""
+	}
+	if _, ok := openaiprice.Lookup(model); ok {
+		return model
+	}
+	return openaiprice.DefaultModel
+}
 
 // RuntimeKind is o's runtime: RuntimeHost, or RuntimePod (also for an Officer
 // built outside Parse with no Runtime).
@@ -384,17 +403,19 @@ const (
 	RuntimeHost = "host"
 )
 
-// parseAgentCLI is what the instances of an officer on runtime run as: "" is Claude
-// Code, else one a host starts an officer as (mirror.SpawnSpec.Kinds). A container
-// runs Claude Code only.
-func (d declared) parseAgentCLI(runtime string) (string, error) {
+// parseAgentCLI is what the instances of an officer run as: "" is Claude
+// Code, else one a host starts an officer as (mirror.SpawnSpec.Kinds), which a container
+// can run too, billed by use (CodexModel).
+func (d declared) parseAgentCLI() (string, error) {
 	cli := mirror.SpawnRuntimeOr(strings.TrimSpace(d.AgentCLI))
 	all := mirror.StandingRuntimes(mirror.SpawnKindOfficer)
 	switch {
 	case !slices.Contains(all, cli):
 		return "", fieldErr("agent_cli", fmt.Errorf("agent_cli %q is not one of %s", d.AgentCLI, strings.Join(all, ", ")))
-	case cli != mirror.SpawnRuntimeClaude && runtime != RuntimeHost:
-		return "", fieldErr("agent_cli", fmt.Errorf("agent_cli %q runs on a machine only (\"runtime\": %q): a container runs Claude Code", cli, RuntimeHost))
+	case cli == mirror.SpawnRuntimeCodex && len(d.LLM) > 0 && string(d.LLM) != "null":
+		return "", fieldErr("agent_cli", errors.New("agent_cli \"codex\" runs on an OpenAI key of muster's, not beside `llm`"))
+	case cli == mirror.SpawnRuntimeCodex && len(d.Tiers) > 0 && string(d.Tiers) != "null":
+		return "", fieldErr("agent_cli", errors.New("agent_cli \"codex\" runs one model, so it takes no `tiers`"))
 	}
 	return cli, nil
 }
@@ -881,7 +902,7 @@ func (d declared) officer(getenv func(string) string, maxName int, images []stri
 		return Officer{}, fmt.Errorf("officer %s: %w", o.ID, err)
 	}
 	o.Runtime, o.Host = runtime, host
-	if o.AgentCLI, err = d.parseAgentCLI(runtime); err != nil {
+	if o.AgentCLI, err = d.parseAgentCLI(); err != nil {
 		return Officer{}, fmt.Errorf("officer %s: %w", o.ID, err)
 	}
 	// 🔴 hq_url and the token are HQ's: a builtin officer has neither

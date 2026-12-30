@@ -76,6 +76,7 @@ docker compose logs muster | grep -E 'dictation:|file attachments:|web push:'
 | [Dispatch](#dispatch) | muster starts agents in their own pods | **Kubernetes**: muster deployed in a cluster ([the Helm chart](kubernetes.md)) | off | not in the Compose stack |
 | ↳ [Agent gateway](#agent-gateway), [Claude Code agents](#claude-code-agents) | chat with agents; the `claude-code` agent kind | dispatch, an agent image | off | not in the Compose stack |
 | [Chief session runtimes](#chief-session-runtimes) | a Claude model picker per chief session | a `claude-code` chief on Kubernetes | off | not in the Compose stack |
+| [Codex containers](#codex-containers) | a chat with the chief in Codex, **billed by use** to an OpenAI key | the chief in a container, an OpenAI API key | off | 2 lines |
 | [Chief nudges](#chief-nudges) | the chief nudges stalled sessions (shadow mode first) | the chief on Kubernetes, an OpenRouter key | off | not in the Compose stack |
 | [Plugins](#plugins) | external systems (an inbox, [ClankMail](clankmail.md)) reach your chief; reply drafts | **a plugin process you run**, the chief | off | 1 line + more |
 | ↳ [Plugin viewers](#plugin-viewers), [Preview chat](#preview-chat), [Plugin tasks](#plugin-tasks), [Session routing](#session-routing), [Task routing](#task-routing), [Plugin auto-start](#plugin-auto-start), [PR mail routing](#pr-mail-routing), [Fleet reports](#fleet-reports), [Mail resume](#mail-resume) | what builds on plugins (session routing also works without them, for your own typed requests and tasks) | plugins, and mostly the chief | off | 1 line each |
@@ -1068,6 +1069,21 @@ needs `MUSTER_CHIEF_SESSIONS_OPENROUTER=1` and its key
 ([chief.md](chief.md#openrouter-sessions-on-opencode)). Not available in the
 Compose stack. **Check:** `chief session runtimes: ON (…)`, and for opencode
 `opencode is offered to the admin's chief` (or the line saying why it is not).
+
+### Codex containers
+
+Chat with the chief in [Codex](codex-containers.md), where the chief runs in a container.
+**Billed by use** to an OpenAI API key, not to a ChatGPT plan. The key stays in muster: no
+container holds it, and none has a Codex login.
+
+- **Needs** the chief in a container (on Kubernetes, or the Compose
+  [chief-container](chief.md) add-on), and an OpenAI API key.
+- **Off** by default. On: `MUSTER_CODEX_CONTAINERS=1` and `MUSTER_CODEX_OPENAI_API_KEY`
+  (chart: `codexContainers`).
+- **Limits:** `MUSTER_CODEX_DAILY_USD` a day (default 20) and, optionally,
+  `MUSTER_CODEX_CHAT_USD` a chat.
+- On one of your machines the chief runs in Codex on that machine's own sign-in instead:
+  choose it under Account, and none of this is needed.
 
 ### Chief nudges
 

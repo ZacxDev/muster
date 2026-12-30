@@ -102,10 +102,13 @@ type Hints struct {
 	// request a review mail is about (pr_sessions.go), which the message did
 	// not reach: its own block (renderAuthor).
 	Author *AuthorHint
-	// Candidates, on a task event no exact identifier places, is the sessions
-	// the chief may judge between (task_candidates.go). With any, that block
-	// replaces the hint's.
-	Candidates TaskCandidates
+	// Candidates, on a task event or a message no exact identifier places, is
+	// the sessions the chief may judge between (task_candidates.go). With any,
+	// that block replaces the hint's.
+	Candidates Candidates
+	// ChiefJudges, on a message, is whether its owner lets the chief judge for
+	// its plugin (chief_judges.go): the preface then says so.
+	ChiefJudges bool
 }
 
 // AuthorHeader begins the author block's preface.
@@ -197,6 +200,9 @@ func (d *Deliverer) hintsFor(ctx context.Context, chief agents.Agent, m Message)
 // is a message nobody can answer (oneWay) or a task event (task).
 type hintMode struct {
 	routing, oneWay, task bool
+	// judges: the message's owner lets the chief judge its session
+	// (Hints.ChiefJudges), and this one listed none: muster raises it with nobody.
+	judges bool
 	// tools: the chief's restricted tool set (ChiefTools), nil for none.
 	tools ChiefTools
 }
@@ -234,10 +240,14 @@ func hintPreface(window time.Duration, mode hintMode) string {
 	// those, the ONE live session on a repository it names structurally
 	// (owner/name or its URL; the owner's decision). These lines are words —
 	// a focus title, a folder's name — so they are context, never a target.
+	otherwise := "itself raises it with your owner"
+	if mode.judges {
+		otherwise = "refuses and leaves the message to you"
+	}
 	exact := func(item, how, also string) string {
 		return " Only an exact identifier routes: call route_to_session(" + item + ") with no subject and muster sends it" +
 			how + " to the one session a pull request or branch it names" + also + " points to (naming none, the one live " +
-			"session on a repository it names as owner/name), or itself raises it with your owner; these lines are context, " +
+			"session on a repository it names as owner/name), or " + otherwise + "; these lines are context, " +
 			"never a target"
 	}
 	switch {

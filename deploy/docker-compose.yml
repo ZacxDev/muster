@@ -393,6 +393,14 @@ services:
       MUSTER_MORNING_REPORT_TZ: ${MUSTER_MORNING_REPORT_TZ:-}
       MUSTER_MORNING_REPORT_PUSH: ${MUSTER_MORNING_REPORT_PUSH:-}
 
+      # A chat of the chief in its container (addons/chief-container.yml) may
+      # run in Codex (docs/codex-containers.md). Off by default. BILLED BY USE
+      # to your OpenAI API key, which stays in this container.
+      MUSTER_CODEX_CONTAINERS: ${MUSTER_CODEX_CONTAINERS:-}
+      MUSTER_CODEX_OPENAI_API_KEY: ${MUSTER_CODEX_OPENAI_API_KEY:-}
+      MUSTER_CODEX_DAILY_USD: ${MUSTER_CODEX_DAILY_USD:-}
+      MUSTER_CODEX_CHAT_USD: ${MUSTER_CODEX_CHAT_USD:-}
+
       # Shareable pages: agents publish pages and ask before a share link goes
       # live (docs/features.md#pages). Off by default; needs only the database.
       MUSTER_PAGES: ${MUSTER_PAGES:-}

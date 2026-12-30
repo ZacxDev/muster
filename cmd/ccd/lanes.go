@@ -602,6 +602,12 @@ type lanes struct {
 	// against max with the Claude lanes, and either kind may be stopped for
 	// the other at the cap.
 	oc map[string]*ocLane
+	// cx is the Codex turns running now, by laneID (codex.go): each counts
+	// against max while it runs, and none is stopped for another session.
+	cx map[string]*codexTurn
+	// cxCfg runs Codex sessions; nil when ccd runs none, and cxOff then says why.
+	cxCfg *codexConfig
+	cxOff string
 
 	// runs counts the lanes' run goroutines still going, stopped or not, so a
 	// test can wait for every one of them to end (stopAll) before the next
@@ -707,6 +713,11 @@ func (l *lanes) acquireIn(ctx context.Context, key, model, workdir string, mode 
 				Message: fmt.Sprintf("session %q: its MCP config could not be written: %v", key, err)}
 		}
 	}
+	if l.cx[id] != nil {
+		l.mu.Unlock()
+		return nil, &failure{Status: http.StatusBadRequest, Type: failBadRequest,
+			Message: fmt.Sprintf("session %q runs in Codex, not a Claude Code CLI: a session's runtime is fixed", key)}
+	}
 	if _, ok := l.oc[id]; ok {
 		l.mu.Unlock()
 		return nil, &failure{Status: http.StatusBadRequest, Type: failBadRequest,
@@ -779,6 +790,11 @@ func (l *lanes) acquireIn(ctx context.Context, key, model, workdir string, mode 
 // Caller holds l.mu.
 func (l *lanes) unpinnedLocked() int {
 	n := 0
+	for _, t := range l.cx {
+		if !t.own {
+			n++
+		}
+	}
 	for _, ln := range l.oc {
 		if !ln.pinned {
 			n++

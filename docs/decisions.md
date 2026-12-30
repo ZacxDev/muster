@@ -269,6 +269,36 @@ or a model-API chief nobody taps anything in between.
 
 [plugins.md](plugins.md#when-the-chief-judges).
 
+## The chief may choose a message's session too, per plugin, off by default
+
+A message kept the exact rule when tasks stopped being bound by it, because a
+message is written by somebody outside. The owner asked for the messages of one chat
+to be placed the same way. So the same selection, list and server check now serve
+both, behind a switch on each plugin's card that only the signed-in owner can press.
+
+- **What still holds from the exact rule.** An identifier wins and the chief's choice
+  is not consulted. A message about a pull request none of the owner's sessions made
+  is never judged: that misroute is why the exact rule exists.
+- **What is stricter than for a task.** The session's answer always waits for the
+  owner, an allowlisted sender's too, because a wrong guess would otherwise send one
+  session's work to somebody outside. There is one judged route per message, ever.
+- **What is quieter.** Fitting no session is the normal case for a chat, so it raises
+  no card.
+- **The list is eight lines, for tasks as well.** It was up to forty sessions and
+  8 KiB, kept in the chief's conversation on every later turn. On an invented owner of
+  sixty sessions (`internal/api/task_candidate_replay_test.go`, 18 tasks and 18
+  messages, on three versions of the owner) the first eight held the right session
+  for 53 of 54 tasks and 54 of 54 messages, in about 1.8 KiB. A message lists only
+  sessions sharing two telling words with its body. That keeps 23 of 24 notices free,
+  whatever channel they name, and costs a list for a few real messages: 50 of 54
+  listed the right session.
+- **The rule is the server's, not the chief's.** With nothing listed, a pick is
+  refused; the list is worked out again at the call rather than stored.
+- **The setting is a time on the plugin**, not a flag, so that a message from before it
+  is not judged by it.
+
+[plugins.md](plugins.md#letting-the-chief-choose-for-a-plugins-messages).
+
 ## Step-up: twelve hours, per browser session
 
 Typing into a mirrored session can run commands on a host, so it needs a recent

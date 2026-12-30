@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+
+	"github.com/ZacxDev/muster/internal/openaiprice"
 )
 
 // A CHAT SESSION'S RUNTIME AND MODEL (migration 0030).
@@ -24,6 +26,11 @@ import (
 //	                                       model ("openrouter/<id>", always set),
 //	                                       reached through muster's LLM proxy:
 //	                                       no provider key enters the pod.
+//	SessionRuntimeCodex      "codex"       Codex, started by ccd for each turn
+//	                                       (migration 0269), on an OpenAI model
+//	                                       with a price (internal/openaiprice),
+//	                                       reached the same way
+//	                                       (docs/codex-containers.md).
 //
 // ⚠ THE COLUMN STILL ADMITS "gateway": a second runtime, run beside ccd in the
 // chief's pod, was offered here until it was removed with no session ever
@@ -32,10 +39,11 @@ const (
 	SessionRuntimeLegacy     = ""
 	SessionRuntimeClaudeCode = KindClaudeCode
 	SessionRuntimeOpencode   = "opencode"
+	SessionRuntimeCodex      = "codex"
 )
 
 // SessionRuntimes is every explicit runtime, in the order a picker shows them.
-var SessionRuntimes = []string{SessionRuntimeClaudeCode, SessionRuntimeOpencode}
+var SessionRuntimes = []string{SessionRuntimeClaudeCode, SessionRuntimeOpencode, SessionRuntimeCodex}
 
 // SessionRuntimeLabel is what the session list and the picker show.
 func SessionRuntimeLabel(runtime string) string {
@@ -44,8 +52,25 @@ func SessionRuntimeLabel(runtime string) string {
 		return "Claude Code"
 	case SessionRuntimeOpencode:
 		return "OpenRouter"
+	case SessionRuntimeCodex:
+		return "Codex"
 	}
 	return "Default"
+}
+
+// OnClaude reports whether a session on runtime runs in Claude Code, on a Claude
+// account: only its failures say anything about that account.
+func OnClaude(runtime string) bool {
+	return runtime != SessionRuntimeOpencode && runtime != SessionRuntimeCodex
+}
+
+// RunsCodex reports whether an agent of kind on model runs Codex in its container, and no
+// Claude Code: THE rule, for an agent's row. It is a claude-code agent (the same image and
+// supervisor) whose model is one muster has an OpenAI price for. An officer's instance
+// goes by its officer instead (officers.Officer.CodexModel).
+func RunsCodex(kind, model string) bool {
+	_, priced := openaiprice.Lookup(model)
+	return priced && ResolveKind(kind) == KindClaudeCode
 }
 
 // SessionModelLabel is how a session's stored model is shown on the session
@@ -152,6 +177,11 @@ func ValidateSessionRuntime(runtime, model string) (string, error) {
 		if !openRouterModelPattern.MatchString(model) {
 			return "", fmt.Errorf("%q is not an OpenRouter model as muster stores one (openrouter/<catalogue id>); "+
 				"an opencode session always names its model", model)
+		}
+	case SessionRuntimeCodex:
+		// 🔴 ONLY A MODEL WITH A PRICE: any other could not be kept to a limit.
+		if _, ok := openaiprice.Lookup(model); !ok {
+			return "", fmt.Errorf("%q is not a model Codex can use here: muster does not know what it costs", model)
 		}
 	default:
 		return "", fmt.Errorf("runtime %q is not one a session can be started on (want %s)", runtime, strings.Join(SessionRuntimes, " or "))

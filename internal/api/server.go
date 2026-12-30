@@ -658,6 +658,10 @@ type Server struct {
 	// (chief_session_llm.go). nil unless EnableChiefSessionsLLM was called;
 	// while nil, every request carrying X-Muster-Chief-Session is refused 400.
 	chiefSessions *chiefSessionsRuntime
+	// codex is Codex in containers (codex_containers.go); nil unless
+	// EnableCodexContainers was called: then no chat is offered on it, and both
+	// its doors refuse.
+	codex *codexContainers
 	// previewChat is chat inside a preview (preview_chat.go); nil when no
 	// management key is configured: its doors then say it is not set up.
 	previewChat *previewChatRuntime

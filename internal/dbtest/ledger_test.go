@@ -153,6 +153,7 @@ var pgBackedPackages = []string{
 	// alone" is a claim about row-level security.
 	"internal/chiefpref",
 	"internal/chiefusage",
+	"internal/codexspend",
 	// Added by the connector store. "The stored row never contains the plaintext"
 	// and "the wrong key fails closed" are claims about what reaches Postgres, and
 	// the proxy's grant checks are SQL (the partial unique index) — only a real database can falsify either.

@@ -23,12 +23,13 @@ import (
 // THE CHIEF ROUTES A MESSAGE BY AN EXACT IDENTIFIER, NEVER BY WORDS — AND A
 // TASK BY ONE FIRST.
 //
-// 🔴 A TASK HAS ONE WAY ROUND THIS RULE, AND ONLY WHERE IT NAMES NOBODY: a
-// task whose event the chief was handed, that names no pull request and that
-// no single exact target places, may go to a session the chief JUDGES to be on
-// that work, chosen from muster's own list (task_judged_route.go, whose banner
-// says why and what bounds it). Everything below is unchanged for a message,
-// for a task naming a pull request, and for a task with one exact target.
+// 🔴 THERE IS ONE WAY ROUND THIS RULE, AND ONLY WHERE THE ITEM NAMES NOBODY: a
+// task whose event the chief was handed, or a message of a plugin whose owner
+// switched it on and whose turn listed sessions, that names no pull request and
+// that no single exact target places, may go to a session the chief JUDGES to be on that work
+// (task_judged_route.go, whose banner says why and what bounds it). Everything
+// below is unchanged for every other message, for an item naming a pull
+// request, and for one with one exact target.
 //
 // route_to_session used to take whichever session the chief named, and the
 // chief named one by reading focus titles and the session hint: topic words.
@@ -102,6 +103,9 @@ const (
 	unresolvedNotSurfaced = "muster could not put it in front of your owner: tell your owner, naming it."
 	// unresolvedSettled: a settled message, for which no ask is raised.
 	unresolvedSettled = "nothing was raised: the message is already settled, so it needs nothing more; nothing more to do."
+	// unresolvedYours: a message whose session the chief may judge. Fitting no
+	// session is then an ordinary outcome, and no reason to ask the owner.
+	unresolvedYours = "nothing was raised with your owner: " + messageUnplaced + "."
 )
 
 // arcTagPrefix begins a task tag naming a cairn arc.
@@ -142,10 +146,7 @@ func (x *exactTargets) add(subject, by string) {
 // the owner's online mirrored sessions an exact identifier names (see the
 // banner), pull-request matches first. ctx acts as the owner.
 func (s *Server) exactRouteTargets(ctx context.Context, it routedItem) exactTargets {
-	text := it.msg.Subject + "\n" + it.msg.Body
-	if it.isTask() {
-		text = it.task.Title + "\n" + it.task.Body
-	}
+	text := it.itemText()
 	q := exactQuery{mentions: prroute.Mentions(text), branches: prroute.BranchCandidates(text), repos: textRepos(text),
 		namesPR: namesPullRequest(text)}
 	if it.isTask() {
@@ -359,6 +360,22 @@ func (s *Server) exactRouteSubject(ctx context.Context, chief agents.Agent, it r
 	return focus.Subject{}, toolJSON(out)
 }
 
+// itemText is the words of a task or message: what an exact identifier is read from.
+func (it routedItem) itemText() string {
+	if it.isTask() {
+		return it.task.Title + "\n" + it.task.Body
+	}
+	return it.msg.Subject + "\n" + it.msg.Body
+}
+
+// name is it, for a log line.
+func (it routedItem) name() string {
+	if it.isTask() {
+		return "task " + strconv.FormatInt(it.task.ID, 10)
+	}
+	return "message " + strconv.FormatInt(it.msg.ID, 10)
+}
+
 // routeItemNoun is what it is, for a sentence.
 func routeItemNoun(it routedItem) string {
 	if it.isTask() {
@@ -394,7 +411,8 @@ func unresolvedRouteWhy(x exactTargets) string {
 // on (the unrouted-message sweep) — except a message that needs no answer
 // (messageNeedsNoAnswer: its plugin marked it a status message), which is
 // recorded as a notice filed closed and settled (noteMessage): nothing is left
-// open.
+// open; and except one whose session the chief may judge (chiefJudgedTurn),
+// which raises nothing and stays the chief's (unresolvedYours).
 //
 // It returns the refusal's last sentence, which says what is TRUE now:
 // unresolvedSurfaced only when a card or ask about the item is open to the
@@ -429,6 +447,8 @@ func (s *Server) surfaceUnresolvedRoute(ctx context.Context, chief agents.Agent,
 	var err error
 	if messageNeedsNoAnswer(it.msg) {
 		err = s.noteMessage(octx, it.msg, notedRouteWhere(why))
+	} else if on, jerr := s.chiefJudgedTurn(octx, it.msg); jerr == nil && on {
+		return unresolvedYours
 	} else {
 		question, headline := s.unresolvedRouteQuestion(octx, it.msg, why)
 		err = s.raiseMessageAsk(octx, it.msg, question, headline)

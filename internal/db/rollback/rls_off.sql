@@ -487,6 +487,12 @@ BEGIN
         ALTER TABLE public.push_log DISABLE ROW LEVEL SECURITY;
         ALTER TABLE public.push_log ALTER COLUMN owner_id SET DEFAULT 1;
     END IF;
+    -- 0269 (codex_llm_requests), when this schema has it; same reason as 0011.
+    IF to_regclass('public.codex_llm_requests') IS NOT NULL THEN
+        ALTER TABLE public.codex_llm_requests NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.codex_llm_requests DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.codex_llm_requests ALTER COLUMN owner_id SET DEFAULT 1;
+    END IF;
     -- 0158 (fleet_actions), when this schema has it; same reason as 0011.
     IF to_regclass('public.fleet_actions') IS NOT NULL THEN
         ALTER TABLE public.fleet_actions NO FORCE ROW LEVEL SECURITY;

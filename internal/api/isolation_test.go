@@ -598,6 +598,7 @@ var isolationClasses = map[string]routeClass{
 	"POST /mcp":                             classConnect,
 	"GET /mcp/ready":                        classConnect,
 	"POST /llm/v1/messages":                 classConnect,
+	"POST /llm/v1/responses":                classConnect,
 	// Refused 404 for every caller, before any credential is read.
 	"/llm/": classPublic,
 
@@ -678,6 +679,9 @@ var isolationClasses = map[string]routeClass{
 	// Files tasks on an existing plugin (0167) names A's plugin by id: B's
 	// session must get the ghost's 404 (row-level security).
 	"POST /plugins/{id}/tasks": classParam,
+	// Whether the chief may choose sessions names A's plugin by id: B's session
+	// must get the ghost's 404 (the store's owner filter).
+	"POST /plugins/{id}/chief-judges": classParam,
 	// Threads and Trusted senders (0196) name A's plugin by id: B's session
 	// must get the ghost's 404 (the store's owner filter).
 	"POST /plugins/{id}/threads":         classParam,

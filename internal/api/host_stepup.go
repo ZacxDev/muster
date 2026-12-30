@@ -657,6 +657,8 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 type stepUpCall struct {
 	name, args, what, why, held, log string
 	say                              func(host, label, what, name, args, why string) string
+	// confirm runs a call that is no mirror door tool's (hostDecision.confirm).
+	confirm func(context.Context) string
 }
 
 // fileStepUp files the confirmation card for c's call and keeps the call until it is
@@ -697,7 +699,7 @@ func (s *Server) fileStepUp(ctx context.Context, host string, c toolCaller, call
 		s.logger.Printf("step-up: file a card for %s from %s/%s: %v", name, host, c.asker.MirrorSession, err)
 		return toolErr("%s needs your owner's confirmation on their phone, and the confirmation could not be filed; try again", name)
 	}
-	s.hostDecisions.put(ask.ID, hostDecision{owner: p.UserID, host: host, caller: c, tool: name, args: args, question: ask.Question})
+	s.hostDecisions.put(ask.ID, hostDecision{owner: p.UserID, host: host, caller: c, tool: name, args: args, question: ask.Question, confirm: call.confirm})
 	s.askFiled(ask)
 	s.logger.Printf("step-up: %s from %s/%s waits for card %d (%s)", name, host, c.asker.MirrorSession, ask.ID, call.log)
 	where := "on their phone"
@@ -1039,7 +1041,7 @@ const (
 	routeDestRequest = "request" // the owner's own request: the chief's chat
 	routeDestOneWay  = "one_way" // a one-way route: the chief's chat only
 	routeDestTask    = "task"    // a comment on a task that is not a reference
-	routeDestDecline = "decline" // a task handed back: the owner's own card, nothing on the task
+	routeDestDecline = "decline" // a task or message handed back: the owner's own card or the chief, nothing on the task or to the sender
 )
 
 // routeSpared is routeReplySpared's answer: carded, or which rule spares it.
@@ -1140,9 +1142,10 @@ func (s *Server) routeReplySpared(ctx context.Context, c toolCaller, args string
 		return routeCarded
 	}
 	dest := s.routeReplyInternalDest(ctx, r)
-	if in.Decline && r.IsTask() {
+	if in.Decline && (r.IsTask() || r.MessageID > 0) {
 		// A task handed back reaches only the owner, on their own card, whatever
-		// the task is: no comment, nothing upstream (declineRoute).
+		// the task is: no comment, nothing upstream. A message handed back reaches
+		// only the chief, never its sender (declineRoute).
 		dest = routeDestDecline
 	}
 	if dest == "" {

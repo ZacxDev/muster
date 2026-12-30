@@ -164,6 +164,12 @@ func featureCatalog() []features.Feature {
 			Enable:      []features.Var{is(envChiefSessionRuntimes, "claude-code")},
 			Settings: []string{envChiefSessionsOpenRouter, envChiefSessionsKey, envChiefSessionsDailyUSD,
 				envChiefSessionsSessionUSD, envChiefFallbackModel}},
+		{ID: features.CodexContainers, Name: "Codex containers",
+			PlainName:   "Codex on muster's servers",
+			OneLine:     "Run the chief's chats, officers and agents on Codex, billed by use to an OpenAI key.",
+			Description: "A chat of the admin's chief, an officer on muster's servers and an agent started for a task may run in Codex, on an OpenAI API key that only muster holds.",
+			Enable:      []features.Var{is(envCodexContainers, "1"), v(envCodexOpenAIKey, "OpenAI API key")},
+			Settings:    []string{envCodexDailyUSD, envCodexChatUSD}},
 		{ID: features.ChiefNudges, Kubernetes: true, Name: "Chief stall nudges",
 			PlainName:   "Chief check-ins",
 			OneLine:     "The chief watches for sessions that have gone quiet; your admin can let it nudge them or ask you.",
@@ -627,6 +633,14 @@ func (a *app) featureStatuses(ext api.Extensions, port router.Port) map[string]f
 		st[features.Chief] = on("each user turns it on under Account")
 	}
 	st[features.ChiefSessionRuntimes] = pick(len(ext.SessionRuntimes) > 0, false, "", "", envChiefSessionRuntimes+" is unset")
+	switch {
+	case !c.CodexContainers.On:
+		st[features.CodexContainers] = off(envCodexContainers + " is unset")
+	case ext.ComposeChief == nil && (ext.Provisioner == nil || !c.claudeCodeEnabled()):
+		st[features.CodexContainers] = bad("no chief runs in a container here, so there is nowhere to start Codex; on one of your machines, choose Codex under Account instead")
+	default:
+		st[features.CodexContainers] = on("billed by use to " + envCodexOpenAIKey)
+	}
 	// MUSTER_CHIEF_NUDGES=1 is an explicit ask, so a missing dependency here
 	// IS misconfigured: the chief (an owner with none has nothing decided,
 	// chief_nudge.go) and the stall classifier's key.
@@ -827,7 +841,7 @@ func (c config) redact(s string) string {
 		c.STTURL, c.STTToken, c.S3Endpoint, c.S3Bucket, c.S3AccessKey, c.S3SecretKey, c.UploadSigningKey,
 		c.RouterURL, c.RouterToken, c.ApprovalGateURL, c.ApprovalGateToken, c.VAPIDPublicKey, c.VAPIDPrivateKey,
 		c.VAPIDSubject, c.AgentRuntimeConfig, c.AgentRuntimeInstall, c.AgentAPIURL, c.AgentOpenRouterKey,
-		c.AgentCairnURL, c.AgentCairnToken, c.PublicURL}
+		c.AgentCairnURL, c.AgentCairnToken, c.PublicURL, c.CodexContainers.Key}
 	for _, t := range c.AgentCCTokens {
 		vals = append(vals, t)
 	}

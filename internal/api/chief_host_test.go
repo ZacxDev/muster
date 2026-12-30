@@ -897,7 +897,9 @@ func TestTheMirrorDoorServesTheChiefToolsEndToEnd(t *testing.T) {
 // the mirror door only through hostChiefToolDefs. The record's writers each
 // from their one caller, and the spawn only from the Runs on form.
 func TestTheHostChiefSeamsAreALedger(t *testing.T) {
-	assertCallers(t, ".", "dispatchAgentTool", []string{"agent.go:AgentToolDispatch", "mcp.go:handleMCP", "chief_host.go:hostChiefMirrorTool"})
+	assertCallers(t, ".", "dispatchAgentTool", []string{"agent.go:AgentToolDispatch", "mcp.go:handleMCP", "chief_host.go:hostChiefMirrorTool",
+		// The agent door's call from a Codex chat, at once or once its owner confirmed it.
+		"codex_containers.go:codexTool", "codex_containers.go:codexToolConfirmed"})
 	// And once more from a call the owner confirmed on its card (a chief that asks first).
 	assertCallers(t, ".", "hostChiefMirrorTool", []string{"mirror_mcp.go:handleMirrorMCP", "host_stepup.go:runStepUpTool"})
 	assertCallers(t, ".", "hostChiefToolDefs", []string{"mirror_mcp.go:handleMirrorMCP"})

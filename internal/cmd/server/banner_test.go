@@ -612,6 +612,11 @@ var bannerExempt = map[string]string{
 		"chats may reach their models through the LLM proxy …` at boot, naming the caps (boot is refused without the key or a " +
 		"database, so that is the one ON line); unset, every request carrying X-Muster-Chief-Session is refused 400 and " +
 		"nothing else changes, nothing new to announce; the Features page lists it under Chief session runtimes",
+	envCodexContainers: "set to 1, api.EnableCodexContainers logs `codex containers: ON, …`; anything but 1 with a setting of its own is refused at boot",
+	envCodexOpenAIKey:  "a secret, never printed; named on the `codex containers: ON` line, and refused at boot without MUSTER_CODEX_CONTAINERS=1",
+	envCodexDailyUSD:   "printed with its value on the `codex containers: ON` line; refused at boot without MUSTER_CODEX_CONTAINERS=1",
+	envCodexChatUSD: "printed on the `codex containers: ON` line in both its states (its value, or `no limit on one chat`); refused at boot " +
+		"without MUSTER_CODEX_CONTAINERS=1",
 	envChiefSessionsKey: "a secret, never printed; named on the `chief sessions:` ON line, and refused at boot without " +
 		"MUSTER_CHIEF_SESSIONS_OPENROUTER=1 or when it equals MUSTER_AGENT_OPENROUTER_KEY",
 	envChiefSessionsDailyUSD: "printed with its value on the `chief sessions:` ON line; refused at boot without " +

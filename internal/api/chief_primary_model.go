@@ -335,6 +335,10 @@ func (s *Server) handleChiefPrimaryModel(w http.ResponseWriter, r *http.Request)
 	}
 	ctx := r.Context()
 	runtime := strings.TrimSpace(r.FormValue("runtime"))
+	if runtime == agents.SessionRuntimeCodex {
+		http.Error(w, errMakePrimaryCodex.Error(), http.StatusBadRequest)
+		return
+	}
 	model, err := s.sideChatModel(ctx, a, runtime, r.FormValue("model"))
 	if err != nil {
 		http.Error(w, err.Error(), http.StatusBadRequest)

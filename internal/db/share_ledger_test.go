@@ -192,6 +192,9 @@ var personalOwned = []string{
 	// 0255: the record of each push sent to a person; only that person's
 	// principal marks it opened (the send and the retention prune are System).
 	"push_log",
+	// 0269: what the Codex in the owner's containers spends on muster's OpenAI
+	// key; only the owner's principal (the LLM proxy, as the agent's owner) writes it.
+	"codex_llm_requests",
 	// 0211: a mirrored session's share links; only the session's owner makes,
 	// lists and revokes them (a team's session is not shared this way).
 	"session_shares",

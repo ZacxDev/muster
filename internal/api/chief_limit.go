@@ -385,7 +385,7 @@ func (s *Server) handleChiefFallback(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "this deployment's store has no fallback chats", http.StatusNotImplemented)
 		return
 	}
-	if src.Runtime == agents.SessionRuntimeOpencode {
+	if !agents.OnClaude(src.Runtime) {
 		http.Error(w, errFallbackNotClaude.Error(), http.StatusConflict)
 		return
 	}
@@ -531,10 +531,10 @@ func (s *Server) claudeUsableFor(ctx context.Context, a agents.Agent) bool {
 }
 
 // chatLogNeedsBar reports whether a chat-log refetch of sess, holding msgs,
-// draws a card that reads the chat's bar: an OpenRouter chat (the Switch back
-// offer, the budget card), or a usage-limit or budget card in the log.
+// draws a card that reads the chat's bar: an OpenRouter or Codex chat (the Switch
+// back offer, the budget card), or a usage-limit or budget card in the log.
 func chatLogNeedsBar(sess agents.ChatSession, msgs []agents.ChatMessage) bool {
-	if sess.Runtime == agents.SessionRuntimeOpencode {
+	if !agents.OnClaude(sess.Runtime) {
 		return true
 	}
 	for _, m := range msgs {
