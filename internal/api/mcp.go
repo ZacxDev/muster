@@ -258,6 +258,10 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 			return s.MCPToolDefsFor(lctx, a)
 		},
 		call: func(ctx context.Context, name, args string) string {
+			// Which of the agent's running turns it is made in, when it says.
+			if key := s.turnSessions.named(a.ID, r.Header.Get(agents.HeaderCCLane), ocSession); key != "" {
+				ctx = withTurnSession(ctx, key)
+			}
 			// 🔴 A CALL NAMING A CHAT SESSION IS THAT LANE'S ONLY WITH ITS
 			// SECRET (verifyChatLaneCall); without it the call is refused,
 			// never run as the lane nor as the primary.

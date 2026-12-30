@@ -169,6 +169,11 @@ const (
 	// headerCCMCPSession and written into its MCP config, so its calls prove
 	// they are the lane's (internal/agents HeaderCCLaneSecret).
 	headerCCLaneSecret = "X-Muster-CC-Lane-Secret"
+	// headerCCLane: a CLI's lane on its MCP requests to muster, "" for the
+	// original CLI (muster's agents.HeaderCCLane): laneRef in the MCP config,
+	// which the CLI expands from its CCD_LANE.
+	headerCCLane = "X-Muster-CC-Lane"
+	laneRef      = "${CCD_LANE:-}"
 	// headerCCPinned: "1" pins the lane — the chief's PRIMARY chat (see "THE
 	// PINNED LANE" above). Read only on a turn that names a session.
 	headerCCPinned = "X-Muster-CC-Pinned"

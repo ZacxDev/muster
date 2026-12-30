@@ -335,7 +335,7 @@ func TestTheMCPConfigNamesTheCLIStart(t *testing.T) {
 	st := map[string]any{}
 	seedMCP(st, "http://muster.invalid:8106", "tok")
 	h := st["mcpServers"].(map[string]any)["muster"].(map[string]any)["headers"].(map[string]any)
-	if h["X-Muster-CC-Start"] != "${CCD_CLI_START:-}" {
+	if h["X-Muster-CC-Start"] != "${CCD_CLI_START:-}" || h["X-Muster-CC-Lane"] != "${CCD_LANE:-}" {
 		t.Fatalf("headers %v", h)
 	}
 	cfg := t.TempDir()
@@ -346,7 +346,7 @@ func TestTheMCPConfigNamesTheCLIStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if h := oc["muster"].(map[string]any)["headers"].(map[string]any); h["X-Muster-CC-Start"] != nil || h["X-Muster-Token"] != "tok" {
+	if h := oc["muster"].(map[string]any)["headers"].(map[string]any); h["X-Muster-CC-Start"] != nil || h["X-Muster-CC-Lane"] != nil || h["X-Muster-Token"] != "tok" {
 		t.Errorf("opencode's muster headers %v", h)
 	}
 }

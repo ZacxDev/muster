@@ -6,6 +6,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/chiefusage"
 )
 
@@ -14,9 +15,10 @@ import (
 //
 // Two doors reach a tool call: an in-process turn's dispatch, whose ctx is the
 // turn's own (withTurnSession), and a claude-code chief's CLI calling /mcp on a
-// request of its own, which carries no session — for that one, the session of
-// the turn muster is running for the agent at that moment (turnSessions, set
-// by chatTurn for the turn's whole run).
+// request of its own — for that one, the running turn the request names
+// (turnSessionRegistry.named: its CLI's lane), or, when it names none, the
+// session of the turn muster is running for the agent at that moment
+// (turnSessions, set by chatTurn for the turn's whole run).
 
 type turnSessionKey struct{}
 
@@ -63,6 +65,24 @@ func (r *turnSessionRegistry) open(agent int64) []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]string(nil), r.runs[agent]...)
+}
+
+// named is the session of agent's RUNNING turn a tool call names itself as
+// made in: by its CLI's lane (agents.HeaderCCLane), or by its opencode session
+// (agents.HeaderOCSession, the key itself); "" for none.
+//
+// 🔴 WHY: with two chats' turns running, "the latest begun" (current) is the
+// other chat's as often as not, and an ask stamped with it is drawn in a chat
+// it is not about, its answer delivered there too. It only chooses AMONG the
+// turns muster is running for this agent now, so a call cannot name a chat no
+// turn runs in.
+func (r *turnSessionRegistry) named(agent int64, lane, ocSession string) string {
+	for _, k := range r.open(agent) {
+		if (lane != "" && agents.CCLaneID(k) == lane) || (ocSession != "" && k == ocSession) {
+			return k
+		}
+	}
+	return ""
 }
 
 func (r *turnSessionRegistry) current(agent int64) string {

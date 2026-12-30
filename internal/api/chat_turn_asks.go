@@ -38,8 +38,7 @@ import (
 // "working…" re-fetches the log right then (on the page that sent the
 // message, at its socket's "done": agentChatScript's owed refetch). A render
 // in that gap drew the ask nowhere in view: not at the end (no turn counted),
-// not at its call (not stored), only in the pin at the top of the chat — and
-// a re-read of the slot emptied it. A chief on the gateway route asks in the
+// not at its call (not stored) — and a re-read of the slot emptied it. A chief on the gateway route asks in the
 // middle of its turn and goes on working, and its turn's rows are written in
 // one burst when the turn ends, so every one of its questions is exposed to
 // that gap (whether a render lands in it is timing). Now the ask is in the slot from the moment it is filed until the row
@@ -68,7 +67,33 @@ func (s *Server) chatTurnAsks(ctx context.Context, session agents.ChatSession, l
 	if s.ext.Attention == nil || session.AgentID <= 0 || session.ID <= 0 {
 		return nil
 	}
-	return s.turnAsksFrom(ctx, session, lines, full, placed, chief, back, s.sessionAsks(ctx, attention.SessionAsksQuery{AgentID: session.AgentID}))
+	return s.turnAsksFrom(ctx, session, lines, full, placed, chief, back, s.chatAsks(ctx, session, chief))
+}
+
+// chatAsks is the asks session's chat may draw at its end: its agent's own
+// (sessionAsks) and, in the chief's chat, every OPEN one asked in this chat
+// that list leaves out (chiefHeldAsk) — muster's slots card raised by a call
+// here, and in a team chief's chat an ask filed under another member.
+func (s *Server) chatAsks(ctx context.Context, session agents.ChatSession, chief bool) []attention.Ask {
+	asks := s.sessionAsks(ctx, attention.SessionAsksQuery{AgentID: session.AgentID})
+	if !chief {
+		return asks
+	}
+	open, err := s.ext.Attention.Open(ctx)
+	if err != nil {
+		s.logger.Printf("chief chat: the open asks of session %d: %v", session.ID, err)
+		return asks
+	}
+	have := map[int64]bool{}
+	for _, a := range asks {
+		have[a.ID] = true
+	}
+	for _, a := range open {
+		if !have[a.ID] && chiefHeldAsk(a, session, nil) {
+			asks = append(asks, a)
+		}
+	}
+	return asks
 }
 
 // turnAsksFrom is chatTurnAsks over asks, the agent's session asks already
@@ -90,8 +115,8 @@ func (s *Server) turnAsksFrom(ctx context.Context, session agents.ChatSession, l
 	// An ask stamped with no chat (a dispatched agent's attention_ask) is its
 	// agent's LATEST chat's — the one its running turn is in. Read only when
 	// such an ask is there to draw. Never the chief's: it stamps every
-	// question it asks in a chat, and one it did not is its pin's
-	// (chiefPinnedAsks), in every chat.
+	// question it asks in a chat, and one it did not was asked in none, so no
+	// chat of its draws it (chief_chat_asks.go).
 	if unstamped && (chief || s.latestSessionIDs(ctx, []int64{session.AgentID})[session.AgentID] != session.ID) {
 		kept := mine[:0]
 		for _, a := range mine {
@@ -129,16 +154,18 @@ func (s *Server) turnAsksFrom(ctx context.Context, session agents.ChatSession, l
 
 // chiefHeldAsk reports whether a is an ask the chief's chat (session) keeps
 // at its end until it is answered: OPEN, a question the chief raised (never
-// one put to it, nor a notice), stamped with THIS chat, and drawn at no call
-// here (placed) — whenever it was filed.
+// one put to it, nor a notice) or the slots card a call here had muster raise,
+// stamped with THIS chat, and drawn at no call here (placed) — whenever it was
+// filed: a call that has scrolled out of the window the chat draws is one no
+// call draws.
 //
 // 🔴 A CARD RAISED BY A CALL WHOSE RESULT IS STORED EMPTY HAS NO CALL TO BE
 // DRAWN UNDER. The cards the chief's calls raise (agent_dispatch's held start
 // and its approval, a call invite, a page share …: chiefRaiseKeys) are found
 // by the id their result names; a gateway-route chief's results are stored
-// empty, so its call drew none, and once its turn was stored the card was the
-// pin's alone, at the top of the chat, out of view: a "Start this agent?"
-// approval the owner never saw in the chat that asked it. So an open ask of
+// empty, so its call drew none, and once its turn was stored the card was in
+// view nowhere in the chat: a "Start this agent?" approval the owner never saw
+// in the chat that asked it. So an open ask of
 // this chat that no call draws stays in the slot at the end until it closes;
 // one its call draws (a claude-code chief's result names it) is placed, and
 // drawn there only.
@@ -147,13 +174,13 @@ func (s *Server) turnAsksFrom(ctx context.Context, session agents.ChatSession, l
 // chat it was asked in: ask_owner (plain or proposing), attention_ask, and
 // through raiseCard agent_dispatch's held start and approval, call_invite and
 // the proposals (succession, end session, routing rule); page_share_request
-// and task_route_attention through chiefAskedSession. Not for muster's OWN
-// cards for the chief (the slots card, a host step-up confirmation): their
-// asker is muster, and they are drawn at a call whose result names them, or
-// pinned.
+// and task_route_attention through chiefAskedSession. And for the slots card
+// (raiseChiefSlotsCard), muster's own, stamped with the chat whose call had it
+// raised. Not for a host step-up confirmation: it is drawn at the call whose
+// result names it.
 func chiefHeldAsk(a attention.Ask, session agents.ChatSession, placed map[int64]bool) bool {
-	return a.ID > 0 && a.Status == attention.Open && !placed[a.ID] && a.Asker.AgentID > 0 &&
-		a.Asker.AgentID == session.AgentID && a.Kind == attention.KindAsk && !a.ToChief &&
+	raised := a.Asker.AgentID > 0 && a.Asker.AgentID == session.AgentID && a.Kind == attention.KindAsk && !a.ToChief
+	return a.ID > 0 && a.Status == attention.Open && !placed[a.ID] && (raised || a.ChiefSlots) &&
 		session.SessionKey != "" && a.AskedSession == session.SessionKey
 }
 
@@ -222,7 +249,7 @@ func (s *Server) serveChatTurnAsks(w http.ResponseWriter, r *http.Request, a age
 		return
 	}
 	chief := s.isChiefAgent(ctx, a)
-	asks := s.sessionAsks(ctx, attention.SessionAsksQuery{AgentID: session.AgentID})
+	asks := s.chatAsks(ctx, session, chief)
 	// The chief's chat keeps an open ask of it at its end until a call draws
 	// it (chiefHeldAsk), so when one is open its slot must know every call the
 	// log draws: it reads the log's own window and places the asks as the log

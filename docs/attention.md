@@ -1056,15 +1056,6 @@ where it was asked, so you can answer it without leaving the chat:
   card, muster's own card for it), and only your own. Such a card is a short
   summary — the question's first line, its options — with **Details**, the
   ask's own page, where the proposal, the brief or the page is shown whole;
-- **pinned at the top of every chief chat**, the primary and each side chat,
-  under **Open asks**: every ask of the chief's still open that no call in
-  THAT chat draws, whichever chat raised it — the primary, another side chat
-  (open or archived), an earlier primary a fresh primary replaced, no chat (a
-  task's card, a page share, an ask the chief raised with `attention_ask`), or
-  muster for it with no call (the slots card). An ask drawn under its call in
-  one chat is pinned in the others; answered in any of them it closes in all,
-  and a second answer is refused. A pinned card leaves the group as soon as it
-  is answered, dismissed or expires;
 - **a dispatched agent's chat (and the chief's, [chief.md](chief.md#asks-in-the-chiefs-chat)), until the turn that asked is stored**: a
   turn's rows are stored when it ends, so until then there is no call to draw
   the card under, and an agent waiting on your answer is in exactly that turn.
@@ -1072,12 +1063,19 @@ where it was asked, so you can answer it without leaving the chat:
   chat, open or answered (with the answer), your own only, in the agent's
   latest chat. That group re-reads itself whenever the ask queue changes, even
   while the turn streams. Once the turn is stored the card is under its call
-  instead;
+  instead. In the chief's chat an open ask raised in that chat also stays there
+  whenever no call drawn there draws it (its call has scrolled out);
 - **a mirrored session's Rendered view**: under its `attention_ask` call, drawn
   whole as the call's result arrives (nothing on screen moves when it
   appears);
 - **an officer's Chat tab**, where the officer asked;
 - **the chief's reply** naming an ask ([above](#asks-the-chief-names)).
+
+**Only in its own chat.** An ask is never drawn in a chat it was not raised in,
+the chief's primary included (only a reply that names it draws it there). One
+raised in another chat or in none, such as muster's own task triage, a plugin
+message, an officer's hand-off or the slots card of an automatic start, is
+reached here: on this view, in its count, and by its notification.
 
 It is one card everywhere: the question, who asked, how long ago and its state
 (**open**, **answered**, **expired** or **cancelled**). An open one you may

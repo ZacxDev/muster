@@ -437,3 +437,22 @@ reports what happened to each one.
 
 Every id in it is a task number people cite. Renaming the table would be a data
 migration that buys only a word.
+
+## A chief chat shows its own asks
+
+For a while every chief chat pinned every open ask of the chief's at its top.
+The reason was real: the chief's page opens on the chat viewed last, and a card
+drawn only where it was raised could be out of sight. The result was worse. The
+first message of a brand-new chat brought a stack of cards about unrelated work
+into it, and a conversation about one thing opened on questions about ten
+others.
+
+The owner's decision: asks that are not about what is going on in this chat do
+not belong in it. They reach the owner through the queue and the notifications
+that already exist. So a chief chat draws an ask only when a call in that same
+chat raised it (or a reply in it names the ask), and there is no second list,
+no new surface and no extra notification to make up for the pin: the Asks page
+lists every open ask, its badge counts them, and each was notified when it was
+filed. `TestAChiefChatDrawsOnlyTheAsksRaisedInIt` and
+`TestEveryAskOutsideItsChatIsInTheAsksQueue` hold the two halves together: an
+ask that leaves the chats must be in the queue.

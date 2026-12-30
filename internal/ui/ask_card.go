@@ -24,8 +24,6 @@ import (
 //     attention_ask call that raised it (internal/api askCardsForChat), and
 //     under every other call that raised one (a call invite, a task's card, a
 //     proposal, a page share, a held start: internal/api chiefRaisedCards);
-//   - the pinned "Open asks" group of every chief chat, primary and side
-//     (askPinGroup: the chief's asks still open that no call there draws);
 //   - a mirrored session's Rendered view, under its attention_ask call
 //     (MirrorTranscript.AskCard, internal/api mirrorAskCard);
 //   - an officer's Chat tab, where the officer asked (officer_chat_asks.go);
@@ -227,76 +225,6 @@ const AskCardInChatAttr = "data-ask-card-in-chat"
 // fresh sign-in (AskCard.StepUpWhy), its value the dialog's sentence.
 const AskCardStepUpAttr = "data-ask-card-step-up-why"
 
-// AskPinHeading is the heading of the chief's chat's pinned group
-// (AgentDetailView.PinnedAsks), the same in every chief chat. It names what
-// the cards ARE, not where they came from: a pin holds asks raised in this
-// chat (a call out of the drawn window), in another chat (live or archived)
-// and in none (a task's card, the slots card), so "from earlier chats" or
-// "from other chats" would be false of some card in it.
-const AskPinHeading = "Open asks"
-
-// askPinGroup is the chief's still-open asks no call in this chat draws
-// (AgentDetailView.PinnedAsks), drawn first in the log under AskPinHeading;
-// nothing for none. A card that closes leaves it (askCardJS drops it; the
-// next draw of the log no longer lists it).
-//
-// 🔴 FOLDED IN A NEW CHAT (folded: the chat has nothing in it yet). A new
-// chat opened on a screen of other chats' asks — each with its options and a
-// box and Send of its own, a second composer above the real one — before
-// anything of the new chat's own. There the group is ONE LINE, "N open asks ›"
-// (AskPinFoldedWords), a <details> that opens to the same cards; the cards'
-// controls are not drawn open until it is. Once the chat has a message the
-// group is drawn open, as before.
-func askPinGroup(cards []AskCard, folded bool) g.Node {
-	if len(cards) == 0 {
-		return nil
-	}
-	var b strings.Builder
-	for _, c := range cards {
-		b.WriteString(AskCardRow(c, ""))
-	}
-	if folded {
-		n := len(cards)
-		return g.El("details", g.Attr("data-ask-pin", ""), g.Attr(askPinFoldedAttr, ""), g.Attr("aria-label", AskPinHeading),
-			Class("group/pin w-full min-w-0 rounded-xl ring-1 ring-inset ring-line"),
-			g.El("summary", Class("press flex min-h-[44px] cursor-pointer list-none items-center gap-1.5 rounded-xl px-3 text-sm font-medium text-fg2 transition hover:bg-s2 hover:text-fg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus [&::-webkit-details-marker]:hidden"),
-				// The words for one and for more ride with the count, so the
-				// script that recounts (askCardJS) says them as this does.
-				Span(g.Attr(askPinCountAttr, strconv.Itoa(n)), g.Attr(askPinOneAttr, askPinOne),
-					g.Attr(askPinManyAttr, askPinMany), g.Text(AskPinFoldedWords(n))),
-				Span(g.Attr("aria-hidden", "true"), Class("text-muted transition group-open/pin:rotate-90"), g.Text("›"))),
-			Div(Class("flex flex-col gap-2 p-2 pt-0"), g.Raw(b.String())))
-	}
-	return Section(g.Attr("data-ask-pin", ""), g.Attr("aria-label", AskPinHeading),
-		Class("flex w-full min-w-0 flex-col gap-2 rounded-xl p-2 ring-1 ring-inset ring-line"),
-		H2(Class("text-xs font-semibold text-fg2"), g.Text(AskPinHeading)),
-		g.Raw(b.String()))
-}
-
-// The folded group's marks: askPinFoldedAttr on the <details>, askPinCountAttr
-// on its line's words, valued with the count (askCardJS keeps both current as
-// cards leave).
-const (
-	askPinFoldedAttr = "data-ask-pin-folded"
-	askPinCountAttr  = "data-ask-pin-count"
-	// askPinOneAttr and askPinManyAttr carry AskPinFoldedWords' two forms
-	// (askPinMany with askPinCountSlot for the count) for askCardJS.
-	askPinOneAttr  = "data-ask-pin-one"
-	askPinManyAttr = "data-ask-pin-many"
-	// The two forms.
-	askPinOne       = "1 open ask"
-	askPinCountSlot = "{n}"
-	askPinMany      = askPinCountSlot + " open asks"
-)
-
-// AskPinFoldedWords is the folded group's line for n asks.
-func AskPinFoldedWords(n int) string {
-	if n == 1 {
-		return askPinOne
-	}
-	return strings.Replace(askPinMany, askPinCountSlot, strconv.Itoa(n), 1)
-}
-
 // AskCardStaleWords is what an InChat card says when the ask it answers is no
 // longer open by the time it is tapped: nothing was sent (agentChatScript).
 const AskCardStaleWords = "This question is no longer open, so nothing was sent."
@@ -316,13 +244,13 @@ func AskCardRowID(id int64) string { return "ask-card-" + strconv.FormatInt(id, 
 // AskInChatHref is chat (a chat's page) opened at ask id's card: its fragment
 // is the card row's id (AskCardRowID), which the chat's first layout
 // (agentChatScript __cgLayoutLog) scrolls to wherever the chat draws that ask
-// — at its call, as the chief's question card, at the end of a turn still
-// running, or among the pinned "Open asks" — instead of the chat's end.
+// — at its call, as the chief's question card, or below the last message —
+// instead of the chat's end.
 func AskInChatHref(chat string, id int64) string { return chat + "#" + AskCardRowID(id) }
 
 // askInChatAnchorJS is the chat's element drawing the ask a location's
 // fragment names (AskInChatHref), null for none: a card row (data-ask-card-row,
-// at its call, at a turn's end or pinned) or the chief's question card
+// at its call or at the chat's end) or the chief's question card
 // (data-owner-ask-id). Expects `log` (the chat log) in scope.
 const askInChatAnchorJS = `(function () {
       var m = /^#ask-card-([1-9][0-9]{0,18})$/.exec(location.hash || '');
@@ -576,22 +504,6 @@ var askCardJS = `(function () {
       var ref = old.getAttribute('data-ask-card-form-ref');
       var f = ref && document.getElementById(ref);
       if (f) f.remove();
-      // A pinned card (the chief's "Open asks", in every chief chat) leaves
-      // the pin once it is no longer open, and the pin with its last card.
-      var pin = old.closest && old.closest('[data-ask-pin]');
-      if (pin && fresh.getAttribute('data-ask-card') !== '` + AskCardOpen + `') {
-        var row = old.closest('[data-ask-card-row]');
-        if (row) row.remove(); else old.remove();
-        if (!pin.querySelector('[data-ask-card-row]')) { pin.remove(); continue; }
-        // A folded pin's line counts what is left (AskPinFoldedWords).
-        var cnt = pin.querySelector('[` + askPinCountAttr + `]');
-        if (cnt) {
-          var left = pin.querySelectorAll('[data-ask-card-row]').length;
-          cnt.setAttribute('` + askPinCountAttr + `', String(left));
-          cnt.textContent = left === 1 ? cnt.getAttribute('` + askPinOneAttr + `') : String(cnt.getAttribute('` + askPinManyAttr + `')).replace('` + askPinCountSlot + `', String(left));
-        }
-        continue;
-      }
       var copy = fresh.cloneNode(true);
       old.replaceWith(copy);
       var nf = fresh.getAttribute('data-ask-card-form-ref');

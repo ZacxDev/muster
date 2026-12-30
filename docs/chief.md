@@ -887,27 +887,27 @@ page's own dialog, and sends your answer once you confirm. The chief's plain
 is sent as your next message, as before. A card whose answer starts something
 (a held start, a proposal, a rule, a page share, a proposed route) is never
 answered by a chat message: a line naming it settles nothing, and a held start
-whose call is older than the newest 32 the chat draws cards for is pinned
-instead (below), still answered through the route.
+whose call is older than the newest 32 the chat draws cards for is drawn at the
+end of the chat instead, still answered through the route.
 
 **A team's chief.** In a team chief's chat its cards are drawn for every
 member of the team: an operator or a manager answers them there, a viewer
 reads them, as on the Asks page.
 
-**Open asks in every chat.** The chief's page opens on the chat you viewed
-last, and a fresh primary ([automatic primary
-rollover](#automatic-primary-rollover)) replaces the chat its cards were drawn
-in, so a card drawn only where it was raised could be out of sight. So every
-chief chat, the primary and each side chat alike, pins at its top under
-**Open asks** every ask of the chief's still open that no call in THAT chat
-draws (in a chat with nothing in it yet, folded to one line, **N open asks ›**,
-which opens to the cards), whichever chat raised it: the primary, another side chat (open or
-archived), an earlier primary, no chat at all (a task's card, a page share),
-or muster for the chief with no call (the slots card). An ask drawn under its
-call in one chat is pinned in each of the others. Answer it in any of them:
-it closes in all of them at once, and leaves every pin; a second answer, from
-a card drawn before the first, is refused. It also leaves the group once it
-is dismissed or expires.
+**A chat shows its own asks, and no others.** A card is drawn in the chat whose
+call raised it: under that call, or at the end of that chat while it is open and
+no call drawn there draws it (the turn is still running, or the call has
+scrolled out of what the chat draws). An ask from anywhere else is not drawn in
+it, in the primary as in a side chat: one from another chat (open, archived or
+an earlier primary), one asked in no chat (muster's own task triage, a plugin
+message, an officer's hand-off, a task's card), and the slots card when another
+chat or an automatic start raised it. Those wait on the [Asks](attention.md)
+page, count in its badge and send their notification, as every ask does,
+the chat's own included. The one exception is an ask the chief names in a reply
+([the marker](attention.md#asks-the-chief-names)): it is drawn there. Answered in
+either place, an ask closes in both, and a second answer, from a card drawn
+before the first, is refused.
+([Why](decisions.md#a-chief-chat-shows-its-own-asks).)
 
 **A session the chief names in a question.** The chief names a session in an
 ask the way it does in a reply, `[[session:<id>]]`, and the card draws it as
@@ -979,16 +979,16 @@ results are stored empty, so they name no card) stays at the end of the chat
 that asked while it is open,
 the same card its call would draw (its answer, and its "Confirm it's you",
 go through the ask's own answer route), and leaves once it is answered. A
-chief whose result names the card has it under its call only. Muster's own
-cards for the chief (the slots card, a host step-up confirmation) are drawn
-under a call whose result names them, or pinned. A stored `ask_owner`
+chief whose result names the card has it under its call only. The slots card
+is kept the same way in the chat whose call had it raised; a host step-up
+confirmation is drawn under the call whose result names it. A stored `ask_owner`
 call whose arguments carry a field the tool does not take (an opencode
 runtime records what its model wrote; its client sends the tool only the
 fields it declares) is still drawn as its question card.
 
 **Opening a notification.** The notification of a question a chief chat
 asked opens that chat, scrolled to its card (wherever the chat draws it: at
-its call, at its end, or pinned), on the phone and the desktop alike. When
+its call, or at its end), on the phone and the desktop alike. When
 the card cannot be placed there (the chat is gone), it opens the ask's page,
 as every other ask's notification does (a dispatched agent's, a mirrored
 session's).
@@ -2766,10 +2766,10 @@ nothing more happens. **Fresh primary** does the same with the chat it was
 drawn for: tapped on a page that still shows a replaced primary, it answers
 "the primary chat changed since it was read" and changes nothing.
 
-**Its open cards follow you.** An ask the old primary raised that is still
-open is pinned at the top of the new one, under **Open asks**, answerable
-there ([asks in the chief's chat](#asks-in-the-chiefs-chat)), as it is in
-every other chat of the chief's.
+**Its open cards wait on the Asks page.** An ask the old primary raised that is
+still open is not carried into the new one: it is on the [Asks](attention.md)
+page, counted in its badge, and still in the old chat
+([asks in the chief's chat](#asks-in-the-chiefs-chat)).
 
 **A line typed into the old chat is not sent there.** A page left open on the
 old primary still has its message box; a line sent from it is refused with

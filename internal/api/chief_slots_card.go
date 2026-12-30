@@ -154,7 +154,8 @@ func (s *Server) raiseChiefSlotsCard(ctx context.Context, b plugins.ChiefBudget)
 	}
 	ids := recordedSlots(b)
 	a, err := s.ext.Attention.Create(ctx, attention.New{Asker: attention.Asker{System: true, Label: chiefSlotsLabel},
-		Question: chiefSlotsQuestion(b), Notice: true, ChiefSlots: true, ChiefSlotsAgents: ids, Timeout: chiefSlotsTimeout})
+		Question: chiefSlotsQuestion(b), Notice: true, ChiefSlots: true, ChiefSlotsAgents: ids, Timeout: chiefSlotsTimeout,
+		AskedSession: s.slotsAskedSession(ctx)})
 	switch {
 	case err == nil:
 		s.attentionNotify(a.Owner, s.askPushItem(s.attentionPrincipal(context.Background(), a.Owner), a))
@@ -177,6 +178,21 @@ func (s *Server) raiseChiefSlotsCard(ctx context.Context, b plugins.ChiefBudget)
 		return open, false, nil
 	}
 	return attention.Ask{}, false, err
+}
+
+// slotsAskedSession is the chief chat whose call has the slots card raised in
+// ctx, "" for none (an auto-start, a session's own dispatch request): that
+// chat draws the card while it is open, whatever became of the call
+// (chiefHeldAsk). A card reused by a later call keeps the chat it was first
+// raised in, and is drawn at the later call too.
+func (s *Server) slotsAskedSession(ctx context.Context) string {
+	if k, _ := ctx.Value(turnSessionKey{}).(string); k != "" {
+		return k
+	}
+	if a, ok := agentFromContext(ctx); ok {
+		return s.chiefAskedSession(ctx, a.ID)
+	}
+	return ""
 }
 
 // chiefSlotsAdder is the attention store's refresh of an open slots card
@@ -282,7 +298,7 @@ type chiefSlotsView struct {
 	// unread: the budget could not be read; the card says so, with no rows.
 	unread bool
 	// back is where a Stop lands: the ask's page, the Asks feed, or the
-	// chief's chat the card is pinned in (chiefSlotsBackChat: chat, its page).
+	// chief's chat the card is drawn in (chiefSlotsBackChat: chat, its page).
 	back string
 	chat string
 	// now is when it was read: the rows' ages are drawn from it.

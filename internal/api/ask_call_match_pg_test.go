@@ -244,7 +244,7 @@ func TestAHeldDispatchCardIsNeverAQuestionsCard(t *testing.T) {
 // added a field of its own ("context", attention_ask's) had its question
 // filed while the stored call kept the extra field. The chat must draw that
 // call as the chief's question card, bound to the card it filed (so it is
-// answered in the chat and never pinned as an unplaced ask). RED at
+// answered in the chat and never drawn again at its end). RED at
 // origin/main: the strict reading drew a plain tool row bound to nothing.
 func TestAStoredQuestionWithAFieldTheToolNeverReceivedIsStillItsCard(t *testing.T) {
 	f := newMatchFixture(t)
@@ -259,9 +259,9 @@ func TestAStoredQuestionWithAFieldTheToolNeverReceivedIsStillItsCard(t *testing.
 	if !ui.OwnerAskCardsDrawn(v.Messages)["c_build"] {
 		t.Error("the chat does not draw the call as the chief's question card")
 	}
-	for _, c := range v.PinnedAsks {
+	for _, c := range v.TurnAsks {
 		if c.ID == a {
-			t.Errorf("ask %d is pinned as unplaced, though its call draws it", a)
+			t.Errorf("ask %d is at the chat's end too, though its call draws it", a)
 		}
 	}
 	// The tool itself still refuses a field it does not take.
