@@ -375,6 +375,9 @@ services:
       # fleet_list's fleet fields (docs/chief.md#fleet-digest). Off by
       # default; its states come from session state, above.
       MUSTER_FLEET_DIGEST: ${MUSTER_FLEET_DIGEST:-}
+      # Managed sessions: a prompt you save for a session, which the chief sends
+      # when it goes quiet (docs/features.md#managed-sessions). Off by default.
+      MUSTER_MANAGED_SESSIONS: ${MUSTER_MANAGED_SESSIONS:-}
 
       # The chief's Cairn arc read: session_arc and an arc block in
       # session_context, and session_cairn_search over a session's entries,

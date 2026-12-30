@@ -66,7 +66,7 @@ func newRLSFixture(t *testing.T, name string) *rlsFixture {
 // by 0007's default (the principal's muster.uid) and, for children, by the
 // composite foreign keys. tag keeps names unique.
 func writeEveryOwnedTable(ctx context.Context, pool *pgxpool.Pool, tag string) error {
-	var note, agent, session, plugin, message, device, page, link, contact, hostJob, contentSet, previewChat int64
+	var note, agent, session, plugin, message, device, page, link, contact, hostJob, contentSet, previewChat, managedSession int64
 	var templateSet, template, templateDraft int64
 	steps := []struct {
 		sql  string
@@ -144,6 +144,8 @@ func writeEveryOwnedTable(ctx context.Context, pool *pgxpool.Pool, tag string) e
 		{`INSERT INTO host_jobs (host, name, cron, command, timeout_s, reported_at) VALUES ('host-a', 'smoke-' || lower($1), '0 6 * * *', '{/bin/true}', 60, now()) RETURNING id`, func() []any { return []any{tag} }, &hostJob},
 		{`INSERT INTO host_job_runs (job_id, host, job, trigger, status, timeout_s, fired_at) VALUES ($1, 'host-a', 'smoke', 'cron', 'ok', 60, now())`, func() []any { return []any{hostJob} }, nil},
 		{`INSERT INTO officer_auto_restarts (officer, day, instance, restarts) VALUES ('draft:example-' || lower($1), current_date, 'officer-example-1', 1)`, func() []any { return []any{tag} }, nil},
+		{`INSERT INTO managed_sessions (session_key, mirror_host, mirror_session, prompt, gap_minutes, daily_limit, time_zone, authorized_at) VALUES ('sess-' || lower($1), 'host-a', 'main', 'keep going', 120, 6, 'UTC', now()) RETURNING id`, func() []any { return []any{tag} }, &managedSession},
+		{`INSERT INTO managed_rounds (managed_id, rev, run, streak_key, decision, outcome) VALUES ($1, 1, 1, 'since:1', 'wait', 'waited')`, func() []any { return []any{managedSession} }, nil},
 		{`INSERT INTO session_wakes (kind, page_id, response_count, mirror_host, mirror_session) VALUES ('page_responses', abs(hashtext($1))::bigint + 1, 1, 'host-a', 'sess-' || lower($1))`, func() []any { return []any{tag} }, nil},
 		{`INSERT INTO plugin_message_handling (plugin_message_id, handler) VALUES ($1, 'chief')`, func() []any { return []any{message} }, nil},
 		{`INSERT INTO plugin_reply_drafts (message_id, agent_id, agent_name, body, expires_at) VALUES ($1, $2, 'a', 'reply', now() + interval '1 day')`, func() []any { return []any{message, agent} }, nil},

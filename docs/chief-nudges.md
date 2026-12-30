@@ -141,7 +141,9 @@ turned on). It considers:
   [Codex's queue](mirroring.md#sending-to-codex));
 - every **dispatched agent** of the owner's.
 
-It never considers an [officer](officers.md) (officers escalate through HQ),
+It never considers a session you asked your chief to
+[keep going](managed-sessions.md), while that is on and not paused: managed
+sessions judge it instead. Nor does it consider an [officer](officers.md) (officers escalate through HQ),
 the chief itself, or another user's agents. An agent's **conversations** are
 judged one by one (those active in the last 24 hours): the one that stalled is
 the one decided about and nudged.

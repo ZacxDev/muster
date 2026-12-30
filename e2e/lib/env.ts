@@ -793,6 +793,9 @@ export const edgeSwipeTermPort = port + 771;
 // link pointed at its session's window again — its own mirror rig's server:
 // +845, clear of the blocks above.
 export const sessionShareRepointPort = port + 845;
+// The managed sessions spec's own server (the mirror plugin and
+// MUSTER_MANAGED_SESSIONS on): keeping a session going from its page.
+export const managedSessionsPort = port + 846;
 // tests/preview-chat.spec.ts: chat inside a preview — its own mirror rig's
 // server (+850, preview chats on), the REAL gateway (+851 public, +852 mesh),
 // the TLS edge (+853), the example app's static server (+854, +855: two

@@ -227,6 +227,10 @@ var (
 		// global hourly cap and reads the live decisions still in flight; each
 		// decision is then acted on as its own owner (attentionPrincipal).
 		"internal/chiefnudge.sys",
+		// Managed sessions (migration 0272): which owners the sweep visits —
+		// ids only (managed.PG.Owners); each session is then read, judged and
+		// sent to as its own owner (attentionPrincipal).
+		"internal/managed.sys",
 		// The morning report (migration 0161): which owners get one — enabled
 		// persons' ids only (morning.PG.Owners); each report is then built and
 		// stored as its own owner (attentionPrincipal).

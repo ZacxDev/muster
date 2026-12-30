@@ -606,6 +606,9 @@ otherwise turn into something that outlives it, or into a shell:
 - **approving a connector request** (its card's Approve, and the approval a
   connector created from a request carries: without a fresh sign-in the
   connector is saved and the request stays pending);
+- **keeping a session going** ([managed sessions](managed-sessions.md)): turning
+  it on, changing its prompt, gap or limit, and Resume, because each lets muster
+  type into the session later. Pause and Turn off need none;
 - **starting an agent**: an agent page's Start, and the chief starting a
   worker on a message you typed, which it does only when you typed it with a
   fresh sign-in. Otherwise it puts an approval card in front of you, and

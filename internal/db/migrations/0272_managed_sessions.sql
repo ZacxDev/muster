@@ -91,6 +91,7 @@ CREATE TABLE IF NOT EXISTS public.managed_sessions (
     created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
     ended_at       TIMESTAMPTZ,
+    CONSTRAINT managed_sessions_owner_id UNIQUE (owner_id, id),
     CONSTRAINT managed_sessions_paused_says_why CHECK ((status = 'paused') = (pause_reason <> ''))
 );
 
@@ -99,7 +100,7 @@ CREATE TABLE IF NOT EXISTS public.managed_rounds (
     owner_id      BIGINT      NOT NULL
                   DEFAULT nullif(current_setting('muster.uid', true), '')::bigint
                   REFERENCES public.users (id),
-    managed_id    BIGINT      NOT NULL REFERENCES public.managed_sessions (id) ON DELETE CASCADE,
+    managed_id    BIGINT      NOT NULL,
     rev           INTEGER     NOT NULL,
     run           INTEGER     NOT NULL,
     streak_key    TEXT        NOT NULL CHECK (length(streak_key) BETWEEN 1 AND 100),
@@ -114,6 +115,8 @@ CREATE TABLE IF NOT EXISTS public.managed_rounds (
     send_queue_id BIGINT,
     decided_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
     sent_at       TIMESTAMPTZ,
+    CONSTRAINT managed_rounds_managed_fkey FOREIGN KEY (owner_id, managed_id)
+        REFERENCES public.managed_sessions (owner_id, id) ON DELETE CASCADE,
     CONSTRAINT managed_rounds_sent_has_time CHECK ((outcome = 'sent') = (sent_at IS NOT NULL)),
     CONSTRAINT managed_rounds_only_a_send_is_sent CHECK (outcome NOT IN ('queued', 'sent', 'not_sent', 'superseded', 'cancelled')
                                                          OR decision = 'send')

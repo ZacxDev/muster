@@ -456,3 +456,34 @@ lists every open ask, its badge counts them, and each is notified, or not, by th
 rule it had before. `TestAChiefChatDrawsOnlyTheAsksRaisedInIt` and
 `TestEveryAskOutsideItsChatIsInTheAsksQueue` hold the two halves together: an
 ask that leaves the chats must be in the queue.
+
+## A saved prompt is not a nudge
+
+A nudge must quote its owner's recent words, checked byte for byte, because the
+chief picks them. That guard is why it seldom fires, and it is right: loosening
+it would let a model speak for the owner. Some sessions need something else.
+They run in rounds and go idle between them, and their owner would type the same
+words each time.
+
+So [managed sessions](managed-sessions.md) are a second, separate authority. The
+owner writes the words once, for one session, under a recent sign-in. The chief
+is asked only whether now is the time. What was chosen, and why:
+
+- **The limits are code and run three times**: before a model is asked, under a
+  row lock when the round is recorded, and as the prompt is typed. The model can
+  hold a prompt back; it can never cause one the limits refuse.
+- **It follows the conversation, not the window.** `/clear` puts a stranger in
+  the window, so managing pauses and says so rather than carry over.
+- **Only the owner's browser turns it on.** An agent can hand the owner a link
+  that fills in the form. A confirmation card was considered for that and
+  rejected: a card answers a tool call, and a tool that could turn this on, even
+  behind a card, is one more door to a standing permission to type.
+- **Resume is a turning on**, so it needs the recent sign-in too. A reply typed
+  into the session does not resume it: muster cannot tell who typed in a pane.
+- **A stop pauses; a question on the screen only holds.** What the owner answers
+  in the session clears by itself. What the chief judged, only the owner undoes.
+- **Signing out everywhere ends it**, as it cancels queued messages. A prompt a
+  stolen session saved must not outlive the sign-out.
+- **An unread stop is still pushed.** Where no classifier can say whether the
+  session asked something, it is announced as for any session: quiet is only for
+  a stop that was read and asked nothing.
