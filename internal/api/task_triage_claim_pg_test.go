@@ -19,6 +19,7 @@ import (
 // and the triage's event ends settled by muster, not unconfirmed.
 func TestTheTriageHoldsTheChiefsClaim(t *testing.T) {
 	f := newTriageFixture(t, false)
+	f.noSessionToJudge()
 	other, _, err := f.plugins.Submit(f.asOwner, f.p.ID, plugins.MessageIn{ExternalID: "tri-other-" + strconv.FormatInt(time.Now().UnixNano(), 36),
 		Sender: "someone@example.test", Subject: "hello", Body: "an ordinary message, still queued"})
 	if err != nil {

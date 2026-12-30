@@ -85,7 +85,10 @@ var expectedTaskTextReaders = map[string]string{
 	"taskPluginText":        "the one read rule: takes a plugin's text out of a task and blanks it there",
 	// Text that reaches an agent, but fenced for EVERY task, whoever wrote it.
 	"renderRoutedTask": "a routed task: the session's paste fences every task's title and body (renderRoutedBlock)",
+	"renderJudgedTask": "a task the chief judged to be a session's: the paste fences every task's title and body (renderRoutedBlock)",
 	// Text that never becomes an agent's message or tool answer.
+	"judgeTask":   "looks for a pull request the title and body name, which bars a judged route; the text itself is never sent",
+	"rankForTask": "compares the title's and body's words with each session's to order a list; the text itself is never sent",
 	"taskNameRaw": "a task's one-line name: pushes, cards, the attention queue, a host window's name, and the " +
 		"chief's task events (stored as TaskEvent.Title and rendered fenced by plugins.renderTaskEvent)",
 	"approvalQuestionFor":   "the owner's approval card (attention), shown to a person",

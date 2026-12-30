@@ -217,6 +217,9 @@ func (s *Server) stepUpCardFor(ctx context.Context, host string, c toolCaller, n
 		if name == pluginContentSetDecideTool {
 			s.stepUpContentSetCard(ctx, args, card)
 		}
+		if name == routeToSessionToolName {
+			s.stepUpTaskRouteCard(ctx, args, card)
+		}
 		if name == pluginOutboundBatchDecideTool {
 			card.Projects = s.stepUpBatchProjects(ctx, args)
 		}
@@ -379,6 +382,7 @@ func stepUpToolSummary(name, args, what, held, route string) (title, preview, wh
 		Text         string      `json:"text"`
 		Status       string      `json:"status"`
 		Force        bool        `json:"force"`
+		Decline      bool        `json:"decline"`
 	}
 	_ = json.Unmarshal([]byte(orEmptyJSON(args)), &in)
 	approve := in.Decision == "approve"
@@ -409,6 +413,9 @@ func stepUpToolSummary(name, args, what, held, route string) (title, preview, wh
 	case dispatchApproveTool:
 		return "Start this agent?", "The held start: " + held, ""
 	case routeReplyToolName:
+		if in.Decline {
+			return "Hand this task back to you?", in.Body, route
+		}
 		return "Send this answer to a routed message?", in.Body, route
 	case attentionAnswerTool:
 		to := "your ask"

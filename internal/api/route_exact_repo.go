@@ -124,6 +124,26 @@ func namesPullRequest(text string) bool {
 	return len(prroute.Mentions(text)) > 0 || prWord.MatchString(text)
 }
 
+// oneRef is a reference to ONE pull request for namesOnePullRequest: "PR 123",
+// "pull request #123", "MR!12", "pr1431", "GH-12", "pulls/12", or "#123" (or
+// "!123") standing alone as a number, which "#1a73e8" is not.
+var oneRef = regexp.MustCompile(`(?i)` + prSide + `(?:(?:pr|mr|(?:pull|merge)[\s\p{Z}_-]*request)[\s\p{Z}#!:_/-]*(?:(?:number|no\.?)[\s\p{Z}]*)?|gh-|pulls?/)\p{Nd}+(?:$|` + prSideChar + `)` +
+	`|` + prNativeWords + `[\s\p{Z}#!:]*\p{Nd}` +
+	`|` + prSide + `[#!]\p{Nd}+(?:$|` + prSideChar + `)`)
+
+// namesOnePullRequest reports whether text refers to a PARTICULAR pull request:
+// "<owner>/<repo>#N" or its URL (prroute.Mentions), or oneRef.
+//
+// 🔴 NARROWER THAN namesPullRequest ON PURPOSE, AND FOR judgeTask ALONE. There, a
+// mention of pull requests in general ("open a PR when done", "pull the usage
+// numbers") only turned the repository fallback off, the safe side. As a bar to
+// judging it sent plain requests to the owner's board. What must never be judged
+// is a task about one pull request, which may be another session's.
+func namesOnePullRequest(text string) bool {
+	text = fullWidthToASCII(text)
+	return len(prroute.Mentions(text)) > 0 || oneRef.MatchString(text)
+}
+
 var (
 	// htmlPre and htmlQuote are an HTML <pre> and <blockquote> element, its
 	// content included (RE2 has no backreference, so one pattern each).

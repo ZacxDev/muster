@@ -67,6 +67,10 @@ type TaskCardView struct {
 	// nil when it is not offered. The board does not draw it.
 	StartAgent *TaskStartAgentView
 
+	// ChiefSent is the detail shape's "Your chief sent this to …" line: nil
+	// for a task the chief never routed, and on the board.
+	ChiefSent *ChiefSentView
+
 	// StepUp is the task PAGE's "Confirm it's you" wiring, for its step-up
 	// gated form (Start agent); the card itself never reads it.
 	StepUp *StepUpView
@@ -1116,6 +1120,7 @@ func noteCard(v TaskCardView) g.Node {
 			),
 			g.If(len(n.Attachments) > 0, noteAttachments(n.Attachments)),
 			g.If(v.CanAttach, taskAttachForm(n.ID)),
+			chiefSentSection(v.ChiefSent),
 			taskSessionsSection(n),
 			taskRefSection(n, v.RefWrites),
 			taskLocalCommentsLabel(n),

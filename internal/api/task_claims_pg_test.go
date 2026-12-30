@@ -219,6 +219,7 @@ func TestAnUpstreamClaimantsKnownSessionIsLinked(t *testing.T) {
 // card.
 func TestAnUpstreamInProgressStatusAloneIsNoClaim(t *testing.T) {
 	f := newTriageFixture(t, false)
+	f.noSessionToJudge()
 	id, m := f.assignRef(t, refKey(), claimSnap("in_progress", claimSnapLabel, nil))
 	f.mustGetItsCard(t, id, m)
 }
@@ -227,6 +228,7 @@ func TestAnUpstreamInProgressStatusAloneIsNoClaim(t *testing.T) {
 // its card (no session): no claim, and the assignment gets its card.
 func TestTheOwnersOwnInProgressIsNoClaim(t *testing.T) {
 	f := newTriageFixture(t, false)
+	f.noSessionToJudge()
 	key := refKey()
 	id := f.upsertRef(t, key, claimSnap("open", "to do", nil))
 	req := httptest.NewRequest(http.MethodPatch, "/tasks/"+strconv.FormatInt(id, 10)+"/status",
@@ -291,10 +293,12 @@ func TestAnAgentSettingItsTaskOpenReleasesTheClaim(t *testing.T) {
 // GUARD for the base's behaviour, and the control for the claimed cases).
 func TestASnapshotWithNoClaimantsFieldAndNoProgressGetsItsCard(t *testing.T) {
 	f := newTriageFixture(t, false)
+	f.noSessionToJudge()
 	id, m := f.assignRef(t, refKey(), claimSnap("open", "to do", nil))
 	f.mustGetItsCard(t, id, m)
 	// A session that only READ or commented the task is no claim either.
 	f2 := newTriageFixture(t, false)
+	f2.noSessionToJudge()
 	key := refKey()
 	id2 := f2.upsertRef(t, key, claimSnap("open", "to do", map[string]any{"claimants": []map[string]any{}}))
 	if code := f2.machineStatus(t, f2.asOwner, id2, "ready_for_review", routeSID); code/100 != 2 {
@@ -331,6 +335,7 @@ func TestAnUnclaimReopensTheTask(t *testing.T) {
 	})
 	t.Run("the upstream's claim, dropped by a later snapshot", func(t *testing.T) {
 		f := newTriageFixture(t, false)
+		f.noSessionToJudge()
 		key := refKey()
 		claimed := claimSnap("open", "to do", map[string]any{"claimants": []map[string]any{{"agent": "ag_fitter01", "agent_session": claimantSID, "name": "A. Fitter"}}})
 		id, first := f.assignRef(t, key, claimed)
@@ -430,6 +435,7 @@ func TestTheChiefsRouteAttentionRaisesNoCardForAClaimedTask(t *testing.T) {
 // assignment still gets its card.
 func TestAnotherOwnersPickupIsNoClaim(t *testing.T) {
 	f := newTriageFixture(t, false)
+	f.noSessionToJudge()
 	stranger := f.newMember(t)
 	key := refKey()
 	id := f.upsertRef(t, key, claimSnap("open", "to do", nil))

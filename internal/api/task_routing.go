@@ -268,7 +268,12 @@ func (s *Server) dispatchTaskRoutingTool(ctx context.Context, a agents.Agent, na
 		if !ok {
 			return toolErr("%s", agentDispatchArgs), true
 		}
-		return s.toolAgentDispatch(ctx, a, in), true
+		out := s.toolAgentDispatch(ctx, a, in)
+		if n, ok := s.heldStartTask(ctx, a, in.TaskID, out); ok {
+			// The start waits on its card: the task is in front of the owner.
+			s.recordTaskRouted(ctx, n, agentDispatchTool)
+		}
+		return out, true
 	}
 	var in struct {
 		TaskID   int64  `json:"task_id"`
@@ -284,6 +289,18 @@ func (s *Server) dispatchTaskRoutingTool(ctx context.Context, a agents.Agent, na
 	default:
 		return s.toolTaskForward(ctx, a, in.TaskID, in.Note), true
 	}
+}
+
+// heldStartTask is task id when out, agent_dispatch's answer, holds its start
+// behind a card of the owner's.
+func (s *Server) heldStartTask(ctx context.Context, a agents.Agent, id int64, out string) (notes.Note, bool) {
+	var held struct {
+		Held bool `json:"held"`
+	}
+	if id <= 0 || json.Unmarshal([]byte(out), &held) != nil || !held.Held {
+		return notes.Note{}, false
+	}
+	return s.ownersTask(ctx, a, id)
 }
 
 // ownersTask reads task id as a's owner sees it; anything else (another owner's,
@@ -338,6 +355,20 @@ func (s *Server) toolTaskRouteAttention(ctx context.Context, a agents.Agent, tas
 		return toolJSON(map[string]any{"task_id": n.ID, "claimed": true, "claimed_by": claims,
 			"next": "No card was raised: " + claimNames(claims) + " already claimed this task, so it is not your owner's to pick up. " +
 				"To ask your owner something about it, call task_route_attention again with a question."})
+	}
+	// 🔴 NOR A TASK A SESSION HAS RIGHT NOW (an open route): it is in hand, and
+	// comes back by itself when the session hands it back or does not answer.
+	if question == "" {
+		switch open, err := s.taskRouteOpen(ctx, n.ID); {
+		case err != nil:
+			s.logger.Printf("task routing: whether task %d is routed: %v", taskID, err)
+			return toolErr("the task could not be put in front of your owner")
+		case open:
+			s.recordTaskRouted(ctx, n, taskRouteAttentionTool)
+			return toolJSON(map[string]any{"task_id": n.ID, "already_routed": true,
+				"next": "No card was raised: the task is already with one of your owner's sessions, which has not answered yet. Nothing more " +
+					"to do: it comes back by itself if that session does not take it."})
+		}
 	}
 	// 🔴 ONE OPEN CARD PER TASK FROM THIS CHIEF: a second "needs you" card
 	// for a task the owner already has in front of them is a duplicate push,

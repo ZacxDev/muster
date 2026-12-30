@@ -2038,6 +2038,8 @@ func (s *Server) RunAttentionSweep(ctx context.Context, interval time.Duration) 
 		s.lapseDraftChecks(ctx)
 		s.recheckOfflineHosts()
 		s.sweepUnroutedMessages(ctx)
+		// A task the chief took and did nothing with (task_turn_ended.go).
+		s.sweepUnansweredTasks(ctx)
 		// The answer-attempt log's retention (ask_attempts.go): hourly.
 		s.pruneAskAttempts(ctx)
 		// The error log's retention (errors.go): hourly.

@@ -2359,8 +2359,9 @@ is never gated ([its own section](#chief_restart-is-not-gated)).
   from the very session and host a route was sent to files no card on ANY
   covered machine — a host officer's, or one with spawned agents running —
   when its answer stays inside muster: your request or a one-way heads-up
-  (the answer goes to your chief's chat), or a task that is not a reference
-  (the answer becomes a comment on it). Every such skip writes an
+  (the answer goes to your chief's chat), a task that is not a reference
+  (the answer becomes a comment on it), or a task it
+  [hands back](plugins.md#when-the-chief-judges) (which goes on your board). Every such skip writes an
   `audit_log` row, `stepup.route_reply_auto_confirmed` (the route, the
   destination kind, the session and host, and that the switch allowed it);
   a skip whose row cannot be written is carded instead. Still carded: a

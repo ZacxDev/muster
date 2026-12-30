@@ -296,6 +296,8 @@ type Server struct {
 	// retrying now (plugin_drafts.go), so concurrent claims start one retry;
 	// draftWake wakes waiting claims when this process approves a draft.
 	pluginRetrying sync.Map
+	// taskTurnMu files one unanswered task's card at a time (task_turn_ended.go).
+	taskTurnMu sync.Mutex
 	draftWake      draftSignal
 	// pluginPlacing holds the ids of the new plugin messages
 	// dispatchPluginMessage is placing now, which the retry of queued messages
