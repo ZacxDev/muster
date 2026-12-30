@@ -107,7 +107,7 @@ func (s *Server) EnableCodexContainers(c CodexContainers) error {
 	}
 	s.codex = &codexContainers{px: px, key: c.Key, limits: c.Limits, tasks: c.TaskAgents, now: c.Now, spent: c.Store.Spent,
 		ledger: func(a agents.Agent, session string) llmproxy.ResponsesLedger {
-			return codexspend.Ledger{Store: c.Store, Limits: c.Limits, AgentID: a.ID, Session: session}
+			return codexspend.Ledger{Store: c.Store, Limits: s.codexLimits(a), AgentID: a.ID, Session: session}
 		}}
 	per := "no limit on one chat"
 	if c.Limits.SessionUSD > 0 {
@@ -132,6 +132,17 @@ func (s *Server) codexRefusal(owner int64) string {
 		return "Codex in containers is for this server's admin's agents only"
 	}
 	return ""
+}
+
+// codexLimits are the limits agent a's requests are held to. An officer goes by the day's
+// alone: its conversation is one for its whole life, so a limit on what one may ever spend
+// would stop it for good.
+func (s *Server) codexLimits(a agents.Agent) codexspend.Limits {
+	l := s.codex.limits
+	if _, _, officer := s.officerOf(a); officer {
+		l.SessionUSD = 0
+	}
+	return l
 }
 
 // codexTaskRefusal is codexRefusal for an agent started for a task.

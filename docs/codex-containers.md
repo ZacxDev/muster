@@ -51,7 +51,7 @@ Each keeps its model. Claude Code stays the default everywhere.
 | setting | default | |
 |---|---|---|
 | `MUSTER_CODEX_DAILY_USD` | `20` | the most all of it together may spend in a day (UTC) |
-| `MUSTER_CODEX_CHAT_USD` | none | the most one conversation may ever spend: a chat's, or an agent's own |
+| `MUSTER_CODEX_CHAT_USD` | none | the most one conversation may ever spend: a chat's, or an agent's for its task. An officer goes by the day's limit alone |
 
 At a limit nothing is sent. A chat shows a card, an officer is not woken for new work, and an
 agent's turn ends saying so.

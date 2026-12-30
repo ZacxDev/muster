@@ -123,6 +123,13 @@ func TestAnOfficerInCodexOnMustersServers(t *testing.T) {
 	if r.s.codexAgentModel(a) != "gpt-6.3-astra" || r.s.codexAgentModel(b) != "" || !r.s.NoClaudeAccount(context.Background(), a) || r.s.NoClaudeAccount(context.Background(), b) {
 		t.Error("which of the two is on Codex")
 	}
+	r.s.codex.limits.SessionUSD = 2
+	if got := r.s.codexLimits(a); got != (codexspend.Limits{DailyUSD: 20}) {
+		t.Errorf("held to %+v: a limit on one conversation would stop it for good", got)
+	}
+	if got := r.s.codexLimits(chiefRowByID(t, 10)); got.SessionUSD != 2 {
+		t.Errorf("a chief's chat is held to %+v", got)
+	}
 	// Its own tools need no tap; a write an outside tracker would be sent is refused.
 	r.s.ext.Attention = newMemAttention()
 	if out := r.s.codexTool(context.Background(), a, "", officers.ToolBrief, `{}`); strings.Contains(out, "confirmation") {
