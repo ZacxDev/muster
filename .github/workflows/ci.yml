@@ -588,6 +588,13 @@ jobs:
         if: ${{ strategy.job-index == 0 }}
         run: python3 tests/repo_front_door_test.py
 
+      # docs/how-it-works.md's pictures are what scripts/gen-how-diagrams.py
+      # draws from the app's palette and icons, shown in both themes with their
+      # alt text, and readable (4.5:1).
+      - name: the pictures of docs/how-it-works.md are current
+        if: ${{ strategy.job-index == 0 }}
+        run: python3 tests/how_diagrams_test.py
+
       # AGENTS.md is in every coding agent's context on every session: a size
       # ceiling stops it regrowing. CONTRIBUTING.md's `make check` target list
       # is pinned to the Makefile's `check:` line.

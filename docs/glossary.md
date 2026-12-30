@@ -87,7 +87,8 @@ woken when work arrives; made on the Officers page.
 [officers.md](officers.md).
 
 **Page.** A small page an agent publishes for you (a showcase, a form, uploads),
-shareable by a link you approve. [pages.md](pages.md).
+private until it is shared by a link: you share it, or an agent does, without
+asking unless you turned that off. [pages.md](pages.md#when-an-agent-shares).
 
 **Plugin.** An out-of-process program that brings another system's messages
 (an inbox, ClankMail) to muster, or, as a viewer, serves its own origin to you.

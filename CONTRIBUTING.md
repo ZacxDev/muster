@@ -268,6 +268,10 @@ Run it only when a pictured view changes, once, at low priority
 (`nice -n19 ionice -c3 make screenshots`), and never as a check: CI's `docshots`
 job is the check. Do not edit the images by hand.
 
+The drawings in `docs/img/how/` come from `scripts/gen-how-diagrams.py`, which
+reads the palette and the icons: run it after changing any of them
+(`tests/how_diagrams_test.py` is the check).
+
 ## Changing the schema
 
 Add a new numbered file in `internal/db/migrations/`. Do not edit `0001`.
