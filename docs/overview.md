@@ -5,6 +5,9 @@ what you get, how notifications behave, the core and the optional features,
 how muster compares with Remote Control, and its limits. The full
 documentation index is [README.md](README.md).
 
+New to muster? [How muster works](how-it-works.md) shows each part in one
+picture.
+
 ## What you get
 
 Sessions are called by a **name**: the one you give with **Rename…**, or

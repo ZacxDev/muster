@@ -8,6 +8,8 @@ start and the install options. This page is the index of everything else.
   Remote Control, and the limits.
 - [comparison.md](comparison.md) sets muster beside other ways to reach coding
   agents from a phone.
+- In pictures: [how-it-works.md](how-it-works.md), one drawing each for asks, the
+  chief, officers, tasks and pages.
 - The words muster uses (hub, mirrored session, Rendered view, step-up, chief,
   officer, …): [glossary.md](glossary.md).
 
@@ -46,6 +48,7 @@ it off. The full list of features, with every `.env` line, is
 **Start here**
 
 - [overview.md](overview.md) — the long version of the README: what you get, notifications, core vs optional, muster vs Remote Control, the limits, the name
+- [how-it-works.md](how-it-works.md) — how muster works in six pictures, for a new user: the whole picture, asks, the chief, officers, tasks, pages
 
 **Using it**
 
