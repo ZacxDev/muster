@@ -1,0 +1,324 @@
+package api
+
+import (
+	"errors"
+	"fmt"
+	"html"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/lander"
+	"github.com/ZacxDev/muster/internal/ui"
+)
+
+// THE LANDER'S PAGE (docs/lander.md, "Your page"): what is being tested, what
+// waits and for what, what needs its owner, what landed and what was sent
+// back, in plain words, with the owner's buttons. Pull request numbers,
+// commits, test names and reviewers' findings are behind each row's ⓘ.
+
+const landerPath = "/lander"
+
+// The page's buttons (POST /lander/do, do=).
+const (
+	landerDoStop     = "stop"
+	landerDoPractise = "practise"
+	landerDoStart    = "start"
+	landerDoHold     = "hold"
+	landerDoRelease  = "release"
+	landerDoWithdraw = "withdraw"
+	landerDoConfirm  = "confirm-rule"
+	landerDoScore    = "scoreboard"
+)
+
+// landerDecisions are the buttons that answer a change that needs its owner.
+var landerDecisions = map[string]string{lander.DecisionAllow: "Land it anyway", lander.DecisionAgain: "Check it again", lander.DecisionTurnDown: "Turn it down"}
+
+// landerButton is one form of one button. fields are name, value pairs.
+func landerButton(label, do string, fields ...string) string {
+	var b strings.Builder
+	b.WriteString(`<form method="POST" action="` + landerPath + `/do" hx-boost="false"><input type="hidden" name="do" value="` + do + `">`)
+	for i := 0; i+1 < len(fields); i += 2 {
+		b.WriteString(`<input type="hidden" name="` + fields[i] + `" value="` + html.EscapeString(fields[i+1]) + `">`)
+	}
+	b.WriteString(`<button type="submit" class="` + pageQuietButton + `" data-lander-do="` + do + `">` + html.EscapeString(label) + `</button></form>`)
+	return b.String()
+}
+
+func (s *Server) handleLanderPage(w http.ResponseWriter, r *http.Request) {
+	if !s.landerOn() || requestOwner(r.Context()) != authz.OperatorUserID {
+		http.NotFound(w, r)
+		return
+	}
+	v, err := s.landerView(r.Context())
+	if err != nil {
+		s.logger.Printf("lander: page: %v", err)
+		s.writeNavDocument(w, r, http.StatusInternalServerError, "Landing changes", "", false, problemNode("This could not be read. Try again in a moment."))
+		return
+	}
+	s.writeNavDocument(w, r, http.StatusOK, "Landing changes", "", false, landerPageHTML(v, landerSaid[r.URL.Query().Get("said")], s.lander.now()))
+}
+
+// landerSaid is what the page says after a button that could not do what it
+// says.
+var landerSaid = map[string]string{
+	"late":    "It was too late: that change is being landed at this moment.",
+	"changed": "Something changed before you pressed that. This is how it is now.",
+}
+
+func landerPageHTML(v landerView, said string, now time.Time) string {
+	esc := html.EscapeString
+	var b strings.Builder
+	b.WriteString(`<div class="flex min-w-0 flex-col gap-4" data-testid="lander-page" data-mode="` + string(v.Mode) + `"><div class="` + ui.NavCardGridClass + `">
+`)
+	section := func(title, testid string) {
+		b.WriteString(`<section class="` + usageCardClass + `" data-testid="` + testid + `"><h2 class="text-sm font-semibold text-fg">` + title + "</h2>\n")
+	}
+
+	// What it is doing now.
+	head, lead := "Landing changes", "Changes that pass every test and both reviewers become part of the main version on their own."
+	switch v.Mode {
+	case lander.ModeShadow:
+		head, lead = "Practising", "Changes are tested and reviewed as if for real, but nothing is landed."
+	case lander.ModeOff:
+		head, lead = "Stopped", "Nothing is tested, and nothing lands."
+	}
+	b.WriteString(`<section class="` + usageCardClass + `"><h1 class="text-balance text-base font-semibold text-fg" data-lander-head>` + head + `</h1>
+<p class="text-sm text-fg2">` + lead + `</p>` + problemNode(said) + `<div class="flex flex-wrap gap-2">`)
+	if v.Mode != lander.ModeOff {
+		b.WriteString(landerButton("Stop", landerDoStop))
+	}
+	if v.Mode != lander.ModeShadow {
+		b.WriteString(landerButton("Only practise", landerDoPractise))
+	}
+	if v.Mode != lander.ModeOn {
+		b.WriteString(landerButton("Start landing", landerDoStart))
+	}
+	b.WriteString("</div></section>\n")
+
+	if v.Rule != "" {
+		section("The main version's lock", "lander-rule")
+		b.WriteString(`<p class="text-sm text-fg">` + esc(v.Rule) + `</p>`)
+		if v.Rule == lander.RuleEdited {
+			b.WriteString(`<p class="text-sm text-fg2">If you changed it yourself, say so. If not, look at it before you do.</p>` +
+				landerButton("It is as I want it", landerDoConfirm, "rule", v.state.RuleNow))
+		}
+		b.WriteString("</section>\n")
+	}
+
+	byID := map[string]landerChange{}
+	for _, c := range append(append([]landerChange{}, v.Queue...), v.Ended...) {
+		byID[strconv.Itoa(c.PR)+c.SHA] = c
+	}
+	row := func(c lander.Change, line string, buttons ...string) {
+		id := strconv.FormatInt(c.ID, 10)
+		b.WriteString(`<li class="` + flowsCardClass + `" data-lander-change="` + id + `" data-state="` + string(c.State) + `">
+<div class="flex items-center gap-1"><span class="min-w-0 break-words text-sm font-semibold text-fg">` + esc(c.Title) + `</span>` + landerDetails(c, byID[strconv.Itoa(c.PR)+c.HeadSHA]) + `</div>
+<span class="text-sm text-fg2" data-lander-line>` + esc(line) + `</span>`)
+		if len(buttons) > 0 {
+			b.WriteString(`<div class="flex flex-wrap gap-2">` + strings.Join(buttons, "") + `</div>`)
+		}
+		b.WriteString("</li>\n")
+	}
+	list := func(title, testid, empty string, cs []lander.Change, draw func(lander.Change)) {
+		if len(cs) == 0 && empty == "" {
+			return
+		}
+		section(title, testid)
+		if len(cs) == 0 {
+			b.WriteString(`<p class="text-sm text-fg2">` + empty + "</p></section>\n")
+			return
+		}
+		b.WriteString(`<ul class="flex flex-col gap-2">` + "\n")
+		for _, c := range cs {
+			draw(c)
+		}
+		b.WriteString("</ul></section>\n")
+	}
+	pick := func(cs []lander.Change, states ...lander.ChangeState) []lander.Change {
+		var out []lander.Change
+		for _, c := range cs {
+			for _, st := range states {
+				if c.State == st {
+					out = append(out, c)
+				}
+			}
+		}
+		return out
+	}
+	id := func(c lander.Change) string { return strconv.FormatInt(c.ID, 10) }
+
+	list("Needs you", "lander-needs", "", pick(v.live, lander.NeedsOwner), func(c lander.Change) {
+		bs := []string{}
+		if c.Kind == lander.KindReview {
+			bs = append(bs, landerButton(landerDecisions[lander.DecisionAllow], lander.DecisionAllow, "id", id(c)))
+		}
+		bs = append(bs, landerButton(landerDecisions[lander.DecisionAgain], lander.DecisionAgain, "id", id(c)),
+			landerButton(landerDecisions[lander.DecisionTurnDown], lander.DecisionTurnDown, "id", id(c)))
+		row(c, c.Reason, bs...)
+	})
+	hold := func(c lander.Change) []string {
+		if c.Held {
+			return []string{landerButton("Let it go on", landerDoRelease, "id", id(c)), landerButton("Take it out", landerDoWithdraw, "id", id(c))}
+		}
+		return []string{landerButton("Hold", landerDoHold, "id", id(c))}
+	}
+	list("Being tested", "lander-testing", "Nothing right now.", pick(v.live, lander.InBatch), func(c lander.Change) {
+		line := "All its tests are running, on top of the main version."
+		if v.batch != nil && v.batch.Size > 1 {
+			line = "All tests are running, together with the others here, on top of the main version."
+		}
+		if v.batch != nil && !v.batch.RerunAt.IsZero() {
+			line = "A test failed. It is run once more, in case that was chance."
+		}
+		if c.Held {
+			line = "You put it on hold. Its test is being stopped."
+		}
+		row(c, line, hold(c)...)
+	})
+	list("Waiting", "lander-waiting", "Nothing right now.", pick(v.live, lander.Waiting), func(c lander.Change) { row(c, c.WaitingOn, hold(c)...) })
+	list("Landed", "lander-landed", "", pick(v.recent, lander.Landed, lander.WouldLand), func(c lander.Change) {
+		line := "Landed " + landerAgo(c.EndedAt, now) + "."
+		if c.State == lander.WouldLand {
+			line = "Would have landed " + landerAgo(c.EndedAt, now) + ". This was practice."
+		}
+		row(c, line)
+	})
+	list("Sent back", "lander-rejected", "", pick(v.recent, lander.Rejected), func(c lander.Change) {
+		row(c, c.Reason+" ("+landerAgo(c.EndedAt, now)+")")
+	})
+
+	section("Every week", "lander-score")
+	if v.state.PageID > 0 {
+		b.WriteString(`<a href="` + pagePath(v.state.PageID) + `" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">How the code factory did</a>`)
+	} else {
+		b.WriteString(`<p class="text-sm text-fg2">The first scoreboard comes after the first full week.</p>`)
+	}
+	if v.state.PublishNow {
+		b.WriteString(`<p class="text-sm text-fg2">This week's is being written.</p>`)
+	} else {
+		b.WriteString(landerButton("Write this week's so far", landerDoScore))
+	}
+	b.WriteString("</section>\n</div></div>")
+	return b.String()
+}
+
+// landerAgo is how long ago t was, in words.
+func landerAgo(t, now time.Time) string {
+	d := now.Sub(t)
+	n, unit := int(d/time.Minute), "minute"
+	switch {
+	case d < time.Minute:
+		return "just now"
+	case d >= 48*time.Hour:
+		n, unit = int(d/(24*time.Hour)), "day"
+	case d >= time.Hour:
+		n, unit = int(d/time.Hour), "hour"
+	}
+	if n != 1 {
+		unit += "s"
+	}
+	return fmt.Sprintf("%d %s ago", n, unit)
+}
+
+// landerDetails is a change's ⓘ: everything technical about it, as text. 🔴 The
+// reviewers' words are a model's, about untrusted code: escaped text, never
+// markup (InfoSheet draws Code verbatim).
+func landerDetails(c lander.Change, j landerChange) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Pull request #%d\nCommit %s\nAsked by %s\nReview round %d", c.PR, c.HeadSHA, c.AskedBy, c.Round)
+	if c.Core {
+		b.WriteString("\nTouches a core path: tested alone")
+	}
+	if c.OwnerAllowed {
+		b.WriteString("\nYou let it past the reviewers")
+	}
+	if c.CheckName != "" {
+		b.WriteString("\nFailed test: " + c.CheckName + "\n" + c.CheckURL)
+	}
+	for _, r := range j.Reviews {
+		fmt.Fprintf(&b, "\n\nReviewer %s: %s", r.Reviewer, r.Verdict)
+		if r.Error != "" {
+			fmt.Fprintf(&b, "\nNo verdict %d time(s); the last time: %s", r.Tries, r.Error)
+		}
+		if r.Summary != "" {
+			b.WriteString("\n" + r.Summary)
+		}
+		for _, f := range r.Findings {
+			kind := "note"
+			if f.Blocking {
+				kind = "blocking"
+			}
+			fmt.Fprintf(&b, "\n- %s, %s:%d: %s\n  Evidence: %s", kind, f.File, f.Line, f.Scenario, f.Evidence)
+		}
+	}
+	return ui.InfoSheetHTML(ui.InfoSheet{ID: "lander-change-" + strconv.FormatInt(c.ID, 10), Label: "Details of this change", Heading: "Details", Lead: c.Title,
+		Code: b.String(), Multiline: true, Inline: true})
+}
+
+// handleLanderDo is the page's buttons. 🔴 THE ONLY DOOR THAT LETS ANYTHING
+// THROUGH: starting, releasing a hold, landing without an approval, confirming
+// the rule. It is the browser's alone (requireOperatorWrite).
+func (s *Server) handleLanderDo(w http.ResponseWriter, r *http.Request) {
+	if !s.landerOn() || requestOwner(r.Context()) != authz.OperatorUserID {
+		http.NotFound(w, r)
+		return
+	}
+	ctx, st, now := r.Context(), s.lander.store, s.lander.now()
+	id, _ := strconv.ParseInt(r.PostFormValue("id"), 10, 64)
+	do := r.PostFormValue("do")
+	var err error
+	switch do {
+	case landerDoStop:
+		err = st.SetMode(ctx, lander.ModeOff, now)
+	case landerDoPractise:
+		err = st.SetMode(ctx, lander.ModeShadow, now)
+	case landerDoStart:
+		err = st.SetMode(ctx, lander.ModeOn, now)
+	case landerDoHold:
+		err = st.Hold(ctx, id, true)
+	case landerDoRelease:
+		err = st.Hold(ctx, id, false)
+	case landerDoWithdraw:
+		err = st.Withdraw(ctx, id, now)
+	case lander.DecisionAllow, lander.DecisionAgain, lander.DecisionTurnDown:
+		err = st.Decide(ctx, id, do, now)
+	case landerDoConfirm:
+		err = st.ConfirmRule(ctx, r.PostFormValue("rule"))
+	case landerDoScore:
+		err = st.PublishNow(ctx)
+	default:
+		http.Error(w, "that is not one of this page's buttons", http.StatusBadRequest)
+		return
+	}
+	to := landerPath
+	if err != nil {
+		switch code, _ := s.landerErr(do, err); code {
+		case http.StatusConflict, http.StatusNotFound:
+			to += "?said=changed"
+			if errors.Is(err, lander.ErrTooLate) {
+				to = landerPath + "?said=late"
+			}
+		default:
+			http.Error(w, "that could not be recorded; go back and try again", http.StatusInternalServerError)
+			return
+		}
+	} else {
+		s.logger.Printf("lander: its owner pressed %s (change %d)", do, id)
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
+}
+
+// accountLanderSection is the Account page's way to the Lander's page, for its
+// owner.
+func (s *Server) accountLanderSection(r *http.Request) string {
+	if !s.landerOn() || requestOwner(r.Context()) != authz.OperatorUserID {
+		return ""
+	}
+	return `<section id="lander" data-testid="lander-settings" data-settings-card class="flex flex-col gap-3 rounded-2xl border border-line bg-s1/70 px-5 py-6 ring-1 ring-line">
+<h2 class="text-base font-semibold text-fg">Landing changes</h2>
+<p class="text-sm text-fg2">What is being tested, what waits, and what became part of the main version.</p>
+<a href="` + landerPath + `" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Open</a></section>`
+}

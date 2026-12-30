@@ -308,6 +308,11 @@ func featureCatalog() []features.Feature {
 				officers.KubeEndpointEnvPrefix + "<CLUSTER>", officers.KubeCAEnvPrefix + "<CLUSTER>", officers.KubeMinterEnvPrefix + "<CLUSTER>",
 				officers.KubeAllowlistEnvPrefix + "<CLUSTER>", officers.ImageRegistriesEnv, envOfficerImagePullSecret,
 				envOfficerAutoRestartAfter, envOfficerAutoRestartMaxPerDay, envCharterSummary}},
+		{ID: features.Lander, Name: "Lander",
+			PlainName:   "Landing changes",
+			OneLine:     "Tests and reviews finished changes, and adds the ones that pass to the main version.",
+			Description: "A merge queue that is the only thing allowed to change one repository's main branch: two independent reviewers, batches tested as one tree, and a weekly scoreboard.",
+			Enable:      []features.Var{v(envLander, "JSON object"), v(envLanderAppKey, "the App's .pem"), v(envLanderReviewKey, "a random value")}},
 		// ON BY DEFAULT (the operator's decision), so it has no line that turns
 		// it on: off, the way back is removing what turned it off — and
 		// DO_NOT_TRACK turns it off whatever MUSTER_USAGE_PING says
@@ -746,6 +751,7 @@ func (a *app) featureStatuses(ext api.Extensions, port router.Port) map[string]f
 		officersOn = envOfficers + " declares none; officers declared in the database run"
 	}
 	st[features.Officers] = pick(len(c.Officers) > 0 || a.pool != nil, false, officersOn, "", envOfficers+" declares none, and there is no database to declare one in")
+	st[features.Lander] = pick(c.Lander != nil, false, "", "", envLander+" is unset")
 	st[features.UsagePing] = usagePingStatus(c, a.pool != nil)
 	st[features.UpdateCheck] = updateCheckStatus(c)
 	st[features.ErrorReports] = errorReportStatus(c, a.pool != nil)

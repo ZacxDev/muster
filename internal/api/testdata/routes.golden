@@ -109,6 +109,8 @@ GET /api/host-jobs
 GET /api/host-jobs/{name}/runs
 GET /api/instance
 GET /api/jobs/{id}
+GET /api/lander
+GET /api/lander/changes/{pr}
 GET /api/officers/declared
 GET /api/officers/declared/{officer}
 GET /api/officers/defs
@@ -172,6 +174,7 @@ GET /fleet-report
 GET /flows
 GET /health
 GET /invite
+GET /lander
 GET /login
 GET /login/app/status
 GET /manifest.webmanifest
@@ -407,6 +410,11 @@ POST /api/host-jobs/{name}/pause
 POST /api/host-jobs/{name}/resume
 POST /api/host-jobs/{name}/run
 POST /api/jobs
+POST /api/lander/changes
+POST /api/lander/changes/{pr}/hold
+POST /api/lander/reviews/claim
+POST /api/lander/reviews/{id}/verdict
+POST /api/lander/stop
 POST /api/officers/declared
 POST /api/officers/declared/{officer}/pause
 POST /api/officers/declared/{officer}/resume
@@ -475,6 +483,7 @@ POST /flows/requests/{id}/deny
 POST /flows/runner-tokens
 POST /flows/runner-tokens/{id}/revoke
 POST /invite
+POST /lander/do
 POST /llm/v1/messages
 POST /llm/v1/responses
 POST /login
@@ -506,9 +515,9 @@ POST /officers/spawns/{id}/share
 POST /officers/spawns/{id}/unshare
 POST /officers/{officer}/charter
 POST /officers/{officer}/chat
-POST /officers/{officer}/chat/read
 POST /officers/{officer}/chat/cards/{card}/approve
 POST /officers/{officer}/chat/cards/{card}/reject
+POST /officers/{officer}/chat/read
 POST /officers/{officer}/daily-limit
 POST /officers/{officer}/delete
 POST /officers/{officer}/edit

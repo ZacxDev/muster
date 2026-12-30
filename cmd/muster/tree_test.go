@@ -111,7 +111,12 @@ import (
 //
 // 74 → 75: `page asset add` (page.go), POST /api/pages/{id}/assets — attach a
 // file to one of your pages with your own personal token.
-const wantVerbCount = 75
+//
+// 75 → 80: `lander ask|status|hold|stop|review` (lander.go), /api/lander — the
+// merge queue (docs/lander.md): ask for a pull request to be landed, read the
+// queue, hold a change, stop it, and do its reviews on this machine. No verb
+// starts it or lets anything through: that is its owner's page's.
+const wantVerbCount = 80
 
 // minRunnableCommands is a hardcoded floor BELOW wantVerbCount. It exists so
 // that a tree wired to NOTHING cannot pass this file vacuously: a tree that lost
@@ -244,6 +249,12 @@ var wiring = []struct {
 	{"job pause", []string{"job", "pause", "smoke"}, "POST /api/host-jobs/smoke/pause"},
 	{"job resume", []string{"job", "resume", "smoke", "--host", "alpha"}, "POST /api/host-jobs/smoke/resume"},
 	{"job forget", []string{"job", "forget", "alpha", "smoke"}, "DELETE /api/host-jobs/smoke"},
+	// The Lander (lander.go).
+	{"lander ask", []string{"lander", "ask", "7"}, "POST /api/lander/changes"},
+	{"lander status", []string{"lander", "status"}, "GET /api/lander"},
+	{"lander hold", []string{"lander", "hold", "#7"}, "POST /api/lander/changes/7/hold"},
+	{"lander stop", []string{"lander", "stop"}, "POST /api/lander/stop"},
+	{"lander review", append(landerReviewArgs(), "--json"), "POST /api/lander/reviews/claim"},
 }
 
 // tenantWiring is the `tenant …` half of the ledger. These verbs manage files
@@ -450,6 +461,11 @@ func TestEveryCommandReachesItsRoute(t *testing.T) {
 			h.json("POST /api/host-jobs/smoke/pause", http.StatusOK, `{"host":"alpha","job":"smoke","paused":true}`)
 			h.json("POST /api/host-jobs/smoke/resume", http.StatusOK, `{"host":"alpha","job":"smoke","paused":false}`)
 			h.json("DELETE /api/host-jobs/smoke", http.StatusOK, `{"forgot":"smoke","host":"alpha"}`)
+			h.json("GET /api/lander", http.StatusOK, `{"mode":"shadow","queue":[],"ended":[]}`)
+			h.json("POST /api/lander/changes", http.StatusCreated, `{"created":true,"change":{"pr":7}}`)
+			h.json("POST /api/lander/changes/7/hold", http.StatusOK, `{"pr":7,"held":true}`)
+			h.json("POST /api/lander/stop", http.StatusOK, `{"mode":"off"}`)
+			h.json("POST /api/lander/reviews/claim", http.StatusOK, `{"review":null}`)
 			h.json("GET /api/attention/summary", http.StatusOK, `{"partial":false,"items":[`+
 				`{"key":"ask-3","kind":"notice","host":"alpha","target":"main:1","since":10}]}`)
 			h.json("GET /api/doctor", http.StatusOK, `{"auth_mode":"password","hook_token_armed":true,`+

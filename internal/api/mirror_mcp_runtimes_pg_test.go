@@ -33,6 +33,8 @@ var everyRuntimeTools = []string{
 	"plugin_requests_list", "plugin_request_decide", "plugin_messages_list", "plugin_message_route",
 	"plugin_content_sets_get", "plugin_content_set_decide", "plugin_content_entry_veto", "plugin_content_set_suspend",
 	"plugin_content_template_suspend",
+	// Any session may ask for its pull request to be landed.
+	"land_request", "land_status",
 	// The answer to a message muster routed into the session, whatever it runs.
 	"route_reply",
 }

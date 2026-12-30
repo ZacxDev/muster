@@ -49,6 +49,7 @@ var apiNavWriters = []string{
 	"renderPagesList",              // /pages (shareable pages)
 	"renderPageDetail",             // /pages/{id} (one page: versions, links, responses)
 	"renderSessionSharesStatus",    // /session-shares (one mirrored session's share links)
+	"handleLanderPage",             // /lander (the merge queue)
 	"handleUsagePage",              // /usage (what the chief costs)
 	"handleAnswersPage",            // /answers (how answering question cards went)
 	"handleErrorsPage",             // /errors (the error log, admins)

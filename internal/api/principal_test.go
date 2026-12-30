@@ -562,6 +562,9 @@ var routeVias = map[authz.Via][]string{
 		// "Let sessions answer routed requests without confirming"
 		// (route_reply_pref.go): the session tier.
 		"POST /account/sessions/route-reply",
+		// The Lander's page and buttons (lander_page.go): the session tier.
+		"GET /lander",
+		"POST /lander/do",
 		// Account → Scheduled jobs' Pause / Resume (hostjobs_account.go): the
 		// session's own job by id.
 		"POST /account/jobs/{id}",
@@ -794,6 +797,14 @@ var routeVias = map[authz.Via][]string{
 		"POST /api/officers/defs/{officer}/scoreboard/baseline",
 		"PUT /api/officers/defs/{officer}/schedules/{name}",
 		"DELETE /api/officers/defs/{officer}/schedules/{name}",
+		// The Lander (lander.go): requireArmedHookToken.
+		"GET /api/lander",
+		"GET /api/lander/changes/{pr}",
+		"POST /api/lander/changes",
+		"POST /api/lander/changes/{pr}/hold",
+		"POST /api/lander/stop",
+		"POST /api/lander/reviews/claim",
+		"POST /api/lander/reviews/{id}/verdict",
 		// Scheduled host jobs (hostjobs.go): requireArmedHookToken.
 		"GET /api/host-jobs",
 		"GET /api/host-jobs/{name}/runs",
@@ -916,6 +927,14 @@ var routeVias = map[authz.Via][]string{
 		"POST /api/officers/defs/{officer}/scoreboard/baseline",
 		"PUT /api/officers/defs/{officer}/schedules/{name}",
 		"DELETE /api/officers/defs/{officer}/schedules/{name}",
+		// The Lander (lander.go): requireArmedHookToken.
+		"GET /api/lander",
+		"GET /api/lander/changes/{pr}",
+		"POST /api/lander/changes",
+		"POST /api/lander/changes/{pr}/hold",
+		"POST /api/lander/stop",
+		"POST /api/lander/reviews/claim",
+		"POST /api/lander/reviews/{id}/verdict",
 		// Scheduled host jobs (hostjobs.go): requireArmedHookToken.
 		"GET /api/host-jobs",
 		"GET /api/host-jobs/{name}/runs",

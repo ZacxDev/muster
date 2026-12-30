@@ -62,6 +62,7 @@ var officerRouted = map[string]string{
 
 // notOfficerRouted: every other call site, with why the table does not apply.
 var notOfficerRouted = map[string]string{
+	"lander.go landerVoice.TellOwner -> askFiled": "not officer-reachable: muster's own notice that the Lander needs its owner, or that something went around it",
 	"route_reply_pref.go Server.fileRouteUpstreamCard -> askFiled":        "the owner's step-up card for a routed session's answer kept in muster because its task became synced from a tracker after the switch let it through; filed by the route relay (route_reply or the sweep), once per route answer, never an officer's push path",
 	"passkey_enrol.go Server.handlePasskeyProofPhone -> askFiled":         "the owner's own browser asking their phone to confirm adding a passkey (a signed-in session's POST); no officer reaches it",
 	"token_asks.go Server.tokenAskFiled -> attentionNotify":               "an owner-asks key's ask (POST /api/token-asks): only a personal token of scope owner-asks reaches it (explicitScopeRoutes), never an agent's, officer's or mirror credential; bounded by MaxOpenPerKey (5 open per key), not an officer's budget",

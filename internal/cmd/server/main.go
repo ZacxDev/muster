@@ -1159,6 +1159,11 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 			mirrorSvc.SetJobResultNotify(srv.HostJobResult)
 		}
 	}
+	// The Lander (lander.go): the merge queue, when it is configured.
+	if err := enableLander(cfg, srv, a.pool); err != nil {
+		a.Close()
+		return nil, err
+	}
 	// The anonymous usage ping (usageping.go): nil when it is off. Started by
 	// startBackgroundLoops.
 	var hub *mirror.Hub
@@ -1854,6 +1859,9 @@ func (a *app) startBackgroundLoops(ctx context.Context) {
 	// more than one replica a pod not holding the host's connection would
 	// record it offline. The mirror, and so this, needs one replica.
 	a.loop(ctx, "a.srv.RunHostJobScheduler", func(ctx context.Context) { a.srv.RunHostJobScheduler(ctx, api.HostJobScheduleInterval) })
+	// The Lander's queue (returns at once while it is off). Every replica runs
+	// it; one leads, fenced by its table's epoch (internal/lander Store).
+	a.loop(ctx, "a.srv.RunLander", func(ctx context.Context) { a.srv.RunLander(ctx, api.LanderInterval) })
 	// Task claims whose session ended (its window gone from a reporting host)
 	// are released (returns at once without a mirror).
 	a.loop(ctx, "a.srv.RunClaimSweep", func(ctx context.Context) { a.srv.RunClaimSweep(ctx, api.ClaimSweepInterval) })
@@ -2129,6 +2137,7 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 	} else {
 		l.Printf("officers: OFF (%s declares none, and there is no database to declare one in)", envOfficers)
 	}
+	l.Print(landerBanner(a.cfg))
 	// The bounded auto-restart of an officer instance in error
 	// (internal/officers autorestart.go), in both directions.
 	if p := a.cfg.OfficerAutoRestart; p.On() {

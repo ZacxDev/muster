@@ -59,6 +59,32 @@ func TestWriteModeIsTheDefaultAndByteIdentical(t *testing.T) {
 	}
 }
 
+// TestTheAppsOwnTokenNamesNoPermission: OwnToken's body names the repository
+// and nothing else, so the token has what the App was granted; it is minted
+// once, and an agent's token for the same repository is still the agents' own.
+func TestTheAppsOwnTokenNamesNoPermission(t *testing.T) {
+	app, f, _ := newTestAppAccess(t, AccessWrite)
+	for range 2 {
+		if _, err := app.OwnToken(context.Background(), "example-org/widget"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if m := f.mintsSoFar(); len(m) != 1 || m[0].body != `{"repositories":["widget"]}` {
+		t.Fatalf("mints %+v", m)
+	}
+	if _, _, err := app.Credential(context.Background(), agent(7, "example-org/widget"), DefaultAPIHost, "repos/example-org/widget/pulls"); err != nil {
+		t.Fatal(err)
+	}
+	if m := f.mintsSoFar(); len(m) != 2 || m[1].body != writeMintBody {
+		t.Fatalf("an agent's token after it: %+v", m)
+	}
+	for _, bad := range []string{"widget", "/widget", "example-org/", "example-org/widget/x"} {
+		if _, err := app.OwnToken(context.Background(), bad); err == nil {
+			t.Errorf("a token for %q", bad)
+		}
+	}
+}
+
 // TestReadModeNoMintPathAsksForWrite drives EVERY path that mints — an agent's
 // git request, its API request, its pull-request listing, the repository
 // listing and the default-branch read — in read mode, and asserts no mint body

@@ -1,0 +1,444 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/lander"
+	"github.com/ZacxDev/muster/internal/officership"
+	"github.com/ZacxDev/muster/internal/pages"
+	"github.com/ZacxDev/muster/internal/sessionwake"
+)
+
+// THE LANDER'S DOORS (lander.go, lander_tools.go, lander_page.go) over a real
+// Postgres. The queue behind them is internal/lander's tests'.
+
+const (
+	landerTestKey  = "a-review-key-of-the-tests-0123456789"
+	landerTestHead = "00000000000000000000000000000000000000b7"
+)
+
+// landerGitHub knows one pull request, #7, and refuses everything else.
+type landerGitHub struct {
+	lander.GitHub // nil: a call these tests do not expect panics
+	pr            officership.PR
+}
+
+func (g *landerGitHub) PR(_ context.Context, n int) (officership.PR, error) {
+	if n != g.pr.Number {
+		return officership.PR{}, errors.New("GitHub answered 404")
+	}
+	return g.pr, nil
+}
+func (g *landerGitHub) PRFiles(context.Context, int) ([]officership.File, error) {
+	return []officership.File{{Path: "a_test.go", Status: "added"}}, nil
+}
+func (g *landerGitHub) PRCommitMessages(context.Context, int) ([]string, error) { return nil, nil }
+
+func withLander(t *testing.T, s *Server, pool *pgxpool.Pool) *landerGitHub {
+	t.Helper()
+	gh := &landerGitHub{pr: officership.PR{Number: 7, State: "open", Title: "Make it faster", HeadSHA: landerTestHead, HeadRef: "topic", HeadRepo: "acme/widgets", BaseRef: "main", BaseRepo: "acme/widgets"}}
+	clean := func() {
+		for _, q := range []string{"lander_reviews", "lander_changes", "lander_batches", "lander_events", "lander_state"} {
+			if _, err := pool.Exec(authz.System(context.Background()), `DELETE FROM `+q+` WHERE owner_id = 1`); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	clean()
+	t.Cleanup(clean)
+	if err := s.EnableLander(LanderConfig{Config: lander.Config{Repo: "acme/widgets", Base: "main", AppID: 1, Workflow: ".github/workflows/ci.yml",
+		RequiredJobs: []string{"gate"}, Mode: lander.ModeShadow}, ReviewKey: landerTestKey, GitHub: gh}, lander.NewPG(pool)); err != nil {
+		t.Fatal(err)
+	}
+	return gh
+}
+
+func newLanderFixture(t *testing.T) (f *attnFixture, ws, members string, gh *landerGitHub) {
+	t.Helper()
+	f, ws, _, members = newMirrorMCPFixture(t)
+	return f, ws, members, withLander(t, f.srv, f.pool)
+}
+
+// hook is a machine call with the shared token, which acts as the operator.
+func (f *attnFixture) landerAPI(t *testing.T, method, path string, body any) (int, map[string]any) {
+	t.Helper()
+	b, _ := json.Marshal(body)
+	w := f.call(t, method, path, strings.NewReader(string(b)), map[string]string{"X-Muster-Token": connTestHookToken, "Content-Type": "application/json"})
+	var out map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatalf("%s %s: %d %s", method, path, w.Code, w.Body)
+	}
+	return w.Code, out
+}
+
+// TestTheLanderIsItsOwnersAlone: every route answers the operator, and anyone
+// else exactly as a server without a Lander does.
+func TestTheLanderIsItsOwnersAlone(t *testing.T) {
+	f, _, members, _ := newLanderFixture(t)
+	if code, out := f.landerAPI(t, "POST", "/api/lander/changes", map[string]any{"pr": 7}); code != http.StatusCreated {
+		t.Fatalf("the operator asks: %d %v", code, out)
+	}
+	serve := func(uid int64, method, path string, h http.HandlerFunc) int {
+		r := httptest.NewRequest(method, path, strings.NewReader("")).WithContext(asUser(uid))
+		r.SetPathValue("pr", "7")
+		r.SetPathValue("id", "1")
+		w := httptest.NewRecorder()
+		h(w, r)
+		return w.Code
+	}
+	for _, x := range []struct {
+		method, path string
+		h            http.HandlerFunc
+	}{
+		{"GET", "/api/lander", f.srv.requireLander(f.srv.handleLander)},
+		{"GET", "/api/lander/changes/7", f.srv.requireLander(f.srv.handleLanderChange)},
+		{"POST", "/api/lander/changes", f.srv.requireLander(f.srv.handleLanderAsk)},
+		{"POST", "/api/lander/changes/7/hold", f.srv.requireLander(f.srv.handleLanderHold)},
+		{"POST", "/api/lander/stop", f.srv.requireLander(f.srv.handleLanderStop)},
+		{"POST", "/api/lander/reviews/claim", f.srv.requireLander(f.srv.handleLanderClaim)},
+		{"POST", "/api/lander/reviews/1/verdict", f.srv.requireLander(f.srv.handleLanderVerdict)},
+		{"GET", landerPath, f.srv.handleLanderPage},
+		{"POST", landerPath + "/do", f.srv.handleLanderDo},
+	} {
+		if code := serve(f.member, x.method, x.path, x.h); code != http.StatusNotFound {
+			t.Errorf("%s %s as someone else: %d, want 404", x.method, x.path, code)
+		}
+		if code := serve(authz.OperatorUserID, x.method, x.path, x.h); code == http.StatusNotFound {
+			t.Errorf("%s %s as its owner: 404", x.method, x.path)
+		}
+	}
+	// And a session of another owner's.
+	_, r, body := f.mirrorRPC(t, mirrorAs(members, focusSID), mcpToolCall(landRequestTool, map[string]any{"pr": 7}))
+	if text, isErr := toolText(t, r); !isErr {
+		t.Fatalf("a member's session asked: %s %s", text, body)
+	}
+}
+
+// TestASessionAsksAndReadsWhy: land_request records the very session that
+// asked, refuses a commit that is not there, and land_status shows a
+// reviewer's findings.
+func TestASessionAsksAndReadsWhy(t *testing.T) {
+	f, ws, _, gh := newLanderFixture(t)
+	call := func(tool string, args any) (string, bool) {
+		t.Helper()
+		_, r, body := f.mirrorRPC(t, mirrorAs(ws, focusSID), mcpToolCall(tool, args))
+		if r == nil {
+			t.Fatal(body)
+		}
+		return toolText(t, r)
+	}
+	if text, isErr := call(landRequestTool, map[string]any{"pr": 7, "sha": strings.Repeat("c", 40)}); !isErr || !strings.Contains(text, "not cccccccccccc") {
+		t.Fatalf("another commit: %s", text)
+	}
+	gh.pr.HeadRepo = "someone/widgets"
+	if text, isErr := call(landRequestTool, map[string]any{"pr": 7}); !isErr || !strings.Contains(text, "fork") {
+		t.Fatalf("a fork: %s", text)
+	}
+	gh.pr.HeadRepo = "acme/widgets"
+	if text, isErr := call(landRequestTool, map[string]any{"pr": 7, "merge": true}); !isErr {
+		t.Fatalf("an argument of its own: %s", text)
+	}
+	text, isErr := call(landRequestTool, map[string]any{"pr": 7, "sha": landerTestHead})
+	if isErr || !strings.Contains(text, `"created":true`) {
+		t.Fatalf("asked: %s", text)
+	}
+	if text, _ := call(landRequestTool, map[string]any{"pr": 7}); !strings.Contains(text, `"created":false`) {
+		t.Fatalf("asked twice: %s", text)
+	}
+	c, err := f.srv.lander.store.Latest(asUser(1), 7)
+	if err != nil || c.AskHost != "ws" || c.AskSession != focusSID || !c.HasTests {
+		t.Fatalf("queued as %+v, %v", c, err)
+	}
+
+	// The reviewers answer, through their own door.
+	sys := f.srv.landerPrincipal(context.Background())
+	st, lead, ok, err := f.srv.lander.store.Lead(sys, "test", time.Now(), time.Minute)
+	if err != nil || !ok {
+		t.Fatal(st, ok, err)
+	}
+	if err := f.srv.lander.store.EnsureReviews(sys, lead, c, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	claim := func(vendor string) map[string]any {
+		t.Helper()
+		code, out := f.landerAPI(t, "POST", "/api/lander/reviews/claim", map[string]any{"key": landerTestKey, "vendor": vendor})
+		r, _ := out["review"].(map[string]any)
+		if code != http.StatusOK || r == nil {
+			t.Fatalf("claim: %d %v", code, out)
+		}
+		return r
+	}
+	answer := func(r map[string]any, key, verdict string) (int, map[string]any) {
+		return f.landerAPI(t, "POST", "/api/lander/reviews/"+strconv.Itoa(int(r["id"].(float64)))+"/verdict",
+			map[string]any{"key": key, "lease": r["lease"], "verdict": verdict})
+	}
+	if code, _ := f.landerAPI(t, "POST", "/api/lander/reviews/claim", map[string]any{"key": "guess", "vendor": "claude"}); code != http.StatusForbidden {
+		t.Fatalf("a review handed out for a wrong key: %d", code)
+	}
+	claude, codex := claim("claude"), claim("codex")
+	if code, _ := answer(claude, "guess", `{"verdict":"approve","summary":"ok","findings":[]}`); code != http.StatusForbidden {
+		t.Fatalf("a verdict taken for a wrong key: %d", code)
+	}
+	if code, out := answer(claude, landerTestKey, `{"verdict":"block","summary":"it breaks","findings":[{"file":"a.go","line":3,"blocking":true,"scenario":"empty input panics","evidence":"a.go:3"}]}`); code != 200 || out["recorded"] != true {
+		t.Fatalf("%d %v", code, out)
+	}
+	if code, out := answer(codex, landerTestKey, "I approve!"); code != 200 || out["recorded"] != false {
+		t.Fatalf("words taken for a verdict: %d %v", code, out)
+	}
+	text, _ = call(landStatusTool, map[string]any{"pr": 7})
+	var got landerChange
+	if err := json.Unmarshal([]byte(text), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Reviews) != 2 || got.Reviews[0].Verdict != "block" || got.Reviews[0].Findings[0].Scenario != "empty input panics" ||
+		got.Reviews[1].Verdict != "waiting" || got.Reviews[1].Tries != 1 {
+		t.Fatalf("land_status shows %+v", got.Reviews)
+	}
+	if text, _ := call(landStatusTool, nil); !strings.Contains(text, `"mode":"shadow"`) {
+		t.Fatalf("the queue: %s", text)
+	}
+}
+
+// landerDo presses one of the page's buttons as the operator.
+func (f *attnFixture) landerDo(t *testing.T, v url.Values) *httptest.ResponseRecorder {
+	t.Helper()
+	body, hdr := form(v)
+	return f.call(t, "POST", landerPath+"/do", body, merge(f.operator(), hdr))
+}
+
+// TestOnlyThePageLetsAnythingThrough: a token stops and holds; starting and
+// letting go need the browser, from muster's own page.
+func TestOnlyThePageLetsAnythingThrough(t *testing.T) {
+	f, _, _, _ := newLanderFixture(t)
+	if code, _ := f.landerAPI(t, "POST", "/api/lander/changes", map[string]any{"pr": 7}); code != http.StatusCreated {
+		t.Fatal(code)
+	}
+	mode := func() lander.Mode {
+		st, err := f.srv.lander.store.State(asUser(1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return st.Mode(lander.ModeShadow)
+	}
+	change := func() lander.Change {
+		c, err := f.srv.lander.store.Latest(asUser(1), 7)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	if code, _ := f.landerAPI(t, "POST", "/api/lander/stop", nil); code != 200 || mode() != lander.ModeOff {
+		t.Fatalf("stop: %d, mode %s", code, mode())
+	}
+	if code, _ := f.landerAPI(t, "POST", "/api/lander/changes/7/hold", nil); code != 200 || !change().Held {
+		t.Fatalf("hold: %d", code)
+	}
+	id := strconv.FormatInt(change().ID, 10)
+	for _, v := range []url.Values{{"do": {landerDoStart}}, {"do": {landerDoRelease}, "id": {id}}} {
+		body, hdr := form(v)
+		if w := f.call(t, "POST", landerPath+"/do", body, merge(hdr, map[string]string{"X-Muster-Token": connTestHookToken})); w.Code < 300 {
+			t.Fatalf("a token pressed %v: %d", v, w.Code)
+		}
+		body, _ = form(v)
+		cross := merge(merge(f.operator(), hdr), map[string]string{"Origin": "https://elsewhere.example"})
+		if w := f.call(t, "POST", landerPath+"/do", body, cross); w.Code < 400 {
+			t.Fatalf("another site pressed %v: %d", v, w.Code)
+		}
+	}
+	if mode() != lander.ModeOff || !change().Held {
+		t.Fatal("it was let through")
+	}
+	if w := f.landerDo(t, url.Values{"do": {landerDoStart}}); w.Code != http.StatusSeeOther || mode() != lander.ModeOn {
+		t.Fatalf("start: %d, mode %s", w.Code, mode())
+	}
+	if w := f.landerDo(t, url.Values{"do": {landerDoRelease}, "id": {id}}); w.Code != http.StatusSeeOther || change().Held {
+		t.Fatalf("release: %d", w.Code)
+	}
+	if w := f.landerDo(t, url.Values{"do": {lander.DecisionAllow}, "id": {id}}); !strings.Contains(w.Header().Get("Location"), "said=changed") || change().OwnerAllowed {
+		t.Fatalf("overruling reviewers that have not spoken: %d %s", w.Code, w.Header().Get("Location"))
+	}
+	if w := f.landerDo(t, url.Values{"do": {"merge"}}); w.Code != http.StatusBadRequest {
+		t.Fatalf("a button that is not there: %d", w.Code)
+	}
+}
+
+// TestTheLandersPageIsPlain: every kind of change in its place, and nothing
+// technical above the ⓘ.
+func TestTheLandersPageIsPlain(t *testing.T) {
+	now := time.Date(2000, 1, 5, 12, 0, 0, 0, time.UTC)
+	mk := func(id int64, st lander.ChangeState, more func(*lander.Change)) lander.Change {
+		c := lander.Change{ID: id, PR: 4000 + int(id), HeadSHA: landerTestHead, Title: "Title " + strconv.Itoa(int(id)), State: st, Round: 1, EndedAt: now.Add(-3 * time.Hour), AskedBy: "a session"}
+		if more != nil {
+			more(&c)
+		}
+		return c
+	}
+	v := landerView{Mode: lander.ModeOn, Rule: lander.RuleEdited, batch: &lander.Batch{Size: 2}, state: lander.State{RuleNow: "f00d"},
+		live: []lander.Change{mk(1, lander.InBatch, nil), mk(2, lander.Waiting, func(c *lander.Change) { c.WaitingOn = "Two reviewers are reading it." }),
+			mk(3, lander.NeedsOwner, func(c *lander.Change) { c.Kind, c.Reason = lander.KindReview, "A reviewer found a problem again." }),
+			mk(4, lander.NeedsOwner, func(c *lander.Change) { c.Kind, c.Reason = lander.KindUnclear, "Its tests gave no clear answer." }),
+			mk(5, lander.Waiting, func(c *lander.Change) { c.Held, c.WaitingOn = true, "You put it on hold." })},
+		recent: []lander.Change{mk(6, lander.Landed, nil), mk(7, lander.Rejected, func(c *lander.Change) {
+			c.Reason, c.CheckName, c.CheckURL = "A test failed.", "test (postgres, shard 3)", "https://example.test/job"
+		})}}
+	for _, c := range append(append([]lander.Change{}, v.live...), v.recent...) {
+		v.Queue = append(v.Queue, landerChangeOf(c, []lander.Review{{ChangeID: c.ID, Vendor: "codex", State: lander.ReviewBlock,
+			Verdict: lander.Verdict{Verdict: "block", Summary: "<script>alert(1)</script>", Findings: []lander.Finding{{File: "internal/x.go", Line: 3, Blocking: true, Scenario: "s", Evidence: "e"}}}}}))
+	}
+	markup := landerPageHTML(v, "", now)
+	if strings.Contains(markup, "<script>alert") {
+		t.Fatal("a reviewer's words are markup")
+	}
+	if !strings.Contains(markup, "internal/x.go:3") || !strings.Contains(markup, "test (postgres, shard 3)") {
+		t.Fatal("the details are nowhere on the page")
+	}
+	top := stripSheets(markup)
+	for _, tech := range []string{"#400", "4001", landerTestHead[30:], "http", "postgres", "internal/", "codex", "f00d ", "pull request", "branch", "commit", "main_ci", "SHA"} {
+		if strings.Contains(strings.ReplaceAll(top, `value="f00d"`, ""), tech) {
+			t.Errorf("the page's top layer says %q", tech)
+		}
+	}
+	noJargonInTopLayer(t, "the Lander's page", markup)
+	for id, want := range map[string][]string{
+		"1": {"together with the others", `value="hold"`},
+		"2": {"Two reviewers are reading it.", `value="hold"`},
+		"3": {"Land it anyway", "Check it again", "Turn it down"},
+		"4": {"Check it again", "Turn it down"},
+		"5": {"Let it go on", "Take it out"},
+		"6": {"Landed 3 hours ago."},
+		"7": {"A test failed. (3 hours ago)"},
+	} {
+		_, row, ok := strings.Cut(top, `data-lander-change="`+id+`"`)
+		if !ok {
+			t.Fatalf("change %s is not on the page", id)
+		}
+		row, _, _ = strings.Cut(row, "</li>")
+		for _, w := range want {
+			if !strings.Contains(row, w) {
+				t.Errorf("change %s does not say %q", id, w)
+			}
+		}
+		if id == "4" && strings.Contains(row, "Land it anyway") {
+			t.Error("a change whose tests gave no answer may be landed anyway")
+		}
+	}
+	for m, want := range map[lander.Mode]string{lander.ModeOff: "Start landing", lander.ModeShadow: "Start landing", lander.ModeOn: "Stop"} {
+		if got := landerPageHTML(landerView{Mode: m}, "", now); !strings.Contains(got, want) {
+			t.Errorf("mode %s: no %q", m, want)
+		}
+	}
+}
+
+// TestThePageIsServedToItsOwner, linked from their Account page.
+func TestThePageIsServedToItsOwner(t *testing.T) {
+	f, _, _, _ := newLanderFixture(t)
+	if w := f.call(t, "GET", landerPath, nil, f.operator()); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "Practising") {
+		t.Fatalf("%d", w.Code)
+	}
+	r := httptest.NewRequest("GET", accountPath, nil)
+	if !strings.Contains(f.srv.accountLanderSection(r.WithContext(asUser(1))), `href="`+landerPath+`"`) || f.srv.accountLanderSection(r.WithContext(asUser(f.member))) != "" {
+		t.Fatal("the Account page's link is wrong")
+	}
+}
+
+// TestTheLanderTellsItsOwnerWithANotice: pushed, but for a slow reviewer,
+// which is only listed.
+func TestTheLanderTellsItsOwnerWithANotice(t *testing.T) {
+	f, _, _, _ := newLanderFixture(t)
+	sys := f.srv.landerPrincipal(context.Background())
+	for kind, wantPush := range map[string]bool{lander.EventDirect: true, lander.EventReview: false} {
+		before := len(f.pusher.to(ep("attn-operator")))
+		if err := (landerVoice{f.srv}).TellOwner(sys, lander.Event{Kind: kind, Text: "news of " + kind}); err != nil {
+			t.Fatal(err)
+		}
+		f.srv.WaitForPushes()
+		if got := len(f.pusher.to(ep("attn-operator"))) > before; got != wantPush {
+			t.Errorf("%s: pushed %v, want %v", kind, got, wantPush)
+		}
+		open, err := f.attn.Open(asUser(1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, a := range open {
+			found = found || a.Question == "news of "+kind
+		}
+		if !found {
+			t.Errorf("%s: no notice", kind)
+		}
+	}
+}
+
+// TestTheScoreboardIsOnePageRewritten: private, the same page every time, and
+// made again when its owner deleted it.
+func TestTheScoreboardIsOnePageRewritten(t *testing.T) {
+	var store *pages.PGStore
+	f, _, _, _ := newMirrorMCPFixture(t, func(ext *Extensions, pool *pgxpool.Pool) {
+		store = pages.NewPG(pool)
+		ext.Pages = store
+	})
+	withLander(t, f.srv, f.pool)
+	sys := f.srv.landerPrincipal(context.Background())
+	from := lander.WeekStart(time.Now()).AddDate(0, 0, -7)
+	first, err := f.srv.publishScoreboard(sys, lander.State{}, from, from.AddDate(0, 0, 7))
+	if err != nil || first <= 0 {
+		t.Fatal(first, err)
+	}
+	t.Cleanup(func() {
+		_, _ = f.pool.Exec(authz.System(context.Background()), `DELETE FROM pages WHERE id >= $1`, first)
+	})
+	again, err := f.srv.publishScoreboard(sys, lander.State{PageID: first, WatchedAt: from.Add(-time.Hour)}, from, from.AddDate(0, 0, 7))
+	if err != nil || again != first {
+		t.Fatalf("written as page %d after %d: %v", again, first, err)
+	}
+	v, err := store.Version(sys, first, 0)
+	if err != nil || v.Version != 2 || !strings.Contains(v.Blocks[0].Text, "Not measured: the Lander was not landing changes that week") {
+		t.Fatalf("version %d: %v", v.Version, err)
+	}
+	if _, err := store.Version(asUser(f.member), first, 0); !errors.Is(err, pages.ErrNotFound) {
+		t.Fatalf("someone else reads it: %v", err)
+	}
+}
+
+// TestTheSessionThatAskedIsTold in muster's words, once its window is idle.
+func TestTheSessionThatAskedIsTold(t *testing.T) {
+	f := newWakeFixture(t)
+	n := sessionwake.New{Kind: sessionwake.KindChangeOutcome, Component: "rejected-review", Count: 7, Host: "tower", Session: routeSID}
+	if !f.srv.fileWake(f.ownerCtx(), f.owner, n) {
+		t.Fatal("no wake was filed")
+	}
+	f.srv.WaitForAttentionDeliveries()
+	f.tick(t)
+	if got := f.onePaste(t); !strings.Contains(got, "did not land #7: a reviewer found a problem") || !strings.Contains(got, "land_status{pr: 7}") {
+		t.Fatalf("it was told %q", got)
+	}
+	for _, bad := range []sessionwake.New{{Kind: n.Kind, Count: 7, Host: "tower", Session: routeSID}, {Kind: n.Kind, Component: "landed", Host: "tower", Session: routeSID},
+		{Kind: n.Kind, Component: "landed", Count: 7, OperatorText: "words", Host: "tower", Session: routeSID}} {
+		if bad.Valid() == nil {
+			t.Errorf("a wake %+v is valid", bad)
+		}
+	}
+	// Every end has its own words.
+	seen := map[string]bool{}
+	for _, c := range []lander.Change{{State: lander.Landed}, {State: lander.WouldLand}, {State: lander.Moved}, {State: lander.Gone}, {State: lander.NeedsOwner},
+		{State: lander.Rejected, Kind: lander.KindChecks}, {State: lander.Rejected, Kind: lander.KindReview}, {State: lander.Rejected, Kind: lander.KindConflict},
+		{State: lander.Rejected, Kind: lander.KindOwner}} {
+		line := landerOutcomeLine(c.Outcome(), 7)
+		if seen[line] || strings.HasPrefix(line, "the request this session made to land") {
+			t.Errorf("%s has no words of its own: %q", c.Outcome(), line)
+		}
+		seen[line] = true
+	}
+}

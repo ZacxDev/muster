@@ -632,6 +632,8 @@ type Server struct {
 	// by charterSummaryKicks.
 	charterKick     chan struct{}
 	charterKickOnce sync.Once
+	// lander is the merge queue (EnableLander, lander.go); nil while off.
+	lander *landerRuntime
 	// hostJobs is scheduled host jobs' store (EnableHostJobs, hostjobs.go);
 	// nil while they are off. hostJobsNow is its clock (nil: time.Now; a test
 	// sets it).
@@ -1194,6 +1196,8 @@ func (s *Server) registerAll(mux Mux) {
 	s.registerDeclaredOfficerRoutes(mux) // officer_declared.go
 	// Scheduled host jobs (hostjobs.go): 404 while they are off.
 	s.registerHostJobRoutes(mux)
+	// The Lander (lander.go, lander_page.go): 404 while it is off.
+	s.registerLanderRoutes(mux)
 	s.registerMirrorRoutes(mux)
 	// Suggested replies (suggest.go): the composer's set, its counts and the
 	// per-user toggle.

@@ -48,6 +48,11 @@ bearer-only POST /api/host-jobs/{name}/pause
 bearer-only POST /api/host-jobs/{name}/resume
 bearer-only POST /api/host-jobs/{name}/run
 bearer-only POST /api/jobs
+bearer-only POST /api/lander/changes
+bearer-only POST /api/lander/changes/{pr}/hold
+bearer-only POST /api/lander/reviews/claim
+bearer-only POST /api/lander/reviews/{id}/verdict
+bearer-only POST /api/lander/stop
 bearer-only POST /api/officers/declared
 bearer-only POST /api/officers/declared/{officer}/pause
 bearer-only POST /api/officers/declared/{officer}/resume
@@ -233,6 +238,7 @@ cookie POST /flows/requests/{id}/approve
 cookie POST /flows/requests/{id}/deny
 cookie POST /flows/runner-tokens
 cookie POST /flows/runner-tokens/{id}/revoke
+cookie POST /lander/do
 cookie POST /mirror/confirm-send
 cookie POST /mirror/terminal/scroll
 cookie POST /mirror/terminal/send
