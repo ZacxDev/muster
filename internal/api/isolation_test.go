@@ -507,6 +507,9 @@ var isolationClasses = map[string]routeClass{
 	// Approved content sets (content_sets.go), hook tier, as their owner.
 	"POST /api/plugins/{plugin}/content-sets": classAdmin,
 	"GET /api/content-sets":                   classAdmin,
+	// The owner's read of their post metrics (plugin_post_metrics.go), the
+	// same door: the store reads only the principal's own rows.
+	"GET /api/post-metrics": classAdmin,
 	"POST /api/content-entries/{id}/media":    classAdmin,
 	// Auto-approval policies (content_policies.go), hook tier, as their
 	// owner: the store reads and writes only the principal's own policies.
@@ -2850,6 +2853,9 @@ var sideEffectControlled = map[string]string{
 	// sets or bind A's entry.
 	"POST /api/plugins/{plugin}/content-sets": "controlled in TestTheContentRoutesAreOwnerScoped (content_sets_pg_test.go)",
 	"GET /api/content-sets":                   "controlled in TestTheContentRoutesAreOwnerScoped (content_sets_pg_test.go)",
+	// Post metrics: this world has none; B's token never sees A's reads
+	// while A's own list shows them.
+	"GET /api/post-metrics": "controlled in TestTheOwnersPostMetricsAreTheirsAlone (plugin_post_metrics_pg_test.go)",
 	"POST /api/content-entries/{id}/media":    "controlled in TestTheContentRoutesAreOwnerScoped (content_sets_pg_test.go)",
 	// Auto-approval policies: this world has none, so A's own answer is the
 	// ghost's. B's token proposing on A's plugin, and B's token or session

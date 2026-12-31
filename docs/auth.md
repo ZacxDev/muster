@@ -2035,8 +2035,10 @@ Two endpoints help with personal tokens:
   (every other route answers **403**). Give it to a service that should read
   that and hold nothing else. A full-access token reaches the route too.
 - **Content sets only** (`content-sets`): `POST /api/plugins/{plugin}/content-sets`,
-  `POST /api/content-entries/{id}/media` and `GET /api/content-sets`
-  ([approved content sets](plugins.md#approved-content-sets)), and **nothing
+  `POST /api/content-entries/{id}/media`, `GET /api/content-sets`
+  ([approved content sets](plugins.md#approved-content-sets)) and the read of
+  how the sent posts did, `GET /api/post-metrics`
+  ([post metrics](plugins.md#the-owners-read-get-apipost-metrics)), and **nothing
   else** (every other route answers **403**): what a job that builds a set and
   binds its media holds instead of a full token. A full-access token reaches
   these routes too.
