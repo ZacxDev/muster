@@ -94,6 +94,27 @@ func (f *taskRouteFixture) refusedNothingReserved(t *testing.T, text, want strin
 	}
 }
 
+// startWaitsText reports whether text is the answer of a start that found every
+// slot working and waits for one (agent_start_queue.go).
+func startWaitsText(text string) bool {
+	return strings.Contains(text, `"waiting":true`) && !strings.Contains(text, `"error"`)
+}
+
+// waitsNothingReserved: text says the start waits, and nothing was reserved or
+// created for it.
+func (f *taskRouteFixture) waitsNothingReserved(t *testing.T, text string, reservedBefore, agentsBefore int) {
+	t.Helper()
+	if !startWaitsText(text) {
+		t.Fatalf("at the live cap the start answered %s; want it to wait", text)
+	}
+	if n := f.allReservations(t); n != reservedBefore {
+		t.Errorf("a waiting start reserved: %d reservation rows, want %d", n, reservedBefore)
+	}
+	if n := len(f.ownersAgents(t)); n != agentsBefore {
+		t.Errorf("a waiting start created agents: %d, want %d", n, agentsBefore)
+	}
+}
+
 // errorText is a refusal's error sentence.
 func errorText(t *testing.T, text string) string {
 	t.Helper()
@@ -574,10 +595,9 @@ func TestTaskLessAndTaskStartsShareTheCaps(t *testing.T) {
 		t.Fatalf("%d dispatch objects, want 2 (one per start)", got)
 	}
 	reserved, made := f.allReservations(t), len(f.ownersAgents(t))
-	f.refusedNothingReserved(t, f.callRaw(f.chief, agentDispatchTool, noTask("cap-c", "a third")), chiefDispatchLiveCap, reserved, made)
+	f.waitsNothingReserved(t, f.callRaw(f.chief, agentDispatchTool, noTask("cap-c", "a third")), reserved, made)
 	n := f.task(t, "on a task at the cap")
-	f.refusedNothingReserved(t, f.callRaw(f.chief, agentDispatchTool, map[string]any{"target": "pod/claude-code", "task_id": n.ID}),
-		chiefDispatchLiveCap, reserved, made)
+	f.waitsNothingReserved(t, f.callRaw(f.chief, agentDispatchTool, map[string]any{"target": "pod/claude-code", "task_id": n.ID}), reserved, made)
 }
 
 // TestTheDailyCapIsShared: ten starts in a day — nine on tasks, the tenth with

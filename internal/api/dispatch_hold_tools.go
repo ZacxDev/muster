@@ -135,8 +135,8 @@ const (
 	dispatchRequestModel    = "model is only for pod/gateway and pod/claude-code, and host/<host>/opencode"
 	dispatchRequestTaskRepo = "task %d already names its repository (%s): omit repo"
 	dispatchRequestLiveCap  = "your owner already has the most live agents muster may start for them (budget: live has reached " +
-		"live_cap; live_agents lists them): nothing was held. muster put the slots card (Chief's slots are full) on your owner's Asks " +
-		"(slots_card): it lists those agents, each with a Stop only your owner can tap"
+		"live_cap; live_agents lists them), and every one of them is working, so none could be put to sleep: nothing was held. Nobody has to " +
+		"stop anything: call again in a few minutes, when one has finished"
 	dispatchRequestDailyCap = "muster has started the most agents allowed for your owner in a day (budget: today has reached " +
 		"daily_cap): nothing was held"
 
@@ -666,7 +666,7 @@ func (s *Server) requestHold(ctx context.Context, d dispatchDoor, owner int64, i
 	}
 	// The budget, as the caps will decide it at approval (read again there,
 	// under the reservation's lock): a full budget holds nothing.
-	if b := s.chiefBudgetNow(ctx); b != nil {
+	if b := s.roomNow(ctx); b != nil {
 		switch {
 		case b.LiveFull():
 			return s.liveCapRefusal(ctx, dispatchRequestLiveCap, b)
@@ -914,7 +914,12 @@ func (s *Server) approveHold(ctx context.Context, d dispatchDoor, owner int64, i
 	// task through other connections, and a blocking wait once let waiters fill
 	// the pool and starve it (#501's 57014s). One mechanism for every door —
 	// agent_dispatch's included — and across replicas, not one process.
-	res, err := s.ext.ChiefDispatch.ReserveChiefDispatch(ctx, object, detail, check)
+	var res plugins.ChiefDispatch
+	err = s.withRoom(ctx, requestOwner(ctx), func() (*plugins.ChiefBudget, error) {
+		var err error
+		res, err = s.ext.ChiefDispatch.ReserveChiefDispatch(ctx, object, detail, check)
+		return res.Budget, err
+	})
 	var refusal errTaskDispatch
 	switch {
 	case err == nil:

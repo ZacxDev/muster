@@ -106,6 +106,7 @@ var teamAgentRoutes = map[string]teamAgentRule{
 	"POST /agents/{name}/send":                     teamAgentChat,
 	"POST /agents/{id}/start":                      teamAgentManage,
 	"POST /agents/{id}/stop":                       teamAgentManage,
+	"POST /agents/{id}/wake":                       teamAgentManage,
 	"DELETE /agents/{id}":                          teamAgentManage,
 	"POST /agents/{id}/credentials/rotate":         teamAgentManage,
 	"GET /agents/{name}/terminal/ws":               teamAgentTerminal,

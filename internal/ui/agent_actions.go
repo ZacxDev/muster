@@ -102,6 +102,7 @@ func agentStripBody(a AgentCardView) g.Node {
 			statusIcon(a.Status),
 			g.If(a.AwaitingApproval, AwaitingApprovalBadge()),
 		),
+		sleepBadge(a),
 		g.If(a.KickoffOwed, kickoffOwedBadge()),
 		g.If(a.KickoffFailed, kickoffFailedBadge()),
 		outcomeBadge(a),
@@ -181,7 +182,8 @@ func (a AgentCardView) Deletable() bool { return !a.IsChief && !a.DeleteProtecte
 
 // agentLifecycleItems is the menu's lifecycle action: BOTH Start and Stop are
 // drawn, and the stylesheet shows the one the status calls for — Stop while
-// the strip's #agent-status says running or provisioning, Start otherwise
+// the strip's #agent-status says running, provisioning or asleep (a person's
+// Stop ends a sleep: nothing wakes it then), Start otherwise
 // (web/css/input.css, data-lifecycle). The strip re-renders #agent-status on
 // every refresh, so the item follows the status with no script and without
 // the menu being redrawn. An action's answer (an empty 200 with
@@ -303,6 +305,8 @@ func agentRenameFields(a AgentCardView) renameDialog {
 // GitHub App problem. Nothing for none.
 func agentNoticesBody(a AgentCardView) g.Node {
 	return g.Group{
+		sleepNotice(a),
+		WaitingStarts(a.WaitingStarts, AgentPath(a.Name)),
 		g.If(a.KickoffFailed, kickoffFailureDetail(a.KickoffFailure,
 			KickoffFailedRemedy(a.KickoffResendSafe, a.Namespace, a.Name))),
 		g.If(a.KickoffAwaitingGrant, kickoffAwaitingGrantNotice()),

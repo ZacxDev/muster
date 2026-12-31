@@ -631,18 +631,21 @@ func (s *Server) reserveSuccession(ctx context.Context, x plugins.Proposal, t ho
 	}
 	row := plugins.HostDispatchNew{Host: t.Host, Runtime: t.Runtime, Model: wireModel, Repo: repo, Base: base,
 		Succession: x.ID, SuccessionPrev: prev, SuccessionMode: mode}
-	res, hd, err := hs.ReserveHostDispatch(ctx, object, detail, nil, row)
+	var (
+		res plugins.ChiefDispatch
+		hd  plugins.HostDispatch
+	)
+	err = s.withRoom(ctx, requestOwner(ctx), func() (*plugins.ChiefBudget, error) {
+		var err error
+		res, hd, err = hs.ReserveHostDispatch(ctx, object, detail, nil, row)
+		return res.Budget, err
+	})
 	switch {
 	case err == nil:
 	case errors.Is(err, plugins.ErrProposalDecided):
 		return plugins.HostDispatch{}, proposalDecidedAlready
 	case errors.Is(err, plugins.ErrChiefLiveCap):
-		// The card that lists who holds the slots, each with a Stop
-		// (chief_slots_card.go).
-		if s.raiseSlotsForRefusal(ctx, res.Budget) > 0 {
-			return plugins.HostDispatch{}, successionLiveCapCard
-		}
-		return plugins.HostDispatch{}, "you already have the most live agents muster may start for you"
+		return plugins.HostDispatch{}, successionLiveCap
 	case errors.Is(err, plugins.ErrChiefDailyCap):
 		return plugins.HostDispatch{}, "muster has started the most agents allowed for you in a day"
 	case errors.Is(err, plugins.ErrRequestKeyReused):

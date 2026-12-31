@@ -462,7 +462,12 @@ func TestTaskDispatchARefusedStartLeavesTheGateOn(t *testing.T) {
 	}
 	n := f.fileGated(t, "capped")
 	f.ownerTurn(t, f.chief, f.owner, ownersTypedWords)
-	f.mustRefuseRelease(t, f.call(f.chief, agentDispatchTool, ownerAsked(n.ID)), chiefDispatchLiveCap, n)
+	// Nor does it wait for a slot, as another start would: only the owner's word
+	// in the turn it is given releases a gate.
+	f.mustRefuseRelease(t, f.call(f.chief, agentDispatchTool, ownerAsked(n.ID)), chiefDispatchLiveCapGated, n)
+	if left, err := agents.NewPG(f.pool).WaitingWakes(f.asOwner); err != nil || len(left) != 0 {
+		t.Fatalf("a start that would release a gate waits: %+v %v", left, err)
+	}
 }
 
 // betweenDispatch is the chief-dispatch ledger with a hook run just before the

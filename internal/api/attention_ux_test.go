@@ -322,7 +322,10 @@ func TestOnlyTheOperatorsSendsAnswerAsksInSession(t *testing.T) {
 		// (handleViewChief): a line typed from a session's view answers none of
 		// the chief's asks — and since "Chief: never close" no line typed to
 		// the chief does (askerAddressedBy).
-		"addressAsker": {{"handleAgentSend", ""}, {"handleAgentWS", ""}},
+		//
+		// Each of the two calls it twice: on the message it keeps for an agent
+		// that sleeps (agent_wake.go), or on the one it sends.
+		"addressAsker": {{"handleAgentSend", ""}, {"handleAgentSend", ""}, {"handleAgentWS", ""}, {"handleAgentWS", ""}},
 		// addressAsker's two arms: the owner's message now, a member's on a
 		// team agent once its turn passes the fresh role check (team_agents.go).
 		"askerAddressedCard": {{"addressAsker", ""}, {"addressAsker", ""}},

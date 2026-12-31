@@ -416,6 +416,12 @@ BEGIN
         ALTER TABLE public.managed_rounds DISABLE ROW LEVEL SECURITY;
         ALTER TABLE public.managed_rounds ALTER COLUMN owner_id SET DEFAULT 1;
     END IF;
+    -- 0274 (agent_wake_queue), when this schema has it; same reason as 0011.
+    IF to_regclass('public.agent_wake_queue') IS NOT NULL THEN
+        ALTER TABLE public.agent_wake_queue NO FORCE ROW LEVEL SECURITY;
+        ALTER TABLE public.agent_wake_queue DISABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.agent_wake_queue ALTER COLUMN owner_id SET DEFAULT 1;
+    END IF;
     -- 0177 (session_wakes), when this schema has it; same reason as 0011.
     IF to_regclass('public.session_wakes') IS NOT NULL THEN
         ALTER TABLE public.session_wakes NO FORCE ROW LEVEL SECURITY;

@@ -160,7 +160,7 @@ func (s *Server) requestHostHold(ctx context.Context, door dispatchDoor, owner i
 		}
 		clone = hint
 	}
-	if b := s.chiefBudgetNow(ctx); b != nil {
+	if b := s.roomNow(ctx); b != nil {
 		switch {
 		case b.LiveFull():
 			return s.liveCapRefusal(ctx, dispatchRequestLiveCap, b)
@@ -274,7 +274,15 @@ func (s *Server) approveHostHold(ctx context.Context, d dispatchDoor, owner int6
 	// HeldID names the hold the row's start consumed (0093's held_id: a card
 	// hold's on the chief's path, this session hold's here).
 	row := plugins.HostDispatchNew{Host: t.Host, Runtime: t.Runtime, Model: wireModel, Repo: h.Repo, Base: h.Base, TaskID: h.TaskID, HeldID: id}
-	res, hd, err := st.ReserveHostDispatch(ctx, object, detail, check, row)
+	var (
+		res plugins.ChiefDispatch
+		hd  plugins.HostDispatch
+	)
+	err := s.withRoom(ctx, requestOwner(ctx), func() (*plugins.ChiefBudget, error) {
+		var err error
+		res, hd, err = st.ReserveHostDispatch(ctx, object, detail, check, row)
+		return res.Budget, err
+	})
 	var refusal errTaskDispatch
 	switch {
 	case err == nil:

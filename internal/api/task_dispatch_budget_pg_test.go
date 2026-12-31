@@ -58,10 +58,10 @@ func TestAgentDispatchDescriptionCarriesNoCapNumbers(t *testing.T) {
 		"the gate, notes it on the task and tells your owner. A gate your owner set is never released here. " +
 		"Limits apply to how many of the agents you start may be live at once and to how many you may start in a day: every result " +
 		"and every refusal of this tool carries your current budget (live, live_cap, today, daily_cap, live_agents), and so does " +
-		"task_route_attention's result — read the limits from the latest budget, never from memory. When the live limit refuses a " +
-		"start, muster puts one card in front of your owner listing the agents holding your slots, each with a Stop only they can " +
-		"tap (the refusal's slots_card); chief_slots_card raises it on purpose when live is near live_cap. You cannot stop an agent " +
-		"yourself; every answer carries your budget, so retry when it shows a free slot. " +
+		"task_route_attention's result — read the limits from the latest budget, never from memory. When every slot is taken, " +
+		"muster puts the longest-idle agent to sleep to make room; when every one of them is working, your start is kept (waiting: true) " +
+		"and goes ahead by itself as soon as one finishes, and muster tells you here: do not call again for it, and never ask your owner to " +
+		"stop an agent. A sleeping agent keeps its work and its conversation and wakes when a message reaches it (task_forward). " +
 		"On a task, once per task (calling it again answers with that start), until your owner destroys the agent you started there. " +
 		"The agent opens a DRAFT pull request at most and never marks a task complete. A claude-code pod's session starts inside a " +
 		"checkout of the repository (the task's, or the one you pass), so the repository's CLAUDE.md and project skills load."
@@ -209,15 +209,11 @@ func TestTaskDispatchCapRefusalsCarryTheBudget(t *testing.T) {
 		// live 5 (the cap), today 7.
 		n := f.task(t, "one too many")
 		text, isErr, rpcErr := f.mcpCall(t, f.chiefTok, agentDispatchTool, map[string]any{"task_id": n.ID})
-		if rpcErr != nil || !isErr {
-			t.Fatalf("over the live cap: rpc=%+v isError=%v %s; want a failed call", rpcErr, isErr, text)
+		// It waits for a slot (agent_start_queue.go): no failed call.
+		if rpcErr != nil || isErr || !startWaitsText(text) {
+			t.Fatalf("over the live cap: rpc=%+v isError=%v %s; want a start that waits", rpcErr, isErr, text)
 		}
-		m, b := answerBudget(t, text)
-		var msg string
-		_ = json.Unmarshal(m["error"], &msg)
-		if msg != chiefDispatchLiveCap {
-			t.Fatalf("refusal %q; want the live cap's %q", msg, chiefDispatchLiveCap)
-		}
+		_, b := answerBudget(t, text)
 		if b.Live != plugins.MaxChiefLiveAgents || b.Today != plugins.MaxChiefLiveAgents+2 || b.LiveCap != plugins.MaxChiefLiveAgents ||
 			b.DailyCap != plugins.MaxChiefDispatchesPerDay || len(b.LiveAgents) != len(live) {
 			t.Fatalf("live-cap budget %+v", b)

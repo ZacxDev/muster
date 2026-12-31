@@ -3663,17 +3663,18 @@ daily-cap refusals included) — carries the current `budget`, as does
 - If the budget cannot be read the answer goes out without it (logged); it
   never fails the call. `task_route_attention` then does not offer
   `agent_dispatch`.
-- **A live-cap refusal raises the owner's slots card.** The chief cannot free
-  a slot itself, so a start refused for the live cap (here, a host dispatch, a
-  held dispatch's request and approval, an auto-start, a succession) puts ONE
-  card in front of you, *Chief's slots are full*, listing the `live_agents`
-  with a **Stop** each ([attention.md](attention.md#the-chiefs-slots-card)),
-  and the refusal carries its id: `{"error": …, "budget": {…}, "slots_card":
-  <ask id>}`. While the card is open, a later refusal refreshes it (its new
-  occupants are added) instead of raising a second. `chief_slots_card {}`
-  raises or refreshes the same card when the chief sees the cap is near; it
-  answers `{"slots_card", "raised", "budget"}`, and refuses with no live slot
-  to show. Neither stops anything: only your tap does. Each agent the card
+- **At the live cap a start waits.** muster first puts an idle agent to sleep
+  to make room ([chief.md](chief.md)). With none to be had, `agent_dispatch`
+  answers `{"waiting": true, "budget": {…}, "slots_card": <ask id>, "next": …}`:
+  the start is kept and made by itself when a slot frees (for 4 hours after it
+  was last asked for), and an auto-start is kept the same way. A start that
+  would release a gated task is refused instead: it takes your word in the turn
+  that makes it. The other doors (a held dispatch's request and approval, a
+  succession) are refused and told to try again. `chief_slots_card {}` stops
+  nothing: it answers `{"free", "idle", "raised", "budget"}`, takes back a
+  waiting start with `{"withdraw": {"task_id" or "request_key"}}`, and shows you the card
+  ([attention.md](attention.md#the-chiefs-slots-card)) only when every slot is
+  working, once until one was free again. Neither stops anything: only your tap does. Each agent the card
   lists that is stopped (from the card, its page, by its task completing, from
   its auto-start ask) or deleted is noted to the chief in its default session;
   an agent that ends by itself is told as its outcome.

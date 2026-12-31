@@ -99,7 +99,7 @@ func (s *Server) forwardTargets(ctx context.Context, chief agents.Agent, taskID 
 	}
 	var out []agents.Agent
 	for i := range on { // newest first
-		if on[i].ID != chief.ID && agentCanBeSent(on[i].Status) {
+		if on[i].ID != chief.ID && agentReachable(on[i]) {
 			out = append(out, on[i])
 		}
 	}
@@ -231,6 +231,10 @@ func (s *Server) chiefDispatchTaskBlock(ctx context.Context, owner int64, n note
 		return taskBlock{}, err
 	}
 	for _, x := range on {
+		if x.Asleep() {
+			return taskBlock{"task " + id + " " + chiefDispatchHasAgent,
+				"an agent is already on this task (asleep, and it wakes for a message), so it cannot start another"}, nil
+		}
 		if agentLive(x.Status) {
 			return taskBlock{"task " + id + " " + chiefDispatchHasAgent,
 				"an agent on this task is still starting, so it cannot start another"}, nil

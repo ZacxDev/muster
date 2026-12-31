@@ -18,6 +18,10 @@ import { startServer, Running } from '../lib/server';
 //     Stopped with no button, and the others keep their Stop, so a second
 //     agent is stopped in the same sitting.
 //
+// And a SLEEPING AGENT'S PAGE (internal/ui/agent_sleep.go): it says Asleep and
+// what wakes it in one plain line, with a Wake button of at least 44px, fits
+// the screen, and Wake wakes it.
+//
 // The rows are fixture rows (e2e/slotsfix): three running agents the chief
 // started (recorded in its ledger), their tasks, and the owner's open card.
 //
@@ -69,7 +73,7 @@ for (const [label, viewport] of sizes) {
       await page.goto(origin + '/asks');
       const card = page.locator(`#ask-${s.card}`);
       await expect(card).toBeVisible();
-      await expect(card).toContainText("Chief's slots");
+      await expect(card).toContainText('Your agents: 3 of ');
       // Each agent the card lists is a row.
       for (let i = 0; i < 3; i++) {
         const row = card.locator(`[data-chief-slot][data-agent-id="${s.agents[i]}"]`);
@@ -109,6 +113,25 @@ for (const [label, viewport] of sizes) {
       expect(fix('status', '1', String(s.agents[1]))).toBe('stopped');
       expect(fix('status', '1', String(s.agents[2]))).toBe('stopped');
       expect(fix('status', '1', String(s.agents[0]))).toBe('running');
+    });
+
+    test('a sleeping agent says so, and wakes from its page', async ({ page }) => {
+      const a = JSON.parse(fix('asleep', '1', `${prefix}-${label}`)) as { id: number; name: string };
+      await signIn(page, origin);
+      await page.goto(origin + '/agents/' + a.name);
+      await expect(page.locator('#agent-strip [data-agent-sleep]')).toHaveText('Asleep');
+      await expect(page.locator('#agent-status')).toHaveAttribute('data-agent-status', 'asleep');
+      const notice = page.locator('#agent-notices [data-agent-sleep-notice="asleep"]');
+      await expect(notice).toContainText('Asleep. Wakes when you message it.');
+      const wake = notice.locator('[data-agent-wake]');
+      await expect(wake).toHaveText('Wake');
+      await expect.poll(async () => (await wake.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+
+      await wake.click();
+      await page.waitForURL(new RegExp(`/agents/${a.name}`));
+      await expect(page.locator('[data-agent-wake]')).toHaveCount(0);
+      await expect.poll(() => fix('status', '1', String(a.id)), { timeout: 30_000 }).toBe('running');
     });
   });
 }

@@ -8,6 +8,8 @@
 //	DATABASE_URL=…_e2e go run ./e2e/slotsfix seed <owner> <prefix>   prints JSON
 //	DATABASE_URL=…_e2e go run ./e2e/slotsfix status <owner> <agent-id>
 //	DATABASE_URL=…_e2e go run ./e2e/slotsfix clear <owner> <prefix>
+//	DATABASE_URL=…_e2e go run ./e2e/slotsfix asleep <owner> <prefix>  prints JSON: one
+//	    agent <prefix>-z muster put to sleep (internal/api agent_sleep.go)
 //
 // The rows (all synthetic): three running agents <prefix>-a, -b, -c, each
 // started by the chief on its own task ("slots: …"), recorded in the ledger as
@@ -47,7 +49,7 @@ func run(args []string) error {
 		return err
 	}
 	if len(args) != 3 {
-		return fmt.Errorf("usage: slotsfix seed|status|clear <owner> <prefix|agent-id>")
+		return fmt.Errorf("usage: slotsfix seed|status|clear|asleep <owner> <prefix|agent-id>")
 	}
 	owner, err := strconv.ParseInt(args[1], 10, 64)
 	if err != nil || owner <= 0 {
@@ -76,6 +78,8 @@ func run(args []string) error {
 		}
 		fmt.Println(st)
 		return nil
+	case "asleep":
+		return asleep(as, pool, owner, args[2])
 	case "seed":
 		if err := clear(as, pool, owner, args[2]); err != nil {
 			return err
@@ -96,6 +100,24 @@ func clear(ctx context.Context, pool *pgxpool.Pool, owner int64, prefix string) 
 		}
 	}
 	return nil
+}
+
+// asleep inserts the row a sleep leaves: stopped, and by muster.
+func asleep(ctx context.Context, pool *pgxpool.Pool, owner int64, prefix string) error {
+	name := prefix + "-z"
+	var out struct {
+		ID   int64  `json:"id"`
+		Name string `json:"name"`
+	}
+	out.Name = name
+	if _, err := pool.Exec(ctx, `DELETE FROM agents WHERE owner_id = $1 AND name = $2`, owner, name); err != nil {
+		return err
+	}
+	if err := pool.QueryRow(ctx, `INSERT INTO agents (owner_id, name, namespace, display_name, status, kicked_off, asleep_at)
+		VALUES ($1, $2, $3, 'Sleeping fixture', 'stopped', true, now()) RETURNING id`, owner, name, "devpod-"+name).Scan(&out.ID); err != nil {
+		return err
+	}
+	return json.NewEncoder(os.Stdout).Encode(out)
 }
 
 type seeded struct {
@@ -137,7 +159,7 @@ func seed(ctx context.Context, pool *pgxpool.Pool, owner int64, prefix string) e
 		out.Agents, out.Tasks, out.Names = append(out.Agents, agent), append(out.Tasks, task), append(out.Names, name)
 	}
 	a, err := attention.NewPG(pool).Create(ctx, attention.New{Asker: attention.Asker{System: true, Label: "Chief's slots"},
-		Question: "Chief's slots are nearly full\nStop an agent here to free a slot for your chief.", Notice: true, ChiefSlots: true, ChiefSlotsAgents: out.Agents})
+		Question: "All your agents are busy\nThe next one starts by itself as soon as one of these finishes.", Notice: true, ChiefSlots: true, ChiefSlotsAgents: out.Agents})
 	if err != nil {
 		return fmt.Errorf("card: %w", err)
 	}

@@ -376,6 +376,7 @@ POST /agent/work
 POST /agents/pins
 POST /agents/pins/delete
 POST /agents/sessions/{sid}/read
+POST /agents/waiting-starts/{id}/cancel
 POST /agents/{id}/credentials/rotate
 POST /agents/{id}/model
 POST /agents/{id}/name
@@ -393,6 +394,7 @@ POST /agents/{id}/sessions/{sid}/switch-back
 POST /agents/{id}/sessions/{sid}/unarchive
 POST /agents/{id}/start
 POST /agents/{id}/stop
+POST /agents/{id}/wake
 POST /agents/{name}/send
 POST /api/agents
 POST /api/agents/{name}/messages

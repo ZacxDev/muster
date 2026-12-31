@@ -190,7 +190,8 @@ func TestAChiefChatDrawsOnlyTheAsksRaisedInIt(t *testing.T) {
 
 // 🔴 NOTHING BECOMES UNREACHABLE: every open ask, of every origin, is on the
 // Asks page's list, answerable or with its own page, is counted in the badge,
-// and had its notification when it was filed. An INVARIANT GUARD: the queue
+// and had its notification when it was filed — the slots card excepted, which is
+// never pushed: slots are not the owner's to manage. An INVARIANT GUARD: the queue
 // never depended on the chats' pins; this is what lets them go.
 func TestEveryAskOutsideItsChatIsInTheAsksQueue(t *testing.T) {
 	p := newOwnAskChats(t)
@@ -211,7 +212,20 @@ func TestEveryAskOutsideItsChatIsInTheAsksQueue(t *testing.T) {
 	}
 	f.srv.WaitForPushes()
 	for _, a := range all {
-		pushFor(t, p.phone, a.ID)
+		if a.ID != p.slots.ID {
+			pushFor(t, p.phone, a.ID)
+		}
+	}
+	p.phone.mu.Lock()
+	pushed := len(p.phone.got)
+	for _, n := range p.phone.got {
+		if n.Tag == attentionTag(attentionAskKey(p.slots.ID)) {
+			t.Errorf("the slots card was pushed: %+v", n)
+		}
+	}
+	p.phone.mu.Unlock()
+	if pushed != len(all)-1 {
+		t.Errorf("%d notifications for %d asks, want one for each but the slots card", pushed, len(all))
 	}
 	// The one kind listed and counted but never pushed, as before: muster
 	// asking where a message belongs (mustersRoutingAsk).

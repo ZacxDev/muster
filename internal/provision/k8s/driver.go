@@ -1556,11 +1556,27 @@ func (d *Driver) Endpoint(ctx context.Context, ref provision.Ref) (provision.End
 	)
 }
 
-// podFor resolves the pod to read logs from.
+// podFor resolves the pod to read logs from: one that is ending when there is no
+// other, whose last words are worth reading. A command goes to livePodFor's.
 //
 // ⚠ IT GOES THROUGH THE OWNERSHIP CHECK TOO. Reading the logs is reading the
 // workload's output, and a foreign workload's output is not muster's to serve.
 func (d *Driver) podFor(ctx context.Context, ref provision.Ref) (string, string, error) {
+	return d.pickPod(ctx, ref, newestPod)
+}
+
+// livePodFor resolves the pod to run a command in: the newest that is not ending,
+// "" when there is none.
+func (d *Driver) livePodFor(ctx context.Context, ref provision.Ref) (string, string, error) {
+	return d.pickPod(ctx, ref, func(pods []corev1.Pod) *corev1.Pod {
+		if p := newestPod(pods); p != nil && p.DeletionTimestamp == nil {
+			return p
+		}
+		return nil
+	})
+}
+
+func (d *Driver) pickPod(ctx context.Context, ref provision.Ref, pick func([]corev1.Pod) *corev1.Pod) (string, string, error) {
 	ns := d.namespaceFor(ref.Name)
 	if _, err := d.getOwnedDeployment(ctx, ns, ref.Name); err != nil {
 		return "", "", err
@@ -1569,7 +1585,7 @@ func (d *Driver) podFor(ctx context.Context, ref provision.Ref) (string, string,
 	if err != nil {
 		return "", "", blind("list pods for "+ref.Name, err)
 	}
-	pod := newestPod(pods.Items)
+	pod := pick(pods.Items)
 	if pod == nil {
 		return ns, "", nil
 	}

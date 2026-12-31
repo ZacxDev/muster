@@ -169,6 +169,8 @@ func TestEveryTurnDoorCountsTheSession(t *testing.T) {
 	want := []string{
 		"internal/api/agent.go (*Server).gatewayTurn → countSessionTurn",
 		"internal/api/agent_send.go (*Server).startAgentTurn → countSessionTurn",
+		// A message that waited for its agent to wake.
+		"internal/api/agent_wake.go (*Server).deliverOne → countSessionTurn",
 		"internal/api/agents.go (*Server).chatTurn → countSessionTurn",
 		"internal/api/agents.go (*Server).handleAgentWS → countSessionTurn",
 		"internal/api/chat_busy.go (*Server).chatTurnWhenFree → countSessionTurn",

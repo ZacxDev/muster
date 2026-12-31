@@ -62,7 +62,7 @@ func TaskStartAgentStepUpWhy() string { return AgentStartStepUpWhy() }
 // jargon). The tool's own sentence is kept below, behind "Details".
 const (
 	taskStartNoServer    = "This server can't start agents right now."
-	taskStartLiveFull    = "You already have as many agents running as you're allowed. Stop one, then try again."
+	taskStartLiveFull    = "All your agents are working right now. Try again when one of them has finished."
 	taskStartDailyFull   = "You've started as many agents today as you're allowed. Try again tomorrow."
 	taskStartRepoMissing = "That GitHub project isn't connected to muster. Connect it, or pick another one."
 	taskStartNoTarget    = "Pick where the agent runs."

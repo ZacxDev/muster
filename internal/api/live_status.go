@@ -6,6 +6,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/provision"
+	"github.com/ZacxDev/muster/internal/ui"
 )
 
 // ---------------------------------------------------------------------------
@@ -176,6 +177,19 @@ func liveStatusIndexed(a agents.Agent, idx map[string]*provision.Instance) strin
 		return a.Status
 	}
 	return agents.ComputeStatus(a, idx[a.Name])
+}
+
+// shownStatus is live as a page draws it: an agent muster put to sleep is
+// "asleep" (ui.StatusAsleep), not stopped, and one being woken is starting. A
+// word for the eye only: nothing decides by it.
+func shownStatus(a agents.Agent, live string) string {
+	if live != agents.StatusStopped || a.AsleepAt == nil && a.WakeWantedAt == nil {
+		return live
+	}
+	if a.Waking() {
+		return agents.StatusProvisioning
+	}
+	return ui.StatusAsleep
 }
 
 // liveStatus composes one agent's displayed status, fetching live state itself.

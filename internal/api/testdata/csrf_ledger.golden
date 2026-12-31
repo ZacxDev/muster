@@ -185,6 +185,7 @@ cookie POST /admin/users/{id}/role
 cookie POST /agents/pins
 cookie POST /agents/pins/delete
 cookie POST /agents/sessions/{sid}/read
+cookie POST /agents/waiting-starts/{id}/cancel
 cookie POST /agents/{id}/credentials/rotate
 cookie POST /agents/{id}/model
 cookie POST /agents/{id}/name
@@ -202,6 +203,7 @@ cookie POST /agents/{id}/sessions/{sid}/switch-back
 cookie POST /agents/{id}/sessions/{sid}/unarchive
 cookie POST /agents/{id}/start
 cookie POST /agents/{id}/stop
+cookie POST /agents/{id}/wake
 cookie POST /agents/{name}/send
 cookie POST /api/push/stale-tags
 cookie POST /api/push/subscribe
