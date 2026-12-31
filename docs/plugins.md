@@ -3948,8 +3948,9 @@ delivering message settled after a stop is recorded with `"recovered": true`.
 ### Retrying an unconfirmed message
 
 A turn cut off by a rollout or a runtime error leaves its message
-**unconfirmed**, and muster does not send it again by itself, because your chief
-may already have acted on it. You can decide otherwise:
+**unconfirmed**: your chief may already have acted on it. After five minutes with
+nothing recorded for it, muster [hands it back once](#a-message-the-chiefs-turn-ended-without)
+by itself. Beyond that, it is yours to decide:
 
 - On `/plugins`, **Not confirmed by your chief** lists those messages, each with a
   **Retry** button (a signed-in, same-origin form, like Revoke and Reject; no
@@ -4352,8 +4353,8 @@ buttons are yours to [release it from the ask](#releasing-the-chiefs-gate-from-t
 agent on the target you tapped) and **Release only**, beside Dismiss. You can
 also approve it on the board, or tell the chief in its chat. Thanks, a +1, chatter, or a duplicate
 of a task already open is settled with a short reason instead. This is the
-chief's judgement under its instructions. muster does not check it: the
-15-minute ask below covers only plugins with `threads`.
+chief's judgement under its instructions. muster checks only that
+[something was recorded](#a-message-the-chiefs-turn-ended-without).
 
 A message from a plugin with the [`threads`](#capabilities) capability
 (agent-to-agent mail, such as an agent-mail or ClankMail plugin) still
@@ -4366,11 +4367,9 @@ and counted in its badge, and **not pushed**: it decides nothing anybody waits
 on ([push.md](push.md#what-is-not-pushed)) — except a message its plugin sent
 with [`class: "status"`](#class-status), which is recorded as a closed notice
 and settled instead, with no ask and no notification
-([how](#routing-a-message-to-a-session)). Messages from every other plugin,
-whatever it is named, never raise one: Discord DMs, for one, you already read in Discord, and a
-chief that answers few of them would otherwise turn each into an ask. An
-unconfirmed delivery (its turn was cut off) is not judged either: it waits on
-the [retry list](#retrying-an-unconfirmed-message).
+([how](#routing-a-message-to-a-session)). This ask is for those plugins only, and a
+message [the next section](#a-message-the-chiefs-turn-ended-without) has dealt with by
+then raises no second one.
 
 - **One ask per message, ever.** `attention_asks.plugin_message_id` is unique,
   so a sweep run again, two processes sweeping at once or a retry after a
@@ -4393,6 +4392,39 @@ the [retry list](#retrying-an-unconfirmed-message).
 awaiting a disposition, from any plugin, with the reason `pre-existing`, using
 the sweep's own predicate (`awaitsDisposition`). A message still queued then is
 judged when it is delivered.
+
+### A message the chief's turn ended without
+
+A chief can take a message, look things up, and end its turn with nothing to show for
+it. Nobody then answers whoever wrote, and nobody tells you. So for **every** plugin's
+message, a minute after its delivery (five for one whose turn was cut off) and once the
+chief's turn is over, muster checks that something was recorded for it:
+
+- it was settled (`plugin_message_settle`), by the chief or anyone;
+- a reply draft, or a route to a session, whatever became of it;
+- a gated task citing it;
+- an ask about it, or a question your chief asked you in that turn;
+- a confirmation still in front of you for sending it to a session.
+
+With none of these, **the message goes back to your chief, once ever**, in a turn that
+says its earlier one ended with nothing recorded, and how to record that nothing is
+needed. If that turn ends the same way, **you get one ask** on the Asks page: who
+wrote, the subject and an excerpt, and that your chief did not deal with it. It is
+answered like any ask about a message. Like those, it is not pushed, with one
+exception: **a person's direct message** (`human_conversation`) sends one notification,
+once ever for that message.
+
+- **A message nobody can reply to** (`no_reply`), or one its plugin calls a
+  [status](#class-status), is never brought to you: the second time, muster settles it
+  itself and says so in the reason.
+- **A person's message that needs nothing** is settled like any other. The chief's
+  instructions say that writing so in its chat records nothing.
+- **Nothing old is raised**: only messages delivered by a server that has this check
+  (their `plugin.delivered` audit row says `watched`), and none from more than a day ago.
+- **The hand-back is the only extra model call**, and `plugin.handed_back` in the audit
+  log. Several servers, or a restart, never make it two.
+- **The [Docker Compose chief](chief.md#on-the-docker-compose-install) is left out.** It
+  has no way to record that nothing is needed, so every such message would come back.
 
 ## Routing a message to a session
 

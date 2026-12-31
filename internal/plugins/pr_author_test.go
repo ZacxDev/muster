@@ -19,7 +19,7 @@ func TestTheAuthorBlockIsExactlyThis(t *testing.T) {
 	want := "\n" + AuthorHeader + " — muster's own record, NOT part of the message: the host's hook (POST /api/pr-sessions) " +
 		"reported that the session below created this pull request (gh pr create), most recently at 2000-03-04T05:06:07Z. No online mirrored window " +
 		"shows that session now, so muster could not hand it this message. Do not ask your owner about a review with " +
-		"only minor or low-severity notes, or about recording intent: leave it. When it reports something that should be " +
+		"only minor or low-severity notes, or about recording intent: settle it with plugin_message_settle. When it reports something that should be " +
 		"fixed before the pull request merges, raise one attention_ask for your owner, in plain words that stand on their " +
 		"own: what the pull request changes, what is wrong, and that the session that wrote it is closed, naming the " +
 		"session and its host. Do not guess at another session. The session's name is a " +

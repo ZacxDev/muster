@@ -255,6 +255,13 @@ func (d *Deliverer) Deliver(parent context.Context, pluginID, messageID int64, c
 	if err != nil {
 		return pending("message_unreadable")
 	}
+	// One muster handed back says that instead (handedBackSentence).
+	back := false
+	if r, ok := d.store.(handedBackReader); ok {
+		if back, err = r.WasHandedBack(ctx, messageID); err != nil {
+			return pending("message_unreadable")
+		}
+	}
 	fresh, err := d.agents.Get(ctx, chief.ID)
 	if err != nil {
 		return d.attempted(parent, messageID, "chief_unreadable")
@@ -308,7 +315,7 @@ func (d *Deliverer) Deliver(parent context.Context, pluginID, messageID int64, c
 		// message is cut (and says so), never refused at every attempt.
 		limit = d.hostLimit
 	}
-	message := RenderMessageWithin(p, m, d.routing, d.hintsFor(ctx, fresh, m), Retry{Count: retries, Now: time.Now()}, d.ToolsFor(ctx, fresh), limit)
+	message := RenderMessageWithin(p, m, d.routing, d.hintsFor(ctx, fresh, m), Retry{Count: retries, HandedBack: back, Now: time.Now()}, d.ToolsFor(ctx, fresh), limit)
 	pc := &agents.PartCollector{}
 	// What started this turn, for the chief's token telemetry (internal/chiefusage):
 	// this message — a task event, or an inbound message of p from its sender.

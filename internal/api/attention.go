@@ -2037,6 +2037,8 @@ func (s *Server) RunAttentionSweep(ctx context.Context, interval time.Duration) 
 		s.withdrawExpiredPairs(ctx)
 		s.lapseDraftChecks(ctx)
 		s.recheckOfflineHosts()
+		// A message the chief took and did nothing with (dropped_messages.go).
+		s.sweepDroppedMessages(ctx)
 		s.sweepUnroutedMessages(ctx)
 		// A task the chief took and did nothing with (task_turn_ended.go).
 		s.sweepUnansweredTasks(ctx)

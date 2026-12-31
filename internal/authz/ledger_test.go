@@ -348,6 +348,10 @@ var (
 		// row handed back with its owner, then raised or cancelled as THAT owner.
 		"internal/plugins.(*PGStore).UnroutedDue",
 		"internal/plugins.(*PGStore).UnroutedAsksToClose",
+		// …and every owner's messages the chief's turn dropped, each handed back to
+		// its chief, or put in front of its owner, as THAT owner (internal/api
+		// dropped_messages.go).
+		"internal/plugins.(*PGStore).DroppedMessages",
 		// …and every owner's assigned task events the chief took and did nothing
 		// with, each put in front of THAT owner (internal/api task_turn_ended.go).
 		"internal/plugins.(*PGStore).UnansweredTaskEvents",
