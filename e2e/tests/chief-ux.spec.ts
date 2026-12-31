@@ -1511,6 +1511,12 @@ for (const vp of [
       const card = pageLog(page).locator('[data-ask-card-row] [data-ask-card-id]').filter({ hasText: question });
       await expect(card, 'the ask is drawn in the chat').toHaveAttribute('data-ask-card', 'open', { timeout: 20_000 });
       const id = Number(await card.getAttribute('data-ask-card-id'));
+      // While the turn runs the card waits in the slot at the chat's END, below
+      // what the turn has streamed (ui/turn_asks.go); its place is at its call
+      // once the turn is stored. That is the state the order is read in: the
+      // card has left the slot, and nothing the page drew itself is left.
+      await expect(pageLog(page).locator(`[data-turn-asks] [data-ask-card-row="${id}"]`), 'the stored turn draws the card at its call').toHaveCount(0, { timeout: 20_000 });
+      await expect(pageLog(page).locator('[data-chat-local]')).toHaveCount(0, { timeout: 20_000 });
       // Where it was asked: before the chief's reply that followed the call.
       const order = await page.evaluate(([id]) => {
         const log = document.getElementById('chat-log')!;

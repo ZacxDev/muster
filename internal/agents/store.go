@@ -356,9 +356,11 @@ type ChatMessage struct {
 
 // ChatTxStore runs several AddChatMessage calls as one transaction: fn's
 // calls, with the context it is given, are stored together or not at all.
-// PGStore implements it; the opencode Terminal's ingestion stores a turn's
-// rows through it (internal/api storeTerminalTurn), so a failure half-way
-// leaves no user row to move the cursor past a turn missing its answer.
+// PGStore implements it. A finished turn's parts are stored through it
+// (StoreTurnParts), so no reader sees half a turn; and the opencode Terminal's
+// ingestion stores a turn's rows through it (internal/api storeTerminalTurn),
+// so a failure half-way leaves no user row to move the cursor past a turn
+// missing its answer.
 type ChatTxStore interface {
 	InChatTx(ctx context.Context, fn func(ctx context.Context) error) error
 }
