@@ -14,6 +14,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/ZacxDev/muster/internal/agentgateway"
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/jobs"
@@ -739,6 +740,265 @@ func TestASlowStartDelaysNobodyElse(t *testing.T) {
 	waitForWake(t, func() bool { return f.get(t, quick.ID).Status == agents.StatusRunning }, "the other agent woke while one start hung")
 	close(hang)
 	f.srv.WaitForWakeDeliveries()
+}
+
+// TestAMessageIsTriedAgainAfterAPause: each try waits longer than the one
+// before, so two hours are not spent in ten minutes.
+func TestAMessageIsTriedAgainAfterAPause(t *testing.T) {
+	f := newSleepFixture(t)
+	a := f.agent(t, 3*time.Hour, nil, "")
+	f.srv.putToSleep(f.sys, a, "test")
+	f.pod.err = &agents.RuntimeError{Status: http.StatusServiceUnavailable, Type: "not_ready"}
+	f.say(t, a, "hello")
+	f.wake()
+	tries := func() int {
+		list, err := f.store.WaitingWakes(f.asOwner)
+		if err != nil || len(list) != 1 {
+			t.Fatalf("%+v %v", list, err)
+		}
+		return list[0].Tries
+	}
+	f.wake()
+	before := tries()
+	if before == 0 {
+		t.Fatal("control: it was not tried")
+	}
+	for range 5 {
+		f.srv.AgentWakePass(f.sys)
+		f.srv.WaitForWakeDeliveries()
+	}
+	if n := tries(); n != before {
+		t.Errorf("tried %d more times at once", n-before)
+	}
+}
+
+// TestALookupThatFailsIsTriedAgain: the agent's address could not be read for a
+// moment, which is no refusal of the message.
+func TestALookupThatFailsIsTriedAgain(t *testing.T) {
+	f := newSleepFixture(t)
+	a := f.agent(t, 3*time.Hour, nil, "")
+	f.srv.putToSleep(f.sys, a, "test")
+	f.pod.err = &agentgateway.NotSent{Reason: agentgateway.UnsentUnresolved, Why: "the database did not answer"}
+	f.say(t, a, "hello")
+	f.wake()
+	f.wake()
+	f.pod.err = nil
+	f.wake()
+	if got := f.pod.sent(a.ID); len(got) != 1 {
+		t.Fatalf("sent %q, want the message once the lookup works; its chat says %q", got, f.lastReply(t, a))
+	}
+}
+
+// TestAnyStopBeforeTheFilesAreBackKeepsThem: muster's own stop of a waking agent
+// (its task was completed) ends the wake; the next start, by anyone, puts its
+// files back.
+func TestAnyStopBeforeTheFilesAreBackKeepsThem(t *testing.T) {
+	f := newSleepFixture(t)
+	a := f.agent(t, 3*time.Hour, nil, "")
+	f.prov.in(a.ID, func(p *podFake) { p.outside = "notes" })
+	f.srv.putToSleep(f.sys, a, "test")
+	f.prov.in(a.ID, func(p *podFake) { p.restoreErr = errors.New("not yet") })
+	f.say(t, a, "hello")
+	f.wake()
+	if err := f.prov.Stop(f.sys, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.get(t, a.ID); got.Waking() || got.Asleep() {
+		t.Fatalf("control: the stop did not end the wake: %+v", got)
+	}
+	f.prov.in(a.ID, func(p *podFake) { p.restoreErr = nil })
+	if err := f.prov.Start(f.sys, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.wake()
+	f.prov.in(a.ID, func(p *podFake) {
+		if p.outside != "notes" {
+			t.Errorf("after the next start its files are %+v", p)
+		}
+	})
+}
+
+// TestTheChatSaysWhatARestoreCouldNotDo: files beside a newer version, and an
+// archive set aside, are each said once and hold nothing back.
+func TestTheChatSaysWhatARestoreCouldNotDo(t *testing.T) {
+	for text, r := range map[string]podstate.Restored{wakeBesideText: {Beside: 2}, wakeKeptText: {Aside: 1}} {
+		f := newSleepFixture(t)
+		a := f.agent(t, 3*time.Hour, nil, "")
+		f.srv.putToSleep(f.sys, a, "test")
+		f.prov.in(a.ID, func(p *podFake) { p.restored = r })
+		f.say(t, a, "hello")
+		for range 3 {
+			f.wake()
+		}
+		var said int
+		if err := f.pool.QueryRow(f.sys, `SELECT count(*) FROM chat_messages WHERE agent_id=$1 AND content=$2`, a.ID, text).Scan(&said); err != nil || said != 1 {
+			t.Errorf("%+v is said %d times (%v), want once", r, said, err)
+		}
+		if got := f.pod.sent(a.ID); len(got) != 1 {
+			t.Errorf("%+v: sent %q, want the message", r, got)
+		}
+	}
+}
+
+// TestFilesThatCannotBeKeptAreTold: the chief is told once, with the size and
+// the folder; the owner once, after a day, and only while a start waits.
+func TestFilesThatCannotBeKeptAreTold(t *testing.T) {
+	f := newSleepFixture(t)
+	by := "dispatched_by=" + strconv.FormatInt(f.chief.ID, 10)
+	told := func(like string) (n int) {
+		if err := f.pool.QueryRow(f.sys, `SELECT count(*) FROM chat_messages WHERE agent_id=$1 AND content LIKE $2`, f.chief.ID, like).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	big := func(p *podFake) {
+		p.outside, p.keepErr = "work", &podstate.Refused{Why: "too much to keep", Files: 7, Bytes: 700 << 20, Folder: "/tmp/big"}
+	}
+	early, late := f.agent(t, 3*time.Hour, nil, by), f.agent(t, 25*time.Hour, nil, by)
+	f.prov.in(early.ID, big)
+	f.prov.in(late.ID, big)
+	try := func() {
+		for range 2 {
+			f.srv.putToSleep(f.sys, f.get(t, early.ID), "test")
+			f.srv.putToSleep(f.sys, f.get(t, late.ID), "test")
+		}
+	}
+	try()
+	if n := told("%700 MB%/tmp/big%"); n != 2 {
+		t.Errorf("the chief was told %d times about two agents, want once each", n)
+	}
+	if f.get(t, late.ID).OwnerToldAt != nil {
+		t.Error("the owner was told though nothing waits")
+	}
+	f.fill(t)
+	f.waitsOne(t)
+	try()
+	first := f.get(t, late.ID).OwnerToldAt
+	if first == nil {
+		t.Fatal("a start waits, and the owner was not told after a day")
+	}
+	if f.get(t, early.ID).OwnerToldAt != nil {
+		t.Error("the owner was told before a day")
+	}
+	try()
+	if again := f.get(t, late.ID).OwnerToldAt; !again.Equal(*first) {
+		t.Error("the owner was told twice")
+	}
+	// A container that did not answer is no news.
+	mute := f.agent(t, 3*time.Hour, nil, by)
+	f.prov.in(mute.ID, func(p *podFake) { p.outside, p.keepErr = "work", errors.New("no answer") })
+	f.srv.putToSleep(f.sys, mute, "test")
+	if f.get(t, mute.ID).AwakeToldAt != nil {
+		t.Error("a container that did not answer was told about")
+	}
+}
+
+// TestASlowAgentDoesNotHoldUpRoom: agents are asked side by side; the longest
+// idle that answers sleeps, exactly one does, and a tool call waits roomWithin at
+// most.
+func TestASlowAgentDoesNotHoldUpRoom(t *testing.T) {
+	f := newSleepFixture(t)
+	held := f.fill(t, 60*time.Minute, 50*time.Minute, 40*time.Minute, 30*time.Minute)
+	hang := make(chan struct{})
+	f.prov.in(held[0].ID, func(p *podFake) { p.look = hang })
+	start := time.Now()
+	out := f.call(f.chief, agentDispatchTool, map[string]any{"task_id": f.task(t, "one more").ID})
+	if took := time.Since(start); took > roomWithin {
+		t.Errorf("the call took %s", took)
+	}
+	if !strings.Contains(out, `"agent_id"`) {
+		t.Errorf("the start answered %s", out)
+	}
+	close(hang)
+	f.srv.WaitForWakeDeliveries()
+	for i, want := range []bool{false, true, false, false} {
+		got := f.get(t, held[i].ID)
+		if got.Asleep() != want || !want && got.AsleepAt != nil {
+			t.Errorf("agent %d: asleep %v, want %v (marked %v)", i, got.Asleep(), want, got.AsleepAt != nil)
+		}
+	}
+}
+
+// TestRoomIsMadeOncePerOwner: two callers at once put one agent to sleep.
+func TestRoomIsMadeOncePerOwner(t *testing.T) {
+	f := newSleepFixture(t)
+	held := f.fill(t, 60*time.Minute, 50*time.Minute)
+	gate := make(chan struct{})
+	for _, a := range held[:2] {
+		f.prov.in(a.ID, func(p *podFake) { p.look = gate })
+	}
+	b := f.srv.chiefBudgetNow(f.asOwner)
+	got := make(chan bool, 2)
+	for range 2 {
+		go func() { got <- f.srv.makeRoom(f.asOwner, f.owner, b) }()
+	}
+	time.Sleep(200 * time.Millisecond)
+	close(gate)
+	if a, b := <-got, <-got; !a || !b {
+		t.Errorf("made room: %v, %v", a, b)
+	}
+	f.srv.WaitForWakeDeliveries()
+	if !f.get(t, held[0].ID).Asleep() || f.get(t, held[1].ID).AsleepAt != nil {
+		t.Error("want the longest idle asleep and the other awake")
+	}
+}
+
+// TestInterruptedSleepsAreSettledSideBySide: one whose instance does not answer
+// holds up neither the pass nor another owner's.
+func TestInterruptedSleepsAreSettledSideBySide(t *testing.T) {
+	f := newSleepFixture(t)
+	slow, quick := f.agent(t, 3*time.Hour, nil, ""), f.agent(t, 3*time.Hour, nil, "")
+	hang := make(chan struct{})
+	for _, a := range []agents.Agent{slow, quick} {
+		f.exec(t, `UPDATE agents SET asleep_at=now() WHERE id=$1`, a.ID)
+		f.prov.pmu.Lock()
+		delete(f.prov.up, a.Name)
+		f.prov.pmu.Unlock()
+	}
+	f.prov.onStop = func(id int64) {
+		if id == slow.ID {
+			<-hang
+		}
+	}
+	pass := make(chan struct{})
+	go func() { f.srv.startSleepPass(f.sys); close(pass) }()
+	select {
+	case <-pass:
+	case <-time.After(20 * time.Second):
+		close(hang)
+		t.Fatal("the pass waits for an interrupted sleep that hangs")
+	}
+	waitForWake(t, func() bool { return f.get(t, quick.ID).Asleep() }, "the other one was settled")
+	close(hang)
+	f.srv.sleepWork.wg.Wait()
+}
+
+// TestAWaitingStartIsWithdrawnInOneWrite: one that is being made is not taken
+// back, and stays as it was.
+func TestAWaitingStartIsWithdrawnInOneWrite(t *testing.T) {
+	f := newSleepFixture(t)
+	f.fill(t)
+	_, row := f.waitsOne(t)
+	if ok, err := f.store.ClaimWaiting(f.asOwner, row.ID); err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if ok, err := f.store.WithdrawWaiting(f.asOwner, row.ID, "x"); err != nil || ok {
+		t.Fatalf("a start that is being made was taken back: %v %v", ok, err)
+	}
+	if f.srv.withdrawStart(f.asOwner, f.store, row.ID) {
+		t.Fatal("a start that is being made was said to be taken back")
+	}
+	if err := f.store.ReturnWaiting(f.asOwner, row.ID); err != nil {
+		t.Fatal(err)
+	}
+	if !f.srv.withdrawStart(f.asOwner, f.store, row.ID) {
+		t.Fatal("a waiting start was not taken back")
+	}
+	var tries int
+	var state string
+	if err := f.pool.QueryRow(f.sys, `SELECT tries, state FROM agent_wake_queue WHERE id=$1`, row.ID).Scan(&tries, &state); err != nil || tries != 1 || state != "failed" {
+		t.Errorf("the row is %s after %d claims (%v), want failed after the one above: the withdrawal claims nothing", state, tries, err)
+	}
 }
 
 // TestKeyedWorkIsBounded: one at a time per key, and an owner never takes it all.

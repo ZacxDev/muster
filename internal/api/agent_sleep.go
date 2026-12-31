@@ -130,9 +130,17 @@ const (
 	// for 15 when its files could not be kept: reading them is the costly part.
 	agentSleepAskAgain  = time.Minute
 	agentSleepKeepAgain = 15 * time.Minute
-	// leftoverToldAfter is how long only a leftover process keeps an agent
-	// awake before its chief is told.
-	leftoverToldAfter = 24 * time.Hour
+	// awakeToldAfter is how long only a leftover process keeps an agent awake
+	// before its chief is told, and files that cannot be kept before its owner
+	// is, when a start waits for a slot.
+	awakeToldAfter = 24 * time.Hour
+	// roomWithin is how long a start waits for room to be made; past it the
+	// start is kept, and made when the slot is free. roomLookGrace is how long
+	// the longest-idle agent may take to answer when another one has, and
+	// roomLooks how many are asked at once.
+	roomWithin    = 15 * time.Second
+	roomLookGrace = 5 * time.Second
+	roomLooks     = 5
 	// agentSleepReadBound bounds each read of a pod's state.
 	agentSleepReadBound = 20 * time.Second
 
@@ -173,7 +181,10 @@ func (s *Server) RunAgentSleep(ctx context.Context) {
 
 // AgentSleepPass is one look for idle agents, under ctx's System principal. It
 // returns how many went to sleep.
-func (s *Server) AgentSleepPass(ctx context.Context) int { return s.startSleepPass(ctx)() }
+func (s *Server) AgentSleepPass(ctx context.Context) int {
+	defer s.sleepWork.wg.Wait() // the interrupted ones
+	return s.startSleepPass(ctx)()
+}
 
 // startSleepPass starts one look and returns what waits for it. Each of
 // agentSleepsPerPass workers takes the next candidate until one of its own
@@ -305,49 +316,84 @@ func (s *Server) sleepsAfter(ctx context.Context, a agents.Agent, idle time.Dura
 	return after
 }
 
+// fallingAgent is an agent marked, looked at and found free to sleep: nothing
+// reaches it until it is stopped or let go, one of which its holder must do.
+type fallingAgent struct {
+	ctx     context.Context // its owner's, and it outlives whoever asked
+	a       agents.Agent
+	up      bool // its container runs, so it has files to keep
+	release func()
+}
+
 // putToSleep puts a to sleep and reports whether it did: the mark, the look,
 // the Stop (the header's order). a is the row as it was judged idle.
 func (s *Server) putToSleep(ctx context.Context, a agents.Agent, why string) bool {
+	f := s.beginFalling(ctx, a)
+	return f != nil && s.fallAsleep(f, why)
+}
+
+// beginFalling marks a and looks at it; nil when it stays awake.
+func (s *Server) beginFalling(ctx context.Context, a agents.Agent) *fallingAgent {
 	st := s.sleepStore()
-	// The provisioner barrier (provisioner_seam_test.go).
-	if st == nil || s.ext.Provisioner == nil {
-		return false
+	if st == nil {
+		return nil
 	}
-	// The stop outlives whoever asked for it, and acts as the agent's owner.
 	octx := s.reapPrincipal(context.WithoutCancel(ctx), a.OwnerID)
 	claim := agentSleepClaimPrefix + randomHex(6)
 	began, err := st.BeginSleep(octx, a, claim, agentSleepQuiet, agentSleepClaimTTL)
 	if err != nil {
 		s.logger.Printf("agent-sleep: agent %d (%s): mark: %v", a.ID, a.Name, err)
-		return false
+		return nil
 	}
 	if !began {
-		return false
+		return nil
 	}
-	defer s.releaseSleepClaim(octx, a.ID, claim)
 	if s.sleepMarked != nil {
 		s.sleepMarked(a)
 	}
-	why2, up, left, done := s.sleepBlocker(octx, a)
-	defer done()
-	again := agentSleepAskAgain
-	if why2 == "" && up {
-		// Last: nothing runs in it and nothing new can start.
-		if why2 = s.keepOutside(octx, a); why2 != "" {
-			again = agentSleepKeepAgain
-		}
+	why, up, left, done := s.sleepBlocker(octx, a)
+	f := &fallingAgent{ctx: octx, a: a, up: up, release: func() {
+		done()
+		s.releaseSleepClaim(octx, a.ID, claim)
+	}}
+	if why == "" {
+		return f
 	}
-	if why2 != "" {
-		s.sleepAsked.wait(a.ID, s.now().Add(again))
-		if err := st.AbortSleep(octx, a.ID); err != nil {
-			s.logger.Printf("agent-sleep: agent %d (%s): take the mark back: %v", a.ID, a.Name, err)
-		}
-		if len(left) > 0 {
-			s.tellLeftover(octx, st, a, left)
-		}
-		s.nudgeWake() // a message may have been queued against the mark
+	s.sleepAsked.wait(a.ID, s.now().Add(agentSleepAskAgain))
+	s.letGo(f)
+	if len(left) > 0 {
+		s.tellLeftover(octx, st, a, left)
+	}
+	return nil
+}
+
+// letGo ends f's fall: the agent is awake.
+func (s *Server) letGo(f *fallingAgent) {
+	defer f.release()
+	if err := s.sleepStore().AbortSleep(f.ctx, f.a.ID); err != nil {
+		s.logger.Printf("agent-sleep: agent %d (%s): take the mark back: %v", f.a.ID, f.a.Name, err)
+	}
+	s.nudgeWake() // a message may have been queued against the mark
+}
+
+// fallAsleep keeps f's files and stops it, or lets it go.
+func (s *Server) fallAsleep(f *fallingAgent, why string) bool {
+	octx, a := f.ctx, f.a
+	// The provisioner barrier (provisioner_seam_test.go).
+	if s.ext.Provisioner == nil {
+		s.letGo(f)
 		return false
 	}
+	if f.up {
+		// Last: nothing runs in it and nothing new can start.
+		if err := s.keepOutside(octx, a); err != nil {
+			s.sleepAsked.wait(a.ID, s.now().Add(agentSleepKeepAgain))
+			s.letGo(f)
+			s.tellUnkept(octx, s.sleepStore(), a, err)
+			return false
+		}
+	}
+	defer f.release()
 	s.clearAgentWork(a.ID)
 	if err := s.ext.Provisioner.Stop(octx, a.ID); err != nil {
 		// It may be down all the same: the mark stays, and the next pass reads
@@ -439,41 +485,97 @@ type sleepPods interface {
 	Leftovers(ctx context.Context, a agents.Agent, clis []agents.CLIState) ([]podstate.Proc, error)
 	PendingTimer(ctx context.Context, a agents.Agent) (string, error)
 	KeepOutside(ctx context.Context, a agents.Agent) (files, size int64, err error)
-	RestoreOutside(ctx context.Context, a agents.Agent) (archives int, err error)
+	RestoreOutside(ctx context.Context, a agents.Agent) (podstate.Restored, error)
 }
 
-// keepOutside carries a's files outside its volume over the Stop; why it could
-// not, or "".
-func (s *Server) keepOutside(ctx context.Context, a agents.Agent) string {
+// keepOutside carries a's files outside its volume over the Stop.
+func (s *Server) keepOutside(ctx context.Context, a agents.Agent) error {
 	pod, ok := s.ext.Provisioner.(sleepPods)
 	if !ok {
-		return "nothing here can keep its files"
+		return &podstate.Refused{Why: "nothing here can keep its files"}
 	}
 	files, size, err := pod.KeepOutside(ctx, a)
 	if err != nil {
-		s.logger.Printf("agent-sleep: agent %d (%s) stays awake: %v", a.ID, a.Name, err)
-		return "its files outside its workspace could not be kept"
+		s.logger.Printf("agent-sleep: agent %d (%s) stays awake: its files outside its workspace could not be kept: %v", a.ID, a.Name, err)
+		return err
 	}
 	if files > 0 {
+		if err := s.sleepStore().MarkKept(ctx, a.ID); err != nil {
+			s.logger.Printf("agent-sleep: agent %d (%s) stays awake: record that its files are kept: %v", a.ID, a.Name, err)
+			return err
+		}
 		s.logger.Printf("agent-sleep: agent %d (%s): kept %d files (%d bytes) from outside its workspace", a.ID, a.Name, files, size)
 	}
-	return ""
+	return nil
+}
+
+// tellUnkept says that a cannot sleep because its files outside its workspace
+// cannot be kept, how much that is and where: to the chief that started it, once
+// per idle stretch, and after awakeToldAfter to its owner, once, while a start of
+// theirs waits for a slot. A container that did not answer is told to nobody: it
+// is asked again.
+func (s *Server) tellUnkept(ctx context.Context, st agents.SleepStore, a agents.Agent, err error) {
+	var no *podstate.Refused
+	if !errors.As(err, &no) {
+		return
+	}
+	what := no.Why
+	if no.Files > 0 {
+		what += ": " + strconv.FormatInt(no.Files, 10) + " files, " + megabytes(no.Bytes)
+		if no.Folder != "" {
+			what += ", most of it in " + no.Folder
+		}
+	}
+	now := s.now()
+	since := s.lastSign(a, s.lastMessageByAgents(ctx, []agents.Agent{a})[a.ID], now)
+	if chief, ok := s.startedBy(ctx, a); ok {
+		if told, err := st.TellAwake(ctx, a, since); err == nil && told {
+			note := fmt.Sprintf("[muster] Agent %s (%q, id %d) is idle, but muster cannot put it to sleep, so it holds its slot: its files outside "+
+				"its workspace cannot be put aside (%s). Message the agent (task_forward) to commit and push them, move them into its workspace, "+
+				"or delete what it no longer needs; it then goes to sleep by itself.", a.Name, s.agentLabel(ctx, a), a.ID, what)
+			if err := s.writeChiefNote(ctx, chief, note); err != nil {
+				s.logger.Printf("agent-sleep: agent %d: tell its chief what keeps it awake: %v", a.ID, err)
+			}
+		}
+	}
+	if now.Sub(since) < awakeToldAfter || len(s.waitingStarts(ctx)) == 0 {
+		return
+	}
+	if told, err := st.TellOwnerAwake(ctx, a, since); err != nil || !told {
+		return
+	}
+	s.pushOutcome(ctx, a, agentoutcome.Failed, "is idle but keeps its place", "A new agent is waiting for it. It cannot be put to sleep, because it has "+
+		"files outside its workspace that would be lost. Open it and ask it to save or delete them, or stop it.")
+}
+
+// megabytes is n bytes in words.
+func megabytes(n int64) string {
+	if n < 1<<20 {
+		return "less than 1 MB"
+	}
+	return strconv.FormatInt(n>>20, 10) + " MB"
+}
+
+// startedBy is the chief that started a, when it is still its owner's.
+func (s *Server) startedBy(ctx context.Context, a agents.Agent) (agents.Agent, bool) {
+	if a.DispatchedBy == nil || *a.DispatchedBy == a.ID {
+		return agents.Agent{}, false
+	}
+	chief, err := s.ext.Agents.Get(ctx, *a.DispatchedBy)
+	return chief, err == nil && chief.OwnerID == a.OwnerID
 }
 
 // tellLeftover tells the chief that started a, once per idle stretch, that only
 // what it left running has kept it awake for a day. Nothing is killed: whose
 // program that is, and whether it matters, is not muster's to guess.
 func (s *Server) tellLeftover(ctx context.Context, st agents.SleepStore, a agents.Agent, left []podstate.Proc) {
-	if a.DispatchedBy == nil || *a.DispatchedBy == a.ID {
-		return
-	}
 	now := s.now()
 	since := s.lastSign(a, s.lastMessageByAgents(ctx, []agents.Agent{a})[a.ID], now)
-	if now.Sub(since) < leftoverToldAfter {
+	if now.Sub(since) < awakeToldAfter {
 		return
 	}
-	chief, err := s.ext.Agents.Get(ctx, *a.DispatchedBy)
-	if err != nil || chief.OwnerID != a.OwnerID {
+	chief, ok := s.startedBy(ctx, a)
+	if !ok {
 		return
 	}
 	if told, err := st.TellAwake(ctx, a, since); err != nil || !told {
@@ -545,7 +647,7 @@ func (s *Server) finishInterruptedSleeps(ctx context.Context, st agents.SleepSto
 		return
 	}
 	for _, a := range list {
-		s.finishInterruptedSleep(ctx, st, a)
+		s.sleepWork.start(s.logger, "interrupted sleep", "agent:"+strconv.FormatInt(a.ID, 10), a.OwnerID, func() { s.finishInterruptedSleep(ctx, st, a) })
 	}
 }
 
@@ -597,17 +699,137 @@ func (s *Server) idleHolders(ctx context.Context, owner int64, b *plugins.ChiefB
 	})
 }
 
+// roomWork is one owner's room being made; ok is read once done is closed.
+type roomWork struct {
+	done chan struct{}
+	ok   bool
+}
+
 // makeRoom frees one slot of full budget b by putting the longest-idle agent
-// that holds one to sleep, before its time, and reports whether it did. owner
-// is whose budget it is.
+// that holds one to sleep, before its time, and reports whether it did within
+// roomWithin. owner is whose budget it is.
+//
+// 🔴 IT GOES ON WITHOUT ITS CALLER, ONCE PER OWNER. Keeping an agent's files can
+// take a minute, and a tool call must not: past roomWithin the start is kept,
+// and made when the slot is free. A caller that comes meanwhile waits for the
+// same room, so two never put two agents to sleep for one slot.
 func (s *Server) makeRoom(ctx context.Context, owner int64, b *plugins.ChiefBudget) bool {
-	octx, idle := s.idleHolders(ctx, owner, b)
-	for _, c := range idle {
-		if s.putToSleep(octx, c.a, "a slot was needed; it was idle for "+c.idle.Round(time.Second).String()) {
+	s.roomMu.Lock()
+	w := s.roomBeing[owner]
+	if w == nil {
+		w = &roomWork{done: make(chan struct{})}
+		if s.roomBeing == nil {
+			s.roomBeing = map[int64]*roomWork{}
+		}
+		s.roomBeing[owner] = w
+		s.roomGroup.Add(1)
+		safeGoThen(s.logger, "make room", func() {
+			octx, idle := s.idleHolders(ctx, owner, b)
+			w.ok = s.roomFrom(octx, idle)
+		}, func() {
+			s.roomMu.Lock()
+			delete(s.roomBeing, owner)
+			s.roomMu.Unlock()
+			close(w.done)
+			s.nudgeWake()
+			s.roomGroup.Done()
+		})
+	}
+	s.roomMu.Unlock()
+	t := time.NewTimer(roomWithin)
+	defer t.Stop()
+	select {
+	case <-w.done:
+		return w.ok
+	case <-t.C:
+		return false
+	}
+}
+
+// roomFrom puts one of idle to sleep. They are asked side by side, roomLooks at
+// a time, and of those free the longest idle sleeps; the others are let go
+// before it is stopped.
+func (s *Server) roomFrom(ctx context.Context, idle []idleAgent) bool {
+	for len(idle) > 0 {
+		n := min(roomLooks, len(idle))
+		c, f := s.longestFree(ctx, idle[:n])
+		switch {
+		case f == nil:
+			idle = idle[n:]
+		case s.fallAsleep(f, "a slot was needed; it was idle for "+c.idle.Round(time.Second).String()):
 			return true
+		default: // its files could not be kept: ask the others again
+			idle = slices.DeleteFunc(slices.Clone(idle), func(x idleAgent) bool { return x.a.ID == c.a.ID })
 		}
 	}
 	return false
+}
+
+// longestFree looks at all of idle (longest idle first) at once and is the first
+// of them that is free, the rest let go; f is nil when none is. One that has not
+// answered roomLookGrace after another was found free is passed over.
+func (s *Server) longestFree(ctx context.Context, idle []idleAgent) (c idleAgent, f *fallingAgent) {
+	type answer struct {
+		i int
+		f *fallingAgent
+	}
+	answers := make(chan answer, len(idle))
+	for i, c := range idle {
+		s.roomGroup.Add(1)
+		safeGoThen(s.logger, "make room: look", func() {
+			// The answer is given even when the look panics.
+			a := answer{i: i}
+			defer func() { answers <- a }()
+			a.f = s.beginFalling(ctx, c.a)
+		}, s.roomGroup.Done)
+	}
+	got, seen := make([]*fallingAgent, len(idle)), make([]bool, len(idle))
+	var grace <-chan time.Time
+	left := len(idle)
+	pick := func(any bool) int {
+		for i := range idle {
+			if got[i] != nil {
+				return i
+			}
+			if !seen[i] && !any {
+				return -1
+			}
+		}
+		return -1
+	}
+	best := -1
+	for left > 0 && best < 0 {
+		select {
+		case a := <-answers:
+			left--
+			seen[a.i], got[a.i] = true, a.f
+			if a.f != nil && grace == nil {
+				grace = time.After(roomLookGrace)
+			}
+			best = pick(false)
+		case <-grace:
+			best = pick(true)
+		}
+	}
+	for i, f := range got {
+		if f != nil && i != best {
+			s.letGo(f)
+		}
+	}
+	if left > 0 { // the passed over ones, as they answer
+		s.roomGroup.Add(1)
+		safeGoDone(s.logger, "make room: let go", &s.roomGroup, func() {
+			for range left {
+				if a := <-answers; a.f != nil {
+					s.letGo(a.f)
+				}
+			}
+		})
+	}
+	if best < 0 {
+		return idleAgent{}, nil
+	}
+	return idle[best], got[best]
 }
 
 // withRoom runs reserve and, while it is refused because every slot of the

@@ -628,6 +628,11 @@ type Server struct {
 	// is when an agent that stayed awake may be asked again (agent_sleep.go).
 	wakeWork, sleepWork keyedWork
 	sleepAsked          askAgain
+	// roomBeing is the room being made, by owner (makeRoom); roomGroup is all
+	// of that work.
+	roomMu    sync.Mutex
+	roomBeing map[int64]*roomWork
+	roomGroup sync.WaitGroup
 	// sleepMarked, when set (tests only), runs between a sleep's mark and its
 	// look at what the agent is doing: where a message races it.
 	sleepMarked func(agents.Agent)

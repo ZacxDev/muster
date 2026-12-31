@@ -20,10 +20,14 @@
 --   agents.wake_tries       did not bring it up
 --   agents.wake_failed_at   a wake was given up: nothing older than this asks
 --                           for another. Cleared once it runs
---   agents.kept_at          a person's stop ended its sleep or its wake, so files
---                           the sleep kept may still have to be put back
---   agents.awake_told_at    its chief was told that only a leftover process
---                           keeps it awake
+--   agents.kept_at          files a sleep kept may still have to be put back:
+--                           its next start does it, whoever makes it and
+--                           whoever stopped it. Set once they are kept, stamped
+--                           again by a person's stop, cleared once they are back
+--   agents.awake_told_at    its chief was told that only a leftover process, or
+--                           files that cannot be kept, keep it awake
+--   agents.owner_told_at    its owner was told that such files keep a new agent
+--                           waiting for its slot
 --
 -- 🔴 THE TRIGGER (0045's function, replaced) KEEPS THEM TRUE WHOEVER WRITES THE
 -- STATUS: any start of a sleeping agent, a person's too, clears asleep_at and is
@@ -60,7 +64,7 @@
 --     DROP COLUMN IF EXISTS terminal_at, DROP COLUMN IF EXISTS wake_wanted_at,
 --     DROP COLUMN IF EXISTS wake_tried_at, DROP COLUMN IF EXISTS wake_tries,
 --     DROP COLUMN IF EXISTS wake_failed_at, DROP COLUMN IF EXISTS awake_told_at,
---     DROP COLUMN IF EXISTS kept_at;
+--     DROP COLUMN IF EXISTS kept_at, DROP COLUMN IF EXISTS owner_told_at;
 --   DELETE FROM schema_migrations WHERE version = 274;
 
 SET LOCAL lock_timeout = '3s';
@@ -74,6 +78,7 @@ ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS wake_tries INTEGER NOT NULL D
 ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS wake_failed_at TIMESTAMPTZ;
 ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS awake_told_at TIMESTAMPTZ;
 ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS kept_at TIMESTAMPTZ;
+ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS owner_told_at TIMESTAMPTZ;
 
 CREATE OR REPLACE FUNCTION public.muster_agent_stopped_at() RETURNS trigger
 LANGUAGE plpgsql

@@ -58,7 +58,7 @@ const agentCols = `id, name, namespace, display_name, repo, repo_branch, note_id
 	cc_account_pinned, cc_failover,
 	outcome, outcome_reason, outcome_at, activity_at, first_reply_at, dispatched_by, outcome_told_at, display_name_source,
 	display_name_at, runs_on_host, outcome_dismissed_at, outcome_failure_type, COALESCE(outcome_failure_code, '') AS outcome_failure_code,
-	asleep_at, message_at, terminal_at, wake_wanted_at, wake_tried_at, wake_tries, wake_failed_at, awake_told_at, kept_at`
+	asleep_at, message_at, terminal_at, wake_wanted_at, wake_tried_at, wake_tries, wake_failed_at, awake_told_at, kept_at, owner_told_at`
 
 func scanAgent(row interface {
 	Scan(dest ...any) error
@@ -72,7 +72,7 @@ func scanAgent(row interface {
 		&a.Outcome, &a.OutcomeReason, &a.OutcomeAt, &a.ActivityAt, &a.FirstReplyAt, &a.DispatchedBy, &a.OutcomeToldAt,
 		&a.DisplayNameSource, &a.DisplayNameAt, &a.RunsOnHost, &a.OutcomeDismissedAt,
 		&a.OutcomeFailureType, &a.OutcomeFailureCode,
-		&a.AsleepAt, &a.MessageAt, &a.TerminalAt, &a.WakeWantedAt, &a.WakeTriedAt, &a.WakeTries, &a.WakeFailedAt, &a.AwakeToldAt, &a.KeptAt)
+		&a.AsleepAt, &a.MessageAt, &a.TerminalAt, &a.WakeWantedAt, &a.WakeTriedAt, &a.WakeTries, &a.WakeFailedAt, &a.AwakeToldAt, &a.KeptAt, &a.OwnerToldAt)
 	return a, err
 }
 

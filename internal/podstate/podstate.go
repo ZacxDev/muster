@@ -18,6 +18,7 @@ import (
 	"errors"
 	"fmt"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -147,10 +148,16 @@ const maxTimerBytes = 8 << 20
 
 // TimerScript prints the transcript lines under $1 (the CLI's config
 // directory), from the last 8 days, that name a tool which makes the CLI speak
-// again by itself. It fails when a transcript cannot be read.
+// again by itself, and then every line that names one of those calls: its
+// answer among them. It fails when a transcript cannot be read.
 const TimerScript = `[ -d "$1/projects" ] || exit 0
 [ -z "$(find "$1/projects" ! -readable -print 2>&1 | head -n 1)" ] || { echo "a transcript cannot be read" >&2; exit 1; }
-find "$1/projects" -type f -name '*.jsonl' -mtime -8 -exec grep -hE '"name" ?: ?"(ScheduleWakeup|CronCreate|CronDelete)"' {} + || [ $? -le 1 ]`
+calls=$(find "$1/projects" -type f -name '*.jsonl' -mtime -8 -exec grep -hE '"name" ?: ?"(ScheduleWakeup|CronCreate|CronDelete)"' {} +)
+[ -n "$calls" ] || exit 0
+printf '%s\n' "$calls"
+ids=$(printf '%s\n' "$calls" | grep -oE '"toolu_[A-Za-z0-9_-]+"' | sort -u)
+[ -n "$ids" ] || exit 0
+printf '%s\n' "$ids" | grep -rhF --include='*.jsonl' -f - "$1/projects" || [ $? -le 1 ]`
 
 // cronLife is how long Claude Code keeps a scheduled task it was given; a
 // recurring one ends by itself after it.
@@ -159,15 +166,29 @@ const cronLife = 7 * 24 * time.Hour
 // timerSlack is how late a timer may fire and still be waited for.
 const timerSlack = 10 * time.Minute
 
+// The words Claude Code answers a scheduled task's tools with.
+var (
+	cronMade    = regexp.MustCompile(`^Scheduled (?:recurring job|one-shot task) ([0-9A-Za-z_-]+)`)
+	cronDropped = regexp.MustCompile(`^Cancelled job ([0-9A-Za-z_-]+)`)
+)
+
 // PendingTimer reads TimerScript's answer: what will make the agent's CLI speak
 // again by itself, "" for nothing. A one-shot is pending until it is due; a
-// recurring task until the CLI drops it, or every task made in that time was
-// deleted: a deletion does not say here which task it was.
+// recurring task until the CLI drops it, or a deletion of it, by its id, that
+// the CLI answered it had done. A task whose id is not known is pending.
 func PendingTimer(out string, now time.Time) (string, error) {
 	if len(out) >= maxTimerBytes {
 		return "", errors.New("podstate: too many timers to read")
 	}
-	created, live, deleted, wake := 0, 0, 0, time.Time{}
+	type call struct {
+		name string
+		at   time.Time
+		in   timerInput
+	}
+	// By the call's id: a transcript copied by a resumed or forked session
+	// holds the same call again.
+	calls, answers := map[string]call{}, map[string]string{}
+	refused := map[string]bool{}
 	for _, line := range bytes.Split([]byte(out), []byte("\n")) {
 		if len(bytes.TrimSpace(line)) == 0 {
 			continue
@@ -182,142 +203,92 @@ func PendingTimer(out string, now time.Time) (string, error) {
 			return "", fmt.Errorf("podstate: a transcript line that names a timer does not parse: %w", err)
 		}
 		var parts []struct {
-			Type  string `json:"type"`
-			Name  string `json:"name"`
-			Input struct {
-				Delay     float64 `json:"delaySeconds"`
-				Cron      string  `json:"cron"`
-				Recurring *bool   `json:"recurring"`
-			} `json:"input"`
+			Type    string          `json:"type"`
+			ID      string          `json:"id"`
+			Name    string          `json:"name"`
+			Input   json.RawMessage `json:"input"`
+			Of      string          `json:"tool_use_id"`
+			IsError bool            `json:"is_error"`
+			Content json.RawMessage `json:"content"`
 		}
 		if json.Unmarshal(rec.Message.Content, &parts) != nil {
 			continue // a message's plain text that quotes one
 		}
 		for _, p := range parts {
-			if p.Type != "tool_use" {
-				continue
-			}
-			if rec.Timestamp.IsZero() {
-				return "", errors.New("podstate: a timer with no time")
-			}
-			switch p.Name {
-			case "ScheduleWakeup":
-				if at := rec.Timestamp.Add(time.Duration(p.Input.Delay * float64(time.Second))); at.After(wake) {
-					wake = at
+			switch {
+			case p.Type == "tool_result" && p.Of != "":
+				answers[p.Of] = resultText(p.Content)
+				refused[p.Of] = p.IsError
+			case p.Type == "tool_use" && (p.Name == "ScheduleWakeup" || p.Name == "CronCreate" || p.Name == "CronDelete"):
+				c := call{name: p.Name, at: rec.Timestamp}
+				if rec.Timestamp.IsZero() || p.ID == "" {
+					return "", errors.New("podstate: a timer with no time or no id")
 				}
-			case "CronDelete":
-				deleted++
-			case "CronCreate":
-				created++
-				until := rec.Timestamp.Add(cronLife)
-				if p.Input.Recurring != nil && !*p.Input.Recurring {
-					if c, err := cronspec.Parse(p.Input.Cron); err == nil {
-						if next, ok := c.Next(rec.Timestamp.UTC()); ok {
-							until = next
-						}
+				if err := json.Unmarshal(p.Input, &c.in); err != nil {
+					return "", fmt.Errorf("podstate: a timer that does not parse: %w", err)
+				}
+				calls[p.ID] = c
+			}
+		}
+	}
+	dropped := map[string]time.Time{} // a task's id, and when it was last dropped
+	for id, c := range calls {
+		if m := cronDropped.FindStringSubmatch(answers[id]); c.name == "CronDelete" && m != nil && c.at.After(dropped[m[1]]) {
+			dropped[m[1]] = c.at
+		}
+	}
+	cron, wake := false, time.Time{}
+	for id, c := range calls {
+		if refused[id] {
+			continue
+		}
+		switch c.name {
+		case "ScheduleWakeup":
+			if at := c.at.Add(time.Duration(c.in.Delay * float64(time.Second))); at.After(wake) {
+				wake = at
+			}
+		case "CronCreate":
+			until := c.at.Add(cronLife)
+			if c.in.Recurring != nil && !*c.in.Recurring {
+				if spec, err := cronspec.Parse(c.in.Cron); err == nil {
+					if next, ok := spec.Next(c.at.UTC()); ok {
+						until = next
 					}
 				}
-				if now.Before(until.Add(timerSlack)) {
-					live++
-				}
 			}
+			if m := cronMade.FindStringSubmatch(answers[id]); m != nil && !dropped[m[1]].Before(c.at) {
+				continue
+			}
+			cron = cron || now.Before(until.Add(timerSlack))
 		}
 	}
 	switch {
 	case now.Before(wake.Add(timerSlack)):
 		return "it set itself a wake-up for " + wake.UTC().Format("2006-01-02 15:04 UTC"), nil
-	case live > 0 && created > deleted:
+	case cron:
 		return "it has a scheduled task", nil
 	}
 	return "", nil
 }
 
-// ---------------------------------------------------------------------------
-// FILES OUTSIDE THE VOLUME
-// ---------------------------------------------------------------------------
-
-// KeepDir is where a sleeping agent's files from outside its volume are: on the
-// volume, beside its workspace and never in it.
-const KeepDir = "/data/muster-kept"
-
-// The bounds of one archive. Past them the agent stays awake.
-const (
-	KeepMaxBytes = 512 << 20
-	KeepMaxFiles = 50_000
-	// KeepTimeout bounds making and checking one, RestoreTimeout putting one back.
-	KeepTimeout    = 60 * time.Second
-	RestoreTimeout = 90 * time.Second
-	// keepSpareKB is what must stay free on the volume beside the archive.
-	keepSpareKB = 256 << 10
-)
-
-// keepSkip is what is not carried: other filesystems, the package store and
-// caches (downloaded again on demand), and the sockets and scratch of the
-// programs the image itself runs. Relative to the root, as find -path takes it.
-func keepSkip(home string) []string {
-	home = "." + strings.TrimRight(home, "/")
-	return []string{"./proc", "./sys", "./dev", "./data", "./nix",
-		"./tmp/ccd-*", "./tmp/tmux-*", "./tmp/node-compile-cache", "./tmp/go-build*", "./tmp/.bun-*",
-		home + "/.cache", home + "/.npm", home + "/go/pkg/mod", home + "/.cargo/registry", home + "/.nix-*", home + "/.local/state/nix"}
+type timerInput struct {
+	Delay     float64 `json:"delaySeconds"`
+	Cron      string  `json:"cron"`
+	Recurring *bool   `json:"recurring"`
 }
 
-// KeepArgs is KeepScript's arguments.
-func KeepArgs(root, dir, home string, maxBytes, maxFiles int64) []string {
-	return append([]string{root, dir, strconv.FormatInt(maxBytes, 10), strconv.FormatInt(maxFiles, 10), strconv.Itoa(keepSpareKB)}, keepSkip(home)...)
+// resultText is a tool result's text: a string, or its text blocks.
+func resultText(raw json.RawMessage) string {
+	var text string
+	if json.Unmarshal(raw, &text) == nil {
+		return text
+	}
+	var blocks []struct {
+		Text string `json:"text"`
+	}
+	_ = json.Unmarshal(raw, &blocks)
+	for _, b := range blocks {
+		text += b.Text
+	}
+	return text
 }
-
-// KeepScript archives into $2 every file, link and directory under $1 that this
-// user owns and that changed since the container started (its change time, which
-// an unpacked archive or a copied old file cannot backdate), except the paths
-// from $6 on. $3 and $4 are the most bytes and files, $5 the KiB left free.
-//
-// 🔴 IT IS KEPT ONLY WHEN PROVED: `tar --compare` reads every file back against
-// the archive before the archive gets its name. Anything unreadable, too big,
-// or changed meanwhile is a failure with no archive, and the agent stays awake.
-// An older archive of this same container is then dropped: it is of a sleep that
-// was called off. One of an earlier container stays, for RestoreScript.
-// Prints "kept <files> <bytes>".
-const KeepScript = `set -u; umask 077; export LC_ALL=C
-root=$1 dir=$2 max=$3 most=$4 spare=$5; shift 5
-no() { rm -f "$dir/.list" "$dir/.tar" "$dir/.dirs"; echo "$1" >&2; exit 1; }
-mkdir -p "$dir" && cd "$root" || no "no place to keep them"
-up=$(sed 's/^.*) //' /proc/1/stat | cut -d' ' -f20); hz=$(getconf CLK_TCK)
-since=$(awk -v u="$up" -v h="$hz" '/^btime/ { printf "%d", $2 + u / h - 2 }' /proc/stat)
-[ -n "$since" ] || no "the container's start is unknown"
-n=$#; while [ "$n" -gt 0 ]; do p=$1; shift; set -- "$@" -path "$p" -prune -o; n=$((n - 1)); done
-mine() { find . -xdev "$@" 2>/dev/null; }
-u=$(id -u)
-[ -z "$(mine "$@" -user "$u" \( -type d ! \( -readable -executable \) -o -type f ! -readable \) -newerct "@$since" -print | head -n 1)" ] ||
-	no "some of its files cannot be read"
-mine "$@" -user "$u" -newerct "@$since" \( -type f -o -type l \) -print0 > "$dir/.list"
-mine "$@" -user "$u" -newerct "@$since" -type d -print0 |
-	tar --null --no-recursion -T - -cpf "$dir/.dirs" 2>/dev/null || no "its directories could not be archived"
-set -- $(mine "$@" -user "$u" -newerct "@$since" \( -type f -o -type l \) -printf '%s\n' | awk '{ n++; b += $1 } END { printf "%d %d", n, b }')
-[ "$1" -le "$most" ] && [ "$2" -le "$max" ] || no "too much to keep: $1 files, $2 bytes"
-if [ "$1" -eq 0 ]; then rm -f "$dir/.list" "$dir/.dirs"; echo "kept 0 0"; exit 0; fi
-free=$(df -Pk "$dir" | awk 'NR == 2 { print $4 }')
-[ "$free" -gt $(($2 / 1024 + $1 * 2 + spare)) ] || no "no room on the volume for $2 bytes"
-tar --null --no-recursion -T "$dir/.list" -cpf "$dir/.tar" 2>/dev/null || no "its files could not be archived"
-tar -df "$dir/.tar" >/dev/null 2>&1 || no "the archive does not match the files"
-sync "$dir/.tar" "$dir/.dirs" 2>/dev/null
-name=$dir/$(date +%s)-$up
-mv "$dir/.dirs" "$name.dirs" && mv "$dir/.tar" "$name.tar" || no "the archive could not be named"
-rm -f "$dir/.list"
-for old in "$dir"/*-"$up".tar; do [ "$old" = "$name.tar" ] || rm -f "$old" "${old%.tar}.dirs"; done
-echo "kept $1 $2"`
-
-// RestoreScript puts every archive in $2 back under $1, oldest first, and
-// deletes each once it is back. 🔴 A FILE THAT IS NEWER NOW IS LEFT AS IT IS
-// (what the container wrote as it started). The files come first, then the
-// directories' own modes: a read-only one would refuse its files.
-// Prints "restored <archives>".
-const RestoreScript = `set -u; umask 077; export LC_ALL=C
-n=0
-for a in "$2"/*.tar; do
-	[ -f "$a" ] || continue
-	d=${a%.tar}.dirs
-	tar -C "$1" --keep-newer-files --warning=no-ignore-newer -xpf "$a" >/dev/null 2>&1 &&
-		{ [ ! -f "$d" ] || tar -C "$1" -xpf "$d" >/dev/null 2>&1; } || { echo "an archive could not be put back" >&2; exit 1; }
-	rm -f "$a" "$d"; n=$((n + 1))
-done
-echo "restored $n"`

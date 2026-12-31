@@ -68,7 +68,7 @@ var provisionerGateLedger = map[string]int{
 	"internal/api/agent_reap.go (*Server).reapStoppedAgents Provisioner==nil":         1, // the stopped-agent reaper (never the chief)
 	// LIFECYCLE: an idle agent's Stop and its Start again (never the chief, never a dispatch).
 	"internal/api/agent_sleep.go (*Server).RunAgentSleep Provisioner==nil":                   1,
-	"internal/api/agent_sleep.go (*Server).putToSleep Provisioner==nil":                      1,
+	"internal/api/agent_sleep.go (*Server).fallAsleep Provisioner==nil":                      1,
 	"internal/api/agent_sleep.go (*Server).finishInterruptedSleep Provisioner==nil":          1,
 	"internal/api/agent_wake.go (*Server).startWake Provisioner==nil":                        1,
 	"internal/api/agent_wake.go (*Server).startWanted Provisioner==nil":                      1,

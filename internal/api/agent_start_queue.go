@@ -415,11 +415,8 @@ func (s *Server) waitingStarts(ctx context.Context) []ui.WaitingStart {
 // withdrawStart takes back waiting start id of ctx's principal; false when it
 // does not wait any more: it is starting, or was ended.
 func (s *Server) withdrawStart(ctx context.Context, st agents.SleepStore, id int64) bool {
-	// Claimed first: a pass that is making it right now keeps it.
-	if won, err := st.ClaimWaiting(ctx, id); err != nil || !won {
-		return false
-	}
-	ended, err := st.FinishWaiting(ctx, id, false, "taken back")
+	// One write: a pass that is making it right now keeps it.
+	ended, err := st.WithdrawWaiting(ctx, id, "taken back")
 	return err == nil && ended
 }
 

@@ -51,6 +51,9 @@ type SleepStore interface {
 	// what the sleep kept (kept_at). Written around their Stop
 	// (internal/api stopByPerson).
 	MarkStopped(ctx context.Context, id int64) error
+	// MarkKept: agent id's files outside its volume are on it, and its next
+	// start puts them back.
+	MarkKept(ctx context.Context, id int64) error
 	// NoteMessage is the message fence: it stamps a message in chat session of
 	// agent id now and reports true, or — the agent sleeps, is going to sleep,
 	// is being woken, or that chat has an older message still waiting — changes
@@ -79,9 +82,10 @@ type SleepStore interface {
 	EndWake(ctx context.Context, id int64) error
 	// GiveUpWake ends a wake that would not come up; one caller wins.
 	GiveUpWake(ctx context.Context, id int64) (bool, error)
-	// TellAwake marks seen's chief told that a leftover process keeps it awake;
-	// false when they were told since its last sign of life.
+	// TellAwake marks seen's chief told what keeps it awake; false when they
+	// were told since its last sign of life. TellOwnerAwake is the owner's.
 	TellAwake(ctx context.Context, seen Agent, since time.Time) (bool, error)
+	TellOwnerAwake(ctx context.Context, seen Agent, since time.Time) (bool, error)
 
 	// EnqueueWake stores w as waiting; false when an open row already has its
 	// dedupe key: a waiting start then counts as asked for again now. Inside
@@ -93,6 +97,9 @@ type SleepStore interface {
 	ClaimWaiting(ctx context.Context, id int64) (bool, error)
 	// ReturnWaiting moves a claimed row back: it provably was not sent.
 	ReturnWaiting(ctx context.Context, id int64) error
+	// WithdrawWaiting ends a row that still waits; false for one claimed or
+	// settled.
+	WithdrawWaiting(ctx context.Context, id int64, detail string) (bool, error)
 	// FinishWaiting ends an open row; false when it was ended already.
 	FinishWaiting(ctx context.Context, id int64, done bool, detail string) (bool, error)
 }
@@ -122,7 +129,8 @@ type Waiting struct {
 	// Payload is a start's call, as its door stored it.
 	Payload json.RawMessage
 	Dedupe  string
-	// Sending: claimed, and not settled; ClaimedAt says since when.
+	// Sending: claimed, and not settled; ClaimedAt is the last claim, also of
+	// one given back since.
 	Sending   bool
 	CreatedAt time.Time
 	ClaimedAt *time.Time
@@ -200,6 +208,11 @@ func (s *PGStore) MarkStopped(ctx context.Context, id int64) error {
 	return err
 }
 
+func (s *PGStore) MarkKept(ctx context.Context, id int64) error {
+	_, err := s.pool.Exec(ctx, `UPDATE agents SET kept_at=now() WHERE id=$1`, id)
+	return err
+}
+
 func (s *PGStore) NoteMessage(ctx context.Context, id, session int64) (bool, error) {
 	return s.one(ctx, `
 		UPDATE agents SET message_at=now()
@@ -229,6 +242,11 @@ func (s *PGStore) GiveUpWake(ctx context.Context, id int64) (bool, error) {
 func (s *PGStore) TellAwake(ctx context.Context, seen Agent, since time.Time) (bool, error) {
 	return s.one(ctx, `UPDATE agents SET awake_told_at=now()
 		WHERE id=$1 AND (awake_told_at IS NULL OR awake_told_at < $2)`, seen.ID, since)
+}
+
+func (s *PGStore) TellOwnerAwake(ctx context.Context, seen Agent, since time.Time) (bool, error) {
+	return s.one(ctx, `UPDATE agents SET owner_told_at=now()
+		WHERE id=$1 AND (owner_told_at IS NULL OR owner_told_at < $2)`, seen.ID, since)
 }
 
 func (s *PGStore) BeginWake(ctx context.Context, id int64) (bool, error) {
@@ -294,8 +312,13 @@ func (s *PGStore) ClaimWaiting(ctx context.Context, id int64) (bool, error) {
 }
 
 func (s *PGStore) ReturnWaiting(ctx context.Context, id int64) error {
-	_, err := s.pool.Exec(ctx, `UPDATE agent_wake_queue SET state='waiting', claimed_at=NULL WHERE id=$1 AND state='sending'`, id)
+	_, err := s.pool.Exec(ctx, `UPDATE agent_wake_queue SET state='waiting' WHERE id=$1 AND state='sending'`, id)
 	return err
+}
+
+func (s *PGStore) WithdrawWaiting(ctx context.Context, id int64, detail string) (bool, error) {
+	return s.one(ctx, `UPDATE agent_wake_queue SET state='failed', detail=$2, finished_at=now()
+		WHERE id=$1 AND state='waiting'`, id, detail)
 }
 
 func (s *PGStore) FinishWaiting(ctx context.Context, id int64, done bool, detail string) (bool, error) {

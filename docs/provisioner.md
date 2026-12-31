@@ -751,7 +751,9 @@ open terminal, its pod's work reports), with no model deciding anything:
 ([configuration.md](configuration.md)). muster looks once a minute and puts at
 most three agents to sleep each time. When a start finds
 [every slot taken](chief.md), the longest-idle agent goes to
-sleep at once, whatever its time, if it has been quiet for 3 minutes.
+sleep at once, whatever its time, if it has been quiet for 3 minutes. The start
+waits at most 15 seconds for that; if it takes longer, the start is kept and made
+when the slot is free.
 
 **Never:** the chief, an officer's instance, a
 [pool worker](jobs.md#worker-pools), a window on a host, or a **Standard**
@@ -770,7 +772,8 @@ doing anything, or that cannot be asked:
   leftover is all that has kept it awake for 24 hours, its chief is told, once,
   which program that is. muster ends nothing;
 - **it set itself a timer**: a wake-up still to come, or a scheduled task
-  Claude Code still holds (for at most the 7 days it keeps one). Codex and
+  Claude Code still holds (for at most the 7 days it keeps one, or until it
+  said it cancelled that very task). Codex and
   opencode have none;
 - its files outside its workspace cannot be kept (below);
 - its instance, its processes or its timers cannot be read. Unknown is awake.
@@ -800,15 +803,32 @@ deletes the archive.
 - At most **512 MB and 50,000 files**, in at most a minute, with 256 MB left
   free on the volume. More than that, a file it cannot read, or an archive that
   does not match: the agent stays awake, and makes no room when every slot is
-  taken.
-- Not carried: caches that fill again by themselves (`~/.cache`, `~/.npm`, Go
-  modules and builds, Cargo's registry, Nix), sockets, and the files of the
-  image.
-- A file that is newer in the new container is left as it is.
+  taken. Its chief is told once, with the size and the folder that holds the
+  most. After 24 hours, while a new agent waits for a slot, so is its owner,
+  once.
+- **Not carried:** only these, each by its exact name, so `/tmp/go-build-fix` is
+  kept. A folder in this list that holds a `.git` anywhere is kept too.
+  - `/proc`, `/sys`, devices and sockets, and `/data`, which stays anyway;
+  - what Nix installed: `/nix/store`, `/nix/var/nix`, `~/.nix-profile`,
+    `~/.nix-defexpr`, `~/.nix-channels`, `~/.local/state/nix`;
+  - caches their tool fills again: `~/.cache/` followed by `go-build`, `pip`,
+    `uv`, `yarn`, `pnpm`, `node`, `node-gyp`, `corepack`, `ms-playwright`,
+    `puppeteer`, `nix`, `deno` or `typescript`; `~/.npm/_cacache`,
+    `~/.npm/_logs`, `~/.npm/_npx`; `~/go/pkg/mod`; `~/.cargo/registry/cache` and
+    `~/.cargo/registry/src`;
+  - what programs of the image leave behind: `/tmp/go-build<number>`,
+    `/tmp/node-compile-cache`, `/tmp/.bun-<number>-<hex>.so`;
+  - what is built again from a file beside it: `node_modules` (a `package.json`
+    or its lock file), `target` (`Cargo.toml`, `pom.xml`), `.venv` (its
+    requirements, project or lock file), `__pycache__` (its `.py` files).
+- **Both versions of a file stay.** One that is newer in the new container is
+  left as it is, and the agent's own is put beside it with a name ending in
+  `.kept`. The chat says so.
 - The archive is on the agent's own volume, readable by the agent alone, and no
   file's name or content is logged.
-- Files that cannot be put back within 5 minutes stay in `/data/muster-kept`,
-  the agent goes on, and its chat says so.
+- If an archive cannot be put back whole, what can be is, the archive stays in
+  `/data/muster-kept`, the agent goes on, and its chat says so once. No later
+  wake tries it again. A container that does not answer is asked for 5 minutes.
 
 **Stop** on its page (and the slots card's) does not do this: it would take up
 to a minute, and could fail on an agent that no longer answers, which is often
@@ -816,8 +836,8 @@ why it is being stopped. It keeps `/data` only, as it always has.
 
 **Your Stop always wins.** Pressed on an agent that sleeps, is going to sleep or
 is waking up, it ends that: only a person starts the agent again, and a message
-to it is refused with the words that it is not running. Their start still puts
-back what the sleep kept.
+to it is refused with the words that it is not running. The next start still
+puts back what the sleep kept, whoever stopped it and whoever starts it.
 
 **Waking.** Anything sent to a sleeping agent starts it: your message, the
 chief's `task_forward`, a mention, your answer to its question, a machine's
@@ -828,7 +848,7 @@ sent in the same conversation, in order within each chat, once. If muster stops
 while it is handing one over, it may or may not have arrived: it is not sent
 again, and the chat says so. A message the agent refuses for good (it is not
 valid, or the agent does not accept muster's sign-in) is not sent again either,
-and one it cannot take yet is tried for 2 hours; the chat says so, and the next
+and one it cannot take yet is tried for 2 hours, with pauses that grow to 3 minutes; the chat says so, and the next
 message goes ahead. A wake takes a slot, making room as a start does; while
 every slot is working it waits, and goes ahead by itself.
 

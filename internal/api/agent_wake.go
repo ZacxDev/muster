@@ -81,6 +81,7 @@ const (
 	wakeRefusedText   = "the agent refused it, so it was not sent again. Change it and send it again, or open the agent's page to see what is wrong."
 	wakeTooLongText   = "the agent was up but could not take it for too long. Send it again."
 	wakeKeptText      = "Some files this agent had outside its workspace could not be put back when it woke up. They are saved on its disk, in " + podstate.KeepDir + "."
+	wakeBesideText    = "When this agent woke up, some of its files outside its workspace had a newer version already. The newer ones are in place; the agent's own are beside them, with names that end in " + podstate.KeptSuffix + "."
 	wakeLostText      = "muster restarted while handing this over, so it may not have arrived. Look at the agent's next reply before you send it again."
 )
 
@@ -289,11 +290,15 @@ func (s *Server) wakeStep(ctx context.Context, st agents.SleepStore, a agents.Ag
 	}
 	switch status := liveStatusIndexed(a, idx); {
 	case status == agents.StatusRunning:
-		if !s.restoreOutside(octx, a) {
-			if recently(wakeRestoreWithin) {
-				return // tried again at the next pass, before anything reaches it
-			}
+		back, ok := s.restoreOutside(octx, a)
+		if !ok && recently(wakeRestoreWithin) {
+			return // tried again at the next pass, before anything reaches it
+		}
+		if !ok || back.Aside > 0 {
 			s.sayInChat(octx, a, wakeKeptText)
+		}
+		if back.Beside > 0 {
+			s.sayInChat(octx, a, wakeBesideText)
 		}
 		if err := st.EndWake(octx, a.ID); err != nil {
 			s.logger.Printf("agent-wake: agent %d (%s): end the wake: %v", a.ID, a.Name, err)
@@ -311,21 +316,23 @@ func (s *Server) wakeStep(ctx context.Context, st agents.SleepStore, a agents.Ag
 	}
 }
 
-// restoreOutside puts back what a's sleep carried over; false when it could not.
-func (s *Server) restoreOutside(ctx context.Context, a agents.Agent) bool {
+// restoreOutside puts back what a's sleep carried over, and says what it did;
+// false when the container could not be asked.
+func (s *Server) restoreOutside(ctx context.Context, a agents.Agent) (podstate.Restored, bool) {
 	pod, ok := s.ext.Provisioner.(sleepPods)
 	if !ok || !agents.RunsPodSupervisor(a.Kind) {
-		return true
+		return podstate.Restored{}, true
 	}
-	n, err := pod.RestoreOutside(ctx, a)
+	r, err := pod.RestoreOutside(ctx, a)
 	if err != nil {
 		s.logger.Printf("agent-wake: agent %d (%s): put its files back: %v", a.ID, a.Name, err)
-		return false
+		return podstate.Restored{}, false
 	}
-	if n > 0 {
-		s.logger.Printf("agent-wake: agent %d (%s): its files from outside its workspace are back", a.ID, a.Name)
+	if r != (podstate.Restored{}) {
+		s.logger.Printf("agent-wake: agent %d (%s): its files from outside its workspace are back (%d archives; %d files beside a newer one; %d archives set aside)",
+			a.ID, a.Name, r.Archives, r.Beside, r.Aside)
 	}
-	return true
+	return r, true
 }
 
 // sayInChat writes text, muster's words, in a's latest chat.
@@ -544,6 +551,7 @@ func (l *agentSet) leave(id int64) {
 func (s *Server) WaitForWakeDeliveries() {
 	s.wakeWork.wg.Wait()
 	s.wakeDeliveries.wg.Wait()
+	s.roomGroup.Wait()
 }
 
 // deliverWaiting hands agent id its waiting messages, oldest first in each chat,
@@ -611,9 +619,11 @@ func (s *Server) deliverWaiting(ctx context.Context, id int64, list []agents.Wai
 
 // sendRefusedForGood reports whether err, a send that provably reached no one,
 // would come out the same if it were made again (agentgateway.Unsent's reasons).
+// An agent that could not be looked up is not among them: that is as often a
+// database or a cluster that did not answer for a moment.
 func sendRefusedForGood(err error) bool {
 	switch agentgateway.Unsent(err) {
-	case agentgateway.UnsentRejected, agentgateway.UnsentUnauthorized, agentgateway.UnsentUnresolved:
+	case agentgateway.UnsentRejected, agentgateway.UnsentUnauthorized:
 		return true
 	}
 	return false

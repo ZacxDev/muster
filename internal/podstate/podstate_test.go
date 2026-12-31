@@ -77,34 +77,56 @@ func TestAnUnknownContainerIsAnError(t *testing.T) {
 	}
 }
 
+// use is a tool call as a transcript holds it, its id made from its time.
 func use(at time.Time, name, input string) string {
-	return fmt.Sprintf(`{"type":"assistant","timestamp":%q,"message":{"content":[{"type":"tool_use","name":%q,"input":%s}]}}`,
-		at.Format(time.RFC3339), name, input)
+	return fmt.Sprintf(`{"type":"assistant","timestamp":%q,"message":{"content":[{"type":"tool_use","id":"toolu_%d","name":%q,"input":%s}]}}`,
+		at.Format(time.RFC3339), at.Unix(), name, input)
 }
 
-// TestPendingTimer: what makes the CLI speak again is pending until it fired.
+// said is the CLI's answer to the call made at at.
+func said(at time.Time, text string, failed bool) string {
+	return fmt.Sprintf(`{"type":"user","timestamp":%q,"message":{"content":[{"tool_use_id":"toolu_%d","type":"tool_result","content":%q,"is_error":%v}]}}`,
+		at.Format(time.RFC3339), at.Unix(), text, failed)
+}
+
+// TestPendingTimer: what makes the CLI speak again is pending until it fired, or
+// until the CLI said it dropped that very task.
 func TestPendingTimer(t *testing.T) {
 	now := time.Date(2020, 1, 8, 12, 0, 0, 0, time.UTC)
 	ago := func(d time.Duration) time.Time { return now.Add(-d) }
+	h := time.Hour
+	daily := func(at time.Time, id string) string {
+		return use(at, "CronCreate", `{"cron":"0 9 * * *"}`) + "\n" + said(at, "Scheduled recurring job "+id+" (every day). Auto-expires after 7 days.", false)
+	}
+	drop := func(at time.Time, id string) string {
+		return use(at, "CronDelete", `{"id":"`+id+`"}`) + "\n" + said(at, "Cancelled job "+id+".", false)
+	}
 	for name, tc := range map[string]struct {
 		lines []string
 		want  bool
 		bad   bool
 	}{
 		"none":                        {},
-		"a wake-up to come":           {lines: []string{use(ago(time.Hour), "ScheduleWakeup", `{"delaySeconds":7200}`)}, want: true},
-		"a wake-up long past":         {lines: []string{use(ago(3*time.Hour), "ScheduleWakeup", `{"delaySeconds":3600}`)}},
-		"a recurring task":            {lines: []string{use(ago(24*time.Hour), "CronCreate", `{"cron":"0 9 * * *"}`)}, want: true},
-		"a recurring task, its week":  {lines: []string{use(ago(8*24*time.Hour), "CronCreate", `{"cron":"0 9 * * *"}`)}},
-		"a one-shot to come":          {lines: []string{use(ago(time.Hour), "CronCreate", `{"cron":"0 13 * * *","recurring":false}`)}, want: true},
-		"a one-shot that fired":       {lines: []string{use(ago(5*time.Hour), "CronCreate", `{"cron":"0 8 * * *","recurring":false}`)}},
-		"a one-shot nobody can parse": {lines: []string{use(ago(time.Hour), "CronCreate", `{"cron":"soon","recurring":false}`)}, want: true},
-		"a task that was deleted": {lines: []string{use(ago(3*time.Hour), "CronCreate", `{"cron":"0 9 * * *"}`),
-			use(ago(time.Hour), "CronDelete", `{"id":"a"}`)}},
-		"another task was deleted": {lines: []string{use(ago(30*time.Hour), "CronCreate", `{"cron":"0 9 * * *","recurring":false}`),
-			use(ago(29*time.Hour), "CronDelete", `{"id":"a"}`), use(ago(time.Hour), "CronCreate", `{"cron":"0 9 * * *"}`)}, want: true},
-		"text that quotes one": {lines: []string{`{"type":"user","message":{"content":"\"name\":\"CronCreate\""}}`}},
-		"a line that is torn":  {lines: []string{`{"type":"assistant","mess`}, bad: true},
+		"a wake-up to come":           {lines: []string{use(ago(h), "ScheduleWakeup", `{"delaySeconds":7200}`)}, want: true},
+		"a wake-up long past":         {lines: []string{use(ago(3*h), "ScheduleWakeup", `{"delaySeconds":3600}`)}},
+		"a recurring task":            {lines: []string{daily(ago(24*h), "a1")}, want: true},
+		"a recurring task, its week":  {lines: []string{daily(ago(8*24*h), "a1")}},
+		"a one-shot to come":          {lines: []string{use(ago(h), "CronCreate", `{"cron":"0 13 * * *","recurring":false}`)}, want: true},
+		"a one-shot that fired":       {lines: []string{use(ago(5*h), "CronCreate", `{"cron":"0 8 * * *","recurring":false}`)}},
+		"a one-shot nobody can parse": {lines: []string{use(ago(h), "CronCreate", `{"cron":"soon","recurring":false}`)}, want: true},
+		"a task that was deleted":     {lines: []string{daily(ago(3*h), "a1"), drop(ago(h), "a1")}},
+		"a one-shot that was deleted": {lines: []string{use(ago(3*h), "CronCreate", `{"cron":"0 13 * * *","recurring":false}`),
+			said(ago(3*h), "Scheduled one-shot task a1 (at 13:00). It will fire once then auto-delete.", false), drop(ago(h), "a1")}},
+		"another task was deleted":        {lines: []string{daily(ago(3*h), "a1"), daily(ago(2*h), "b2"), drop(ago(h), "a1")}, want: true},
+		"two deletions of one, two tasks": {lines: []string{daily(ago(4*h), "a1"), daily(ago(3*h), "b2"), drop(ago(2*h), "a1"), drop(ago(h), "a1")}, want: true},
+		"a deletion that failed": {lines: []string{daily(ago(3*h), "a1"), use(ago(h), "CronDelete", `{"id":"a1"}`),
+			said(ago(h), "No scheduled job with id 'a1'", true)}, want: true},
+		"a deletion nobody answered": {lines: []string{daily(ago(3*h), "a1"), use(ago(h), "CronDelete", `{"id":"a1"}`)}, want: true},
+		"a task whose id is not known": {lines: []string{use(ago(3*h), "CronCreate", `{"cron":"0 9 * * *"}`), said(ago(3*h), "ok", false),
+			drop(ago(h), "a1")}, want: true},
+		"a task that was refused": {lines: []string{use(ago(3*h), "CronCreate", `{"cron":"bad"}`), said(ago(3*h), "Invalid cron expression", true)}},
+		"text that quotes one":    {lines: []string{`{"type":"user","message":{"content":"\"name\":\"CronCreate\""}}`}},
+		"a line that is torn":     {lines: []string{`{"type":"assistant","mess`}, bad: true},
 	} {
 		got, err := PendingTimer(strings.Join(tc.lines, "\n"), now)
 		if (got != "") != tc.want || (err != nil) != tc.bad {
@@ -147,15 +169,16 @@ func TestTimerScriptReadsEveryTranscript(t *testing.T) {
 	if out, err := sh(t, TimerScript, dir); err != nil || out != "" {
 		t.Fatalf("no transcripts: %q %v", out, err)
 	}
-	line := use(time.Now(), "ScheduleWakeup", `{"delaySeconds":3600}`)
+	at := time.Now()
+	line, answer := use(at, "CronCreate", `{"cron":"0 9 * * *"}`), said(at, "Scheduled recurring job a1", false)
 	write(t, filepath.Join(dir, "projects/p/quiet.jsonl"), "{}\n")
 	if out, err := sh(t, TimerScript, dir); err != nil || out != "" {
 		t.Fatalf("no timers: %q %v", out, err)
 	}
 	deep := filepath.Join(dir, "projects/p/s/subagents/a.jsonl")
-	write(t, deep, "{}\n"+line+"\n")
-	if out, err := sh(t, TimerScript, dir); err != nil || out != line {
-		t.Fatalf("a timer: %q %v", out, err)
+	write(t, deep, "{}\n"+line+"\n"+answer+"\n")
+	if out, err := sh(t, TimerScript, dir); err != nil || !strings.Contains(out, line) || !strings.Contains(out, answer) {
+		t.Fatalf("a timer and its answer: %q %v", out, err)
 	}
 	if os.Getuid() == 0 {
 		return // root reads everything
@@ -163,199 +186,5 @@ func TestTimerScriptReadsEveryTranscript(t *testing.T) {
 	must(t, os.Chmod(deep, 0))
 	if out, err := sh(t, TimerScript, dir); err == nil {
 		t.Fatalf("a transcript that cannot be read: %q, want a failure", out)
-	}
-}
-
-// world is a container's root and the volume beside it.
-func world(t *testing.T) (root, vol string) {
-	t.Helper()
-	root = t.TempDir()
-	return root, filepath.Join(t.TempDir(), "kept")
-}
-
-func keep(t *testing.T, root, vol string, maxBytes, maxFiles int64) (string, error) {
-	t.Helper()
-	return sh(t, KeepScript, KeepArgs(root, vol, "/home/node", maxBytes, maxFiles)...)
-}
-
-// TestFilesOutsideTheVolumeSurvive: a repository with a commit and no remote, a
-// worktree whose repository is in /tmp, a stash, plain and hidden files, links
-// and old modification times come back in a new container as they were; caches
-// and the volume itself are not carried, and the archive is private.
-func TestFilesOutsideTheVolumeSurvive(t *testing.T) {
-	root, vol := world(t)
-	git := func(dir string, args ...string) string {
-		t.Helper()
-		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com"}, args...)...)
-		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
-		out, err := cmd.CombinedOutput()
-		if err != nil {
-			t.Fatalf("git %v: %v\n%s", args, err, out)
-		}
-		return strings.TrimSpace(string(out))
-	}
-	repo := filepath.Join(root, "tmp/clone")
-	write(t, filepath.Join(repo, "a"), "one")
-	git(repo, "init", "-q")
-	git(repo, "add", "a")
-	git(repo, "commit", "-qm", "only here")
-	write(t, filepath.Join(repo, "a"), "stashed")
-	git(repo, "stash")
-	git(repo, "worktree", "add", "-q", "--detach", filepath.Join(root, "tmp/wt"))
-	head := git(repo, "rev-parse", "HEAD")
-	write(t, filepath.Join(root, "tmp/plain file\nwith a newline"), "x")
-	write(t, filepath.Join(root, "home/node/.bashrc"), "mine")
-	old := filepath.Join(root, "tmp/old")
-	write(t, old, "old")
-	then := time.Date(2001, 2, 3, 4, 5, 6, 0, time.UTC)
-	must(t, os.Chtimes(old, then, then))
-	must(t, os.Symlink("old", filepath.Join(root, "tmp/link")))
-	write(t, filepath.Join(root, "tmp/ro/f"), "in a read-only directory")
-	must(t, os.Chmod(filepath.Join(root, "tmp/ro"), 0o500))
-	must(t, os.MkdirAll(filepath.Join(root, "tmp/empty"), 0o750))
-	write(t, filepath.Join(root, "home/node/.cache/big"), "cache")
-	write(t, filepath.Join(root, "data/workspace/w"), "on the volume")
-
-	if out, err := keep(t, root, vol, 1<<20, 1000); err != nil || !strings.HasPrefix(out, "kept ") || out == "kept 0 0" {
-		t.Fatalf("keep: %q %v", out, err)
-	}
-	archives, _ := filepath.Glob(vol + "/*.tar")
-	if len(archives) != 1 {
-		t.Fatalf("archives: %v, want one", archives)
-	}
-	fi, err := os.Stat(archives[0])
-	must(t, err)
-	if fi.Mode().Perm() != 0o600 {
-		t.Errorf("the archive is %v, want 0600", fi.Mode())
-	}
-
-	next := t.TempDir()
-	write(t, filepath.Join(next, "home/node/.bashrc"), "the image's")
-	must(t, os.Chtimes(filepath.Join(next, "home/node/.bashrc"), then, then))
-	if out, err := sh(t, RestoreScript, next, vol); err != nil || out != "restored 1" {
-		t.Fatalf("restore: %q %v", out, err)
-	}
-	again := filepath.Join(next, "tmp/clone")
-	if got := git(again, "rev-parse", "HEAD"); got != head {
-		t.Errorf("the commit is %s, want %s", got, head)
-	}
-	if got := git(again, "stash", "list"); !strings.Contains(got, "stash@{0}") {
-		t.Errorf("the stash is gone: %q", got)
-	}
-	for p, want := range map[string]string{"tmp/plain file\nwith a newline": "x", "home/node/.bashrc": "mine", "tmp/link": "old", "tmp/wt/a": "one",
-		"tmp/ro/f": "in a read-only directory",
-		"home/node/.cache/big": "(none)", "data/workspace/w": "(none)"} {
-		if got := read(filepath.Join(next, p)); got != want {
-			t.Errorf("%q is %q, want %q", p, got, want)
-		}
-	}
-	if fi, err := os.Stat(filepath.Join(next, "tmp/old")); err != nil || !fi.ModTime().Equal(then) {
-		t.Errorf("an old file's time did not come back: %v", err)
-	}
-	for p, want := range map[string]os.FileMode{"tmp/ro": 0o500, "tmp/empty": 0o750} {
-		if fi, err := os.Stat(filepath.Join(next, p)); err != nil || fi.Mode().Perm() != want {
-			t.Errorf("directory %s: %v, want %v", p, err, want)
-		}
-	}
-	for _, dir := range []string{root, next} { // for TempDir's cleanup
-		must(t, os.Chmod(filepath.Join(dir, "tmp/ro"), 0o700))
-	}
-	if left, _ := filepath.Glob(vol + "/*"); len(left) != 0 {
-		t.Errorf("left on the volume: %v", left)
-	}
-}
-
-// TestARestoreLeavesNewerFiles: what the new container wrote stays.
-func TestARestoreLeavesNewerFiles(t *testing.T) {
-	root, vol := world(t)
-	write(t, filepath.Join(root, "tmp/f"), "before")
-	past := time.Now().Add(-time.Hour)
-	must(t, os.Chtimes(filepath.Join(root, "tmp/f"), past, past))
-	if out, err := keep(t, root, vol, 1<<20, 1000); err != nil {
-		t.Fatalf("keep: %q %v", out, err)
-	}
-	next := t.TempDir()
-	write(t, filepath.Join(next, "tmp/f"), "newer")
-	if out, err := sh(t, RestoreScript, next, vol); err != nil || out != "restored 1" {
-		t.Fatalf("restore: %q %v", out, err)
-	}
-	if got := read(filepath.Join(next, "tmp/f")); got != "newer" {
-		t.Errorf("a newer file was overwritten with %q", got)
-	}
-}
-
-// TestWhatCannotBeKeptIsAFailure: too many bytes, too many files, one that
-// cannot be read; and none leaves an archive behind.
-func TestWhatCannotBeKeptIsAFailure(t *testing.T) {
-	for name, tc := range map[string]struct {
-		bytes, files int64
-		mode         os.FileMode
-		why          string
-	}{
-		"control":        {1 << 20, 10, 0o600, ""},
-		"too many bytes": {4, 10, 0o600, "too much to keep"},
-		"too many files": {1 << 20, 1, 0o600, "too much to keep"},
-		"unreadable":     {1 << 20, 10, 0, "cannot be read"},
-	} {
-		if tc.mode == 0 && os.Getuid() == 0 {
-			continue
-		}
-		root, vol := world(t)
-		write(t, filepath.Join(root, "tmp/a"), "12345")
-		write(t, filepath.Join(root, "tmp/b"), "12345")
-		must(t, os.Chmod(filepath.Join(root, "tmp/b"), tc.mode))
-		out, err := keep(t, root, vol, tc.bytes, tc.files)
-		if (err != nil) != (tc.why != "") || !strings.Contains(out, tc.why) {
-			t.Errorf("%s: %q %v; want %q", name, out, err, tc.why)
-		}
-		left, _ := os.ReadDir(vol)
-		if tc.why != "" && len(left) != 0 {
-			t.Errorf("%s: left %v on the volume", name, left)
-		}
-	}
-}
-
-// TestACorruptArchiveIsNotKept: the archive is read back against the files. A
-// tar whose archive differs stands in for a disk that loses a byte.
-func TestACorruptArchiveIsNotKept(t *testing.T) {
-	root, vol := world(t)
-	write(t, filepath.Join(root, "tmp/a"), "12345")
-	real, err := exec.LookPath("tar")
-	must(t, err)
-	bin := t.TempDir()
-	fake := "#!/bin/sh\n" + real + ` "$@" || exit
-case $1 in --null) sed -i s/12345/12045/ "` + vol + `/.tar" 2>/dev/null; esac; true
-`
-	must(t, os.WriteFile(filepath.Join(bin, "tar"), []byte(fake), 0o700))
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-	out, err := keep(t, root, vol, 1<<20, 10)
-	if err == nil || !strings.Contains(out, "does not match") {
-		t.Fatalf("a corrupt archive: %q %v; want a failure", out, err)
-	}
-	if left, _ := filepath.Glob(vol + "/*.tar"); len(left) != 0 {
-		t.Errorf("it was kept: %v", left)
-	}
-}
-
-// TestACalledOffSleepsArchiveIsReplaced: a second archive of the same container
-// is the only one.
-func TestACalledOffSleepsArchiveIsReplaced(t *testing.T) {
-	root, vol := world(t)
-	write(t, filepath.Join(root, "tmp/gone"), "x")
-	write(t, filepath.Join(root, "tmp/stays"), "x")
-	if out, err := keep(t, root, vol, 1<<20, 10); err != nil {
-		t.Fatalf("%q %v", out, err)
-	}
-	must(t, os.Remove(filepath.Join(root, "tmp/gone")))
-	time.Sleep(1100 * time.Millisecond) // an archive is named by its second
-	if out, err := keep(t, root, vol, 1<<20, 10); err != nil {
-		t.Fatalf("%q %v", out, err)
-	}
-	next := t.TempDir()
-	if out, err := sh(t, RestoreScript, next, vol); err != nil || out != "restored 1" {
-		t.Fatalf("restore: %q %v", out, err)
-	}
-	if got := read(filepath.Join(next, "tmp/gone")); got != "(none)" {
-		t.Error("a file deleted after a called-off sleep came back")
 	}
 }

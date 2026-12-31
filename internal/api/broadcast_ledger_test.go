@@ -241,7 +241,7 @@ func TestEveryBroadcastCallSiteIsClassified(t *testing.T) {
 		// An agent put to sleep, woken, or given up on (agent_sleep.go,
 		// agent_wake.go): a is the agent row the sweep read, or the one the
 		// sender was shown; the event goes to its owner.
-		"(*Server).putToSleep → agentChangedFor(a.OwnerID)",
+		"(*Server).fallAsleep → agentChangedFor(a.OwnerID)",
 		"(*Server).finishInterruptedSleep → agentChangedFor(a.OwnerID)",
 		"(*Server).wantWake → agentChangedFor(a.OwnerID)",
 		// A waiting start taken back (agent_start_queue.go): the chief that asked

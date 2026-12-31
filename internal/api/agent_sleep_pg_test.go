@@ -101,6 +101,8 @@ type podFake struct {
 	kept       []string // archives on the volume
 	asked      int      // how often it was asked to keep its files
 	restoreErr error
+	restored   podstate.Restored // what a restore reports
+	look       chan struct{}     // a look at it waits for this
 }
 
 // in is agent id's container, for a test to set up or read under the lock.
@@ -117,7 +119,11 @@ func (p *sleepProv) in(id int64, fn func(*podFake)) {
 }
 
 func (p *sleepProv) Leftovers(_ context.Context, a agents.Agent, _ []agents.CLIState) (left []podstate.Proc, err error) {
-	p.in(a.ID, func(f *podFake) { left, err = f.left, f.unreadable })
+	var look chan struct{}
+	p.in(a.ID, func(f *podFake) { left, err, look = f.left, f.unreadable, f.look })
+	if look != nil {
+		<-look
+	}
 	return left, err
 }
 
@@ -139,12 +145,13 @@ func (p *sleepProv) KeepOutside(_ context.Context, a agents.Agent) (files, size 
 	return files, size, err
 }
 
-func (p *sleepProv) RestoreOutside(_ context.Context, a agents.Agent) (n int, err error) {
+func (p *sleepProv) RestoreOutside(_ context.Context, a agents.Agent) (n podstate.Restored, err error) {
 	p.in(a.ID, func(f *podFake) {
 		if err = f.restoreErr; err == nil {
+			n = f.restored
 			for _, k := range f.kept {
 				f.outside = k
-				n++
+				n.Archives++
 			}
 			f.kept = nil
 		}
