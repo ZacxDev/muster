@@ -183,9 +183,9 @@ checks in `tests/`, the leak gate,
 `govulncheck` (no reachable known vulnerability), the stylesheet check, the real-tmux suites, the Nix outputs and the Helm chart. Its
 comments give each job's command, for reading a red one.
 
-Two more jobs only report, and nothing waits on them: one looks for tests that
-cannot fail, the other for changes that make something slower
-([docs/testing.md](docs/testing.md#the-advisory-jobs)). Read what they list.
+Two more checks only report, and nothing waits on them: one looks for tests that
+cannot fail, the other, when you start it, for changes that make something slower
+([docs/testing.md](docs/testing.md#the-advisory-checks)). Read what they list.
 
 A **draft** pull request skips the slowest integration jobs (the browser suite,
 the release dry run, the image builds, the Helm chart on kind and the screenshot

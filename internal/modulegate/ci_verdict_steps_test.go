@@ -72,9 +72,9 @@ var wantTestExitChecks = []string{
 // (no publish-gate, main-red or release reads it): the file each is in. Every
 // other verdict job is ci.yml's.
 var advisoryJobs = map[string]string{
-	"mutation-probe": "advisory.yml",     // no track record yet (docs/testing.md)
-	"benchmarks":     "advisory.yml",     // the same
-	"mirror-macos":   "mirror-macos.yml", // GitHub's macOS runners can be out of capacity for hours
+	"mutation-probe": "mutation-probe.yml", // no track record yet (docs/testing.md)
+	"benchmarks":     "benchmarks.yml",     // the same
+	"mirror-macos":   "mirror-macos.yml",   // GitHub's macOS runners can be out of capacity for hours
 }
 
 // verdictWorkflow is the workflow file job is in.
@@ -103,6 +103,28 @@ func TestCIAdvisoryJobsStayOutOfCI(t *testing.T) {
 		}
 		if len(jobLines(string(b), job)) != 0 || strings.Contains(string(b), " "+job+",") || strings.Contains(string(b), " "+job+"]") {
 			t.Errorf("ci.yml names the advisory job %q (it belongs in %s alone, needed by nothing)", job, file)
+		}
+	}
+}
+
+// TestCIAdvisoryJobsTakeNoRunnerTheyNeedNot: the mutation probe runs only for a
+// ready pull request that changes Go code that is not a test, and the benchmarks
+// only when somebody starts them. They share the plan's runners with the jobs a
+// merge waits for.
+func TestCIAdvisoryJobsTakeNoRunnerTheyNeedNot(t *testing.T) {
+	for file, want := range map[string]string{
+		"mutation-probe.yml": "\non:\n  pull_request:\n    types: [opened, synchronize, reopened, ready_for_review]\n    paths: ['**.go', '!**_test.go']\n\n",
+		"benchmarks.yml":     "\non:\n  workflow_dispatch:\n\n",
+	} {
+		b, err := os.ReadFile(filepath.Join(moduleRoot(t), ".github", "workflows", file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), want) {
+			t.Errorf("%s does not start exactly on\n%s", file, want)
+		}
+		if file == "mutation-probe.yml" && !strings.Contains(strings.Join(jobLines(string(b), "mutation-probe"), "\n"), "if: ${{ !github.event.pull_request.draft }}\nruns-on:") {
+			t.Errorf("%s runs on a draft", file)
 		}
 	}
 }

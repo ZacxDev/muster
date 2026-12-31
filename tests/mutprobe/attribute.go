@@ -11,9 +11,8 @@ import (
 
 // WHICH TESTS REACH A MUTATION. Go's own coverage says which lines a whole run
 // reached, not which test did. So the package is built once with two kinds of
-// marks, all on the lines that were there: every statement that holds a
-// candidate first says "I was reached", and every test says when it starts and
-// ends. A top-level t.Parallel() is taken out of that one build, so that one
+// marks, all on the lines that were there: the statement or condition that holds a
+// candidate says "I was reached", and every test says when it starts and ends. A top-level t.Parallel() is taken out of that one build, so that one
 // test runs at a time and a mark has one owner.
 
 const markName = "zzmutprobe"
@@ -48,6 +47,11 @@ func Enter(name string) func() {
 		test = ""
 		turn.Add(1)
 	}
+}
+
+func At[T any](id int, v T) T {
+	Hit(id)
+	return v
 }
 
 func Hit(id int) {
@@ -92,7 +96,7 @@ func importMark(f *ast.File, off func(token.Pos) int, path string) insert {
 	return insert{at: off(f.Name.End()), text: fmt.Sprintf("; import %s %q", markName, path)}
 }
 
-// markSites is src with a mark before the statement of each candidate.
+// markSites is src with the mark of each candidate.
 func markSites(src []byte, ms []mutant, importPath string) ([]byte, error) {
 	fset := token.NewFileSet()
 	f, err := parser.ParseFile(fset, "", src, parser.ImportsOnly)
@@ -101,7 +105,11 @@ func markSites(src []byte, ms []mutant, importPath string) ([]byte, error) {
 	}
 	ins := []insert{importMark(f, func(p token.Pos) int { return fset.Position(p).Offset }, importPath)}
 	for _, m := range ms {
-		ins = append(ins, insert{at: m.stmt, text: fmt.Sprintf("%s.Hit(%d); ", markName, m.id)})
+		if m.mark.to == 0 {
+			ins = append(ins, insert{at: m.mark.from, text: fmt.Sprintf("%s.Hit(%d); ", markName, m.id)})
+			continue
+		}
+		ins = append(ins, insert{at: m.mark.from, text: fmt.Sprintf("%s.At(%d, ", markName, m.id)}, insert{at: m.mark.to, text: ")"})
 	}
 	return splice(src, ins), nil
 }

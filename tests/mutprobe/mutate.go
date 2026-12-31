@@ -65,8 +65,12 @@ type mutant struct {
 	rank     int    // 0 conditions and comparisons, 1 returns, 2 the rest
 	from, to int
 	text     string
-	stmt     int // where the statement that holds it starts: where Hit goes
+	mark     mark
 }
+
+// mark is what a test must have got to for the mutation to be reached: a
+// statement that starts at from or, with a to, an expression.
+type mark struct{ from, to int }
 
 func (m mutant) String() string {
 	return fmt.Sprintf("%s:%d in %s: %s", m.file, m.line, m.fn, m.what)
@@ -77,8 +81,9 @@ var swaps = map[token.Token]struct {
 	rank int
 }{
 	token.EQL: {token.NEQ, 0}, token.NEQ: {token.EQL, 0},
-	token.LSS: {token.LEQ, 0}, token.LEQ: {token.LSS, 0},
-	token.GTR: {token.GEQ, 0}, token.GEQ: {token.GTR, 0},
+	// Not `<` for `<=`: most tests rightly do not care, and it drowned the rest.
+	token.LSS: {token.GEQ, 0}, token.GEQ: {token.LSS, 0},
+	token.GTR: {token.LEQ, 0}, token.LEQ: {token.GTR, 0},
 	token.LAND: {token.LOR, 0}, token.LOR: {token.LAND, 0},
 	token.ADD: {token.SUB, 2}, token.SUB: {token.ADD, 2},
 }
@@ -102,11 +107,15 @@ func candidates(src []byte, changed map[int]bool) ([]mutant, error) {
 	var stack []ast.Node
 	add := func(at token.Pos, rank int, from, to token.Pos, text, what string) {
 		line := fset.Position(at).Line
-		stmt, fn := place(stack)
-		if !changed[line] || stmt == nil {
+		reach, fn := place(stack)
+		if !changed[line] || reach == nil {
 			return
 		}
-		out = append(out, mutant{line: line, fn: fn, what: what, rank: rank, from: off(from), to: off(to), text: text, stmt: off(stmt.Pos())})
+		mk := mark{from: off(reach.Pos())}
+		if _, ok := reach.(ast.Expr); ok {
+			mk.to = off(reach.End())
+		}
+		out = append(out, mutant{line: line, fn: fn, what: what, rank: rank, from: off(from), to: off(to), text: text, mark: mk})
 	}
 	source := func(n ast.Node) string { return string(src[off(n.Pos()):off(n.End())]) }
 	short := func(n ast.Node) string {
@@ -161,34 +170,54 @@ func candidates(src []byte, changed map[int]bool) ([]mutant, error) {
 	return out, nil
 }
 
-// place is the innermost statement around the top of the stack that stands in a
-// list of statements, so another can go before it, and the function around it.
-func place(stack []ast.Node) (stmt ast.Stmt, fn string) {
+// place is what has to be reached for the top of the stack to be evaluated, and
+// the function around it: the innermost statement that stands in a list, or an
+// expression in it that may be passed over (the condition of an if, which can be
+// an else if; the right side of && and ||; a case). nil where that cannot be told.
+func place(stack []ast.Node) (reach ast.Node, fn string) {
+	known := true
 	for i := len(stack) - 1; i > 0; i-- {
-		s, ok := stack[i].(ast.Stmt)
-		if ok && stmt == nil {
-			var list []ast.Stmt
-			switch p := stack[i-1].(type) {
-			case *ast.BlockStmt:
-				list = p.List
-			case *ast.CaseClause:
-				list = p.Body
-			case *ast.CommClause:
-				list = p.Body
-			}
-			_, isCase := s.(*ast.CaseClause)
-			_, isComm := s.(*ast.CommClause)
-			for _, x := range list {
-				if x == s && !isCase && !isComm {
-					stmt = s
-				}
-			}
-		}
-		if d, ok := stack[i].(*ast.FuncDecl); ok {
+		n := stack[i]
+		if d, ok := n.(*ast.FuncDecl); ok {
 			fn = d.Name.Name
 		}
+		if reach != nil || !known {
+			continue
+		}
+		switch p := stack[i-1].(type) {
+		case *ast.BinaryExpr:
+			if (p.Op == token.LAND || p.Op == token.LOR) && n == ast.Node(p.Y) {
+				reach = n
+			}
+		case *ast.IfStmt:
+			if n == ast.Node(p.Cond) || n == ast.Node(p.Init) {
+				reach = p.Cond
+			}
+		case *ast.ForStmt:
+			known = n != ast.Node(p.Post) // a loop may be left before it
+		case *ast.GenDecl:
+			known = p.Tok != token.CONST // no call can stand there
+		case *ast.CaseClause:
+			if _, isStmt := n.(ast.Stmt); isStmt {
+				reach = n
+			} else if s, ok := stack[i-3].(*ast.SwitchStmt); ok && s.Tag == nil {
+				reach = n
+			} else {
+				known = false
+			}
+		case *ast.CommClause:
+			if n != ast.Node(p.Comm) {
+				reach = n
+			}
+		case *ast.BlockStmt:
+			switch n.(type) {
+			case *ast.CaseClause, *ast.CommClause:
+			default:
+				reach = n
+			}
+		}
 	}
-	return stmt, fn
+	return reach, fn
 }
 
 func isString(e ast.Expr) bool {

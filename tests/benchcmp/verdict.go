@@ -126,6 +126,9 @@ func (r *report) timed() bool {
 
 // verdict is what became of the benchmark, without its time unless timed.
 func (r *row) verdict(timed bool) string {
+	if r.unsure {
+		return "not counted: its tests changed too"
+	}
 	var worse, better []string
 	for _, x := range []struct {
 		f    finding
@@ -165,22 +168,29 @@ func (r *report) markdown() string {
 	var b strings.Builder
 	p := func(f string, a ...any) { fmt.Fprintf(&b, f+"\n", a...) }
 	p("## Benchmarks, before and after (advisory)\n")
-	n := 0
+	if r.rounds == 0 {
+		p("**Nothing to compare** against %.12s.\n", r.base)
+		for _, x := range r.notes {
+			p("- %s", x)
+		}
+		return b.String()
+	}
+	n, of := 0, 0
 	for _, x := range r.rows {
+		if !x.unsure {
+			of++
+		}
 		if strings.HasPrefix(x.verdict(r.timed()), "**worse") {
 			n++
 		}
 	}
 	if r.trusted() {
-		p("**%d of %d got worse** against %.12s. %d runs of each side, in turn, in %s.", n, len(r.rows), r.base, r.rounds, r.took.Round(time.Second))
+		p("**%d of %d got worse** against %.12s. %d runs of each side, in turn, in %s.", n, of, r.base, r.rounds, r.took.Round(time.Second))
 	} else {
 		p("**This run says nothing: its own controls went wrong.** Against %.12s, %d runs of each side, in %s.", r.base, r.rounds, r.took.Round(time.Second))
 	}
 	if r.trusted() && !r.timed() {
 		p("**No time below counts: the machine was too noisy to time even the controls.** Allocations and memory do count.")
-	}
-	if r.same {
-		p("The two sides are the same programs, byte for byte: anything found here would be a false alarm.")
 	}
 	p("\n| benchmark | time before | time after | change | spread | allocations | memory | |")
 	p("|---|---|---|---|---|---|---|---|")

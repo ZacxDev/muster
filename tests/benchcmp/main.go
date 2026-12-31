@@ -24,6 +24,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -89,7 +90,7 @@ func main() {
 			os.Exit(1)
 		}
 	}
-	if !rep.trusted() {
+	if rep.rounds > 0 && !rep.trusted() {
 		os.Exit(1)
 	}
 }
@@ -108,6 +109,9 @@ type sample struct{ ns, bytes, allocs float64 }
 type row struct {
 	name, what string
 	old, new   []sample
+	// unsure: the tests of its package changed too, so the two sides may not
+	// measure the same thing.
+	unsure bool
 }
 
 type report struct {
@@ -115,7 +119,6 @@ type report struct {
 	rounds  int
 	rows    []*row
 	notes   []string
-	same    bool // both sides are the same programs, byte for byte
 	control [2]*row
 	took    time.Duration
 }
@@ -126,6 +129,7 @@ type side struct{ bin, dir string }
 type pair struct {
 	bench
 	old, new side
+	unsure   bool
 	rename   string // the control's rows are named by hand
 }
 
@@ -153,13 +157,17 @@ func compare(o options, list []bench) (*report, error) {
 	if err := checkout(ctx, root, o.base, old); err != nil {
 		return nil, err
 	}
-	diff, err := output(ctx, root, "git", "diff", "--name-only", o.base, "HEAD")
+	diff, err := output(ctx, root, "git", "diff", "--name-only", "--no-renames", o.base, "HEAD", "--", "*_test.go")
 	if err != nil {
 		return nil, err
 	}
-	rep := &report{base: o.base, same: true}
+	rep := &report{base: o.base}
 	var pairs []pair
 	built := map[string][2]string{}
+	same, unsure := map[string]bool{}, map[string]bool{}
+	for _, f := range strings.Fields(string(diff)) {
+		unsure[path.Dir(f)] = true
+	}
 	for _, b := range list {
 		inOld, inNew := defines(old, b), defines(root, b)
 		switch {
@@ -171,8 +179,6 @@ func compare(o options, list []bench) (*report, error) {
 		case inOld == "":
 			rep.notes = append(rep.notes, fmt.Sprintf("`%s` of `%s` is new: there is nothing to compare it with yet", b.pattern, b.dir))
 			continue
-		case slices.Contains(strings.Fields(string(diff)), inNew):
-			rep.notes = append(rep.notes, fmt.Sprintf("`%s`, which holds `%s`, was changed too: the two sides may not measure the same thing", inNew, b.pattern))
 		}
 		bins, ok := built[b.dir]
 		if !ok {
@@ -183,13 +189,24 @@ func compare(o options, list []bench) (*report, error) {
 				}
 			}
 			built[b.dir] = bins
-			same, err := identical(bins[0], bins[1])
-			if err != nil {
+			if same[b.dir], err = identical(bins[0], bins[1]); err != nil {
 				return nil, err
 			}
-			rep.same = rep.same && same
+			switch {
+			case same[b.dir]:
+				rep.notes = append(rep.notes, fmt.Sprintf("`%s` is the same program on both sides, so it was not run", b.dir))
+			case unsure[b.dir]:
+				rep.notes = append(rep.notes, fmt.Sprintf("Tests of `%s` changed too, so the two sides may not measure the same thing: its rows are not counted", b.dir))
+			}
 		}
-		pairs = append(pairs, pair{bench: b, old: side{bins[0], filepath.Join(old, b.dir)}, new: side{bins[1], filepath.Join(root, b.dir)}})
+		if same[b.dir] {
+			continue
+		}
+		pairs = append(pairs, pair{bench: b, unsure: unsure[b.dir], old: side{bins[0], filepath.Join(old, b.dir)}, new: side{bins[1], filepath.Join(root, b.dir)}})
+	}
+	if len(pairs) == 0 {
+		rep.took = time.Since(start)
+		return rep, nil
 	}
 	for i, c := range []struct{ name, work string }{{controlSame, "100"}, {controlSlower, "125"}} {
 		var bins [2]string
@@ -225,7 +242,7 @@ func compare(o options, list []bench) (*report, error) {
 				for _, name := range order {
 					r := rows[name]
 					if r == nil {
-						r = &row{name: name, what: p.what}
+						r = &row{name: name, what: p.what, unsure: p.unsure}
 						rows[name] = r
 						switch name {
 						case controlSame:
@@ -250,6 +267,7 @@ func compare(o options, list []bench) (*report, error) {
 	if rep.rounds < minRounds {
 		return nil, fmt.Errorf("only %d of %d rounds fit in %s, and %d are needed to say anything", rep.rounds, o.rounds, o.budget, minRounds)
 	}
+	rep.oneSided()
 	rep.took = time.Since(start)
 	for _, r := range rep.control {
 		if r != nil {
@@ -257,6 +275,22 @@ func compare(o options, list []bench) (*report, error) {
 		}
 	}
 	return rep, nil
+}
+
+// oneSided takes out what was measured on one side only, a sub-benchmark that is
+// new, gone or renamed, and says so.
+func (r *report) oneSided() {
+	r.rows = slices.DeleteFunc(r.rows, func(x *row) bool {
+		if len(x.old) > 0 && len(x.new) > 0 {
+			return false
+		}
+		when := "after"
+		if len(x.new) == 0 {
+			when = "before"
+		}
+		r.notes = append(r.notes, fmt.Sprintf("`%s` was there only %s the change: there is nothing to compare it with", x.name, when))
+		return true
+	})
 }
 
 func series(l []sample) string {
@@ -368,10 +402,10 @@ func (p pair) run(ctx context.Context, s side, benchtime time.Duration) (map[str
 		return nil, nil, err
 	}
 	got, order := parse(out)
-	if len(order) == 0 {
-		return nil, nil, fmt.Errorf("%s in %s measured nothing:\n%s", p.pattern, p.dir, out)
-	}
 	if p.rename != "" {
+		if len(order) == 0 {
+			return nil, nil, fmt.Errorf("the control measured nothing:\n%s", out)
+		}
 		return map[string]sample{p.rename: got[order[0]]}, []string{p.rename}, nil
 	}
 	return got, order, nil

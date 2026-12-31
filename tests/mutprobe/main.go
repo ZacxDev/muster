@@ -3,14 +3,16 @@
 // tests that reach that line. A mistake no test notices is listed.
 //
 //	go run ./tests/mutprobe -base <commit> [-budget 9m] [-max 150]
-//	    [-worker VAR=VALUE]... [-summary FILE] [-annotate]
+//	    [-worker VAR=VALUE]... [-reset COMMAND] [-summary FILE] [-annotate]
 //
 // It reports and never judges: it exits 0 whatever it found, and 1 only when it
 // could not do its work. What each answer means, and what it cannot see:
 // docs/testing.md, "Tests that cannot fail".
 //
 // Every -worker is one test process at a time, with that variable set, so that
-// each can have a database server of its own.
+// each can have a database server of its own. -reset is run with the same
+// variable when a run may have left something behind there: it makes the
+// worker's databases as they were at the start.
 package main
 
 import (
@@ -55,9 +57,8 @@ const (
 	subsetMax  = 30 * time.Second
 	chunkTests = 30
 	chunkMax   = 3 * time.Minute
-	// lastly is kept for the run at the end that checks the machine still
-	// passes what it passed.
-	lastly = 45 * time.Second
+	// lastly is too little time to start on another mutation.
+	lastly = 20 * time.Second
 )
 
 func main() {
@@ -71,6 +72,10 @@ func main() {
 			return errors.New("want VAR=VALUE")
 		}
 		o.workers = append(o.workers, s)
+		return nil
+	})
+	flag.Func("reset", "command that makes a worker as it was at the start", func(s string) error {
+		o.reset = strings.Fields(s)
 		return nil
 	})
 	summary := flag.String("summary", "", "append the report to this file")
@@ -104,6 +109,7 @@ type options struct {
 	budget     time.Duration
 	max        int
 	workers    []string
+	reset      []string
 }
 
 // pkg is one package with a changed line.
@@ -129,9 +135,10 @@ type pkg struct {
 }
 
 type green struct {
-	once sync.Once
-	ok   bool
-	took time.Duration
+	once  sync.Once
+	ok    bool
+	took  time.Duration
+	skips map[string]bool
 }
 
 type result struct {
@@ -148,6 +155,7 @@ type prober struct {
 	ctx   context.Context
 	end   time.Time
 	free  chan string // the workers with nothing to do
+	stop  context.CancelCauseFunc
 	log   *os.File
 	logMu sync.Mutex
 }
@@ -182,7 +190,8 @@ func probe(o options, log *os.File) (*report, error) {
 	}
 	ctx, cancel := context.WithDeadline(context.Background(), p.end)
 	defer cancel()
-	p.ctx = ctx
+	p.ctx, p.stop = context.WithCancelCause(ctx)
+	defer p.stop(nil)
 
 	rep := &report{base: o.base, max: o.max}
 	diff, err := p.output("git", "diff", "-U0", "--no-color", "--no-ext-diff", "--diff-filter=AMR", o.base, "HEAD", "--", "*.go")
@@ -265,10 +274,12 @@ func probe(o options, log *os.File) (*report, error) {
 				results[m.id-1] = r
 				p.logf("%s: %s", r.verdict, m)
 			})
-			p.control(k, results)
 		})
 	}
 	wg.Wait()
+	if err := context.Cause(p.ctx); err != nil && !errors.Is(err, context.DeadlineExceeded) {
+		return nil, err
+	}
 	rep.results, rep.pkgs, rep.took = results, used, time.Since(start)
 	return rep, nil
 }
@@ -438,9 +449,39 @@ func (p *prober) run(env string, k *pkg, bin string, tests []string, limit time.
 	return string(out), err
 }
 
+// clean makes the worker as it was at the start. A worker that cannot be made
+// clean could only tell lies from here on, so that is the end of the probe.
+func (p *prober) clean(env string) {
+	if len(p.reset) == 0 || p.ctx.Err() != nil {
+		return
+	}
+	cmd := exec.CommandContext(p.ctx, p.reset[0], p.reset[1:]...)
+	cmd.Dir = p.root
+	if env != "" {
+		cmd.Env = append(cmd.Environ(), env)
+	}
+	if out, err := cmd.CombinedOutput(); err != nil && p.ctx.Err() == nil {
+		p.stop(fmt.Errorf("a worker could not be reset: %w\n%s", err, out))
+	}
+}
+
+// died says that the tests were cut off, so that nothing they do last was done.
+func died(output string) bool {
+	return strings.Contains(output, "panic: ") || strings.Contains(output, "fatal error: ")
+}
+
 // \x16 is what test2json has the testing package put before its own lines, so
 // that a test's output cannot be taken for one.
 var ended = regexp.MustCompile(`\x16--- (PASS|FAIL|SKIP): (\w+) \(([0-9.]+)s\)`)
+
+// skipped is every test and subtest that skipped.
+func skipped(output string) map[string]bool {
+	out := map[string]bool{}
+	for _, m := range regexp.MustCompile(`\x16 *--- SKIP: (\S+) \(`).FindAllStringSubmatch(output, -1) {
+		out[m[1]] = true
+	}
+	return out
+}
 
 // attribute runs k's marked binary until the deadline: the tests of the files
 // the change touched first, then those that name a function it touched.
@@ -476,6 +517,9 @@ func (p *prober) attribute(k *pkg, touched []string, until time.Time) {
 			return
 		}
 		out, err := p.run(env, k, k.marked, chunks[i], min(left, chunkMax))
+		if judge(out, err) != survived {
+			p.clean(env)
+		}
 		mu.Lock()
 		defer mu.Unlock()
 		for _, m := range ended.FindAllStringSubmatch(out, -1) {
@@ -542,7 +586,10 @@ func (p *prober) baseline(env string, k *pkg, tests []string) *green {
 	g.once.Do(func() {
 		start := time.Now()
 		out, err := p.run(env, k, k.plain, tests, 2*subsetMax)
-		g.ok, g.took = judge(out, err) == survived, time.Since(start)
+		g.ok, g.took, g.skips = judge(out, err) == survived, time.Since(start), skipped(out)
+		if !g.ok {
+			p.clean(env)
+		}
 	})
 	return g
 }
@@ -554,11 +601,11 @@ func judge(output string, err error) verdict {
 	switch {
 	case strings.Contains(output, "panic: test timed out after"), errors.Is(err, context.DeadlineExceeded):
 		return timedOut
-	case err == nil && ended.MatchString(output):
+	case err == nil && strings.Contains(output, "\x16--- PASS: "):
 		return survived
 	case err == nil:
 		return broke
-	case errors.As(err, &exit) && (strings.Contains(output, "\x16--- FAIL: ") || strings.Contains(output, "panic: ") || strings.Contains(output, "fatal error: ")):
+	case errors.As(err, &exit) && (strings.Contains(output, "\x16--- FAIL: ") || died(output)):
 		return caught
 	}
 	return broke
@@ -621,36 +668,32 @@ func (p *prober) try(env string, k *pkg, m mutant) (r result) {
 	out, err = p.run(env, k, bin, tests, 3*g.took+10*time.Second)
 	r.verdict = judge(out, err)
 	switch r.verdict {
+	case caught:
+		// A mutation before this one may have left something behind that fails
+		// these tests, so they must still pass here and now without it.
+		again, err := p.run(env, k, k.plain, tests, 3*g.took+10*time.Second)
+		green := judge(again, err) == survived
+		if !green {
+			r.verdict, r.detail = baselineRed, "the same tests failed right after it with nothing mutated"
+		}
+		if !green || died(out) {
+			p.clean(env)
+		}
+	case timedOut:
+		p.clean(env)
 	case survived:
+		for t := range skipped(out) {
+			if !g.skips[t] {
+				r.verdict, r.detail = broke, "with it, "+t+" skips instead of running"
+				return r
+			}
+		}
 		if len(red) > 0 {
 			r.verdict, r.detail = baselineRed, "not noticed, but these reach it too and fail with nothing mutated: "+strings.Join(red, ", ")
 		}
 	case broke:
+		p.clean(env)
 		r.detail = fmt.Sprintf("%v: %s", err, out)
 	}
 	return r
-}
-
-// control runs the tests behind the last catch in k once more with nothing
-// mutated. If they fail now, the machine changed under the probe and none of the
-// package's catches says anything.
-func (p *prober) control(k *pkg, results []result) {
-	var at []int
-	for _, m := range k.muts {
-		if results[m.id-1].verdict == caught {
-			at = append(at, m.id-1)
-		}
-	}
-	if len(at) == 0 {
-		return
-	}
-	env := <-p.free
-	out, err := p.run(env, k, k.plain, results[at[len(at)-1]].tests, 2*subsetMax)
-	p.free <- env
-	if judge(out, err) == survived {
-		return
-	}
-	for _, i := range at {
-		results[i].verdict, results[i].detail = baselineRed, "the same tests failed or did not finish at the end, with nothing mutated"
-	}
 }

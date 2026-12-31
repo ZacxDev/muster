@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -79,12 +80,12 @@ func TestCandidates(t *testing.T) {
 	}
 	want := []string{
 		"if a < b || ok {",
-		"if a <= b && ok {",
+		"if a >= b && ok {",
 		`return false, errors.New("no")`,
 		"return true, nil",
 		"} else if (!(ok)) {",
 		`if false { g("x" + s) }`,
-		"for a >= 0 {",
+		"for a <= 0 {",
 		"a++",
 		"case a != b:",
 		"return true, nil",
@@ -121,6 +122,7 @@ func TestJudge(t *testing.T) {
 	}{
 		{"\x16--- PASS: TestA (0.00s)\nPASS\n", nil, survived},
 		{"testing: warning: no tests to run\nPASS\n", nil, broke},
+		{"\x16--- SKIP: TestA (0.00s)\nPASS\n", nil, broke},
 		{"\x16--- FAIL: TestA (0.00s)\nFAIL\n", exit, caught},
 		{"panic: index out of range\n", exit, caught},
 		{"panic: test timed out after 1s\n\x16--- FAIL: TestA (1.00s)\n", exit, timedOut},
@@ -134,40 +136,11 @@ func TestJudge(t *testing.T) {
 	}
 }
 
-// TestControl: when the tests behind a package's catches fail at the end with
-// nothing mutated, its catches are taken back and nothing else is.
-func TestControl(t *testing.T) {
-	for _, c := range []struct {
-		script string
-		want   []verdict
-	}{
-		{"printf '\\026--- PASS: TestA (0.00s)\\n'", []verdict{caught, caught, survived, caught}},
-		{"printf '\\026--- FAIL: TestA (0.00s)\\n'; exit 1", []verdict{caught, baselineRed, survived, baselineRed}},
-	} {
-		bin := filepath.Join(t.TempDir(), "plain.test")
-		if err := os.WriteFile(bin, []byte("#!/bin/sh\n"+c.script+"\n"), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		p := &prober{ctx: t.Context(), options: options{root: t.TempDir()}, free: make(chan string, 1)}
-		p.free <- ""
-		m := func(id int) mutant { return mutant{id: id} }
-		results := []result{{mutant: m(1), verdict: caught}, {mutant: m(2), verdict: caught}, {mutant: m(3), verdict: survived}, {mutant: m(4), verdict: caught}}
-		p.control(&pkg{plain: bin, muts: []mutant{m(2), m(3), m(4)}}, results)
-		var got []verdict
-		for _, r := range results {
-			got = append(got, r.verdict)
-		}
-		if !slices.Equal(got, c.want) {
-			t.Errorf("%s: %v, want %v", c.script, got, c.want)
-		}
-	}
-}
-
-// TestProbe is the whole thing over a small module with one function for each
-// answer. It is the one that shows the probe can say "survived" and can say
-// "caught", and that a red baseline is neither.
-func TestProbe(t *testing.T) {
-	root := t.TempDir()
+// module is a small Go module in git with one commit, change, on top of an empty
+// package p. It returns its root and the commit to compare with.
+func module(t *testing.T, change map[string]string) (root, base string) {
+	t.Helper()
+	root = t.TempDir()
 	write := func(files map[string]string) {
 		for name, body := range files {
 			f := filepath.Join(root, name)
@@ -189,11 +162,112 @@ func TestProbe(t *testing.T) {
 		return strings.TrimSpace(string(out))
 	}
 	git("init", "-q")
-	write(map[string]string{"go.mod": "module example.com/m\n\ngo 1.26\n", "p/p.go": "package p\n", "red/red.go": "package red\n"})
-	git("add", "go.mod", "p", "red")
+	write(map[string]string{"go.mod": "module example.com/m\n\ngo 1.26\n", "p/p.go": "package p\n"})
+	git("add", "go.mod", "p")
 	git("commit", "-qm", "base")
-	base := git("rev-parse", "HEAD")
-	write(map[string]string{
+	base = git("rev-parse", "HEAD")
+	write(change)
+	for name := range change {
+		git("add", name)
+	}
+	git("commit", "-qm", "change")
+	return root, base
+}
+
+// TestWhatAMutationLeavesBehind: the tests share a store that outlives them, as
+// a worker's database does. A mutation that leaves something in it must not make
+// the next one look caught, and after a panic the store is made anew even though
+// the tests that panicked would pass again.
+func TestWhatAMutationLeavesBehind(t *testing.T) {
+	root, base := module(t, map[string]string{
+		"p/p.go": `package p
+
+import "os"
+
+func Leaves(done bool) {
+	if done {
+		os.Remove(os.Getenv("STORE") + "/one")
+	}
+}
+
+func NextToLeaves(a int) bool { return a == 1 }
+
+func Panics(a int) {
+	if a != 1 {
+		panic("no")
+	}
+}
+
+func AfterPanics(a int) bool { return a == 1 }
+`,
+		"p/p_test.go": `package p
+
+import (
+	"os"
+	"testing"
+)
+
+func put(t *testing.T, name string) {
+	if err := os.WriteFile(os.Getenv("STORE")+"/"+name, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOne(t *testing.T) {
+	if _, err := os.Stat(os.Getenv("STORE") + "/one"); err == nil {
+		t.Fatal("something was left behind")
+	}
+	put(t, "one")
+	NextToLeaves(1)
+	Leaves(true)
+}
+
+func TestTwo(t *testing.T) {
+	_, before := os.Stat(os.Getenv("STORE") + "/two")
+	put(t, "two")
+	Panics(1)
+	if before != nil {
+		os.Remove(os.Getenv("STORE") + "/two")
+	}
+}
+
+func TestThree(t *testing.T) {
+	if _, err := os.Stat(os.Getenv("STORE") + "/two"); err == nil {
+		t.Fatal("something was left behind")
+	}
+	AfterPanics(1)
+}
+`,
+	})
+	store := t.TempDir()
+	reset := filepath.Join(t.TempDir(), "reset")
+	if err := os.WriteFile(reset, []byte("#!/bin/sh\nrm -f \"$STORE\"/one \"$STORE\"/two\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	o := options{root: root, base: base, budget: 4 * time.Minute, max: 4, workers: []string{"STORE=" + store}, reset: []string{reset}}
+	rep, err := probe(o, os.Stderr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]verdict{}
+	for _, r := range rep.results {
+		got[r.fn] = r.verdict
+	}
+	want := map[string]verdict{"Leaves": survived, "NextToLeaves": baselineRed, "Panics": caught, "AfterPanics": survived}
+	if !maps.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	o.reset = []string{"false"}
+	if _, err := probe(o, os.Stderr); err == nil || !strings.Contains(err.Error(), "could not be reset") {
+		t.Errorf("with a reset that fails: %v", err)
+	}
+}
+
+// TestProbe is the whole thing over a small module with one function for each
+// answer. It is the one that shows the probe can say "survived" and can say
+// "caught", and that a red baseline is neither.
+func TestProbe(t *testing.T) {
+	root, base := module(t, map[string]string{
 		"p/p.go": `package p
 
 func Caught(a int) bool {
@@ -211,7 +285,8 @@ func NoCompile(a, b string) string {
 
 func Forever(n int) int {
 	i := 0
-	for ; i < n; i++ {
+	for i != n {
+		i++
 	}
 	return i
 }
@@ -222,6 +297,43 @@ func Nobody(a int) bool {
 
 func OnlyRed(a int) bool {
 	return a == 1
+}
+
+func ElseIf(a int) int {
+	if a == 1 {
+		return a
+	} else if a == 2 {
+		return a
+	}
+	return a
+}
+
+func Right(a, b int) bool {
+	return a == 1 && b == 1
+}
+
+func Case(a int) int {
+	switch {
+	case a == 1:
+		return a
+	case a == 2:
+		return a
+	}
+	return a
+}
+
+func Skips(a int) bool {
+	return a == 1
+}
+
+func SubSkips(a int) bool {
+	return a == 1
+}
+
+func Post(n int) {
+	for i := 0; i != n; i++ {
+		return
+	}
 }
 `,
 		// Forever is reached by a parallel test, and Survived from another
@@ -242,9 +354,31 @@ func TestCaught(t *testing.T) {
 func TestSurvived(t *testing.T) {
 	c := make(chan bool)
 	go func() { c <- Survived(3) }()
-	if !<-c {
+	<-c
+}
+
+// Each reaches the first condition and not the second.
+func TestFirstOnly(t *testing.T) {
+	ElseIf(1)
+	Case(1)
+	Post(1)
+	if Right(2, 1) {
 		t.Fatal("wrong")
 	}
+}
+
+func TestSkips(t *testing.T) {
+	if !Skips(1) {
+		t.Skip("not here")
+	}
+}
+
+func TestSubSkips(t *testing.T) {
+	t.Run("part", func(t *testing.T) {
+		if !SubSkips(1) {
+			t.Skip("not here")
+		}
+	})
 }
 
 func TestNoCompile(t *testing.T) {
@@ -277,10 +411,8 @@ func TestForever(t *testing.T) {
 		"red/red.go":      "package red\n\nfunc F(a int) bool { return a == 1 }\n",
 		"red/red_test.go": "package red\n\nimport \"testing\"\n\nfunc TestF(t *testing.T) { G(1) }\n",
 	})
-	git("add", "p", "red")
-	git("commit", "-qm", "change")
 
-	rep, err := probe(options{root: root, base: base, budget: 4 * time.Minute, max: 9, workers: []string{"A=1", "A=2"}}, os.Stderr)
+	rep, err := probe(options{root: root, base: base, budget: 4 * time.Minute, max: 20, workers: []string{"A=1", "A=2"}}, os.Stderr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,6 +428,12 @@ func TestForever(t *testing.T) {
 		"Nobody":    {noTest},
 		"OnlyRed":   {baselineRed},
 		"F":         {baselineRed},
+		"ElseIf":    {survived, noTest},
+		"Right":     {caught, caught, noTest},
+		"Case":      {survived, noTest},
+		"Skips":     {broke}, // its only test skips then, which is not a pass
+		"SubSkips":  {broke}, // passes, but the part that looked at it did not run
+		"Post":      {survived},
 	}
 	for fn, w := range want {
 		if !slices.Equal(got[fn], w) {
@@ -306,13 +444,13 @@ func TestForever(t *testing.T) {
 		t.Errorf("results for %v", got)
 	}
 	text := rep.markdown()
-	if want := "**8 small mistakes were possible there. 8 were tried in "; !strings.Contains(text, want) {
+	if want := "**18 small mistakes were possible there. 18 were tried in "; !strings.Contains(text, want) {
 		t.Errorf("the report does not say %q", want)
 	}
-	if want := "- `p/p.go:8` in `Survived`: `a > 1` with `>=` for `>` (ran 1 of the 1 tests that reach it: TestSurvived)\n"; !strings.Contains(text, want) {
+	if want := "- `p/p.go:8` in `Survived`: `a > 1` with `<=` for `>` (ran 1 of the 1 tests that reach it: TestSurvived)\n"; !strings.Contains(text, want) {
 		t.Errorf("the report does not list the survivor:\n%s", want)
 	}
-	if want := "::warning file=p/p.go,line=8,title="; strings.Count(rep.annotations(), "::warning") != 1 || !strings.Contains(rep.annotations(), want) {
+	if want := "::warning file=p/p.go,line=8,title="; strings.Count(rep.annotations(), "::warning") != 4 || !strings.Contains(rep.annotations(), want) {
 		t.Errorf("annotations:\n%s", rep.annotations())
 	}
 	if t.Failed() {
@@ -324,7 +462,7 @@ func TestForever(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "2 were tried in "; !strings.Contains(rep.markdown(), want) || !strings.Contains(rep.markdown(), "and 6 were not** (6 over the limit of 2, 0 out of time)") {
+	if want := "2 were tried in "; !strings.Contains(rep.markdown(), want) || !strings.Contains(rep.markdown(), "and 16 were not** (16 over the limit of 2, 0 out of time)") {
 		t.Errorf("the report of a capped run:\n%s", rep.markdown())
 	}
 }

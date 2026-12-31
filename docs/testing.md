@@ -227,66 +227,56 @@ rows with text are drawn inside the visible terminal, not just present in the
 page (#623: a fixture printing only on row 1 of a window taller than the page
 gave a blank image, because the Terminal view holds such a view at its bottom).
 
-## The advisory jobs
+## The advisory checks
 
-Two jobs look at every pull request for what a reviewer would otherwise have to
-find by hand. They are in a workflow of their own
-(`.github/workflows/advisory.yml`), and **nothing waits on them**: not the publish
-gate, not a release, not the [Lander](lander.md). They are new, and a check that
-is often wrong teaches people to look away.
+Two checks report and never refuse: **nothing waits on them**, not the publish
+gate, a release or the [Lander](lander.md). They are new, and a check that is often
+wrong teaches people to look away. What they find is in the run's summary and as
+warnings, and leaves them green. Red means that the check itself could not do its
+work.
 
-What they find is in the run's summary, and as warnings on the changed lines. They
-stay green whatever they find. Red means that a job could not do its work.
-
-One of them may join the publish gate when its last 50 pull requests show
-that at least nine in ten of its findings were worth acting on, and that it was
-never red for a reason of its own. Whoever proposes that lists those runs.
+One may join the publish gate when its last 50 runs show that nine in ten of its
+findings were worth acting on, and that it was never red for a reason of its own.
 
 ### Tests that cannot fail
 
-The mutation probe (`tests/mutprobe`) takes the Go lines a pull request changed,
-makes one small mistake at a time (`==` for `!=`, `<=` for `<`, `true` for `false`,
-an error dropped, a call removed), and runs the tests that reach that line. If
-they still pass, nothing would have noticed the mistake.
+The mutation probe (`tests/mutprobe`) runs on every ready pull request that changes
+Go code. It makes one small mistake at a time in the changed lines (`==` for `!=`, a
+condition turned round, an error dropped, a call removed) and runs the tests of the
+package that reach it.
 
 | answer | what it means |
 |---|---|
-| caught | a test failed, or the code panicked |
-| survived | every test that was run passed: **read this one** |
-| did not compile | the compiler noticed; it says nothing about the tests |
-| timed out | the tests did not end, mostly a loop that no longer does |
-| no covering test | no test of the package was seen to reach the line |
-| baseline not green | the tests fail with nothing mutated, so they can say nothing |
-| run broke | something else went wrong, such as a database that was gone |
+| caught | a test failed or panicked, and passes again without the mistake |
+| survived | the tests that reach it all passed: **read this one** |
+| did not compile | the compiler noticed |
+| timed out | the tests did not end |
+| no covering test | no test that was looked at got as far as that condition or statement |
+| baseline not green | the tests also fail without the mistake, so they say nothing |
+| run broke | something else went wrong, or a test skipped because of the mistake |
 
-It stops after 9 minutes or 150 mistakes, on one runner: conditions first, then
-returned values, then the rest, one from every changed function in turn. It says
-how many it did not try. Which tests reach a line is found by running them, for at
-most the first 40% of that time, starting with the test files the pull request
-changed. The report says how many of each package's tests were looked at.
-
-What it cannot see: a test in another package, and a mistake that makes no
-difference (`<=` for `<` where the two are never equal). So a line in the list is
-a question, and the length of the list is not a score. A test that fails now and
-then can also make a mistake look caught.
+It stops after 9 minutes or 150 mistakes and says how many it did not try, and how
+many of each package's tests it looked at. It does not see tests in other packages,
+and some mistakes make no difference, so a line in the list is a question.
 
 ### Changes that make something slower
 
-`tests/benchcmp` runs a few benchmarks at the merge base and at the head, in turn
-on one runner, 20 times each. It calls something worse only if the two sets of runs
-hardly mix (fewer than one chance in two hundred) and the middle run moved by at
-least 10% in time, 1% in allocations or 5% in memory. A runner is shared, so time is
-noisy: the report gives the spread, and a slowdown under 10% is never
-reported. Allocations are counted, not timed, so trust those more.
+Ask for this one when a branch may have made something slower:
 
-Every run checks itself. It compares one benchmark with itself, where it must find
-nothing, and with a copy that does a quarter more work, where it must find that. If
-that goes wrong in the time, the runner was too busy: the report says so, and no time
-in it counts. If it goes wrong in the allocations, the tool is broken: the report
-says that the run means nothing, and the job is red.
+```sh
+gh workflow run benchmarks.yml --ref <branch>
+```
 
-The list of benchmarks is `benches` in `tests/benchcmp/main.go`. Add one for work a
-person waits for, that needs no database.
+It runs a few benchmarks (`benches` in `tests/benchcmp/main.go`) at the merge base
+and at the head, in turn on one runner, 20 times each. A package whose program is
+the same on both sides is not run. Something is worse only if the two sets of runs
+hardly mix (fewer than one chance in two hundred) and the middle one moved by at
+least 10% in time, 1% in allocations or 5% in memory. Allocations are counted, not
+timed, so trust those more.
+
+Every run also compares a benchmark with itself, and with a copy that does a quarter
+more work. If it gets that wrong in the time, the runner was too busy and no time
+counts. If it gets it wrong in the allocations, the tool is broken and the job is red.
 
 ## Random days
 

@@ -1,12 +1,23 @@
 #!/usr/bin/env bash
-# ci.sh — the mutation probe as CI runs it (.github/workflows/advisory.yml).
+# ci.sh — the mutation probe as CI runs it (.github/workflows/mutation-probe.yml).
 #
 #     tests/mutprobe/ci.sh BASE_COMMIT
+#     tests/mutprobe/ci.sh reset          (the probe runs this for one worker)
 #
 # Three test processes at once, each with a Postgres server of its own: two runs
 # of one package's tests would otherwise share that package's database
 # (internal/dbtest). The servers are throwaway containers on ports 5432 to 5434.
 set -euo pipefail
+
+# Every database but the migrated template goes; internal/dbtest makes a
+# package's anew from the template.
+if [ "${1:-}" = reset ]; then
+  port=${MUSTER_TEST_DATABASE_URL#*127.0.0.1:}
+  sql() { docker exec "mutprobe-pg$((${port%%/*} - 5431))" psql -v ON_ERROR_STOP=1 -U muster -d postgres -Atc "$1"; }
+  names=$(sql "SELECT datname FROM pg_database WHERE NOT datistemplate AND datname NOT IN ('postgres', 'muster_test')")
+  for name in $names; do sql "DROP DATABASE \"$name\" WITH (FORCE)"; done
+  exit 0
+fi
 
 base=${1:?usage: tests/mutprobe/ci.sh BASE_COMMIT}
 workers=3
@@ -36,4 +47,4 @@ for k in $(seq "$workers"); do
 done
 
 export MUSTER_TEST_REQUIRE_DB=1
-"$tools/mutprobe" -base "$base" -budget 9m -max 150 "${args[@]}" -annotate ${GITHUB_STEP_SUMMARY:+-summary "$GITHUB_STEP_SUMMARY"}
+"$tools/mutprobe" -base "$base" -budget 9m -max 150 "${args[@]}" -reset "tests/mutprobe/ci.sh reset" -annotate ${GITHUB_STEP_SUMMARY:+-summary "$GITHUB_STEP_SUMMARY"}

@@ -1,33 +1,16 @@
 package main
 
 import (
+	"maps"
 	"math"
 	"math/rand/v2"
-	"strconv"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
-
-// controlWork is how much BenchmarkControl does; the linker sets it.
-var controlWork = "100"
-
-var sink []byte
-
-func BenchmarkControl(b *testing.B) {
-	work, err := strconv.Atoi(controlWork)
-	if err != nil {
-		b.Fatal(err)
-	}
-	for b.Loop() {
-		for range work {
-			sink = make([]byte, 256)
-			for i := range sink {
-				sink[i] = byte(i * len(sink))
-			}
-		}
-	}
-}
 
 // TestMannWhitney against values worked out elsewhere: apart, the same, mixed.
 func TestMannWhitney(t *testing.T) {
@@ -138,7 +121,7 @@ func TestTheControlsAreBelieved(t *testing.T) {
 		{"the slowdown not timed", [2]*row{same, is(at(100, 100), at(100, 125))}, true, false, "**No time below counts"},
 		{"a time in nothing", [2]*row{is(at(100, 100), at(150, 100)), slower}, true, false, "**0 of 1 got worse**"},
 	} {
-		rep := &report{control: c.control, rows: []*row{is(at(100, 1), at(200, 1))}}
+		rep := &report{rounds: 10, control: c.control, rows: []*row{is(at(100, 1), at(200, 1))}}
 		if rep.trusted() != c.trusted || rep.timed() != c.timed {
 			t.Errorf("%s: trusted %v and timed %v, want %v and %v", c.name, rep.trusted(), rep.timed(), c.trusted, c.timed)
 		}
@@ -179,6 +162,109 @@ func TestReport(t *testing.T) {
 		"::warning title=A benchmark got worse::BenchmarkB: time +0.0%25, allocations 0 to 3, memory from none\n"
 	if got := rep.annotations(); got != want {
 		t.Errorf("annotations\n%s\nwant\n%s", got, want)
+	}
+}
+
+// small is a module with package p at two commits; it returns its root and the
+// first of them.
+func small(t *testing.T, before, after map[string]string) (root, base string) {
+	t.Helper()
+	root = t.TempDir()
+	git := func(args ...string) string {
+		cmd := exec.Command("git", append([]string{"-C", root, "-c", "user.name=t", "-c", "user.email=t@example.com",
+			"-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null"}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	commit := func(files map[string]string) string {
+		for name, body := range files {
+			if err := os.MkdirAll(filepath.Dir(filepath.Join(root, name)), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, name), []byte(body), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			git("add", name)
+		}
+		git("commit", "-qm", "x", "--allow-empty")
+		return git("rev-parse", "HEAD")
+	}
+	git("init", "-q")
+	own, err := os.ReadFile("control_test.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	before = maps.Clone(before)
+	before["go.mod"] = "module example.com/m\n\ngo 1.26\n"
+	before[controlDir+"/control_test.go"] = string(own)
+	base = commit(before)
+	commit(after)
+	return root, base
+}
+
+const subs = `package p
+
+import "testing"
+
+func BenchmarkA(b *testing.B) {
+	for _, name := range names {
+		b.Run(name, func(b *testing.B) {
+			for b.Loop() {
+				Work()
+			}
+		})
+	}
+}
+`
+
+func work(names string, n string) string {
+	return "package p\n\nvar names = []string{" + names + "}\n\nvar sink []byte\n\nfunc Work() {\n\tfor range " + n + " {\n\t\tsink = make([]byte, 64)\n\t}\n}\n"
+}
+
+// TestWhatIsNotCompared: the same program is not run at all; a benchmark that
+// was renamed is said to be there on one side and never to be no different; and
+// one whose tests changed too is shown and not counted, nor warned of.
+func TestWhatIsNotCompared(t *testing.T) {
+	o := options{rounds: 8, benchtime: time.Millisecond, budget: 2 * time.Minute}
+	list := []bench{{"p", "^BenchmarkA$", "work"}}
+	run := func(before, after map[string]string) *report {
+		t.Helper()
+		o.root, o.base = small(t, before, after)
+		rep, err := compare(o, list)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rep
+	}
+	files := func(names, n string) map[string]string {
+		return map[string]string{"p/p.go": work(names, n), "p/p_test.go": subs}
+	}
+
+	rep := run(files(`"x"`, "10"), nil)
+	if text := rep.markdown(); rep.rounds != 0 || !strings.Contains(text, "**Nothing to compare**") || !strings.Contains(text, "`p` is the same program on both sides") {
+		t.Errorf("the same program ran %d rounds:\n%s", rep.rounds, text)
+	}
+
+	rep = run(files(`"x", "old"`, "10"), map[string]string{"p/p.go": work(`"x", "new"`, "20")})
+	text := rep.markdown()
+	for _, want := range []string{"**1 of 1 got worse**", "- `BenchmarkA/old` was there only before", "- `BenchmarkA/new` was there only after"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("a renamed benchmark: the report lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "| `BenchmarkA/old`") || strings.Contains(text, "| `BenchmarkA/new`") {
+		t.Errorf("a benchmark measured on one side has a row:\n%s", text)
+	}
+
+	// Not the file that holds the benchmark, but one it could use.
+	rep = run(files(`"x"`, "10"), map[string]string{"p/p.go": work(`"x"`, "20"), "p/help_test.go": "package p\n"})
+	text = rep.markdown()
+	if !strings.Contains(text, "**0 of 0 got worse**") || !strings.Contains(text, "Tests of `p` changed too") ||
+		!strings.Contains(text, "not counted: its tests changed too |") || rep.annotations() != "" {
+		t.Errorf("a benchmark whose tests changed:\n%s%s", text, rep.annotations())
 	}
 }
 
