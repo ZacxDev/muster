@@ -66,7 +66,7 @@ func TestHelperWall(t *testing.T) {
 func TestACodexThatDoesNotKeepTheWallIsNotRun(t *testing.T) {
 	for _, tool := range []string{"exec_command", "shell_command", "shell", "exec"} {
 		t.Setenv("WALL_TEST", tool+"|change-42\nwalled-42")
-		if _, err := setup(t, "", say(goodAnswer))[1].Review(context.Background(), t.TempDir()); err != nil {
+		if _, err := setup(t, "", codexSays(goodAnswer))[1].Review(context.Background(), t.TempDir()); err != nil {
 			t.Errorf("control, by %s: %v", tool, err)
 		}
 	}
@@ -80,7 +80,7 @@ func TestACodexThatDoesNotKeepTheWallIsNotRun(t *testing.T) {
 		"no_such_tool|":                                 "could not be tried",
 	} {
 		t.Setenv("WALL_TEST", what)
-		if v, err := setup(t, "", say(goodAnswer))[1].Review(context.Background(), t.TempDir()); err == nil || !strings.Contains(err.Error(), want) {
+		if v, err := setup(t, "", codexSays(goodAnswer))[1].Review(context.Background(), t.TempDir()); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%q: %+v, %v; want %q", what, v, err, want)
 		}
 	}
@@ -141,7 +141,7 @@ func TestOnlyItsOwnCodexAnswersTheWall(t *testing.T) {
 // TestTheWallIsTriedWithTheReviewsOwnCommand: the same words but for the model.
 func TestTheWallIsTriedWithTheReviewsOwnCommand(t *testing.T) {
 	dir := t.TempDir()
-	r := setup(t, "", fmt.Sprintf(`printf '%%s\n' "$@" > %s/review`, dir)+"\n"+say(goodAnswer))[1]
+	r := setup(t, "", fmt.Sprintf(`printf '%%s\n' "$@" > %s/review`, dir)+"\n"+codexSays(goodAnswer))[1]
 	b, err := os.ReadFile(r.Program)
 	if err != nil {
 		t.Fatal(err)
