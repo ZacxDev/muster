@@ -70,6 +70,6 @@ func landerBanner(c config) string {
 	if c.Lander == nil {
 		return "lander: OFF (" + envLander + " is unset)"
 	}
-	return fmt.Sprintf("lander: ON for %s, branch %s, as GitHub App %d ("+envLander+"); it starts in mode %q unless its owner chose another on its page",
-		c.Lander.Repo, c.Lander.Base, c.Lander.AppID, c.Lander.Mode)
+	return fmt.Sprintf("lander: ON for %s, branch %s, as GitHub App %d, reviewed by %s ("+envLander+"); it starts in mode %q unless its owner chose another on its page",
+		c.Lander.Repo, c.Lander.Base, c.Lander.AppID, strings.Join(c.Lander.Pair(), " and "), c.Lander.Mode)
 }

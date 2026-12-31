@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/ZacxDev/muster/internal/lander"
+	"github.com/ZacxDev/muster/internal/landverdict"
 	"github.com/ZacxDev/muster/internal/officership"
 )
 
@@ -221,7 +222,7 @@ func randomDay(t *testing.T, seed uint64, steps int) {
 	}
 	tick := func() {
 		_ = w.eng.Tick(w.ctx)
-		for _, v := range lander.Vendors {
+		for _, v := range landverdict.Default {
 			verdict := approve()
 			if rnd.IntN(8) == 0 {
 				verdict = block()

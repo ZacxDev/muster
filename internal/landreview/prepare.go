@@ -134,7 +134,7 @@ func (g Git) git(ctx context.Context, clone string, args ...string) ([]byte, err
 		if len(msg) > 300 {
 			msg = msg[:300]
 		}
-		return nil, fmt.Errorf("git %s: %v: %s", args[0], err, msg)
+		return nil, fmt.Errorf("git %s: %w: %s", args[0], err, msg)
 	}
 	return stdout.Bytes(), nil
 }

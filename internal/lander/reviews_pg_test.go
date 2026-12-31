@@ -68,14 +68,14 @@ func TestAReviewerWithNoVerdictMakesTheChangeWait(t *testing.T) {
 // TestOneApprovalAndOneBlockSendsItBack, whichever vendor blocks; the second
 // time it is the owner's, and a third request is not reviewed at all.
 func TestOneApprovalAndOneBlockSendsItBack(t *testing.T) {
-	for _, blocker := range lander.Vendors {
+	for _, blocker := range landverdict.Default {
 		t.Run(blocker, func(t *testing.T) {
 			w := newWorld(t, lander.ModeOn)
 			w.gh.open(1)
 			round := func() {
 				w.ask(1)
 				w.tick()
-				for _, v := range lander.Vendors {
+				for _, v := range landverdict.Default {
 					verdict := approve()
 					if v == blocker {
 						verdict = block()
@@ -152,21 +152,21 @@ func TestAReviewIsAnsweredOnlyByTheRunThatHoldsIt(t *testing.T) {
 	w.gh.open(1)
 	w.ask(1)
 	w.tick()
-	first, ok, err := w.pg.ClaimReview(w.ctx, lander.VendorClaude, w.now)
+	first, ok, err := w.pg.ClaimReview(w.ctx, w.eng.Cfg.Pair(), lander.VendorClaude, w.now)
 	if !ok || err != nil {
 		t.Fatal(ok, err)
 	}
 	finish := func(id int64, lease string) error {
-		return w.pg.FinishReview(w.ctx, id, lease, lander.Answer{Verdict: approve()}, w.now)
+		return w.pg.FinishReview(w.ctx, w.eng.Cfg.Pair(), id, lease, lander.Answer{Verdict: approve()}, w.now)
 	}
 	if err := finish(first.ID, strings.Repeat("0", 64)); !errors.Is(err, lander.ErrStale) {
 		t.Fatalf("a guessed lease: %v", err)
 	}
-	if _, ok, _ := w.pg.ClaimReview(w.ctx, lander.VendorClaude, w.now); ok {
+	if _, ok, _ := w.pg.ClaimReview(w.ctx, w.eng.Cfg.Pair(), lander.VendorClaude, w.now); ok {
 		t.Fatal("one review was handed out twice")
 	}
 	w.now = w.now.Add(lander.ReviewLease + time.Second)
-	second, ok, err := w.pg.ClaimReview(w.ctx, lander.VendorClaude, w.now)
+	second, ok, err := w.pg.ClaimReview(w.ctx, w.eng.Cfg.Pair(), lander.VendorClaude, w.now)
 	if !ok || err != nil || second.ID != first.ID {
 		t.Fatal(second, ok, err)
 	}
@@ -179,7 +179,7 @@ func TestAReviewIsAnsweredOnlyByTheRunThatHoldsIt(t *testing.T) {
 	if err := finish(second.ID, second.Lease); !errors.Is(err, lander.ErrStale) {
 		t.Fatalf("a second answer: %v", err)
 	}
-	codex, ok, err := w.pg.ClaimReview(w.ctx, lander.VendorCodex, w.now)
+	codex, ok, err := w.pg.ClaimReview(w.ctx, w.eng.Cfg.Pair(), lander.VendorCodex, w.now)
 	if !ok || err != nil {
 		t.Fatal(ok, err)
 	}

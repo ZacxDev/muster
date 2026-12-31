@@ -2,12 +2,14 @@ package landreview
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -39,6 +41,10 @@ func setup(t *testing.T, claude, codex string) []Reviewer {
 	if err != nil {
 		t.Fatal(err)
 	}
+	claudeWall := os.Getenv("CLAUDE_WALL_TEST")
+	if claudeWall == "" {
+		claudeWall = "stands"
+	}
 	wall := os.Getenv("WALL_TEST")
 	if wall == "" {
 		wall = "exec_command|change-42\nwalled-42"
@@ -49,6 +55,7 @@ while [ "$1" != "--" ]; do
   case "$1" in
     --symlink) prog=$2; shift 2 ;;
     --ro-bind) [ "$3" = /work ] && cd "$2"; shift 2 ;;
+    --setenv) [ "$2" = ANTHROPIC_BASE_URL ] && export "$2=$3"; shift 2 ;;
   esac
   shift
 done
@@ -67,12 +74,31 @@ exec "$prog" "$@"
 		return d
 	}
 	return []Reviewer{
-		{Vendor: landverdict.Claude, Program: write("claude", "#!/bin/sh\n"+claude+"\n"), Login: login("cl", ".credentials.json", `{"claudeAiOauth":{"accessToken":"`+token+`"}}`)},
+		{Vendor: landverdict.Claude, Program: write("claude", "#!/bin/sh\nWALL='"+claudeWall+"'\n"+fmt.Sprintf(fakeClaudeWall, self)+claude+"\n"), Login: login("cl", ".credentials.json", `{"claudeAiOauth":{"accessToken":"`+token+`"}}`)},
 		{Vendor: landverdict.Codex, Program: write("codex", "#!/bin/sh\nWALL='"+wall+"'\n"+fmt.Sprintf(fakeWall, self)+codex+"\n"), Login: login("cx", "auth.json", `{"OPENAI_API_KEY":null,"tokens":{"access_token":"`+token+`"}}`)},
 	}
 }
 
 func say(s string) string { return "cat <<'EOF'\n" + s + "\nEOF" }
+
+// codexSays is what `codex exec --json` prints for a turn that ends in text,
+// after a command that printed something else.
+func codexSays(text string) string {
+	b, _ := json.Marshal(text)
+	return say(`{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"I will read it."}}
+{"type":"item.completed","item":{"id":"item_1","type":"command_execution","aggregated_output":"ERROR: 401 Unauthorized\n","exit_code":0}}
+{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":` + string(b) + `}}
+{"type":"turn.completed","usage":{}}`)
+}
+
+// codexFails is a turn that failed for why.
+func codexFails(why string) string {
+	b, _ := json.Marshal(why)
+	return say(`{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":`+strconv.Quote(goodAnswer)+`}}
+{"type":"error","message":`+string(b)+`}
+{"type":"turn.failed","error":{"message":`+string(b)+`}}`) + "\nexit 1"
+}
 
 // TestOnlyAVerdictIsAVerdict: what a CLI may end with, and what is made of it.
 func TestOnlyAVerdictIsAVerdict(t *testing.T) {
@@ -87,13 +113,18 @@ func TestOnlyAVerdictIsAVerdict(t *testing.T) {
 		"claude answers in prose":            {landverdict.Claude, say(`{"type":"result","subtype":"success","is_error":false,"result":"` + `{\"verdict\":\"approve\"}` + `"}`), wait},
 		"claude says nothing":                {landverdict.Claude, "true", wait},
 		"claude approves and then fails":     {landverdict.Claude, say(claudeOK) + "\nexit 1", wait},
-		"codex approves":                     {landverdict.Codex, say(goodAnswer), "approve"},
-		"codex blocks":                       {landverdict.Codex, say(blockAnswer), "block"},
-		"codex is out of its allowance":      {landverdict.Codex, "echo 'usage limit reached' >&2; exit 1", wait},
-		"codex answers in prose":             {landverdict.Codex, say("I approve."), wait},
-		"codex says two things":              {landverdict.Codex, say(blockAnswer + "\n" + goodAnswer), wait},
-		"codex quotes its own sign-in":       {landverdict.Codex, say(strings.Replace(goodAnswer, "read it all", token, 1)), wait},
-		"codex quotes a part of its sign-in": {landverdict.Codex, say(strings.Replace(goodAnswer, "read it all", "x"+token[10:32]+"y", 1)), wait},
+		"codex approves":                     {landverdict.Codex, codexSays(goodAnswer), "approve"},
+		"codex blocks":                       {landverdict.Codex, codexSays(blockAnswer), "block"},
+		"codex is out of its allowance":      {landverdict.Codex, codexFails("You’ve hit your usage limit."), wait},
+		"codex failed after its answer":      {landverdict.Codex, strings.TrimSuffix(codexFails("stream disconnected"), "\nexit 1"), wait},
+		"codex's turn did not end":           {landverdict.Codex, say(`{"type":"item.completed","item":{"type":"agent_message","text":` + strconv.Quote(goodAnswer) + `}}`), wait},
+		"codex prints it outside a message":  {landverdict.Codex, say(goodAnswer + "\n" + `{"type":"turn.completed"}`), wait},
+		"a command prints it":                {landverdict.Codex, say(`{"type":"item.completed","item":{"type":"command_execution","text":` + strconv.Quote(goodAnswer) + `}}` + "\n" + `{"type":"turn.completed"}`), wait},
+		"codex answers after a flood":        {landverdict.Codex, "head -c 5000000 /dev/zero | tr '\\0' 'x'; echo; " + codexSays(goodAnswer), "approve"},
+		"codex answers in prose":             {landverdict.Codex, codexSays("I approve."), wait},
+		"codex says two things":              {landverdict.Codex, codexSays(blockAnswer + "\n" + goodAnswer), wait},
+		"codex quotes its own sign-in":       {landverdict.Codex, codexSays(strings.Replace(goodAnswer, "read it all", token, 1)), wait},
+		"codex quotes a part of its sign-in": {landverdict.Codex, codexSays(strings.Replace(goodAnswer, "read it all", "x"+token[10:32]+"y", 1)), wait},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rs := setup(t, c.body, c.body)
@@ -173,6 +204,11 @@ func TestTheSandboxHoldsTwoThings(t *testing.T) {
 		if !slices.Equal(writable, []string{r.Login}) {
 			t.Errorf("%s: it may write %v", r.Vendor, writable)
 		}
+		for _, off := range []string{"CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK", "CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK"} {
+			if !strings.Contains(strings.Join(a, " ")+" ", " --setenv "+off+" 1 ") {
+				t.Errorf("%s: it may go on with another model: no %s", r.Vendor, off)
+			}
+		}
 		if all := strings.Join(append(a, r.command()...), " "); strings.Contains(all, "secret") {
 			t.Errorf("%s: the command line holds a secret", r.Vendor)
 		}
@@ -201,7 +237,7 @@ func TestTheReviewersHaveNoHands(t *testing.T) {
 	}
 	x := Reviewer{Vendor: landverdict.Codex}.command()
 	for _, seq := range [][]string{{"-c", `default_permissions="review"`}, {"--disable", "view_image"}, {"--disable", "shell_snapshot"}, {"--ephemeral"}, {"--ignore-user-config"}, {"--ignore-rules"}, {"--web-search", "disabled"},
-		{"--output-schema", "/work/answer.schema.json"}} {
+		{"--output-schema", "/work/answer.schema.json"}, {"--json"}} {
 		if !has(x, seq...) {
 			t.Errorf("codex runs without %v", seq)
 		}
@@ -327,6 +363,9 @@ type queue struct {
 	due      map[string]int
 	verdicts []string
 	whys     []string
+	unwanted bool // it takes no answer: 409
+	troubles []string
+	stopped  int
 	cannots  []landverdict.Cannot
 	head     string
 }
@@ -341,12 +380,19 @@ func (q *queue) Claim(_ context.Context, vendor string) (landverdict.Claim, bool
 
 func (q *queue) Finish(_ context.Context, c landverdict.Claim, a landverdict.Answer) error {
 	v := a.Verdict
+	if q.unwanted {
+		return ErrNotWanted
+	}
 	if a.Cannot != nil {
 		q.cannots = append(q.cannots, *a.Cannot)
 		return nil
 	}
+	if a.Stopped {
+		q.stopped++
+		return nil
+	}
 	if v == nil {
-		q.whys = append(q.whys, a.Why)
+		q.whys, q.troubles = append(q.whys, a.Why), append(q.troubles, a.Trouble)
 		return nil
 	}
 	q.verdicts = append(q.verdicts, c.Vendor+" "+v.Verdict)

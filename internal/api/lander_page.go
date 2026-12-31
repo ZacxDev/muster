@@ -400,6 +400,9 @@ func landerDetails(c lander.Change, j landerChange) string {
 		if r.Error != "" {
 			fmt.Fprintf(&b, "\nNo verdict %d time(s); the last time: %s", r.Tries, r.Error)
 		}
+		if r.NoAnswer != "" {
+			b.WriteString("\nThat means: " + r.NoAnswer)
+		}
 		if r.Summary != "" {
 			b.WriteString("\n" + r.Summary)
 		}
