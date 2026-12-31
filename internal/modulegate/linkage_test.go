@@ -93,6 +93,9 @@ var notLinkedLedger = map[string]string{
 		"built by internal/mirrorhost's tmuxit suite to run in a real tmux pane. A test tool: no shipped " +
 		"binary types into a fake picker.",
 
+	"tests/mutprobe": "CI's mutation probe (`go run ./tests/mutprobe`): it judges tests, and nothing that ships needs it.",
+	"tests/benchcmp": "CI's comparison of benchmarks before and after a change (`go run ./tests/benchcmp`): a check, like the one above.",
+
 	"e2e/seed": "the browser suite's fixture loader (`go run ./e2e/seed`). It TRUNCATES " +
 		"the board before seeding, so it must never be reachable from a shipped binary; it " +
 		"also refuses any database whose name does not end in _e2e.",

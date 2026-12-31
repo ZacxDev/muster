@@ -227,6 +227,74 @@ rows with text are drawn inside the visible terminal, not just present in the
 page (#623: a fixture printing only on row 1 of a window taller than the page
 gave a blank image, because the Terminal view holds such a view at its bottom).
 
+## The advisory jobs
+
+Two jobs look at every pull request for what a reviewer would otherwise have to
+find by hand. They are in a workflow of their own
+(`.github/workflows/advisory.yml`), and **nothing waits on them**: not the publish
+gate, not a release, not the [Lander](lander.md). They are new, and a check that
+is often wrong teaches people to look away.
+
+What they find is in the run's summary, and as warnings on the changed lines. They
+stay green whatever they find. Red means that a job could not do its work.
+
+One of them may join the publish gate when its last 50 pull requests show
+that at least nine in ten of its findings were worth acting on, and that it was
+never red for a reason of its own. Whoever proposes that lists those runs.
+
+### Tests that cannot fail
+
+The mutation probe (`tests/mutprobe`) takes the Go lines a pull request changed,
+makes one small mistake at a time (`==` for `!=`, `<=` for `<`, `true` for `false`,
+an error dropped, a call removed), and runs the tests that reach that line. If
+they still pass, nothing would have noticed the mistake.
+
+| answer | what it means |
+|---|---|
+| caught | a test failed, or the code panicked |
+| survived | every test that was run passed: **read this one** |
+| did not compile | the compiler noticed; it says nothing about the tests |
+| timed out | the tests did not end, mostly a loop that no longer does |
+| no covering test | no test of the package was seen to reach the line |
+| baseline not green | the tests fail with nothing mutated, so they can say nothing |
+| run broke | something else went wrong, such as a database that was gone |
+
+It stops after 9 minutes or 40 mistakes, on one runner: conditions first, then
+returned values, then the rest, one from every changed function in turn. It says
+how many it did not try. Which tests reach a line is found by running them, for at
+most the first 40% of that time, starting with the test files the pull request
+changed. The report says how many of each package's tests were looked at.
+
+What it cannot see: a test in another package, and a mistake that makes no
+difference (`<=` for `<` where the two are never equal). So a line in the list is
+a question, and the length of the list is not a score. A test that fails now and
+then can also make a mistake look caught.
+
+### Changes that make something slower
+
+`tests/benchcmp` runs a few benchmarks at the merge base and at the head, in turn
+on one runner, 10 times each. It calls something worse only if the two sets of runs
+hardly mix (fewer than one chance in a thousand) and the middle run moved by at
+least 10% in time, 1% in allocations or 5% in memory. A runner is shared, so time is
+noisy: the report gives the spread, and a slowdown under 10% is never
+reported. Allocations are counted, not timed, so trust those more.
+
+Every run checks itself. It compares one benchmark with itself, where it must find
+nothing, and with a copy that does a quarter more work, where it must find that. If
+either goes wrong, the report says the run means nothing and the job is red.
+
+The list of benchmarks is `benches` in `tests/benchcmp/main.go`. Add one for work a
+person waits for, that needs no database.
+
+## Random days
+
+Two tests play random days against a real database: the Lander's
+`TestTheQueueKeepsItsWordOnRandomDays`, and the send queue's
+`TestNothingIsSentTwiceOnRandomDays`, in which muster also stops at any point of a
+send. A day is all in its seed, and the seeds are fixed, so a run is the same every
+time. A failure of the send queue's prints the day and the command that plays it
+again.
+
 ## What green does not prove
 
 - **`nix build` tests only the packages each derivation installs.** That is

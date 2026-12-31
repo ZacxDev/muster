@@ -68,11 +68,13 @@ var wantTestExitChecks = []string{
 	`while read -r rc; do [ "$rc" = 0 ] || exit "$rc"; done < "$RUNNER_TEMP/go-test.rcs"`,
 }
 
-// advisoryJobs are the verdict jobs in a workflow of their own, which nothing
-// waits on (no publish-gate, main-red or release reads it): the file each is
-// in. Every other verdict job is ci.yml's.
+// advisoryJobs are the jobs in a workflow of their own, which nothing waits on
+// (no publish-gate, main-red or release reads it): the file each is in. Every
+// other verdict job is ci.yml's.
 var advisoryJobs = map[string]string{
-	"mirror-macos": "mirror-macos.yml", // GitHub's macOS runners can be out of capacity for hours
+	"mutation-probe": "advisory.yml",     // no track record yet (docs/testing.md)
+	"benchmarks":     "advisory.yml",     // the same
+	"mirror-macos":   "mirror-macos.yml", // GitHub's macOS runners can be out of capacity for hours
 }
 
 // verdictWorkflow is the workflow file job is in.
@@ -96,6 +98,9 @@ func TestCIAdvisoryJobsStayOutOfCI(t *testing.T) {
 		t.Fatalf("positive control FAILED: no `test:` job read from %s", path)
 	}
 	for job, file := range advisoryJobs {
+		if b, err := os.ReadFile(filepath.Join(moduleRoot(t), ".github", "workflows", file)); err != nil || len(jobLines(string(b), job)) == 0 {
+			t.Errorf("no job %q in %s (%v)", job, file, err)
+		}
 		if len(jobLines(string(b), job)) != 0 || strings.Contains(string(b), " "+job+",") || strings.Contains(string(b), " "+job+"]") {
 			t.Errorf("ci.yml names the advisory job %q (it belongs in %s alone, needed by nothing)", job, file)
 		}
