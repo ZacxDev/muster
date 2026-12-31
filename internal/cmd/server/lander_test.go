@@ -5,6 +5,7 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
+	"slices"
 	"strings"
 	"testing"
 
@@ -35,6 +36,13 @@ func TestAHalfConfiguredLanderRefusesTheBoot(t *testing.T) {
 	if err != nil || c == nil || c.OwnerID != 7 || c.AppID != 9 || c.Mode != lander.ModeShadow || c.Base != "main" {
 		t.Fatalf("whole: %+v, %v", c, err)
 	}
+	reviewers := func(v string) string { return strings.Replace(whole[envLander], `{`, `{"reviewers":`+v+`,`, 1) }
+	if got := c.Pair(); !slices.Equal(got, []string{"claude", "codex"}) {
+		t.Fatalf("with no reviewers named they are %v", got)
+	}
+	if two, err := parseLander(with(envLander, reviewers(`["claude","claude-b"]`))); err != nil || !slices.Equal(two.Pair(), []string{"claude", "claude-b"}) {
+		t.Fatalf("two Claudes: %+v, %v", two, err)
+	}
 	if c, err := parseLander(with(envLander, " ")); c != nil || err != nil {
 		t.Fatalf("unset: %+v, %v", c, err)
 	}
@@ -47,6 +55,13 @@ func TestAHalfConfiguredLanderRefusesTheBoot(t *testing.T) {
 		{envLander, strings.Replace(whole[envLander], `"owner_id":7,`, "", 1), "owner_id"},
 		{envLander, strings.Replace(whole[envLander], `"app_id"`, `"ap_id"`, 1), "ap_id"},
 		{envLander, strings.Replace(whole[envLander], `["gate"]`, `[]`, 1), "required_jobs"},
+		{envLander, reviewers(`["claude"]`), "exactly two different"},
+		{envLander, reviewers(`[]`), "exactly two different"},
+		{envLander, reviewers(`["claude","claude"]`), "exactly two different"},
+		{envLander, reviewers(`["claude","claude-b","codex"]`), "exactly two different"},
+		{envLander, reviewers(`["claude","gemini"]`), "exactly two different"},
+		{envLander, reviewers(`["claude","Codex"]`), "exactly two different"},
+		{envLander, reviewers(`"claude"`), "reviewers"},
 	} {
 		c, err := parseLander(with(bad.name, bad.value))
 		if err == nil || !strings.Contains(err.Error(), bad.says) {
