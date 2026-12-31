@@ -3311,6 +3311,7 @@ func chatClientJS(name string, mode chatClientMode) string {
     if (r.agent_id > 0) src = `+strconv.Quote(DispatchCardPath+"?agent=")+` + encodeURIComponent(r.agent_id);
     else if (r.error) src = `+strconv.Quote(DispatchCardPath+"?refused=")+` + encodeURIComponent(String(r.error));
     if (!src) return;
+    var live = window.musterLiveCatchUp, since = live ? live.now() : 0;
     fetch(src, { credentials: 'include' }).then(function (res) { return res.ok ? res.text() : ''; }).then(function (html) {
       if (!html || !row.parentNode) return;
       var t = document.createElement('template'); t.innerHTML = html.trim();
@@ -3318,6 +3319,7 @@ func chatClientJS(name string, mode chatClientMode) string {
       if (!card) return;
       row.parentNode.replaceChild(card, row);
       if (window.htmx) window.htmx.process(card);
+      if (live) live.cards(card, since);
     }).catch(function () {});
   }
 

@@ -120,6 +120,8 @@ func OfficerChatPane(v AgentDetailView) g.Node {
 		// watches the bubbles as they are parsed, and the time labels.
 		bubbleClampScript(),
 		chatTimeScript(),
+		// Its ask cards, when the log is drawn from before one was answered.
+		liveCatchUpScript(),
 		agentChatPane(v),
 		officerLogRedrawnScript(),
 		officerChatFitScript(),

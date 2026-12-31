@@ -43,6 +43,7 @@ import (
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/ccpool"
 	"github.com/ZacxDev/muster/internal/provision"
+	"github.com/ZacxDev/muster/internal/runtimehttp"
 )
 
 // DefaultTurnTimeout bounds ONE REQUEST to the agent runtime — it is the default
@@ -318,7 +319,7 @@ func New(cfg Config) (*Gateway, error) {
 		secrets:  cfg.Secrets,
 	}
 	if g.client == nil {
-		g.client = &http.Client{Timeout: DefaultTurnTimeout}
+		g.client = &http.Client{Timeout: DefaultTurnTimeout, Transport: runtimehttp.Transport()}
 	}
 	return g, nil
 }

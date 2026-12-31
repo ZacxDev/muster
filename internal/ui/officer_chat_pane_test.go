@@ -16,16 +16,17 @@ import (
 // client, a preview frame's and the agent pane are the same bytes they were
 // before officer mode existed (their SHA-256s, pinned from origin/main
 // 2f1346c58 before the change; re-pinned when a muster tool's label was
-// added to the table the clients carry, ui/tool_labels.go, and when the chief
-// chats' pinned asks left the script): officer mode
+// added to the table the clients carry, ui/tool_labels.go, when the chief
+// chats' pinned asks left the script, and when a streamed agent card began to
+// catch up on events it missed, ui/live_catch_up.go): officer mode
 // only adds code paths, and the
 // agent's script, which every agent page and the chief panel run, cannot
 // drift by accident. An INVARIANT GUARD (green at the base by construction).
 func TestTheAgentChatClientIsUnchangedByTheOtherModes(t *testing.T) {
 	sum := func(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
 	for _, c := range []struct{ what, got, want string }{
-		{"the agent client for agent a", chatClientJS("a", chatModeAgent), "467eb7deaf997e1d028a650a207e244a570f3bdcbb855ce8f93f44bf8698ca9a"},
-		{"the agent client for agent op-agent", chatClientJS("op-agent", chatModeAgent), "b7bdaae603b673d1253b635010cf62cf6e5c79aae826f7101c08dbaeed13f862"},
+		{"the agent client for agent a", chatClientJS("a", chatModeAgent), "460d08a4c2328862fec04a0ae90a9407ae9cea8d0193c5d1ce834b4fb4c963ae"},
+		{"the agent client for agent op-agent", chatClientJS("op-agent", chatModeAgent), "1d630c8d5b7eec86b56318e5e4011e9aa03309ec20cdb19ea41cfe24645d3f65"},
 		{"the preview frame's client", chatClientJS("", chatModePreview), "0abe0321345618bf637c634d3817abda15e1487f60520af2695f0e8a8d0c043b"},
 		{"an agent's pane", nodeString(agentChatPane(goldenAgentPane())), "fa31b4002fc16dbf29d6be2174d769b6085f7b402272fc7b7bf949e61c7bbfb2"},
 	} {
@@ -139,6 +140,8 @@ func TestTheOfficerChatPaneIsTheAgentChatInOfficerMode(t *testing.T) {
 		`id="officer-chat-questions"`, `hx-get="/officers/plan%3Amain/chat-questions"`,
 		`<section data-chat-questions>Q</section>`,
 		"document.addEventListener('mv-sent'",
+		// An ask card in a log drawn from before its answer is read again.
+		"window.musterLiveCatchUp = {", "muster:ask-cards-catch-up",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the Chat tab lacks %s", want)

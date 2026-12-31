@@ -476,7 +476,9 @@ func askCardControls(c AskCard, formID string) g.Node {
 //     keeps its controls only when the refusal was not about the ask (a server
 //     error, no connection).
 //   - LIVE: when the queue changes, every open card on the page is re-read
-//     from AskCardsPath, and a card is swapped only when its state moved.
+//     from AskCardsPath, and a card is swapped only when its state moved. The
+//     same when the chat's log was drawn from before such a change
+//     (AskCardsCatchUpEvent, liveCatchUpJS).
 var askCardJS = `(function () {
   if (window.__muAskCard) return;
   window.__muAskCard = true;
@@ -540,6 +542,7 @@ var askCardJS = `(function () {
   function soon() { if (!timer) timer = setTimeout(refreshOpen, 300); }
   document.addEventListener('sse:attention_queue.changed', soon);
   document.addEventListener('asks:changed', soon);
+  document.addEventListener('` + AskCardsCatchUpEvent + `', soon);
   document.addEventListener('submit', function (e) {
     var f = e.target;
     if (!f || !f.hasAttribute || !f.hasAttribute('data-ask-card-form')) return;
