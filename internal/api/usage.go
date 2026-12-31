@@ -1,7 +1,6 @@
 package api
 
 import (
-	"context"
 	"html"
 	"net/http"
 	"strconv"
@@ -9,7 +8,6 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/chiefusage"
-	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -178,7 +176,6 @@ func (s *Server) handleUsagePage(w http.ResponseWriter, r *http.Request) {
 `)
 	}
 	b.WriteString("</div>\n</section>\n")
-	s.writeMessageOutcomes(r, &b, since)
 
 	section := func(title, testid string) {
 		b.WriteString(`<section class="` + usageCardClass + `"><h2 class="text-sm font-semibold text-fg">` + title + `</h2>
@@ -268,44 +265,6 @@ func (s *Server) handleUsagePage(w http.ResponseWriter, r *http.Request) {
 <a href="` + answersPath + `" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Answers</a>
 </div></div>`)
 	s.writeNavDocument(w, r, http.StatusOK, "Usage", "", false, b.String())
-}
-
-// messageOutcomeStore counts what came of the owner's messages (plugins.PGStore).
-type messageOutcomeStore interface {
-	MessageOutcomes(ctx context.Context, since time.Time) (plugins.MessageOutcomes, error)
-}
-
-// writeMessageOutcomes writes what came of the window's plugin messages: one count each.
-func (s *Server) writeMessageOutcomes(r *http.Request, b *strings.Builder, since time.Time) {
-	st, ok := s.ext.Plugins.(messageOutcomeStore)
-	if !ok {
-		return
-	}
-	o, err := st.MessageOutcomes(r.Context(), since)
-	b.WriteString(`<section class="` + usageCardClass + `" data-testid="usage-outcomes"><h2 class="text-sm font-semibold text-fg">What came of your messages</h2>
-`)
-	if err != nil {
-		s.logger.Printf("usage: what came of the messages: %v", err)
-		b.WriteString(problemNode("What came of your messages could not be read.") + "</section>\n")
-		return
-	}
-	b.WriteString(`<ul class="flex flex-col gap-2">
-`)
-	for _, l := range []struct {
-		key, text string
-		n         int64
-	}{
-		{"straight", "Went straight to a session", o.Straight},
-		{"chief", "Dealt with by your chief", o.Chief},
-		{"settled", "Needed nothing", o.Settled},
-		{"unhandled", "Not dealt with", o.Unhandled},
-		{"waiting", "Still waiting", o.Waiting},
-	} {
-		b.WriteString(`<li class="flex items-center justify-between gap-3 text-sm text-fg" data-outcome="` + l.key + `" data-count="` +
-			strconv.FormatInt(l.n, 10) + `"><span>` + l.text + `</span><span class="font-semibold">` + num(l.n) + `</span></li>
-`)
-	}
-	b.WriteString("</ul></section>\n")
 }
 
 // writeChiefSessionsUsage writes the "Chief sessions on OpenRouter" section

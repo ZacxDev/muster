@@ -59,10 +59,6 @@ rows yet: there is one small row per turn and one per message.
 
 Pick a window: the last 7 days or the last 30. The page shows:
 
-- **What came of your messages.** Each plugin message of the window, counted once: it went
-  straight to a session, your chief dealt with it (a route, a draft, a task or a question),
-  it needed nothing and why is recorded, nobody dealt with it (you were asked, or it asked
-  for no reply), or it still waits. Task events are not counted.
 - **Totals.** Plugin messages and the share handled without the chief (by a
   rule or by muster's own paths), split by rule, muster path and chief turn.
   Then the chief turns, their tokens (input, output, cache read, cache
