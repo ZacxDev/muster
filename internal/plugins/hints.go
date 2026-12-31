@@ -479,11 +479,15 @@ func renderAuthor(a *AuthorHint, nonce string, tools ChiefTools) string {
 	case a.Online:
 		act = "The session is open, so there is nothing to resume: never ask your owner to."
 	default:
-		ask := "raise one attention_ask for your owner"
+		ask := "raise one attention_ask for your owner, with this message's message_id"
 		if !tools.Has("attention_ask") {
 			ask = "tell your owner"
 		}
-		act = "Do not ask your owner about a review with only minor or low-severity notes, or about recording intent: leave it. " +
+		leave := "leave it"
+		if tools.Has("plugin_message_settle") {
+			leave = "settle it with plugin_message_settle"
+		}
+		act = "Do not ask your owner about a review with only minor or low-severity notes, or about recording intent: " + leave + ". " +
 			"When it reports something that should be fixed before the pull request merges, " + ask + ", in plain words that " +
 			"stand on their own: what the pull request changes, what is wrong, and that the session that wrote it is closed, " +
 			"naming the session and its host. Do not guess at another session."

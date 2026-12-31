@@ -2,11 +2,8 @@ package api
 
 import (
 	"context"
-	"encoding/json"
-	"strconv"
 	"time"
 
-	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/plugins"
@@ -82,7 +79,7 @@ func (s *Server) sweepUnansweredTasks(ctx context.Context) {
 	}
 	for _, m := range due {
 		octx := s.attentionPrincipal(ctx, m.OwnerID)
-		if m.AgentID == nil || !s.hostTaskTurnOver(octx, m) {
+		if !s.chiefTurnOver(octx, m) {
 			continue
 		}
 		s.boardUnansweredTask(octx, m)
@@ -96,9 +93,14 @@ type taskEventAnswers interface {
 	TaskEventUnanswered(ctx context.Context, messageID int64) (bool, error)
 }
 
-// hostTaskTurnOver reports whether the chief's turn on m is over: always for a
-// chief in a container, whose delivery holds the turn.
-func (s *Server) hostTaskTurnOver(ctx context.Context, m plugins.Message) bool {
+// chiefTurnOver reports whether the chief's turn on task event or message m is over:
+// always for a chief in a container, whose delivery holds the turn. For one on a
+// machine the delivery is only the paste: over once its window is idle again, and after
+// hostTaskTurnMax whatever it shows.
+func (s *Server) chiefTurnOver(ctx context.Context, m plugins.Message) bool {
+	if m.AgentID == nil {
+		return false
+	}
 	chief, err := s.ext.Agents.Get(ctx, *m.AgentID)
 	if err != nil {
 		return false
@@ -133,10 +135,8 @@ func (s *Server) boardUnansweredTask(ctx context.Context, m plugins.Message) {
 		}
 		return
 	}
-	for _, card := range s.hostDecisions.routingTask(m.OwnerID, *m.TaskID) {
-		if a, err := s.ext.Attention.Get(ctx, card); err == nil && a.Status == attention.Open {
-			return
-		}
+	if s.confirmingRoute(ctx, m.OwnerID, "task_id", *m.TaskID) {
+		return
 	}
 	n, err := s.ext.Notes.Get(ctx, *m.TaskID)
 	if err != nil || n.Status == notes.StatusComplete {
@@ -151,25 +151,4 @@ func (s *Server) boardUnansweredTask(ctx context.Context, m plugins.Message) {
 		return
 	}
 	s.logger.Printf("task routing: task %d: the chief's turn placed it nowhere; muster settled it", n.ID)
-}
-
-// routingTask is the confirmation cards whose pending decision hands owner's task
-// taskID to a session or an agent (a chief that asks before it acts). A card may
-// have ended since: its own state says.
-func (h *hostDecisions) routingTask(owner, taskID int64) []int64 {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	var out []int64
-	for card, d := range h.pending {
-		if d.owner != owner || (d.tool != routeToSessionToolName && d.tool != taskForwardTool) {
-			continue
-		}
-		var in struct {
-			TaskID json.Number `json:"task_id"`
-		}
-		if json.Unmarshal([]byte(orEmptyJSON(d.args)), &in) == nil && in.TaskID.String() == strconv.FormatInt(taskID, 10) {
-			out = append(out, card)
-		}
-	}
-	return out
 }

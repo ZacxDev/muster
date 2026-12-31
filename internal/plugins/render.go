@@ -110,6 +110,9 @@ func noReplySentence(tools ChiefTools) string {
 type Retry struct {
 	Count int
 	Now   time.Time
+	// HandedBack: muster hands the message back, its earlier turn having ended with
+	// nothing recorded for it (dropped.go).
+	HandedBack bool
 }
 
 // retrySentence is the preface's retry sentence for m ("" when it is not a
@@ -128,6 +131,9 @@ type Retry struct {
 // this one. The age is from created_at (when muster stored it), not the
 // plugin's received_at, which is the sender's claim.
 func retrySentence(m Message, r Retry, tools ChiefTools) string {
+	if r.HandedBack && !IsTaskEvent(m) {
+		return handedBackSentence(m, tools)
+	}
 	if r.Count <= 0 {
 		return ""
 	}

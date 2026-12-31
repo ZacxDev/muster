@@ -513,7 +513,11 @@ func (l *lanes) startOC(ln *ocLane) *failure {
 	if err != nil {
 		return &failure{Status: http.StatusInternalServerError, Type: failNotReady, Message: "opencode lane: its instructions: " + err.Error()}
 	}
-	cfg, err := opencodeConfig(l.configDir, c.connectURL, ln.key, ln.model, instr)
+	plugin, err := writeOCTurnPlugin(filepath.Join(c.runDir, ln.id), c.ocTurnFile(ln.id))
+	if err != nil {
+		return &failure{Status: http.StatusInternalServerError, Type: failNotReady, Message: "opencode lane: its plugin: " + err.Error()}
+	}
+	cfg, err := opencodeConfig(l.configDir, c.connectURL, ln.key, ln.model, instr, plugin)
 	if err != nil {
 		return &failure{Status: http.StatusInternalServerError, Type: failMCPConfig, Message: "opencode lane: its config: " + err.Error()}
 	}
@@ -640,9 +644,10 @@ func opencodeEnv(environ []string, dir, password string, config []byte) []string
 // opencodeConfig is a lane's opencode config (opencode v2's schema): the one
 // muster provider, the pod's MCP servers, every permission allowed but the
 // question tool (a headless turn would hang on it), no title agent (an extra
-// billed call), no sharing and no update. The token is referenced from the
+// billed call), no sharing and no update, and ccd's one plugin
+// (opencode_turn_plugin.go). The token is referenced from the
 // environment ({env:MUSTER_HOOK_TOKEN}), never written into it.
-func opencodeConfig(configDir, connectURL, key, model, instructions string) ([]byte, error) {
+func opencodeConfig(configDir, connectURL, key, model, instructions string, plugin map[string]any) ([]byte, error) {
 	if !opencodeModelPattern.MatchString(model) {
 		return nil, fmt.Errorf("%q is not an OpenRouter model ccd will configure", model)
 	}
@@ -679,7 +684,8 @@ func opencodeConfig(configDir, connectURL, key, model, instructions string) ([]b
 				},
 			},
 		},
-		"mcp": map[string]any{"servers": servers},
+		"mcp":     map[string]any{"servers": servers},
+		"plugins": []any{plugin},
 		"permissions": []map[string]any{
 			{"action": "*", "resource": "*", "effect": "allow"},
 			{"action": "question", "resource": "*", "effect": "deny"},
@@ -931,6 +937,7 @@ func (l *lanes) runOCTurn(ctx context.Context, ln *ocLane, prompt string, accept
 	// ccd's own id (ocOwnMessageID): how a turn typed in the Terminal is told
 	// from this one, now (ocTurnOutcome) and later (ocTerminalTurns).
 	msgID := ocOwnMessageID(postAt)
+	defer c.holdTurn(ln, sid, prompt)()
 	if _, err := ln.client.Prompt(ctx, sid, msgID, prompt); err != nil {
 		return ocTurnResult{}, &failure{Status: http.StatusBadGateway, Type: failTurn, Message: "opencode refused the prompt: " + err.Error()}
 	}

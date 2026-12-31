@@ -906,6 +906,8 @@ func TestTheHostChiefSeamsAreALedger(t *testing.T) {
 	assertCallers(t, ".", "hostChiefCaller", []string{"chief_host.go:hostChiefMirrorTool",
 		// PR 5b round 1, F4: chief_ask refuses the chief's own window.
 		"chief_ask_tool.go:toolChiefAsk",
+		// What it does in a plugin message's turn, noted on the message.
+		"attention_tools.go:dispatchCallerTool", "chief_turn_acts.go:askAbout",
 		// The chief's wider page reads (page_list, page_get) in its window.
 		"page_tools.go:pageReadsOwners"})
 	// PR 5b round 1, F2: a replaced spawn's window is closed from its late reply only.

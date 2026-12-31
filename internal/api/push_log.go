@@ -194,6 +194,7 @@ var pushTagItems = map[string]pushTagItem{
 	"task-*-comment":                {Item: "task"},
 	"tasks-comments":                {None: "several tasks' comments, coalesced"},
 	"tasks-new":                     {None: "several created tasks, coalesced"},
+	"droppedPushTag":                {None: "several dropped messages, in one"},
 	"task-*-provisioned":            {Item: "task"},
 	"task-*-gate-released":          {Item: "task"},
 	"team-dispatch-*":               {None: "an agent is named by its name"},
