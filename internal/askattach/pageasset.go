@@ -60,12 +60,19 @@ func AssetTooLarge(limit int64) string {
 	return "the file is over " + CapSize(limit) + ", the most one page asset may be"
 }
 
-// CapSize is a cap of n bytes in words: MiB, or GiB when it is a whole number of them.
+// CapSize is a cap of n bytes in words: KiB under one MiB, else MiB (to three
+// digits when it is no whole number of them), or GiB when it is a whole number
+// of those.
 func CapSize(n int64) string {
-	if n >= 1<<30 && n%(1<<30) == 0 {
+	switch {
+	case n >= 1<<30 && n%(1<<30) == 0:
 		return strconv.FormatInt(n>>30, 10) + " GiB"
+	case n < 1<<20:
+		return strconv.FormatInt(n>>10, 10) + " KiB"
+	case n%(1<<20) == 0:
+		return strconv.FormatInt(n>>20, 10) + " MiB"
 	}
-	return strconv.FormatInt(n>>20, 10) + " MiB"
+	return strconv.FormatFloat(float64(n>>20), 'g', 3, 64) + " MiB"
 }
 
 // UploadPageAsset sends file p — resolved inside root — to t as one of a
