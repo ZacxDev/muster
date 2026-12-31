@@ -207,7 +207,7 @@ func (s *Server) renderAskPageAt(w http.ResponseWriter, r *http.Request, a atten
 		// A step-up card is muster's own: its action is the heading.
 		heading = textplain.Title(stepUpTitleText(a.StepUp))
 	case notice:
-		heading = source + noticePushTitleSuffix
+		heading = source + noticeTitleSuffix(slot[0])
 	}
 	if notice {
 		dismiss = "Dismiss"

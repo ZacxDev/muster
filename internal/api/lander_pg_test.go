@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -620,6 +621,9 @@ func TestTheLanderTellsItsOwnerWithANotice(t *testing.T) {
 		f.srv.WaitForPushes()
 		if got := len(f.pusher.to(ep("attn-operator"))) > before; got != wantPush {
 			t.Errorf("%s: pushed %v, want %v", news, got, wantPush)
+		}
+		if sent := f.pusher.to(ep("attn-operator")); wantPush && !strings.Contains(fmt.Sprint(sent[len(sent)-1]), "the Lander has news for you") {
+			t.Errorf("%s: the push reads %v", news, sent[len(sent)-1])
 		}
 		open, err := f.attn.Open(asUser(1))
 		if err != nil {
