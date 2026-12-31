@@ -158,7 +158,7 @@ func (w *world) review(vendor string, v *lander.Verdict, why string) int {
 	w.t.Helper()
 	n := 0
 	for {
-		c, ok, err := w.pg.ClaimReview(w.ctx, vendor, w.now)
+		c, ok, err := w.pg.ClaimReview(w.ctx, w.eng.Cfg.Pair(), vendor, w.now)
 		if err != nil {
 			w.t.Fatal(err)
 		}
@@ -166,7 +166,7 @@ func (w *world) review(vendor string, v *lander.Verdict, why string) int {
 			return n
 		}
 		n++
-		if err := w.pg.FinishReview(w.ctx, c.ID, c.Lease, lander.Answer{Verdict: v, Why: why}, w.now); err != nil {
+		if err := w.pg.FinishReview(w.ctx, w.eng.Cfg.Pair(), c.ID, c.Lease, lander.Answer{Verdict: v, Why: why}, w.now); err != nil {
 			w.t.Fatal(err)
 		}
 	}
