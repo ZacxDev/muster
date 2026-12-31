@@ -3,13 +3,14 @@
 // the old, one of the new, then the new first, and so on, so that whatever the
 // machine does meanwhile happens to both.
 //
-//	go run ./tests/benchcmp -base <commit> [-rounds 10] [-benchtime 50ms]
-//	    [-budget 8m] [-summary FILE] [-annotate]
+//	go run ./tests/benchcmp -base <commit> [-rounds 20] [-benchtime 50ms]
+//	    [-budget 9m] [-summary FILE] [-annotate]
 //
 // Every run also measures itself: one benchmark against itself, where it must
 // find nothing, and against a copy that does a quarter more work, where it must
-// find that. If either goes wrong it says so, and exits 1. Otherwise it exits 0
-// whatever it found: it reports and never judges. docs/testing.md, "Changes that
+// find that. If that goes wrong in the time, no time of the run counts. If it goes
+// wrong in the allocations, it says so and exits 1. Otherwise it exits 0 whatever
+// it found: it reports and never judges. docs/testing.md, "Changes that
 // make something slower", says how to read it.
 package main
 
@@ -61,9 +62,9 @@ func main() {
 	var o options
 	flag.StringVar(&o.root, "C", ".", "the module's root")
 	flag.StringVar(&o.base, "base", "", "the commit the change is compared with")
-	flag.IntVar(&o.rounds, "rounds", 10, "runs of each side of each benchmark")
-	flag.DurationVar(&o.benchtime, "benchtime", 50*time.Millisecond, "how long each of the three tries of a run measures")
-	flag.DurationVar(&o.budget, "budget", 8*time.Minute, "stop after this long")
+	flag.IntVar(&o.rounds, "rounds", 20, "runs of each side of each benchmark")
+	flag.DurationVar(&o.benchtime, "benchtime", 50*time.Millisecond, "how long each of the two tries of a run measures")
+	flag.DurationVar(&o.budget, "budget", 9*time.Minute, "stop after this long")
 	summary := flag.String("summary", "", "append the report to this file")
 	annotate := flag.Bool("annotate", false, "print a GitHub warning for each benchmark that got worse")
 	flag.Parse()
@@ -250,7 +251,20 @@ func compare(o options, list []bench) (*report, error) {
 		return nil, fmt.Errorf("only %d of %d rounds fit in %s, and %d are needed to say anything", rep.rounds, o.rounds, o.budget, minRounds)
 	}
 	rep.took = time.Since(start)
+	for _, r := range rep.control {
+		if r != nil {
+			fmt.Fprintf(os.Stderr, "%s: every run in turn, µs: before%s, after%s; chance %.2g\n", r.name, series(r.old), series(r.new), r.time().chance)
+		}
+	}
 	return rep, nil
+}
+
+func series(l []sample) string {
+	var b strings.Builder
+	for _, s := range l {
+		fmt.Fprintf(&b, " %.1f", s.ns/1e3)
+	}
+	return b.String()
 }
 
 func output(ctx context.Context, dir, name string, args ...string) ([]byte, error) {
@@ -327,7 +341,7 @@ var benchLine = regexp.MustCompile(`(?m)^(Benchmark\S*?)(?:-\d+)?\s+\d+\s+([0-9.
 
 // tries is how often a run measures each benchmark. The best one counts: what
 // else the machine does can only make a try slower, never faster.
-const tries = "3"
+const tries = "2"
 
 func parse(out []byte) (map[string]sample, []string) {
 	got := map[string]sample{}

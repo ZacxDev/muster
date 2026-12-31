@@ -48,40 +48,40 @@ func TestMannWhitney(t *testing.T) {
 	}
 }
 
-// runs is n runs around a time, each the best of three tries, with the noise of a
-// shared machine: a twentieth either way, and one try in ten that takes half as
-// long again.
-func runs(r *rand.Rand, n int, ns, allocs float64) (out []sample) {
+// runs is n runs around a time, with the noise of a shared machine: a twentieth
+// either way, and one run in slow that takes half as long again.
+func runs(r *rand.Rand, n int, ns, allocs float64, slow int) (out []sample) {
 	for range n {
-		s := sample{ns: math.Inf(1), allocs: allocs, bytes: allocs * 64}
-		for range 3 {
-			try := ns * (0.95 + 0.1*r.Float64())
-			if r.IntN(10) == 0 {
-				try *= 1.5
-			}
-			s.ns = min(s.ns, try)
+		s := sample{ns: ns * (0.95 + 0.1*r.Float64()), allocs: allocs, bytes: allocs * 64}
+		if r.IntN(slow) == 0 {
+			s.ns *= 1.5
 		}
 		out = append(out, s)
 	}
 	return out
 }
 
-// TestItDoesNotCryWolf: over 4,000 comparisons of a thing with itself in that
-// noise, not one difference; and a quarter slower is found nearly every time.
+// TestItDoesNotCryWolf, with the runs of one comparison in CI: over 4,000
+// comparisons of a thing with itself, at most two differences on a machine where
+// one run in seven is slow, and none where one in twenty is. A quarter slower is
+// found nine times in ten on the first and nearly always on the second.
 func TestItDoesNotCryWolf(t *testing.T) {
-	r := rand.New(rand.NewPCG(1, 1))
 	const n = 4000
-	alarms, found := 0, 0
-	for range n {
-		if x := (&row{old: runs(r, 10, 1000, 7), new: runs(r, 10, 1000, 7)}); x.verdict() != "no difference shown" {
-			alarms++
+	for _, c := range []struct{ slow, alarms, found int }{{7, 2, n * 90 / 100}, {20, 0, n * 99 / 100}} {
+		r := rand.New(rand.NewPCG(1, 1))
+		alarms, found := 0, 0
+		for range n {
+			if x := (&row{old: runs(r, 20, 1000, 7, c.slow), new: runs(r, 20, 1000, 7, c.slow)}); x.verdict(true) != "no difference shown" {
+				alarms++
+			}
+			if x := (&row{old: runs(r, 20, 1000, 7, c.slow), new: runs(r, 20, 1250, 7, c.slow)}); x.time().worse() {
+				found++
+			}
 		}
-		if x := (&row{old: runs(r, 10, 1000, 7), new: runs(r, 10, 1250, 7)}); x.time().worse() {
-			found++
+		t.Logf("one slow run in %d: %d false alarms, %d of %d slowdowns found", c.slow, alarms, found, n)
+		if alarms > c.alarms || found < c.found {
+			t.Errorf("one slow run in %d: %d false alarms, want at most %d; %d slowdowns found of %d, want at least %d", c.slow, alarms, c.alarms, found, n, c.found)
 		}
-	}
-	if alarms != 0 || found < n*99/100 {
-		t.Errorf("%d false alarms and %d slowdowns found in %d", alarms, found, n)
 	}
 }
 
@@ -107,28 +107,43 @@ func TestWhatCounts(t *testing.T) {
 		{"7 runs", flat(7, 100, 1), flat(7, 200, 2), "no difference shown"},
 		{"8 runs", flat(8, 100, 1), flat(8, 200, 1), "**worse: time**"},
 	} {
-		if got := (&row{old: c.old, new: c.new}).verdict(); got != c.want {
+		if got := (&row{old: c.old, new: c.new}).verdict(true); got != c.want {
 			t.Errorf("%s: %s, want %s", c.name, got, c.want)
 		}
 	}
 }
 
-// TestTrusted: a run whose control found something in nothing, or nothing in a
-// slowdown, or is not there, is not believed.
-func TestTrusted(t *testing.T) {
-	r := rand.New(rand.NewPCG(2, 2))
-	same := &row{name: controlSame, old: runs(r, 10, 1000, 100), new: runs(r, 10, 1000, 100)}
-	slower := &row{name: controlSlower, old: runs(r, 10, 1000, 100), new: runs(r, 10, 1250, 125)}
-	for _, c := range []struct {
-		control [2]*row
-		want    bool
-	}{{[2]*row{same, slower}, true}, {[2]*row{slower, slower}, false}, {[2]*row{same, same}, false}, {[2]*row{}, false}} {
-		rep := &report{control: c.control}
-		if rep.trusted() != c.want {
-			t.Errorf("trusted with %v: %v", c.control, !c.want)
+// TestTheControlsAreBelieved: when a control goes wrong in what is counted the
+// run says nothing; when only its time does, no time of the run counts, the rest
+// does, and a benchmark that got slower is not called worse.
+func TestTheControlsAreBelieved(t *testing.T) {
+	at := func(ns, allocs float64) (out []sample) {
+		for range 10 {
+			out = append(out, sample{ns: ns, allocs: allocs, bytes: allocs * 10})
 		}
-		if says := strings.Contains(rep.markdown(), "This run says nothing"); says == c.want {
-			t.Errorf("the report of a run that is trusted (%v) says nothing: %v", c.want, says)
+		return out
+	}
+	is := func(old, new []sample) *row { return &row{old: old, new: new} }
+	same, slower := is(at(100, 100), at(100, 100)), is(at(100, 100), at(125, 125))
+	for _, c := range []struct {
+		name           string
+		control        [2]*row
+		trusted, timed bool
+		says           string
+	}{
+		{"as they must be", [2]*row{same, slower}, true, true, "**1 of 1 got worse**"},
+		{"a difference in nothing", [2]*row{slower, slower}, false, false, "**This run says nothing"},
+		{"nothing in a difference", [2]*row{same, same}, false, false, "**This run says nothing"},
+		{"not there", [2]*row{}, false, false, "**This run says nothing"},
+		{"the slowdown not timed", [2]*row{same, is(at(100, 100), at(100, 125))}, true, false, "**No time below counts"},
+		{"a time in nothing", [2]*row{is(at(100, 100), at(150, 100)), slower}, true, false, "**0 of 1 got worse**"},
+	} {
+		rep := &report{control: c.control, rows: []*row{is(at(100, 1), at(200, 1))}}
+		if rep.trusted() != c.trusted || rep.timed() != c.timed {
+			t.Errorf("%s: trusted %v and timed %v, want %v and %v", c.name, rep.trusted(), rep.timed(), c.trusted, c.timed)
+		}
+		if !strings.Contains(rep.markdown(), c.says) {
+			t.Errorf("%s: the report does not say %q:\n%s", c.name, c.says, rep.markdown())
 		}
 	}
 }

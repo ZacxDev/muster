@@ -246,6 +246,9 @@ func probe(o options, log *os.File) (*report, error) {
 	// Every package goes at its own pace, so that one that takes minutes to
 	// build does not keep the others waiting. They share the workers.
 	results := make([]result, len(chosen))
+	for i, m := range chosen {
+		results[i] = result{mutant: m, verdict: notTried}
+	}
 	touched, err := p.output("git", "diff", "--name-only", o.base, "HEAD")
 	if err != nil {
 		return nil, err
@@ -256,7 +259,7 @@ func probe(o options, log *os.File) (*report, error) {
 			p.build(k, marks)
 			p.logf("%s: built", k.dir)
 			p.attribute(k, strings.Fields(string(touched)), time.Now().Add(time.Until(p.end)*2/5))
-			p.each(len(k.muts), func(env string, i int) {
+			p.each(len(k.muts), p.end, func(env string, i int) {
 				m := k.muts[i]
 				r := p.try(env, k, m)
 				results[m.id-1] = r
@@ -270,13 +273,19 @@ func probe(o options, log *os.File) (*report, error) {
 	return rep, nil
 }
 
-// each runs f for 0..n-1, in order, as many at once as there are workers free.
-func (p *prober) each(n int, f func(env string, i int)) {
+// each runs f for 0..n-1, in order, as many at once as there are workers free,
+// and starts none after until.
+func (p *prober) each(n int, until time.Time, f func(env string, i int)) {
 	next := make(chan int)
 	var wg sync.WaitGroup
 	for range p.workers {
 		wg.Go(func() {
 			for i := range next {
+				// Before it waits for a worker, or a long list of nothing to do
+				// would wait for one each.
+				if time.Now().After(until) {
+					continue
+				}
 				env := <-p.free
 				f(env, i)
 				p.free <- env
@@ -389,7 +398,7 @@ func (p *prober) build(k *pkg, marks string) {
 	}
 	var bins, outs [2]string
 	var errs [2]error
-	p.each(2, func(_ string, i int) {
+	p.each(2, p.end, func(_ string, i int) {
 		if i == 0 {
 			bins[0], outs[0], errs[0] = p.compile(k, name+"-plain", nil)
 		} else {
@@ -397,6 +406,8 @@ func (p *prober) build(k *pkg, marks string) {
 		}
 	})
 	switch {
+	case p.ctx.Err() != nil:
+		// Out of time: nothing is known of it, and nothing is wrong with it.
 	case errs[0] != nil:
 		fail("its tests do not build", outs[0], errs[0])
 	case errs[1] != nil:
@@ -459,7 +470,7 @@ func (p *prober) attribute(k *pkg, touched []string, until time.Time) {
 		chunks = slices.AppendSeq(chunks, slices.Chunk(in, chunkTests))
 	}
 	var mu sync.Mutex
-	p.each(len(chunks), func(env string, i int) {
+	p.each(len(chunks), until, func(env string, i int) {
 		left := time.Until(until)
 		if left < 5*time.Second {
 			return
@@ -576,6 +587,9 @@ func (p *prober) try(env string, k *pkg, m mutant) (r result) {
 		return r // the time went before any of its tests was looked at
 	case len(tests) == 0:
 		r.verdict = noTest
+		if k.looked < len(k.tests) {
+			r.detail = fmt.Sprintf("Only %d of the package's %d tests were looked at", k.looked, len(k.tests))
+		}
 		return r
 	}
 	if late() {

@@ -273,15 +273,17 @@ then can also make a mistake look caught.
 ### Changes that make something slower
 
 `tests/benchcmp` runs a few benchmarks at the merge base and at the head, in turn
-on one runner, 10 times each. It calls something worse only if the two sets of runs
-hardly mix (fewer than one chance in a thousand) and the middle run moved by at
+on one runner, 20 times each. It calls something worse only if the two sets of runs
+hardly mix (fewer than one chance in two hundred) and the middle run moved by at
 least 10% in time, 1% in allocations or 5% in memory. A runner is shared, so time is
 noisy: the report gives the spread, and a slowdown under 10% is never
 reported. Allocations are counted, not timed, so trust those more.
 
 Every run checks itself. It compares one benchmark with itself, where it must find
 nothing, and with a copy that does a quarter more work, where it must find that. If
-either goes wrong, the report says the run means nothing and the job is red.
+that goes wrong in the time, the runner was too busy: the report says so, and no time
+in it counts. If it goes wrong in the allocations, the tool is broken: the report
+says that the run means nothing, and the job is red.
 
 The list of benchmarks is `benches` in `tests/benchcmp/main.go`. Add one for work a
 person waits for, that needs no database.
