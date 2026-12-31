@@ -2,10 +2,13 @@ package lander_test
 
 import (
 	"errors"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/ZacxDev/muster/internal/lander"
 	"github.com/ZacxDev/muster/internal/landverdict"
@@ -376,5 +379,144 @@ func TestAReviewGivenBackIsDueAtOnce(t *testing.T) {
 	}
 	if err := w.pg.FinishReview(w.ctx, w.eng.Cfg.Pair(), c.ID, c.Lease, lander.Answer{Verdict: approve()}, w.now); !errors.Is(err, lander.ErrStale) {
 		t.Fatalf("the run that gave it back can still answer it: %v", err)
+	}
+}
+
+// TestARefusalThatIsOverIsToldAnew: a run that ended in another way says that the
+// sign-in was taken, so nothing is said of it any more, at the other changes
+// either, and the next refusal is news.
+func TestARefusalThatIsOverIsToldAnew(t *testing.T) {
+	w := newWorld(t, lander.ModeOn)
+	for n := range 2 {
+		w.gh.open(n + 1)
+		w.ask(n + 1)
+	}
+	w.tick()
+	told := func() (n int) {
+		for _, e := range w.told.owner {
+			if e.Detail == landverdict.SignIn {
+				n++
+			}
+		}
+		return n
+	}
+	w.noAnswer(lander.VendorCodex, landverdict.SignIn, "revoked")
+	w.tick()
+	if c := w.want(2, lander.Waiting); !strings.Contains(c.WaitingOn, "sign-in was refused") || told() != 1 {
+		t.Fatalf("waiting on %q, told %d times", c.WaitingOn, told())
+	}
+	w.noAnswer(lander.VendorCodex, landverdict.Allowance, "its limit") // of the second change
+	w.tick()
+	for n, want := range map[int]string{1: "A reviewer could not answer: its last run ended", 2: "A reviewer could not answer: its subscription's allowance"} {
+		if c := w.want(n, lander.Waiting); !strings.HasPrefix(c.WaitingOn, want) {
+			t.Errorf("#%d waits on %q", n, c.WaitingOn)
+		}
+	}
+	w.noAnswer(lander.VendorCodex, landverdict.SignIn, "revoked") // the first one is due at once
+	w.tick()
+	if told() != 2 {
+		t.Errorf("refused anew, the owner was told %d times in all", told())
+	}
+	// Taken out of the setting and put back a week later, still refused.
+	w.now = w.now.Add(7 * 24 * time.Hour)
+	w.noAnswer(lander.VendorCodex, landverdict.SignIn, "revoked")
+	w.tick()
+	if told() != 3 {
+		t.Errorf("a week later the owner was told %d times in all", told())
+	}
+}
+
+// TestABlockDoesNotWaitForARefusedSignIn that was met at another change: the
+// author gets the one list there is.
+func TestABlockDoesNotWaitForARefusedSignIn(t *testing.T) {
+	w := newWorld(t, lander.ModeOn)
+	for n := range 2 {
+		w.gh.open(n + 1)
+		w.ask(n + 1)
+	}
+	w.tick()
+	w.noAnswer(lander.VendorCodex, landverdict.SignIn, "revoked") // at the first change
+	w.review(lander.VendorClaude, block(), "")
+	w.tick()
+	w.want(2, lander.Rejected)
+}
+
+// TestALandingTriedAgainIsMarkedAgain: GitHub refused the move, and the next pass
+// ended before the next try. An older server that finds it then may not land it.
+func TestALandingTriedAgainIsMarkedAgain(t *testing.T) {
+	w := newWorld(t, lander.ModeOn)
+	w.restart(twoClaudes)
+	w.gh.open(1)
+	w.ask(1)
+	w.tick()
+	w.review(lander.VendorClaude, approve(), "")
+	w.review(lander.VendorClaudeB, approve(), "")
+	w.tick()
+	w.gh.finishCI()
+	w.gh.errMove = errors.New("422 refused")
+	_ = w.eng.Tick(w.ctx)
+	if b := w.active(); b.State != lander.BatchLanding || b.Recount {
+		t.Fatalf("after a refused move %+v", b)
+	}
+	w.gh.errMove, w.gh.errRuns = nil, errors.New("502")
+	_ = w.eng.Tick(w.ctx)
+	if b := w.active(); b.State != lander.BatchTesting || !b.Recount {
+		t.Fatalf("waiting for its next try %+v", b)
+	}
+	w.gh.errRuns = nil
+	w.land()
+	w.want(1, lander.Landed)
+}
+
+// TestTheReverseRefusesWhileAChangeIsBeingTested: taking migration 0275 back
+// takes the mark away that stops an older server. It is run here as its header
+// says it.
+func TestTheReverseRefusesWhileAChangeIsBeingTested(t *testing.T) {
+	b, err := os.ReadFile("../db/migrations/0275_lander_reviewers.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, _, _ := strings.Cut(string(b), "SET LOCAL lock_timeout")
+	_, reverse, ok := strings.Cut(strings.ReplaceAll(head, "--   ", ""), "BEGIN;\n")
+	reverse, _, ok2 := strings.Cut(reverse, "COMMIT;")
+	if !ok || !ok2 || !strings.Contains(head, "PRESS STOP") {
+		t.Fatalf("its header holds no reverse: %s", head)
+	}
+	w := newWorld(t, lander.ModeOn)
+	w.restart(twoClaudes)
+	w.gh.open(1)
+	w.ask(1)
+	w.tick()
+	w.review(lander.VendorClaude, approve(), "")
+	w.review(lander.VendorClaudeB, approve(), "")
+	w.tick()
+	w.want(1, lander.InBatch)
+	// All of it in a transaction that is taken back. Other tests' rows are not
+	// this one's business.
+	run := func() error {
+		tx, err := w.pool.Begin(w.ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(w.ctx) }()
+		// As the tables' owner, who takes a migration back.
+		if _, err := tx.Exec(w.ctx, `SET LOCAL ROLE NONE; SET LOCAL muster.scope = 'all'`, pgx.QueryExecModeSimpleProtocol); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tx.Exec(w.ctx, `UPDATE lander_batches SET state = 'dropped', ended_at = now(), recount = false WHERE ended_at IS NULL AND owner_id <> nullif(current_setting('muster.uid', true), '')::bigint`); err != nil {
+			t.Fatal(err)
+		}
+		_, err = tx.Conn().PgConn().Exec(w.ctx, reverse).ReadAll()
+		return err
+	}
+	if err := run(); err == nil || !strings.Contains(err.Error(), "press Stop") {
+		t.Fatalf("with a change being tested: %v", err)
+	}
+	if err := w.pg.SetMode(w.ctx, lander.ModeOff, lander.ModeOn, "by the test", w.now); err != nil {
+		t.Fatal(err)
+	}
+	w.tick()
+	if err := run(); err != nil {
+		t.Fatalf("after a stop: %v", err)
 	}
 }

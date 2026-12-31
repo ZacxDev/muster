@@ -127,7 +127,10 @@ func newSandbox(r Reviewer, work string) (sandbox, error) {
 	a = append(a, "--symlink", prog, insideProgram,
 		"--setenv", "HOME", homeDir, "--setenv", link, loginDir, "--setenv", "USER", "reviewer", "--setenv", "LANG", "C.UTF-8",
 		"--setenv", "PATH", "/usr/local/bin:/usr/bin:/bin:/run/current-system/sw/bin",
-		"--setenv", "DISABLE_AUTOUPDATER", "1", "--setenv", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1", "--")
+		"--setenv", "DISABLE_AUTOUPDATER", "1", "--setenv", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1",
+		// No other model in place of the one that was asked for (model.go):
+		// https://code.claude.com/docs/en/env-vars
+		"--setenv", "CLAUDE_CODE_DISABLE_REFUSAL_FALLBACK", "1", "--setenv", "CLAUDE_CODE_DISABLE_MODEL_ACCESS_FALLBACK", "1", "--")
 	s.argv = a
 	return s, nil
 }

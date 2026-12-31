@@ -829,7 +829,7 @@ func (p *pass) silentReviewer(ctx context.Context, rs []Review, now time.Time) e
 		if r.Decided() || now.Sub(r.QueuedAt) < reviewSilence || r.Trouble == landverdict.SignIn {
 			continue
 		}
-		why := "It has not answered at all: its computer may be off, or it is not set up there."
+		why := "It has not answered yet."
 		switch {
 		case r.Trouble == landverdict.Allowance:
 			why = "Its subscription's allowance is used up for now."

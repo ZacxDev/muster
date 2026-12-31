@@ -14,7 +14,9 @@
 //     login belongs to;
 //   - Codex's commands have no network and see the change, not the login: a
 //     permission profile of its own, inside this sandbox (codexReads). Claude has
-//     only its file-reading tools, kept to the work directory;
+//     only its file-reading tools, kept to the work directory. Before every
+//     review both are tried, by the command that reviews and with no model
+//     (wall.go, wall_claude.go);
 //   - it is shown the whole change as text, or it is not asked (shown.go);
 //   - its answer is a verdict or nothing: landverdict.Parse, on the CLI's own
 //     structured output, never on text found in the change; and an answer that
@@ -120,10 +122,12 @@ func (r Reviewer) Review(ctx context.Context, work string) (landverdict.Verdict,
 	defer box.close()
 	ctx, cancel := context.WithTimeout(ctx, Timeout)
 	defer cancel()
+	wall := r.walledClaude
 	if r.Vendor == landverdict.Codex {
-		if err := r.walled(ctx, box); err != nil {
-			return none, err
-		}
+		wall = func(ctx context.Context, _ string) error { return r.walled(ctx, box) }
+	}
+	if err := wall(ctx, work); err != nil {
+		return none, err
 	}
 	argv := append(slices.Clone(box.argv), r.command()...)
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
@@ -131,29 +135,35 @@ func (r Reviewer) Review(ctx context.Context, work string) (landverdict.Verdict,
 	cmd.ExtraFiles = box.files
 	cmd.Stdin = strings.NewReader(Prompt)
 	var stdout bytes.Buffer
-	stderr := &ending{max: 64 << 10} // its last words say why it stopped
+	var turn codexTurn
+	stderr := &ending{max: 64 << 10}
 	cmd.Stdout = &limited{w: &stdout, left: maxOutput}
+	if r.Vendor == landverdict.Codex {
+		cmd.Stdout = &turn
+	}
 	cmd.Stderr = stderr
 	cmd.WaitDelay = 10 * time.Second
 	runErr := cmd.Run()
 	if ctx.Err() != nil {
 		return none, fmt.Errorf("%s did not finish within %s", Name(r), Timeout)
 	}
-	trouble := ""
-	if r.isClaude() {
-		trouble = claudeTrouble(bytes.TrimSpace(stdout.Bytes()))
-	} else if runErr != nil {
-		trouble = codexTrouble(stderr.String())
+	raw, trouble := bytes.TrimSpace(stdout.Bytes()), ""
+	if r.Vendor == landverdict.Codex {
+		raw, trouble = []byte(turn.answer), kindOf(turn.failed)
+	} else {
+		trouble = claudeTrouble(raw)
 	}
 	if runErr != nil {
-		return none, withTrouble(trouble, fmt.Errorf("%s stopped with an error (%w): %s", Name(r), runErr, r.tail(stderr.String()+"\n"+stdout.String())))
+		return none, withTrouble(trouble, fmt.Errorf("%s stopped with an error (%w): %s", Name(r), runErr, r.tail(stderr.String()+"\n"+stdout.String()+turn.failed)))
 	}
-	if r.holdsLogin(stdout.String()) {
+	if turn.failed != "" {
+		return none, withTrouble(trouble, fmt.Errorf("%s ended with an error: %s", Name(r), r.tail(turn.failed)))
+	}
+	if r.holdsLogin(string(raw)) {
 		return none, errors.New("its answer held part of the reviewer's own sign-in, so it was thrown away")
 	}
-	raw := bytes.TrimSpace(stdout.Bytes())
 	if r.isClaude() {
-		if raw, err = claudeAnswer(raw); err != nil {
+		if raw, err = claudeAnswer(raw, r.Model); err != nil {
 			return none, withTrouble(trouble, fmt.Errorf("%w (%s)", err, r.tail(stdout.String())))
 		}
 	}
@@ -173,13 +183,16 @@ func endedByASignal(err error) bool {
 
 // claudeAnswer is the structured answer in `claude -p --output-format json`'s
 // result. 🔴 is_error is read first: a run that hit its limit is subtype
-// "success" with is_error true.
-func claudeAnswer(raw []byte) ([]byte, error) {
+// "success" with is_error true. An answer of another model than the one asked for
+// is none (model.go).
+func claudeAnswer(raw []byte, model string) ([]byte, error) {
 	var res struct {
 		Type       string          `json:"type"`
 		Subtype    string          `json:"subtype"`
 		IsError    *bool           `json:"is_error"`
 		Structured json.RawMessage `json:"structured_output"`
+		// Used is which models were asked, and how much each said.
+		Used map[string]modelUse `json:"modelUsage"`
 	}
 	if err := json.Unmarshal(raw, &res); err != nil {
 		return nil, fmt.Errorf("%w: Claude's result is not JSON", landverdict.ErrUnreadable)
@@ -189,6 +202,9 @@ func claudeAnswer(raw []byte) ([]byte, error) {
 	}
 	if len(res.Structured) == 0 || string(res.Structured) == "null" {
 		return nil, fmt.Errorf("%w: Claude gave no structured answer", landverdict.ErrUnreadable)
+	}
+	if why := notAsked(model, res.Used); why != "" {
+		return nil, fmt.Errorf("%w: %s", landverdict.ErrUnreadable, why)
 	}
 	return res.Structured, nil
 }
@@ -215,7 +231,7 @@ func (r Reviewer) command() []string {
 	if r.Vendor == landverdict.Codex {
 		a := []string{prog, "exec", "-c", `default_permissions="review"`, "-c", r.codexReads(), "--disable", "view_image", "--disable", "shell_snapshot", "--disable", "shell_snapshot_v2", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check",
 			"--no-subagents", "--web-search", "disabled", "--disable", "apps", "--disable", "plugins", "--disable", "hooks", "--disable", "browser_use",
-			"--disable", "computer_use", "--color", "never", "--output-schema", workDir + "/" + schemaFile}
+			"--disable", "computer_use", "--color", "never", "--json", "--output-schema", workDir + "/" + schemaFile}
 		if r.Model != "" {
 			a = append(a, "--model", r.Model)
 		}

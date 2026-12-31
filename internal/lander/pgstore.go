@@ -895,6 +895,11 @@ func (s *PG) FinishReview(ctx context.Context, reviewers []string, id int64, lea
 			default: // another word is none this server knows
 				a.Trouble = ""
 			}
+			if a.Trouble != landverdict.SignIn {
+				if err := signInWorks(ctx, tx, vendor); err != nil {
+					return err
+				}
+			}
 			_, err = tx.Exec(ctx, `UPDATE lander_reviews SET state = 'queued', attempts = $2, retry_at = $3, lease_sha256 = '', lease_until = NULL, error = left($4, 1000), trouble = $5
 				WHERE id = $1`, id, attempts+1, now.Add(wait), clean(a.Why, 900), a.Trouble)
 			return err
@@ -907,8 +912,7 @@ func (s *PG) FinishReview(ctx context.Context, reviewers []string, id int64, lea
 		if err != nil {
 			return err
 		}
-		// It answers, so its sign-in works: what waited for that is due now.
-		if _, err := tx.Exec(ctx, `UPDATE lander_reviews SET trouble = '', error = '', retry_at = NULL WHERE vendor = $1 AND state = 'queued' AND trouble = 'sign_in'`, vendor); err != nil {
+		if err := signInWorks(ctx, tx, vendor); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, `UPDATE lander_reviews SET state = $2, summary = $3, findings = $4, error = '', trouble = '', lease_sha256 = '', lease_until = NULL, done_at = $5
@@ -918,20 +922,25 @@ func (s *PG) FinishReview(ctx context.Context, reviewers []string, id int64, lea
 }
 
 // signInRefused notes at every review that waits for a reviewer that its sign-in
-// was refused, and tells the owner: once, however many changes wait, until it
-// gave a verdict again. (Its last verdict is what the event's key ends in.)
+// was refused, and tells the owner when that begins: once, however many changes
+// wait and however often it is tried, until a run of it ends in another way
+// (signInWorks). A refusal nobody met again for a day is over as well, since it
+// is tried every few minutes: a reviewer taken out of the setting, say.
 func signInRefused(ctx context.Context, tx pgx.Tx, vendor string, now time.Time) error {
-	if _, err := tx.Exec(ctx, `UPDATE lander_reviews SET trouble = 'sign_in' WHERE vendor = $1 AND state = 'queued'`, vendor); err != nil {
+	var known bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM lander_reviews WHERE vendor = $1 AND trouble = 'sign_in' AND retry_at > $2)`, vendor, now.Add(-24*time.Hour)).Scan(&known); err != nil {
 		return err
 	}
-	var last *time.Time
-	if err := tx.QueryRow(ctx, `SELECT max(done_at) FROM lander_reviews WHERE vendor = $1`, vendor).Scan(&last); err != nil {
+	if _, err := tx.Exec(ctx, `UPDATE lander_reviews SET trouble = 'sign_in' WHERE vendor = $1 AND state = 'queued'`, vendor); err != nil || known {
 		return err
 	}
-	n := int64(0)
-	if last != nil {
-		n = last.UnixMicro()
-	}
-	return addEvent(ctx, tx, Event{Kind: EventReview, Key: fmt.Sprintf("%s:%s:%s:%d", EventReview, landverdict.SignIn, vendor, n), Tell: true, At: now, Count: 1, Detail: landverdict.SignIn,
+	return addEvent(ctx, tx, Event{Kind: EventReview, Key: fmt.Sprintf("%s:%s:%s:%d", EventReview, landverdict.SignIn, vendor, now.UnixMicro()), Tell: true, At: now, Count: 1, Detail: landverdict.SignIn,
 		Text: "The " + landverdict.Name(vendor) + " reviewer cannot work: its sign-in was refused. Nothing lands without it. Only you can sign it in again, on the computer that does the reviews."})
+}
+
+// signInWorks takes that back, at every review of the reviewer: what waited for
+// it is due now.
+func signInWorks(ctx context.Context, tx pgx.Tx, vendor string) error {
+	_, err := tx.Exec(ctx, `UPDATE lander_reviews SET trouble = '', error = '', retry_at = NULL WHERE vendor = $1 AND trouble = 'sign_in'`, vendor)
+	return err
 }

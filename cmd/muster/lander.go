@@ -168,10 +168,11 @@ and a model of its own. Two Claudes with one sign-in are refused, and so are two
 with one model unless you pass --same-model.
 
 stdout is one Markdown block for the job's page; --json gives the result as
-JSON instead. Exit 0 when reviews were done or none was due; 75 when a reviewer
-is not set up here yet; another code when nothing was reviewed because something
-went wrong (a wrong key, the server not reached, a sign-in refused). Stopped by a
-signal, it gives the review it is doing back to the server.`,
+JSON instead. Exit 0 when reviews were done, when none was due or wanted any
+more, and when a reviewer's allowance is used up; 75 when a reviewer is not set up
+here yet; another code when nothing was reviewed because something went wrong (a
+wrong key, the server not reached, a sign-in refused). Stopped by a signal, it gives
+the review it is doing back to the server.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			b, err := os.ReadFile(keyFile)
@@ -328,5 +329,8 @@ func (q *landerQueue) Finish(ctx context.Context, c landverdict.Claim, a landver
 		body["verdict"] = string(b)
 	}
 	_, err = q.a.call(ctx, request{method: http.MethodPost, path: path, body: body, cred: credHook})
+	if exitCodeFor(err) == exitConflict { // handleLanderVerdict: lander.ErrStale
+		return landreview.ErrNotWanted
+	}
 	return err
 }

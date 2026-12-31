@@ -173,33 +173,39 @@ func TestLanderReviewThatCouldNotAskFails(t *testing.T) {
 }
 
 // TestLanderReviewStoppedGivesItsReviewBack: a real SIGTERM, at the moment the
-// server hands a review out.
+// server hands a review out. A server that does not want it back any more (409:
+// pushed, taken back, another setting) is no failure; one that cannot take it is.
 func TestLanderReviewStoppedGivesItsReviewBack(t *testing.T) {
-	h := newHarness(t)
-	h.handle("POST "+landerClaimRoute, func(w http.ResponseWriter, r *http.Request) {
-		reqs := h.requests()
-		if strings.Contains(reqs[len(reqs)-1].body, `"vendor":""`) {
-			writeJSON(w, http.StatusOK, `{"review":null,"reviewers":["claude","codex"]}`)
-			return
-		}
-		if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
-			t.Error(err)
-		}
-		time.Sleep(300 * time.Millisecond) // it has arrived before the answer does
-		writeJSON(w, http.StatusOK, `{"review":{"id":9,"lease":"l","vendor":"claude","repo":"acme/widgets","base":"main","head_sha":"`+strings.Repeat("a", 40)+`"},"reviewers":["claude","codex"]}`)
-	})
-	h.json("POST /api/lander/reviews/9/verdict", http.StatusOK, `{"recorded":false}`)
-	got := h.runCLI(append(landerReviewArgs(), "--codex", "/nonexistent/codex", "--cache", t.TempDir())...)
-	back := 0
-	for _, r := range h.requests() {
-		if strings.HasSuffix(r.uri, "/verdict") {
-			if !strings.Contains(r.body, `"stopped":true`) {
-				t.Errorf("it sent %s", r.body)
+	for _, c := range []struct {
+		status, exit int
+		says         string
+	}{{http.StatusOK, exitOK, "given back"}, {http.StatusConflict, exitOK, "nobody waited for it any more"}, {http.StatusBadGateway, exitServerError, "give its review back"}} {
+		h := newHarness(t)
+		h.handle("POST "+landerClaimRoute, func(w http.ResponseWriter, r *http.Request) {
+			reqs := h.requests()
+			if strings.Contains(reqs[len(reqs)-1].body, `"vendor":""`) {
+				writeJSON(w, http.StatusOK, `{"review":null,"reviewers":["claude","codex"]}`)
+				return
 			}
-			back++
+			if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+				t.Error(err)
+			}
+			time.Sleep(300 * time.Millisecond) // it has arrived before the answer does
+			writeJSON(w, http.StatusOK, `{"review":{"id":9,"lease":"l","vendor":"claude","repo":"acme/widgets","base":"main","head_sha":"`+strings.Repeat("a", 40)+`"},"reviewers":["claude","codex"]}`)
+		})
+		h.json("POST /api/lander/reviews/9/verdict", c.status, `{"error":"x"}`)
+		got := h.runCLI(append(landerReviewArgs(), "--cache", t.TempDir())...)
+		back := 0
+		for _, r := range h.requests() {
+			if strings.HasSuffix(r.uri, "/verdict") {
+				if !strings.Contains(r.body, `"stopped":true`) {
+					t.Errorf("it sent %s", r.body)
+				}
+				back++
+			}
 		}
-	}
-	if back != 1 || !strings.Contains(got.stdout, "given back") {
-		t.Fatalf("given back %d times; exit %d, stdout %q, stderr %q", back, got.code, got.stdout, got.stderr)
+		if back == 0 || got.code != c.exit || !strings.Contains(got.stdout, c.says) {
+			t.Errorf("%d: given back %d times; exit %d, stdout %q, stderr %q", c.status, back, got.code, got.stdout, got.stderr)
+		}
 	}
 }

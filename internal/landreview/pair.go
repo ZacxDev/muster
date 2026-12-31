@@ -19,8 +19,9 @@ import (
 // Together is why these reviewers may not review side by side, nil when they
 // may. sameModel: their owner said that one model for both is what they want.
 //
-// 🔴 IT KNOWS ONLY WHAT IS IN THE FILES: the same token twice. Two sign-ins made
-// one after the other with one account look like two.
+// 🔴 IT KNOWS ONLY WHAT IS IN THE FILES: a token, and the account when the sign-in
+// says whose it is. A long-lived token does not, so two of one account look like
+// two.
 func Together(rs []Reviewer, sameModel bool) error {
 	for i, a := range rs {
 		login := resolved(a.Login)
@@ -42,6 +43,14 @@ func Together(rs []Reviewer, sameModel bool) error {
 					return fmt.Errorf("%s and %s are signed in with the same sign-in, so they are one reviewer twice: sign each in with its own subscription", Name(a), Name(b))
 				}
 			}
+			if x := a.account(); x != "" && x == b.account() {
+				return fmt.Errorf("%s and %s are signed in with the same account, so they share one allowance and are one reviewer twice: sign each in with its own", Name(a), Name(b))
+			}
+			for _, r := range []Reviewer{a, b} {
+				if !certain(r.Model) {
+					return fmt.Errorf("%s's model %q does not say which model that is: name fable, opus, sonnet or haiku, or one in full, such as claude-opus-5-6", Name(r), r.Model)
+				}
+			}
 			if !sameModel && oneModel(a.Model, b.Model) {
 				return fmt.Errorf("%s and %s would both use the model %q, so they are not two opinions: choose another for one of them, or pass --same-model if you want that", Name(a), Name(b), b.Model)
 			}
@@ -61,18 +70,6 @@ func resolved(p string) string {
 		return q
 	}
 	return filepath.Clean(p)
-}
-
-// oneModel reports whether two of Claude Code's names for a model are of the
-// same one, as far as the names say: "opus" is whichever Opus is newest, so it
-// is taken for every Opus.
-func oneModel(a, b string) bool {
-	norm := func(s string) string {
-		s, _, _ = strings.Cut(strings.ToLower(strings.TrimSpace(s)), "[") // "[1m]" is the same model
-		return strings.TrimPrefix(s, "claude-")
-	}
-	a, b = norm(a), norm(b)
-	return a == b || strings.HasPrefix(a, b+"-") || strings.HasPrefix(b, a+"-")
 }
 
 // credentials is Claude Code's own file, .credentials.json.
@@ -99,6 +96,18 @@ func (r Reviewer) tokens() (out []string) {
 		}
 	}
 	return out
+}
+
+// account is the account a Claude is signed in with, "" when its directory does
+// not say.
+func (r Reviewer) account() string {
+	var c struct {
+		Account struct {
+			ID string `json:"accountUuid"`
+		} `json:"oauthAccount"`
+	}
+	_ = readJSON(filepath.Join(r.Login, ".claude.json"), &c)
+	return strings.ToLower(c.Account.ID)
 }
 
 // inferenceScope is what Claude Code looks for before it uses a sign-in.

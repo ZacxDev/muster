@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"regexp"
-	"strings"
 
 	"github.com/ZacxDev/muster/internal/landverdict"
 )
@@ -12,8 +11,8 @@ import (
 // WHY A REVIEWER GAVE NO VERDICT, as far as its CLI says: its sign-in was
 // refused, its allowance is used up, or something else. 🔴 IT IS ONLY EVER A
 // REASON FOR HAVING NO VERDICT, so a wrong guess mislabels a wait and lets
-// nothing through. Only the CLI's own error is read, not what the model or the
-// change says.
+// nothing through. Only the CLI's own error is read (codexTurn, claudeTrouble),
+// not what the model or the change says.
 
 // troubled is a failure of which the kind is known.
 type troubled struct {
@@ -43,7 +42,9 @@ func withTrouble(kind string, err error) error {
 var (
 	signInWords = regexp.MustCompile(`(?i)please run /login|run .claude auth login|failed to authenticate|not (logged|signed) in|(log|sign) in again|401 unauthorized|token (was |has been )?(revoked|expired)`)
 	// "You've hit your limit", "… your session limit", "… your monthly spend limit".
-	allowanceWords = regexp.MustCompile(`(?i)hit your ([a-z']+ ){0,3}(limit|cap)\b|usage limit|spend(ing)? (limit|cap)|out of (usage )?credits|quota exceeded|429 too many requests`)
+	// 🔴 NOT "429" BY ITSELF: that is also "too many at this moment", over in a
+	// minute.
+	allowanceWords = regexp.MustCompile(`(?i)hit your ([a-z']+ ){0,3}(limit|cap)\b|usage limit|spend(ing)? (limit|cap)|out of (usage )?credits|quota exceeded`)
 )
 
 func kindOf(words string) string {
@@ -71,31 +72,8 @@ func claudeTrouble(stdout []byte) string {
 	switch {
 	case res.Status == 401:
 		return landverdict.SignIn
-	case res.Status == 429:
-		return landverdict.Allowance
 	case res.Status >= 500:
 		return ""
 	}
 	return kindOf(res.Result)
-}
-
-// codexTrouble reads the errors Codex prints: its lines that say ERROR, else
-// the last one. (Before them stands what its commands printed, which may be the
-// change's own text.)
-func codexTrouble(stderr string) string {
-	var said []string
-	last := ""
-	for line := range strings.Lines(stderr) {
-		if line = strings.TrimSpace(line); line == "" {
-			continue
-		}
-		last = line
-		if strings.HasPrefix(line, "ERROR") || strings.Contains(line, " ERROR codex") {
-			said = append(said, line)
-		}
-	}
-	if len(said) == 0 {
-		return kindOf(last)
-	}
-	return kindOf(said[len(said)-1])
 }

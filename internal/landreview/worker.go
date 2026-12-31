@@ -20,6 +20,10 @@ type Queue interface {
 	Finish(ctx context.Context, c landverdict.Claim, a landverdict.Answer) error
 }
 
+// ErrNotWanted is Finish's answer for a review that nobody waits for any more:
+// something was pushed, the change was taken back, or the setting changed.
+var ErrNotWanted = errors.New("that review is not wanted any more")
+
 // Result is what one pass did.
 type Result struct {
 	Reviewed int `json:"reviewed"`
@@ -27,6 +31,11 @@ type Result struct {
 	Refused int `json:"cannot_be_reviewed,omitempty"`
 	// Problems are why reviews got no verdict, or could not be asked for.
 	Problems []string `json:"problems,omitempty"`
+	// NotWanted are answers that nobody waited for any more.
+	NotWanted int `json:"not_wanted_any_more,omitempty"`
+	// Waiting are the reviewers whose allowance is used up. That is no fault: the
+	// review is due again later.
+	Waiting []string `json:"allowance_used_up,omitempty"`
 	// GivenBack are reviews this run was stopped in the middle of: the server
 	// has them again.
 	GivenBack int `json:"given_back,omitempty"`
@@ -52,10 +61,21 @@ func Run(ctx context.Context, q Queue, g Git, reviewers []Reviewer) Result {
 		wg  sync.WaitGroup
 	)
 	note := func(f func()) { mu.Lock(); defer mu.Unlock(); f() }
-	finish := func(c landverdict.Claim, a landverdict.Answer) error {
+	// finish reports whether the server took the answer. One it does not want any
+	// more is no problem of anyone's.
+	finish := func(r Reviewer, what string, c landverdict.Claim, a landverdict.Answer) (taken, ok bool) {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callLimit)
 		defer cancel()
-		return q.Finish(cctx, c, a)
+		err := q.Finish(cctx, c, a)
+		switch {
+		case errors.Is(err, ErrNotWanted):
+			note(func() { res.NotWanted++ })
+			return false, true
+		case err != nil:
+			note(func() { res.Problems = append(res.Problems, fmt.Sprintf("%s: %s: %v", Name(r), what, err)) })
+			return false, false
+		}
+		return true, true
 	}
 	claim := func(vendor string) (landverdict.Claim, bool, error) {
 		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callLimit)
@@ -91,11 +111,13 @@ func Run(ctx context.Context, q Queue, g Git, reviewers []Reviewer) Result {
 				if errors.As(err, &cannot) {
 					// The change's own fault, not the reviewer's: said at once,
 					// and the next change is looked at.
-					if err := finish(c, landverdict.Answer{Cannot: cannot}); err != nil {
-						note(func() { res.Problems = append(res.Problems, fmt.Sprintf("%s: %v", Name(r), err)) })
+					taken, ok := finish(r, "say that a change cannot be reviewed", c, landverdict.Answer{Cannot: cannot})
+					if !ok {
 						return
 					}
-					note(func() { res.Refused++ })
+					if taken {
+						note(func() { res.Refused++ })
+					}
 					continue
 				}
 				if endedByASignal(err) {
@@ -109,32 +131,33 @@ func Run(ctx context.Context, q Queue, g Git, reviewers []Reviewer) Result {
 				if err != nil && ctx.Err() != nil {
 					// This run is being stopped: the review is not held until its
 					// lease ends, and nothing is said against the reviewer.
-					if ferr := finish(c, landverdict.Answer{Why: "the run that did it was stopped", Stopped: true}); ferr != nil {
-						note(func() {
-							res.Problems = append(res.Problems, fmt.Sprintf("%s: give its review back: %v", Name(r), ferr))
-						})
-						return
+					if taken, _ := finish(r, "give its review back", c, landverdict.Answer{Why: "the run that did it was stopped", Stopped: true}); taken {
+						note(func() { res.GivenBack++ })
 					}
-					note(func() { res.GivenBack++ })
 					return
 				}
 				if err != nil {
-					note(func() { res.Problems = append(res.Problems, fmt.Sprintf("%s: %v", Name(r), err)) })
+					trouble := troubleOf(err)
+					note(func() {
+						if trouble == landverdict.Allowance {
+							res.Waiting = append(res.Waiting, Name(r))
+							return
+						}
+						res.Problems = append(res.Problems, fmt.Sprintf("%s: %v", Name(r), err))
+					})
 					// 🔴 NO VERDICT IS SAID AS THAT.
-					if ferr := finish(c, landverdict.Answer{Why: err.Error(), Trouble: troubleOf(err)}); ferr != nil {
-						note(func() { res.Problems = append(res.Problems, fmt.Sprintf("%s: %v", Name(r), ferr)) })
-					}
+					finish(r, "say why it has no verdict", c, landverdict.Answer{Why: err.Error(), Trouble: trouble})
 					// The next one would most likely end the same way (no
 					// allowance left, signed out): leave it for later.
 					return
 				}
-				if err := finish(c, landverdict.Answer{Verdict: &v}); err != nil {
-					note(func() {
-						res.Problems = append(res.Problems, fmt.Sprintf("%s: give its verdict: %v", Name(r), err))
-					})
+				taken, ok := finish(r, "give its verdict", c, landverdict.Answer{Verdict: &v})
+				if !ok {
 					return
 				}
-				note(func() { res.Reviewed++ })
+				if taken {
+					note(func() { res.Reviewed++ })
+				}
 			}
 		}()
 	}
@@ -168,6 +191,12 @@ func (r Result) Text() string {
 	}
 	if r.Refused > 0 {
 		b.WriteString("\nSome changes could not be reviewed as they are. The Lander's page says why.\n")
+	}
+	if r.NotWanted > 0 {
+		b.WriteString("\nWhat was reviewed besides had changed meanwhile, so nobody waited for it any more.\n")
+	}
+	for _, name := range r.Waiting {
+		b.WriteString("\n" + name + "'s allowance is used up for now. It will be asked again.\n")
 	}
 	if r.GivenBack > 0 {
 		b.WriteString("\nThe run was stopped before it was done. What it had begun was given back and will be done later.\n")

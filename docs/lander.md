@@ -290,10 +290,18 @@ That is all. `muster lander review` asks the server who the reviewers are, runs 
 needs nothing of Codex any more. The first uses the model `opus` and the second `fable`;
 `--claude-model` and `--claude-b-model` choose others.
 
-- **It refuses to run one reviewer twice:** two sign-ins with the same token, one directory
-  for both, or the same model for both. `--same-model` allows the last one. It can only
-  compare what is in the two files: that you signed in twice with *one* account it cannot
-  see, and then both draw on one allowance.
+- **It refuses to run one reviewer twice:** two sign-ins of the same account or with the same
+  token, one directory for both, or the same model for both. `--same-model` allows the last
+  one. The account is known only from a sign-in in the browser. A long-lived token does not
+  say whose it is, so with one of those you have to see to it yourself that the two are two
+  subscriptions.
+- **Name a model that is one model:** `fable`, `opus`, `sonnet`, `haiku`, or one in full, such as
+  `claude-opus-5-6`. `best`, `default` and `opusplan` are refused, because they can be the same
+  model as the other's.
+- **The answer has to be that model's.** Claude Code can go on with another model when a
+  request is flagged or a model is not to be had. That is switched off for these runs, and
+  a result that names another model is no answer: the change waits. (Haiku, which Claude Code
+  uses for small tasks of its own, may be named beside it.)
 - **A long-lived token** (`claude setup-token`) works too, and has nothing to renew. Put it
   in `~/.muster/reviewers/claude-b/.credentials.json`, readable by that account alone:
   `{"claudeAiOauth":{"accessToken":"THE TOKEN"}}`.
@@ -301,11 +309,12 @@ needs nothing of Codex any more. The first uses the model `opus` and the second 
   one that is no longer named said, a yes or a no, is not read any more, and the new one is
   asked. A change whose tests are already running goes back to wait for the new one. A change
   that a reviewer had already sent back stays sent back.
-- **Going back to a version of muster from before this setting:** take `reviewers` out of
-  `MUSTER_LANDER` first, because that version refuses to start with it. It asks Claude and
-  Codex. What two Claudes approved waits there for Codex; what was being tested at that
-  moment is not landed either, but set aside for you after a few tries. Press **Stop** before you
-  go back, and it simply waits. Only a landing that had begun already goes on.
+- **Going back to a version of muster from before this setting:** press **Stop** first, then take
+  `reviewers` out of `MUSTER_LANDER`, because that version refuses to start with it. It asks
+  Claude and Codex, and what two Claudes approved waits there for Codex. Without the Stop,
+  what was being tested at that moment is not landed either, but set aside for you after a
+  few tries. Only a landing that had begun already goes on. Taking the database change back
+  as well is refused while anything is being tested.
 
 **On another Linux**, do the same with a system user and the same unit and timer. The
 programs go in `PATH`. One outside the system's directories may need
@@ -417,9 +426,9 @@ as a diff, a list of its files and the code it applies to, and nothing about who
 session, branch or pull request it is, or what was said about it. Each runs in a
 sandbox that shows it those things and its own sign-in, and no other file of
 the machine; it cannot write, and has no tool that reaches the network. The commands
-Codex runs cannot read the sign-in either. That is tried before each review, with the
-very command that reviews and no model behind it, and a Codex that does not keep to it
-is not run.
+Codex runs cannot read the sign-in either, and nor can the tools Claude has. Both are tried
+before each review, with the very command that reviews and no model behind it, so it costs
+no allowance and a second or less. A Codex or a Claude that does not keep to it is not run.
 
 - **They see all of it, or they are not asked.** A file that is not text, a link, a
   file only made runnable, another repository, or a character that does not show:
@@ -437,14 +446,16 @@ is not run.
 - **A reviewer that does not answer is not a yes.** The change waits and says which of
   three it is: its **sign-in was refused** (you get one notice, at once, because only you can
   sign it in again; it is tried every 10 minutes until then), its **allowance is used up**, or
-  **something else** (stopped after 30 minutes, an answer that cannot be read). For the last
+  **something else** (stopped after 30 minutes, too many requests at that moment, an answer
+  that cannot be read). For the last
   two it is asked again after 10 minutes at first and 2 hours at most, and after 6 hours you
   get a notice. The details of the change hold the program's own words. Which of the three it
   is, is read from those words, so a new version of a program may be shown as "something
   else".
-- **`muster lander review` says how it went** by its exit code too: 0 when reviews were done
-  or none was due, 75 when a reviewer is not set up on that machine yet, anything else
-  when nothing was reviewed because of a problem. If it is stopped in the middle, it gives the
+- **`muster lander review` says how it went** by its exit code too: 0 when reviews were done,
+  when none was due or wanted any more, and when an allowance is used up; 75 when a reviewer
+  is not set up on that machine yet; anything else when nothing was reviewed because of a
+  problem. If it is stopped in the middle, it gives the
   review back, and the next run does it.
 - **It costs nothing extra** by itself: it refuses a Codex sign-in that uses an API
   key, and passes no API key to either. If your plan is set to keep going past its

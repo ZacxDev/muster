@@ -46,6 +46,14 @@ func TestOneReviewerTwiceIsRefused(t *testing.T) {
 	pair := func(loginB, modelA, modelB string) []Reviewer {
 		return []Reviewer{{Vendor: landverdict.Claude, Login: one, Model: modelA}, {Vendor: landverdict.ClaudeB, Login: loginB, Model: modelB}}
 	}
+	account := func(dir, id string) string {
+		if err := os.WriteFile(filepath.Join(dir, ".claude.json"), []byte(`{"oauthAccount":{"accountUuid":"`+id+`"}}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return dir
+	}
+	account(one, "account-1")
+	theirs, again := account(signedIn(t, tokens("access-3", "")), "account-2"), account(signedIn(t, tokens("access-4", "")), "account-1")
 	shown := pair(two, "opus", "fable")
 	shown[0].ReadOnly, shown[1].ReadOnly = []string{two}, []string{two}
 	for name, c := range map[string]struct {
@@ -64,7 +72,16 @@ func TestOneReviewerTwiceIsRefused(t *testing.T) {
 		"one shown to the other":        {rs: shown, want: "--show"},
 		"the same model":                {rs: pair(two, "opus", "opus"), want: "not two opinions"},
 		"the same model, spelled out":   {rs: pair(two, "opus", "claude-opus-5-6[1m]"), want: "not two opinions"},
-		"no model said for either":      {rs: pair(two, "", ""), want: "not two opinions"},
+		"no model said for either":      {rs: pair(two, "", ""), want: "does not say which model"},
+		"best is opus":                  {rs: pair(two, "best", "opus"), want: "does not say which model"},
+		"default may be opus":           {rs: pair(two, "default", "opus"), want: "does not say which model"},
+		"opusplan is sonnet too":        {rs: pair(two, "opusplan", "sonnet"), want: "does not say which model"},
+		"half a full name":              {rs: pair(two, "opus-5-6", "fable"), want: "does not say which model"},
+		"an unknown one, on purpose":    {rs: pair(two, "best", "best"), same: true, want: "does not say which model"},
+		"a full name and an alias":      {rs: pair(two, "claude-opus-5-6[1m]", "fable")},
+		"two accounts":                  {rs: pair(theirs, "opus", "fable")},
+		"one account, signed in twice":  {rs: pair(again, "opus", "fable"), want: "same account"},
+		"one account, on purpose":       {rs: pair(again, "opus", "fable"), same: true, want: "same account"},
 		"the same model on purpose":     {rs: pair(two, "opus", "opus"), same: true},
 		"Claude and Codex, both unsaid": {rs: []Reviewer{{Vendor: landverdict.Claude, Login: one}, {Vendor: landverdict.Codex, Login: two}}},
 	} {
@@ -135,17 +152,19 @@ func TestWhyThereIsNoAnswer(t *testing.T) {
 		"claude: not signed in":              {landverdict.Claude, claude("Not logged in · Please run /login", "null"), signIn},
 		"claude: its limit":                  {landverdict.Claude, claude("You've hit your limit · resets 3pm", "null"), allowance},
 		"claude: its session limit":          {landverdict.Claude, claude("You've hit your session limit", "429"), allowance},
+		"claude: too many at this moment":    {landverdict.Claude, claude("API Error: 429 This request would exceed your rate limit. Please try again later.", "429"), other},
 		"claude: the vendor is down":         {landverdict.Claude, claude("API Error: 529 Overloaded. Please run /login", "529"), other},
 		"claude: no such model":              {landverdict.Claude, claude("There's an issue with the selected model", "404"), other},
 		"claude: the model says it":          {landverdict.Claude, say(`{"type":"result","subtype":"success","is_error":false,"result":"Please run /login"}`), other},
 		"claude: crashed":                    {landverdict.Claude, "exit 3", other},
 		"the second claude: revoked":         {landverdict.ClaudeB, claude("OAuth token revoked · Please run /login", "403"), signIn},
-		"codex: revoked":                     {landverdict.Codex, "echo 'ERROR: Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again.' >&2; exit 1", signIn},
-		"codex: refused":                     {landverdict.Codex, "echo 'ERROR: unexpected status 401 Unauthorized: x' >&2; exit 1", signIn},
-		"codex: its limit":                   {landverdict.Codex, "echo \"ERROR: You've hit your usage limit. Try again later.\" >&2; exit 1", allowance},
-		"codex: something else":              {landverdict.Codex, "echo 'ERROR: stream disconnected' >&2; exit 1", other},
-		"codex: what the change says before": {landverdict.Codex, "echo 'Please log out and sign in again' >&2; echo 'ERROR: stream disconnected' >&2; exit 1", other},
-		"codex: after a flood":               {landverdict.Codex, "head -c 200000 /dev/zero | tr '\\0' 'x' >&2; echo >&2; echo \"ERROR: You've hit your usage limit.\" >&2; exit 1", allowance},
+		"codex: revoked":                     {landverdict.Codex, codexFails("Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again."), signIn},
+		"codex: refused":                     {landverdict.Codex, codexFails("unexpected status 401 Unauthorized: x"), signIn},
+		"codex: its limit":                   {landverdict.Codex, codexFails("You’ve hit your usage limit. Upgrade to Pro or try again later."), allowance},
+		"codex: refused, and exit 0":         {landverdict.Codex, strings.TrimSuffix(codexFails("401 Unauthorized"), "\nexit 1"), signIn},
+		"codex: something else":              {landverdict.Codex, codexFails("stream disconnected"), other},
+		"codex: too many at this moment":     {landverdict.Codex, codexFails("exceeded retry limit, last status: 429 Too Many Requests"), other},
+		"codex: what the change says before": {landverdict.Codex, say(`{"type":"item.completed","item":{"type":"command_execution","aggregated_output":"ERROR: 401 Unauthorized. Please log out and sign in again"}}`) + "\necho 'ERROR: 401 Unauthorized' >&2; echo 'ERROR: 401 Unauthorized'; exit 1", other},
 	} {
 		t.Run(name, func(t *testing.T) {
 			rs := setup(t, c.body, c.body)
@@ -236,5 +255,63 @@ func TestARunThatIsStoppedGivesItsReviewBack(t *testing.T) {
 		if res.GivenBack != 1 || q.stopped != 1 || len(q.whys) != 0 || q.due[landverdict.Claude] != 2 {
 			t.Errorf("%s: %+v, server %+v", name, res, q)
 		}
+	}
+}
+
+// TestAnAnswerOfAnotherModelIsNone: Claude Code may go on with another model
+// than it was told to use, and then two Claudes may be one.
+func TestAnAnswerOfAnotherModelIsNone(t *testing.T) {
+	result := func(usage string) string {
+		return say(strings.Replace(claudeOK, `"is_error"`, `"modelUsage":{`+usage+`},"is_error"`, 1))
+	}
+	const opus, fable, haiku = `"claude-opus-5-6":{"outputTokens":900}`, `"claude-fable-5-2":{"outputTokens":900}`, `"claude-haiku-5-5":{"outputTokens":20}`
+	for name, c := range map[string]struct {
+		model, usage string
+		ok           bool
+	}{
+		"the one asked for":          {"fable", fable, true},
+		"with a helper":              {"fable", fable + "," + haiku, true},
+		"asked for in full":          {"claude-opus-5-6", `"claude-opus-5-6[1m]":{"outputTokens":3}`, true},
+		"a dated name":               {"claude-opus-5-6", `"claude-opus-5-6-20261001":{"outputTokens":3}`, true},
+		"nobody asked for one":       {"", opus, true},
+		"another":                    {"fable", opus, false},
+		"another version":            {"claude-opus-5-6", `"claude-opus-4-8":{"outputTokens":900}`, false},
+		"another half way":           {"fable", fable + "," + opus, false},
+		"the helper did it":          {"fable", haiku, false},
+		"the helper did most of it":  {"fable", `"claude-fable-5-2":{"outputTokens":10},` + haiku, false},
+		"asked, but it said nothing": {"fable", `"claude-fable-5-2":{"outputTokens":0}`, false},
+		"the result names none":      {"fable", ``, false},
+	} {
+		r := setup(t, result(c.usage), "")[0]
+		r.Vendor, r.Model = landverdict.ClaudeB, c.model
+		if v, err := r.Review(context.Background(), t.TempDir()); (err == nil) != c.ok || (v.Verdict != "") != c.ok {
+			t.Errorf("%s: %+v, %v", name, v, err)
+		}
+	}
+}
+
+// TestWhatIsNoFaultIsNoFailure: an answer that came too late, and an allowance
+// that is used up. A refused sign-in is one.
+func TestWhatIsNoFaultIsNoFailure(t *testing.T) {
+	url, head := repo(t)
+	g := Git{Cache: t.TempDir(), URL: func(string) string { return url }}
+	run := func(body string, unwanted bool) (Result, *queue) {
+		q := &queue{due: map[string]int{landverdict.Claude: 2}, head: head, unwanted: unwanted}
+		return Run(context.Background(), q, g, setup(t, body, "")[:1]), q
+	}
+	limit := say(`{"type":"result","subtype":"success","is_error":true,"result":"You've hit your limit"}`)
+	refused := say(`{"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login"}`)
+	if res, q := run(say(claudeOK), true); res.Failed() || res.NotWanted != 2 || res.Reviewed != 0 || len(res.Problems) != 0 || q.due[landverdict.Claude] != 0 {
+		t.Errorf("not wanted any more: %+v", res)
+	}
+	if res, q := run(limit, false); res.Failed() || !slices.Equal(res.Waiting, []string{"Claude"}) || !slices.Equal(q.troubles, []string{landverdict.Allowance}) || q.due[landverdict.Claude] != 1 ||
+		!strings.Contains(res.Text(), "Claude's allowance is used up") {
+		t.Errorf("its allowance is used up: %+v, %s", res, res.Text())
+	}
+	if res, _ := run(limit, true); res.Failed() {
+		t.Errorf("both: %+v", res)
+	}
+	if res, _ := run(refused, false); !res.Failed() {
+		t.Errorf("control: a refused sign-in: %+v", res)
 	}
 }
