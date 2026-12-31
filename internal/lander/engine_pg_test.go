@@ -158,7 +158,7 @@ func (w *world) review(vendor string, v *lander.Verdict, why string) int {
 	w.t.Helper()
 	n := 0
 	for {
-		c, ok, err := w.pg.ClaimReview(w.ctx, vendor, w.now)
+		c, ok, err := w.pg.ClaimReview(w.ctx, w.eng.Cfg.Pair(), vendor, w.now)
 		if err != nil {
 			w.t.Fatal(err)
 		}
@@ -166,7 +166,7 @@ func (w *world) review(vendor string, v *lander.Verdict, why string) int {
 			return n
 		}
 		n++
-		if err := w.pg.FinishReview(w.ctx, c.ID, c.Lease, lander.Answer{Verdict: v, Why: why}, w.now); err != nil {
+		if err := w.pg.FinishReview(w.ctx, w.eng.Cfg.Pair(), c.ID, c.Lease, lander.Answer{Verdict: v, Why: why}, w.now); err != nil {
 			w.t.Fatal(err)
 		}
 	}
@@ -341,6 +341,41 @@ func TestUnclearTestsGoToTheOwnerInTheEnd(t *testing.T) {
 		w.gh.finishCI()
 	}
 	w.want(1, lander.Landed)
+}
+
+// TestARunMissingFromOneListIsWaitedFor: GitHub's list of runs may leave out,
+// for a moment, a run the Lander has seen. Its batch is not dropped for that,
+// and one whose run was never seen still is.
+func TestARunMissingFromOneListIsWaitedFor(t *testing.T) {
+	for _, seen := range []bool{true, false} {
+		t.Run(fmt.Sprintf("seen=%v", seen), func(t *testing.T) {
+			w := newWorld(t, lander.ModeOn)
+			w.ready(1)
+			w.tick()
+			b, run := w.active(), w.gh.batchRun()
+			run.unlisted = !seen
+			w.tick()
+			if got := w.active(); (got.RunID != 0) != seen {
+				t.Fatalf("control: the batch's run is %d", got.RunID)
+			}
+			run.unlisted = true
+			w.now = w.now.Add(40 * time.Minute)
+			w.tick()
+			if !seen {
+				if c := w.change(1); c.Unclear != 1 {
+					t.Fatalf("a run that never appeared was unclear %d times, want 1", c.Unclear)
+				}
+				return
+			}
+			if got := w.active(); got.ID != b.ID || w.change(1).Unclear != 0 {
+				t.Fatalf("batch %d was given up for batch %d", b.ID, got.ID)
+			}
+			run.unlisted = false
+			run.finish("success")
+			w.tick()
+			w.want(1, lander.Landed)
+		})
+	}
 }
 
 // TestOneBadOfThreeIsFoundAndTheOthersLand: a red batch of three is halved

@@ -178,9 +178,10 @@ var (
 )
 
 // PendingTimer reads TimerScript's answer: what will make the agent's CLI speak
-// again by itself, "" for nothing. A one-shot is pending until it is due; a
-// recurring task until the CLI drops it, or a deletion of it, by its id, that
-// the CLI answered it had done. A task whose id is not known is pending.
+// again by itself, "" for nothing. A one-shot is pending until it is due, and
+// never when it has no due time at all (31 February); a recurring task until the
+// CLI drops it, or a deletion of it, by its id, that the CLI answered it had
+// done. A task whose id is not known is pending.
 func PendingTimer(out string, now time.Time) (string, error) {
 	if len(out) >= maxTimerBytes {
 		return "", errors.New("podstate: too many timers to read")
@@ -256,9 +257,11 @@ func PendingTimer(out string, now time.Time) (string, error) {
 			until := c.at.Add(cronLife)
 			if c.in.Recurring != nil && !*c.in.Recurring {
 				if spec, err := cronspec.Parse(c.in.Cron); err == nil {
-					if next, ok := spec.Next(c.at.UTC()); ok {
-						until = next
+					next, ok := spec.Next(c.at.UTC())
+					if !ok {
+						continue // never due
 					}
+					until = next
 				}
 			}
 			if m := cronMade.FindStringSubmatch(answers[id]); m != nil && !dropped[m[1]].Before(c.at) {

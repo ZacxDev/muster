@@ -1219,9 +1219,24 @@ func TestAnInterruptedSleepThatIsCalledOffIsNotBegunAgainAtOnce(t *testing.T) {
 	if got := f.get(t, a.ID); got.AsleepAt != nil || got.Status != agents.StatusRunning {
 		t.Fatalf("it is %s, asleep %v; want it awake for a minute%s", got.Status, got.Asleep(), f.log.about(a))
 	}
-	f.srv.sleepAsked.wait(a.ID, time.Now().Add(-time.Second))
+	f.srv.sleepAsked = askAgain{} // as a minute later
 	f.srv.AgentSleepPass(f.sys)
 	if !f.get(t, a.ID).Asleep() {
 		t.Errorf("a minute later it does not sleep%s", f.log.about(a))
+	}
+}
+
+// TestAShorterWaitDoesNotReplaceALongerOne: files that could not be kept put an
+// agent off for longer than a sleep that was called off.
+func TestAShorterWaitDoesNotReplaceALongerOne(t *testing.T) {
+	var l askAgain
+	now := time.Now()
+	l.wait(1, now.Add(agentSleepKeepAgain))
+	l.wait(1, now.Add(agentSleepAskAgain))
+	if !l.waits(1, now.Add(2*agentSleepAskAgain)) {
+		t.Error("the shorter wait replaced the longer one")
+	}
+	if l.waits(1, now.Add(agentSleepKeepAgain)) {
+		t.Error("it waits past the longer one")
 	}
 }

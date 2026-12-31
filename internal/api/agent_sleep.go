@@ -960,13 +960,16 @@ type askAgain struct {
 	at map[int64]time.Time
 }
 
+// wait puts agent id off until then, never sooner than it is already.
 func (l *askAgain) wait(id int64, until time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.at == nil {
 		l.at = map[int64]time.Time{}
 	}
-	l.at[id] = until
+	if until.After(l.at[id]) {
+		l.at[id] = until
+	}
 }
 
 func (l *askAgain) waits(id int64, now time.Time) bool {
