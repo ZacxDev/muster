@@ -59,6 +59,7 @@ const (
 	AgentWakingNotice = "This agent was asleep. It is waking up and gets your message as soon as it is ready."
 	wakeGaveUpText    = "the agent did not wake up. It is still asleep: press Wake, then send this again."
 	wakeStoppedText   = "the agent was stopped before it got this message. Start it, then send this again."
+	wakeFailedText    = "the agent stopped with an error before it got this message. Start it again, then send this again."
 	wakeLostText      = "muster restarted while handing this over, so it may not have arrived. Look at the agent's next reply before you send it again."
 )
 
@@ -430,10 +431,15 @@ func (s *Server) deliverWaiting(ctx context.Context, id int64, list []agents.Wai
 	switch {
 	case a.AwaitsWake():
 		return
-	case a.Status == agents.StatusStopped:
-		// A person stopped it meanwhile.
+	case a.Status == agents.StatusStopped, a.Status == agents.StatusError:
+		// A person stopped it meanwhile, or it failed once it was up: nothing
+		// would send these any more, and they would keep it from ever sleeping.
+		why := wakeStoppedText
+		if a.Status == agents.StatusError {
+			why = wakeFailedText
+		}
 		for _, w := range list {
-			s.failWaiting(octx, st, a, w, wakeStoppedText)
+			s.failWaiting(octx, st, a, w, why)
 		}
 		return
 	case s.ext.Gateway == nil || agents.KickoffOwed(a) || !agentCanBeSent(s.liveStatus(octx, a)):

@@ -592,6 +592,27 @@ func TestAPersonsStopIsNotUndoneByAWake(t *testing.T) {
 	}
 }
 
+// TestAMessageDoesNotWaitForAFailedAgent: an agent that failed once it was up
+// takes no message, and one left waiting would keep it from ever sleeping: it
+// is said not to have arrived.
+func TestAMessageDoesNotWaitForAFailedAgent(t *testing.T) {
+	f := newSleepFixture(t)
+	a := f.agent(t, 3*time.Hour, nil, "")
+	f.srv.putToSleep(f.sys, a, "test")
+	f.pod.err = &agents.RuntimeError{Status: http.StatusServiceUnavailable, Type: "not_ready"}
+	f.say(t, a, "hello")
+	f.wake()
+	f.wake()
+	f.exec(t, `UPDATE agents SET status='error' WHERE id=$1`, a.ID)
+	f.wake()
+	if left, err := f.store.WaitingWakes(f.asOwner); err != nil || len(left) != 0 {
+		t.Fatalf("a message still waits for a failed agent: %+v %v", left, err)
+	}
+	if !strings.Contains(f.lastReply(t, a), wakeFailedText) {
+		t.Errorf("the chat does not say the message did not arrive: %q", f.lastReply(t, a))
+	}
+}
+
 // TestAWakeThatKeepsFailingIsGivenUp: five starts that fail leave the agent
 // asleep, holding no slot, and the message said not to have arrived.
 func TestAWakeThatKeepsFailingIsGivenUp(t *testing.T) {
