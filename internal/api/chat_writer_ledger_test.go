@@ -64,9 +64,10 @@ func TestEveryChatWriterIsClassified(t *testing.T) {
 		// The one owner-typed writer, and its replies.
 		`internal/api/agents.go (*Server).runEnteredTurn → AddChatMessage(role "user", TypedBy typedBy)`: chatOwnerTyped,
 		`internal/api/agents.go (*Server).runEnteredTurn → literal TypedBy: typedBy`:                     chatOwnerTyped,
-		// A turn's parts (its replies and tool rows): persistTurn's, and an
-		// officer chat lane's (officer_chat.go Turn), through one writer.
-		`internal/api/agents.go (*Server).storeTurnParts → AddChatMessage(role "assistant", TypedBy -)`: chatReply,
+		// A turn's parts (its replies and tool rows): persistTurn's, an officer
+		// chat lane's (officer_chat.go Turn) and a plugin message's delivery's
+		// (plugins Deliver), through one writer, in one transaction.
+		`internal/agents/turn_store.go StoreTurnParts → AddChatMessage(role "assistant", TypedBy -)`: chatReply,
 		// A turn typed in an opencode chat's Terminal, and its answer (terminal_turns.go).
 		`internal/api/terminal_turns.go (*Server).storeTerminalTurn → AddChatMessage(role "user", TypedBy -)`:      chatTerminalTyped,
 		`internal/api/terminal_turns.go (*Server).storeTerminalTurn → AddChatMessage(role "assistant", TypedBy -)`: chatReply,
@@ -85,9 +86,8 @@ func TestEveryChatWriterIsClassified(t *testing.T) {
 		// written by muster, typed by nobody.
 		`internal/api/call_invite.go (*Server).routeCallInvite → AddChatMessage(role "user", TypedBy -)`: chatAgentSent,
 		// Plugin messages: delivered as a turn, or handed to the chief without one.
-		`internal/plugins/deliver.go (*Deliverer).Deliver → AddChatMessage(role "user", TypedBy -)`:      chatPluginMessage,
-		`internal/plugins/deliver.go (*Deliverer).Deliver → AddChatMessage(role "assistant", TypedBy -)`: chatReply,
-		`internal/plugins/deliver.go (*Deliverer).Handed → AddChatMessage(role "user", TypedBy -)`:       chatPluginMessage,
+		`internal/plugins/deliver.go (*Deliverer).Deliver → AddChatMessage(role "user", TypedBy -)`: chatPluginMessage,
+		`internal/plugins/deliver.go (*Deliverer).Handed → AddChatMessage(role "user", TypedBy -)`:  chatPluginMessage,
 		// Task events.
 		`internal/api/task_routing.go (*Server).forwardToTaskAgent → AddChatMessage(role "user", TypedBy -)`: chatTaskEvent,
 		`internal/api/pr_closed.go (*Server).settleClosedPRMessage → AddChatMessage(role "user", TypedBy -)`: chatTaskEvent,

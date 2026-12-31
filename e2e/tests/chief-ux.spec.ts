@@ -1511,16 +1511,23 @@ for (const vp of [
       const card = pageLog(page).locator('[data-ask-card-row] [data-ask-card-id]').filter({ hasText: question });
       await expect(card, 'the ask is drawn in the chat').toHaveAttribute('data-ask-card', 'open', { timeout: 20_000 });
       const id = Number(await card.getAttribute('data-ask-card-id'));
-      // Where it was asked: before the chief's reply that followed the call.
-      const order = await page.evaluate(([id]) => {
-        const log = document.getElementById('chat-log')!;
-        const c = log.querySelector(`[data-ask-card-row="${id}"]`)!;
+      // Where it was asked: at its call, before the chief's reply that followed
+      // it. That is the STORED turn's drawing: while the turn runs the card
+      // waits in the slot at the chat's end, below what the turn has streamed
+      // (ui/turn_asks.go), and between the two it can be in neither place. So
+      // the final order itself is what is waited for.
+      const order = () => page.evaluate(([id]) => {
+        const log = document.getElementById('chat-log');
+        const c = log?.querySelector(`[data-ask-card-row="${id}"]`);
+        if (!log || !c) return 'the card is not drawn';
+        if (c.closest('[data-turn-asks]')) return "the card is in the slot at the chat's end";
         const said = Array.from(log.querySelectorAll('[data-bubble="assistant"]'))
           .filter((b) => (b.textContent || '').includes('ATTN-ASKED'))
-          .pop()!;
-        return !!(c.compareDocumentPosition(said) & Node.DOCUMENT_POSITION_FOLLOWING);
+          .pop();
+        if (!said) return 'the reply is not drawn';
+        return c.compareDocumentPosition(said) & Node.DOCUMENT_POSITION_FOLLOWING ? 'card, then reply' : 'reply, then card';
       }, [String(id)]);
-      expect(order, 'the card comes before the reply that followed the call').toBe(true);
+      await expect.poll(order, { timeout: 20_000, message: 'the card comes before the reply that followed the call' }).toBe('card, then reply');
 
       const option = card.locator('[data-ask-card-option]', { hasText: 'Next week' });
       expect((await option.boundingBox())!.height, 'an option is a 44px tap target').toBeGreaterThanOrEqual(44);
