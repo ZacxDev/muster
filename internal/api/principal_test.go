@@ -646,6 +646,8 @@ var routeVias = map[authz.Via][]string{
 		"GET /ui/nav/frame",
 		// The sidebar's Asks tab (nav_asks.go): requireSession.
 		"GET /ui/nav/asks",
+		// Its Pages tab (nav_pages.go): requireSession.
+		"GET /ui/nav/pages",
 		"GET /ui/agents/repos",
 		"GET /ui/agents/{id}/header",
 		"GET /ui/focus/history",

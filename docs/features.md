@@ -68,7 +68,7 @@ docker compose logs muster | grep -E 'dictation:|file attachments:|web push:'
 | [Android](#android) | the native app's passkeys and push | the app (early: does little yet) | off | 2–3 lines |
 | [Service token](#service-token) | another service writes to muster as the admin | a service that calls muster | off | 1 line |
 | [Usage ping](#usage-ping) | tells the project this install exists: once a day, a random id, the version, deploy mode, OS and banded counts | a database | **on** | 1 line to turn off |
-| [Update check](#update-check) | says in the menu's More when a newer muster is out, and lets an admin update it through an agent | nothing | **on** | 1 line to turn off |
+| [Update check](#update-check) | says in the menu's More how far behind the newest muster this one is, and lets an admin update it through an agent | nothing | **on** | 1 line to turn off |
 | [Error reports](#error-reports) | sends the server's errors, names and content removed, to an intake (the muster project's, or your own) | a database, and an intake's access key | off | 2 lines |
 | [Other settings](#other-settings) | timings, host icons | nothing | defaults | 1 line each |
 | [Chief](#chief) | a fleet agent: what each session is on, routing work to sessions; home opens its chat | one of your machines that may start agents; or the chief-container add-on, the connector key, a Claude subscription token or an OpenRouter key | on (each user chooses a machine) | nothing; or the add-on's `COMPOSE_FILE` line + 1 line + a credential |
@@ -979,9 +979,10 @@ is kept: [usage-ping.md](usage-ping.md).
 Every 6 hours, and once shortly after it starts, muster asks GitHub which
 release is the latest (one plain request to
 `https://github.com/ZacxDev/muster/releases/latest`; nothing about this
-install is sent). When a newer one is out, the sidebar's **More** says
-"Update available" with a link to what's new, and a dot on **More** shows it
-while More is shut. An admin also gets **Update with an agent**, which starts
+install is sent). When a newer one is out, the sidebar's **More** says how far
+behind this server is ("7 versions behind") with a link to what's new, and a
+dot on **More** shows it while More is shut; from 10 versions behind both turn
+into a warning. When there is none, More says "Up to date". An admin also gets **Update with an agent**, which starts
 Claude Code on one of their computers (or asks their chief) to update muster
 and check the result: [upgrading.md](upgrading.md). The running version is
 always shown at the foot of **More**, check on or off. **On by default.**

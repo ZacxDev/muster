@@ -8,21 +8,26 @@ import { openSidebarTab } from '../lib/nav';
 import { touchDrag } from '../lib/touch';
 
 // THE SIDEBAR'S TABS (internal/ui/nav_tabs.go), in a real browser against its
-// own server — the attention queue served, and one officer declared, so all
-// three tabs are drawn: Agents, Officers, Asks.
+// own server — the attention queue and shareable pages served, so all three
+// tabs are drawn: Agents, Asks, Pages — with one officer declared, whose
+// section is at the top of the Agents tab (nav_officers.go).
 //
-//   1. each tab shows its own list, and only that one; the Asks list is not
-//      read until its tab is first shown;
+//   1. each tab shows its own list, and only that one; the Asks and Pages
+//      lists are not read until their tab is first shown;
 //   2. the arrow keys, Home and End move between the tabs (the tabs
 //      component's keyboard contract);
-//   3. the chosen tab survives a reload; a remembered tab that is no longer
-//      drawn (its officer removed) falls back to Agents;
+//   3. the chosen tab survives a reload; a remembered tab that is not drawn
+//      ("officers", the tab there was before) falls back to Agents;
 //   4. an ask's row opens that ask's page, and an ask that opens brings the
 //      Asks tab's count up;
 //   5. on a phone: a sideways swipe on the lists moves to the next or previous
 //      tab, a vertical drag does not, and the drawer's close swipe still
 //      closes it — from the tab bar, and from the lists on the last tab
-//      (components.go's precedence).
+//      (components.go's precedence);
+//   6. the Officers section: its rows' arrival moves nothing, a tap shuts it
+//      and it stays shut across a reload, still saying what needs the owner;
+//      several agents stay on screen under it at 360x640; with no officer left
+//      there is no section.
 //
 // NEW FEATURE: at the base the sidebar has no tabs at all, so every test here
 // is red there.
@@ -32,12 +37,16 @@ const origin = `http://localhost:${sidebarTabsPort}`;
 const OFFICER = `e2e-tabs-officer-${stamp}:main`;
 const ASKER = `e2e-tabs-asker-${stamp}`;
 const QUESTION = 'Which changelog heading should the release use?';
+const PAGE = `E2E tabs page ${stamp}`;
 const LATER = 'Should the docs page say beta or preview?';
 let server: Running | undefined;
 const askIds: string[] = [];
+let pageId = '';
 
 const fix = (...args: string[]) =>
   execFileSync('go', ['run', './e2e/pluginfix', ...args], { cwd: repoRoot, env: { ...process.env, DATABASE_URL: dsn } }).toString().trim();
+const pagesFix = (...args: string[]) =>
+  execFileSync('go', ['run', './e2e/pagesfix', ...args], { cwd: repoRoot, env: { ...process.env, DATABASE_URL: dsn } }).toString().trim();
 
 async function declare(): Promise<void> {
   const r = await fetch(`${origin}/api/officers/declared`, {
@@ -56,6 +65,7 @@ test.use({ storageState: { cookies: [], origins: [] } });
 test.beforeAll(async () => {
   test.setTimeout(150_000);
   server = await startServer(versionA, sidebarTabsPort, {
+    MUSTER_PAGES: '1',
     MUSTER_AGENT_PROVISIONER: 'noop',
     MUSTER_AGENT_IMAGE_REPO: 'registry.example.test/runtime',
     MUSTER_AGENT_API_URL: 'http://muster.example.test:8105',
@@ -70,22 +80,24 @@ test.beforeAll(async () => {
   await declare();
   fix('agent', '1', ASKER, `e2e-tabs-asker-token-not-a-real-one-${stamp}`);
   askIds.push(fix('ask', '1', ASKER, QUESTION));
+  pageId = pagesFix('titled', '1', PAGE);
 });
 
 test.afterAll(async () => {
   for (const id of askIds) fix('rmask', '1', id);
   fix('rmagent', '1', ASKER);
+  pagesFix('titled-clear', '1', PAGE);
   if (server) await undeclare();
   await server?.stop();
 });
 
 const tab = (page: Page, key: string) => page.locator(`#sidebar-tabs-tab-${key}`);
 
-// asksReads records every GET of the Asks tab's list from now on.
-function asksReads(page: Page): string[] {
+// lazyReads records every GET of the Asks and Pages tabs' lists from now on.
+function lazyReads(page: Page): string[] {
   const seen: string[] = [];
   page.on('request', (r) => {
-    if (new URL(r.url()).pathname === '/ui/nav/asks') seen.push(r.url());
+    if (['/ui/nav/asks', '/ui/nav/pages'].includes(new URL(r.url()).pathname)) seen.push(r.url());
   });
   return seen;
 }
@@ -108,7 +120,7 @@ async function expectBarFits(page: Page, width: number) {
 // expectShown: key's tab is the selected one, its panel shown and every
 // other panel hidden.
 async function expectShown(page: Page, key: string) {
-  for (const k of ['agents', 'officers', 'asks']) {
+  for (const k of ['agents', 'asks', 'pages']) {
     await expect(tab(page, k)).toHaveAttribute('aria-selected', k === key ? 'true' : 'false');
     await expect(tab(page, k)).toHaveAttribute('tabindex', k === key ? '0' : '-1');
     if (k === key) await expect(page.locator(`#sidebar-tabs-panel-${k}`)).toBeVisible();
@@ -117,27 +129,36 @@ async function expectShown(page: Page, key: string) {
 }
 
 test.describe.serial('the sidebar tabs', () => {
-  test('desktop: each tab shows its list; the Asks list is read only once shown; the arrow keys move between tabs; the choice survives a reload', async ({ page }) => {
+  test('desktop: each tab shows its list; the Asks and Pages lists are read only once shown; the arrow keys move between tabs; the choice survives a reload', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await signIn(page, origin);
-    const reads = asksReads(page);
+    const reads = lazyReads(page);
     await page.goto(`${origin}/tasks`);
     await expect(page.locator('#sidebar-tabs')).toHaveAttribute('role', 'tablist');
-    await expect(page.locator('#sidebar-tabs [role="tab"]')).toHaveText([/^Agents/, /^Officers/, /^Asks/]);
+    await expect(page.locator('#sidebar-tabs [role="tab"]')).toHaveText([/^Agents/, /^Asks/, /^Pages/]);
     await expectShown(page, 'agents');
     await expect(page.locator(`#sidebar-agents-list a[data-nav-agent][href^="/agents/${ASKER}"]`)).toBeVisible();
     // The asker's open ask waits on the operator: the Agents tab counts it.
     await expect.poll(async () => Number(await page.locator('#sidebar-tab-count-agents').getAttribute('data-count'))).toBeGreaterThanOrEqual(1);
     await expect(page.locator('#sidebar-tab-count-agents')).toBeVisible();
     await page.waitForTimeout(500);
-    expect(reads, 'the Asks list is not read while its tab is not shown').toEqual([]);
+    expect(reads, 'the Asks and Pages lists are not read while their tabs are not shown').toEqual([]);
     // The bar fits the rail's 18rem with its counts drawn: 288px wide, nothing
     // scrolling sideways, every tab a 44px target.
     await expectBarFits(page, 288);
 
-    await openSidebarTab(page, 'officers');
-    await expectShown(page, 'officers');
     await expect(page.locator('#sidebar-officers-list a[data-nav-officer]').filter({ hasText: 'E2E tabs officer' })).toBeVisible();
+
+    const gotPages = page.waitForResponse((r) => new URL(r.url()).pathname === '/ui/nav/pages');
+    await openSidebarTab(page, 'pages');
+    await gotPages;
+    await expectShown(page, 'pages');
+    const pageRow = page.locator(`#sidebar-pages-list a[data-nav-page="${pageId}"]`);
+    await expect(pageRow).toContainText(PAGE);
+    await expect(pageRow).toHaveAttribute('href', `/pages/${pageId}/view`);
+    expect((await pageRow.boundingBox())!.height, "a page row's height").toBeGreaterThanOrEqual(44);
+    await expect(page.locator('#sidebar-pages')).toHaveText(/All pages/);
+    await expect(page.locator('#sidebar-pages')).toHaveAttribute('href', '/pages');
 
     const got = page.waitForResponse((r) => new URL(r.url()).pathname === '/ui/nav/asks');
     await openSidebarTab(page, 'asks');
@@ -154,24 +175,25 @@ test.describe.serial('the sidebar tabs', () => {
     await tab(page, 'agents').click();
     await expect(tab(page, 'agents')).toBeFocused();
     for (const [key, want] of [
-      ['ArrowRight', 'officers'],
       ['ArrowRight', 'asks'],
+      ['ArrowRight', 'pages'],
       ['ArrowRight', 'agents'],
-      ['ArrowLeft', 'asks'],
+      ['ArrowLeft', 'pages'],
       ['Home', 'agents'],
-      ['End', 'asks'],
-      ['ArrowLeft', 'officers'],
+      ['End', 'pages'],
+      ['ArrowLeft', 'asks'],
+      ['ArrowRight', 'pages'],
     ] as const) {
       await page.keyboard.press(key);
       await expect(tab(page, want), `${key} selects ${want}`).toBeFocused();
       await expectShown(page, want);
     }
 
-    // The choice is remembered across a reload (Officers is the last one
-    // chosen above).
+    // The choice is remembered across a reload (Pages is the last one chosen
+    // above), and its list loads though nobody taps the tab.
     await page.reload();
-    await expectShown(page, 'officers');
-    await expect(page.locator('#sidebar-officers-list a[data-nav-officer]').first()).toBeVisible();
+    await expectShown(page, 'pages');
+    await expect(pageRow).toBeVisible();
   });
 
   test('desktop: an ask row opens its ask; an ask that opens brings the Asks count up', async ({ page }) => {
@@ -222,7 +244,7 @@ test.describe.serial('the sidebar tabs', () => {
 
     // Sideways on the lists: next tab, then back — the drawer stays open.
     await touchDrag(page, right, left);
-    await expectShown(page, 'officers');
+    await expectShown(page, 'asks');
     await expect(page.locator('#sidebar-root'), 'a tab swipe does not close the drawer').toHaveAttribute('data-open', 'true');
     await touchDrag(page, left, right);
     await expectShown(page, 'agents');
@@ -236,10 +258,10 @@ test.describe.serial('the sidebar tabs', () => {
     // On the LAST tab a left swipe on the lists has no tab to go to: it is the
     // close swipe, and the tab stays.
     await open();
-    await openSidebarTab(page, 'asks');
+    await openSidebarTab(page, 'pages');
     await touchDrag(page, right, left);
     await expect(page.locator('#sidebar-root'), 'on the last tab the swipe closes the drawer').toHaveAttribute('data-open', 'false');
-    await expect(tab(page, 'asks')).toHaveAttribute('aria-selected', 'true');
+    await expect(tab(page, 'pages')).toHaveAttribute('aria-selected', 'true');
   });
 
   test('phone at 360px: the tab bar fits the drawer (85vw) with its counts', async ({ page }) => {
@@ -267,32 +289,81 @@ test.describe.serial('the sidebar tabs', () => {
     await signIn(page, origin);
     await page.goto(`${origin}/tasks`);
     await expectShown(page, 'agents');
-    await openSidebarTab(page, 'officers');
-    await expectShown(page, 'officers');
-    await tab(page, 'officers').focus();
-    await page.keyboard.press('ArrowRight');
+    await openSidebarTab(page, 'asks');
     await expectShown(page, 'asks');
+    await tab(page, 'asks').focus();
+    await page.keyboard.press('ArrowRight');
+    await expectShown(page, 'pages');
+    // The Officers section still shuts and opens; that is not remembered.
+    await openSidebarTab(page, 'agents');
+    await page.locator('#sidebar-officers-toggle').click();
+    await expect(page.locator('#sidebar-officers-panel')).toBeHidden();
     await page.reload();
     await expectShown(page, 'agents');
+    await expect(page.locator('#sidebar-officers-panel')).toBeVisible();
   });
 
-  test('a remembered tab that is no longer drawn falls back to Agents', async ({ page }) => {
+  test("the Officers section: its rows' arrival moves nothing; shut, it stays shut across a reload; several agents stay under it", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 640 });
+    await signIn(page, origin);
+    // An agent's own page draws the lists with their load, not with the page.
+    // The load is held, so the section is measured before its rows and after.
+    let release!: () => void;
+    const held = new Promise<void>((r) => (release = r));
+    await page.route((u) => u.pathname === '/ui/nav/agents', async (route) => {
+      await held;
+      await route.continue();
+    });
+    await page.goto(`${origin}/agents/${ASKER}`);
+    const rows = page.locator('#sidebar-officers-list a[data-nav-officer]');
+    const top = () => page.locator('#sidebar-agents').evaluate((e) => e.getBoundingClientRect().top);
+    await expect(page.locator('#sidebar-officers-list [data-nav-officers-pending]')).toBeVisible();
+    const before = await top();
+    release();
+    await expect(rows.first()).toBeVisible();
+    expect(await top(), 'the agent list moved when the officers arrived').toBe(before);
+
+    // Never more than half of the panel, and the agents' own box below it.
+    const boxes = await page.evaluate(() => ['sidebar-tabs-panel-agents', 'sidebar-officers-section', 'sidebar-agents'].map((id) => document.getElementById(id)!.getBoundingClientRect().height));
+    expect(boxes[1], `panel ${boxes[0]}, officers ${boxes[1]}, agents ${boxes[2]}`).toBeLessThanOrEqual(boxes[0] / 2 + 1);
+    expect(boxes[2], 'the agents have room for four rows').toBeGreaterThanOrEqual(4 * 46);
+
+    const toggle = page.locator('#sidebar-officers-toggle');
+    await toggle.click();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(rows.first()).toBeHidden();
+    await page.reload();
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.locator('#sidebar-officers-panel')).toBeHidden();
+    await toggle.focus();
+    await page.keyboard.press('Enter');
+    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    await expect(rows.first()).toBeVisible();
+    await page.locator('#sidebar-officers-all').click();
+    await expect(page).toHaveURL(`${origin}/officers`);
+  });
+
+  test('a remembered Officers tab falls back to Agents; with no officer left there is no section', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await signIn(page, origin);
+    // What a browser holds that last chose the tab there was before.
+    await page.evaluate(() => localStorage.setItem('muster:tabs:sidebar', 'officers'));
     await page.goto(`${origin}/tasks`);
-    await openSidebarTab(page, 'officers');
-    expect(await page.evaluate(() => localStorage.getItem('muster:tabs:sidebar')), 'the choice is stored').toBe('officers');
-    // The viewer's one officer is removed: the Officers tab is no longer drawn.
+    await expectShown(page, 'agents');
+    await expect(page.locator('#sidebar-officers-section')).toBeVisible();
+    // The officer goes while this page is open: its section goes with the
+    // list's next refresh.
     await undeclare();
     await expect
       .poll(async () => {
-        await page.reload();
-        return page.locator('#sidebar-tabs-tab-officers').count();
-      }, { timeout: 20_000, message: 'the Officers tab is gone once no officer is left' })
-      .toBe(0);
-    await expect(page.locator('#sidebar-tabs [role="tab"]')).toHaveText([/^Agents/, /^Asks/]);
-    await expect(tab(page, 'agents')).toHaveAttribute('aria-selected', 'true');
-    await expect(page.locator('#sidebar-tabs-panel-agents')).toBeVisible();
+        await page.evaluate(() => (window as any).htmx.trigger(document.body, 'agents:changed'));
+        return page.locator('#sidebar-officers-section').isVisible();
+      }, { timeout: 20_000, message: 'the section goes once no officer is left' })
+      .toBe(false);
+    await page.reload();
+    await expectShown(page, 'agents');
+    await expect(page.locator('#sidebar-officers-section')).toHaveCount(0);
+    await expect(page.locator('#sidebar-tabs [role="tab"]')).toHaveText([/^Agents/, /^Asks/, /^Pages/]);
     await expect(page.locator('#sidebar-agents-list a[data-nav-agent]').first()).toBeVisible();
     // Put it back for afterAll's tidy-up to remove.
     await declare();

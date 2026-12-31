@@ -373,6 +373,9 @@ var isolationClasses = map[string]routeClass{
 	// The sidebar's Asks tab: the caller's own open asks, the Asks page's
 	// read and visibility (asksCounted, nav_asks.go), naming no object.
 	"GET /ui/nav/asks": classList,
+	// Its Pages tab: the Pages list's own read (nav_pages.go), naming no
+	// object; owner isolation is TestTheSidebarsPagesAreTheViewersOwn's.
+	"GET /ui/nav/pages": classList,
 	// The palette's server search (palette.go): a session route naming no
 	// object — its live set is the caller's own entries; owner isolation is
 	// pinned by TestThePaletteServerSearchIsOwnerScoped and focus's

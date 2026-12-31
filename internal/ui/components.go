@@ -1065,10 +1065,10 @@ func sidebarRoot(activeTab, currentTab string, hasPanels bool, feat Features, ov
 				),
 			),
 			// The panel's flex-1 middle: the sidebar's lists under their tabs —
-			// Agents (nav_agents.go: like a chat app's channels, the chief, then
-			// whoever waits on the operator, then the rest by recency), Officers
-			// and Asks — or the Agents list alone when it is the only one in use
-			// (nav_tabs.go).
+			// Agents (the officers, then nav_agents.go's list: like a chat app's
+			// channels, the chief, then whoever waits on the operator, then the
+			// rest by recency), Asks and Pages — or Agents alone when it is the
+			// only one in use (nav_tabs.go).
 			navMiddle(overlay, feat, activeTab, currentTab),
 			// Section links (inside More, nav_agents.go's navMore): plain <a href>
 			// links, deliberately carrying NO ARIA role at all.
@@ -1114,7 +1114,8 @@ func sidebarRoot(activeTab, currentTab string, hasPanels bool, feat Features, ov
 			//
 			// 🔴 THE PAGES ARE IN ONE COLLAPSED "More" AT THE BOTTOM (operator
 			// decision), the install button and the account links with them. The
-			// Asks page left it for the Asks tab (nav_tabs.go), its count with it.
+			// Asks and Pages pages left it for the tabs of their name
+			// (nav_tabs.go), the Asks count with them.
 			//
 			// 🔴 THE LINKS ARE THE NAV LIST'S (nav_pages.go), visibleTabs's tabs
 			// first: the palette searches the same list, so a page drawn here
@@ -1128,8 +1129,9 @@ func sidebarRoot(activeTab, currentTab string, hasPanels bool, feat Features, ov
 				// rule: how-to-enable details are an admin's), so theirs is
 				// simply not drawn. A hint, not a page: not in the list.
 				g.If(!feat.Connectors && feat.Setup, featureOffNavLink("sidebar-connectors-off", features.Connectors, features.ConnectorsName, "🔌")),
-				// The standalone pages — Pages (page_card.go), Officers
-				// (internal/api officers_pages.go); Asks is the Asks tab's —
+				// The standalone pages — Officers (internal/api
+				// officers_pages.go), the Work report; Asks and Pages are their
+				// tabs' —
 				// then the app tabs (app_page.go): the owner's live app
 				// plugins, after every built-in section link, oldest first.
 				navPageLinks(navPagesOf(pages, navLink, navApp), activeTab, currentTab, hasPanels),

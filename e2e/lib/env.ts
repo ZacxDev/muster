@@ -744,8 +744,8 @@ export const hostJoinPort = port + 660;
 // tests/officer-page-scroll.spec.ts: a touch drag scrolls an officer's page
 // on every tab — its own server, plugins on (+680: clear of the blocks above).
 export const officerPageScrollPort = port + 680;
-// tests/sidebar-tabs.spec.ts: the sidebar's Agents, Officers and Asks tabs —
-// its own server (an officer declared, so all three are drawn, and the connect
+// tests/sidebar-tabs.spec.ts: the sidebar's Agents, Asks and Pages tabs —
+// its own server (pages on, an officer declared for its section, and the connect
 // listener a pod officer needs): +685 and +686, clear of the blocks above and of
 // officerPageScrollPort's +680.
 export const sidebarTabsPort = port + 685;

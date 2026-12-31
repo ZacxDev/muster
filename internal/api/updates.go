@@ -32,7 +32,8 @@ import (
 //   - Every signed-in person sees the running version at the foot of the
 //     sidebar's More (ui navVersionFoot), linking to its release notes, and —
 //     when the update check (internal/updatecheck) has found a newer release
-//     — "Update available" with a link to what's new, and a dot on More.
+//     — how far behind this one is ("7 versions behind"), with a link to
+//     what's new, and a dot on More; "Up to date" when a check found none.
 //   - Only an ADMIN sees the action: "Update with an agent", the page at
 //     ui.UpdatePagePath. A running server cannot safely replace itself in
 //     most deploy modes, so muster asks an agent to do it, then to check it:
@@ -54,9 +55,10 @@ import (
 // ---------------------------------------------------------------------------
 
 // UpdateSource is the update check (*updatecheck.Checker): the newest
-// release it has found, "" before it has found one.
+// release it has found, "" before it has found one, and when it last did.
 type UpdateSource interface {
 	Latest() string
+	CheckedAt() time.Time
 }
 
 // UseUpdates wires the update check. Without it muster shows its own version
@@ -77,6 +79,23 @@ func (s *Server) newerRelease() string {
 		return l
 	}
 	return ""
+}
+
+// upToDateFor is how long a successful check vouches for "Up to date": four of
+// the check's intervals, so one failed check does not take the words away and
+// a server that lost its way to GitHub stops claiming it within a day.
+const upToDateFor = 4 * updatecheck.Interval
+
+// upToDate is whether a check succeeded within upToDateFor and found no
+// release newer than this one. False for a build that is no release ("dev"):
+// there is nothing to compare.
+func (s *Server) upToDate() bool {
+	if s.updates == nil || s.newerRelease() != "" {
+		return false
+	}
+	_, isRelease := updatecheck.Parse(s.version())
+	at := s.updates.CheckedAt()
+	return isRelease && s.updates.Latest() != "" && !at.IsZero() && s.now().Sub(at) < upToDateFor
 }
 
 // olderMirrors is the viewer's CONNECTED hosts whose muster-mirror is older
@@ -111,11 +130,12 @@ func (s *Server) olderMirrors(ctx context.Context) []mirror.HostView {
 }
 
 // updateFeatures fills f's version fields for the request's viewer: the
-// version for everyone, the newer release and the older-mirror count for
-// everyone, the action for an admin (authz.IsAdmin, the route's own role).
+// version for everyone, the newer release (or that there is none) and the
+// older-mirror count for everyone, the action for an admin (authz.IsAdmin, the route's own role).
 func (s *Server) updateFeatures(ctx context.Context, f *ui.Features) {
 	f.Version = s.version()
 	f.UpdateLatest = s.newerRelease()
+	f.UpToDate = s.upToDate()
 	f.UpdateAction = f.UpdateLatest != "" && authz.IsAdmin(ctx)
 	f.OldMirrors = len(s.olderMirrors(ctx))
 }

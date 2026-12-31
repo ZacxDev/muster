@@ -2,6 +2,7 @@ package ui
 
 import (
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,15 +16,22 @@ import (
 // its header (the server switcher, search, close) and the collapsed "More" at
 // its foot — is three lists, one at a time, under a tab bar:
 //
-//   - Agents: the agent list (nav_agents.go), with no officer in it;
-//   - Officers: one row per officer (nav_officers.go), a waiting one marked;
+//   - Agents: the Officers section (nav_officers.go: one row per officer, a
+//     waiting one marked) and, under it, the agent list (nav_agents.go), with
+//     no officer in it;
 //   - Asks: the open asks, compact, each opening its ask, and "All asks" at
-//     the foot (the Asks page). The Asks link left "More" for it.
+//     the foot (the Asks page). The Asks link left "More" for it;
+//   - Pages: the viewer's newest pages (nav_pages_tab.go), each opening its
+//     page, and "All pages" at the foot (the Pages page). The Pages link left
+//     "More" for it.
+//
+// Officers had a tab of their own before; Pages took its place, because three
+// tabs are what the bar's width holds.
 //
 // 🔴 A TAB NOT IN USE IS NOT DRAWN (NavTabKeys): Asks without the attention
-// queue (Features.Attention), Officers without officers (Features.Officers) or
-// when the viewer can see none (Features.OfficerRows). With one tab left there
-// is NO tab bar at all: the Agents list is drawn as it always was, head and
+// queue (Features.Attention), Pages without shareable pages (Features.Pages).
+// With one tab left there is NO tab bar at all: the Agents list (and the
+// Officers section, when there is one) is drawn as it always was, head and
 // all, and no tab script is loaded (TestTheSidebarsTabsAreTheFeaturesInUse).
 //
 // 🔴 IT IS THE APP'S ONE TABS COMPONENT (tabs.go's Tabs), NOT A NEW ONE: a real
@@ -35,36 +43,44 @@ import (
 // THE CHOICE IS REMEMBERED PER BROWSER (tabs.go's "muster:tabs:" + navTabsKey,
 // every storage access in try/catch, so storage that throws leaves the first
 // tab). The server always draws Agents selected; the script restores a stored
-// tab only when that tab is drawn, so a remembered tab that is now hidden
-// (its feature turned off) falls back to Agents with nothing to clean up.
+// tab only when that tab is drawn, so a remembered tab that is not drawn — its
+// feature turned off, or "officers", the tab that is gone — falls back to
+// Agents with nothing to clean up.
 //
 // THE COUNTS ON THE TABS, each hidden at zero, each kept live by what already
 // refreshes its list:
 //
-//   - Agents: its rows waiting on the operator; Officers: its officers marked
-//     waiting. Both come from the ONE build the Agents list is drawn from
-//     (navBuild), so a count and its list cannot disagree — drawn with the
-//     page (Features.NavFirst), then with every refresh of the list's partial
-//     (NavAgentsPath), out of band (navListsOOB).
+//   - Agents: its rows waiting on the operator AND what its Officers section
+//     says waits (navLists.waiting), so a waiting officer shows on the tab
+//     whether the section is open or shut. It comes from the ONE build the
+//     lists are drawn from (navBuild), so a count and its list cannot
+//     disagree — drawn with the page (Features.NavFirst), then with every
+//     refresh of the list's partial (NavAgentsPath), out of band
+//     (navListsOOB).
 //   - Asks: THE ONE OPEN COUNT (internal/api asks_count.go), the slot that
 //     sat on More's header before (attentionBadgeSlot), moved to the tab: the
 //     same route, the same triggers.
+//   - Pages: none. A page waits on nobody; a share link that waits for an
+//     approval is an ask, and counted there.
 //
 // 🔴 WHEN EACH LIST LOADS — NO READ IS ADDED IN FRONT OF A PAGE'S FIRST BYTE:
 //
-//   - Agents and Officers: ONE request, the one the Agents list always made
-//     (navAgentsTrigger: only while the rail or the drawer can be seen). Its
-//     answer fills the Agents tab and, out of band, the Officers tab — so the
-//     Officers list loads with the Agents list's own refresh, shown or not:
-//     its roster is read by that request anyway (internal/api navListExtras),
-//     and a second request for it would read the same entries again. A page
-//     that draws the lists from its own build (Features.NavFirst) draws both.
-//   - Asks: its OWN request (NavAsksPath), made only once its tab is shown and
-//     the sidebar can be seen (navAsksTrigger) — on load when it is the tab
-//     restored, else when it is first chosen — then refreshed on the queue's
-//     events while it stays shown. A sidebar whose Asks tab is never opened
-//     never reads the asks list: it is a read of the hub and the queue that
-//     no other part of the sidebar needs.
+//   - Agents and the Officers section: ONE request, the one the Agents list
+//     always made (navAgentsTrigger: only while the rail or the drawer can be
+//     seen). Its answer fills the Agents list and, out of band, the section:
+//     its roster is read by that request anyway (internal/api navListExtras).
+//     A page that draws the lists from its own build (Features.NavFirst) draws
+//     both.
+//   - Asks and Pages: each its OWN request (NavAsksPath, NavPagesTabPath),
+//     made only once its tab is shown and the sidebar can be seen
+//     (navTabListTrigger) — on load when it is the tab restored, else when it
+//     is first chosen — then refreshed while it stays shown. A sidebar whose
+//     tab is never opened never reads that list.
+//
+// 🔴 OLD DOCUMENTS (NavDrawn): a page drawn before the Officers tab went keeps
+// asking with "officers" among its tabs until it is reloaded. It is answered
+// as it always was — the Officers list and both counts, the officers not in
+// the Agents count — and never with a part it has no element for.
 //
 // 🔴 THE SWIPE: on a phone a sideways swipe inside the tab panels moves to the
 // next or previous tab (tab_swipe.go, the app's one tab swipe, locked to an
@@ -77,10 +93,11 @@ import (
 //
 // 🔴 LAYOUT: the tab bar is a fixed-height row drawn with the sidebar, and the
 // panels share the flex-1 middle the list had — so rows arriving in any panel
-// move nothing (e2e/tests/cls.spec.ts). Every tab is a 44px target, and the
-// three labels with their counts fit the rail's 18rem (w-72) and a phone's
-// 85vw at 360px: the tabs share the bar's width equally with tighter padding
-// than a page's tabs (navTabBarClass).
+// move nothing (e2e/tests/cls.spec.ts); the Officers section reserves its
+// rows' height before they arrive (navOfficersPending). Every tab is a 44px
+// target, and the three labels with their counts fit the rail's 18rem (w-72)
+// and a phone's 85vw at 360px: the tabs share the bar's width equally with
+// tighter padding than a page's tabs (navTabBarClass).
 
 // NavTabsID names the sidebar's tablist: its tabs are NavTabsID+"-tab-<key>",
 // its panels NavTabsID+"-panel-<key>" (tabs.go).
@@ -92,22 +109,23 @@ const navTabsKey = "sidebar"
 
 // The sidebar's tabs, in their order.
 const (
-	NavTabAgents   = "agents"
-	NavTabOfficers = "officers"
-	NavTabAsks     = "asks"
+	NavTabAgents = "agents"
+	NavTabAsks   = "asks"
+	NavTabPages  = "pages"
 )
+
+// NavTabOfficersOld is the tab officers had before they became a section of
+// the Agents tab. Nothing draws it; a document drawn before still names it
+// (NavDrawn).
+const NavTabOfficersOld = "officers"
+
+// navOfficersPart is what a sidebar that drew the Officers SECTION adds to its
+// NavTabsParam: not a tab, and never the old tab's key, so the partial can
+// tell the two documents apart.
+const navOfficersPart = "officers-section"
 
 // NavTabsAreaID is the panels' swipe area (TabSwipeAttr).
 const NavTabsAreaID = "sidebar-tabs-area"
-
-// NavOfficersListID is the Officers tab's list: filled from the page's build
-// or, out of band, by the Agents list's partial (navListsOOB).
-const NavOfficersListID = "sidebar-officers-list"
-
-// NavOfficersPanelID is the Officers tab's scroll box around that list. Not
-// "sidebar-officers": that is the Officers link's id (nav_pages.go), and both
-// are on every page that draws the tab.
-const NavOfficersPanelID = "sidebar-officers-panel"
 
 // NavAsksListID is the Asks tab's list, which its partial (NavAsksPath) fills.
 const NavAsksListID = "sidebar-asks-list"
@@ -116,74 +134,90 @@ const NavAsksListID = "sidebar-asks-list"
 const NavAsksPath = "/ui/nav/asks"
 
 // NavTabKeys is the sidebar's tabs, in order, for a server that serves the
-// attention queue (attention) and a viewer who can see an officer (officers).
-// 🔴 THE ONE RULE for which tabs exist: the sidebar draws these, and the
-// Agents list's partial (internal/api handleNavAgents) sends the other tabs'
-// parts out of band only to a sidebar that has them.
-func NavTabKeys(attention, officers bool) []string {
+// attention queue (attention) and shareable pages (pages). 🔴 THE ONE RULE for
+// which tabs exist.
+func NavTabKeys(attention, pages bool) []string {
 	keys := []string{NavTabAgents}
-	if officers {
-		keys = append(keys, NavTabOfficers)
-	}
 	if attention {
 		keys = append(keys, NavTabAsks)
+	}
+	if pages {
+		keys = append(keys, NavTabPages)
 	}
 	return keys
 }
 
-// NavTabsParam is the query parameter the Agents list's request names the
-// tabs its sidebar drew by (hx-vals on the list, navTabsVals): a
-// comma-separated list of tab keys.
+// NavTabsParam is the query parameter the Agents list's request names what
+// its sidebar drew by (hx-vals on the list, navTabsVals): a comma-separated
+// list of tab keys, and navOfficersPart.
 const NavTabsParam = "tabs"
 
-// navTabsVals is the Agents list's hx-vals for the drawn tabs keys.
-func navTabsVals(keys []string) string {
-	return `{"` + NavTabsParam + `":"` + strings.Join(keys, ",") + `"}`
+// NavDrawn is what a sidebar drew: its tabs, and where its officers are. The
+// Agents list's partial is built for it (RenderNavAgentsWithOfficers).
+type NavDrawn struct {
+	// Tabs are the drawn tabs' keys, in order, Agents always first. An old
+	// document's hold NavTabOfficersOld.
+	Tabs []string
+	// Officers: it drew the Officers section.
+	Officers bool
 }
 
-// NavDrawnTabs reads a NavTabsParam value back into the tabs a sidebar drew,
-// in their order, known keys only — Agents always among them. ok is false
-// for an absent value (a request from no sidebar, or a document drawn before
-// the parameter): the caller then takes the server's own set (NavTabKeys).
-func NavDrawnTabs(v string) (keys []string, ok bool) {
+// oldOfficersTab is whether the sidebar is an old document's, with an
+// Officers tab.
+func (d NavDrawn) oldOfficersTab() bool { return slices.Contains(d.Tabs, NavTabOfficersOld) }
+
+// navTabsVals is the Agents list's hx-vals for a sidebar that drew d.
+func navTabsVals(d NavDrawn) string {
+	parts := slices.Clone(d.Tabs)
+	if d.Officers {
+		parts = append(parts, navOfficersPart)
+	}
+	return `{"` + NavTabsParam + `":"` + strings.Join(parts, ",") + `"}`
+}
+
+// NavDrawnTabs reads a NavTabsParam value back into what a sidebar drew:
+// known names only, Agents always among the tabs. ok is false for an absent
+// value (a request from no sidebar): the caller then takes the server's own
+// set (NavTabKeys).
+func NavDrawnTabs(v string) (d NavDrawn, ok bool) {
 	if strings.TrimSpace(v) == "" {
-		return nil, false
+		return NavDrawn{}, false
 	}
 	seen := map[string]bool{}
 	for _, k := range strings.Split(v, ",") {
 		seen[strings.TrimSpace(k)] = true
 	}
-	keys = []string{NavTabAgents}
-	for _, k := range []string{NavTabOfficers, NavTabAsks} {
+	d.Tabs = []string{NavTabAgents}
+	for _, k := range []string{NavTabOfficersOld, NavTabAsks, NavTabPages} {
 		if seen[k] {
-			keys = append(keys, k)
+			d.Tabs = append(d.Tabs, k)
 		}
 	}
-	return keys, true
+	d.Officers = seen[navOfficersPart] && !seen[NavTabOfficersOld]
+	return d, true
 }
 
-// navDrawnOfficers is officers when the drawn tabs hold an Officers tab, else
-// none — so with no Officers tab every officer instance stays an Agents row
-// (RenderNavAgentsWithOfficers' header). The ONE rule the page's first build
-// (navMiddle) and the partial (RenderNavAgentsWithOfficers) take it by.
-func navDrawnOfficers(drawn []string, officers []NavOfficer) []NavOfficer {
-	for _, k := range drawn {
-		if k == NavTabOfficers {
-			return officers
-		}
+// drawnOfficers is officers when the sidebar has a place for their rows (the
+// section, or an old document's tab), else none — so without one every
+// officer instance stays an Agents row (RenderNavAgentsWithOfficers' header).
+// The ONE rule the page's first build (navMiddle) and the partial take it by.
+func (d NavDrawn) drawnOfficers(officers []NavOfficer) []NavOfficer {
+	if d.Officers || d.oldOfficersTab() {
+		return officers
 	}
 	return nil
 }
 
-// navTabKeys is NavTabKeys for a document's features.
-func navTabKeys(feat Features) []string {
-	return NavTabKeys(feat.Attention, feat.Officers && feat.OfficerRows)
+// navDrawn is what a document with these features draws.
+func navDrawn(feat Features) NavDrawn {
+	return NavDrawn{Tabs: NavTabKeys(feat.Attention, feat.Pages), Officers: feat.Officers && feat.OfficerRows}
 }
 
 // navTabPanelID is tab key's panel (tabs.go's id scheme).
 func navTabPanelID(key string) string { return NavTabsID + "-panel-" + key }
 
-// navTabCountID is the Agents or Officers tab's count element.
+// navTabCountID is the Agents tab's count element (and, on an old document, the
+// Officers tab's).
 func navTabCountID(key string) string { return "sidebar-tab-count-" + key }
 
 // navTabBarClass is the tab bar's row: fixed height (the tabs' 44px and the
@@ -194,36 +228,38 @@ func navTabCountID(key string) string { return "sidebar-tab-count-" + key }
 // descendant variant reaches exactly them.
 const navTabBarClass = "flex shrink-0 border-b border-line px-1 [&_button]:flex-1 [&_button]:justify-center [&_button]:px-1.5"
 
-// navMiddle is the sidebar's middle: the Agents list alone when it is the only
+// navMiddle is the sidebar's middle: the Agents panel alone when it is the only
 // tab, else the tab bar over the lists' panels. activeTab and currentTab are
-// sidebarIn's (the "All asks" link is the Asks page's nav entry).
+// sidebarIn's (the "All asks" and "All pages" links are those pages' nav
+// entries).
 func navMiddle(overlay bool, feat Features, activeTab, currentTab string) g.Node {
-	keys := navTabKeys(feat)
+	d := navDrawn(feat)
 	var built *navLists
 	if first := feat.NavFirst; first != nil {
-		b := navBuild(first.List, first.Mirrors, navDrawnOfficers(keys, first.Officers), first.CurrentURL, first.Now)
+		b := navBuild(first.List, first.Mirrors, d.drawnOfficers(first.Officers), first.CurrentURL, first.Now)
 		built = &b
 	}
-	if len(keys) < 2 {
-		return navAgentsSlot(overlay, feat, built, keys)
+	if len(d.Tabs) < 2 {
+		if !d.Officers {
+			return navAgentsSlot(overlay, feat, built, d)
+		}
+		// The section over the list, in the middle's own box: what the
+		// section's share of the height is measured against.
+		return Div(Class("flex min-h-0 flex-1 flex-col"), navAgentsPanel(overlay, feat, built, d))
 	}
 	var tabs []Tab
-	for _, k := range keys {
+	for _, k := range d.Tabs {
 		switch k {
 		case NavTabAgents:
 			n := 0
 			if built != nil {
-				n = built.agentsWaiting
+				n = built.waiting()
 			}
-			tabs = append(tabs, Tab{ID: k, Label: "Agents", Count: navTabCount(k, n, false), Panel: navAgentsSlot(overlay, feat, built, keys)})
-		case NavTabOfficers:
-			n := 0
-			if built != nil {
-				n = built.officersWaiting
-			}
-			tabs = append(tabs, Tab{ID: k, Label: "Officers", Count: navTabCount(k, n, false), Panel: navOfficersSlot(built)})
+			tabs = append(tabs, Tab{ID: k, Label: "Agents", Count: navTabCount(k, n, false), Panel: navAgentsPanel(overlay, feat, built, d)})
 		case NavTabAsks:
 			tabs = append(tabs, Tab{ID: k, Label: "Asks", Count: attentionBadgeSlotIn("ml-1 inline-flex"), Panel: navAsksSlot(overlay, feat, activeTab, currentTab)})
+		case NavTabPages:
+			tabs = append(tabs, Tab{ID: k, Label: "Pages", Panel: navPagesSlot(overlay, feat, activeTab, currentTab)})
 		}
 	}
 	set := Tabs(NavTabsID, navTabsKey, "Sidebar lists", tabs...)
@@ -235,10 +271,19 @@ func navMiddle(overlay bool, feat Features, activeTab, currentTab string) g.Node
 	}
 }
 
-// navTabCount is the Agents or Officers tab's count: n, hidden at zero, its
-// words for a screen reader ("2 waiting on you"). oob marks it for an
-// out-of-band swap (navListsOOB). It carries no htmx wiring: the Agents list's
-// partial replaces it whole.
+// navAgentsPanel is the Agents tab's content: the Officers section, when the
+// viewer can see an officer, then the agent list's own scroll box beside it.
+func navAgentsPanel(overlay bool, feat Features, built *navLists, d NavDrawn) g.Node {
+	if !d.Officers {
+		return navAgentsSlot(overlay, feat, built, d)
+	}
+	return g.Group{navOfficersSection(built, feat.OfficerCount), navAgentsSlot(overlay, feat, built, d)}
+}
+
+// navTabCount is a tab's count: n, hidden at zero, its words for a screen
+// reader ("2 waiting on you"). oob marks it for an out-of-band swap
+// (navListsOOB). It carries no htmx wiring: the Agents list's partial replaces
+// it whole.
 func navTabCount(key string, n int, oob bool) g.Node {
 	c := strconv.Itoa(n)
 	shown := c
@@ -258,70 +303,71 @@ func navTabCount(key string, n int, oob bool) g.Node {
 }
 
 // navListsOOB is what the Agents list's partial adds for a sidebar that drew
-// tabs keys (NavDrawnTabs): the Agents count, and with an Officers tab its
-// list and count — each swapped by id, out of band, so the one request refreshes them
-// all. Nothing for a sidebar with no tab bar: there is nothing to fill, and an
-// out-of-band part with no element to land in is an htmx error.
-func navListsOOB(b navLists, keys []string) g.Node {
-	if len(keys) < 2 {
-		return nil
-	}
-	out := g.Group{navTabCount(NavTabAgents, b.agentsWaiting, true)}
-	for _, k := range keys {
-		if k == NavTabOfficers {
-			// A drawn Officers tab whose roster has emptied since says so,
-			// rather than keeping rows of officers that are gone.
-			var rows g.Node = b.officers
-			if rows == nil {
-				rows = P(g.Attr("data-nav-officers-empty", ""), Class("px-3 py-2 text-xs text-muted"), g.Text("No officers"))
-			}
-			out = append(out,
-				Div(ID(NavOfficersListID), hx("hx-swap-oob", "innerHTML"), rows),
-				navTabCount(NavTabOfficers, b.officersWaiting, true))
+// d (NavDrawnTabs): with a tab bar the Agents count, and with officers their
+// rows and what is said of them — each swapped by id, out of band, so the one
+// request refreshes them all. 🔴 Only parts d has an element for: an
+// out-of-band part with nowhere to land is an htmx error.
+func navListsOOB(b navLists, d NavDrawn) g.Node {
+	var out g.Group
+	old := d.oldOfficersTab()
+	if len(d.Tabs) > 1 {
+		n := b.waiting()
+		if old {
+			// Its Officers tab counts the officers itself.
+			n = b.agentsWaiting
 		}
+		out = append(out, navTabCount(NavTabAgents, n, true))
 	}
-	return out
+	if !old && !d.Officers {
+		return out
+	}
+	// A roster that has emptied since says so, rather than keeping rows of
+	// officers that are gone. (The section then hides: navOfficersSection.)
+	var rows g.Node = b.officers
+	if rows == nil {
+		rows = P(g.Attr("data-nav-officers-empty", ""), Class("px-3 py-2 text-xs text-muted"), g.Text("No officers"))
+	}
+	out = append(out, Div(ID(NavOfficersListID), hx("hx-swap-oob", "innerHTML"), rows))
+	if old {
+		return append(out, navTabCount(NavTabOfficersOld, b.officersWaiting, true))
+	}
+	return append(out, navOfficersCount(b.officerCount, true), navOfficersNeed(b.officersWaiting, true))
 }
 
-// navOfficersSlot is the Officers tab's panel content: its list, filled from
-// the page's build (built) or by the Agents list's next answer (navListsOOB).
-// It scrolls inside itself, as the Agents list does.
-func navOfficersSlot(built *navLists) g.Node {
-	var body g.Node = P(g.Attr("data-nav-officers-pending", ""), Class("px-3 py-2 text-xs text-muted"), g.Text("Loading…"))
-	if built != nil && built.officers != nil {
-		body = built.officers
+// navTabListShownJS is a lazy tab list's filter: its panel is shown (no
+// [hidden] ancestor) and the sidebar can be seen (navShownJS).
+const navTabListShownJS = "!this.closest('[hidden]')&&(" + navShownJS + ")"
+
+// navTabListTrigger is the hx-trigger of the list in tab key that loads on its
+// own (Asks, Pages; the header's "when each list loads"): on load, on its panel
+// being shown (TabShownEvent) and on each open of the drawer — each only while
+// its panel is shown and the sidebar can be seen — then, on a page with the
+// rail, live (the list's own refresh events, as "name[f] from:… delay:…" with
+// f standing for the filter), the resync and a minute's tick, each filtered
+// the same way. An overlay page's sidebar (the Rendered view, the terminal)
+// reads it on being opened or chosen only, as its Agents list does
+// (navAgentsOverlayTrigger).
+func navTabListTrigger(key string, overlay bool, live ...string) string {
+	f := "[" + navTabListShownJS + "]"
+	parts := []string{
+		"load" + f,
+		TabShownEvent + f + " from:#" + navTabPanelID(key),
+		NavOpenEvent + "[!this.closest('[hidden]')] from:document",
 	}
-	return Div(
-		ID(NavOfficersPanelID),
-		Class("flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-2 pb-2"),
-		Div(ID(NavOfficersListID), body),
-	)
+	if !overlay {
+		for _, l := range live {
+			parts = append(parts, strings.Replace(l, "[f]", f, 1))
+		}
+		parts = append(parts, "muster:resync"+f+" from:body", "every 60s [("+navTabListShownJS+")&&!document.hidden]")
+	}
+	return strings.Join(parts, ", ")
 }
 
-// navAsksShownJS is the Asks list's filter: its panel is shown (no [hidden]
-// ancestor) and the sidebar can be seen (navShownJS).
-const navAsksShownJS = "!this.closest('[hidden]')&&(" + navShownJS + ")"
-
-// navAsksTrigger is the Asks list's hx-trigger (the header's "when each list
-// loads"): on load, on its panel being shown (TabShownEvent) and on each open
-// of the drawer — each only while its panel is shown and the sidebar can be
-// seen — then, on a page with the rail, the queue's refresh events and a
-// minute's tick, each filtered the same way. An overlay page's sidebar (the
-// Rendered view, the terminal) reads it on being opened or chosen only, as its
-// Agents list does (navAgentsOverlayTrigger).
+// navAsksTrigger is the Asks list's: refreshed on the queue's events.
 func navAsksTrigger(overlay bool) string {
-	f := "[" + navAsksShownJS + "]"
-	t := "load" + f + ", " +
-		TabShownEvent + f + " from:#" + navTabPanelID(NavTabAsks) + ", " +
-		NavOpenEvent + "[!this.closest('[hidden]')] from:document"
-	if overlay {
-		return t
-	}
-	return t + ", " +
-		"sse:attention_queue.changed" + f + " from:body delay:50ms, " +
-		"asks:changed" + f + " from:document delay:50ms, " +
-		"muster:resync" + f + " from:body, " +
-		"every 60s [(" + navAsksShownJS + ")&&!document.hidden]"
+	return navTabListTrigger(NavTabAsks, overlay,
+		"sse:attention_queue.changed[f] from:body delay:50ms",
+		"asks:changed[f] from:document delay:50ms")
 }
 
 // navAsksSlot is the Asks tab's panel content: the list its partial fills, and
@@ -342,17 +388,17 @@ func navAsksSlot(overlay bool, feat Features, activeTab, currentTab string) g.No
 				P(g.Attr("data-nav-asks-pending", ""), Class("px-3 py-2 text-xs text-muted"), g.Text("Loading…")),
 			),
 		),
-		Div(Class("shrink-0 border-t border-line p-2"), navAllAsks(feat, activeTab, currentTab)),
+		Div(Class("shrink-0 border-t border-line p-2"), navAllLink(feat, NavAttention, "All asks", activeTab, currentTab)),
 	}
 }
 
-// navAllAsks is the Asks tab's "All asks": the Asks page's own nav entry
-// (navPages' Asks, so the palette and the sidebar keep ONE list of pages), its
-// link worded for where it sits.
-func navAllAsks(feat Features, activeTab, currentTab string) g.Node {
+// navAllLink is a tab's "All …" link at its foot: the page's own nav entry
+// (navPages' entry, so the palette and the sidebar keep ONE list of pages),
+// worded for where it sits.
+func navAllLink(feat Features, entry, label, activeTab, currentTab string) g.Node {
 	for _, p := range navPages(feat) {
-		if p.Kind == navAsks {
-			p.Label = "All asks"
+		if p.Kind == navTabFoot && p.Entry == entry {
+			p.Label = label
 			return navPageLink(p, activeTab, currentTab, false)
 		}
 	}

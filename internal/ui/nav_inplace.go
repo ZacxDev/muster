@@ -184,7 +184,7 @@ func navInPlaceJS() string {
   // ---- The router --------------------------------------------------------
   var ROW = ` + q(NavInPlaceAttr) + `, CAN = ` + q(NavInPlacePageAttr) + `, STASH = ` + q(navInPlaceBodyAttrsID) + `;
   var LIST = ` + q(NavAgentsListID) + `, BOX = 'sidebar-agents';
-  var OLIST = ` + q(NavOfficersListID) + `, OBOX = ` + q(NavOfficersPanelID) + `;
+  var OLIST = ` + q(NavOfficersListID) + `, OBOX = ` + q(NavOfficersPanelID) + `, OBTN = ` + q(navOfficersToggleID) + `;
   var ON = ` + tone(true) + `, OFF = ` + tone(false) + `;
   var pending = null;
   function byId(id) { return document.getElementById(id); }
@@ -241,6 +241,7 @@ func navInPlaceJS() string {
     p.keep = {
       top: box ? box.scrollTop : 0,
       otop: obox ? obox.scrollTop : 0,
+      oshut: !!obox && obox.hidden,
       rows: l && !l.querySelector('[data-nav-agents-pending]') ? l.innerHTML : null,
       orows: o && !o.querySelector('[data-nav-officers-pending]') ? o.innerHTML : null
     };
@@ -276,6 +277,10 @@ func navInPlaceJS() string {
     }
     var box = byId(BOX), obox = byId(OBOX);
     if (box) box.scrollTop = k.top;
+    // Shut stays shut in this very frame: the section's own script, in the
+    // swapped page, runs only once htmx settles it.
+    var btn = byId(OBTN);
+    if (obox && btn && k.oshut) { obox.hidden = true; btn.setAttribute('aria-expanded', 'false'); }
     if (obox) obox.scrollTop = k.otop;
   }
 
