@@ -793,6 +793,29 @@ func TestAChangeIsSignalledOnceAThirtySecondsAndTheLastOneAlways(t *testing.T) {
 		t.Errorf("an event that changed nothing was signalled: %q", got)
 	}
 
+	// A question asked and withdrawn before the look: what was told last still
+	// holds, so nothing is sent — unless the phone read the summary in between
+	// and holds the one with the question.
+	for _, c := range []struct {
+		read bool
+		want int
+	}{{false, 2}, {true, 3}} {
+		ask := r.asks(t, r.uid, a, attention.New{Question: "never mind?"})
+		r.s.attentionChanged(r.uid, "")
+		if c.read {
+			r.read(t, r.tok)
+		}
+		if _, err := r.pool.Exec(authz.System(context.Background()), `DELETE FROM attention_asks WHERE id = $1`, ask.ID); err != nil {
+			t.Fatal(err)
+		}
+		r.s.attentionChanged(r.uid, "")
+		r.fire(t)
+		if got := r.signals(t); len(got) != c.want {
+			t.Fatalf("a question come and gone, read in between %v: %d signals, want %d", c.read, len(got), c.want)
+		}
+	}
+	base := len(r.signals(t))
+
 	// A change that lands WHILE the phones are being looked at is not lost.
 	r.s.phoneSignals.m[r.uid].running = true
 	change("during a look?")
@@ -802,7 +825,7 @@ func TestAChangeIsSignalledOnceAThirtySecondsAndTheLastOneAlways(t *testing.T) {
 	r.s.phoneSignals.m[r.uid].running = false
 	r.s.attentionChanged(r.uid, "")
 	r.fire(t)
-	if got := r.signals(t); len(got) != 3 {
+	if got := r.signals(t); len(got) != base+1 {
 		t.Errorf("the change during a look: %q", got)
 	}
 	if len(r.timers) != 1 { // again was set: one more look, which finds nothing

@@ -115,6 +115,9 @@ type phoneSignal struct {
 	tries int
 	// told is the digest each phone (device id) was last sent a signal at.
 	told map[int64]string
+	// read is the digest of what each phone read since the last look
+	// (phoneRead).
+	read map[int64]string
 }
 
 // phoneChanged records that something the phone's summary shows may have
@@ -136,7 +139,7 @@ func (s *Server) phoneChanged(owner int64) {
 	}
 	st := p.m[owner]
 	if st == nil {
-		st = &phoneSignal{told: map[int64]string{}}
+		st = &phoneSignal{told: map[int64]string{}, read: map[int64]string{}}
 		p.m[owner] = st
 	}
 	st.tries = phoneSignalTries
@@ -163,6 +166,35 @@ func (s *Server) armPhoneSignal(owner int64, st *phoneSignal) {
 	arm := st.arm
 	st.armed = true
 	st.timer = after(max(phoneSignalSettle, st.next.Sub(s.now())), func() { look(owner, arm) })
+}
+
+// phoneRead records that phone dev holds the summary digest names. 🔴 A SUMMARY
+// THAT CHANGED AND CHANGED BACK IS A CHANGE to a phone that read it in between
+// (on another push, or when it was opened): without this the look would find
+// what it told that phone last, say nothing, and leave it drawing the middle
+// one. It arms nothing: a read never causes a signal.
+func (s *Server) phoneRead(owner, dev int64, digest string) {
+	p := &s.phoneSignals
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if st := p.m[owner]; st != nil {
+		st.read[dev] = digest
+	}
+}
+
+// takePhoneRead is the digest of what dev read since the last look, "" for
+// nothing.
+func (s *Server) takePhoneRead(owner, dev int64) string {
+	p := &s.phoneSignals
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	st := p.m[owner]
+	if st == nil {
+		return ""
+	}
+	d := st.read[dev]
+	delete(st.read, dev)
+	return d
 }
 
 // phoneRegistered ends the wait of an owner that had no phone to signal: one
@@ -272,6 +304,9 @@ func (s *Server) signalPhones(ctx context.Context, owner int64, told map[int64]s
 		d, still := byID[sub.DeviceID]
 		if !still {
 			continue // unpaired since
+		}
+		if held := s.takePhoneRead(owner, d.ID); held != "" && held != told[d.ID] {
+			delete(told, d.ID)
 		}
 		digest := snap.view(d).signalDigest()
 		if told[d.ID] == digest {

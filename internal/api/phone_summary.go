@@ -738,7 +738,9 @@ func (s *Server) phoneSnapshotFor(ctx context.Context) phoneSnapshot {
 
 // handleDeviceState is GET /api/device/state.
 func (s *Server) handleDeviceState(w http.ResponseWriter, r *http.Request) {
-	v := s.phoneSnapshotFor(r.Context()).view(deviceFromContext(r.Context()))
+	d := deviceFromContext(r.Context())
+	v := s.phoneSnapshotFor(r.Context()).view(d)
+	s.phoneRead(d.OwnerID, d.ID, v.signalDigest())
 	etag := `"` + v.digest() + `"`
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("ETag", etag)
