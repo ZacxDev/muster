@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/plugins"
+	"github.com/ZacxDev/muster/internal/ui"
 )
 
 // ---------------------------------------------------------------------------
@@ -33,11 +36,21 @@ import (
 // 🔴 NEVER TWICE. The call's own idempotence is the guard: a task takes one
 // start, and a start with no task has a request_key, which replays. So a retry
 // cut off by a crash is simply made again.
+//
+// 🔴 A GATE IS NEVER RELEASED BY A CARRIED SAY-SO. A task the chief filed gated
+// is released only in the turn its owner says so (verifyGateRelease), today as
+// before: such a start does not wait, and a gate put on a task while its start
+// waits ends the wait.
+//
+// Its owner sees what waits, on their chief's page and on the slots card, each
+// with Cancel; the chief takes back a start of its own when its owner no longer
+// wants it (chief_slots_card's withdraw).
 // ---------------------------------------------------------------------------
 
-// startWaitsFor is how long a start waits before it is given up, and the chief
-// told so: past it, it is no longer what the owner just asked for.
-const startWaitsFor = 24 * time.Hour
+// startWaitsFor is how long a start waits, from when it was last asked for,
+// before it is given up and the chief told so: past it, it is no longer what
+// the owner just asked for.
+const startWaitsFor = 4 * time.Hour
 
 // slotsCardStays is the least time a slots card stays up once raised: its owner
 // may be reading it, or stopping agents from it, when the first slot frees.
@@ -79,15 +92,18 @@ func startRetryOf(ctx context.Context) *startRetry {
 // startNext is what the chief reads when its start waits.
 const startNext = "Every agent your owner may have at once is working right now, so this start waits. muster starts it by itself as soon as " +
 	"one of them finishes, and tells you here. Do not call again for it, and do not ask your owner to do anything: tell them, in one line, " +
-	"that it starts when an agent is free."
+	"that it starts when an agent is free. If they no longer want it, take it back with chief_slots_card's withdraw. After 4 hours it is dropped."
 
 // startWaits is the answer of an agent_dispatch refused for the live cap on b:
 // the start is kept, the owner told once. in is the call AS IT CAME; so its
-// verified say-so (zero for none).
-func (s *Server) startWaits(ctx context.Context, chief agents.Agent, in agentDispatchIn, so saySo, b *plugins.ChiefBudget) string {
+// verified say-so (zero for none); gated, that the start would release a gate.
+func (s *Server) startWaits(ctx context.Context, chief agents.Agent, in agentDispatchIn, so saySo, gated bool, b *plugins.ChiefBudget) string {
 	if r := startRetryOf(ctx); r != nil {
 		r.full = true
 		return dispatchRefusal(chiefDispatchLiveCap, b)
+	}
+	if gated {
+		return s.liveCapRefusal(ctx, chiefDispatchLiveCapGated, b)
 	}
 	st := s.sleepStore()
 	// A hand-off muster itself runs carries its authority on ctx, which cannot
@@ -149,8 +165,8 @@ func (s *Server) startWaiting(ctx context.Context, st agents.SleepStore, list []
 		if !ok || full[w.OwnerID] {
 			continue
 		}
-		if s.now().Sub(w.CreatedAt) > startWaitsFor {
-			s.endWaitingStart(octx, st, w, false, "it waited a day for a free slot, so it was dropped")
+		if s.now().Sub(w.AskedAt) > startWaitsFor {
+			s.endWaitingStart(octx, st, w, false, "it waited 4 hours for a free slot, so it was dropped")
 			continue
 		}
 		if w.Sending && (w.ClaimedAt == nil || s.now().Sub(*w.ClaimedAt) < agentSleepClaimTTL) {
@@ -246,14 +262,7 @@ func (s *Server) endWaitingStart(ctx context.Context, st agents.SleepStore, w ag
 	if w.Kind != agents.WaitingDispatch {
 		return
 	}
-	what := "The start you asked for"
-	if call, err := waitingPayload[waitingDispatch](w); err == nil {
-		if call.In.TaskID > 0 {
-			what += " on task " + strconv.FormatInt(call.In.TaskID, 10)
-		} else if call.In.RequestKey != "" {
-			what += " (request_key " + call.In.RequestKey + ")"
-		}
-	}
+	what := "The start you asked for" + waitingStartName(w)
 	note := "[muster] " + what + ", which waited for a free slot, did NOT go ahead: " + detail +
 		". Tell your owner in one line, and what you suggest."
 	if started {
@@ -316,26 +325,207 @@ func (s *Server) retryAutostart(ctx context.Context, st agents.SleepStore, w age
 	return false
 }
 
-// tellSlotsBusy tells ctx's principal, ONCE while it lasts, that every slot is
-// working and something waits: their slots card, raised or refreshed. Its id,
-// 0 for none.
+// tellSlotsBusy tells ctx's principal that every slot is working and something
+// waits: their slots card, whose id it returns, 0 for none.
+//
+// 🔴 ONCE PER BUSY SPELL. The spell is a row of its own (agents.WaitingBusy),
+// open from the first time they were told until slots were free again
+// (closeSlotsCards): a card they dismissed does not come back while it lasts,
+// and is not pushed again. One still open only gains the new occupants.
 func (s *Server) tellSlotsBusy(ctx context.Context, b plugins.ChiefBudget) int64 {
-	if !s.chiefSlotsOn() || !b.LiveFull() || b.Lane != "" {
+	st := s.sleepStore()
+	if !s.chiefSlotsOn() || st == nil || !b.LiveFull() || b.Lane != "" {
 		return 0
+	}
+	owner := requestOwner(ctx)
+	first, err := st.EnqueueWake(ctx, agents.Waiting{OwnerID: owner, Kind: agents.WaitingBusy, Dedupe: agents.WaitingBusy})
+	if err != nil {
+		s.logger.Printf("chief slots: tell user %d: %v", owner, err)
+		return 0
+	}
+	if !first {
+		if _, open := s.openChiefSlotsCard(ctx); !open {
+			return 0
+		}
 	}
 	a, _, err := s.raiseChiefSlotsCard(ctx, b)
 	if err != nil {
-		s.logger.Printf("chief slots: tell user %d: %v", requestOwner(ctx), err)
+		s.logger.Printf("chief slots: tell user %d: %v", owner, err)
+		if first {
+			s.endBusySpell(ctx, st)
+		}
 		return 0
 	}
 	return a.ID
 }
 
-// closeSlotsCards closes every open slots card whose owner has room again and
-// nothing waiting: there is nothing left to tell. ctx is System's.
-func (s *Server) closeSlotsCards(ctx context.Context, st agents.SleepStore) {
+// endBusySpell ends ctx's principal's busy spell: the next one is told again.
+func (s *Server) endBusySpell(ctx context.Context, st agents.SleepStore) {
+	list, err := st.WaitingWakes(ctx)
+	if err != nil {
+		s.logger.Printf("chief slots: end the busy spell: %v", err)
+		return
+	}
+	for _, w := range list {
+		if w.Kind == agents.WaitingBusy {
+			if _, err := st.FinishWaiting(ctx, w.ID, true, ""); err != nil {
+				s.logger.Printf("chief slots: end the busy spell: %v", err)
+			}
+		}
+	}
+}
+
+// waitingStarts is ctx's principal's starts that wait for a slot, oldest first.
+func (s *Server) waitingStarts(ctx context.Context) []ui.WaitingStart {
+	st := s.sleepStore()
+	if st == nil {
+		return nil
+	}
+	list, err := st.WaitingWakes(ctx)
+	if err != nil {
+		s.logger.Printf("chief slots: read the starts that wait: %v", err)
+		return nil
+	}
+	var out []ui.WaitingStart
+	for _, w := range list {
+		if w.Kind != agents.WaitingDispatch && w.Kind != agents.WaitingAutostart || w.OwnerID != requestOwner(ctx) {
+			continue
+		}
+		task, what := int64(0), "A new agent"
+		if call, err := waitingPayload[waitingDispatch](w); err == nil && w.Kind == agents.WaitingDispatch {
+			task = call.In.TaskID
+			if line := firstNonEmptyLine(call.In.Prompt); line != "" {
+				what = "A new agent: " + truncate(line, 100)
+			}
+		}
+		if call, err := waitingPayload[waitingAutostart](w); err == nil && w.Kind == agents.WaitingAutostart {
+			task = call.Task
+		}
+		if task > 0 {
+			what = "An agent for task #" + strconv.FormatInt(task, 10)
+			if n, err := s.ext.Notes.Get(ctx, task); err == nil && n.OwnerID == w.OwnerID {
+				what += ": " + truncate(taskLabelPlain(n), 100)
+			}
+		}
+		out = append(out, ui.WaitingStart{ID: w.ID, What: what})
+	}
+	return out
+}
+
+// withdrawStart takes back waiting start id of ctx's principal; false when it
+// does not wait any more: it is starting, or was ended.
+func (s *Server) withdrawStart(ctx context.Context, st agents.SleepStore, id int64) bool {
+	// Claimed first: a pass that is making it right now keeps it.
+	if won, err := st.ClaimWaiting(ctx, id); err != nil || !won {
+		return false
+	}
+	ended, err := st.FinishWaiting(ctx, id, false, "taken back")
+	return err == nil && ended
+}
+
+// handleWaitingStartCancel is POST /agents/waiting-starts/{id}/cancel: its
+// owner's Cancel on a start that waits. Lands back where it was pressed.
+func (s *Server) handleWaitingStartCancel(w http.ResponseWriter, r *http.Request) {
+	ctx, st := r.Context(), s.sleepStore()
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || st == nil {
+		http.NotFound(w, r)
+		return
+	}
+	var row *agents.Waiting
+	list, err := st.WaitingWakes(ctx)
+	if err != nil {
+		http.Error(w, "It could not be cancelled now. Try again.", http.StatusInternalServerError)
+		return
+	}
+	for i := range list {
+		if x := &list[i]; x.ID == id && x.OwnerID == requestOwner(ctx) && (x.Kind == agents.WaitingDispatch || x.Kind == agents.WaitingAutostart) {
+			row = x
+		}
+	}
+	if row == nil {
+		http.Error(w, "It is not waiting any more.", http.StatusNotFound)
+		return
+	}
+	if !s.withdrawStart(ctx, st, id) {
+		http.Error(w, "It is starting right now, so it was not cancelled. You can stop the agent on its page.", http.StatusConflict)
+		return
+	}
+	s.logger.Printf("agent-wake: user %d cancelled a start that waited", row.OwnerID)
+	if row.Kind == agents.WaitingDispatch {
+		if chief, err := s.ext.Agents.Get(ctx, row.AgentID); err == nil {
+			if err := s.writeChiefNote(ctx, chief, "[muster] Your owner cancelled a start of yours that waited for a free slot"+
+				waitingStartName(*row)+". Do not make it again unless they ask."); err != nil {
+				s.logger.Printf("agent-wake: tell the chief its start was cancelled: %v", err)
+			}
+			s.agentChangedFor(chief.OwnerID, chief.Name)
+		}
+	}
+	back := attentionPath
+	if to := r.PostFormValue("return"); to != "" {
+		back = safeReturnTo(to)
+	}
+	if card, open := s.openChiefSlotsCard(ctx); open {
+		s.attentionChanged(card.Owner, attentionAskKey(card.ID))
+	}
+	http.Redirect(w, r, back, http.StatusSeeOther)
+}
+
+// waitingStartName is how a note names dispatch w: " (task 12)", or its key.
+func waitingStartName(w agents.Waiting) string {
+	call, err := waitingPayload[waitingDispatch](w)
+	switch {
+	case err != nil:
+		return ""
+	case call.In.TaskID > 0:
+		return " (task " + strconv.FormatInt(call.In.TaskID, 10) + ")"
+	case call.In.RequestKey != "":
+		return " (request_key " + call.In.RequestKey + ")"
+	}
+	return ""
+}
+
+// withdrawOwnStart is the chief's own withdrawal: the waiting start chief asked
+// for on task, or under key. It stops no agent.
+func (s *Server) withdrawOwnStart(ctx context.Context, chief agents.Agent, task int64, key string) string {
+	st := s.sleepStore()
+	if st == nil {
+		return toolErr("nothing waits here")
+	}
+	list, err := st.WaitingWakes(ctx)
+	if err != nil {
+		return toolErr("what waits could not be read; call again")
+	}
+	for _, w := range list {
+		call, err := waitingPayload[waitingDispatch](w)
+		if err != nil || w.Kind != agents.WaitingDispatch || w.OwnerID != agentOwnerID(chief) || w.AgentID != chief.ID ||
+			!(task > 0 && call.In.TaskID == task || key != "" && call.In.RequestKey == key) {
+			continue
+		}
+		if !s.withdrawStart(ctx, st, w.ID) {
+			return toolErr("that start is being made right now, so it was not taken back; tell your owner, who can stop the agent")
+		}
+		s.agentChangedFor(chief.OwnerID, chief.Name)
+		return toolJSON(map[string]any{"withdrawn": true, "next": "It will not start. Tell your owner in one line."})
+	}
+	return toolErr("no start of yours waits for that task or request_key: it was made already, dropped, or never waited")
+}
+
+// closeSlotsCards ends every busy spell (busy: one per owner) whose owner has
+// room again, and closes every open slots card whose owner has room and nothing
+// waiting: there is nothing left to tell. ctx is System's.
+func (s *Server) closeSlotsCards(ctx context.Context, st agents.SleepStore, busy map[int64]agents.Waiting) {
 	if !s.chiefSlotsOn() {
 		return
+	}
+	for owner, w := range busy {
+		octx := s.attentionPrincipal(ctx, owner)
+		if b := s.chiefBudgetNow(octx); b == nil || b.LiveFull() {
+			continue
+		}
+		if _, err := st.FinishWaiting(octx, w.ID, true, ""); err != nil {
+			s.logger.Printf("chief slots: end the busy spell of user %d: %v", owner, err)
+		}
 	}
 	open, err := s.ext.Attention.Open(ctx)
 	if err != nil {
@@ -352,7 +542,7 @@ func (s *Server) closeSlotsCards(ctx context.Context, st agents.SleepStore) {
 			continue
 		}
 		waits, err := st.WaitingWakes(octx)
-		if err != nil || len(waits) > 0 {
+		if err != nil || slices.ContainsFunc(waits, func(w agents.Waiting) bool { return w.Kind != agents.WaitingBusy }) {
 			continue
 		}
 		if _, err := s.cancelAsk(octx, a.ID); err != nil && !errors.Is(err, attention.ErrNotOpen) && !errors.Is(err, attention.ErrNotFound) {

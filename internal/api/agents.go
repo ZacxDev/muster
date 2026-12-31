@@ -166,6 +166,7 @@ func (s *Server) registerAgentRoutes(mux Mux) {
 	mux.HandleFunc("POST /agents/{id}/start", s.requireSession(s.requireFreshSignIn(s.requireLifecycleProvisioner(s.handleAgentStart), agentStartGate)))
 	mux.HandleFunc("POST /agents/{id}/stop", s.requireSession(s.requireLifecycleProvisioner(s.handleAgentStop)))
 	mux.HandleFunc("POST /agents/{id}/wake", s.requireOperatorWrite(s.handleAgentWake))
+	mux.HandleFunc("POST /agents/waiting-starts/{id}/cancel", s.requireOperatorWrite(s.handleWaitingStartCancel))
 	// Credential rotation (team_admin.go): the owner's own agent, or a team
 	// agent by a manager of its team, as the team. Same-origin, like every
 	// form that changes an agent's identity. NOT behind
@@ -625,6 +626,9 @@ func (s *Server) agentPageCard(ctx context.Context, a agents.Agent, idx map[stri
 	// the chief's failed-turn × needs, since only its owner can use it
 	// (agent_outcome_dismiss.go).
 	v.ViewerOwns = requestOwner(ctx) > 0 && a.OwnerID == requestOwner(ctx)
+	if v.IsChief && v.ViewerOwns {
+		v.WaitingStarts = s.waitingStarts(ctx)
+	}
 	return v
 }
 
@@ -1296,7 +1300,7 @@ func lifecycleAuditAction(a agents.Agent, team int64, step lifecycleStep) string
 // behind requireLifecycleProvisioner, the nil barrier.
 func (s *Server) runLifecycleStep(ctx context.Context, id int64, step lifecycleStep) error {
 	if step != lifecycleStart {
-		if err := s.ext.Provisioner.Stop(ctx, id); err != nil {
+		if err := s.stopByPerson(ctx, id, func() error { return s.ext.Provisioner.Stop(ctx, id) }); err != nil {
 			return err
 		}
 		if step == lifecycleStop {

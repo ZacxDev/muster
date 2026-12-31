@@ -342,7 +342,7 @@ func TestEveryAgentRouteHasATeamRule(t *testing.T) {
 //     background loop, or System) — a team agent is in its list only when the
 //     principal IS that team.
 var agentsListCallers = map[string]string{
-	"Server.AgentSleepPass":         "machine: the idle-agent sweep, System; each agent is stopped as its owner (reapPrincipal)",
+	"Server.startSleepPass":         "machine: the idle-agent sweep, System; each agent is stopped as its owner (reapPrincipal)",
 	"Server.idleHolders":            "own: listed as the budget's owner, and only its agents that hold one of its slots",
 	"Server.resolveOwnChief":        "own: resolveChief(ownedBy(list, requestOwner(ctx))); chiefAgent's and turnChief's one read",
 	"Server.chiefOnFor":             "own: chiefOn reads ownedBy(list, owner)",
@@ -576,6 +576,9 @@ var agentReadCallers = map[string]string{
 	"Get Server.toolConnectorRequestDecide":   "machine: a mirrored session's tool (no team memberships); refused to a team token (teamHostTools)",
 	"Get Server.toolConnectorRequestsList":    "machine: a mirrored session's tool (no team memberships); refused to a team token (teamHostTools)",
 	"Get Server.withdrawLapsedCard":           "machine: the hold-lapse sweep, as the card's owner; chief.OwnerID == a.Owner",
+	"Get Server.startWanted":                  "machine: the wake sweep, as the agent's owner (reapPrincipal), on the row that sweep read",
+	"Get Server.tellLeftover":                 "machine: the sleep sweep, as the agent's owner; chief.OwnerID == a.OwnerID",
+	"Get Server.handleWaitingStartCancel":     "own: the chief of a waiting start whose OwnerID == requestOwner(ctx) was checked above; a note in its chat",
 	"Get Server.deliverWaiting":               "machine: a waiting message's agent, read as the row's owner; a.OwnerID == the row's",
 	"Get Server.endWaitingStart":              "machine: a waiting start's chief, read as the row's owner",
 	"Get Server.retryDispatch":                "machine: a waiting start's chief, read as the row's owner; chief.OwnerID == the row's",

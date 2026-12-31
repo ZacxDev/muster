@@ -431,7 +431,8 @@ func (s *Server) autostartStopForAnswer(ctx context.Context, id int64, answer st
 		// Already stopped or ended: nothing to stop, and nothing is claimed.
 		return nil
 	}
-	if err := s.ext.Provisioner.Stop(context.WithoutCancel(ctx), ag.ID); err != nil {
+	stopCtx := context.WithoutCancel(ctx)
+	if err := s.stopByPerson(stopCtx, ag.ID, func() error { return s.ext.Provisioner.Stop(stopCtx, ag.ID) }); err != nil {
 		s.logger.Printf("auto-start: ask %d: stop agent %d (%s): %v", id, ag.ID, ag.Name, err)
 		return errReleaseRefused(autostartStopFailed)
 	}

@@ -243,6 +243,7 @@ const (
 // them back by these values, not by the wording of the transient ones.
 const (
 	deliveryWaitNoGateway        = "this muster has no agent gateway"
+	deliveryWaitWakeFailed       = "the agent could not be woken up"
 	deliveryWaitNotRunningPrefix = "the agent is not running ("
 	deliveryWaitNotRunningSuffix = ")"
 )
@@ -259,6 +260,9 @@ func deliveryWaitNotRunning(status string) string {
 func deliveryWaitStuckText(detail, who string) string {
 	if detail == deliveryWaitNoGateway {
 		return "Not delivered: this server has no agent gateway, so it cannot send answers to " + who + ". Whoever runs this server must set one up; until then, give the answer in " + who + "'s session."
+	}
+	if detail == deliveryWaitWakeFailed {
+		return "Waiting: " + who + " is asleep and could not be woken up. Open it and press Wake, and muster delivers the answer."
 	}
 	status, ok := strings.CutPrefix(detail, deliveryWaitNotRunningPrefix)
 	if !ok {
@@ -358,7 +362,9 @@ func (s *Server) deliverAnswer(parent context.Context, owner, id int64) string {
 	case ag.AwaitsWake():
 		// It sleeps: the answer wakes it, and the sweep hands it over once it
 		// is up (agent_wake.go).
-		s.wantWake(ctx, ag)
+		if !ag.Waking() && !s.wantWake(ctx, ag, a.ResolvedAt) && ag.WakeFailedAt != nil {
+			return leave(deliveryWaitWakeFailed)
+		}
 		return leave("the agent is waking up")
 	case !agentCanBeSent(ag.Status):
 		return leave(deliveryWaitNotRunning(ag.Status))

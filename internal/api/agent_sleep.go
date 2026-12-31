@@ -4,8 +4,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
+	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/agentoutcome"
@@ -13,6 +17,7 @@ import (
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/plugins"
+	"github.com/ZacxDev/muster/internal/podstate"
 	"github.com/ZacxDev/muster/internal/provision"
 )
 
@@ -39,6 +44,15 @@ import (
 // then is the agent asked what it is doing. So whatever began before the mark
 // is seen by the look, and whatever comes after it wakes the agent up: a
 // message that lands in between always wins, on any replica.
+//
+// 🔴 WHAT A STOP WOULD LOSE IS CARRIED OVER IT. The container's own files — a
+// clone in /tmp, a dotfile in its home — are archived onto its volume before the
+// Stop and put back at the wake before a message reaches it (internal/podstate).
+// What cannot be carried keeps the agent awake.
+//
+// 🔴 A PERSON'S STOP IS ANOTHER THING: they decided. It is written around their
+// Stop (stopByPerson), so whatever a sleep or a wake was doing at that moment
+// ends in an agent only a person starts again.
 //
 // 🔴 A CRASH IN BETWEEN LEAVES THE MARK, AND THE NEXT PASS READS THE INSTANCE
 // (finishInterruptedSleep): still up, the mark is taken back; already down, the
@@ -108,9 +122,17 @@ const (
 	// agentSleepsPerPass bounds one pass, so a server that meets many idle
 	// agents at once (this feature's first start) sleeps them a few at a time.
 	agentSleepsPerPass = 3
-	// agentSleepClaimTTL outlives one Stop (agentprovision.DefaultOpTimeout) and
-	// the reads before it: past it the sleep's process is taken for dead.
-	agentSleepClaimTTL = 7 * time.Minute
+	// agentSleepClaimTTL outlives one Stop (agentprovision.DefaultOpTimeout),
+	// the reads before it and the archive (podstate.KeepTimeout): past it the
+	// sleep's process is taken for dead.
+	agentSleepClaimTTL = 10 * time.Minute
+	// A candidate that stayed awake is not asked again for a minute, and not
+	// for 15 when its files could not be kept: reading them is the costly part.
+	agentSleepAskAgain  = time.Minute
+	agentSleepKeepAgain = 15 * time.Minute
+	// leftoverToldAfter is how long only a leftover process keeps an agent
+	// awake before its chief is told.
+	leftoverToldAfter = 24 * time.Hour
 	// agentSleepReadBound bounds each read of a pod's state.
 	agentSleepReadBound = 20 * time.Second
 
@@ -140,7 +162,7 @@ func (s *Server) RunAgentSleep(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-sleep.C:
-			s.AgentSleepPass(ctx)
+			s.startSleepPass(ctx) // not waited for: a wake does not queue behind a slow stop
 		case <-wake.C:
 			s.AgentWakePass(ctx)
 		case <-s.wakeNudge:
@@ -151,33 +173,49 @@ func (s *Server) RunAgentSleep(ctx context.Context) {
 
 // AgentSleepPass is one look for idle agents, under ctx's System principal. It
 // returns how many went to sleep.
-func (s *Server) AgentSleepPass(ctx context.Context) int {
+func (s *Server) AgentSleepPass(ctx context.Context) int { return s.startSleepPass(ctx)() }
+
+// startSleepPass starts one look and returns what waits for it. Each of
+// agentSleepsPerPass workers takes the next candidate until one of its own
+// sleeps, so a pod that answers slowly holds up its worker and nobody else.
+func (s *Server) startSleepPass(ctx context.Context) (slept func() int) {
+	none := func() int { return 0 }
 	st := s.sleepStore()
 	if st == nil {
-		return 0
+		return none
 	}
 	s.finishInterruptedSleeps(ctx, st)
 	if !s.ext.AgentSleep.On() {
-		return 0
+		return none
 	}
 	list, err := s.ext.Agents.List(ctx)
 	if err != nil {
 		s.logger.Printf("agent-sleep: list agents: %v", err)
-		return 0
+		return none
 	}
 	idle := s.idleAgents(ctx, list, agents.ProvisionedOnly(list), func(a agents.Agent, idle time.Duration) bool {
 		return idle >= agentSleepQuiet && idle >= s.sleepsAfter(ctx, a, idle)
 	})
-	slept := 0
-	for _, c := range idle {
-		if slept == agentSleepsPerPass {
-			break
-		}
-		if s.putToSleep(ctx, c.a, "idle for "+c.idle.Round(time.Second).String()) {
-			slept++
-		}
+	var (
+		wg       sync.WaitGroup
+		next, ok atomic.Int32
+	)
+	for range min(agentSleepsPerPass, len(idle)) {
+		wg.Add(1)
+		safeGoDone(s.logger, "agent sleep", &wg, func() {
+			for i := int(next.Add(1)) - 1; i < len(idle); i = int(next.Add(1)) - 1 {
+				c, did := idle[i], false
+				s.sleepWork.do("agent:"+strconv.FormatInt(c.a.ID, 10), c.a.OwnerID, func() {
+					did = s.putToSleep(ctx, c.a, "idle for "+c.idle.Round(time.Second).String())
+				})
+				if did {
+					ok.Add(1)
+					return
+				}
+			}
+		})
 	}
-	return slept
+	return func() int { wg.Wait(); return int(ok.Load()) }
 }
 
 // idleAgent is a sleepable agent and how long it has shown no sign of life.
@@ -193,7 +231,7 @@ func (s *Server) idleAgents(ctx context.Context, all, rows []agents.Agent, due f
 	kept := s.deleteProtection(all) // the chief and the officers' instances
 	var may []agents.Agent
 	for _, a := range rows {
-		if sleepable(a) && !kept(a) && s.officerKeyOf(a) == "" {
+		if sleepable(a) && !kept(a) && !s.sleepAsked.waits(a.ID, s.now()) {
 			may = append(may, a)
 		}
 	}
@@ -290,11 +328,22 @@ func (s *Server) putToSleep(ctx context.Context, a agents.Agent, why string) boo
 	if s.sleepMarked != nil {
 		s.sleepMarked(a)
 	}
-	busy, done := s.sleepBlocker(octx, a)
+	why2, up, left, done := s.sleepBlocker(octx, a)
 	defer done()
-	if busy != "" {
+	again := agentSleepAskAgain
+	if why2 == "" && up {
+		// Last: nothing runs in it and nothing new can start.
+		if why2 = s.keepOutside(octx, a); why2 != "" {
+			again = agentSleepKeepAgain
+		}
+	}
+	if why2 != "" {
+		s.sleepAsked.wait(a.ID, s.now().Add(again))
 		if err := st.AbortSleep(octx, a.ID); err != nil {
 			s.logger.Printf("agent-sleep: agent %d (%s): take the mark back: %v", a.ID, a.Name, err)
+		}
+		if len(left) > 0 {
+			s.tellLeftover(octx, st, a, left)
 		}
 		s.nudgeWake() // a message may have been queued against the mark
 		return false
@@ -324,68 +373,140 @@ func (s *Server) releaseSleepClaim(ctx context.Context, id int64, claim string) 
 }
 
 // sleepBlocker is what a is doing that keeps it awake, or "" — asked AFTER the
-// mark. Until done is called no chat turn and no machine job of this process
-// starts on it.
-func (s *Server) sleepBlocker(ctx context.Context, a agents.Agent) (why string, done func()) {
+// mark. up: its container runs, so it has files to keep. left is set when only
+// processes it left behind keep it awake. Until done is called no chat turn and
+// no machine job of this process starts on it.
+func (s *Server) sleepBlocker(ctx context.Context, a agents.Agent) (why string, up bool, left []podstate.Proc, done func()) {
 	var undo []func()
 	done = func() {
 		for _, f := range undo {
 			f()
 		}
 	}
+	busy := func(why string) (string, bool, []podstate.Proc, func()) { return why, true, nil, done }
 	if ok, _ := s.turns.closeFor(a.ID); !ok {
-		return "a turn is running", done
+		return busy("a turn is running")
 	}
 	undo = append(undo, func() { s.turns.reopen(a.ID) })
 	release, idle, jobWhy := s.holdIdleAgent(ctx, a)
 	if !idle {
-		return jobWhy, done
+		return busy(jobWhy)
 	}
 	undo = append(undo, release)
 	switch {
 	case s.agentOutcomes.busy(a.ID):
-		return "a turn is running", done
+		return busy("a turn is running")
 	case !s.AgentWork(a.ID).IsZero():
-		return "its background work is running", done
+		return busy("its background work is running")
 	case s.AwaitingApproval(a.ID):
-		return "it waits on a permission prompt", done
+		return busy("it waits on a permission prompt")
 	}
 	idx := s.instancesOfWithin(ctx, []agents.Agent{a}, agentSleepReadBound)
 	if idx == nil {
-		return "its instance could not be read", done
+		return busy("its instance could not be read")
 	}
 	if inst := idx[a.Name]; instanceDown(inst) || agents.InstanceFailed(inst) {
-		return "", done // observed, and nothing can be running in it
+		return "", false, nil, done // observed, and nothing can be running in it
 	}
-	if why := s.cliBlocker(ctx, a); why != "" {
-		return why, done
+	clis, why := s.cliBlocker(ctx, a)
+	if why != "" {
+		return busy(why)
 	}
-	return s.unsavedBlocker(ctx, a), done
-}
-
-// unsavedWorkReader is the provisioner's look for git work outside the agent's
-// volume (agentprovision.Adapter.UnsavedWork); found by assertion.
-type unsavedWorkReader interface {
-	UnsavedWork(ctx context.Context, a agents.Agent) (string, error)
-}
-
-// unsavedBlocker is the work a Stop would lose, "" for none. An agent that
-// cannot be asked is taken to have some.
-func (s *Server) unsavedBlocker(ctx context.Context, a agents.Agent) string {
-	rd, ok := s.ext.Provisioner.(unsavedWorkReader)
+	pod, ok := s.ext.Provisioner.(sleepPods)
 	if !ok {
-		return "nothing here can say whether a stop would lose its work"
+		return busy("nothing here can look into its container")
 	}
-	rctx, cancel := context.WithTimeout(ctx, agentSleepReadBound)
-	defer cancel()
-	switch dirs, err := rd.UnsavedWork(rctx, a); {
+	switch at, err := pod.PendingTimer(ctx, a); {
 	case err != nil:
-		return "it could not be asked whether a stop would lose its work: " + err.Error()
-	case dirs != "":
-		s.logger.Printf("agent-sleep: agent %d (%s) stays awake: a stop would lose git work in %s", a.ID, a.Name, dirs)
-		return "it has unsaved work outside its workspace"
+		return busy("its timers could not be read: " + err.Error())
+	case at != "":
+		return busy(at)
+	}
+	procs, err := pod.Leftovers(ctx, a, clis)
+	switch {
+	case err != nil:
+		return busy("its processes could not be read: " + err.Error())
+	case len(procs) > 0:
+		return "a program it started is running: " + procs[0].String(), true, procs, done
+	}
+	return "", true, nil, done
+}
+
+// sleepPods is the provisioner's look into an agent's container, and what it
+// carries over a sleep (agentprovision.Adapter, internal/podstate); found by
+// assertion. Without it nothing sleeps.
+type sleepPods interface {
+	Leftovers(ctx context.Context, a agents.Agent, clis []agents.CLIState) ([]podstate.Proc, error)
+	PendingTimer(ctx context.Context, a agents.Agent) (string, error)
+	KeepOutside(ctx context.Context, a agents.Agent) (files, size int64, err error)
+	RestoreOutside(ctx context.Context, a agents.Agent) (archives int, err error)
+}
+
+// keepOutside carries a's files outside its volume over the Stop; why it could
+// not, or "".
+func (s *Server) keepOutside(ctx context.Context, a agents.Agent) string {
+	pod, ok := s.ext.Provisioner.(sleepPods)
+	if !ok {
+		return "nothing here can keep its files"
+	}
+	files, size, err := pod.KeepOutside(ctx, a)
+	if err != nil {
+		s.logger.Printf("agent-sleep: agent %d (%s) stays awake: %v", a.ID, a.Name, err)
+		return "its files outside its workspace could not be kept"
+	}
+	if files > 0 {
+		s.logger.Printf("agent-sleep: agent %d (%s): kept %d files (%d bytes) from outside its workspace", a.ID, a.Name, files, size)
 	}
 	return ""
+}
+
+// tellLeftover tells the chief that started a, once per idle stretch, that only
+// what it left running has kept it awake for a day. Nothing is killed: whose
+// program that is, and whether it matters, is not muster's to guess.
+func (s *Server) tellLeftover(ctx context.Context, st agents.SleepStore, a agents.Agent, left []podstate.Proc) {
+	if a.DispatchedBy == nil || *a.DispatchedBy == a.ID {
+		return
+	}
+	now := s.now()
+	since := s.lastSign(a, s.lastMessageByAgents(ctx, []agents.Agent{a})[a.ID], now)
+	if now.Sub(since) < leftoverToldAfter {
+		return
+	}
+	chief, err := s.ext.Agents.Get(ctx, *a.DispatchedBy)
+	if err != nil || chief.OwnerID != a.OwnerID {
+		return
+	}
+	if told, err := st.TellAwake(ctx, a, since); err != nil || !told {
+		return
+	}
+	names := make([]string, 0, 3)
+	for _, p := range left[:min(3, len(left))] {
+		names = append(names, p.String())
+	}
+	note := fmt.Sprintf("[muster] Agent %s (%q, id %d) has done nothing for more than a day, but a program it started is still running, "+
+		"so muster keeps it awake and it holds its slot: %s. If the program is not needed, message the agent (task_forward) to end it; "+
+		"it then goes to sleep by itself.", a.Name, s.agentLabel(ctx, a), a.ID, strings.Join(names, ", "))
+	if err := s.writeChiefNote(ctx, chief, note); err != nil {
+		s.logger.Printf("agent-sleep: agent %d: tell its chief what keeps it awake: %v", a.ID, err)
+	}
+}
+
+// stopByPerson is a PERSON's stop of agent id: stop runs their Stop, and before
+// and after it whatever a sleep or a wake left on the row is cleared, so theirs
+// is the last word whichever of them it met. Nothing but a person starts the
+// agent again; a message to it says it is stopped.
+func (s *Server) stopByPerson(ctx context.Context, id int64, stop func() error) error {
+	st := s.sleepStore()
+	if st == nil {
+		return stop()
+	}
+	if err := st.MarkStopped(ctx, id); err != nil {
+		return err
+	}
+	if err := stop(); err != nil {
+		return err
+	}
+	return st.MarkStopped(ctx, id)
 }
 
 // instanceDown: the backend was read and holds nothing that runs.
@@ -394,25 +515,25 @@ func instanceDown(inst *provision.Instance) bool {
 }
 
 // cliBlocker is what a's pod says its CLIs are doing, "" when every one is
-// idle (GET /v1/clis: each CLI's own account, its background shells included).
-// A pod that cannot be asked is taken for busy.
-func (s *Server) cliBlocker(ctx context.Context, a agents.Agent) string {
+// idle (GET /v1/clis: each CLI's own account, its background shells included),
+// and those CLIs. A pod that cannot be asked is taken for busy.
+func (s *Server) cliBlocker(ctx context.Context, a agents.Agent) ([]agents.CLIState, string) {
 	rd, ok := s.ext.Gateway.(cliActivityReader)
 	if !ok {
-		return "nothing here can ask it what it is doing"
+		return nil, "nothing here can ask it what it is doing"
 	}
 	rctx, cancel := context.WithTimeout(ctx, agentSleepReadBound)
 	defer cancel()
 	act, err := rd.CLIActivity(rctx, a)
 	if err != nil {
-		return "it could not be asked what it is doing: " + err.Error()
+		return nil, "it could not be asked what it is doing: " + err.Error()
 	}
 	for _, c := range act.CLIs {
 		if c.Unaccounted || c.Status != agents.CLIStatusIdle {
-			return "a program of its is running (" + c.Status + ")"
+			return nil, "a program of its is running (" + c.Status + ")"
 		}
 	}
-	return ""
+	return act.CLIs, ""
 }
 
 // finishInterruptedSleeps settles every sleep whose process died, or whose Stop
@@ -522,3 +643,84 @@ func agentOnIt(a agents.Agent) bool { return agentLive(a.Status) || a.Asleep() }
 // agentReachable reports whether a message can be handed to a: it runs, or it
 // sleeps or is being woken, and gets it once it is up.
 func agentReachable(a agents.Agent) bool { return agentCanBeSent(a.Status) || a.AwaitsWake() }
+
+// keyedWork runs work one at a time per key, with a small bound on all of it
+// and a smaller one per owner, so no owner's slow pods hold up another's.
+// Work past a bound is not queued: the next pass offers it again.
+type keyedWork struct {
+	mu     sync.Mutex
+	busy   map[string]bool
+	owners map[int64]int
+	wg     sync.WaitGroup
+}
+
+const (
+	keyedWorkMax      = 8
+	keyedWorkPerOwner = 3
+)
+
+func (k *keyedWork) enter(key string, owner int64) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.busy[key] || len(k.busy) >= keyedWorkMax || k.owners[owner] >= keyedWorkPerOwner {
+		return false
+	}
+	if k.busy == nil {
+		k.busy, k.owners = map[string]bool{}, map[int64]int{}
+	}
+	k.busy[key] = true
+	k.owners[owner]++
+	k.wg.Add(1)
+	return true
+}
+
+func (k *keyedWork) leave(key string, owner int64) {
+	k.mu.Lock()
+	delete(k.busy, key)
+	if k.owners[owner]--; k.owners[owner] <= 0 {
+		delete(k.owners, owner)
+	}
+	k.mu.Unlock()
+	k.wg.Done()
+}
+
+// do runs fn here, unless key is running or a bound is reached.
+func (k *keyedWork) do(key string, owner int64, fn func()) {
+	if k.enter(key, owner) {
+		defer k.leave(key, owner)
+		fn()
+	}
+}
+
+// start runs fn in the background, unless key is running or a bound is reached.
+func (k *keyedWork) start(logger *log.Logger, what, key string, owner int64, fn func()) {
+	if k.enter(key, owner) {
+		safeGoThen(logger, what, fn, func() { k.leave(key, owner) })
+	}
+}
+
+// askAgain is when each agent that stayed awake may be asked again.
+type askAgain struct {
+	mu sync.Mutex
+	at map[int64]time.Time
+}
+
+func (l *askAgain) wait(id int64, until time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.at == nil {
+		l.at = map[int64]time.Time{}
+	}
+	l.at[id] = until
+}
+
+func (l *askAgain) waits(id int64, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	until, ok := l.at[id]
+	if ok && !now.Before(until) {
+		delete(l.at, id)
+		return false
+	}
+	return ok
+}

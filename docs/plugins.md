@@ -3666,12 +3666,15 @@ daily-cap refusals included) — carries the current `budget`, as does
 - **At the live cap a start waits.** muster first puts an idle agent to sleep
   to make room ([chief.md](chief.md)). With none to be had, `agent_dispatch`
   answers `{"waiting": true, "budget": {…}, "slots_card": <ask id>, "next": …}`:
-  the start is kept and made by itself when a slot frees, and an auto-start is
-  kept the same way. The other doors (a held dispatch's request and approval, a
+  the start is kept and made by itself when a slot frees (for 4 hours after it
+  was last asked for), and an auto-start is kept the same way. A start that
+  would release a gated task is refused instead: it takes your word in the turn
+  that makes it. The other doors (a held dispatch's request and approval, a
   succession) are refused and told to try again. `chief_slots_card {}` stops
-  nothing: it answers `{"free", "idle", "raised", "budget"}`, and shows you the card
+  nothing: it answers `{"free", "idle", "raised", "budget"}`, takes back a
+  waiting start with `{"withdraw": {"task_id" or "request_key"}}`, and shows you the card
   ([attention.md](attention.md#the-chiefs-slots-card)) only when every slot is
-  working. Neither stops anything: only your tap does. Each agent the card
+  working, once until one was free again. Neither stops anything: only your tap does. Each agent the card
   lists that is stopped (from the card, its page, by its task completing, from
   its auto-start ask) or deleted is noted to the chief in its default session;
   an agent that ends by itself is told as its outcome.

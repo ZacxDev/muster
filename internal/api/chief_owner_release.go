@@ -569,6 +569,11 @@ func (s *Server) dispatchTurnFor(ctx context.Context, chief agents.Agent) (saySo
 // verifyGateRelease is agent_dispatch's owner_asked check on open gated task n:
 // the release to apply after the start, or the refusal.
 func (s *Server) verifyGateRelease(ctx context.Context, chief agents.Agent, n notes.Note) (*gateRelease, string) {
+	// A start that waited for a slot releases no gate: that takes the owner's
+	// word in the turn it is given (agent_start_queue.go).
+	if startRetryOf(ctx) != nil {
+		return nil, chiefReleaseNoOwnerTurn
+	}
 	gates, why := s.chiefsGate(ctx, n)
 	if why != "" {
 		return nil, why

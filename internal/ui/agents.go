@@ -41,6 +41,9 @@ type AgentCardView struct {
 	Status      string // pending|provisioning|running|stopped|error|asleep
 	// Waking: something asked for this sleeping agent, and it is not up yet.
 	Waking    bool
+	// WaitingStarts is what waits for one of this chief's slots; set on its own
+	// owner's view of its page only.
+	WaitingStarts []WaitingStart
 	KickedOff bool
 	// KickoffOwed is agents.KickoffOwed for this agent: a kickoff message is
 	// stored and nothing delivered it. It renders as a badge BESIDE the status

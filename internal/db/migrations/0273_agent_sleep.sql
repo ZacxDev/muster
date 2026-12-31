@@ -18,10 +18,18 @@
 --   agents.wake_wanted_at   something wants it awake; cleared once it runs
 --   agents.wake_tried_at,   the last start for that, and how many in a row
 --   agents.wake_tries       did not bring it up
+--   agents.wake_failed_at   a wake was given up: nothing older than this asks
+--                           for another. Cleared once it runs
+--   agents.kept_at          a person's stop ended its sleep or its wake, so files
+--                           the sleep kept may still have to be put back
+--   agents.awake_told_at    its chief was told that only a leftover process
+--                           keeps it awake
 --
 -- 🔴 THE TRIGGER (0045's function, replaced) KEEPS THEM TRUE WHOEVER WRITES THE
--- STATUS: a start clears asleep_at, and a stop that is not a sleep (asleep_at
--- NULL) clears wake_wanted_at, so a person's Stop is never undone by a wake.
+-- STATUS: any start of a sleeping agent, a person's too, clears asleep_at and is
+-- a wake (its kept files are put back before a message reaches it), and a stop
+-- that is not a sleep (asleep_at NULL) clears wake_wanted_at. A person's Stop of
+-- an agent that is asleep already moves no status: MarkStopped clears both.
 --
 -- agent_wake_queue: what waits for a slot or for an agent to be up.
 --
@@ -30,6 +38,8 @@
 --   dispatch   a start its chief asked for while every slot was working:
 --              payload holds the call, and the owner's typed message it rests on
 --   autostart  a plugin's automatic start, the same
+--   busy       no work: the owner was told that every slot is working. It is
+--              open until slots were free again, so they are told once
 --
 -- 🔴 NEVER TWICE: a row is claimed waiting -> sending by one conditional
 -- update, and a 'sending' row whose process died is settled 'failed' and said
@@ -48,7 +58,9 @@
 --   DROP TABLE IF EXISTS public.agent_wake_queue;
 --   ALTER TABLE public.agents DROP COLUMN IF EXISTS asleep_at, DROP COLUMN IF EXISTS message_at,
 --     DROP COLUMN IF EXISTS terminal_at, DROP COLUMN IF EXISTS wake_wanted_at,
---     DROP COLUMN IF EXISTS wake_tried_at, DROP COLUMN IF EXISTS wake_tries;
+--     DROP COLUMN IF EXISTS wake_tried_at, DROP COLUMN IF EXISTS wake_tries,
+--     DROP COLUMN IF EXISTS wake_failed_at, DROP COLUMN IF EXISTS awake_told_at,
+--     DROP COLUMN IF EXISTS kept_at;
 --   DELETE FROM schema_migrations WHERE version = 273;
 
 SET LOCAL lock_timeout = '3s';
@@ -59,6 +71,9 @@ ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS terminal_at TIMESTAMPTZ;
 ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS wake_wanted_at TIMESTAMPTZ;
 ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS wake_tried_at TIMESTAMPTZ;
 ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS wake_tries INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS wake_failed_at TIMESTAMPTZ;
+ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS awake_told_at TIMESTAMPTZ;
+ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS kept_at TIMESTAMPTZ;
 
 CREATE OR REPLACE FUNCTION public.muster_agent_stopped_at() RETURNS trigger
 LANGUAGE plpgsql
@@ -74,6 +89,10 @@ BEGIN
     END IF;
     IF TG_OP = 'UPDATE' THEN
         IF NEW.status IN ('provisioning', 'running') AND OLD.status IS DISTINCT FROM NEW.status THEN
+            IF OLD.asleep_at IS NOT NULL OR OLD.kept_at IS NOT NULL THEN
+                NEW.wake_wanted_at := coalesce(NEW.wake_wanted_at, now());
+                NEW.wake_tried_at := now();
+            END IF;
             NEW.asleep_at := NULL;
         END IF;
         IF OLD.first_started_at IS NOT NULL THEN
@@ -94,10 +113,12 @@ CREATE TABLE IF NOT EXISTS public.agent_wake_queue (
     owner_id    BIGINT      NOT NULL
                 DEFAULT nullif(current_setting('muster.uid', true), '')::bigint
                 REFERENCES public.users (id),
-    kind        TEXT        NOT NULL CHECK (kind IN ('message', 'dispatch', 'autostart')),
+    kind        TEXT        NOT NULL CHECK (kind IN ('message', 'dispatch', 'autostart', 'busy')),
     -- The agent a message is for, or the chief that asked for a start.
     agent_id    BIGINT      REFERENCES public.agents (id) ON DELETE CASCADE,
     message_id  BIGINT      REFERENCES public.chat_messages (id) ON DELETE CASCADE,
+    -- The chat a message is in: one chat's messages keep their order.
+    session_id  BIGINT,
     -- Whose words a message is: the person who typed it, else the owner.
     sender_id   BIGINT,
     payload     JSONB       NOT NULL DEFAULT '{}',
@@ -105,10 +126,14 @@ CREATE TABLE IF NOT EXISTS public.agent_wake_queue (
     state       TEXT        NOT NULL DEFAULT 'waiting' CHECK (state IN ('waiting', 'sending', 'done', 'failed')),
     detail      TEXT        NOT NULL DEFAULT '' CHECK (char_length(detail) <= 1000),
     created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    -- When it was last asked for: a start waits a few hours from here.
+    asked_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    tries       INTEGER     NOT NULL DEFAULT 0,
+    first_try   TIMESTAMPTZ,
     claimed_at  TIMESTAMPTZ,
     finished_at TIMESTAMPTZ,
     CONSTRAINT agent_wake_queue_message_names_its_row
-        CHECK (kind <> 'message' OR (agent_id IS NOT NULL AND message_id IS NOT NULL))
+        CHECK (kind <> 'message' OR (agent_id IS NOT NULL AND message_id IS NOT NULL AND session_id IS NOT NULL))
 );
 
 ALTER TABLE public.agent_wake_queue ALTER COLUMN owner_id

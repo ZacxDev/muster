@@ -90,6 +90,9 @@ const (
 	chiefDispatchLiveCap = "you already have the most live agents you may start (budget: live has reached live_cap; live_agents lists them). " +
 		"Every one of them is working, so none could be put to sleep to make room. Nobody has to stop anything: call again when one has " +
 		"finished (every answer carries your budget), or use task_route_attention"
+	chiefDispatchLiveCapGated = "you already have the most live agents you may start, and every one of them is working. This task is gated, and " +
+		"only your owner's word in the turn you are answering releases it, so its start cannot wait for a slot: tell your owner every agent " +
+		"is busy, and start it when they ask again"
 	chiefDispatchDailyCap  = "you have started the most agents allowed in a day (budget: today has reached daily_cap); use task_route_attention"
 	chiefDispatchGatedText = "is gated: only your owner can release it. If your owner just told you, typing in your chat, to do " +
 		"this work, call agent_dispatch again with owner_asked: true; otherwise use task_route_attention"
@@ -243,7 +246,7 @@ func (s *Server) dispatchTaskRoutingTool(ctx context.Context, a agents.Agent, na
 		if !taskRoutingOn(s.ext) {
 			return toolErr("%s is off on this deployment (MUSTER_TASK_ROUTING)", name), true
 		}
-		return s.toolChiefSlotsCard(ctx), true
+		return s.toolChiefSlotsCard(ctx, a, arguments), true
 	case taskDispatchTool:
 		// 🔴 THE OLD NAME IS GONE FROM THE LISTING, BUT A GATEWAY RUNTIME CAN
 		// STILL CALL IT (it can name a tool it was never offered), and a chief's

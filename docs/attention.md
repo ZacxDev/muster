@@ -559,7 +559,9 @@ When something waits for one of your chief's slots and every agent holding one
 is [really working](provisioner.md#sleeping-agents), muster raises one notice
 of its own, **All your agents are busy**. You have nothing to do: what waits
 goes ahead by itself. It is never raised while a slot is free, or while an idle
-agent could be put to sleep instead. It lists the agents that held the slots
+agent could be put to sleep instead, and you are told **once** for as long as
+the slots stay taken: dismissed, it does not come back until a slot was free
+and all are taken again. It lists what waits, each with **Cancel**, and the agents that held the slots
 when it was raised. For each one it shows, **as it is when the card is drawn**,
 its name (a link to its page), its task's number, status and title, when it was
 last active, and **Working now** while a turn of it runs. A start still in

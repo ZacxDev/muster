@@ -138,8 +138,8 @@ func TestTheAgentMenuFollowsTheStatusAndTheDeleteGuard(t *testing.T) {
 	// strip's #agent-status says running or provisioning, the Stop item hides
 	// otherwise — and the strip's status attribute is what those selectors read.
 	css := strings.Join(strings.Fields(readInputCSS(t)), " ")
-	const rule = `body:has(#agent-status:is([data-agent-status="running"], [data-agent-status="provisioning"])) #agent-actions [data-lifecycle="idle"], ` +
-		`body:not(:has(#agent-status:is([data-agent-status="running"], [data-agent-status="provisioning"]))) #agent-actions [data-lifecycle="live"] { display: none; }`
+	const rule = `body:has(#agent-status:is([data-agent-status="running"], [data-agent-status="provisioning"], [data-agent-status="asleep"])) #agent-actions [data-lifecycle="idle"], ` +
+		`body:not(:has(#agent-status:is([data-agent-status="running"], [data-agent-status="provisioning"], [data-agent-status="asleep"]))) #agent-actions [data-lifecycle="live"] { display: none; }`
 	if !strings.Contains(css, rule) {
 		t.Errorf("input.css lacks the lifecycle rule:\n%s", rule)
 	}

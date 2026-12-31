@@ -270,13 +270,20 @@ type Agent struct {
 	// AsleepAt is when muster put the agent to sleep (nil: awake, or stopped by
 	// a person); MessageAt and TerminalAt the last message handed to it and the
 	// last heartbeat of an open terminal; WakeWantedAt when something asked for
-	// it to be started again, WakeTriedAt and WakeTries that wake's attempts.
+	// it to be started again, WakeTriedAt and WakeTries that wake's attempts,
+	// WakeFailedAt when the last one was given up. AwakeToldAt: its chief was
+	// told that only a leftover process keeps it awake.
 	AsleepAt     *time.Time `json:"-"`
 	MessageAt    *time.Time `json:"-"`
 	TerminalAt   *time.Time `json:"-"`
 	WakeWantedAt *time.Time `json:"-"`
 	WakeTriedAt  *time.Time `json:"-"`
 	WakeTries    int        `json:"-"`
+	WakeFailedAt *time.Time `json:"-"`
+	AwakeToldAt  *time.Time `json:"-"`
+	// KeptAt: a person's stop ended its sleep or its wake (MarkStopped); their
+	// start puts back what the sleep kept.
+	KeptAt *time.Time `json:"-"`
 }
 
 // ChatMessage is one persisted web-chat message in an agent's transcript.

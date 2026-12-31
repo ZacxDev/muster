@@ -180,6 +180,7 @@ cookie POST /admin/users/{id}/role
 cookie POST /agents/pins
 cookie POST /agents/pins/delete
 cookie POST /agents/sessions/{sid}/read
+cookie POST /agents/waiting-starts/{id}/cancel
 cookie POST /agents/{id}/credentials/rotate
 cookie POST /agents/{id}/model
 cookie POST /agents/{id}/name

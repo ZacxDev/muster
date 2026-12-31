@@ -1167,7 +1167,7 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 		return refuse(fmt.Sprintf(agentDispatchKeyReused, in.RequestKey))
 	// A cap refusal carries the budget the reservation decided it on.
 	case errors.Is(err, plugins.ErrChiefLiveCap):
-		return s.startWaits(ctx, a, asked, verified, res.Budget)
+		return s.startWaits(ctx, a, asked, verified, rel != nil, res.Budget)
 	case errors.Is(err, plugins.ErrChiefDailyCap):
 		return dispatchRefusal(chiefDispatchDailyCap, res.Budget)
 	case isOfficerLaneCap(err):

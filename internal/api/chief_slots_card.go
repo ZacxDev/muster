@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"html"
 	"net/http"
@@ -112,14 +113,20 @@ const (
 		"This answers with free (and idle: slots a start can take that way) and your budget, and stops nothing. Only when every slot is " +
 		"truly working does it show your owner one card saying so (slots_card, its ask id; raised is false when it was already open): the next start " +
 		"waits and goes ahead by itself, and your owner has nothing to do. Never tell your owner their slots are nearly full, and never " +
-		"ask them to stop an agent. You cannot stop one yourself."
+		"ask them to stop an agent. You cannot stop one yourself. When your owner no longer wants a start of yours that waits for a slot, " +
+		"take it back with withdraw."
 	successionLiveCap = "all your agents are working right now; try again when one of them has finished"
 )
 
 // chiefSlotsToolDef is chief_slots_card's listing.
 func chiefSlotsToolDef() agents.ToolDef {
 	return agents.ToolDef{Type: "function", Name: chiefSlotsCardTool, Description: chiefSlotsToolDescription,
-		Parameters: objSchema(map[string]any{})}
+		Parameters: objSchema(map[string]any{"withdraw": map[string]any{"type": "object",
+			"description": "Take back a start of yours that is waiting for a free slot, named by the task_id or the request_key you started it " +
+				"with. It stops no agent.",
+			"properties": map[string]any{
+				"task_id":     intProp("The task it was for.", 1, 1<<53),
+				"request_key": strProp("Its request_key.")}}})}
 }
 
 // chiefSlotsQuestion is the card's stored text: its push (title line, then
@@ -238,9 +245,21 @@ func (s *Server) liveCapRefusal(_ context.Context, msg string, b *plugins.ChiefB
 // every slot is taken and no agent that holds one is idle. 🔴 It puts nothing to
 // sleep itself: the chief has no tool that stops an agent, and the start it is
 // about to make finds the room.
-func (s *Server) toolChiefSlotsCard(ctx context.Context) string {
+func (s *Server) toolChiefSlotsCard(ctx context.Context, chief agents.Agent, arguments string) string {
 	if !chiefDispatchOn(s.ext) || !s.chiefSlotsOn() {
 		return toolErr("%s", chiefDispatchOffText)
+	}
+	var in struct {
+		Withdraw struct {
+			TaskID     int64  `json:"task_id"`
+			RequestKey string `json:"request_key"`
+		} `json:"withdraw"`
+	}
+	if err := json.Unmarshal([]byte(orEmptyJSON(arguments)), &in); err != nil {
+		return toolErr("arguments are {withdraw?: {task_id?, request_key?}}")
+	}
+	if in.Withdraw.TaskID > 0 || in.Withdraw.RequestKey != "" {
+		return s.withdrawOwnStart(ctx, chief, in.Withdraw.TaskID, in.Withdraw.RequestKey)
 	}
 	b := s.chiefBudgetNow(ctx)
 	if b == nil {
@@ -255,13 +274,13 @@ func (s *Server) toolChiefSlotsCard(ctx context.Context) string {
 			"next": "Every slot is taken, but an agent holding one is idle: start the agent, and muster puts the idle one to sleep to make " +
 				"room. Nothing was shown to your owner."})
 	}
-	a, created, err := s.raiseChiefSlotsCard(ctx, *b)
-	if err != nil {
-		s.logger.Printf("chief slots: %s: %v", chiefSlotsCardTool, err)
-		return dispatchRefusal("every slot is working, and the card could not be raised now; call again", b)
+	out := map[string]any{"raised": false, "free": 0, "budget": b,
+		"next": "Every slot is working. Start the agent anyway: it waits, and goes ahead by itself when one finishes."}
+	_, open := s.openChiefSlotsCard(ctx)
+	if id := s.tellSlotsBusy(ctx, *b); id > 0 {
+		out["slots_card"], out["raised"] = id, !open
 	}
-	return toolJSON(map[string]any{"slots_card": a.ID, "raised": created, "free": 0, "budget": b,
-		"next": "Every slot is working. Start the agent anyway: it waits, and goes ahead by itself when one finishes."})
+	return toolJSON(out)
 }
 
 // --- the card's rows ------------------------------------------------------------
@@ -272,6 +291,8 @@ type chiefSlotsView struct {
 	live, cap int
 	full      bool
 	rows      []chiefSlotRow
+	// waiting is what waits for a slot, each with Cancel.
+	waiting []ui.WaitingStart
 	// unread: the budget could not be read; the card says so, with no rows.
 	unread bool
 	// back is where a Stop lands: the ask's page, the Asks feed, or the
@@ -338,6 +359,7 @@ func (s *Server) chiefSlotsViewFor(ctx context.Context, a attention.Ask, back st
 			tasks[*la.ID] = la.Task
 		}
 	}
+	v.waiting = s.waitingStarts(ctx)
 	for _, id := range a.ChiefSlotsAgents {
 		v.rows = append(v.rows, s.chiefSlotRowOf(ctx, plugins.ChiefLiveAgent{ID: &id, Task: tasks[id]}))
 	}
@@ -419,6 +441,13 @@ func chiefSlotsCardHTML(v *chiefSlotsView) string {
 	b.WriteString(`<div class="whitespace-pre-wrap break-words text-base font-semibold leading-snug text-fg" data-attention-text data-chief-slots-headline>` +
 		esc(head) + `: ` + strconv.Itoa(v.live) + ` of ` + strconv.Itoa(v.cap) + ` working</div>` + "\n")
 	b.WriteString(`<p class="text-sm text-fg2" data-chief-slots-ask>` + esc(chiefSlotsAsk) + "</p>\n")
+	if len(v.waiting) > 0 {
+		ret := v.chat
+		if v.back == chiefSlotsBackPage {
+			ret = askPagePath(v.ask)
+		}
+		_ = ui.WaitingStarts(v.waiting, ret).Render(&b)
+	}
 	b.WriteString(`<ul class="flex min-w-0 flex-col gap-2" data-chief-slots data-asks-controls>`)
 	action := func(agent int64) string {
 		return strings.NewReplacer("{ask}", strconv.FormatInt(v.ask, 10), "{id}", strconv.FormatInt(agent, 10)).Replace(chiefSlotsStopPath)

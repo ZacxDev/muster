@@ -624,6 +624,10 @@ type Server struct {
 	// wakeDeliveries is the agents this process is handing waiting messages to.
 	wakeNudge      chan struct{}
 	wakeDeliveries agentSet
+	// wakeWork and sleepWork bound what the two sweeps run at once; sleepAsked
+	// is when an agent that stayed awake may be asked again (agent_sleep.go).
+	wakeWork, sleepWork keyedWork
+	sleepAsked          askAgain
 	// sleepMarked, when set (tests only), runs between a sleep's mark and its
 	// look at what the agent is doing: where a message races it.
 	sleepMarked func(agents.Agent)

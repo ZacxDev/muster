@@ -764,8 +764,19 @@ doing anything, or that cannot be asked:
 - one of its programs (Claude Code, Codex, opencode) says it is anything but
   idle: a turn, a background command, a permission prompt (`GET /v1/clis`);
 - a machine job is queued or running on it, or someone has its terminal open;
-- it holds git work **outside** its workspace (below);
-- its instance or its programs cannot be read. Unknown is awake.
+- **a program it started still runs**: a build left with `nohup`, a dev server,
+  a shell. Every process in its container counts, except muster's own (`ccd`,
+  its tmux), the idle programs above and their `hq mcp` helper. When such a
+  leftover is all that has kept it awake for 24 hours, its chief is told, once,
+  which program that is. muster ends nothing;
+- **it set itself a timer**: a wake-up still to come, or a scheduled task
+  Claude Code still holds (for at most the 7 days it keeps one). Codex and
+  opencode have none;
+- its files outside its workspace cannot be kept (below);
+- its instance, its processes or its timers cannot be read. Unknown is awake.
+
+An agent that stayed awake is asked again a minute later at the earliest, or 15
+minutes later when its files could not be kept.
 
 **What a Stop keeps, and what it loses.** Stop scales the agent's Deployment to
 zero and deletes nothing. Its volume, mounted at `/data`, stays:
@@ -777,20 +788,54 @@ zero and deletes nothing. Its volume, mounted at `/data`, stays:
 - its chat, its task, its outcome and its name, which are in the database.
 
 Everything else in the container goes: running processes, `/tmp`, its home
-directory. So before a sleep muster looks there for git checkouts of a
-repository with a remote that have uncommitted changes or commits no remote
-has, and an agent that has one stays awake (the log names the directory).
+directory.
+
+**A sleep carries that over; your Stop does not.** Just before a sleep, muster
+archives every file the agent itself made or changed outside `/data` since its
+container started (`/tmp`, its home, any other place it can write) to
+`/data/muster-kept`, and reads the archive back against the files. The wake
+puts them back in the same places before any message reaches the agent, and
+deletes the archive.
+
+- At most **512 MB and 50,000 files**, in at most a minute, with 256 MB left
+  free on the volume. More than that, a file it cannot read, or an archive that
+  does not match: the agent stays awake, and makes no room when every slot is
+  taken.
+- Not carried: caches that fill again by themselves (`~/.cache`, `~/.npm`, Go
+  modules and builds, Cargo's registry, Nix), sockets, and the files of the
+  image.
+- A file that is newer in the new container is left as it is.
+- The archive is on the agent's own volume, readable by the agent alone, and no
+  file's name or content is logged.
+- Files that cannot be put back within 5 minutes stay in `/data/muster-kept`,
+  the agent goes on, and its chat says so.
+
+**Stop** on its page (and the slots card's) does not do this: it would take up
+to a minute, and could fail on an agent that no longer answers, which is often
+why it is being stopped. It keeps `/data` only, as it always has.
+
+**Your Stop always wins.** Pressed on an agent that sleeps, is going to sleep or
+is waking up, it ends that: only a person starts the agent again, and a message
+to it is refused with the words that it is not running. Their start still puts
+back what the sleep kept.
 
 **Waking.** Anything sent to a sleeping agent starts it: your message, the
 chief's `task_forward`, a mention, your answer to its question, a machine's
 message, a machine job, or **Wake** on its page. Wake needs no fresh sign-in,
 because a message does the same; an agent *you* stopped is started from its
 menu, as before. The message is kept in the database until the agent runs, then
-sent in the same conversation, in order, once. If muster stops while it is
-handing one over, it may or may not have arrived: it is not sent again, and the
-chat says so. A wake takes a slot, making room as a start does; while every
-slot is working it waits, and goes ahead by itself. After five starts in a row
-that fail, the agent stays asleep and the chat says the message did not arrive.
+sent in the same conversation, in order within each chat, once. If muster stops
+while it is handing one over, it may or may not have arrived: it is not sent
+again, and the chat says so. A message the agent refuses for good (it is not
+valid, or the agent does not accept muster's sign-in) is not sent again either,
+and one it cannot take yet is tried for 2 hours; the chat says so, and the next
+message goes ahead. A wake takes a slot, making room as a start does; while
+every slot is working it waits, and goes ahead by itself.
+
+After five starts that fail, each a longer pause after the last (1, 2, 4 and 8
+minutes), the agent stays asleep, the chat says the message did not arrive, and
+its owner is told once. What asked for that wake (an answer, a job) does not ask
+again; a new message or **Wake** does.
 
 **When its volume is deleted.** A sleeping agent is not a stopped one to the
 [reaper](#reaping-stopped-agents). While its task is open it is never reaped,

@@ -283,8 +283,10 @@ func TestAFullLiveCapKeepsTheAutostartWaiting(t *testing.T) {
 	if _, err := a.pool.Exec(sys, `UPDATE agents SET status='stopped' WHERE id=$1`, first.ID); err != nil {
 		t.Fatal(err)
 	}
-	a.srv.AgentWakePass(sys)
-	a.srv.AgentWakePass(sys)
+	for range 2 {
+		a.srv.AgentWakePass(sys)
+		a.srv.WaitForWakeDeliveries()
+	}
 	if on := a.agentsOn(t, id); len(on) != 1 {
 		t.Fatalf("after a slot was freed the task has %d agents, want 1", len(on))
 	}

@@ -802,8 +802,13 @@ start goes ahead. Only when every agent is really working does the start
 **wait**: it is kept, and made by itself as soon as one of them finishes, with
 every check made again. Your say-so is the one you gave: the message you typed
 when you asked for it, for that start only, unless you have signed out
-everywhere since. A start that waited a day is dropped. The chief is told in
-its chat either way.
+everywhere since. It never releases a task the chief filed gated: that start
+does not wait, and takes your word again. A start that waited 4 hours since it
+was last asked for is dropped. The chief is told in its chat either way.
+
+What waits is on your chief's page and on the card below, each with **Cancel**.
+Or tell your chief you no longer want it: it takes back a start of its own with
+`chief_slots_card {"withdraw": {"task_id": …}}` (or `request_key`).
 
 While something waits, one card on your
 [Asks](attention.md#the-chiefs-slots-card) says so, once: **All your agents are

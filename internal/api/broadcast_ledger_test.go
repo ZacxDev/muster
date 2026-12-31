@@ -244,6 +244,10 @@ func TestEveryBroadcastCallSiteIsClassified(t *testing.T) {
 		"(*Server).putToSleep → agentChangedFor(a.OwnerID)",
 		"(*Server).finishInterruptedSleep → agentChangedFor(a.OwnerID)",
 		"(*Server).wantWake → agentChangedFor(a.OwnerID)",
+		// A waiting start taken back (agent_start_queue.go): the chief that asked
+		// for it, whose page listed it; the row's owner was the caller's.
+		"(*Server).handleWaitingStartCancel → agentChangedFor(chief.OwnerID)",
+		"(*Server).withdrawOwnStart → agentChangedFor(chief.OwnerID)",
 		"(*Server).wakeStep → agentChangedFor(a.OwnerID)",
 		"(*Server).startWake → agentChangedFor(a.OwnerID)",
 		"(*Server).sleepAgain → agentChangedFor(a.OwnerID)",

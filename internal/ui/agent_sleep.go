@@ -67,3 +67,40 @@ func sleepNotice(a AgentCardView) g.Node {
 		),
 	)
 }
+
+// WaitingStart is one start of an agent that waits for a free slot.
+type WaitingStart struct {
+	ID   int64
+	What string
+}
+
+// The words.
+const (
+	WaitingStartsText   = "Waiting for one of your agents to finish"
+	WaitingStartsCancel = "Cancel"
+)
+
+// WaitingStartCancelPath is where Cancel posts.
+func WaitingStartCancelPath(id int64) string {
+	return "/agents/waiting-starts/" + strconv.FormatInt(id, 10) + "/cancel"
+}
+
+// WaitingStarts lists what waits for a slot, each with Cancel, which lands back
+// on back ("" for the asks page). Nothing for none.
+func WaitingStarts(list []WaitingStart, back string) g.Node {
+	if len(list) == 0 {
+		return nil
+	}
+	return Div(g.Attr("data-waiting-starts", ""), Class("flex min-w-0 flex-col gap-2 rounded-lg bg-s2 px-3 py-2 text-sm text-fg2 ring-1 ring-inset ring-line"),
+		P(Class("font-semibold text-fg"), g.Text(WaitingStartsText)),
+		g.Group(g.Map(list, func(w WaitingStart) g.Node {
+			return Div(g.Attr("data-waiting-start", strconv.FormatInt(w.ID, 10)), Class("flex items-center gap-2"),
+				P(Class("min-w-0 flex-1 break-words"), g.Text(w.What)),
+				Form(Method("post"), Action(WaitingStartCancelPath(w.ID)), hx("hx-boost", "false"), Class("shrink-0"),
+					Input(Type("hidden"), Name("return"), Value(back)),
+					Button(Type("submit"), g.Attr("data-waiting-start-cancel", ""), Class(AsksSecondaryButtonClass), g.Text(WaitingStartsCancel)),
+				),
+			)
+		})),
+	)
+}

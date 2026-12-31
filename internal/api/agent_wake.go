@@ -10,9 +10,11 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/agentgateway"
+	"github.com/ZacxDev/muster/internal/agentoutcome"
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/plugins"
+	"github.com/ZacxDev/muster/internal/podstate"
 )
 
 // ---------------------------------------------------------------------------
@@ -27,12 +29,17 @@ import (
 //   - The message is STORED before anything else: its chat row, and an
 //     agent_wake_queue row naming it (holdForWake). A restart loses neither.
 //   - It is sent AT MOST ONCE: claimed waiting -> sending by one conditional
-//     write, given back only when the runtime provably took nothing
-//     (agentgateway.Unsent), and settled the moment the runtime takes it. A
-//     process that dies in between leaves it `sending`; it is then said in the
-//     chat that it may not have arrived, and never sent again.
-//   - IN ORDER: a message waits behind an older one to the same agent
-//     (NoteMessage), whatever door either came by.
+//     write, given back only when the runtime provably took nothing and may
+//     take it later (busy, not ready, not reachable), for wakeSendWithin at
+//     most, and settled the moment the runtime takes it. One it refuses for
+//     good is settled at once. A process that dies in between leaves it
+//     `sending`. Whatever did not arrive is said in its chat, and is never in
+//     the way of the next.
+//   - IN ORDER, PER CHAT: a message waits behind an older one in the same chat
+//     (NoteMessage), whatever door either came by; another chat's never waits
+//     for it.
+//   - WHAT THE SLEEP CARRIED OVER is put back first (RestoreOutside), and only
+//     then does a message, an answer or a job reach the agent.
 //   - A wake takes a slot like a start (plugins.ReserveWake), making room as a
 //     start does; with every slot working it waits, and is tried again by
 //     itself. The same queue holds the STARTS that wait for a slot
@@ -43,10 +50,21 @@ const (
 	// AgentWakeInterval is how often what waits is looked at, besides at once
 	// when something is queued.
 	AgentWakeInterval = 10 * time.Second
-	// wakeRetryAfter is the least time between two starts of one wake, and
-	// wakeMaxTries how many may fail before it is given up.
+	// wakeRetryAfter is the least time before a wake's second start, doubled
+	// for each one after it, and wakeMaxTries how many may fail before it is
+	// given up. What asked for it then does not ask again (wake_failed_at).
 	wakeRetryAfter = time.Minute
 	wakeMaxTries   = 5
+	// wakeRestoreWithin is how long putting its files back may be tried before
+	// the agent goes on without them.
+	wakeRestoreWithin = 5 * time.Minute
+	// wakeSendWithin and wakeMaxSends bound a message the agent keeps refusing
+	// for now; wakeSendAgain is the pause after each try, longer each time up
+	// to wakeSendPause.
+	wakeSendWithin = 2 * time.Hour
+	wakeMaxSends   = 60
+	wakeSendAgain  = 10 * time.Second
+	wakeSendPause  = 3 * time.Minute
 	// wakeReadyWithin is how long a started agent may take to be up.
 	wakeReadyWithin = 15 * time.Minute
 
@@ -60,6 +78,9 @@ const (
 	wakeGaveUpText    = "the agent did not wake up. It is still asleep: press Wake, then send this again."
 	wakeStoppedText   = "the agent was stopped before it got this message. Start it, then send this again."
 	wakeFailedText    = "the agent stopped with an error before it got this message. Start it again, then send this again."
+	wakeRefusedText   = "the agent refused it, so it was not sent again. Change it and send it again, or open the agent's page to see what is wrong."
+	wakeTooLongText   = "the agent was up but could not take it for too long. Send it again."
+	wakeKeptText      = "Some files this agent had outside its workspace could not be put back when it woke up. They are saved on its disk, in " + podstate.KeepDir + "."
 	wakeLostText      = "muster restarted while handing this over, so it may not have arrived. Look at the agent's next reply before you send it again."
 )
 
@@ -85,41 +106,54 @@ func (s *Server) holdForWake(ctx context.Context, a agents.Agent, session agents
 		return false, nil
 	}
 	octx := s.attentionPrincipal(context.WithoutCancel(ctx), a.OwnerID)
-	awake, err := st.NoteMessage(octx, a.ID)
+	awake, err := st.NoteMessage(octx, a.ID, session.ID)
 	if err != nil {
 		return false, err
 	}
 	if awake {
 		return false, nil
 	}
-	msg, err := s.ext.Agents.AddChatMessage(ctx, agents.ChatMessage{AgentID: a.ID, SessionID: session.ID, Role: "user",
-		Content: text, TypedBy: typedBy})
-	if err != nil {
-		return true, err
-	}
 	sender := a.OwnerID
 	if typedBy > 0 {
 		sender = typedBy
 	}
-	if _, err := st.EnqueueWake(octx, agents.Waiting{OwnerID: a.OwnerID, Kind: agents.WaitingMessage, AgentID: a.ID,
-		MessageID: msg.ID, SenderID: sender, Dedupe: "message:" + strconv.FormatInt(msg.ID, 10)}); err != nil {
-		if derr := s.ext.Agents.DeleteChatMessage(context.WithoutCancel(ctx), a.ID, msg.ID); derr != nil {
-			s.logger.Printf("agent-wake: agent %d: take back the row of a message that could not be kept: %v", a.ID, derr)
+	// 🔴 THE CHAT'S ROW AND THE QUEUE'S ARE ONE TRANSACTION, as the agent's
+	// owner: a message on screen that nothing will send, or the reverse, cannot
+	// be left by a crash between them.
+	tx, ok := s.ext.Agents.(agents.ChatTxStore)
+	if !ok {
+		return true, errors.New("this store keeps no message for a sleeping agent")
+	}
+	if err := tx.InChatTx(octx, func(ctx context.Context) error {
+		msg, err := s.ext.Agents.AddChatMessage(ctx, agents.ChatMessage{AgentID: a.ID, SessionID: session.ID, Role: "user",
+			Content: text, TypedBy: typedBy})
+		if err != nil {
+			return err
 		}
+		_, err = st.EnqueueWake(ctx, agents.Waiting{OwnerID: a.OwnerID, Kind: agents.WaitingMessage, AgentID: a.ID,
+			MessageID: msg.ID, SenderID: sender, SessionID: session.ID, Dedupe: "message:" + strconv.FormatInt(msg.ID, 10)})
+		return err
+	}); err != nil {
 		return true, err
 	}
-	s.wantWake(octx, a)
+	s.wantWake(octx, a, askedNow())
 	s.broadcastTo(a.OwnerID, EventChatReply, a.Name)
 	return true, nil
 }
 
-// wantWake asks for a to be started if it sleeps. ctx acts as its owner.
-func (s *Server) wantWake(ctx context.Context, a agents.Agent) bool {
+// askedNow is the time of something a person or an agent does now, past any
+// wake given up before it on whatever clock.
+func askedNow() time.Time { return time.Now().Add(time.Minute) }
+
+// wantWake asks for a to be started if it sleeps, for something that came at
+// since: a wake given up later than that is not asked for again by the same
+// cause. ctx acts as its owner.
+func (s *Server) wantWake(ctx context.Context, a agents.Agent, since time.Time) bool {
 	st := s.sleepStore()
 	if st == nil {
 		return false
 	}
-	ok, err := st.WantWake(ctx, a.ID)
+	ok, err := st.WantWake(ctx, a.ID, since)
 	if err != nil {
 		s.logger.Printf("agent-wake: agent %d (%s): ask for the wake: %v", a.ID, a.Name, err)
 		return false
@@ -153,7 +187,7 @@ func (s *Server) handleAgentWake(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	if !a.AwaitsWake() || !a.Waking() && !s.wantWake(ctx, a) {
+	if !a.AwaitsWake() || !a.Waking() && !s.wantWake(ctx, a, askedNow()) {
 		http.Error(w, "This agent is not asleep.", http.StatusConflict)
 		return
 	}
@@ -167,7 +201,8 @@ func (s *Server) handleAgentWake(w http.ResponseWriter, r *http.Request) {
 
 // AgentWakePass is one look at everything that waits, under ctx's System
 // principal: sleeping agents something wants, their messages, and the starts
-// that wait for a slot.
+// that wait for a slot. Each agent, and each owner's starts, is its own piece of
+// background work (keyedWork): one slow call delays nobody else.
 func (s *Server) AgentWakePass(ctx context.Context) {
 	st := s.sleepStore()
 	if st == nil {
@@ -178,19 +213,33 @@ func (s *Server) AgentWakePass(ctx context.Context) {
 		s.logger.Printf("agent-wake: read what waits: %v", err)
 		return
 	}
-	messages, starts := map[int64][]agents.Waiting{}, []agents.Waiting(nil)
-	for _, w := range waiting {
-		if w.Kind != agents.WaitingMessage {
-			starts = append(starts, w)
-			continue
+	type agentWork struct {
+		owner    int64
+		wanted   *agents.Agent
+		messages []agents.Waiting
+	}
+	work, starts, busy := map[int64]*agentWork{}, map[int64][]agents.Waiting{}, map[int64]agents.Waiting{}
+	of := func(id, owner int64) *agentWork {
+		if work[id] == nil {
+			work[id] = &agentWork{owner: owner}
 		}
-		messages[w.AgentID] = append(messages[w.AgentID], w)
-		// A process that died between keeping a message and asking for its
-		// wake; a no-op unless the agent sleeps.
-		if len(messages[w.AgentID]) == 1 {
-			if _, err := st.WantWake(ctx, w.AgentID); err != nil {
-				s.logger.Printf("agent-wake: agent %d: ask for the wake: %v", w.AgentID, err)
+		return work[id]
+	}
+	for _, w := range waiting {
+		switch w.Kind {
+		case agents.WaitingBusy:
+			busy[w.OwnerID] = w
+		case agents.WaitingMessage:
+			x := of(w.AgentID, w.OwnerID)
+			if x.messages = append(x.messages, w); len(x.messages) == 1 {
+				// A process that died between keeping a message and asking for
+				// its wake; a no-op unless the agent sleeps.
+				if _, err := st.WantWake(ctx, w.AgentID, w.CreatedAt); err != nil {
+					s.logger.Printf("agent-wake: agent %d: ask for the wake: %v", w.AgentID, err)
+				}
 			}
+		default:
+			starts[w.OwnerID] = append(starts[w.OwnerID], w)
 		}
 	}
 	wanted, err := st.WakesWanted(ctx)
@@ -198,26 +247,36 @@ func (s *Server) AgentWakePass(ctx context.Context) {
 		s.logger.Printf("agent-wake: read the wakes asked for: %v", err)
 		return
 	}
-	for _, a := range wanted {
-		s.wakeStep(ctx, st, a)
+	for i, a := range wanted {
+		of(a.ID, a.OwnerID).wanted = &wanted[i]
 	}
-	for id, list := range messages {
-		s.deliverWaiting(ctx, id, list)
+	for id, x := range work {
+		s.wakeWork.start(s.logger, "agent wake", "agent:"+strconv.FormatInt(id, 10), x.owner, func() {
+			if x.wanted != nil {
+				s.wakeStep(ctx, st, *x.wanted)
+			}
+			if len(x.messages) > 0 {
+				s.deliverWaiting(ctx, id, x.messages)
+			}
+		})
 	}
-	s.startWaiting(ctx, st, starts)
-	s.closeSlotsCards(ctx, st)
+	for owner, list := range starts {
+		s.wakeWork.start(s.logger, "waiting starts", "starts:"+strconv.FormatInt(owner, 10), owner, func() { s.startWaiting(ctx, st, list) })
+	}
+	s.wakeWork.start(s.logger, "slots cards", "slots", 0, func() { s.closeSlotsCards(ctx, st, busy) })
 }
 
 // wakeStep moves one wanted wake on: start it, see it run, or give it up.
 func (s *Server) wakeStep(ctx context.Context, st agents.SleepStore, a agents.Agent) {
 	octx := s.reapPrincipal(ctx, a.OwnerID)
 	recently := func(d time.Duration) bool { return a.WakeTriedAt != nil && s.now().Sub(*a.WakeTriedAt) < d }
+	pause := wakeRetryAfter << max(a.WakeTries-1, 0)
 	switch {
 	case a.Asleep():
 		switch {
 		case a.WakeTries >= wakeMaxTries:
 			s.giveUpWake(octx, st, a)
-		case !recently(wakeRetryAfter):
+		case !recently(pause):
 			s.startWake(octx, st, a)
 		}
 		return
@@ -230,6 +289,12 @@ func (s *Server) wakeStep(ctx context.Context, st agents.SleepStore, a agents.Ag
 	}
 	switch status := liveStatusIndexed(a, idx); {
 	case status == agents.StatusRunning:
+		if !s.restoreOutside(octx, a) {
+			if recently(wakeRestoreWithin) {
+				return // tried again at the next pass, before anything reaches it
+			}
+			s.sayInChat(octx, a, wakeKeptText)
+		}
 		if err := st.EndWake(octx, a.ID); err != nil {
 			s.logger.Printf("agent-wake: agent %d (%s): end the wake: %v", a.ID, a.Name, err)
 			return
@@ -244,6 +309,33 @@ func (s *Server) wakeStep(ctx context.Context, st agents.SleepStore, a agents.Ag
 		// began: asleep again, for the next try (or the last).
 		s.sleepAgain(octx, st, a)
 	}
+}
+
+// restoreOutside puts back what a's sleep carried over; false when it could not.
+func (s *Server) restoreOutside(ctx context.Context, a agents.Agent) bool {
+	pod, ok := s.ext.Provisioner.(sleepPods)
+	if !ok || !agents.RunsPodSupervisor(a.Kind) {
+		return true
+	}
+	n, err := pod.RestoreOutside(ctx, a)
+	if err != nil {
+		s.logger.Printf("agent-wake: agent %d (%s): put its files back: %v", a.ID, a.Name, err)
+		return false
+	}
+	if n > 0 {
+		s.logger.Printf("agent-wake: agent %d (%s): its files from outside its workspace are back", a.ID, a.Name)
+	}
+	return true
+}
+
+// sayInChat writes text, muster's words, in a's latest chat.
+func (s *Server) sayInChat(ctx context.Context, a agents.Agent, text string) {
+	sess, err := s.latestSessionFor(ctx, a, true)
+	if err != nil {
+		s.logger.Printf("agent-wake: agent %d: open its chat: %v", a.ID, err)
+		return
+	}
+	s.persistTurn(ctx, a, sess, []agents.TurnPart{{Kind: "text", Content: text}})
 }
 
 // startWake starts sleeping agent a: its slot, then the ordinary Start.
@@ -271,13 +363,53 @@ func (s *Server) startWake(ctx context.Context, st agents.SleepStore, a agents.A
 	if err := st.NoteWakeTry(ctx, a.ID); err != nil {
 		s.logger.Printf("agent-wake: agent %d (%s): count the try: %v", a.ID, a.Name, err)
 	}
-	if err := s.ext.Provisioner.Start(context.WithoutCancel(ctx), a.ID); err != nil {
+	started, err := s.startWanted(ctx, a.ID)
+	if err != nil {
 		s.logger.Printf("agent-wake: agent %d (%s): start: %v", a.ID, a.Name, err)
-	} else {
+	} else if started {
 		s.logger.Printf("agent-wake: agent %d (%s) of user %d is starting", a.ID, a.Name, a.OwnerID)
 		s.outcomeRestarted(ctx, a.ID)
 	}
 	s.agentChangedFor(a.OwnerID, a.Name)
+}
+
+// startWanted starts agent id while its wake is still wanted, and reports
+// whether it did. 🔴 A PERSON'S STOP THAT MEETS IT WINS: read before the start,
+// under the provisioner's lifecycle lock where it has one, and again after it.
+func (s *Server) startWanted(ctx context.Context, id int64) (bool, error) {
+	// The provisioner barrier (provisioner_seam_test.go).
+	if s.ext.Provisioner == nil {
+		return false, nil
+	}
+	ctx = context.WithoutCancel(ctx)
+	var before *time.Time // MarkStopped's stamp as this start began
+	wanted := func() (bool, error) {
+		a, err := s.ext.Agents.Get(ctx, id)
+		before = a.KeptAt
+		return err == nil && a.Waking() && a.Status != agents.StatusStopped, err
+	}
+	var err error
+	if p, ok := s.ext.Provisioner.(interface {
+		StartIfLive(ctx context.Context, id int64, live func() (bool, error)) (bool, error)
+	}); ok {
+		var did bool
+		if did, err = p.StartIfLive(ctx, id, wanted); !did {
+			return false, err
+		}
+	} else {
+		var ok bool
+		if ok, err = wanted(); !ok {
+			return false, err
+		}
+		err = s.ext.Provisioner.Start(ctx, id)
+	}
+	if err != nil {
+		return false, err
+	}
+	if a, err := s.ext.Agents.Get(ctx, id); err == nil && (!a.Waking() || a.KeptAt != nil && (before == nil || !a.KeptAt.Equal(*before))) {
+		return false, s.stopByPerson(ctx, id, func() error { return s.ext.Provisioner.Stop(ctx, id) })
+	}
+	return true, nil
 }
 
 // wakeSlots is the chief ledger's half of a wake (plugins.PGStore.ReserveWake).
@@ -330,13 +462,17 @@ func (s *Server) sleepAgain(ctx context.Context, st agents.SleepStore, a agents.
 	s.agentChangedFor(a.OwnerID, a.Name)
 }
 
-// giveUpWake ends a wake that would not come up: the agent stays asleep, and
-// each message that waited for it is said, where its reply would be, not to
-// have been delivered.
+// giveUpWake ends a wake that would not come up: the agent stays asleep, each
+// message that waited for it is said, where its reply would be, not to have
+// been delivered, and its owner is told once. The answer or the job that asked
+// for it does not ask again (WantWake); a new message, or Wake, does.
 func (s *Server) giveUpWake(ctx context.Context, st agents.SleepStore, a agents.Agent) {
 	list, err := st.WaitingWakes(ctx)
 	if err != nil {
 		s.logger.Printf("agent-wake: agent %d (%s): read what waits for it: %v", a.ID, a.Name, err)
+		return
+	}
+	if won, err := st.GiveUpWake(ctx, a.ID); err != nil || !won {
 		return
 	}
 	for _, w := range list {
@@ -344,10 +480,7 @@ func (s *Server) giveUpWake(ctx context.Context, st agents.SleepStore, a agents.
 			s.failWaiting(ctx, st, a, w, wakeGaveUpText)
 		}
 	}
-	if err := st.EndWake(ctx, a.ID); err != nil {
-		s.logger.Printf("agent-wake: agent %d (%s): give the wake up: %v", a.ID, a.Name, err)
-		return
-	}
+	s.pushOutcome(ctx, a, agentoutcome.Failed, "could not be woken up", "It is still asleep. Open it and press Wake to try again.")
 	s.logger.Printf("agent-wake: agent %d (%s) did not come up after %d tries; given up", a.ID, a.Name, a.WakeTries)
 	s.agentChangedFor(a.OwnerID, a.Name)
 }
@@ -378,7 +511,7 @@ func (s *Server) waitingMessage(ctx context.Context, w agents.Waiting) (agents.C
 	return msg, err
 }
 
-// agentSet is the agents whose waiting messages this process is delivering.
+// agentSet is the chats whose waiting messages this process is delivering.
 type agentSet struct {
 	mu sync.Mutex
 	m  map[int64]bool
@@ -408,10 +541,13 @@ func (l *agentSet) leave(id int64) {
 
 // WaitForWakeDeliveries waits for every waiting message this process is
 // handing over (shutdown, tests).
-func (s *Server) WaitForWakeDeliveries() { s.wakeDeliveries.wg.Wait() }
+func (s *Server) WaitForWakeDeliveries() {
+	s.wakeWork.wg.Wait()
+	s.wakeDeliveries.wg.Wait()
+}
 
-// deliverWaiting hands agent id its waiting messages, oldest first, once it
-// runs; in the background, one delivery per agent.
+// deliverWaiting hands agent id its waiting messages, oldest first in each chat,
+// once it runs: in the background, one delivery per chat.
 func (s *Server) deliverWaiting(ctx context.Context, id int64, list []agents.Waiting) {
 	st := s.sleepStore()
 	octx := s.attentionPrincipal(context.WithoutCancel(ctx), list[0].OwnerID)
@@ -419,14 +555,25 @@ func (s *Server) deliverWaiting(ctx context.Context, id int64, list []agents.Wai
 	if err != nil || a.OwnerID != list[0].OwnerID {
 		return // deleted: its rows go with it
 	}
-	if w := list[0]; w.Sending {
-		// Handed over by a process that never said how it went, for longer than
-		// a turn can last: it may have arrived, so it is not sent again.
-		if w.ClaimedAt != nil && s.now().Sub(*w.ClaimedAt) > agentTurnBudget(a.Kind)+2*time.Minute {
-			s.failWaiting(octx, st, a, w, wakeLostText)
-			s.nudgeWake()
+	chats, order := map[int64][]agents.Waiting{}, []int64(nil)
+	for _, w := range list {
+		if chats[w.SessionID] == nil {
+			order = append(order, w.SessionID)
 		}
-		return // in order: nothing passes a message still being handed over
+		chats[w.SessionID] = append(chats[w.SessionID], w)
+	}
+	// A message handed over by a process that never said how it went, for longer
+	// than a turn can last, may have arrived: it is not sent again. Until then
+	// its chat waits for it.
+	for sid, ws := range chats {
+		if w := ws[0]; w.Sending {
+			if w.ClaimedAt == nil || s.now().Sub(*w.ClaimedAt) <= agentTurnBudget(a.Kind)+2*time.Minute {
+				delete(chats, sid)
+				continue
+			}
+			s.failWaiting(octx, st, a, w, wakeLostText)
+			chats[sid] = ws[1:]
+		}
 	}
 	switch {
 	case a.AwaitsWake():
@@ -438,28 +585,51 @@ func (s *Server) deliverWaiting(ctx context.Context, id int64, list []agents.Wai
 		if a.Status == agents.StatusError {
 			why = wakeFailedText
 		}
-		for _, w := range list {
-			s.failWaiting(octx, st, a, w, why)
+		for _, ws := range chats {
+			for _, w := range ws {
+				s.failWaiting(octx, st, a, w, why)
+			}
 		}
 		return
 	case s.ext.Gateway == nil || agents.KickoffOwed(a) || !agentCanBeSent(s.liveStatus(octx, a)):
 		return // not up yet, or its first turn goes first
 	}
-	if !s.wakeDeliveries.enter(id) {
-		return
-	}
-	safeGo(s.logger, "agent wake delivery", func() {
-		defer s.wakeDeliveries.leave(id)
-		for _, w := range list {
-			if !s.deliverOne(octx, st, a, w) {
-				return
-			}
+	for _, sid := range order {
+		ws := chats[sid]
+		if len(ws) == 0 || !s.wakeDeliveries.enter(sid) {
+			continue
 		}
-	})
+		safeGoThen(s.logger, "agent wake delivery", func() {
+			for _, w := range ws {
+				if !s.deliverOne(octx, st, a, w) {
+					return
+				}
+			}
+		}, func() { s.wakeDeliveries.leave(sid) })
+	}
 }
 
-// deliverOne is one waiting message's turn; false when it still waits.
+// sendRefusedForGood reports whether err, a send that provably reached no one,
+// would come out the same if it were made again (agentgateway.Unsent's reasons).
+func sendRefusedForGood(err error) bool {
+	switch agentgateway.Unsent(err) {
+	case agentgateway.UnsentRejected, agentgateway.UnsentUnauthorized, agentgateway.UnsentUnresolved:
+		return true
+	}
+	return false
+}
+
+// deliverOne is one waiting message's turn; false when it still waits, and its
+// chat with it.
 func (s *Server) deliverOne(ctx context.Context, st agents.SleepStore, a agents.Agent, w agents.Waiting) bool {
+	now := s.now()
+	if w.Tries >= wakeMaxSends || w.FirstTry != nil && now.Sub(*w.FirstTry) > wakeSendWithin {
+		s.failWaiting(ctx, st, a, w, wakeTooLongText)
+		return true
+	}
+	if w.ClaimedAt != nil && now.Sub(*w.ClaimedAt) < min(time.Duration(w.Tries)*wakeSendAgain, wakeSendPause) {
+		return false
+	}
 	if won, err := st.ClaimWaiting(ctx, w.ID); err != nil || !won {
 		return false
 	}
@@ -502,7 +672,14 @@ func (s *Server) deliverOne(ctx context.Context, st agents.SleepStore, a agents.
 	// notTyped: a message that waited is no turn its owner is typing now, so it
 	// marks none (markOwnerTurn). Who typed it stands on its row.
 	parts, err := s.runEnteredTurn(turnCtx, a, sess, s.teamTurnHeader(turnCtx, a, msg.TypedBy)+msg.Content, notTyped, nil, nil)
-	if agentgateway.Unsent(err) != "" || errors.Is(err, ErrAgentBeingReplaced) {
+	switch {
+	case sendRefusedForGood(err):
+		// 🔴 SETTLED, NEVER SENT AGAIN: it would be refused at every pass, and
+		// hold back every later message of its chat.
+		s.logger.Printf("agent-wake: agent %d (%s) refused message %d: %v", a.ID, a.Name, w.MessageID, err)
+		s.failWaiting(ctx, st, a, w, wakeRefusedText)
+		return true
+	case agentgateway.Unsent(err) != "" || errors.Is(err, ErrAgentBeingReplaced):
 		return giveBack()
 	}
 	if err != nil {

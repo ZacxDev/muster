@@ -18,6 +18,7 @@ import (
 	"github.com/ZacxDev/muster/internal/jobs"
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/plugins"
+	"github.com/ZacxDev/muster/internal/podstate"
 	"github.com/ZacxDev/muster/internal/provision"
 	"github.com/ZacxDev/muster/internal/users"
 )
@@ -37,7 +38,9 @@ type sleepProv struct {
 	up         map[string]bool
 	unreadable bool
 	startErr   error
-	unsaved    map[int64]string
+	pod        map[int64]*podFake
+	onStart    func(int64)
+	onStop     func(int64) // while a Stop runs
 	stops      []int64
 	starts     []int64
 }
@@ -52,8 +55,14 @@ func (p *sleepProv) row(id int64) agents.Agent {
 
 func (p *sleepProv) Stop(_ context.Context, id int64) error {
 	a := p.row(id)
+	if p.onStop != nil {
+		p.onStop(id)
+	}
 	p.pmu.Lock()
 	delete(p.up, a.Name)
+	if f := p.pod[id]; f != nil {
+		f.outside, f.left, f.timer = "", nil, "" // the container and its files are gone
+	}
 	p.stops = append(p.stops, id)
 	p.pmu.Unlock()
 	return agents.NewPG(p.f.pool).UpdateStatus(authz.System(context.Background()), id, agents.StatusStopped, "", "")
@@ -69,6 +78,9 @@ func (p *sleepProv) Start(_ context.Context, id int64) error {
 	}
 	p.pmu.Unlock()
 	st, sys := agents.NewPG(p.f.pool), authz.System(context.Background())
+	if p.onStart != nil {
+		p.onStart(id)
+	}
 	if err != nil {
 		_ = st.UpdateStatus(sys, id, agents.StatusError, "", err.Error())
 		return err
@@ -79,13 +91,65 @@ func (p *sleepProv) Start(_ context.Context, id int64) error {
 	return st.UpdateStatus(sys, id, agents.StatusRunning, "", "")
 }
 
-func (p *sleepProv) UnsavedWork(_ context.Context, a agents.Agent) (string, error) {
+// podFake is what is in an agent's container besides its CLIs.
+type podFake struct {
+	left       []podstate.Proc
+	timer      string
+	outside    string // its files outside the volume
+	unreadable error
+	keepErr    error
+	kept       []string // archives on the volume
+	asked      int      // how often it was asked to keep its files
+	restoreErr error
+}
+
+// in is agent id's container, for a test to set up or read under the lock.
+func (p *sleepProv) in(id int64, fn func(*podFake)) {
 	p.pmu.Lock()
 	defer p.pmu.Unlock()
-	if p.unsaved[a.ID] == "?" {
+	if p.pod == nil {
+		p.pod = map[int64]*podFake{}
+	}
+	if p.pod[id] == nil {
+		p.pod[id] = &podFake{}
+	}
+	fn(p.pod[id])
+}
+
+func (p *sleepProv) Leftovers(_ context.Context, a agents.Agent, _ []agents.CLIState) (left []podstate.Proc, err error) {
+	p.in(a.ID, func(f *podFake) { left, err = f.left, f.unreadable })
+	return left, err
+}
+
+func (p *sleepProv) PendingTimer(_ context.Context, a agents.Agent) (at string, err error) {
+	p.in(a.ID, func(f *podFake) { at = f.timer })
+	if at == "?" {
 		return "", errors.New("no answer")
 	}
-	return p.unsaved[a.ID], nil
+	return at, nil
+}
+
+func (p *sleepProv) KeepOutside(_ context.Context, a agents.Agent) (files, size int64, err error) {
+	p.in(a.ID, func(f *podFake) {
+		f.asked++
+		if err = f.keepErr; err == nil && f.outside != "" {
+			f.kept, files, size = append(f.kept, f.outside), 1, int64(len(f.outside))
+		}
+	})
+	return files, size, err
+}
+
+func (p *sleepProv) RestoreOutside(_ context.Context, a agents.Agent) (n int, err error) {
+	p.in(a.ID, func(f *podFake) {
+		if err = f.restoreErr; err == nil {
+			for _, k := range f.kept {
+				f.outside = k
+				n++
+			}
+			f.kept = nil
+		}
+	})
+	return n, err
 }
 
 func (p *sleepProv) Instances(context.Context) ([]provision.Instance, error) {
@@ -245,10 +309,30 @@ func (f *sleepFixture) get(t *testing.T, id int64) agents.Agent {
 	return a
 }
 
-// wake runs one wake pass and waits for the messages it handed over.
+// wake runs one wake pass, long enough after the last for a message that was
+// refused to be tried again, and waits for what it started.
 func (f *sleepFixture) wake() {
+	if _, err := f.pool.Exec(f.sys, `UPDATE agent_wake_queue SET claimed_at=claimed_at-interval '10 minutes' WHERE owner_id=$1 AND state='waiting'`, f.owner); err != nil {
+		panic(err)
+	}
 	f.srv.AgentWakePass(f.sys)
 	f.srv.WaitForWakeDeliveries()
+}
+
+// stop is a person's Stop on a's page.
+func (f *sleepFixture) stop(t *testing.T, a agents.Agent) {
+	t.Helper()
+	if err := f.srv.runLifecycleStep(f.asOwner, a.ID, lifecycleStop); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// chat is another chat of a's.
+func (f *sleepFixture) sayIn(t *testing.T, a agents.Agent, sess agents.ChatSession, text string) {
+	t.Helper()
+	if held, err := f.srv.holdForWake(f.asOwner, a, sess, text, f.owner); err != nil || !held {
+		t.Fatalf("a message to a sleeping agent: held %v, %v", held, err)
+	}
 }
 
 func (f *sleepFixture) exec(t *testing.T, sql string, args ...any) {
@@ -348,8 +432,17 @@ func TestABusyOrUnreadableAgentStaysAwake(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, undo: func(agents.Agent) { f.srv.ext.Jobs = nil }},
-		{name: "git work outside its volume", busy: func(a agents.Agent) { f.prov.unsaved = map[int64]string{a.ID: "/tmp/clone"} }},
-		{name: "whether it has unsaved work cannot be read", busy: func(a agents.Agent) { f.prov.unsaved = map[int64]string{a.ID: "?"} }},
+		{name: "a program it left running", busy: func(a agents.Agent) {
+			f.prov.in(a.ID, func(p *podFake) { p.left = []podstate.Proc{{PID: 9, Comm: "make"}} })
+		}},
+		{name: "its processes cannot be read", busy: func(a agents.Agent) {
+			f.prov.in(a.ID, func(p *podFake) { p.unreadable = errors.New("no answer") })
+		}},
+		{name: "it set itself a timer", busy: func(a agents.Agent) { f.prov.in(a.ID, func(p *podFake) { p.timer = "it set itself a wake-up" }) }},
+		{name: "its timers cannot be read", busy: func(a agents.Agent) { f.prov.in(a.ID, func(p *podFake) { p.timer = "?" }) }},
+		{name: "its files cannot be kept", busy: func(a agents.Agent) {
+			f.prov.in(a.ID, func(p *podFake) { p.outside, p.keepErr = "work", errors.New("too much") })
+		}},
 		{name: "a job worker", set: "worker_pool='pool'"},
 	} {
 		a := f.agent(t, 24*time.Hour, nil, c.set)
@@ -422,7 +515,7 @@ func TestAMessageThatRacesASleepIsDeliveredOnce(t *testing.T) {
 	}
 	// Before the mark: the row moved, so there is no sleep.
 	b := f.agent(t, 3*time.Hour, nil, "")
-	if ok, err := f.store.NoteMessage(f.asOwner, b.ID); err != nil || !ok {
+	if ok, err := f.store.NoteMessage(f.asOwner, b.ID, 0); err != nil || !ok {
 		t.Fatalf("a message to an awake agent: %v %v", ok, err)
 	}
 	if f.srv.putToSleep(f.sys, b, "it read the row before the message") {
@@ -576,9 +669,7 @@ func TestAPersonsStopIsNotUndoneByAWake(t *testing.T) {
 	f.pod.err = &agents.RuntimeError{Status: http.StatusServiceUnavailable, Type: "not_ready"}
 	f.say(t, a, "hello")
 	f.wake()
-	if err := f.prov.Stop(f.sys, a.ID); err != nil {
-		t.Fatal(err)
-	}
+	f.stop(t, a)
 	f.pod.err = nil
 	starts := f.prov.count(&f.prov.starts, a.ID)
 	for range 3 {
@@ -623,7 +714,7 @@ func TestAWakeThatKeepsFailingIsGivenUp(t *testing.T) {
 	f.say(t, a, "hello")
 	for range 3 * wakeMaxTries {
 		f.wake()
-		f.exec(t, `UPDATE agents SET wake_tried_at=now()-interval '2 minutes' WHERE id=$1`, a.ID)
+		f.exec(t, `UPDATE agents SET wake_tried_at=now()-interval '1 hour' WHERE id=$1`, a.ID)
 	}
 	if got := f.prov.count(&f.prov.starts, a.ID); got != wakeMaxTries {
 		t.Errorf("started %d times, want %d", got, wakeMaxTries)
@@ -971,7 +1062,7 @@ func TestTheWakeButton(t *testing.T) {
 	}
 	// The store refuses it too: a person's Stop between the button's read and
 	// its write stands.
-	if ok, err := f.store.WantWake(f.asOwner, stopped.ID); err != nil || ok {
+	if ok, err := f.store.WantWake(f.asOwner, stopped.ID, askedNow()); err != nil || ok {
 		t.Errorf("an agent a person stopped can be asked to wake: %v %v", ok, err)
 	}
 	a := f.agent(t, 3*time.Hour, nil, "")
