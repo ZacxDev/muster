@@ -71,6 +71,7 @@ var provisionerGateLedger = map[string]int{
 	"internal/api/agent_sleep.go (*Server).putToSleep Provisioner==nil":                      1,
 	"internal/api/agent_sleep.go (*Server).finishInterruptedSleep Provisioner==nil":          1,
 	"internal/api/agent_wake.go (*Server).startWake Provisioner==nil":                        1,
+	"internal/api/agent_wake.go (*Server).startWanted Provisioner==nil":                      1,
 	"internal/api/agent_wake.go (*Server).sleepAgain Provisioner==nil":                       1,
 	"internal/api/chief_restart_tool.go (*Server).chiefRestartOn Provisioner!=nil":           1, // chief_restart offered
 	"internal/api/chief_restart_tool.go (*Server).toolChiefRestart Provisioner==nil":         1, // chief_restart run
