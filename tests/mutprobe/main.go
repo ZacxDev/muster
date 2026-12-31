@@ -147,6 +147,7 @@ type prober struct {
 	tmp   string
 	ctx   context.Context
 	end   time.Time
+	free  chan string // the workers with nothing to do
 	log   *os.File
 	logMu sync.Mutex
 }
@@ -175,7 +176,10 @@ func probe(o options, log *os.File) (*report, error) {
 		return nil, err
 	}
 	defer os.RemoveAll(tmp)
-	p := &prober{options: o, tmp: tmp, end: start.Add(o.budget), log: log}
+	p := &prober{options: o, tmp: tmp, end: start.Add(o.budget), log: log, free: make(chan string, len(o.workers))}
+	for _, w := range o.workers {
+		p.free <- w
+	}
 	ctx, cancel := context.WithDeadline(context.Background(), p.end)
 	defer cancel()
 	p.ctx = ctx
@@ -239,28 +243,43 @@ func probe(o options, log *os.File) (*report, error) {
 	slices.SortFunc(used, func(a, b *pkg) int { return strings.Compare(a.dir, b.dir) })
 	p.logf("%d changed lines, %d possible mutations, %d chosen, in %d packages", rep.lines, len(all), len(chosen), len(used))
 
-	p.each(len(used), func(_ string, i int) { p.build(used[i], marks) })
-	p.attribute(used, start.Add(o.budget*2/5))
-
+	// Every package goes at its own pace, so that one that takes minutes to
+	// build does not keep the others waiting. They share the workers.
 	results := make([]result, len(chosen))
-	p.each(len(chosen), func(env string, i int) {
-		m := chosen[i]
-		results[i] = p.try(env, pkgs[m.dir], m)
-		p.logf("%s: %s", results[i].verdict, m)
-	})
-	p.control(used, results)
+	touched, err := p.output("git", "diff", "--name-only", o.base, "HEAD")
+	if err != nil {
+		return nil, err
+	}
+	var wg sync.WaitGroup
+	for _, k := range used {
+		wg.Go(func() {
+			p.build(k, marks)
+			p.logf("%s: built", k.dir)
+			p.attribute(k, strings.Fields(string(touched)), time.Now().Add(time.Until(p.end)*2/5))
+			p.each(len(k.muts), func(env string, i int) {
+				m := k.muts[i]
+				r := p.try(env, k, m)
+				results[m.id-1] = r
+				p.logf("%s: %s", r.verdict, m)
+			})
+			p.control(k, results)
+		})
+	}
+	wg.Wait()
 	rep.results, rep.pkgs, rep.took = results, used, time.Since(start)
 	return rep, nil
 }
 
-// each runs f for 0..n-1, one at a time per worker.
+// each runs f for 0..n-1, in order, as many at once as there are workers free.
 func (p *prober) each(n int, f func(env string, i int)) {
 	next := make(chan int)
 	var wg sync.WaitGroup
-	for _, env := range p.workers {
+	for range p.workers {
 		wg.Go(func() {
 			for i := range next {
+				env := <-p.free
 				f(env, i)
+				p.free <- env
 			}
 		})
 	}
@@ -299,7 +318,8 @@ func (p *prober) load(dir string) (*pkg, error) {
 		files: map[string]string{}, green: map[string]*green{}}, nil
 }
 
-// compile builds k's test binary with the replaced files. No vet: it
+// compile builds k's test binary with the replaced files, not optimised, which
+// is quicker. No vet: it
 // cannot follow a package that is only in the overlay, and its opinion of a
 // mistake is not a test noticing it.
 func (p *prober) compile(k *pkg, name string, replace map[string][]byte) (bin, output string, err error) {
@@ -320,7 +340,7 @@ func (p *prober) compile(k *pkg, name string, replace map[string][]byte) (bin, o
 		return "", "", err
 	}
 	bin = filepath.Join(p.tmp, name+".test")
-	cmd := exec.CommandContext(p.ctx, "go", "test", "-c", "-vet=off", "-overlay", overlay, "-o", bin, "./"+k.dir)
+	cmd := exec.CommandContext(p.ctx, "go", "test", "-c", "-vet=off", "-gcflags=-N -l", "-ldflags=-s -w", "-overlay", overlay, "-o", bin, "./"+k.dir)
 	cmd.Dir = p.root
 	out, err := cmd.CombinedOutput()
 	return bin, string(out), err
@@ -367,17 +387,23 @@ func (p *prober) build(k *pkg, marks string) {
 			return
 		}
 	}
-	bin, out, err := p.compile(k, name+"-plain", nil)
-	if err != nil {
-		fail("its tests do not build", out, err)
-		return
+	var bins, outs [2]string
+	var errs [2]error
+	p.each(2, func(_ string, i int) {
+		if i == 0 {
+			bins[0], outs[0], errs[0] = p.compile(k, name+"-plain", nil)
+		} else {
+			bins[1], outs[1], errs[1] = p.compile(k, name+"-marked", replace)
+		}
+	})
+	switch {
+	case errs[0] != nil:
+		fail("its tests do not build", outs[0], errs[0])
+	case errs[1] != nil:
+		fail("its tests do not build with the marks", outs[1], errs[1])
+	default:
+		k.plain, k.marked = bins[0], bins[1]
 	}
-	k.plain = bin
-	if bin, out, err = p.compile(k, name+"-marked", replace); err != nil {
-		fail("its tests do not build with the marks", out, err)
-		return
-	}
-	k.marked = bin
 }
 
 // run runs tests of a binary of k and returns what they printed.
@@ -405,76 +431,61 @@ func (p *prober) run(env string, k *pkg, bin string, tests []string, limit time.
 // that a test's output cannot be taken for one.
 var ended = regexp.MustCompile(`\x16--- (PASS|FAIL|SKIP): (\w+) \(([0-9.]+)s\)`)
 
-// attribute runs the marked binaries until the deadline: the tests of the files
+// attribute runs k's marked binary until the deadline: the tests of the files
 // the change touched first, then those that name a function it touched.
-func (p *prober) attribute(pkgs []*pkg, until time.Time) {
-	type chunk struct {
-		k     *pkg
-		tests []string
-		tier  int
+func (p *prober) attribute(k *pkg, touched []string, until time.Time) {
+	if k.marked == "" {
+		return
 	}
-	diff, _ := p.output("git", "diff", "--name-only", p.base, "HEAD")
-	touched := strings.Fields(string(diff))
-	var chunks []chunk
-	for _, k := range pkgs {
-		if k.marked == "" {
-			continue
+	tier := map[string]int{}
+	for _, base := range k.testFiles {
+		b, _ := os.ReadFile(filepath.Join(p.root, k.dir, base))
+		tier[base] = 2
+		if slices.ContainsFunc(k.muts, func(m mutant) bool { return m.fn != "" && bytes.Contains(b, []byte(m.fn)) }) {
+			tier[base] = 1
 		}
-		tier := map[string]int{}
-		for _, base := range k.testFiles {
-			b, _ := os.ReadFile(filepath.Join(p.root, k.dir, base))
-			tier[base] = 2
-			if slices.ContainsFunc(k.muts, func(m mutant) bool { return m.fn != "" && bytes.Contains(b, []byte(m.fn)) }) {
-				tier[base] = 1
-			}
-			if slices.Contains(touched, path.Join(k.dir, base)) {
-				tier[base] = 0
-			}
-		}
-		for t := range 3 {
-			var in []string
-			for _, n := range k.tests {
-				if tier[k.files[n]] == t {
-					in = append(in, n)
-				}
-			}
-			for c := range slices.Chunk(in, chunkTests) {
-				chunks = append(chunks, chunk{k, c, t})
-			}
+		if slices.Contains(touched, path.Join(k.dir, base)) {
+			tier[base] = 0
 		}
 	}
-	slices.SortStableFunc(chunks, func(a, b chunk) int { return a.tier - b.tier })
+	var chunks [][]string
+	for t := range 3 {
+		var in []string
+		for _, n := range k.tests {
+			if tier[k.files[n]] == t {
+				in = append(in, n)
+			}
+		}
+		chunks = slices.AppendSeq(chunks, slices.Chunk(in, chunkTests))
+	}
 	var mu sync.Mutex
 	p.each(len(chunks), func(env string, i int) {
-		c := chunks[i]
 		left := time.Until(until)
 		if left < 5*time.Second {
 			return
 		}
-		out, err := p.run(env, c.k, c.k.marked, c.tests, min(left, chunkMax))
+		out, err := p.run(env, k, k.marked, chunks[i], min(left, chunkMax))
 		mu.Lock()
 		defer mu.Unlock()
 		for _, m := range ended.FindAllStringSubmatch(out, -1) {
-			c.k.looked++
+			k.looked++
 			switch d, _ := time.ParseDuration(m[3] + "s"); m[1] {
 			case "PASS":
-				c.k.took[m[2]] = d
+				k.took[m[2]] = d
 			case "FAIL":
-				c.k.red[m[2]] = true
+				k.red[m[2]] = true
 			}
 		}
-		p.logf("%s: which lines %d tests reach (%v)", c.k.dir, len(c.tests), err)
+		p.logf("%s: which lines %d tests reach (%v)", k.dir, len(chunks[i]), err)
 	})
-	for _, k := range pkgs {
-		b, _ := os.ReadFile(k.hits)
-		for l := range strings.Lines(string(b)) {
-			id, test, _ := strings.Cut(strings.TrimSpace(l), " ")
-			n, _ := strconv.Atoi(id)
-			if k.reached[n] == nil {
-				k.reached[n] = map[string]bool{}
-			}
-			k.reached[n][test] = true
+	b, _ := os.ReadFile(k.hits)
+	for l := range strings.Lines(string(b)) {
+		id, test, _ := strings.Cut(strings.TrimSpace(l), " ")
+		n, _ := strconv.Atoi(id)
+		if k.reached[n] == nil {
+			k.reached[n] = map[string]bool{}
 		}
+		k.reached[n][test] = true
 	}
 }
 
@@ -606,32 +617,26 @@ func (p *prober) try(env string, k *pkg, m mutant) (r result) {
 	return r
 }
 
-// control runs, for each package, the tests behind its last catch once more
-// with nothing mutated. If they fail now, the machine changed under the probe
-// and none of the package's catches says anything.
-func (p *prober) control(pkgs []*pkg, results []result) {
-	p.each(len(pkgs), func(env string, i int) {
-		k := pkgs[i]
-		at := catches(results, k.dir)
-		if len(at) == 0 {
-			return
-		}
-		out, err := p.run(env, k, k.plain, results[at[len(at)-1]].tests, 2*subsetMax)
-		if judge(out, err) == survived {
-			return
-		}
-		for _, j := range at {
-			results[j].verdict, results[j].detail = baselineRed, "the same tests failed or did not finish at the end, with nothing mutated"
-		}
-	})
-}
-
-// catches is where the caught mutations of one package are.
-func catches(results []result, dir string) (at []int) {
-	for i, r := range results {
-		if r.dir == dir && r.verdict == caught {
-			at = append(at, i)
+// control runs the tests behind the last catch in k once more with nothing
+// mutated. If they fail now, the machine changed under the probe and none of the
+// package's catches says anything.
+func (p *prober) control(k *pkg, results []result) {
+	var at []int
+	for _, m := range k.muts {
+		if results[m.id-1].verdict == caught {
+			at = append(at, m.id-1)
 		}
 	}
-	return at
+	if len(at) == 0 {
+		return
+	}
+	env := <-p.free
+	out, err := p.run(env, k, k.plain, results[at[len(at)-1]].tests, 2*subsetMax)
+	p.free <- env
+	if judge(out, err) == survived {
+		return
+	}
+	for _, i := range at {
+		results[i].verdict, results[i].detail = baselineRed, "the same tests failed or did not finish at the end, with nothing mutated"
+	}
 }

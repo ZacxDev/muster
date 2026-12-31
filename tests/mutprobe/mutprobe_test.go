@@ -134,12 +134,32 @@ func TestJudge(t *testing.T) {
 	}
 }
 
-// TestCatches: what is taken back when a package's tests fail at the end is the
-// catches of that package, and no other's.
-func TestCatches(t *testing.T) {
-	r := func(dir string, v verdict) result { return result{mutant: mutant{dir: dir}, verdict: v} }
-	if got := catches([]result{r("a", caught), r("b", caught), r("a", survived), r("a", caught)}, "a"); !slices.Equal(got, []int{0, 3}) {
-		t.Errorf("got %v", got)
+// TestControl: when the tests behind a package's catches fail at the end with
+// nothing mutated, its catches are taken back and nothing else is.
+func TestControl(t *testing.T) {
+	for _, c := range []struct {
+		script string
+		want   []verdict
+	}{
+		{"printf '\\026--- PASS: TestA (0.00s)\\n'", []verdict{caught, caught, survived, caught}},
+		{"printf '\\026--- FAIL: TestA (0.00s)\\n'; exit 1", []verdict{caught, baselineRed, survived, baselineRed}},
+	} {
+		bin := filepath.Join(t.TempDir(), "plain.test")
+		if err := os.WriteFile(bin, []byte("#!/bin/sh\n"+c.script+"\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		p := &prober{ctx: t.Context(), options: options{root: t.TempDir()}, free: make(chan string, 1)}
+		p.free <- ""
+		m := func(id int) mutant { return mutant{id: id} }
+		results := []result{{mutant: m(1), verdict: caught}, {mutant: m(2), verdict: caught}, {mutant: m(3), verdict: survived}, {mutant: m(4), verdict: caught}}
+		p.control(&pkg{plain: bin, muts: []mutant{m(2), m(3), m(4)}}, results)
+		var got []verdict
+		for _, r := range results {
+			got = append(got, r.verdict)
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: %v, want %v", c.script, got, c.want)
+		}
 	}
 }
 
