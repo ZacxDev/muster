@@ -134,6 +134,15 @@ func TestJudge(t *testing.T) {
 	}
 }
 
+// TestCatches: what is taken back when a package's tests fail at the end is the
+// catches of that package, and no other's.
+func TestCatches(t *testing.T) {
+	r := func(dir string, v verdict) result { return result{mutant: mutant{dir: dir}, verdict: v} }
+	if got := catches([]result{r("a", caught), r("b", caught), r("a", survived), r("a", caught)}, "a"); !slices.Equal(got, []int{0, 3}) {
+		t.Errorf("got %v", got)
+	}
+}
+
 // TestProbe is the whole thing over a small module with one function for each
 // answer. It is the one that shows the probe can say "survived" and can say
 // "caught", and that a red baseline is neither.
@@ -199,7 +208,10 @@ func OnlyRed(a int) bool {
 		// goroutine.
 		"p/p_test.go": `package p
 
-import "testing"
+import (
+	"os"
+	"testing"
+)
 
 func TestCaught(t *testing.T) {
 	if !Caught(1) || Caught(2) {
@@ -215,7 +227,12 @@ func TestSurvived(t *testing.T) {
 	}
 }
 
-func TestNoCompile(t *testing.T) { NoCompile("a", "b") }
+func TestNoCompile(t *testing.T) {
+	if os.Getenv("A") == "" {
+		t.Fatal("not told which worker it is")
+	}
+	NoCompile("a", "b")
+}
 
 func TestRed(t *testing.T) {
 	OnlyRed(1)

@@ -36,4 +36,4 @@ for k in $(seq "$workers"); do
 done
 
 export MUSTER_TEST_REQUIRE_DB=1
-"$tools/mutprobe" -base "$base" -budget 9m -max 40 "${args[@]}" -annotate ${GITHUB_STEP_SUMMARY:+-summary "$GITHUB_STEP_SUMMARY"}
+"$tools/mutprobe" -base "$base" -budget 9m -max 150 "${args[@]}" -annotate ${GITHUB_STEP_SUMMARY:+-summary "$GITHUB_STEP_SUMMARY"}

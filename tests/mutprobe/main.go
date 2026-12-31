@@ -2,7 +2,7 @@
 // pull request changed, makes one small mistake in them at a time, and runs the
 // tests that reach that line. A mistake no test notices is listed.
 //
-//	go run ./tests/mutprobe -base <commit> [-budget 9m] [-max 40]
+//	go run ./tests/mutprobe -base <commit> [-budget 9m] [-max 150]
 //	    [-worker VAR=VALUE]... [-summary FILE] [-annotate]
 //
 // It reports and never judges: it exits 0 whatever it found, and 1 only when it
@@ -65,7 +65,7 @@ func main() {
 	flag.StringVar(&o.root, "C", ".", "the module's root")
 	flag.StringVar(&o.base, "base", "", "the commit the change is compared with")
 	flag.DurationVar(&o.budget, "budget", 9*time.Minute, "stop after this long")
-	flag.IntVar(&o.max, "max", 40, "try at most this many mutations")
+	flag.IntVar(&o.max, "max", 150, "try at most this many mutations")
 	flag.Func("worker", "VAR=VALUE of one test process (repeatable)", func(s string) error {
 		if !strings.Contains(s, "=") {
 			return errors.New("want VAR=VALUE")
@@ -612,23 +612,26 @@ func (p *prober) try(env string, k *pkg, m mutant) (r result) {
 func (p *prober) control(pkgs []*pkg, results []result) {
 	p.each(len(pkgs), func(env string, i int) {
 		k := pkgs[i]
-		var last *result
-		for j := range results {
-			if r := &results[j]; r.dir == k.dir && r.verdict == caught {
-				last = r
-			}
-		}
-		if last == nil {
+		at := catches(results, k.dir)
+		if len(at) == 0 {
 			return
 		}
-		out, err := p.run(env, k, k.plain, last.tests, 2*subsetMax)
+		out, err := p.run(env, k, k.plain, results[at[len(at)-1]].tests, 2*subsetMax)
 		if judge(out, err) == survived {
 			return
 		}
-		for j := range results {
-			if r := &results[j]; r.dir == k.dir && r.verdict == caught {
-				r.verdict, r.detail = baselineRed, "the same tests failed or did not finish at the end, with nothing mutated"
-			}
+		for _, j := range at {
+			results[j].verdict, results[j].detail = baselineRed, "the same tests failed or did not finish at the end, with nothing mutated"
 		}
 	})
+}
+
+// catches is where the caught mutations of one package are.
+func catches(results []result, dir string) (at []int) {
+	for i, r := range results {
+		if r.dir == dir && r.verdict == caught {
+			at = append(at, i)
+		}
+	}
+	return at
 }

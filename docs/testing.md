@@ -259,7 +259,7 @@ they still pass, nothing would have noticed the mistake.
 | baseline not green | the tests fail with nothing mutated, so they can say nothing |
 | run broke | something else went wrong, such as a database that was gone |
 
-It stops after 9 minutes or 40 mistakes, on one runner: conditions first, then
+It stops after 9 minutes or 150 mistakes, on one runner: conditions first, then
 returned values, then the rest, one from every changed function in turn. It says
 how many it did not try. Which tests reach a line is found by running them, for at
 most the first 40% of that time, starting with the test files the pull request

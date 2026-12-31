@@ -3,7 +3,6 @@ package main
 import (
 	"math"
 	"math/rand/v2"
-	"os/exec"
 	"strconv"
 	"strings"
 	"testing"
@@ -134,6 +133,40 @@ func TestTrusted(t *testing.T) {
 	}
 }
 
+// TestReport: the lines a person reads.
+func TestReport(t *testing.T) {
+	at := func(ns, allocs float64) (out []sample) {
+		for range 10 {
+			out = append(out, sample{ns: ns, allocs: allocs, bytes: allocs * 10})
+		}
+		return out
+	}
+	rep := &report{base: "0123456789abcdef", rounds: 10, rows: []*row{
+		{name: "BenchmarkA", what: "opening", old: at(2e6, 10), new: at(3e6, 10)},
+		{name: "BenchmarkB", what: "closing", old: at(1500, 0), new: at(1500, 3)},
+		{name: "BenchmarkC", what: "neither", old: at(15, 1), new: at(15, 1)},
+	}, control: [2]*row{
+		{name: controlSame, old: at(100, 10), new: at(100, 10)},
+		{name: controlSlower, old: at(100, 10), new: at(125, 12)},
+	}}
+	text := rep.markdown()
+	for _, want := range []string{
+		"**2 of 3 got worse** against 0123456789ab. 10 runs of each side",
+		"| `BenchmarkA` (opening) | 2.00 ms | 3.00 ms | +50.0% | 0.0% | 10 to 10 | +0.0% | **worse: time** |\n",
+		"| `BenchmarkB` (closing) | 1.50 µs | 1.50 µs | +0.0% | 0.0% | 0 to 3 | from none | **worse: allocations, memory** |\n",
+		"| `BenchmarkC` (neither) | 15.0 ns | 15.0 ns | +0.0% | 0.0% | 1 to 1 | +0.0% | no difference shown |\n",
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the report lacks\n%s\nit is\n%s", want, text)
+		}
+	}
+	want := "::warning title=A benchmark got worse::BenchmarkA: time +50.0%25, allocations 10 to 10, memory +0.0%25\n" +
+		"::warning title=A benchmark got worse::BenchmarkB: time +0.0%25, allocations 0 to 3, memory from none\n"
+	if got := rep.annotations(); got != want {
+		t.Errorf("annotations\n%s\nwant\n%s", got, want)
+	}
+}
+
 func TestParse(t *testing.T) {
 	got, order := parse([]byte(`goos: linux
 BenchmarkA/held-4         	     100	   1234.5 ns/op	     640 B/op	       7 allocs/op
@@ -159,12 +192,14 @@ func TestEveryListedBenchmarkIsThere(t *testing.T) {
 	}
 }
 
-// TestTooFewRoundsAreRefused before anything is built.
-func TestTooFewRoundsAreRefused(t *testing.T) {
-	if _, err := exec.LookPath("git"); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := compare(options{base: "HEAD", rounds: 7, budget: time.Minute}, nil); err == nil {
-		t.Error("7 rounds were accepted")
+// TestWhatCannotBeComparedIsRefused before anything is built.
+func TestWhatCannotBeComparedIsRefused(t *testing.T) {
+	for want, o := range map[string]options{
+		"-base is needed":                   {rounds: 8, budget: time.Minute},
+		"under 8 no difference can be told": {base: "HEAD", rounds: 7, budget: time.Minute},
+	} {
+		if _, err := compare(o, nil); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%+v: %v, want %q", o, err, want)
+		}
 	}
 }
