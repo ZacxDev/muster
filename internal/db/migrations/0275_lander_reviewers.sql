@@ -1,4 +1,4 @@
--- muster 0276 — THE LANDER'S REVIEWERS ARE A SETTING (docs/lander.md, "The
+-- muster 0275 — THE LANDER'S REVIEWERS ARE A SETTING (docs/lander.md, "The
 -- reviewers"; MUSTER_LANDER's "reviewers").
 --
 --   lander_reviews.vendor   takes one more name, 'claude-b': a second Claude, on
@@ -31,7 +31,7 @@
 --   ALTER TABLE public.lander_reviews ADD CONSTRAINT lander_reviews_vendor_check CHECK (vendor IN ('claude', 'codex'));
 --   ALTER TABLE public.lander_reviews DROP COLUMN trouble;
 --   ALTER TABLE public.lander_batches DROP COLUMN recount;
---   DELETE FROM schema_migrations WHERE version = 276;
+--   DELETE FROM schema_migrations WHERE version = 275;
 
 SET LOCAL lock_timeout = '3s';
 

@@ -412,7 +412,7 @@ func TestTheCoreAndTheWatched(t *testing.T) {
 	for f, want := range map[string]string{
 		".github/workflows/ci.yml": "core", ".github/scripts/x.sh": "core", "tests/leakscan_denylist.txt": "core", "tests/goshard.py": "core", "tests/verdict.py": "core", "tests/verdict_test.py": "core",
 		"e2e/verdict.mjs": "core", "e2e/legs.mjs": "core", "e2e/spec-files.mjs": "core", "internal/lander/gate.go": "core", "internal/landreview/shown.go": "core",
-		"internal/api/lander_page.go": "core", "cmd/muster/lander.go": "core", "internal/db/migrations/0273_lander.sql": "core", "internal/db/migrations/0276_lander_reviewers.sql": "core",
+		"internal/api/lander_page.go": "core", "cmd/muster/lander.go": "core", "internal/db/migrations/0273_lander.sql": "core", "internal/db/migrations/0275_lander_reviewers.sql": "core",
 		"tests/gomtime.py": "watched", "tests/chart/x.py": "watched", "Makefile": "watched", "flake.nix": "watched", "e2e/lib/env.ts": "watched", "e2e/legs.json": "watched",
 		"e2e/package-lock.json": "core", "e2e/package.json": "core", "e2e/playwright.config.ts": "core", "e2e/lib/require-full.ts": "watched", "scripts/stamp-compose-version.sh": "watched", ".github/deadcode-ledger.txt": "watched",
 		"e2e/tests/cls.spec.ts": "", "internal/api/server.go": "", "internal/api/server_test.go": "", "docs/lander.md": "",
