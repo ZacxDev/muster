@@ -679,7 +679,7 @@ func TestATaskTurnOnAMachineIsOverWhenItsWindowIsIdle(t *testing.T) {
 		r.setState(rec, c.st)
 		at := r.s.now().Add(-c.ago)
 		m := plugins.Message{ID: 1, OwnerID: chiefHostOwner, AgentID: &chief.ID, Status: c.status, LastAttemptAt: &at}
-		if got := r.s.hostTaskTurnOver(chiefHostAs(chiefHostOwner), m); got != c.over {
+		if got := r.s.chiefTurnOver(chiefHostAs(chiefHostOwner), m); got != c.over {
 			t.Errorf("%s: over %v, want %v", c.name, got, c.over)
 		}
 	}

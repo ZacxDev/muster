@@ -35,6 +35,7 @@ type pushTagFamily struct {
 var pushTagFamilies = map[string]pushTagFamily{
 	// --- withdrawn when their thing stops waiting -------------------------------
 	"attention-*":            {Cleared: "an Attention item (an ask, a waiting session) leaving the queue: attentionClear, from askSettled and the session-state pass"},
+	"droppedPushTag":         {Cleared: "the last of the dropped messages it was about answered, dismissed or dealt with: clearDroppedPush, from askSettled"},
 	"plugin-draft-*":         {Cleared: "a reply draft decided or expired: clearDraftNote, and the draft decision's own withdrawal"},
 	"plugin-outreach-*":      {Cleared: "an outreach batch decided: outreach_batch.go's withdrawal"},
 	"task-*-done":            {Cleared: "a task leaving review: push_task.go's resolved push"},

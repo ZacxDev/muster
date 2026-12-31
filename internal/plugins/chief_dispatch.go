@@ -1026,12 +1026,10 @@ const chiefActedOn = `EXISTS (SELECT 1 FROM audit_log a
 		  AND a.object = 'note:' || m.task_id AND a.at >= coalesce(m.last_attempt_at, m.created_at))`
 
 // unansweredTaskEvent is whether nothing came of the ASSIGNED task event m the
-// chief took: its delivery ended (delivered, unconfirmed or refused) within the
-// last day, the chief did not act on it (chiefActedOn), and no ask about its
+// chief took (chiefTurnTaken): its delivery ended within the last day, the chief did not act on it (chiefActedOn), and no ask about its
 // task was raised since. A day, so that a deploy does not card a backlog
 // nobody is waiting on; an older one stays on "Task to route".
-const unansweredTaskEvent = `m.task_id IS NOT NULL AND m.routed_to IS NULL AND m.agent_id IS NOT NULL AND m.subject = 'task assigned'
-	AND m.status IN ('delivered', 'unconfirmed', 'refused') AND m.last_attempt_at > now() - interval '1 day'
+const unansweredTaskEvent = `m.task_id IS NOT NULL AND m.subject = 'task assigned' AND ` + chiefTurnTaken + `
 	AND NOT ` + chiefActedOn + `
 	AND NOT EXISTS (SELECT 1 FROM attention_asks a WHERE a.task_id = m.task_id AND a.owner_id = m.owner_id AND a.created_at >= m.last_attempt_at)`
 

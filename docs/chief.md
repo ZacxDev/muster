@@ -2527,6 +2527,11 @@ page and in the panel: the panel's own thread list (its title bar's clock
 button), which listed the same chats with a search of their messages, a **New
 session** picker and **Continue**, was folded into it.
 
+**A long turn keeps its own message.** opencode shortens a conversation near its limit,
+in the middle of a turn if need be, and goes on from a summary. `ccd` puts the message
+the turn is about back after that summary, whole, so the chief does not lose what it was
+handling. It costs no extra model call.
+
 ### Which chat the chief opens on
 
 The chief opens on **the chat you were on last**, on either surface: open a

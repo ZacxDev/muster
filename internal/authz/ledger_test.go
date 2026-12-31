@@ -354,6 +354,15 @@ var (
 		// row handed back with its owner, then raised or cancelled as THAT owner.
 		"internal/plugins.(*PGStore).UnroutedDue",
 		"internal/plugins.(*PGStore).UnroutedAsksToClose",
+		// …and every owner's messages the chief's turn dropped, each handed back to
+		// its chief, or put in front of its owner, as THAT owner (internal/api
+		// dropped_messages.go).
+		"internal/plugins.(*PGStore).DroppedMessages",
+		// …the deliveries a server that died left behind, each settled as THAT owner,
+		// and which owners' devices are owed word of a dropped message (ids only), each
+		// then told as THAT owner.
+		"internal/plugins.(*PGStore).AbandonedDeliveries",
+		"internal/plugins.(*PGStore).DropPushesOwed",
 		// …and every owner's assigned task events the chief took and did nothing
 		// with, each put in front of THAT owner (internal/api task_turn_ended.go).
 		"internal/plugins.(*PGStore).UnansweredTaskEvents",

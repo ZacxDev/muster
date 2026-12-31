@@ -95,7 +95,7 @@ const (
 
 // messageUnplaced is what is left for the chief to do with a message no session
 // takes, where its owner lets it judge.
-const messageUnplaced = "handle the message yourself, as one no session is on (draft a reply, file it, settle it, or leave it)"
+const messageUnplaced = "handle the message yourself, as one no session is on (draft a reply, file it, or settle it)"
 
 // judgedOnce is the refusal of a second judged route of it.
 func judgedOnce(it routedItem) string {

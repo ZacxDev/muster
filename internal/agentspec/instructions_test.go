@@ -382,7 +382,7 @@ func TestNoTextReachesTheSupervisorPromptWithoutAPin(t *testing.T) {
 		{
 			name: "chiefPluginSection",
 			text: chiefPluginSection,
-			want: "3364063bf324c91c3b72e2df479bf5cbc7cf4030de388c742aef76322e862321",
+			want: "a053726a04249a272510df2fd6fa4268d424be531160802ee3bed5497b11ee1c",
 			min:  1000,
 		},
 		{
@@ -394,7 +394,7 @@ func TestNoTextReachesTheSupervisorPromptWithoutAPin(t *testing.T) {
 		{
 			name: "chiefPluginSectionClaudeCode",
 			text: chiefPluginSectionClaudeCode,
-			want: "56f693579a5dff545dc423b4c123cf0f36e8461e0e50fc840f9d400d315762ef",
+			want: "43c9b1d9363a928919b0305ea1eb86de729145b596fe72ad7cae1e7ae4fb123e",
 			min:  1000,
 		},
 		{
@@ -972,7 +972,8 @@ func TestTheChiefRoutesFeedbackAndTasksFirst(t *testing.T) {
 func TestThePluginSectionHasNoAskFallback(t *testing.T) {
 	norm := func(s string) string { return strings.Join(strings.Fields(s), " ") }
 	line := func(settle string) string {
-		return "When a message needs nothing more, call " + settle + " with its message_id and why."
+		return "When a message needs nothing more, whoever wrote it, call " + settle + " with its message_id and why. " +
+			"Saying so in your chat records nothing: muster hands the message back."
 	}
 	for _, c := range []struct {
 		name, section, prompt, off, line string
