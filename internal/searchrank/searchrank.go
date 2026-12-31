@@ -181,6 +181,7 @@ func Tier(label, query string) int {
 
 // tierOf is Tier of folded label l and folded query q (non-empty).
 func tierOf(l, q []rune) int {
+	l = append([]rune{}, l...)
 	if t := tierFolded(l, q); t >= 0 {
 		return t
 	}

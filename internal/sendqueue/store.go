@@ -842,7 +842,7 @@ const RecoveredDetail = "muster stopped while sending this message, so it may or
 // (TestALeaseIsOnTheDatabasesClockNotThePods). now only stamps finished_at.
 func (s *PGStore) Recover(ctx context.Context, now time.Time) (int, error) {
 	tag, err := s.pool.Exec(sys(ctx), `UPDATE send_queue SET state = 'failed', may_have_delivered = true,
-		detail = $1, finished_at = $2, after_since = greatest(after_since, claim_since)
+		detail = $1, finished_at = $2
 		WHERE state = 'sending' AND lease_until < now()`, RecoveredDetail, now)
 	if err != nil {
 		return 0, fmt.Errorf("sendqueue: recover: %w", err)
