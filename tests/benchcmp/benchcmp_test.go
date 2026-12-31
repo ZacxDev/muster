@@ -296,8 +296,8 @@ func TestEveryListedBenchmarkIsThere(t *testing.T) {
 // TestWhatCannotBeComparedIsRefused before anything is built.
 func TestWhatCannotBeComparedIsRefused(t *testing.T) {
 	for want, o := range map[string]options{
-		"-base is needed":                   {rounds: 8, budget: time.Minute},
-		"under 8 no difference can be told": {base: "HEAD", rounds: 7, budget: time.Minute},
+		"-base is needed":       {rounds: 8, budget: time.Minute},
+		"at least 8 are needed": {base: "HEAD", rounds: 7, budget: time.Minute},
 	} {
 		if _, err := compare(o, nil); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%+v: %v, want %q", o, err, want)

@@ -139,7 +139,7 @@ func compare(o options, list []bench) (*report, error) {
 		return nil, errors.New("-base is needed")
 	}
 	if o.rounds < minRounds {
-		return nil, fmt.Errorf("-rounds %d: under %d no difference can be told from noise", o.rounds, minRounds)
+		return nil, fmt.Errorf("-rounds %d: at least %d are needed to tell a difference from noise", o.rounds, minRounds)
 	}
 	root, err := filepath.Abs(o.root)
 	if err != nil {

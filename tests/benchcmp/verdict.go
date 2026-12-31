@@ -14,7 +14,7 @@ import (
 // moved by enough to care about. Time on a shared machine is noisy, so its bar is
 // high. Allocations are counted, not timed, and hardly vary, so theirs is low.
 const (
-	minRounds = 8 // fewer cannot reach maxChance, however far apart
+	minRounds = 8 // 7 can reach maxChance, but only if no two runs overlap: one to spare
 	maxChance = 0.005
 
 	timeBar  = 0.10
