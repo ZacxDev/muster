@@ -23,6 +23,7 @@ import (
 	"github.com/ZacxDev/muster/internal/chiefusage"
 	"github.com/ZacxDev/muster/internal/connectors"
 	"github.com/ZacxDev/muster/internal/githubapp"
+	"github.com/ZacxDev/muster/internal/lander"
 	"github.com/ZacxDev/muster/internal/managed"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/morning"
@@ -281,6 +282,8 @@ func normaliseBannerLine(s string) string {
 // rather than papered over: see bannerExempt, which now has to NAME each
 // exclusion instead of gesturing at a parenthesised handful in prose.
 var bannerLedger = []string{
+	// The Lander: `lander: ON for <repo>, …`, or OFF.
+	envLander,
 	envDatabase,
 	// The chief's automatic primary rollover: `chief primary rollover: ON
 	// (…=<tokens>) — …`, INERT without a gateway or the usage store, or OFF (0).
@@ -584,6 +587,8 @@ var bannerExempt = map[string]string{
 		"poller's ON line; refused at boot without " + envCCUsagePushURL + ", which is refused with the poller off",
 	envCCUsagePollInterval: "printed with its value on the `claude account usage: ON` line; refused at boot with the poller off, " +
 		"whose OFF line names " + envCCUsagePoll,
+	envLanderAppKey:     "a secret; a Lander without it refuses the boot, and its line names " + envLander,
+	envLanderReviewKey:  "a secret; a Lander without it refuses the boot, and its line names " + envLander,
 	envPagesUploadBytes: "printed with its value on the `shareable pages: ON` line; it means nothing with pages off, whose OFF line names " + envPages,
 	envPagesAssetMaxBytes: "printed with its value (the cap in force) on the `shareable pages: ON` line; it means nothing with pages off, " +
 		"whose OFF line names " + envPages,
@@ -1055,6 +1060,7 @@ func bannerBothDirections(t *testing.T) (onOut, offOut string) {
 		ChiefSessionRuntimes: []string{"claude-code"},
 		// The chief's stall nudges: the banner branches on ext.ChiefNudge (below).
 		ChiefNudges:          true,
+		Lander:               &api.LanderConfig{Config: lander.Config{Repo: "acme/widgets", Base: "main", AppID: 1, Mode: lander.ModeShadow}},
 		ManagedSessions:      true,
 		ChiefNudgeIdle:       15 * time.Minute,
 		ChiefNudgeHourlyCap:  4,

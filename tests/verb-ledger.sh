@@ -91,6 +91,11 @@ job pause
 job resume
 job run
 job runs
+lander ask
+lander hold
+lander review
+lander status
+lander stop
 nudge next
 officer create
 officer def delete
@@ -172,7 +177,9 @@ whoami"
 #   log, an admin's, docs/errors.md).
 # 74 -> 75: `page asset add` (a file attached to one of your pages with your
 #   own personal token, POST /api/pages/{id}/assets, docs/pages.md "Assets").
-WANT_COUNT=75
+# 75 -> 80: `lander ask|status|hold|stop|review` (the merge queue,
+#   docs/lander.md; no verb starts it or lets a change through).
+WANT_COUNT=80
 
 # FORBIDDEN is the other half of the split: verbs that belong to the upstream
 # CLI this one was extracted from and must NEVER appear here.

@@ -25,9 +25,9 @@ import (
 func TestTheAgentChatClientIsUnchangedByTheOtherModes(t *testing.T) {
 	sum := func(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
 	for _, c := range []struct{ what, got, want string }{
-		{"the agent client for agent a", chatClientJS("a", chatModeAgent), "dba6b34c181a3e37edb5005d3d3c48d76bb749d640823d279f693a5336690064"},
-		{"the agent client for agent op-agent", chatClientJS("op-agent", chatModeAgent), "ec62194a59c7acf64fc1d7dfa8b984b66e3e021cb0fb3059b00edd116f9fa3fa"},
-		{"the preview frame's client", chatClientJS("", chatModePreview), "0560964fe5b07af553e83e63b0b777ac7154920c743b4f079c831791e22d9de0"},
+		{"the agent client for agent a", chatClientJS("a", chatModeAgent), "460d08a4c2328862fec04a0ae90a9407ae9cea8d0193c5d1ce834b4fb4c963ae"},
+		{"the agent client for agent op-agent", chatClientJS("op-agent", chatModeAgent), "1d630c8d5b7eec86b56318e5e4011e9aa03309ec20cdb19ea41cfe24645d3f65"},
+		{"the preview frame's client", chatClientJS("", chatModePreview), "0abe0321345618bf637c634d3817abda15e1487f60520af2695f0e8a8d0c043b"},
 		{"an agent's pane", nodeString(agentChatPane(goldenAgentPane())), "fa31b4002fc16dbf29d6be2174d769b6085f7b402272fc7b7bf949e61c7bbfb2"},
 	} {
 		if got := sum(c.got); got != c.want {

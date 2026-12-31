@@ -2,6 +2,7 @@ import { defineConfig, devices } from '@playwright/test';
 import fs from 'node:fs';
 import path from 'node:path';
 import { baseURL } from './lib/env';
+import { spec } from './spec-files.mjs';
 
 // One worker, in order: every spec shares one server and one seeded database,
 // and several of them write to it (a share creates a task, the badge spec flips
@@ -26,10 +27,10 @@ const uiledger = process.env.MUSTER_E2E_UILEDGER === '1';
 // spec that ran in no leg or in two. An unknown or empty leg THROWS rather than
 // matching nothing, because a run of zero files is a green run.
 const leg = process.env.MUSTER_E2E_LEG ?? '';
-const { spec, legs } = JSON.parse(fs.readFileSync(path.join(__dirname, 'legs.json'), 'utf8'));
+const { legs } = JSON.parse(fs.readFileSync(path.join(__dirname, 'legs.json'), 'utf8'));
 const esc = (f: string) => f.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 function legMatch(): RegExp | RegExp[] {
-  // 🔴 WHAT A SPEC IS COMES FROM legs.json's `spec` — the SAME two values
+  // 🔴 WHAT A SPEC IS COMES FROM spec-files.mjs — the SAME two values
   // `specFiles()` in legs.mjs walks with, so the whole suite and the `--all`
   // seam guard cannot disagree about which files exist. They did once: this was
   // an unanchored /tests\/.*\.spec\.ts/, which also collected a

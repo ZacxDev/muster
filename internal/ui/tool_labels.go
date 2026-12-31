@@ -45,6 +45,8 @@ var musterToolLabels = map[string]string{
 	"task_forward":             "Passed a task update on",
 	"task_route_attention":     "Put a task in front of you",
 	"track_task":               "Noted which task it's on",
+	"land_request":             "Asked for its change to be landed",
+	"land_status":              "Checked how its change is doing",
 
 	// Questions for you.
 	"ask_owner":               "Asked you a question",

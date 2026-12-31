@@ -66,7 +66,7 @@ func newRLSFixture(t *testing.T, name string) *rlsFixture {
 // by 0007's default (the principal's muster.uid) and, for children, by the
 // composite foreign keys. tag keeps names unique.
 func writeEveryOwnedTable(ctx context.Context, pool *pgxpool.Pool, tag string) error {
-	var note, agent, session, plugin, message, device, page, link, contact, hostJob, contentSet, previewChat, managedSession int64
+	var note, agent, session, plugin, message, device, page, link, contact, hostJob, contentSet, previewChat, managedSession, landerChange, landerRecord int64
 	var templateSet, template, templateDraft int64
 	steps := []struct {
 		sql  string
@@ -143,6 +143,13 @@ func writeEveryOwnedTable(ctx context.Context, pool *pgxpool.Pool, tag string) e
 		{`INSERT INTO morning_reports (day, window_since, window_until, quiet) VALUES ('2000-01-02', '2000-01-01T14:00:00Z', '2000-01-02T14:00:00Z', true)`, func() []any { return nil }, nil},
 		{`INSERT INTO host_jobs (host, name, cron, command, timeout_s, reported_at) VALUES ('host-a', 'smoke-' || lower($1), '0 6 * * *', '{/bin/true}', 60, now()) RETURNING id`, func() []any { return []any{tag} }, &hostJob},
 		{`INSERT INTO host_job_runs (job_id, host, job, trigger, status, timeout_s, fired_at) VALUES ($1, 'host-a', 'smoke', 'cron', 'ok', 60, now())`, func() []any { return []any{hostJob} }, nil},
+		{`INSERT INTO lander_state (mode) VALUES ('shadow')`, func() []any { return nil }, nil},
+		{`INSERT INTO lander_batches (state, mode, base_sha, created_at, ended_at, nonce) VALUES ('dropped', 'shadow', repeat('a', 40), now(), now(), 'x')`, func() []any { return nil }, nil},
+		{`INSERT INTO lander_changes (pr, head_sha, title, asked_at) VALUES (7, repeat('b', 40), $1, now()) RETURNING id`, func() []any { return []any{tag} }, &landerChange},
+		{`INSERT INTO lander_records (kind, pr, title, made_by) VALUES ('hold', 7, $1, 'owner') RETURNING id`, func() []any { return []any{tag} }, &landerRecord},
+		{`INSERT INTO lander_matches (record_id, pr, how) VALUES ($1, 7, 'origin')`, func() []any { return []any{landerRecord} }, nil},
+		{`INSERT INTO lander_reviews (change_id, vendor, head_sha, queued_at) VALUES ($1, 'codex', repeat('b', 40), now())`, func() []any { return []any{landerChange} }, nil},
+		{`INSERT INTO lander_events (kind, key, at) VALUES ('mode', $1, now())`, func() []any { return []any{"mode:" + tag} }, nil},
 		{`INSERT INTO officer_auto_restarts (officer, day, instance, restarts) VALUES ('draft:example-' || lower($1), current_date, 'officer-example-1', 1)`, func() []any { return []any{tag} }, nil},
 		{`INSERT INTO managed_sessions (session_key, mirror_host, mirror_session, prompt, gap_minutes, daily_limit, time_zone, authorized_at) VALUES ('sess-' || lower($1), 'host-a', 'main', 'keep going', 120, 6, 'UTC', now()) RETURNING id`, func() []any { return []any{tag} }, &managedSession},
 		{`INSERT INTO managed_rounds (managed_id, rev, run, streak_key, decision, outcome) VALUES ($1, 1, 1, 'since:1', 'wait', 'waited')`, func() []any { return []any{managedSession} }, nil},

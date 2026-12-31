@@ -12,10 +12,6 @@ export const stateDir = path.join(e2eRoot, '.state');
 export const authState = path.join(stateDir, 'auth.json');
 
 export const dsn = process.env.MUSTER_E2E_DATABASE_URL ?? '';
-// 🔴 With this set, a missing database FAILS the run instead of skipping it. A
-// skip is invisible in a pass/fail verdict; CI sets it, and the verdict step
-// also caps the skip count (e2e/verdict.mjs).
-export const requireFull = process.env.MUSTER_E2E_REQUIRE_FULL === '1';
 
 export const password = 'e2e-operator-password-not-a-real-one';
 export const hookToken = 'e2e-hook-token-not-a-real-one';

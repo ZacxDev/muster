@@ -96,6 +96,11 @@ const (
 	// view (their words); LinkID set is a share link's viewer (a stranger's
 	// words, fenced as untrusted on the line).
 	KindPageFeedback Kind = "page_feedback"
+	// KindChangeOutcome: a change the session asked the Lander to land ended,
+	// or needs its owner (migration 0273). Component is the outcome's word
+	// (lander.Change.Outcome) and Count the pull request's number; it carries
+	// nobody's text.
+	KindChangeOutcome Kind = "change_outcome"
 )
 
 // State is where a wake is (0177's header).
@@ -365,6 +370,11 @@ func (n New) Valid() error {
 			utf8.RuneCountInString(n.OperatorText) > MaxStepUpReasonRunes) {
 			return fmt.Errorf("%w: a step-up card's wake carries text only as the tool's one-line refusal of a confirmed call, at most %d characters",
 				ErrInvalid, MaxStepUpReasonRunes)
+		}
+	case KindChangeOutcome:
+		if n.Component == "" || n.Count < 1 || n.OperatorText != "" || n.Decision != "" || n.RouteID != "" ||
+			n.AskID != 0 || n.DraftID != 0 || n.PageID != 0 || n.ResponseID != 0 || n.OfficerItemID != 0 {
+			return fmt.Errorf("%w: a change's outcome is its word and its pull request's number", ErrInvalid)
 		}
 	default:
 		// KindPageResponses is AddPageResponses' alone: its count folds.
