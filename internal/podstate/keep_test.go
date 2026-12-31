@@ -2,10 +2,13 @@ package podstate
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -21,6 +24,25 @@ func world(t *testing.T) (root, vol string) {
 	return root, filepath.Join(t.TempDir(), "kept")
 }
 
+// place is root as a container of its own, with its volume at vol: each root has
+// its own first process, started a minute ago, on one node.
+func place(t *testing.T, root, vol string) Place {
+	t.Helper()
+	proc := root + "-proc"
+	p := Place{Root: root, Proc: proc, Home: testHome, Dir: vol}
+	if !isGone(proc) {
+		return p
+	}
+	const hz = 100 // CLK_TCK, everywhere this runs
+	started++
+	write(t, proc+"/stat", fmt.Sprintf("cpu 1 2 3\nbtime %d\n", time.Now().Unix()-1060))
+	write(t, proc+"/1/stat", fmt.Sprintf("1 (ccd (x) y) S %s%d 5 6\n", strings.Repeat("0 ", 18), 1000*hz+started))
+	write(t, proc+"/sys/kernel/random/boot_id", "0123abcd-0000-0000-0000-000000000000\n")
+	return p
+}
+
+var started int
+
 func run(t *testing.T, cmd []string) string {
 	t.Helper()
 	out, err := exec.Command(cmd[0], cmd[1:]...).CombinedOutput()
@@ -32,7 +54,7 @@ func run(t *testing.T, cmd []string) string {
 
 func keepWithin(t *testing.T, root, vol string, maxBytes, maxFiles int64) (files, size int64, err error) {
 	t.Helper()
-	return Kept(run(t, KeepCommand(root, vol, testHome, maxBytes, maxFiles)))
+	return Kept(run(t, KeepCommand(place(t, root, vol), maxBytes, maxFiles)))
 }
 
 // keep keeps root's files and fails the test when it could not.
@@ -45,9 +67,17 @@ func keep(t *testing.T, root, vol string) (files int64) {
 
 func restore(t *testing.T, root, vol string, want Restored) {
 	t.Helper()
-	got, err := ReadRestored(run(t, RestoreCommand(root, vol)))
-	if err != nil || got != want {
+	got, err := ReadRestored(run(t, RestoreCommand(place(t, root, vol))))
+	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("restored %+v, %v; want %+v", got, err, want)
+	}
+	recorded(t, root, vol)
+}
+
+func recorded(t *testing.T, root, vol string) {
+	t.Helper()
+	if out := run(t, RecordedCommand(place(t, root, vol))); out != "recorded\n" {
+		t.Fatalf("forget the answer: %q", out)
 	}
 }
 
@@ -160,16 +190,28 @@ func TestASkipRuleNamesOneThing(t *testing.T) {
 		if in == "" {
 			in = "sub/f"
 		}
-		isFile := strings.HasSuffix(r.Like, ".so")
+		// make makes the thing as kind, "" for its own.
+		make := func(p, file, kind string) {
+			t.Helper()
+			if kind == "" {
+				kind = r.Kind
+			}
+			switch kind {
+			case "f":
+				write(t, p, "work")
+			case "l":
+				must(t, os.MkdirAll(filepath.Dir(p), 0o700))
+				must(t, os.Symlink("somewhere", p))
+			default:
+				write(t, filepath.Join(p, file), "work")
+			}
+		}
 		// kept is whether path/file comes along, the rule's own neighbour there.
-		kept := func(path, file string, neighbour bool) bool {
+		keptAs := func(path, file, kind string, neighbour bool) bool {
 			t.Helper()
 			root, vol := world(t)
-			p := filepath.Join(root, path, file)
-			if isFile {
-				p = filepath.Join(root, path)
-			}
-			write(t, p, "work")
+			p := filepath.Join(root, path)
+			make(p, file, kind)
 			if neighbour && beside[r.Doc] != "" {
 				write(t, filepath.Join(root, filepath.Dir(path), beside[r.Doc]), "{}")
 			}
@@ -177,10 +219,17 @@ func TestASkipRuleNamesOneThing(t *testing.T) {
 				must(t, os.Chtimes(filepath.Join(root, path), time.Unix(1, 0), time.Unix(1, 0)))
 			}
 			keep(t, root, vol)
-			next := t.TempDir()
-			run(t, RestoreCommand(next, vol))
-			return !isGone(strings.Replace(p, root, next, 1))
+			if fi, err := os.Lstat(p); err == nil && fi.IsDir() {
+				path += "/" + file
+			}
+			for _, l := range archives(t, vol) {
+				if strings.HasSuffix(l, ".names") && strings.Contains(read(l), "\t"+path+"\x00") {
+					return true
+				}
+			}
+			return false
 		}
+		kept := func(path, file string, neighbour bool) bool { return keptAs(path, file, "", neighbour) }
 		if kept(r.Like, in, true) {
 			t.Errorf("%s: it is carried, so this test shows nothing", r.Like)
 		}
@@ -194,7 +243,15 @@ func TestASkipRuleNamesOneThing(t *testing.T) {
 				t.Errorf("%s: %s is lost", r.Doc, look)
 			}
 		}
-		if !r.Sure && !isFile && !kept(r.Like, "deep/er/.git/HEAD", true) {
+		for _, kind := range []string{"d", "f", "l"} {
+			if own := r.Kind == kind || r.Kind == "" && kind == "d"; own || r.Kind == "*" {
+				continue
+			}
+			if !keptAs(r.Like, in, kind, true) {
+				t.Errorf("%s: something else (%s) under that name is lost", r.Like, kind)
+			}
+		}
+		if !r.Sure && r.Kind == "" && !kept(r.Like, "deep/er/.git/HEAD", true) {
 			t.Errorf("%s: a repository in it is lost", r.Doc)
 		}
 		if r.Beside != "" && !kept(r.Like, in, false) {
@@ -259,7 +316,7 @@ func TestBothVersionsOfAFileSurvive(t *testing.T) {
 	write(t, filepath.Join(third, "tmp/f"), "newest")
 	write(t, filepath.Join(third, "tmp/f.kept"), "someone's")
 	restore(t, third, vol, Restored{Archives: 1, Beside: 2})
-	for p, want := range map[string]string{"f": "newest", "f.kept": "someone's", "f.kept2": "newer", "f.kept.kept2": "the agent's f"} {
+	for p, want := range map[string]string{"f": "newest", "f.kept": "someone's", "f.kept2": "newer", "f.kept.kept": "the agent's f"} {
 		if got := read(filepath.Join(third, "tmp", p)); got != want {
 			t.Errorf("%s is %q, want %q", p, got, want)
 		}
@@ -392,7 +449,7 @@ func TestAnArchiveThatCannotBePutBackIsSetAside(t *testing.T) {
 
 	fakeTar(t, vol, "kill -9 $PPID; exit 1", "")
 	for range 3 {
-		cmd := RestoreCommand(next, vol)
+		cmd := RestoreCommand(place(t, next, vol))
 		if out, err := exec.Command(cmd[0], cmd[1:]...).Output(); err == nil {
 			t.Fatalf("control: the restore ended: %s", out)
 		}
@@ -411,7 +468,7 @@ func TestOneRestoreAtATime(t *testing.T) {
 	defer lock.Close()
 	must(t, syscall.Flock(int(lock.Fd()), syscall.LOCK_EX))
 	next := t.TempDir()
-	if r, err := ReadRestored(run(t, RestoreCommand(next, vol))); err == nil {
+	if r, err := ReadRestored(run(t, RestoreCommand(place(t, next, vol)))); err == nil {
 		t.Errorf("two restores at once: %+v", r)
 	}
 	if _, _, err := keepWithin(t, root, vol, 1<<20, 10); err == nil {
@@ -422,4 +479,179 @@ func TestOneRestoreAtATime(t *testing.T) {
 	}
 	must(t, syscall.Flock(int(lock.Fd()), syscall.LOCK_UN))
 	restore(t, next, vol, Restored{Archives: 1})
+}
+
+// TestOnlyTheNewestArchiveGoesToTheRealPaths: a wake went on without A1, the
+// agent cloned the same path again and slept (A2). A2 is put back; A1, old
+// dates and all, is in a folder of its own, whole.
+func TestOnlyTheNewestArchiveGoesToTheRealPaths(t *testing.T) {
+	past := time.Now().Add(-24 * time.Hour)
+	first, vol := world(t)
+	for p, text := range map[string]string{"tmp/r/f": "first", "tmp/r/.git/only-first": "x", "tmp/alone": "x"} {
+		write(t, filepath.Join(first, p), text)
+		must(t, os.Chtimes(filepath.Join(first, p), past, past))
+	}
+	must(t, os.MkdirAll(filepath.Join(first, "tmp/empty"), 0o700))
+	keep(t, first, vol)
+	a1 := strings.TrimSuffix(filepath.Base(archives(t, vol)[0]), ".names")
+	time.Sleep(1100 * time.Millisecond) // an archive is named by its second
+	second := t.TempDir()
+	older := past.Add(-24 * time.Hour)
+	for p, text := range map[string]string{"tmp/r/f": "second", "tmp/r/.git/only-second": "x"} {
+		write(t, filepath.Join(second, p), text)
+		must(t, os.Chtimes(filepath.Join(second, p), older, older))
+	}
+	keep(t, second, vol)
+	if left := archives(t, vol); len(left) != 4 {
+		t.Fatalf("control: on the volume %v, want two archives", left)
+	}
+
+	third := t.TempDir()
+	restore(t, third, vol, Restored{Archives: 1, Older: []string{"older-" + a1}})
+	for p, want := range map[string]string{"tmp/r/f": "second", "tmp/r/.git/only-second": "x", "tmp/r/.git/only-first": "(none)", "tmp/alone": "(none)",
+		"tmp/r/f.kept": "(none)"} {
+		if got := read(filepath.Join(third, p)); got != want {
+			t.Errorf("%s is %q, want %q", p, got, want)
+		}
+	}
+	side := filepath.Join(vol, "older-"+a1)
+	for p, want := range map[string]string{"tmp/r/f": "first", "tmp/r/.git/only-first": "x", "tmp/alone": "x", "tmp/r/.git/only-second": "(none)"} {
+		if got := read(filepath.Join(side, p)); got != want {
+			t.Errorf("aside, %s is %q, want %q", p, got, want)
+		}
+	}
+	if isGone(filepath.Join(side, "tmp/empty")) {
+		t.Error("aside, an empty folder is gone")
+	}
+	if left := archives(t, vol); len(left) != 1 {
+		t.Errorf("on the volume: %v, want the folder only", left)
+	}
+	restore(t, third, vol, Restored{}) // and never again
+}
+
+// TestAnArchiveIsNotPutBackIntoItsOwnContainer: the sleep was called off after
+// its files were kept, and the agent worked on.
+func TestAnArchiveIsNotPutBackIntoItsOwnContainer(t *testing.T) {
+	root, vol := world(t)
+	write(t, filepath.Join(root, "tmp/f"), "before")
+	write(t, filepath.Join(root, "tmp/deleted"), "x")
+	keep(t, root, vol)
+	past := time.Now().Add(-time.Hour)
+	write(t, filepath.Join(root, "tmp/f"), "after")
+	must(t, os.Chtimes(filepath.Join(root, "tmp/f"), past, past))
+	must(t, os.Remove(filepath.Join(root, "tmp/deleted")))
+	restore(t, root, vol, Restored{})
+	if read(filepath.Join(root, "tmp/f")) != "after" || !isGone(filepath.Join(root, "tmp/deleted")) {
+		t.Error("live files were taken back to what they were")
+	}
+	if left := archives(t, vol); len(left) != 2 {
+		t.Errorf("on the volume: %v, want the archive still", left)
+	}
+}
+
+// TestALostAnswerIsGivenAgain: until muster has recorded it.
+func TestALostAnswerIsGivenAgain(t *testing.T) {
+	root, vol := world(t)
+	past := time.Now().Add(-time.Hour)
+	write(t, filepath.Join(root, "tmp/f"), "the agent's")
+	must(t, os.Chtimes(filepath.Join(root, "tmp/f"), past, past))
+	keep(t, root, vol)
+	next := t.TempDir()
+	write(t, filepath.Join(next, "tmp/f"), "newer")
+	run(t, RestoreCommand(place(t, next, vol))) // lost
+	restore(t, next, vol, Restored{Archives: 1, Beside: 1})
+	restore(t, next, vol, Restored{})
+}
+
+// TestARestoreThatWasCutOffEndsTheSame: begun again, it puts each file where it
+// belongs once.
+func TestARestoreThatWasCutOffEndsTheSame(t *testing.T) {
+	root, vol := world(t)
+	past := time.Now().Add(-time.Hour)
+	for _, f := range []string{"a", "b"} {
+		write(t, filepath.Join(root, "tmp", f), "the agent's "+f)
+		must(t, os.Chtimes(filepath.Join(root, "tmp", f), past, past))
+	}
+	keep(t, root, vol)
+	next := t.TempDir()
+	write(t, filepath.Join(next, "tmp/a"), "newer")
+	// The first try got as far as a's copy, and left its unpacked files.
+	write(t, filepath.Join(next, "tmp/a.kept"), "the agent's a")
+	write(t, filepath.Join(next, "tmp/.muster-restore/tmp/b"), "half")
+	restore(t, next, vol, Restored{Archives: 1, Beside: 1})
+	for p, want := range map[string]string{"a": "newer", "a.kept": "the agent's a", "a.kept2": "(none)", "b": "the agent's b", ".muster-restore": "(none)"} {
+		if got := read(filepath.Join(next, "tmp", p)); got != want {
+			t.Errorf("%s is %q, want %q", p, got, want)
+		}
+	}
+	if !isGone(filepath.Join(next, "tmp/.muster-restore")) {
+		t.Error("what it unpacked is still there")
+	}
+}
+
+// TestAFileIsNeverHalfThere: a tar that ends half-way through a file leaves
+// nothing of it at its real path, and the archive is set aside.
+func TestAFileIsNeverHalfThere(t *testing.T) {
+	root, vol := world(t)
+	write(t, filepath.Join(root, "tmp/a"), "whole")
+	write(t, filepath.Join(root, "tmp/z"), "0123456789")
+	keep(t, root, vol)
+	next := t.TempDir()
+	fakeTar(t, vol, "", "printf 01234 > '"+next+"/tmp/.muster-restore/tmp/z'")
+	must(t, os.MkdirAll(filepath.Join(next, "tmp"), 0o700))
+	restore(t, next, vol, Restored{Aside: 1})
+	if got := read(filepath.Join(next, "tmp/z")); got != "(none)" {
+		t.Errorf("half a file is at its real path: %q", got)
+	}
+	if read(filepath.Join(next, "tmp/a")) != "whole" {
+		t.Error("the whole one is not back")
+	}
+}
+
+// TestACommandEndsItself: before muster stops waiting for it, so nothing writes
+// in the container after that.
+func TestACommandEndsItself(t *testing.T) {
+	for _, tc := range []struct {
+		cmd    []string
+		within time.Duration
+	}{{RestoreCommand(Place{}), RestoreTimeout}, {KeepCommand(Place{}, 1, 1), KeepTimeout}, {RecordedCommand(Place{}), RestoreTimeout}} {
+		if tc.cmd[0] != "timeout" {
+			t.Fatalf("%q does not end itself", tc.cmd[0])
+		}
+		if n, err := strconv.Atoi(tc.cmd[3]); err != nil || time.Duration(n)*time.Second > tc.within-10*time.Second {
+			t.Errorf("it ends itself after %s s, and muster waits %s", tc.cmd[3], tc.within)
+		}
+	}
+	root, vol := world(t)
+	write(t, filepath.Join(root, "tmp/f"), "f")
+	keep(t, root, vol)
+	next := t.TempDir()
+	fakeTar(t, vol, "sleep 30; touch '"+next+"/late'", "")
+	cmd := RestoreCommand(place(t, next, vol))
+	cmd[3] = "1"
+	begun := time.Now()
+	if err := exec.Command(cmd[0], cmd[1:]...).Run(); err == nil || time.Since(begun) > 20*time.Second {
+		t.Fatalf("after %s: %v", time.Since(begun), err)
+	}
+	if out, _ := exec.Command("pgrep", "-f", next+"/late").Output(); len(out) != 0 {
+		t.Errorf("what it started still runs: %s", out)
+	}
+}
+
+// TestWhatAContainerSaysIsPlain: a refusal's words and folder are the container's
+// to choose.
+func TestWhatAContainerSaysIsPlain(t *testing.T) {
+	_, _, err := Kept("refused\tno\x1b[31m\u202eway" + strings.Repeat("x", 500) + "\t1\t2\t/tmp/\x07a\n")
+	var no *Refused
+	if !errors.As(err, &no) {
+		t.Fatal(err)
+	}
+	for _, s := range []string{no.Why, no.Folder} {
+		if strings.ContainsAny(s, "\x1b\x07\u202e") || len([]rune(s)) > 121 {
+			t.Errorf("%q", s)
+		}
+	}
+	if _, err := ReadRestored("restored\t0\t0\t0\t../../etc\n"); err == nil {
+		t.Error("a folder of any name is taken")
+	}
 }

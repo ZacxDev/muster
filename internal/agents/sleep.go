@@ -82,10 +82,17 @@ type SleepStore interface {
 	EndWake(ctx context.Context, id int64) error
 	// GiveUpWake ends a wake that would not come up; one caller wins.
 	GiveUpWake(ctx context.Context, id int64) (bool, error)
-	// TellAwake marks seen's chief told what keeps it awake; false when they
-	// were told since its last sign of life. TellOwnerAwake is the owner's.
-	TellAwake(ctx context.Context, seen Agent, since time.Time) (bool, error)
-	TellOwnerAwake(ctx context.Context, seen Agent, since time.Time) (bool, error)
+	// NoteAwakeTold: agent id's chief has been told that a leftover process keeps
+	// it awake. NoteUnkeptTold: that files which cannot be kept do. Each after
+	// its note is written.
+	NoteAwakeTold(ctx context.Context, id int64) error
+	NoteUnkeptTold(ctx context.Context, id int64) error
+	// BeginRestore is when the first try of this start to put agent id's files
+	// back began: now, unless one did already.
+	BeginRestore(ctx context.Context, id int64) (time.Time, error)
+	// NoteKeep records a try to keep agent id's files: whether its container
+	// answered. It returns how many in a row it did not.
+	NoteKeep(ctx context.Context, id int64, answered bool) (fails int, err error)
 
 	// EnqueueWake stores w as waiting; false when an open row already has its
 	// dedupe key: a waiting start then counts as asked for again now. Inside
@@ -239,14 +246,25 @@ func (s *PGStore) GiveUpWake(ctx context.Context, id int64) (bool, error) {
 		WHERE id=$1 AND wake_wanted_at IS NOT NULL`, id)
 }
 
-func (s *PGStore) TellAwake(ctx context.Context, seen Agent, since time.Time) (bool, error) {
-	return s.one(ctx, `UPDATE agents SET awake_told_at=now()
-		WHERE id=$1 AND (awake_told_at IS NULL OR awake_told_at < $2)`, seen.ID, since)
+func (s *PGStore) NoteAwakeTold(ctx context.Context, id int64) error {
+	_, err := s.pool.Exec(ctx, `UPDATE agents SET awake_told_at=now() WHERE id=$1`, id)
+	return err
 }
 
-func (s *PGStore) TellOwnerAwake(ctx context.Context, seen Agent, since time.Time) (bool, error) {
-	return s.one(ctx, `UPDATE agents SET owner_told_at=now()
-		WHERE id=$1 AND (owner_told_at IS NULL OR owner_told_at < $2)`, seen.ID, since)
+func (s *PGStore) NoteUnkeptTold(ctx context.Context, id int64) error {
+	_, err := s.pool.Exec(ctx, `UPDATE agents SET unkept_told_at=now() WHERE id=$1`, id)
+	return err
+}
+
+func (s *PGStore) BeginRestore(ctx context.Context, id int64) (first time.Time, err error) {
+	err = s.pool.QueryRow(ctx, `UPDATE agents SET restore_since=COALESCE(restore_since, now()) WHERE id=$1 RETURNING restore_since`, id).Scan(&first)
+	return first, err
+}
+
+func (s *PGStore) NoteKeep(ctx context.Context, id int64, answered bool) (fails int, err error) {
+	err = s.pool.QueryRow(ctx, `UPDATE agents SET keep_fails=CASE WHEN $2 THEN 0 ELSE keep_fails+1 END, keep_tried_at=now()
+		WHERE id=$1 RETURNING keep_fails`, id, answered).Scan(&fails)
+	return fails, err
 }
 
 func (s *PGStore) BeginWake(ctx context.Context, id int64) (bool, error) {
@@ -266,7 +284,7 @@ func (s *PGStore) NoteWakeTry(ctx context.Context, id int64) error {
 }
 
 func (s *PGStore) EndWake(ctx context.Context, id int64) error {
-	_, err := s.pool.Exec(ctx, `UPDATE agents SET wake_wanted_at=NULL, wake_tried_at=NULL, wake_tries=0, wake_failed_at=NULL, kept_at=NULL WHERE id=$1`, id)
+	_, err := s.pool.Exec(ctx, `UPDATE agents SET wake_wanted_at=NULL, wake_tried_at=NULL, wake_tries=0, wake_failed_at=NULL, kept_at=NULL, restore_since=NULL WHERE id=$1`, id)
 	return err
 }
 

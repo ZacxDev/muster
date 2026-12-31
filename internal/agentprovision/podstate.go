@@ -3,8 +3,8 @@ package agentprovision
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
-	"io"
 	"strings"
 	"time"
 
@@ -20,8 +20,8 @@ import (
 // podHome is the claude-code image's HOME (its Dockerfile's ENV).
 const podHome = "/home/node"
 
-// podRoot is where files outside the volume are looked for.
-const podRoot = "/"
+// podPlace is where an agent's container keeps its files.
+var podPlace = podstate.Place{Root: "/", Proc: "/proc", Home: podHome, Dir: podstate.KeepDir}
 
 // podScript is podCommand for a shell script.
 func (a *Adapter) podScript(ctx context.Context, ag agents.Agent, within time.Duration, what, script string, args ...string) (string, error) {
@@ -33,14 +33,36 @@ func (a *Adapter) podScript(ctx context.Context, ag agents.Agent, within time.Du
 func (a *Adapter) podCommand(ctx context.Context, ag agents.Agent, within time.Duration, what string, cmd []string) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, within)
 	defer cancel()
-	var out, errb bytes.Buffer
-	if err := provision.Exec(ctx, a.driver, agents.RefOf(ag), cmd, nil, &out, io.Writer(&errb)); err != nil {
+	out, errb := capped{left: podstate.MaxAnswer}, capped{left: 64 << 10}
+	if err := provision.Exec(ctx, a.driver, agents.RefOf(ag), cmd, nil, &out, &errb); err != nil {
 		if why := strings.TrimSpace(errb.String()); why != "" {
 			return "", fmt.Errorf("agentprovision: %s of %s: %s (%w)", what, ag.Name, why, err)
 		}
 		return "", fmt.Errorf("agentprovision: %s of %s: %w", what, ag.Name, err)
 	}
+	if out.over || errb.over {
+		return "", fmt.Errorf("agentprovision: %s of %s: %w", what, ag.Name, errTooMuch)
+	}
 	return out.String(), nil
+}
+
+var errTooMuch = errors.New("it printed more than an answer can hold")
+
+// capped is a buffer that fails past its limit: what an agent's container prints
+// is the agent's to choose, and this server is everyone's.
+type capped struct {
+	bytes.Buffer
+	left int
+	over bool
+}
+
+func (c *capped) Write(p []byte) (int, error) {
+	if len(p) > c.left {
+		c.over = true
+		return 0, errTooMuch
+	}
+	c.left -= len(p)
+	return c.Buffer.Write(p)
 }
 
 // podReadTimeout bounds one look at a container.
@@ -69,7 +91,7 @@ func (a *Adapter) PendingTimer(ctx context.Context, ag agents.Agent) (string, er
 // many files and bytes that was. What it refuses to keep is a *podstate.Refused.
 func (a *Adapter) KeepOutside(ctx context.Context, ag agents.Agent) (files, size int64, err error) {
 	out, err := a.podCommand(ctx, ag, podstate.KeepTimeout, "keeping the files outside the volume",
-		podstate.KeepCommand(podRoot, podstate.KeepDir, podHome, podstate.KeepMaxBytes, podstate.KeepMaxFiles))
+		podstate.KeepCommand(podPlace, podstate.KeepMaxBytes, podstate.KeepMaxFiles))
 	if err != nil {
 		return 0, 0, err
 	}
@@ -79,9 +101,18 @@ func (a *Adapter) KeepOutside(ctx context.Context, ag agents.Agent) (files, size
 // RestoreOutside puts back what KeepOutside kept.
 func (a *Adapter) RestoreOutside(ctx context.Context, ag agents.Agent) (podstate.Restored, error) {
 	out, err := a.podCommand(ctx, ag, podstate.RestoreTimeout, "putting back the files outside the volume",
-		podstate.RestoreCommand(podRoot, podstate.KeepDir))
+		podstate.RestoreCommand(podPlace))
 	if err != nil {
 		return podstate.Restored{}, err
 	}
 	return podstate.ReadRestored(out)
+}
+
+// RestoreRecorded forgets RestoreOutside's answer: muster has recorded it.
+func (a *Adapter) RestoreRecorded(ctx context.Context, ag agents.Agent) error {
+	out, err := a.podCommand(ctx, ag, podstate.RestoreTimeout, "forgetting a restore's answer", podstate.RecordedCommand(podPlace))
+	if err == nil && out != "recorded\n" {
+		err = fmt.Errorf("agentprovision: a restore's answer stays with %s", ag.Name)
+	}
+	return err
 }

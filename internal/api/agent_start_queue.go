@@ -330,8 +330,8 @@ func (s *Server) retryAutostart(ctx context.Context, st agents.SleepStore, w age
 //
 // 🔴 ONCE PER BUSY SPELL. The spell is a row of its own (agents.WaitingBusy),
 // open from the first time they were told until slots were free again
-// (closeSlotsCards): a card they dismissed does not come back while it lasts,
-// and is not pushed again. One still open only gains the new occupants.
+// (closeSlotsCards): a card they dismissed does not come back while it lasts.
+// It is never pushed (raiseChiefSlotsCard). One still open only gains the new occupants.
 func (s *Server) tellSlotsBusy(ctx context.Context, b plugins.ChiefBudget) int64 {
 	st := s.sleepStore()
 	if !s.chiefSlotsOn() || st == nil || !b.LiveFull() || b.Lane != "" {

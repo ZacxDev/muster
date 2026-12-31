@@ -38,6 +38,7 @@ type sleepProv struct {
 	up         map[string]bool
 	unreadable bool
 	startErr   error
+	stopErr    error
 	pod        map[int64]*podFake
 	onStart    func(int64)
 	onStop     func(int64) // while a Stop runs
@@ -58,10 +59,16 @@ func (p *sleepProv) Stop(_ context.Context, id int64) error {
 	if p.onStop != nil {
 		p.onStop(id)
 	}
+	if p.stopErr != nil {
+		return p.stopErr
+	}
 	p.pmu.Lock()
 	delete(p.up, a.Name)
 	if f := p.pod[id]; f != nil {
 		f.outside, f.left, f.timer = "", nil, "" // the container and its files are gone
+		if f.real != nil {
+			f.real.stop()
+		}
 	}
 	p.stops = append(p.stops, id)
 	p.pmu.Unlock()
@@ -75,6 +82,9 @@ func (p *sleepProv) Start(_ context.Context, id int64) error {
 	err := p.startErr
 	if err == nil {
 		p.up[a.Name] = true
+		if f := p.pod[id]; f != nil && f.real != nil {
+			f.real.start()
+		}
 	}
 	p.pmu.Unlock()
 	st, sys := agents.NewPG(p.f.pool), authz.System(context.Background())
@@ -95,14 +105,16 @@ func (p *sleepProv) Start(_ context.Context, id int64) error {
 type podFake struct {
 	left       []podstate.Proc
 	timer      string
-	outside    string // its files outside the volume
+	outside    string   // its files outside the volume
+	real       *realPod // set: its files are real (agent_sleep_files_pg_test.go)
 	unreadable error
 	keepErr    error
 	kept       []string // archives on the volume
 	asked      int      // how often it was asked to keep its files
 	restoreErr error
-	restored   podstate.Restored // what a restore reports
-	look       chan struct{}     // a look at it waits for this
+	restored   podstate.Restored // what a restore reports, until recorded
+	recorded   bool
+	look       chan struct{} // a look at it waits for this
 }
 
 // in is agent id's container, for a test to set up or read under the lock.
@@ -138,6 +150,10 @@ func (p *sleepProv) PendingTimer(_ context.Context, a agents.Agent) (at string, 
 func (p *sleepProv) KeepOutside(_ context.Context, a agents.Agent) (files, size int64, err error) {
 	p.in(a.ID, func(f *podFake) {
 		f.asked++
+		if f.real != nil {
+			files, size, err = f.real.keep()
+			return
+		}
 		if err = f.keepErr; err == nil && f.outside != "" {
 			f.kept, files, size = append(f.kept, f.outside), 1, int64(len(f.outside))
 		}
@@ -145,10 +161,27 @@ func (p *sleepProv) KeepOutside(_ context.Context, a agents.Agent) (files, size 
 	return files, size, err
 }
 
+func (p *sleepProv) RestoreRecorded(_ context.Context, a agents.Agent) (err error) {
+	p.in(a.ID, func(f *podFake) {
+		f.recorded = true
+		if f.real != nil {
+			_, err = f.real.run(podstate.RecordedCommand(f.real.place))
+		}
+	})
+	return err
+}
+
 func (p *sleepProv) RestoreOutside(_ context.Context, a agents.Agent) (n podstate.Restored, err error) {
 	p.in(a.ID, func(f *podFake) {
+		if f.real != nil {
+			n, err = f.real.restore()
+			return
+		}
 		if err = f.restoreErr; err == nil {
 			n = f.restored
+			if f.recorded {
+				n = podstate.Restored{}
+			}
 			for _, k := range f.kept {
 				f.outside = k
 				n.Archives++

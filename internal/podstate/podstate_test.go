@@ -180,6 +180,15 @@ func TestTimerScriptReadsEveryTranscript(t *testing.T) {
 	if out, err := sh(t, TimerScript, dir); err != nil || !strings.Contains(out, line) || !strings.Contains(out, answer) {
 		t.Fatalf("a timer and its answer: %q %v", out, err)
 	}
+	// A search that fails is a failure too.
+	bin := t.TempDir()
+	must(t, os.WriteFile(filepath.Join(bin, "grep"), []byte("#!/bin/sh\nexit 2\n"), 0o700))
+	path := os.Getenv("PATH")
+	t.Setenv("PATH", bin+":"+path)
+	if out, err := sh(t, TimerScript, dir); err == nil {
+		t.Fatalf("a search that failed: %q, want a failure", out)
+	}
+	t.Setenv("PATH", path)
 	if os.Getuid() == 0 {
 		return // root reads everything
 	}

@@ -24,10 +24,15 @@
 --                           its next start does it, whoever makes it and
 --                           whoever stopped it. Set once they are kept, stamped
 --                           again by a person's stop, cleared once they are back
---   agents.awake_told_at    its chief was told that only a leftover process, or
---                           files that cannot be kept, keep it awake
---   agents.owner_told_at    its owner was told that such files keep a new agent
---                           waiting for its slot
+--   agents.restore_since    the first try, in this start, to put them back:
+--                           tries end a while after it, and a message waits
+--                           until none can still be writing
+--   agents.keep_fails,      how many times in a row its container gave no
+--   agents.keep_tried_at    answer about its files before a sleep, and when last
+--   agents.awake_told_at    its chief was told that only a leftover process
+--                           keeps it awake
+--   agents.unkept_told_at   its chief was told that files which cannot be kept
+--                           keep it awake
 --
 -- 🔴 THE TRIGGER (0045's function, replaced) KEEPS THEM TRUE WHOEVER WRITES THE
 -- STATUS: any start of a sleeping agent, a person's too, clears asleep_at and is
@@ -64,7 +69,9 @@
 --     DROP COLUMN IF EXISTS terminal_at, DROP COLUMN IF EXISTS wake_wanted_at,
 --     DROP COLUMN IF EXISTS wake_tried_at, DROP COLUMN IF EXISTS wake_tries,
 --     DROP COLUMN IF EXISTS wake_failed_at, DROP COLUMN IF EXISTS awake_told_at,
---     DROP COLUMN IF EXISTS kept_at, DROP COLUMN IF EXISTS owner_told_at;
+--     DROP COLUMN IF EXISTS kept_at, DROP COLUMN IF EXISTS unkept_told_at,
+--     DROP COLUMN IF EXISTS restore_since, DROP COLUMN IF EXISTS keep_fails,
+--     DROP COLUMN IF EXISTS keep_tried_at;
 --   DELETE FROM schema_migrations WHERE version = 274;
 
 SET LOCAL lock_timeout = '3s';
@@ -78,7 +85,10 @@ ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS wake_tries INTEGER NOT NULL D
 ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS wake_failed_at TIMESTAMPTZ;
 ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS awake_told_at TIMESTAMPTZ;
 ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS kept_at TIMESTAMPTZ;
-ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS owner_told_at TIMESTAMPTZ;
+ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS unkept_told_at TIMESTAMPTZ;
+ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS restore_since TIMESTAMPTZ;
+ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS keep_fails INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS keep_tried_at TIMESTAMPTZ;
 
 CREATE OR REPLACE FUNCTION public.muster_agent_stopped_at() RETURNS trigger
 LANGUAGE plpgsql
@@ -93,6 +103,9 @@ BEGIN
         END IF;
     END IF;
     IF TG_OP = 'UPDATE' THEN
+        IF NEW.status = 'provisioning' AND OLD.status IS DISTINCT FROM NEW.status THEN
+            NEW.restore_since := NULL;
+        END IF;
         IF NEW.status IN ('provisioning', 'running') AND OLD.status IS DISTINCT FROM NEW.status THEN
             IF OLD.asleep_at IS NOT NULL OR OLD.kept_at IS NOT NULL THEN
                 NEW.wake_wanted_at := coalesce(NEW.wake_wanted_at, now());

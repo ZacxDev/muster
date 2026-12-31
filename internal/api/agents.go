@@ -2627,8 +2627,8 @@ func (s *Server) runEnteredTurn(ctx context.Context, a agents.Agent, session age
 
 // persistTurn stores a finished turn's parts and tells open pages a reply was
 // persisted.
-func (s *Server) persistTurn(ctx context.Context, a agents.Agent, session agents.ChatSession, parts []agents.TurnPart) {
-	lastID := s.storeTurnParts(ctx, a, session.ID, parts) // the turn's last stored message (the ask log's anchor)
+func (s *Server) persistTurn(ctx context.Context, a agents.Agent, session agents.ChatSession, parts []agents.TurnPart) (lastID int64) {
+	lastID = s.storeTurnParts(ctx, a, session.ID, parts) // the turn's last stored message (the ask log's anchor)
 	if len(parts) > 0 {
 		// Nudge the shell's notification FAB to refetch its panel + badge: one
 		// broadcast per completed turn. Carries the agent name (the client only
@@ -2637,6 +2637,7 @@ func (s *Server) persistTurn(ctx context.Context, a agents.Agent, session agents
 	}
 	// The ask log (ask_log.go): a turn ended; was its last word a question?
 	s.askLogAgentTurn(ctx, a, session, parts, lastID)
+	return lastID
 }
 
 // storeTurnParts stores a finished turn's parts in session sessionID of agent

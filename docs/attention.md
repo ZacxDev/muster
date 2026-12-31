@@ -581,15 +581,13 @@ flight and a window on a host hold a slot too; they are shown without a Stop.
   default session.
 - **One at a time.** At most one slots card is open for you
   (`attention_asks.chief_slots`, migration 0237, unique while open). A later
-  live-cap refusal refreshes it, adding the agents it does not list yet, and
-  sends no second notification.
+  live-cap refusal refreshes it, adding the agents it does not list yet.
 - **It closes** by itself once there is room and nothing waits, when you
   **Dismiss** it, or when none of the agents it lists is still running (it is
   then on Done as dismissed). Untouched, it expires after
   a day.
-- Its notification is titled by the card (*All your agents are busy*), and a tap
-  opens the card's own page. The chief only raises the card: its tools stop
-  nothing.
+- **It never sends a notification**, to a phone or a browser: there is nothing
+  for you to do. The chief only raises the card: its tools stop nothing.
 
 ### Stalled / waiting (session state)
 

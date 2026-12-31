@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -55,8 +57,9 @@ const (
 	// given up. What asked for it then does not ask again (wake_failed_at).
 	wakeRetryAfter = time.Minute
 	wakeMaxTries   = 5
-	// wakeRestoreWithin is how long putting its files back may be tried before
-	// the agent goes on without them.
+	// wakeRestoreWithin is how long after the first try putting its files back is
+	// tried. The agent goes on without them podstate.RestoreTimeout later, when
+	// the last try has surely ended in its container too.
 	wakeRestoreWithin = 5 * time.Minute
 	// wakeSendWithin and wakeMaxSends bound a message the agent keeps refusing
 	// for now; wakeSendAgain is the pause after each try, longer each time up
@@ -81,8 +84,10 @@ const (
 	wakeRefusedText   = "the agent refused it, so it was not sent again. Change it and send it again, or open the agent's page to see what is wrong."
 	wakeTooLongText   = "the agent was up but could not take it for too long. Send it again."
 	wakeKeptText      = "Some files this agent had outside its workspace could not be put back when it woke up. They are saved on its disk, in " + podstate.KeepDir + "."
-	wakeBesideText    = "When this agent woke up, some of its files outside its workspace had a newer version already. The newer ones are in place; the agent's own are beside them, with names that end in " + podstate.KeptSuffix + "."
-	wakeLostText      = "muster restarted while handing this over, so it may not have arrived. Look at the agent's next reply before you send it again."
+	// wakeOlderText is followed by where.
+	wakeOlderText  = "This agent also had files from an earlier time that could not be put back then. They were not mixed with its files of today. They are saved on its disk, in "
+	wakeBesideText = "When this agent woke up, some of its files outside its workspace had a newer version already. The newer ones are in place; the agent's own are beside them, with names that end in " + podstate.KeptSuffix + "."
+	wakeLostText   = "muster restarted while handing this over, so it may not have arrived. Look at the agent's next reply before you send it again."
 )
 
 // nudgeWake asks the loop to look now.
@@ -290,15 +295,8 @@ func (s *Server) wakeStep(ctx context.Context, st agents.SleepStore, a agents.Ag
 	}
 	switch status := liveStatusIndexed(a, idx); {
 	case status == agents.StatusRunning:
-		back, ok := s.restoreOutside(octx, a)
-		if !ok && recently(wakeRestoreWithin) {
-			return // tried again at the next pass, before anything reaches it
-		}
-		if !ok || back.Aside > 0 {
-			s.sayInChat(octx, a, wakeKeptText)
-		}
-		if back.Beside > 0 {
-			s.sayInChat(octx, a, wakeBesideText)
+		if !s.filesBack(octx, st, a) {
+			return // seen to at the next pass, before anything reaches it
 		}
 		if err := st.EndWake(octx, a.ID); err != nil {
 			s.logger.Printf("agent-wake: agent %d (%s): end the wake: %v", a.ID, a.Name, err)
@@ -316,33 +314,75 @@ func (s *Server) wakeStep(ctx context.Context, st agents.SleepStore, a agents.Ag
 	}
 }
 
-// restoreOutside puts back what a's sleep carried over, and says what it did;
-// false when the container could not be asked.
-func (s *Server) restoreOutside(ctx context.Context, a agents.Agent) (podstate.Restored, bool) {
+// filesBack puts back what a's sleep carried over and says in its chat what did
+// not end where it was. False while that is not over: no message reaches a then.
+//
+// 🔴 COUNTED FROM THE FIRST TRY, NOT FROM THE START, which may itself take longer
+// than the tries may; and nothing goes on while a try muster stopped waiting for
+// may still be writing in the container.
+func (s *Server) filesBack(ctx context.Context, st agents.SleepStore, a agents.Agent) bool {
 	pod, ok := s.ext.Provisioner.(sleepPods)
 	if !ok || !agents.RunsPodSupervisor(a.Kind) {
-		return podstate.Restored{}, true
+		return true
+	}
+	first, err := st.BeginRestore(ctx, a.ID)
+	if err != nil {
+		s.logger.Printf("agent-wake: agent %d (%s): begin to put its files back: %v", a.ID, a.Name, err)
+		return false
+	}
+	switch since := s.now().Sub(first); {
+	case since >= wakeRestoreWithin+podstate.RestoreTimeout:
+		s.logger.Printf("agent-wake: agent %d (%s) goes on without its files from outside its workspace", a.ID, a.Name)
+		return s.sayInChat(ctx, a, wakeKeptText)
+	case since >= wakeRestoreWithin:
+		return false
 	}
 	r, err := pod.RestoreOutside(ctx, a)
 	if err != nil {
 		s.logger.Printf("agent-wake: agent %d (%s): put its files back: %v", a.ID, a.Name, err)
-		return podstate.Restored{}, false
+		return false
 	}
-	if r != (podstate.Restored{}) {
-		s.logger.Printf("agent-wake: agent %d (%s): its files from outside its workspace are back (%d archives; %d files beside a newer one; %d archives set aside)",
-			a.ID, a.Name, r.Archives, r.Beside, r.Aside)
+	if r.Empty() {
+		return true
 	}
-	return r, true
+	s.logger.Printf("agent-wake: agent %d (%s): its files from outside its workspace are back (%d archives; %d files beside a newer one; %d archives set aside; %d older ones apart)",
+		a.ID, a.Name, r.Archives, r.Beside, r.Aside, len(r.Older))
+	var say []string
+	if r.Aside > 0 {
+		say = append(say, wakeKeptText)
+	}
+	if r.Beside > 0 {
+		say = append(say, wakeBesideText)
+	}
+	if len(r.Older) > 0 {
+		say = append(say, wakeOlderText+podstate.KeepDir+"/"+strings.Join(r.Older, ", "+podstate.KeepDir+"/")+".")
+	}
+	if !s.sayInChat(ctx, a, say...) {
+		return false // the container gives its answer again
+	}
+	if err := pod.RestoreRecorded(ctx, a); err != nil {
+		// It is said once more at the next wake, rather than never.
+		s.logger.Printf("agent-wake: agent %d (%s): %v", a.ID, a.Name, err)
+	}
+	return true
 }
 
-// sayInChat writes text, muster's words, in a's latest chat.
-func (s *Server) sayInChat(ctx context.Context, a agents.Agent, text string) {
+// sayInChat writes texts, muster's words, in a's latest chat, and reports whether
+// they are stored.
+func (s *Server) sayInChat(ctx context.Context, a agents.Agent, texts ...string) bool {
+	if len(texts) == 0 {
+		return true
+	}
 	sess, err := s.latestSessionFor(ctx, a, true)
 	if err != nil {
 		s.logger.Printf("agent-wake: agent %d: open its chat: %v", a.ID, err)
-		return
+		return false
 	}
-	s.persistTurn(ctx, a, sess, []agents.TurnPart{{Kind: "text", Content: text}})
+	var parts []agents.TurnPart
+	for _, t := range texts {
+		parts = append(parts, agents.TurnPart{Kind: "text", Content: t})
+	}
+	return s.persistTurn(ctx, a, sess, parts) > 0
 }
 
 // startWake starts sleeping agent a: its slot, then the ordinary Start.
@@ -469,10 +509,14 @@ func (s *Server) sleepAgain(ctx context.Context, st agents.SleepStore, a agents.
 	s.agentChangedFor(a.OwnerID, a.Name)
 }
 
-// giveUpWake ends a wake that would not come up: the agent stays asleep, each
-// message that waited for it is said, where its reply would be, not to have
-// been delivered, and its owner is told once. The answer or the job that asked
-// for it does not ask again (WantWake); a new message, or Wake, does.
+// giveUpWake ends a wake that would not come up: the agent stays asleep, and each
+// message that waited for it is said, where its reply would be, not to have been
+// delivered. The answer or the job that asked for it does not ask again
+// (WantWake); a new message, or Wake, does.
+//
+// 🔴 ONLY A MESSAGE A PERSON TYPED IS WORTH A PUSH, and one for all of them. A
+// wake asked for by the chief, a job or an answer is told to the chief: slots and
+// sleep are not the owner's to manage.
 func (s *Server) giveUpWake(ctx context.Context, st agents.SleepStore, a agents.Agent) {
 	list, err := st.WaitingWakes(ctx)
 	if err != nil {
@@ -482,28 +526,39 @@ func (s *Server) giveUpWake(ctx context.Context, st agents.SleepStore, a agents.
 	if won, err := st.GiveUpWake(ctx, a.ID); err != nil || !won {
 		return
 	}
+	typed := false
 	for _, w := range list {
-		if w.Kind == agents.WaitingMessage && w.AgentID == a.ID {
-			s.failWaiting(ctx, st, a, w, wakeGaveUpText)
+		if w.Kind == agents.WaitingMessage && w.AgentID == a.ID && s.failWaiting(ctx, st, a, w, wakeGaveUpText) {
+			msg, err := s.waitingMessage(ctx, w)
+			typed = typed || err == nil && msg.TypedBy > 0
 		}
 	}
-	s.pushOutcome(ctx, a, agentoutcome.Failed, "could not be woken up", "It is still asleep. Open it and press Wake to try again.")
+	if chief, ok := s.startedBy(ctx, a); ok {
+		if err := s.writeChiefNote(ctx, chief, fmt.Sprintf("[muster] Agent %s (%q, id %d) is asleep and could not be woken up: it did not start %d times "+
+			"in a row. What was sent to it did not arrive. A new message tries again.", a.Name, s.agentLabel(ctx, a), a.ID, a.WakeTries)); err != nil {
+			s.logger.Printf("agent-wake: agent %d: tell its chief: %v", a.ID, err)
+		}
+	}
+	if typed {
+		s.pushOutcome(ctx, a, agentoutcome.Failed, "did not get your message", "It is asleep and could not be woken up. Open it and send the message again.")
+	}
 	s.logger.Printf("agent-wake: agent %d (%s) did not come up after %d tries; given up", a.ID, a.Name, a.WakeTries)
 	s.agentChangedFor(a.OwnerID, a.Name)
 }
 
 // failWaiting settles message w as not delivered and says so in its chat. ctx
 // acts as a's owner.
-func (s *Server) failWaiting(ctx context.Context, st agents.SleepStore, a agents.Agent, w agents.Waiting, why string) {
+func (s *Server) failWaiting(ctx context.Context, st agents.SleepStore, a agents.Agent, w agents.Waiting, why string) (ended bool) {
 	if ended, err := st.FinishWaiting(ctx, w.ID, false, why); err != nil || !ended {
-		return // settled elsewhere, which said it
+		return false // settled elsewhere, which said it
 	}
 	msg, err := s.waitingMessage(ctx, w)
 	if err != nil {
 		s.logger.Printf("agent-wake: agent %d: read message %d: %v", a.ID, w.MessageID, err)
-		return
+		return true
 	}
 	s.persistTurn(ctx, a, agents.ChatSession{ID: msg.SessionID, AgentID: a.ID}, turnFailedParts(errors.New(why)))
+	return true
 }
 
 func (s *Server) waitingMessage(ctx context.Context, w agents.Waiting) (agents.ChatMessage, error) {

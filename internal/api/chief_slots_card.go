@@ -40,8 +40,7 @@ import (
 //     (attention.New.ChiefSlots, migration 0237).
 //   - 🔴 ONE OPEN CARD PER OWNER: 0237's unique index refuses a second, and a
 //     refused insert REFRESHES the open card instead: the occupants it does
-//     not list yet are added (AddChiefSlotsAgents). No second card, no second
-//     push.
+//     not list yet are added (AddChiefSlotsAgents). No card is ever pushed.
 //   - The card LISTS agents (attention.Ask.ChiefSlotsAgents: its occupants
 //     when raised, and those each refresh added); what it shows of them is
 //     read WHEN IT IS DRAWN (chiefSlotsViewFor): its name, its task's number
@@ -129,8 +128,8 @@ func chiefSlotsToolDef() agents.ToolDef {
 				"request_key": strProp("Its request_key.")}}})}
 }
 
-// chiefSlotsQuestion is the card's stored text: its push (title line, then
-// the ask) and what an older image or a closed card shows.
+// chiefSlotsQuestion is the card's stored text (title line, then the ask):
+// what an older image or a closed card shows.
 func chiefSlotsQuestion(b plugins.ChiefBudget) string {
 	return chiefSlotsFullTitle + ": " + strconv.Itoa(b.Live) + " of " + strconv.Itoa(b.LiveCap) + " working\n" + chiefSlotsAsk
 }
@@ -146,8 +145,9 @@ var errSlotsFree = errors.New("a slot is free, so no slots card is raised")
 
 // raiseChiefSlotsCard raises ctx's principal's slots card for budget b, or
 // reuses the one already open (created false; ErrChiefSlotsOpen is the
-// dedupe). A new card is pushed once and the queue redrawn; a reused one is
-// redrawn only, its rows being read when it is drawn. The zero Ask and an
+// dedupe). 🔴 IT IS NEVER PUSHED, to a phone or a browser: slots are not the
+// owner's to manage. The queue is redrawn; a reused card's rows are read when it
+// is drawn. The zero Ask and an
 // error when nothing could be raised (logged by the caller).
 func (s *Server) raiseChiefSlotsCard(ctx context.Context, b plugins.ChiefBudget) (attention.Ask, bool, error) {
 	if !s.chiefSlotsOn() {
@@ -162,7 +162,6 @@ func (s *Server) raiseChiefSlotsCard(ctx context.Context, b plugins.ChiefBudget)
 		AskedSession: s.slotsAskedSession(ctx)})
 	switch {
 	case err == nil:
-		s.attentionNotify(a.Owner, s.askPushItem(s.attentionPrincipal(context.Background(), a.Owner), a))
 		s.attentionChanged(a.Owner, attentionAskKey(a.ID))
 		return a, true, nil
 	case errors.Is(err, attention.ErrChiefSlotsOpen):
@@ -748,8 +747,8 @@ func chiefSlotFreedNote(a agents.Agent, label string, b *plugins.ChiefBudget, ho
 }
 
 // chiefSlotsItem is slots card a as an attention item: a notice titled by its
-// label, pushed under its own title (its question's first line), its tap its
-// own page.
+// label. It is not pushed (raiseChiefSlotsCard); its push words name it where an
+// item is drawn by them.
 func chiefSlotsItem(a attention.Ask) attentionItem {
 	key := attentionAskKey(a.ID)
 	title, rest, _ := strings.Cut(a.Question, "\n")

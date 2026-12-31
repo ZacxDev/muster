@@ -272,8 +272,9 @@ type Agent struct {
 	// last heartbeat of an open terminal; WakeWantedAt when something asked for
 	// it to be started again, WakeTriedAt and WakeTries that wake's attempts,
 	// WakeFailedAt when the last one was given up. AwakeToldAt: its chief was
-	// told that only a leftover process, or files that cannot be kept, keep it
-	// awake; OwnerToldAt: its owner was, as such files keep a start waiting.
+	// told that only a leftover process keeps it awake; UnkeptToldAt: that files
+	// which cannot be kept do. KeepFails: how many times in a row its container
+	// gave no answer about them, last at KeepTriedAt.
 	AsleepAt     *time.Time `json:"-"`
 	MessageAt    *time.Time `json:"-"`
 	TerminalAt   *time.Time `json:"-"`
@@ -282,7 +283,9 @@ type Agent struct {
 	WakeTries    int        `json:"-"`
 	WakeFailedAt *time.Time `json:"-"`
 	AwakeToldAt  *time.Time `json:"-"`
-	OwnerToldAt  *time.Time `json:"-"`
+	UnkeptToldAt *time.Time `json:"-"`
+	KeepFails    int        `json:"-"`
+	KeepTriedAt  *time.Time `json:"-"`
 	// KeptAt: a sleep may have kept its files; its next start, whoever makes it,
 	// puts them back.
 	KeptAt *time.Time `json:"-"`

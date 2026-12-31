@@ -146,13 +146,18 @@ func isCCD(p Proc) bool {
 // and unknown is awake.
 const maxTimerBytes = 8 << 20
 
+// MaxAnswer is the most a command here may print: a container that prints more
+// is answered by an error, never held in memory.
+const MaxAnswer = maxTimerBytes + 1
+
 // TimerScript prints the transcript lines under $1 (the CLI's config
 // directory), from the last 8 days, that name a tool which makes the CLI speak
 // again by itself, and then every line that names one of those calls: its
 // answer among them. It fails when a transcript cannot be read.
 const TimerScript = `[ -d "$1/projects" ] || exit 0
 [ -z "$(find "$1/projects" ! -readable -print 2>&1 | head -n 1)" ] || { echo "a transcript cannot be read" >&2; exit 1; }
-calls=$(find "$1/projects" -type f -name '*.jsonl' -mtime -8 -exec grep -hE '"name" ?: ?"(ScheduleWakeup|CronCreate|CronDelete)"' {} +)
+calls=$(find "$1/projects" -type f -name '*.jsonl' -mtime -8 -exec sh -c \
+	'grep -hE "\"name\" ?: ?\"(ScheduleWakeup|CronCreate|CronDelete)\"" "$@"; [ $? -le 1 ]' sh {} +) || { echo "the transcripts could not be searched" >&2; exit 1; }
 [ -n "$calls" ] || exit 0
 printf '%s\n' "$calls"
 ids=$(printf '%s\n' "$calls" | grep -oE '"toolu_[A-Za-z0-9_-]+"' | sort -u)

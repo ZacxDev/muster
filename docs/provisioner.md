@@ -779,7 +779,9 @@ doing anything, or that cannot be asked:
 - its instance, its processes or its timers cannot be read. Unknown is awake.
 
 An agent that stayed awake is asked again a minute later at the earliest, or 15
-minutes later when its files could not be kept.
+minutes later when its files could not be kept. A container that gives no answer
+about its files three times in a row is taken to refuse: its chief is told, and
+it is asked again 6 hours later, or once it worked.
 
 **What a Stop keeps, and what it loses.** Stop scales the agent's Deployment to
 zero and deletes nothing. Its volume, mounted at `/data`, stays:
@@ -804,13 +806,13 @@ deletes the archive.
   free on the volume. More than that, a file it cannot read, or an archive that
   does not match: the agent stays awake, and makes no room when every slot is
   taken. Its chief is told once, with the size and the folder that holds the
-  most. After 24 hours, while a new agent waits for a slot, so is its owner,
-  once.
+  most. You are not told: slots are not yours to manage.
 - **Not carried:** only these, each by its exact name, so `/tmp/go-build-fix` is
-  kept. A folder in this list that holds a `.git` anywhere is kept too.
+  kept. A folder in this list that holds a `.git` anywhere is kept too, and so is
+  a file or a link that has a folder's name (a link called `node_modules`).
   - `/proc`, `/sys`, devices and sockets, and `/data`, which stays anyway;
   - what Nix installed: `/nix/store`, `/nix/var/nix`, `~/.nix-profile`,
-    `~/.nix-defexpr`, `~/.nix-channels`, `~/.local/state/nix`;
+    `~/.nix-defexpr`, `~/.local/state/nix`;
   - caches their tool fills again: `~/.cache/` followed by `go-build`, `pip`,
     `uv`, `yarn`, `pnpm`, `node`, `node-gyp`, `corepack`, `ms-playwright`,
     `puppeteer`, `nix`, `deno` or `typescript`; `~/.npm/_cacache`,
@@ -824,11 +826,20 @@ deletes the archive.
 - **Both versions of a file stay.** One that is newer in the new container is
   left as it is, and the agent's own is put beside it with a name ending in
   `.kept`. The chat says so.
+- **No file is ever half there.** The archive is unpacked aside, and each file
+  moved into place whole.
+- **Only the newest archive goes back to its places,** and never into the
+  container that made it, whose files are live. One left from an earlier wake is
+  unpacked into a folder of its own, `/data/muster-kept/older-…`, mixed with
+  nothing, and the chat says where. muster never deletes that folder.
 - The archive is on the agent's own volume, readable by the agent alone, and no
   file's name or content is logged.
 - If an archive cannot be put back whole, what can be is, the archive stays in
   `/data/muster-kept`, the agent goes on, and its chat says so once. No later
-  wake tries it again. A container that does not answer is asked for 5 minutes.
+  wake tries it again. A container that does not answer is asked for 5 minutes
+  from the first try, and nothing reaches the agent until the last try has
+  surely ended. What a restore did is written on the volume until muster has
+  said it in the chat, so an answer lost on the way is not lost.
 
 **Stop** on its page (and the slots card's) does not do this: it would take up
 to a minute, and could fail on an agent that no longer answers, which is often
@@ -854,7 +865,8 @@ every slot is working it waits, and goes ahead by itself.
 
 After five starts that fail, each a longer pause after the last (1, 2, 4 and 8
 minutes), the agent stays asleep, the chat says the message did not arrive, and
-its owner is told once. What asked for that wake (an answer, a job) does not ask
+its chief is told. You get a push only when a message a person typed was lost,
+one for all of them. What asked for that wake (an answer, a job) does not ask
 again; a new message or **Wake** does.
 
 **When its volume is deleted.** A sleeping agent is not a stopped one to the

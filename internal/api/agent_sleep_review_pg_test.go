@@ -21,6 +21,7 @@ import (
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/podstate"
+	"github.com/ZacxDev/muster/internal/push"
 )
 
 // Sleeping agents, the second half (agent_sleep_pg_test.go has the fixture):
@@ -160,7 +161,8 @@ func TestFilesOutsideTheVolumeAreBackBeforeTheMessage(t *testing.T) {
 	f.prov.in(b.ID, func(p *podFake) { p.restoreErr = errors.New("never") })
 	f.say(t, b, "hello")
 	f.wake()
-	f.exec(t, `UPDATE agents SET wake_tried_at=now()-interval '6 minutes' WHERE id=$1`, b.ID)
+	f.wake()
+	f.restoringFor(t, b, wakeRestoreWithin+podstate.RestoreTimeout)
 	f.wake()
 	f.wake()
 	if got := f.pod.sent(b.ID); len(got) != 1 {
@@ -821,7 +823,8 @@ func TestAnyStopBeforeTheFilesAreBackKeepsThem(t *testing.T) {
 // TestTheChatSaysWhatARestoreCouldNotDo: files beside a newer version, and an
 // archive set aside, are each said once and hold nothing back.
 func TestTheChatSaysWhatARestoreCouldNotDo(t *testing.T) {
-	for text, r := range map[string]podstate.Restored{wakeBesideText: {Beside: 2}, wakeKeptText: {Aside: 1}} {
+	for text, r := range map[string]podstate.Restored{wakeBesideText: {Beside: 2}, wakeKeptText: {Aside: 1},
+		wakeOlderText + podstate.KeepDir + "/older-1-2x01234567.": {Older: []string{"older-1-2x01234567"}}} {
 		f := newSleepFixture(t)
 		a := f.agent(t, 3*time.Hour, nil, "")
 		f.srv.putToSleep(f.sys, a, "test")
@@ -841,55 +844,142 @@ func TestTheChatSaysWhatARestoreCouldNotDo(t *testing.T) {
 }
 
 // TestFilesThatCannotBeKeptAreTold: the chief is told once, with the size and
-// the folder; the owner once, after a day, and only while a start waits.
+// the folder, and whatever else it was told; the owner is not, on a phone or in
+// a browser, though a start waits. A container that did not answer is no news.
 func TestFilesThatCannotBeKeptAreTold(t *testing.T) {
 	f := newSleepFixture(t)
+	pushed := f.pushes()
 	by := "dispatched_by=" + strconv.FormatInt(f.chief.ID, 10)
-	told := func(like string) (n int) {
-		if err := f.pool.QueryRow(f.sys, `SELECT count(*) FROM chat_messages WHERE agent_id=$1 AND content LIKE $2`, f.chief.ID, like).Scan(&n); err != nil {
-			t.Fatal(err)
-		}
-		return n
-	}
-	big := func(p *podFake) {
-		p.outside, p.keepErr = "work", &podstate.Refused{Why: "too much to keep", Files: 7, Bytes: 700 << 20, Folder: "/tmp/big"}
-	}
-	early, late := f.agent(t, 3*time.Hour, nil, by), f.agent(t, 25*time.Hour, nil, by)
-	f.prov.in(early.ID, big)
-	f.prov.in(late.ID, big)
-	try := func() {
-		for range 2 {
-			f.srv.putToSleep(f.sys, f.get(t, early.ID), "test")
-			f.srv.putToSleep(f.sys, f.get(t, late.ID), "test")
-		}
-	}
-	try()
-	if n := told("%700 MB%/tmp/big%"); n != 2 {
-		t.Errorf("the chief was told %d times about two agents, want once each", n)
-	}
-	if f.get(t, late.ID).OwnerToldAt != nil {
-		t.Error("the owner was told though nothing waits")
-	}
+	a := f.agent(t, 25*time.Hour, nil, by)
 	f.fill(t)
 	f.waitsOne(t)
-	try()
-	first := f.get(t, late.ID).OwnerToldAt
-	if first == nil {
-		t.Fatal("a start waits, and the owner was not told after a day")
+	left := func(p *podFake) { p.left = []podstate.Proc{{PID: 9, Comm: "make"}} }
+	big := func(p *podFake) {
+		p.left, p.outside, p.keepErr = nil, "work", &podstate.Refused{Why: "too much to keep", Files: 7, Bytes: 700 << 20, Folder: "/tmp/big"}
 	}
-	if f.get(t, early.ID).OwnerToldAt != nil {
-		t.Error("the owner was told before a day")
+	for range 2 {
+		for _, set := range []func(*podFake){left, big} {
+			f.prov.in(a.ID, set)
+			f.srv.putToSleep(f.sys, f.get(t, a.ID), "test")
+		}
 	}
-	try()
-	if again := f.get(t, late.ID).OwnerToldAt; !again.Equal(*first) {
-		t.Error("the owner was told twice")
+	if n, m := f.chatHas(t, f.chief, "700 MB, most of it in /tmp/big"), f.chatHas(t, f.chief, "is still running"); n != 1 || m != 1 {
+		t.Errorf("the chief was told %d times of the files and %d times of the program, want once each", n, m)
 	}
-	// A container that did not answer is no news.
 	mute := f.agent(t, 3*time.Hour, nil, by)
 	f.prov.in(mute.ID, func(p *podFake) { p.outside, p.keepErr = "work", errors.New("no answer") })
 	f.srv.putToSleep(f.sys, mute, "test")
-	if f.get(t, mute.ID).AwakeToldAt != nil {
+	if f.get(t, mute.ID).UnkeptToldAt != nil {
 		t.Error("a container that did not answer was told about")
+	}
+	if p := pushed(); len(p) != 0 {
+		t.Errorf("the owner was pushed %+v", p)
+	}
+}
+
+// TestANoticeThatWasNotWrittenIsNotCountedAsTold: the chief's chat could not be
+// written; it is told at the next look.
+func TestANoticeThatWasNotWrittenIsNotCountedAsTold(t *testing.T) {
+	f := newSleepFixture(t)
+	a := f.agent(t, 3*time.Hour, nil, "dispatched_by="+strconv.FormatInt(f.chief.ID, 10))
+	f.prov.in(a.ID, func(p *podFake) { p.outside, p.keepErr = "work", &podstate.Refused{Why: "too much to keep"} })
+	f.srv.ext.Agents = noChatStore{f.store}
+	f.srv.putToSleep(f.sys, a, "test")
+	f.srv.ext.Agents = f.store
+	if f.get(t, a.ID).UnkeptToldAt != nil {
+		t.Error("it is recorded as told")
+	}
+	f.srv.putToSleep(f.sys, f.get(t, a.ID), "test")
+	if n := f.chatHas(t, f.chief, "too much to keep"); n != 1 {
+		t.Errorf("then the chief was told %d times, want once", n)
+	}
+}
+
+type noChatStore struct{ *agents.PGStore }
+
+func (noChatStore) AddChatMessage(context.Context, agents.ChatMessage) (agents.ChatMessage, error) {
+	return agents.ChatMessage{}, errors.New("the database did not answer")
+}
+
+// pushes records every push from now on, and returns what reads them.
+func (f *sleepFixture) pushes() func() []push.Payload {
+	cp := &capturePush{}
+	f.srv.ext.Push = autoPush{cp}
+	return func() []push.Payload {
+		f.srv.WaitForPushes()
+		cp.mu.Lock()
+		defer cp.mu.Unlock()
+		return append([]push.Payload(nil), cp.got...)
+	}
+}
+
+// TestOnlyAPersonsLostMessageIsPushed: a wake that is given up is pushed once
+// when it loses messages a person typed, and otherwise told to the chief only.
+// The slots card is pushed to nobody.
+func TestOnlyAPersonsLostMessageIsPushed(t *testing.T) {
+	giveUp := func(f *sleepFixture, a agents.Agent) {
+		f.prov.startErr = errors.New("no image")
+		for range 3 * wakeMaxTries {
+			f.wake()
+			f.exec(t, `UPDATE agents SET wake_tried_at=now()-interval '1 hour' WHERE id=$1`, a.ID)
+		}
+		if f.get(t, a.ID).WakeFailedAt == nil {
+			t.Fatal("control: it was not given up")
+		}
+	}
+	for _, typed := range []bool{true, false} {
+		f := newSleepFixture(t)
+		pushed := f.pushes()
+		a := f.agent(t, 3*time.Hour, nil, "dispatched_by="+strconv.FormatInt(f.chief.ID, 10))
+		f.srv.putToSleep(f.sys, a, "test")
+		by := int64(0) // the chief's, by task_forward
+		if typed {
+			by = f.owner
+		}
+		sess, err := f.store.LatestOrCreateSession(f.asOwner, a.ID, a.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for range 2 {
+			if held, err := f.srv.holdForWake(f.asOwner, a, sess, "hello", by); !held || err != nil {
+				t.Fatal(held, err)
+			}
+		}
+		giveUp(f, a)
+		p := pushed()
+		if typed && (len(p) != 1 || !strings.Contains(p[0].Title, "did not get your message")) || !typed && len(p) != 0 {
+			t.Errorf("typed by a person %v: pushed %+v", typed, p)
+		}
+		if n := f.chatHas(t, f.chief, "could not be woken up"); n != 1 {
+			t.Errorf("the chief was told %d times, want once", n)
+		}
+	}
+	f := newSleepFixture(t)
+	pushed := f.pushes()
+	f.fill(t)
+	f.waitsOne(t)
+	if len(f.cards(t)) != 1 {
+		t.Fatal("control: no slots card")
+	}
+	if p := pushed(); len(p) != 0 {
+		t.Errorf("the slots card was pushed: %+v", p)
+	}
+}
+
+// TestAllOfAStartsWaitForRoomIsBounded: however many times a slot is taken from
+// it, a start waits roomWithin in all.
+func TestAllOfAStartsWaitForRoomIsBounded(t *testing.T) {
+	f := newSleepFixture(t)
+	held := f.fill(t, 60*time.Minute, 50*time.Minute, 40*time.Minute, 30*time.Minute)
+	b := f.srv.chiefBudgetNow(f.asOwner)
+	hang := make(chan struct{})
+	defer func() { close(hang); f.srv.WaitForWakeDeliveries() }()
+	for _, a := range held[:4] {
+		f.prov.in(a.ID, func(p *podFake) { p.look = hang })
+	}
+	start := time.Now()
+	if f.srv.makeRoom(f.asOwner, f.owner, b, start.Add(200*time.Millisecond)) || time.Since(start) > 5*time.Second {
+		t.Errorf("a call given 200 ms waited %s", time.Since(start))
 	}
 }
 
@@ -919,6 +1009,20 @@ func TestASlowAgentDoesNotHoldUpRoom(t *testing.T) {
 	}
 }
 
+// TestTheNextOneIsAskedOnceItIsLetGo: the longest idle answers first and cannot
+// keep its files, while the next is still being looked at: that one makes room.
+func TestTheNextOneIsAskedOnceItIsLetGo(t *testing.T) {
+	f := newSleepFixture(t)
+	held := f.fill(t, 60*time.Minute, 50*time.Minute)
+	f.prov.in(held[0].ID, func(p *podFake) { p.keepErr = &podstate.Refused{Why: "too much to keep"} })
+	slow := make(chan struct{})
+	f.prov.in(held[1].ID, func(p *podFake) { p.look = slow })
+	time.AfterFunc(300*time.Millisecond, func() { close(slow) })
+	if !f.srv.makeRoom(f.asOwner, f.owner, f.srv.chiefBudgetNow(f.asOwner), time.Now().Add(roomWithin)) || !f.get(t, held[1].ID).Asleep() {
+		t.Error("no room was made though the second agent is free")
+	}
+}
+
 // TestRoomIsMadeOncePerOwner: two callers at once put one agent to sleep.
 func TestRoomIsMadeOncePerOwner(t *testing.T) {
 	f := newSleepFixture(t)
@@ -930,7 +1034,7 @@ func TestRoomIsMadeOncePerOwner(t *testing.T) {
 	b := f.srv.chiefBudgetNow(f.asOwner)
 	got := make(chan bool, 2)
 	for range 2 {
-		go func() { got <- f.srv.makeRoom(f.asOwner, f.owner, b) }()
+		go func() { got <- f.srv.makeRoom(f.asOwner, f.owner, b, time.Now().Add(roomWithin)) }()
 	}
 	time.Sleep(200 * time.Millisecond)
 	close(gate)
