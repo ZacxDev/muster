@@ -244,9 +244,14 @@ func (g *REST) Looks(ctx context.Context, ns []int) map[int]Look {
 			// A question with one bad pull request in it is asked again in
 			// halves. When GitHub is not there or says to wait, asking more
 			// makes nothing better.
-			if len(part) > 1 && extra > 0 && ctx.Err() == nil && !errors.Is(err, ErrResting) && statusOf(err) != 0 {
+			long := errors.Is(err, ErrTooLong)
+			if len(part) > 1 && extra > 0 && ctx.Err() == nil && !errors.Is(err, ErrResting) && (statusOf(err) != 0 || long) {
 				ask(part[:len(part)/2])
 				ask(part[len(part)/2:])
+				return
+			}
+			if long && len(part) == 1 {
+				out[part[0]] = g.look(ctx, part[0])
 				return
 			}
 			for _, n := range part {
@@ -260,7 +265,7 @@ func (g *REST) Looks(ctx context.Context, ns []int) map[int]Look {
 				out[n] = g.look(ctx, n) // by itself, page by page
 				continue
 			}
-			out[n], edited[n] = pr.look(n, g.Repo)
+			out[n], edited[n] = pr.look(n, g.owns)
 		}
 	}
 	for part := range slices.Chunk(ns, looksAtOnce) {
@@ -338,8 +343,7 @@ func (p *lookPR) long() bool {
 	return false
 }
 
-func (p *lookPR) look(n int, repo string) (Look, map[string]editedComment) {
-	owner, _, _ := strings.Cut(repo, "/")
+func (p *lookPR) look(n int, owns func(login string) bool) (Look, map[string]editedComment) {
 	l := Look{PR: PR{Number: n, State: "closed", Draft: p.Draft, Merged: p.Merged, HeadRef: p.HeadRef, HeadSHA: p.HeadSHA, BaseRef: p.BaseRef, Title: p.Title}}
 	if p.State == "OPEN" {
 		l.PR.State = "open"
@@ -374,7 +378,7 @@ func (p *lookPR) look(n int, repo string) (Look, map[string]editedComment) {
 		}
 	}
 	for _, e := range p.Gone.Nodes {
-		if e.ID != "" && (e.Author == nil || strings.EqualFold(e.Author.Login, owner)) {
+		if e.ID != "" && (e.Author == nil || owns(e.Author.Login)) {
 			l.Trail.Deleted = append(l.Trail.Deleted, e.ID)
 		}
 	}

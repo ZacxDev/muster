@@ -219,7 +219,7 @@ func TestWhatCanBeShownIsShownWhole(t *testing.T) {
 // TestAChangeTooLargeIsSaidAtOnce, as that, and the reviewer goes on to the
 // next change.
 func TestAChangeTooLargeIsSaidAtOnce(t *testing.T) {
-	_, err := prepared(t, func(d string) { put(t, d, "big.txt", strings.Repeat("a line of this file\n", maxDiff/20)) })
+	_, err := prepared(t, func(d string) { put(t, d, "big.txt", strings.Repeat("a line of this file\n", landverdict.MaxDiff/20)) })
 	var cannot *landverdict.Cannot
 	if !errors.As(err, &cannot) || cannot.Kind != landverdict.TooLarge {
 		t.Fatalf("%v", err)

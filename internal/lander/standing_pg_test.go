@@ -492,7 +492,7 @@ func TestWhatIsLetThroughOnThePageIsTold(t *testing.T) {
 		t.Fatalf("told %+v", w.told.owner)
 	}
 	r := w.about(1)
-	if err := w.pg.Release(w.ctx, r.ID, w.change(2).ID, w.now); err != nil {
+	if err := w.pg.Release(w.ctx, w.change(2).ID, []int64{r.ID}, w.now); err != nil {
 		t.Fatal(err)
 	}
 	last(lander.EventLet, "“Change 2” was let go on", "You held “Change 1”", "If it was not you")

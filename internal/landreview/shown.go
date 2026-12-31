@@ -38,9 +38,6 @@ import (
 // exception: they are named to the reviewers as not shown.
 
 const (
-	// maxDiff is the largest change a reviewer is given. (Measured on a month
-	// of this repository's changes: 99 in 100 are under it.)
-	maxDiff = 700 << 10
 	// maxLine is the longest line written to a part: reviewers' file tools cut
 	// longer ones (Claude Code's at 2000 characters). The rest of the line goes
 	// on lines of its own, each starting with contMark.
@@ -141,7 +138,7 @@ func (g Git) shown(ctx context.Context, clone, base, head, dir string, ownerSaw 
 		return err
 	case len(diff) == 0:
 		return errors.New("the change is empty")
-	case len(diff) > maxDiff:
+	case len(diff) > landverdict.MaxDiff:
 		return &landverdict.Cannot{Kind: landverdict.TooLarge}
 	}
 	es, err := g.entries(ctx, clone, base, head)

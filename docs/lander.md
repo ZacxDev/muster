@@ -134,6 +134,14 @@ MUSTER_LANDER_APP_KEY='<the .pem>'
 MUSTER_LANDER_REVIEW_KEY='<openssl rand -hex 32>'
 ```
 
+#### Whose comments are yours
+
+`owner_logins` lists the GitHub accounts that are you, for example
+`"owner_logins":["your-login"]`. It decides one thing: a comment of theirs that was deleted
+before the Lander read it holds the change. Without it, that is the account the repository
+belongs to. 🔴 **An organization writes no comments, so for an organization's repository it
+must be set**: the server refuses to start without it.
+
 `owner_id` is `gh api users/OWNER --jq .id`. Each field:
 [configuration.md](configuration.md#muster-server-the-lander). The log then says
 `lander: ON`. It starts practising (`"mode":"shadow"`).
@@ -308,19 +316,22 @@ them, and the page lists each in words.
 There are two ways out, both only on your page:
 
 - **Let this version go on** is about one version of one change: that commit, with that
-  difference to the main version. If anything is pushed to it, it waits again, as if you
-  had not let it go. If something was pushed since you opened the page, the button does
-  nothing and shows you what is there now.
+  difference to the main version. One button lets it go from everything that holds it, all
+  of which is listed above it. If anything is pushed to it, it waits again, as if you
+  had not let it go. If something was pushed, or held, since you opened the page, the
+  button does nothing and shows you what is there now.
 - **End it**, in the list *You held or turned down*, is for when you are done with a hold
-  or a refusal. The button names everything that waits only because of it. All of that
-  goes on, and so does whatever is pushed to it later.
+  or a refusal. The button names everything that waits only because of it, and says how many
+  versions you let go one by one. All of that goes on, and so does whatever is pushed to it
+  later. After a week the list asks whether you still need it.
 
-Pressing **Hold** again takes back every version you let go from that hold.
+Pressing **Hold** again takes back every version you let go from that hold. If you let none
+go it does nothing, and you are told nothing new.
 
 This can hold too much: work built on held work, an old branch name used again, an
 unrelated change to the same few files. On a month of muster's own changes, a hold would
-stop about 1 in 10 of the unrelated ones too. That costs you a tap each. **What it cannot
-see** is held work written anew in other files, or a few lines of it there. The tests and
+stop about 1 in 13 of the unrelated ones too. That costs you a tap each. **What it cannot
+see** is held work written anew in other files, or a few lines of it there or in a much larger change. The tests and
 the reviewers still judge it, but nobody will say that you held it before.
 
 The count of blocked review rounds goes by the same rule, without the look-alikes.
@@ -368,8 +379,8 @@ is not run.
   and must approve. PNG, GIF and WebP pictures in `docs/img/`, `docs/brand/` and
   `web/static/` may pass if they are pictures to the last byte; the reviewers are told
   that they were not shown. Very long lines are cut into pieces, never left out.
-- **More than 700 KiB of diff is too large to review.** It is sent back at once, to
-  be split.
+- **More than 700 KiB of diff is too large to review.** It is refused when it is asked
+  for, to be split.
 - **Both must approve.** A block needs a finding that says how the change fails
   and shows it.
 - After two blocked rounds the change comes to you. Pushing again, or a new pull
@@ -394,12 +405,15 @@ are the pull request, the commit, the failed test and the reviewers' words.
   request does the same, also when it was written before anyone asked for the change
   to land. Once the Lander has seen the comment, the hold stays although the comment
   is deleted or edited, and you are told that it is gone. A comment that was
-  deleted **before** the Lander could read it holds the change too if it was yours, or
+  deleted **before** the Lander could read it holds the change too if it was yours
+  ([`owner_logins`](#whose-comments-are-yours)), or
   nobody's GitHub still knows, because it may have been a `/hold`: GitHub says that one was
   deleted, not what it said. A `/hold` that was edited away is found in the comment's
-  history. (Whether GitHub shows that history to the Lander's App was not tried, only to a
-  person; and it may not say so of a deleted comment on a line of the code. To be sure,
-  hold it on this page.)
+  history, and an edited comment whose history GitHub does not show in full holds the change
+  as well. (Whether GitHub shows that history to the Lander's App was not tried, only to a
+  person: if it does not, every edited comment holds its change. And it may not say so of a
+  deleted comment on a line of the code. To be sure, hold it on this page.) A change that is
+  held already is looked at every ten minutes, not every minute.
 - **Needs you**: *Land it anyway* overrules the reviewers for that commit, never
   the tests. *Check it again* starts over. *Turn it down* ends it.
   *Yes, it may change the checks* says that and nothing more: the tests and the
@@ -407,7 +421,7 @@ are the pull request, the commit, the failed test and the reviewers' words.
 - **Stop**, **Only practise**, **Start landing**: at once, with no restart.
 
 Every button that lets something through asks you to confirm it's you, unless you
-did so a short while ago: **Start landing**, **Let it go on**, **Land it anyway**,
+did so a short while ago: **Start landing**, **Let this version go on**, **End it**, **Land it anyway**,
 **I looked at it, go on**, **Check it again**, **Take that back**, **Yes, it may change
 the checks**, **It is as I want it**. A
 program that drives your signed-in browser is stopped there, unless you confirmed
@@ -426,8 +440,9 @@ Holding and stopping also work from a token (`muster lander hold <pr>`, `muster
 lander stop`). Letting something through works only here.
 
 You also get one when the Lander cannot see: when it has not been able to read the
-repository, the main version or its rule for an hour (its App was removed, say), and again
-when it can, with what happened meanwhile. And one when a change has waited a day for the
+repository, the main version or its rule for an hour of the last day, in one piece or in
+many (its App was removed, say), and again when it could for a whole hour, with what
+happened meanwhile. And one when a change has waited a day for the
 same thing; the session that asked is told of that too, and at once when its change is
 held.
 
@@ -515,5 +530,7 @@ notes read.
   about a third of it. With many more, or very long discussions, the Lander looks at the
   waiting ones less often, so that a fifth is always left. Watching the main version and its
   rule, a batch under way and a landing are never put off.
+- **A large change costs memory.** GitHub's answer about one is read whole, up to 8 MiB a
+  page; what is kept to recognise it by is never more than 32 KiB.
 - Each change costs one full CI run for its batch, besides the pull request's own
   and main's.

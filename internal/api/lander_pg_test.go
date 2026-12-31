@@ -36,6 +36,11 @@ const (
 type landerGitHub struct {
 	lander.GitHub // nil: a call these tests do not expect panics
 	pr            officership.PR
+	org           bool
+}
+
+func (g *landerGitHub) Access(context.Context) (officership.RepoOwner, error) {
+	return officership.RepoOwner{Login: "acme", Organization: g.org}, nil
 }
 
 func (g *landerGitHub) PR(_ context.Context, n int) (officership.PR, error) {
@@ -380,7 +385,7 @@ func TestOnlyThePageLetsAnythingThrough(t *testing.T) {
 	if err != nil || len(rs) != 1 || rs[0].By != lander.ByToken {
 		t.Fatalf("%+v, %v", rs, err)
 	}
-	release := url.Values{"do": {landerDoRelease}, "record": {strconv.FormatInt(rs[0].ID, 10)}, "id": {id}}
+	release := url.Values{"do": {landerDoRelease}, "records": {strconv.FormatInt(rs[0].ID, 10)}, "id": {id}}
 	for _, v := range []url.Values{{"do": {landerDoStart}}, release} {
 		body, hdr := form(v)
 		if w := f.call(t, "POST", landerDoor(v), body, merge(hdr, map[string]string{"X-Muster-Token": connTestHookToken})); w.Code < 300 {
@@ -427,7 +432,7 @@ func TestTheLandersPageIsPlain(t *testing.T) {
 	}
 	held := []lander.Record{
 		{ID: 71, Kind: lander.RecordHold, By: lander.ByOwner, PR: 4005, Title: "Title 5", Reaches: []lander.Reach{{PR: 4005, Title: "Title 5", How: lander.HowOrigin, Request: 5, Blocks: true, Only: true},
-			{PR: 4002, Title: "Title 2", How: "commit", Request: 2, Blocks: true, Only: true, Live: true}, {PR: 4010, Title: "Title 10", How: "commit", Request: 10, Blocks: true}, {PR: 4001, How: "files", Request: 1}}},
+			{PR: 4002, Title: "Title 2", How: "commit", Request: 2, Blocks: true, Only: true, Live: true}, {PR: 4010, Title: "Title 10", How: "commit", Request: 10, Blocks: true}, {PR: 4001, How: "files", Request: 1, Let: true}}},
 		{ID: 72, Kind: lander.RecordRefusal, By: lander.ByOwner, PR: 4099, Title: "An old one", Reaches: []lander.Reach{{PR: 4099, How: lander.HowOrigin, Request: 99, Blocks: true, Only: true}, {PR: 4010, Title: "Title 10", How: lander.HowFiles, Request: 10, Blocks: true}}},
 	}
 	v := landerView{held: held, Mode: lander.ModeOn, Rule: lander.RuleEdited, batch: &lander.Batch{Size: 2}, state: lander.State{RuleNow: "f00d"},
@@ -473,7 +478,7 @@ func TestTheLandersPageIsPlain(t *testing.T) {
 		"5":  {"You held “Title 5”.", "Let this version go on", `name="id" value="5"`, "Take it out"},
 		"8":  {"Yes, it may change the checks", "Turn it down"},
 		"9":  {"Part of it cannot be shown", "I looked at it, go on", "they judge the rest", "Turn it down"},
-		"10": {"Check it again", "You held “Title 5”.", "You turned “An old one” down. This one changes mostly the same files", `value="71"`, `value="72"`},
+		"10": {"Check it again", "You held “Title 5”.", "You turned “An old one” down. This one changes mostly the same files", "from all 2, as it is now", `name="records" value="71,72"`},
 		"6":  {"Landed 3 hours ago."},
 		"7":  {"A test failed. (3 hours ago)"},
 	} {
@@ -492,8 +497,17 @@ func TestTheLandersPageIsPlain(t *testing.T) {
 		}
 	}
 	// What was held or turned down stays in sight when its change is gone.
-	if _, rest, ok := strings.Cut(top, "You held or turned down"); !ok || !strings.Contains(rest, "You turned “An old one” down.") || !strings.Contains(rest, `name="frees" value="2,5"`) || !strings.Contains(rest, "It keeps back: “Title 5”, “Title 2”. Ending it lets them go on") {
+	if _, rest, ok := strings.Cut(top, "You held or turned down"); !ok || !strings.Contains(rest, "You turned “An old one” down.") || !strings.Contains(rest, `name="frees" value="2,5"`) || !strings.Contains(rest, "It keeps back: “Title 5”, “Title 2”. You let one version go on already. Ending it frees all of that, and everything pushed to it later.") {
 		t.Error("a refusal of a change that is gone is nowhere on the page")
+	}
+	// One button for all that stops a change, and a word about a hold that is old.
+	if _, row, _ := strings.Cut(top, `data-lander-change="10"`); strings.Count(strings.SplitN(row, "</li>", 2)[0], "Let this version go on") != 1 {
+		t.Error("a change that two things stop has not one button")
+	}
+	for at, want := range map[time.Time]bool{now.Add(-6 * 24 * time.Hour): false, now.Add(-8 * 24 * time.Hour): true} {
+		if got := strings.Contains(landerRecordHTML(lander.Record{ID: 1, PR: 1, Title: "T", By: lander.ByOwner, At: at}, now), "Do you still need it?"); got != want {
+			t.Errorf("a hold of %s: asked %v", now.Sub(at), got)
+		}
 	}
 	// The first rule is the owner's to confirm, told what could not be read.
 	first := landerPageHTML(landerView{Mode: lander.ModeOn, Rule: lander.RuleUnconfirmed, state: lander.State{RuleNow: "f00d", RuleHidden: true}}, "", now)
@@ -507,6 +521,21 @@ func TestTheLandersPageIsPlain(t *testing.T) {
 		if got := landerPageHTML(landerView{Mode: m}, "", now); !strings.Contains(got, want) {
 			t.Errorf("mode %s: no %q", m, want)
 		}
+	}
+}
+
+// TestAnOrganizationsRepositoryDoesNotStart without the names of its owner.
+func TestAnOrganizationsRepositoryDoesNotStart(t *testing.T) {
+	f, _, _, gh := newLanderFixture(t)
+	gh.org = true
+	cfg := f.srv.lander.cfg
+	cfg.GitHub = gh
+	if err := f.srv.EnableLander(cfg, f.srv.lander.store); !errors.Is(err, lander.ErrNobody) {
+		t.Fatalf("it starts: %v", err)
+	}
+	cfg.OwnerLogins = []string{"someone"}
+	if err := f.srv.EnableLander(cfg, f.srv.lander.store); err != nil {
+		t.Fatal(err)
 	}
 }
 

@@ -49,8 +49,8 @@ of `internal/lander/records.go`, and the code that writes and reads it is in tha
 4. A request is blocked while any open hold or refusal reaches its pull request, unless the
    owner let exactly that request go. There is no stored "held": the queue, the landing
    and the page all ask the same question.
-5. A release frees one request: that commit with that diff, from that record. The next push
-   is blocked as if there had been no release.
+5. A release frees one request: that commit with that diff, from every record that stops it,
+   and it takes no other list than that. The next push is blocked as if there had been no release.
 6. Ending a record is another act. It names every request that goes free, and takes no
    other list.
 
@@ -71,11 +71,19 @@ it compares the text that reached main with the text the owner held, and wants n
 more than eight tenths alike there unless they let that exact version go. It found that
 pressing Hold again after a release did nothing.
 
+**Text is compared by a fingerprint** (`internal/lander/content.go`): the changed lines are
+cut into overlapping pieces of eight bytes, each is hashed, and the 8192 smallest hashes are
+kept, so never more than 32 KiB whatever the size of the change. The texts themselves used to
+be stored and compared under the queue's lock, which took 1.6 GiB and seconds for nine
+changes of 2 MB. Only what is new is compared: a request just asked for with what the
+records carry, and what a record has just begun to carry with the live requests. Thirty
+changes at the largest size allowed: a hold allocates 1 MiB in all, an ask 3 MiB.
+
 **What it cannot see:** held work written anew in other files, or less than half of a change's
-text brought there; and a `/hold` that was
+text brought there, or a few lines of it inside a change of more than some tens of kilobytes; and a `/hold` that was
 deleted from a line of the code before the Lander read it, if GitHub does not record that (not
 tried). One edited away is read from the comment's history; that GitHub shows an App that
-history was not tried either.
+history was not tried either. What it does not show counts as a hold.
 
 ## A change's states
 
@@ -203,8 +211,9 @@ result exists anyway, and a red member costs every other member a bisection.
 The Lander is the owner's only witness of what goes around it. So every pass first looks at
 three things (the repository as its App, main and its history, the rule), before anything
 that may end the pass, and one that cannot be read never hides another
-(`internal/lander/health.go`). Unreadable for an hour, the owner is told once, and once
-more when it is back, with what changed meanwhile. A test fails each GitHub call in turn
+(`internal/lander/health.go`). The minutes in which one could not be read are added up over
+a day: one good answer in between does not start the count again. At an hour the owner is
+told once, and once more when it was readable for a whole hour, with what changed meanwhile. A test fails each GitHub call in turn
 and wants the owner to know, all the same, of a rule switched off and a push to main.
 
 GitHub's hourly limit is a way to go blind too, so the Lander stays below it
@@ -217,7 +226,8 @@ be for it to last, keeping a fifth back, and only looking at waiting changes is 
 off. When GitHub says to wait, nothing is asked until then.
 
 A change that waits is told of as well: to its asker at once when it is held, and to asker
-and owner when it has waited a day for the same thing.
+and owner when it has waited a day for the same thing. That GitHub could not be read is not
+another thing: it does not start the day again.
 
 ## Crash points
 

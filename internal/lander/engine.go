@@ -22,7 +22,8 @@ type GitHub interface {
 	Compare(ctx context.Context, base, head string) (officership.Compare, error)
 	Tree(ctx context.Context, sha string) (map[string]string, error)
 	CommentTrail(ctx context.Context, n int) (officership.CommentTrail, error)
-	Access(ctx context.Context) error
+	// Access is the repository's owner, read as the App.
+	Access(ctx context.Context) (officership.RepoOwner, error)
 	// Looks reads many pull requests with their comments at once. Every one has
 	// an answer.
 	Looks(ctx context.Context, ns []int) map[int]officership.Look
@@ -72,6 +73,8 @@ const (
 	// batch there is. 🔴 NO CHANGE STALLS THE QUEUE FOR LONGER, WHATEVER THE
 	// ERROR: the batch is dropped then, and its changes are tried one by one.
 	maxErrors = 5
+	// heldEvery is how often a held change is looked at.
+	heldEvery = 10 * time.Minute
 	// maxWalk bounds how far back main's history is read in one pass.
 	maxWalk = 60
 )
@@ -92,6 +95,8 @@ type Engine struct {
 
 	unbuilt int // batches in a row that could not be built
 	pace    pace
+	// heldSeen is when each held change was last looked at.
+	heldSeen map[int64]time.Time
 }
 
 func (e *Engine) logf(format string, args ...any) {
@@ -124,6 +129,8 @@ type pass struct {
 	// not land, unsettled that it could not tell.
 	around    int
 	unsettled bool
+	// nobody: the repository is an organization's, and OwnerLogins is empty.
+	nobody bool
 }
 
 // relied reports whether what goes around the Lander is told: while it is on,
@@ -138,6 +145,9 @@ func (p *pass) run(ctx context.Context) error {
 	// own. Not knowing main stops everything.
 	if err := p.watch(ctx); err != nil {
 		return err
+	}
+	if p.nobody { // whose comments count is not known
+		p.mode = ModeOff
 	}
 	b, err := p.Store.ActiveBatch(ctx)
 	if err != nil {
@@ -606,6 +616,10 @@ func (p *pass) look(c Change, l officership.Look) (sight, error) {
 // Record.Why's to say.)
 const heldWords = "It waits until you let it go on."
 
+// unreadWords is what a change waits for that could not be read: for nothing
+// new, so the time it has waited goes on (saveChange).
+const unreadWords = "GitHub could not be read. It will be tried again."
+
 // refresh reads every waiting change and answers the ones ready for a batch,
 // oldest first.
 func (p *pass) refresh(ctx context.Context) ([]Change, error) {
@@ -623,8 +637,15 @@ func (p *pass) refresh(ctx context.Context) ([]Change, error) {
 		return nil, err
 	}
 	var ns []int
+	if p.heldSeen == nil {
+		p.heldSeen = map[int64]time.Time{}
+	}
+	later := map[int64]bool{}
 	for _, c := range all {
-		if c.State != InBatch {
+		// One that waits for its owner changes seldom and lands never.
+		if c.Held && c.WaitingOn == heldWords && p.Now().Sub(p.heldSeen[c.ID]) < heldEvery {
+			later[c.ID] = true
+		} else if c.State != InBatch {
 			ns = append(ns, c.PR)
 		}
 	}
@@ -634,8 +655,13 @@ func (p *pass) refresh(ctx context.Context) ([]Change, error) {
 	}
 	var ready []Change
 	for _, c := range all {
-		if c.State == InBatch {
-			continue // progress reads those
+		if c.State == InBatch || later[c.ID] {
+			continue // progress reads those, and the others' turn comes
+		}
+		if c.Held {
+			p.heldSeen[c.ID] = p.Now()
+		} else {
+			delete(p.heldSeen, c.ID)
 		}
 		was := c
 		ok, err := p.consider(ctx, &c, looks[c.PR])
@@ -644,7 +670,7 @@ func (p *pass) refresh(ctx context.Context) ([]Change, error) {
 			p.logf("change %d (#%d): %v", c.ID, c.PR, err)
 			c = was
 			if c.State == Waiting {
-				c.WaitingOn = "GitHub could not be read. It will be tried again."
+				c.WaitingOn = unreadWords
 			}
 			ok = false
 		}

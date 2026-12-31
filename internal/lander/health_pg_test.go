@@ -84,9 +84,9 @@ func (b blind) Tree(ctx context.Context, sha string) (map[string]string, error) 
 	}
 	return b.fakeGitHub.Tree(ctx, sha)
 }
-func (b blind) Access(ctx context.Context) error {
+func (b blind) Access(ctx context.Context) (officership.RepoOwner, error) {
 	if err := b.no("Access"); err != nil {
-		return err
+		return officership.RepoOwner{}, err
 	}
 	return b.fakeGitHub.Access(ctx)
 }
@@ -248,6 +248,10 @@ func TestTheAppTakenAwayIsTold(t *testing.T) {
 	w.gh.rules = good
 	w.eng.GH = w.gh
 	w.tick()
+	if w.says(lander.EventHealth, "again") != 0 {
+		t.Fatal("one good answer was taken for the end of it")
+	}
+	w.hours(2)
 	if w.says(lander.EventHealth, "again, after 72 hours. One change reached the main version without the Lander meanwhile.") != 1 || w.says(lander.EventDirect, "at night") != 1 {
 		t.Fatalf("when it is back: %+v", w.told.owner[1:])
 	}
@@ -256,6 +260,114 @@ func TestTheAppTakenAwayIsTold(t *testing.T) {
 	w.hours(3)
 	if w.says(lander.EventHealth, "read the rule") != 1 {
 		t.Fatalf("a second spell: %+v", w.told.owner)
+	}
+}
+
+// TestShortRecoveriesDoNotHideAnOutage: three days, readable for one pass in
+// five. The owner hears of it within hours, once, and a change's day of waiting
+// goes on through it.
+func TestShortRecoveriesDoNotHideAnOutage(t *testing.T) {
+	for name, bad := range map[string]map[string]bool{
+		"the rule": {"Rulesets": true},
+		"all":      {"Access": true, "BranchSHA": true, "Rulesets": true, "Looks": true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, lander.ModeOn)
+			w.gh.open(1)
+			w.ask(1)
+			for i := range 72 * 6 {
+				w.eng.GH = blind{w.gh, bad}
+				if i%5 == 4 {
+					w.eng.GH = w.gh
+				}
+				_ = w.eng.Tick(w.ctx)
+				w.now = w.now.Add(10 * time.Minute)
+				if i == 12 && w.toldOf(lander.EventHealth) != 1 {
+					t.Fatalf("after two hours: %+v", w.told.owner)
+				}
+			}
+			if w.toldOf(lander.EventHealth) != 1 || w.says(lander.EventHealth, "of the last day, on and off") > 1 {
+				t.Fatalf("after three days: %+v", w.told.owner)
+			}
+		})
+	}
+	// A few bad minutes a day are nothing.
+	w := newWorld(t, lander.ModeOn)
+	for i := range 72 * 6 {
+		w.eng.GH = w.gh
+		if i%72 == 0 {
+			w.eng.GH = blind{w.gh, map[string]bool{"Rulesets": true}}
+		}
+		_ = w.eng.Tick(w.ctx)
+		w.now = w.now.Add(10 * time.Minute)
+	}
+	if len(w.told.owner) != 0 {
+		t.Fatalf("told of a few minutes: %+v", w.told.owner)
+	}
+}
+
+// TestAReadErrorDoesNotRestartTheWait: a change that waits for one thing, with
+// GitHub unreadable every other pass, is told of after a day.
+func TestAReadErrorDoesNotRestartTheWait(t *testing.T) {
+	w := newWorld(t, lander.ModeOn)
+	w.gh.open(1)
+	w.ask(1)
+	for _, r := range w.gh.runs {
+		r.finish("cancelled")
+	}
+	for i := range 30 * 2 {
+		w.eng.GH = w.gh
+		if i%2 == 1 {
+			w.eng.GH = blind{w.gh, map[string]bool{"Looks": true}}
+		}
+		_ = w.eng.Tick(w.ctx)
+		w.now = w.now.Add(30 * time.Minute)
+	}
+	if w.toldOf(lander.EventWait) != 1 {
+		t.Fatalf("after 30 hours: %+v", w.told.owner)
+	}
+}
+
+// TestAHeldChangeIsLookedAtSeldom, and at once when it is let go.
+func TestAHeldChangeIsLookedAtSeldom(t *testing.T) {
+	w := newWorld(t, lander.ModeOn)
+	w.gh.open(1)
+	w.ask(1)
+	w.hold(1)
+	w.tick()
+	w.gh.looked = nil
+	for range 60 {
+		w.tick() // a minute
+	}
+	if n := len(w.gh.looked); n < 5 || n > 7 {
+		t.Fatalf("looked at %d times in an hour", n)
+	}
+	w.release(1)
+	w.gh.looked = nil
+	w.tick()
+	if len(w.gh.looked) != 1 {
+		t.Fatal("not looked at when it was let go")
+	}
+}
+
+// TestAnOrganizationsRepositoryNeedsItsOwnersNames: nothing lands, and the
+// owner is told.
+func TestAnOrganizationsRepositoryNeedsItsOwnersNames(t *testing.T) {
+	for _, named := range []bool{false, true} {
+		w := newWorld(t, lander.ModeOn)
+		w.gh.org = true
+		if named {
+			w.eng.Cfg.OwnerLogins = []string{"someone"}
+		}
+		w.ready(1)
+		for range 8 {
+			_ = w.eng.Tick(w.ctx)
+			w.gh.finishCI()
+			w.now = w.now.Add(15 * time.Minute)
+		}
+		if landed := w.change(1).State == lander.Landed; landed != named || (w.says(lander.EventHealth, "owner_logins") == 1) == named {
+			t.Fatalf("named %v: landed %v, told %+v", named, landed, w.told.owner)
+		}
 	}
 }
 

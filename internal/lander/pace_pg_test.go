@@ -34,10 +34,17 @@ func TestItSlowsDownBeforeTheLimit(t *testing.T) {
 			w.gh.lookCost = x.cost
 			for hour := range 5 {
 				before := len(w.gh.looked)
-				lowest := 5000
+				lowest, gap, seen := 5000, 0, len(w.gh.looked)
 				for range 60 {
 					w.tick()
 					lowest = min(lowest, w.gh.left[0].Left)
+					if gap++; len(w.gh.looked) > seen {
+						gap, seen = 0, len(w.gh.looked)
+					}
+					// Spread over the hour, not spent at its start.
+					if x.cost == 200 && gap > 6 {
+						t.Fatalf("hour %d: no look for %d minutes", hour, gap)
+					}
 				}
 				if n := len(w.gh.looked) - before; n < x.least || n > x.most {
 					t.Errorf("hour %d: it looked %d times, want %d to %d", hour, n, x.least, x.most)

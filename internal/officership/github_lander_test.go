@@ -178,7 +178,7 @@ func TestWhatBecameOfComments(t *testing.T) {
 			http.NotFound(w, r)
 		case strings.Contains(body, "userContentEdits"):
 			asked = body[strings.Index(body, `"ids"`):]
-			_, _ = io.WriteString(w, `{"data":{"nodes":[{"id":"N5","userContentEdits":{"nodes":[{"diff":"never mind"},{"diff":"/hold please"}]}},{"id":"N6","userContentEdits":{"nodes":[{"diff":null},{"diff":"a typo"}]}},null,{"id":"N21","userContentEdits":{"nodes":[{"diff":"/hold"}]}}]}}`)
+			_, _ = io.WriteString(w, `{"data":{"nodes":[{"id":"N5","userContentEdits":{"nodes":[{"diff":"never mind"},{"diff":"/hold please"}]}},{"id":"N6","userContentEdits":{"nodes":[{"diff":"a typo"},{"diff":"a tpyo"}]}},null,{"id":"N21","userContentEdits":{"nodes":[{"diff":"/hold"}]}}]}}`)
 		case strings.Contains(body, `"gone":"C"`):
 			_, _ = io.WriteString(w, page(`{"id":"E3","deletedCommentAuthor":null}`, "", "", "false"))
 		default:
@@ -204,12 +204,82 @@ func TestWhatBecameOfComments(t *testing.T) {
 	}
 }
 
+// TestAnEarlierTextThatIsNotShownMayHaveHeld: what cannot be read to its
+// beginning counts as a hold.
+func TestAnEarlierTextThatIsNotShownMayHaveHeld(t *testing.T) {
+	for name, x := range map[string]struct {
+		node string
+		held bool
+	}{
+		"all of it is shown":        {`{"id":"A","userContentEdits":{"nodes":[{"diff":"b"},{"diff":"a"}]}}`, false},
+		"one version is not":        {`{"id":"A","userContentEdits":{"nodes":[{"diff":"b"},{"diff":null}]}}`, true},
+		"none is":                   {`{"id":"A","userContentEdits":{"nodes":[]}}`, true},
+		"there is no history":       {`{"id":"A","userContentEdits":null}`, true},
+		"there are more than read":  {`{"id":"A","userContentEdits":{"pageInfo":{"hasNextPage":true},"nodes":[{"diff":"a"}]}}`, true},
+		"no answer about it at all": {`null`, true},
+	} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"data":{"nodes":[`+x.node+`]}}`)
+		}))
+		got, err := restFor(srv).editedHolds(context.Background(), []string{"A"})
+		srv.Close()
+		if err != nil || got["A"] != x.held {
+			t.Errorf("%s: %v, %v", name, got, err)
+		}
+	}
+}
+
+// TestWhoseDeletedCommentsCount: the accounts that were named, or else the one
+// the repository belongs to.
+func TestWhoseDeletedCommentsCount(t *testing.T) {
+	g := &REST{Repo: "acme/widgets"}
+	if !g.owns("Acme") || g.owns("someone") {
+		t.Error("without names it is not the repository's account")
+	}
+	g.Owners = []string{"someone", "another"}
+	if g.owns("acme") || !g.owns("Someone") || !g.owns("another") || g.owns("") {
+		t.Error("with names it is not those")
+	}
+}
+
+// TestAReviewsCommentsAreReadToTheEnd: more than the 50 the first answer holds.
+func TestAReviewsCommentsAreReadToTheEnd(t *testing.T) {
+	const at = `"lastEditedAt":"2000-01-01","author":{"__typename":"User"}`
+	pages := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		switch body := string(b); {
+		case strings.Contains(body, "userContentEdits"):
+			_, _ = io.WriteString(w, `{"data":{"nodes":[{"id":"L51","userContentEdits":{"nodes":[{"diff":"/hold"}]}},{"id":"L151","userContentEdits":{"nodes":[{"diff":"/hold"}]}}]}}`)
+		case strings.Contains(body, `"after":"P1"`):
+			pages++
+			_, _ = io.WriteString(w, `{"data":{"node":{"comments":{"pageInfo":{"hasNextPage":true,"endCursor":"P2"},"nodes":[{"id":"L51","databaseId":51,`+at+`}]}}}}`)
+		case strings.Contains(body, `"after":"P2"`):
+			pages++
+			_, _ = io.WriteString(w, `{"data":{"node":{"comments":{"pageInfo":{"hasNextPage":false},"nodes":[{"id":"L151","databaseId":151,`+at+`}]}}}}`)
+		default:
+			_, _ = io.WriteString(w, `{"data":{"repository":{"pullRequest":{"timelineItems":{},"comments":{},"reviews":{"nodes":[{"id":"R","databaseId":1,"comments":{"pageInfo":{"hasNextPage":true,"endCursor":"P1"},"nodes":[]}}]}}}}}`)
+		}
+	}))
+	defer srv.Close()
+	got, err := restFor(srv).CommentTrail(context.Background(), 7)
+	if err != nil || pages != 2 || strings.Join(got.EditedHolds, " ") != "/pulls/7/comments/151 /pulls/7/comments/51" {
+		t.Fatalf("%d pages, %+v, %v", pages, got, err)
+	}
+}
+
 func TestAccessIsToTheRepository(t *testing.T) {
 	var asked []string
-	if err := restFor(answers(t, map[string]string{"GET ": `{"id":5}`}, &asked)).Access(context.Background()); err != nil {
-		t.Fatal(err, asked)
+	for body, want := range map[string]RepoOwner{
+		`{"id":5,"owner":{"login":"o","type":"User"}}`:         {"o", false},
+		`{"id":5,"owner":{"login":"o","type":"Organization"}}`: {"o", true},
+		`{"id":5,"owner":{"login":"o"}}`:                       {"o", true}, // not known to be a person
+	} {
+		if got, err := restFor(answers(t, map[string]string{"GET ": body}, &asked)).Access(context.Background()); err != nil || got != want {
+			t.Errorf("%s: %+v, %v", body, got, err)
+		}
 	}
-	if err := restFor(answers(t, map[string]string{}, &asked)).Access(context.Background()); err == nil {
+	if _, err := restFor(answers(t, map[string]string{}, &asked)).Access(context.Background()); err == nil {
 		t.Fatal("a 404 is access")
 	}
 }

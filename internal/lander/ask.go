@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"path"
 	"regexp"
@@ -12,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/connectors"
+	"github.com/ZacxDev/muster/internal/landverdict"
 	"github.com/ZacxDev/muster/internal/officership"
 )
 
@@ -68,7 +70,17 @@ func Prepare(ctx context.Context, cfg Config, gh GitHub, r Request, now time.Tim
 	}
 	files, err := gh.PRFiles(ctx, r.PR)
 	if err != nil {
+		if errors.Is(err, officership.ErrTooLong) {
+			return Change{}, refusef(tooLarge, r.PR)
+		}
 		return Change{}, fmt.Errorf("list the files of #%d: %w", r.PR, err)
+	}
+	size := 0
+	for _, f := range files {
+		size += len(f.Patch)
+	}
+	if size > landverdict.MaxDiff {
+		return Change{}, refusef(tooLarge, r.PR)
 	}
 	commits, err := gh.PRCommits(ctx, r.PR)
 	if err != nil {
@@ -153,6 +165,8 @@ func pathsOf(files []officership.File) []string {
 	slices.Sort(out)
 	return slices.Compact(out)
 }
+
+const tooLarge = "#%d is too large to be reviewed: split it into smaller pull requests, and ask for each"
 
 // diffKey names a whole diff by its content: the same change under other
 // commits (a rebase, a new branch) has the same key. A file GitHub shows no

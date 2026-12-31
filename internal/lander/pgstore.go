@@ -184,12 +184,13 @@ func saveChange(ctx context.Context, tx pgx.Tx, from ChangeState, batch int64, c
 		}
 	}
 	tag, err := tx.Exec(ctx, `UPDATE lander_changes SET state = $3, kind = $4, reason = left($5, 1000), check_name = left($6, 300), check_url = left($7, 500), waiting_on = left($8, 500),
-			wait_since = CASE WHEN state = $3 AND waiting_on = left($8, 500) THEN wait_since ELSE $15 END,
-			wait_told = CASE WHEN state = $3 AND waiting_on = left($8, 500) THEN wait_told ELSE '' END,
+			wait_for = CASE WHEN state = $3 AND $16 THEN wait_for ELSE left($8, 500) END,
+			wait_since = CASE WHEN state = $3 AND ($16 OR wait_for = left($8, 500)) THEN wait_since ELSE $15 END,
+			wait_told = CASE WHEN state = $3 AND ($16 OR wait_for = left($8, 500)) THEN wait_told ELSE '' END,
 			blocked = $9, unclear = $10, half_of = $11, merge_sha = $12, ended_at = $13,
 			told = CASE WHEN state = $3 THEN told ELSE '' END
 		WHERE id = $1 AND state = $2 AND ($14::bigint = 0 OR batch_id = $14)`,
-		c.ID, from, c.State, c.Kind, c.Reason, c.CheckName, c.CheckURL, c.WaitingOn, c.Blocked, c.Unclear, c.Group, c.MergeSHA, orNull(c.EndedAt), batch, now)
+		c.ID, from, c.State, c.Kind, c.Reason, c.CheckName, c.CheckURL, c.WaitingOn, c.Blocked, c.Unclear, c.Group, c.MergeSHA, orNull(c.EndedAt), batch, now, c.WaitingOn == unreadWords)
 	return err == nil && tag.RowsAffected() == 1, err
 }
 
@@ -539,7 +540,7 @@ func (s *PG) Ask(ctx context.Context, c Change) (out Change, created bool, err e
 			c.RevertsPRs, c.RevertsSHAs, c.AskedAt, c.GateFiles, c.Tokens, c.Paths, c.WatchedFiles, c.Diff, c.Content).Scan(&id); err != nil {
 			return err
 		}
-		if err := reach(ctx, tx, c.AskedAt); err != nil {
+		if err := reach(ctx, tx, id, nil, c.AskedAt); err != nil {
 			return err
 		}
 		if err := comments(ctx, tx, c.PR, c.Title, c.Comments, c.AskedAt); err != nil {
@@ -555,6 +556,7 @@ func (s *PG) Ask(ctx context.Context, c Change) (out Change, created bool, err e
 		}
 		if _, err := tx.Exec(ctx, `UPDATE lander_changes SET state = $2, kind = $3, reason = $4, round = $5,
 				waiting_on = CASE WHEN $2 <> 'waiting' THEN '' WHEN `+blocked+` THEN $6 ELSE waiting_on END,
+				wait_for = CASE WHEN $2 = 'waiting' AND `+blocked+` THEN $6 ELSE '' END,
 				wait_told = CASE WHEN $2 = 'waiting' AND `+blocked+` THEN 'held' ELSE '' END WHERE id = $1`, // the answer says so
 			id, c.State, c.Kind, c.Reason, n+1, heldWords); err != nil {
 			return err

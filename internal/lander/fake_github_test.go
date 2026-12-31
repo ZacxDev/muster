@@ -45,6 +45,7 @@ type fakeGitHub struct {
 	looked   [][]int
 	left     []officership.Allowance
 	lookCost int
+	org      bool // the repository is an organization's
 
 	// ci is what a batch's run answers, from the heads merged in it; nil:
 	// everything passes.
@@ -242,7 +243,9 @@ func (g *fakeGitHub) CommentTrail(_ context.Context, n int) (officership.Comment
 	return officership.CommentTrail{Deleted: g.deleted[n], EditedHolds: g.edited[n]}, nil
 }
 
-func (g *fakeGitHub) Access(context.Context) error { return nil }
+func (g *fakeGitHub) Access(context.Context) (officership.RepoOwner, error) {
+	return officership.RepoOwner{Login: "o", Organization: g.org}, nil
+}
 
 func (g *fakeGitHub) Allowances() []officership.Allowance { return slices.Clone(g.left) }
 

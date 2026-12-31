@@ -23,6 +23,7 @@ type hub struct {
 	asked  []string     // "graphql 25", "edits", "GET /path", with " 304" when free
 	long   map[int]bool // has more comments than one answer holds
 	poison map[int]bool // any question about it is a 502
+	wordy  map[int]int  // bytes more its answer has
 	limit  func(w http.ResponseWriter) bool
 	text   string
 }
@@ -34,7 +35,7 @@ const lookNode = `{"number":%d,"state":"OPEN","merged":false,"isDraft":%[2]v,"ti
 	"reviews":{"pageInfo":{"hasNextPage":false},"nodes":[{"id":"R%[1]d","databaseId":3,"lastEditedAt":null,"body":"","author":{"__typename":"User","login":"u"},"comments":{"pageInfo":{"hasNextPage":false},"nodes":[{"id":"L%[1]d","databaseId":4,"lastEditedAt":null,"body":"/hold","author":null}]}}]}}`
 
 func newHub(t *testing.T) (*hub, *REST) {
-	h := &hub{long: map[int]bool{}, poison: map[int]bool{}, text: "v1"}
+	h := &hub{long: map[int]bool{}, wordy: map[int]int{}, poison: map[int]bool{}, text: "v1"}
 	alias := regexp.MustCompile(`p(\d+): pullRequest`)
 	h.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if h.limit != nil && h.limit(w) {
@@ -58,12 +59,20 @@ func newHub(t *testing.T) (*hub, *REST) {
 					out = append(out, `"p404":null`)
 					continue
 				}
-				out = append(out, `"p`+m[1]+`":`+fmt.Sprintf(lookNode, n, n == 9, h.long[n]))
+				out = append(out, `"p`+m[1]+`":`+strings.Repeat(" ", h.wordy[n])+fmt.Sprintf(lookNode, n, n == 9, h.long[n]))
 			}
 			_, _ = io.WriteString(w, `{"data":{"repository":{`+strings.Join(out, ",")+`}}}`)
 		case strings.Contains(q, "userContentEdits"):
 			h.asked = append(h.asked, "edits")
-			_, _ = io.WriteString(w, `{"data":{"nodes":[{"id":"C1","userContentEdits":{"nodes":[{"diff":"/hold"}]}}]}}`)
+			var out []string
+			for _, m := range regexp.MustCompile(`"(C\d+)"`).FindAllStringSubmatch(q, -1) {
+				was := "a typo"
+				if m[1] == "C1" {
+					was = "/hold"
+				}
+				out = append(out, `{"id":"`+m[1]+`","userContentEdits":{"nodes":[{"diff":"`+was+`"}]}}`)
+			}
+			_, _ = io.WriteString(w, `{"data":{"nodes":[`+strings.Join(out, ",")+`]}}`)
 		case strings.HasSuffix(r.URL.Path, "/graphql"):
 			h.asked = append(h.asked, "trail")
 			_, _ = io.WriteString(w, `{"data":{"repository":{"pullRequest":{}}}}`)
@@ -143,6 +152,18 @@ func TestOneBadPullRequestSpoilsNoOther(t *testing.T) {
 	at := time.Now()
 	if got := g.Looks(context.Background(), upTo(50)); len(got) != 50 || got[7].Err == nil || time.Since(at) > 5*time.Second {
 		t.Fatalf("%d answers in %s", len(got), time.Since(at))
+	}
+}
+
+// TestAnAnswerTooLongToReadIsAskedInParts: many words on three pull requests
+// stop none of the others, nor themselves.
+func TestAnAnswerTooLongToReadIsAskedInParts(t *testing.T) {
+	h, g := newHub(t)
+	h.wordy[2], h.wordy[3], h.wordy[20] = maxGitHubBody/2, maxGitHubBody/2, maxGitHubBody // #20 is too long by itself
+	for n, l := range g.Looks(context.Background(), upTo(25)) {
+		if l.Err != nil {
+			t.Errorf("#%d: %v", n, l.Err)
+		}
 	}
 }
 

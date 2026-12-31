@@ -27,8 +27,9 @@ import (
 //  4. 🔴 A REQUEST IS BLOCKED WHILE ANY OPEN HOLD OR REFUSAL REACHES ITS PULL
 //     REQUEST, unless the owner let exactly that request go from it. Nothing
 //     stores "held" anywhere else: blockedSQL is asked each time.
-//  5. 🔴 A RELEASE FREES ONE REQUEST: that commit with that diff, from that
-//     record. The next push is blocked as if there had been no release.
+//  5. 🔴 A RELEASE FREES ONE REQUEST: that commit with that diff, from every
+//     record that stops it, which the owner was shown. The next push is blocked
+//     as if there had been no release.
 //  6. Ending a record is another button, for when the owner is done with it. It
 //     names every request that goes free, and takes nothing else than that list.
 //
@@ -75,6 +76,7 @@ type Reach struct {
 	How     string
 	Request int64 // its newest request
 	Blocks  bool  // that request may not go on because of this record
+	Let     bool  // that request was let go from it
 	Only    bool  // nor because of any other
 	Live    bool  // it waits, or is being tested
 }
@@ -94,6 +96,29 @@ func (r Record) Reach(pr int) (Reach, bool) {
 func (r Record) Blocks(pr int) bool {
 	x, ok := r.Reach(pr)
 	return ok && x.Blocks
+}
+
+// Stops is the ids of the records of rs that stop pull request pr's newest
+// request, as Release wants them said back.
+func Stops(rs []Record, pr int) []int64 {
+	var out []int64
+	for _, r := range rs {
+		if r.Blocks(pr) {
+			out = append(out, r.ID)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// LetGo is how many newest requests were let go from r one by one.
+func (r Record) LetGo() (n int) {
+	for _, x := range r.Reaches {
+		if x.Let {
+			n++
+		}
+	}
+	return n
 }
 
 // Frees is what goes free when r is ended.
@@ -175,31 +200,44 @@ func stopsSQL(m, t string) string {
 // carrying is the requests whose work a record is recognised by: those of its
 // origin and of every pull request it reaches for the same work (rule 2).
 const carrying = `carrying AS (
-	SELECT m.record_id, r.kind, w.id, w.pr, w.tokens, w.paths
+	SELECT m.record_id, r.kind, w.id, w.pr, w.tokens
 	FROM lander_records r JOIN lander_matches m ON m.owner_id = r.owner_id AND m.record_id = r.id
 		JOIN lander_changes w ON w.owner_id = m.owner_id AND w.pr = m.pr
 	WHERE r.cleared_at IS NULL AND m.how NOT IN ('files', 'text'))`
 
+// reached is a match just written down.
+type reached struct {
+	Record int64
+	PR     int
+}
+
 // reach writes down everything rule 2 reaches now, until nothing is added, and
 // tells the owner of each live request stopped that is not of the pull request
-// they named.
-func reach(ctx context.Context, tx pgx.Tx, now time.Time) error {
+// they named. asked is a request just made, 0 for none; fresh are matches just
+// written.
+func reach(ctx context.Context, tx pgx.Tx, asked int64, fresh []reached, now time.Time) error {
 	for {
-		tag, err := tx.Exec(ctx, `WITH `+carrying+`
+		rows, err := tx.Query(ctx, `WITH `+carrying+`
 			INSERT INTO lander_matches AS x (record_id, pr, how, at)
 			SELECT DISTINCT ON (k.record_id, c.pr) k.record_id, c.pr, CASE left(t, 1) WHEN 'c' THEN 'commit' WHEN 'd' THEN 'diff' ELSE 'branch' END, $1
 			FROM carrying k JOIN lander_changes c ON c.tokens && k.tokens CROSS JOIN LATERAL unnest(c.tokens) t
 			WHERE t = ANY(k.tokens) AND NOT EXISTS (SELECT 1 FROM lander_changes l WHERE l.owner_id = c.owner_id AND l.pr = c.pr AND l.state = 'landed')
 			ORDER BY k.record_id, c.pr, position(left(t, 1) IN 'cdb')
-			ON CONFLICT (owner_id, record_id, pr) DO UPDATE SET how = EXCLUDED.how WHERE x.how IN ('files', 'text')`, now)
+			ON CONFLICT (owner_id, record_id, pr) DO UPDATE SET how = EXCLUDED.how WHERE x.how IN ('files', 'text')
+			RETURNING record_id, pr`, now)
 		if err != nil {
 			return err
 		}
-		if tag.RowsAffected() == 0 {
+		more, err := pgx.CollectRows(rows, pgx.RowToStructByPos[reached])
+		if err != nil {
+			return err
+		}
+		if len(more) == 0 {
 			break
 		}
+		fresh = append(fresh, more...)
 	}
-	if err := lookAlikes(ctx, tx, now); err != nil {
+	if err := lookAlikes(ctx, tx, asked, fresh, now); err != nil {
 		return err
 	}
 	rs, err := records(ctx, tx)
@@ -220,66 +258,72 @@ func reach(ctx context.Context, tx pgx.Tx, now time.Time) error {
 	return nil
 }
 
-// lookAlikes is the second half of rule 2, for the live requests no record of
-// the kind reaches yet.
-func lookAlikes(ctx context.Context, tx pgx.Tx, now time.Time) error {
-	rows, err := tx.Query(ctx, `WITH `+carrying+`
-		SELECT k.record_id, c.pr, c.id, k.id, c.paths, k.paths
+// lookAlikes is the second half of rule 2. 🔴 IT COMPARES ONLY WHAT IS NEW: the
+// request just asked for with what every record carries, and what a record has
+// just begun to carry with the live requests. Everything else was compared when
+// it was new. It holds the state row's lock, so it reads fingerprints (at most 32
+// KiB each), never texts.
+func lookAlikes(ctx context.Context, tx pgx.Tx, asked int64, fresh []reached, now time.Time) error {
+	recs, prs := []int64{}, []int{}
+	for _, f := range fresh {
+		recs, prs = append(recs, f.Record), append(prs, f.PR)
+	}
+	rows, err := tx.Query(ctx, `WITH `+carrying+`, fresh AS (SELECT * FROM unnest($2::bigint[], $3::int[]) f (record_id, pr))
+		SELECT k.record_id, c.pr, c.id, k.id
 		FROM carrying k JOIN lander_changes c ON c.state IN ('waiting', 'in_batch', 'needs_owner')
-		WHERE k.kind <> 'review' AND NOT EXISTS (SELECT 1 FROM lander_matches m WHERE m.record_id = k.record_id AND m.pr = c.pr)
-		ORDER BY k.record_id, c.pr, k.id DESC`)
+		WHERE k.kind <> 'review' AND (c.id = $1 OR k.id = $1 OR EXISTS (SELECT 1 FROM fresh f WHERE f.record_id = k.record_id AND f.pr = k.pr))
+			AND NOT EXISTS (SELECT 1 FROM lander_matches m WHERE m.record_id = k.record_id AND m.pr = c.pr)
+		ORDER BY k.record_id, c.pr, k.id DESC`, asked, recs, prs)
 	if err != nil {
 		return err
 	}
 	type pair struct {
-		Record       int64
-		PR           int
-		Live, Held   int64
-		Paths, Holds []string
+		Record     int64
+		PR         int
+		Live, Held int64
 	}
 	ps, err := pgx.CollectRows(rows, pgx.RowToStructByPos[pair])
 	if err != nil {
 		return err
 	}
-	texts := map[int64]pieces{}
-	text := func(id int64) (pieces, error) {
-		if t, ok := texts[id]; ok {
-			return t, nil
-		}
-		var b []byte
-		if err := tx.QueryRow(ctx, `SELECT content FROM lander_changes WHERE id = $1`, id).Scan(&b); err != nil {
-			return nil, err
-		}
-		t, err := piecesOf(b)
-		texts[id] = t
-		return t, err
+	type work struct {
+		paths []string
+		print []byte
 	}
-	done := map[string]bool{}
+	seen := map[int64]work{}
+	load := func(id int64) (work, error) {
+		x, ok := seen[id]
+		if ok {
+			return x, nil
+		}
+		err := tx.QueryRow(ctx, `SELECT paths, content FROM lander_changes WHERE id = $1`, id).Scan(&x.paths, &x.print)
+		seen[id] = x
+		return x, err
+	}
+	done := map[reached]bool{}
 	for _, p := range ps {
-		key := fmt.Sprintf("%d:%d", p.Record, p.PR)
-		if done[key] {
+		at := reached{p.Record, p.PR}
+		if done[at] {
 			continue
 		}
+		a, err := load(p.Live)
+		if err != nil {
+			return err
+		}
+		b, err := load(p.Held)
+		if err != nil {
+			return err
+		}
 		how := ""
-		if mostlySame(p.Paths, p.Holds) {
+		if mostlySame(a.paths, b.paths) {
 			how = HowFiles
-		} else {
-			a, err := text(p.Live)
-			if err != nil {
-				return err
-			}
-			b, err := text(p.Held)
-			if err != nil {
-				return err
-			}
-			if a.alike(b) {
-				how = HowText
-			}
+		} else if alike(a.print, b.print) {
+			how = HowText
 		}
 		if how == "" {
 			continue
 		}
-		done[key] = true
+		done[at] = true
 		if _, err := tx.Exec(ctx, `INSERT INTO lander_matches (record_id, pr, how, at) VALUES ($1, $2, $3, $4) ON CONFLICT (owner_id, record_id, pr) DO NOTHING`, p.Record, p.PR, how, now); err != nil {
 			return err
 		}
@@ -302,15 +346,21 @@ func mostlySame(a, b []string) bool {
 // is one record, and so is one comment.
 func record(ctx context.Context, tx pgx.Tx, kind string, pr int, title, by, comment string, now time.Time) error {
 	if comment == "" && kind != RecordReview {
-		// Said again, it is a new word about the same work: 🔴 EVERY RELEASE FROM
-		// THE RECORD IS TAKEN BACK, whatever pull request it was of.
+		// Said again after a release, it is a new word about the same work: 🔴
+		// EVERY RELEASE FROM THE RECORD IS TAKEN BACK, whatever pull request it was
+		// of. Said again with nothing released, it is nothing new, and nobody is
+		// told anything.
 		var id int64
-		err := tx.QueryRow(ctx, `UPDATE lander_records SET at = $3 WHERE kind = $1 AND pr = $2 AND comment = '' AND cleared_at IS NULL RETURNING id`, kind, pr, now).Scan(&id)
+		err := tx.QueryRow(ctx, `SELECT id FROM lander_records WHERE kind = $1 AND pr = $2 AND comment = '' AND cleared_at IS NULL`, kind, pr).Scan(&id)
 		if err == nil {
-			if _, err := tx.Exec(ctx, `UPDATE lander_matches SET freed_at = NULL, freed_head = '', freed_diff = '' WHERE record_id = $1`, id); err != nil {
+			tag, err := tx.Exec(ctx, `UPDATE lander_matches SET freed_at = NULL, freed_head = '', freed_diff = '' WHERE record_id = $1 AND freed_at IS NOT NULL`, id)
+			if err != nil || tag.RowsAffected() == 0 {
 				return err
 			}
-			return reach(ctx, tx, now)
+			if _, err := tx.Exec(ctx, `UPDATE lander_records SET at = $2 WHERE id = $1`, id, now); err != nil {
+				return err
+			}
+			return reach(ctx, tx, 0, nil, now)
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
 			return err
@@ -328,13 +378,13 @@ func record(ctx context.Context, tx pgx.Tx, kind string, pr int, title, by, comm
 	if _, err := tx.Exec(ctx, `INSERT INTO lander_matches (record_id, pr, how, at) VALUES ($1, $2, 'origin', $3)`, id, pr, now); err != nil {
 		return err
 	}
-	return reach(ctx, tx, now)
+	return reach(ctx, tx, 0, []reached{{id, pr}}, now)
 }
 
 // records is every open hold and refusal with what it reaches, oldest first.
 func records(ctx context.Context, q querier) ([]Record, error) {
 	rows, err := q.Query(ctx, `SELECT r.id, r.kind, r.pr, r.title, r.made_by, r.comment_gone, r.at, m.pr, m.how, c.title, c.id,
-			c.state <> 'landed' AND `+stopsSQL("m", "c")+`,
+			c.state <> 'landed' AND `+stopsSQL("m", "c")+`, c.state <> 'landed' AND NOT `+stopsSQL("m", "c")+`,
 			NOT EXISTS (SELECT 1 FROM lander_matches n JOIN lander_records o ON o.owner_id = n.owner_id AND o.id = n.record_id
 				WHERE n.owner_id = m.owner_id AND n.pr = m.pr AND o.cleared_at IS NULL AND o.kind <> 'review' AND o.id <> r.id AND `+stopsSQL("n", "c")+`),
 			c.state IN ('waiting', 'in_batch', 'needs_owner')
@@ -349,7 +399,7 @@ func records(ctx context.Context, q querier) ([]Record, error) {
 	for rows.Next() {
 		var r Record
 		var x Reach
-		if err := rows.Scan(&r.ID, &r.Kind, &r.PR, &r.Title, &r.By, &r.CommentGone, &r.At, &x.PR, &x.How, &x.Title, &x.Request, &x.Blocks, &x.Only, &x.Live); err != nil {
+		if err := rows.Scan(&r.ID, &r.Kind, &r.PR, &r.Title, &r.By, &r.CommentGone, &r.At, &x.PR, &x.How, &x.Title, &x.Request, &x.Blocks, &x.Let, &x.Only, &x.Live); err != nil {
 			return nil, err
 		}
 		if n := len(out); n == 0 || out[n-1].ID != r.ID {
@@ -392,25 +442,33 @@ func theRecord(ctx context.Context, tx pgx.Tx, id int64) (Record, error) {
 	return rs[i], nil
 }
 
-// Release is rule 5: exactly the request the owner was shown goes free of
-// record id. ErrDecision when it is not its pull request's newest any more, or
-// the record does not stop it.
-func (s *PG) Release(ctx context.Context, id, request int64, now time.Time) error {
+// Release is rule 5: exactly the request the owner was shown goes on, free of
+// exactly the records they were shown. ErrDecision when it is not its pull
+// request's newest any more, or anything else stops it by now.
+func (s *PG) Release(ctx context.Context, request int64, shown []int64, now time.Time) error {
 	return s.locked(ctx, func(tx pgx.Tx) error {
-		r, err := theRecord(ctx, tx, id)
+		rs, err := records(ctx, tx)
 		if err != nil {
 			return err
 		}
-		i := slices.IndexFunc(r.Reaches, func(x Reach) bool { return x.Request == request && x.Live && x.Blocks })
-		if i < 0 {
+		var stops []int64
+		var why []string
+		title := ""
+		for _, r := range rs {
+			for _, x := range r.Reaches {
+				if x.Request == request && x.Live && x.Blocks {
+					stops, why, title = append(stops, r.ID), append(why, r.Why(x.PR)), x.Title
+				}
+			}
+		}
+		if shown = slices.Clone(shown); len(stops) == 0 || !slices.Equal(slices.Sorted(slices.Values(shown)), stops) {
 			return ErrDecision
 		}
-		x := r.Reaches[i]
 		if _, err := tx.Exec(ctx, `UPDATE lander_matches m SET freed_at = $3, freed_head = c.head_sha, freed_diff = c.diff FROM lander_changes c
-			WHERE m.record_id = $1 AND c.id = $2 AND m.pr = c.pr`, id, request, now); err != nil {
+			WHERE m.record_id = ANY($1) AND c.id = $2 AND m.pr = c.pr`, stops, request, now); err != nil {
 			return err
 		}
-		return let(ctx, tx, fmt.Sprintf("%d:%d", id, request), "“"+clean(x.Title, 120)+"” was let go on, as it is now. It waited because of this: "+r.Why(x.PR), now)
+		return let(ctx, tx, fmt.Sprintf("%d", request), "“"+clean(title, 120)+"” was let go on, as it is now. It waited because of this: "+strings.Join(why, " "), now)
 	})
 }
 

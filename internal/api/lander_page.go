@@ -161,11 +161,7 @@ func landerPageHTML(v landerView, said string, now time.Time) string {
 <div class="flex items-center gap-1"><span class="min-w-0 break-words text-sm font-semibold text-fg">` + esc(textplain.Title(c.Title)) + `</span>` + landerDetails(c, byID[strconv.Itoa(c.PR)+c.HeadSHA]) + `</div>
 <span class="text-sm text-fg2" data-lander-line>` + esc(line) + `</span>`)
 		if c.Held {
-			for _, r := range v.held {
-				if r.Blocks(c.PR) {
-					b.WriteString(landerHeldHTML(r, c))
-				}
-			}
+			b.WriteString(landerHeldHTML(v.held, c))
 		}
 		if len(buttons) > 0 {
 			b.WriteString(`<div class="flex flex-wrap gap-2">` + strings.Join(buttons, "") + `</div>`)
@@ -244,7 +240,7 @@ func landerPageHTML(v landerView, said string, now time.Time) string {
 		section("You held or turned down", "lander-held")
 		b.WriteString(`<ul class="flex flex-col gap-2">` + "\n")
 		for _, r := range v.held {
-			b.WriteString(`<li class="` + flowsCardClass + `">` + landerRecordHTML(r) + "</li>\n")
+			b.WriteString(`<li class="` + flowsCardClass + `">` + landerRecordHTML(r, now) + "</li>\n")
 		}
 		b.WriteString("</ul></section>\n")
 	}
@@ -285,21 +281,46 @@ var landerRuleHelp = ui.InfoSheetHTML(ui.InfoSheet{ID: "lander-rule-help", Label
 		"The bypass list is the part the Lander may not be allowed to read, so only you can say it is right.",
 	Multiline: true, Inline: true})
 
-// landerHeldHTML is one hold or refusal that stops change c, and the button
-// that lets c go from it. 🔴 IT IS ABOUT THIS REQUEST, one commit with one diff:
-// Release refuses when there is a newer one.
-func landerHeldHTML(r lander.Record, c lander.Change) string {
-	return `<div class="flex flex-col gap-1" data-lander-record="` + strconv.FormatInt(r.ID, 10) + `"><span class="text-sm text-fg">` + html.EscapeString(r.Why(c.PR)) + `</span>
-<span class="text-sm text-fg2">You can let it go on as it is now. If anything is pushed to it, it waits again.</span>` +
-		landerButton("Let this version go on", landerDoRelease, "record", strconv.FormatInt(r.ID, 10), "id", strconv.FormatInt(c.ID, 10)) + `</div>`
+// landerHeldHTML is everything that stops change c, and the one button that lets
+// it go on. 🔴 IT IS ABOUT THIS REQUEST, one commit with one diff, and about
+// exactly the holds listed: Release refuses when either is another by now.
+func landerHeldHTML(rs []lander.Record, c lander.Change) string {
+	var b strings.Builder
+	var ids []string
+	b.WriteString(`<div class="flex flex-col gap-1" data-lander-holds>`)
+	for _, r := range rs {
+		if r.Blocks(c.PR) {
+			b.WriteString(`<span class="text-sm text-fg" data-lander-record="` + strconv.FormatInt(r.ID, 10) + `">` + html.EscapeString(r.Why(c.PR)) + `</span>`)
+		}
+	}
+	for _, id := range lander.Stops(rs, c.PR) {
+		ids = append(ids, strconv.FormatInt(id, 10))
+	}
+	if len(ids) == 0 {
+		return ""
+	}
+	all := ""
+	if len(ids) > 1 {
+		all = fmt.Sprintf(" from all %d", len(ids))
+	}
+	b.WriteString(`<span class="text-sm text-fg2">You can let it go on` + all + `, as it is now. If anything is pushed to it, it waits again.</span>` +
+		landerButton("Let this version go on", landerDoRelease, "id", strconv.FormatInt(c.ID, 10), "records", strings.Join(ids, ",")) + `</div>`)
+	return b.String()
 }
+
+// landerOld is how old a hold is when the page asks whether it is still needed.
+const landerOld = 7 * 24 * time.Hour
 
 // landerRecordHTML is one open hold or refusal by itself, with the button that
 // ends it. 🔴 THE BUTTON SAYS WHAT IT DOES: every request that goes free is
-// named, and the list is sent along (End refuses any other).
-func landerRecordHTML(r lander.Record) string {
+// named, that later pushes go free too is said, and the list is sent along (End
+// refuses any other).
+func landerRecordHTML(r lander.Record, now time.Time) string {
 	var b strings.Builder
 	b.WriteString(`<div class="flex flex-col gap-1" data-lander-end="` + strconv.FormatInt(r.ID, 10) + `"><span class="text-sm text-fg">` + html.EscapeString(r.Why(r.PR)) + `</span>`)
+	if now.Sub(r.At) > landerOld {
+		b.WriteString(`<span class="text-sm text-fg2" data-lander-old>That was ` + landerAgo(r.At, now) + `. Do you still need it?</span>`)
+	}
 	var names, ids []string
 	for _, x := range r.Frees() {
 		names = append(names, "“"+html.EscapeString(textplain.Title(x.Title))+"”")
@@ -307,13 +328,29 @@ func landerRecordHTML(r lander.Record) string {
 	for _, x := range r.FreesRequests() {
 		ids = append(ids, strconv.FormatInt(x, 10))
 	}
-	line, label := "Nothing waits only because of this.", "End it"
+	line := "Nothing waits only because of this now."
 	if len(names) > 0 {
-		line = "It keeps back: " + strings.Join(names, ", ") + ". Ending it lets them go on, and whatever is pushed to them later."
+		line = "It keeps back: " + strings.Join(names, ", ") + "."
 	}
+	switch n := r.LetGo(); {
+	case n == 1:
+		line += " You let one version go on already."
+	case n > 1:
+		line += fmt.Sprintf(" You let %d versions go on already.", n)
+	}
+	line += " Ending it frees all of that, and everything pushed to it later."
 	b.WriteString(`<span class="text-sm text-fg2" data-lander-frees>` + line + `</span>`)
-	b.WriteString(landerButton(label, landerDoEnd, "record", strconv.FormatInt(r.ID, 10), "frees", strings.Join(ids, ",")) + `</div>`)
+	b.WriteString(landerButton("End it", landerDoEnd, "record", strconv.FormatInt(r.ID, 10), "frees", strings.Join(ids, ",")) + `</div>`)
 	return b.String()
+}
+
+// landerIDs reads a list of ids a button sent.
+func landerIDs(s string) (out []int64) {
+	for _, x := range strings.FieldsFunc(s, func(c rune) bool { return c == ',' }) {
+		n, _ := strconv.ParseInt(x, 10, 64)
+		out = append(out, n)
+	}
+	return out
 }
 
 // landerAgo is how long ago t was, in words.
@@ -413,16 +450,10 @@ func (s *Server) landerPress(w http.ResponseWriter, r *http.Request, allow bool)
 		err = st.Hold(ctx, id, lander.ByOwner, now)
 		s.lander.kickNow()
 	case landerDoRelease:
-		record, _ := strconv.ParseInt(r.PostFormValue("record"), 10, 64)
-		err = st.Release(ctx, record, id, now)
+		err = st.Release(ctx, id, landerIDs(r.PostFormValue("records")), now)
 	case landerDoEnd:
 		record, _ := strconv.ParseInt(r.PostFormValue("record"), 10, 64)
-		var frees []int64
-		for _, x := range strings.FieldsFunc(r.PostFormValue("frees"), func(c rune) bool { return c == ',' }) {
-			n, _ := strconv.ParseInt(x, 10, 64)
-			frees = append(frees, n)
-		}
-		err = st.End(ctx, record, frees, now)
+		err = st.End(ctx, record, landerIDs(r.PostFormValue("frees")), now)
 	case landerDoWithdraw:
 		err = st.Withdraw(ctx, id, now)
 	case lander.DecisionAllow, lander.DecisionAgain, lander.DecisionTurnDown, lander.DecisionAllowGate:

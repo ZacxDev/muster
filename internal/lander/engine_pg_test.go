@@ -98,22 +98,20 @@ func (w *world) confirmRule() {
 	}
 }
 
-// release lets pull request n, as it is now, go from every record that stops
-// it, as the page does: each by itself.
+// release lets pull request n, as it is now, go from everything that stops it,
+// as the page does.
 func (w *world) release(n int) {
 	w.t.Helper()
-	for {
-		rs, err := w.pg.Records(w.ctx)
-		if err != nil {
-			w.t.Fatal(err)
-		}
-		i := slices.IndexFunc(rs, func(r lander.Record) bool { return r.Blocks(n) })
-		if i < 0 {
-			return
-		}
-		if err := w.pg.Release(w.ctx, rs[i].ID, w.change(n).ID, w.now); err != nil {
-			w.t.Fatal(err)
-		}
+	rs, err := w.pg.Records(w.ctx)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	ids := lander.Stops(rs, n)
+	if len(ids) == 0 {
+		return
+	}
+	if err := w.pg.Release(w.ctx, w.change(n).ID, ids, w.now); err != nil {
+		w.t.Fatal(err)
 	}
 }
 

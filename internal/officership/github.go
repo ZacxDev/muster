@@ -254,10 +254,19 @@ type REST struct {
 	// Thrift remembers answers and counts what GitHub still allows (nil: every
 	// question is asked anew).
 	Thrift *Thrift
+	// Owners are the accounts whose deleted comments CommentTrail and Looks
+	// tell of (nil: the repository's own).
+	Owners []string
 }
 
 // maxGitHubBody bounds one response read.
 const maxGitHubBody = 8 << 20
+
+// ErrTooLong is an answer longer than is read.
+var ErrTooLong = errors.New("GitHub's answer is longer than muster reads")
+
+// maxPatches bounds the diffs PRFiles keeps of one pull request.
+const maxPatches = 4 << 20
 
 // maxPages bounds every paginated read (100 per page).
 const maxPages = 30
@@ -351,6 +360,9 @@ func (g *REST) doURL(ctx context.Context, method, u string, accept string, in, o
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxGitHubBody))
+	if len(raw) == maxGitHubBody {
+		return fmt.Errorf("%s: %w", op, ErrTooLong)
+	}
 	if g.Thrift != nil {
 		raw = g.Thrift.after(key, resp, raw)
 	}
@@ -449,6 +461,7 @@ type restFile struct {
 // PRFiles implements GitHub.
 func (g *REST) PRFiles(ctx context.Context, n int) ([]File, error) {
 	var out []File
+	size := 0
 	for page := 1; page <= maxPages; page++ {
 		var batch []restFile
 		if err := g.do(ctx, http.MethodGet, fmt.Sprintf("%s/pulls/%d/files?per_page=100&page=%d", g.repoPath(), n, page), "", nil,
@@ -456,7 +469,11 @@ func (g *REST) PRFiles(ctx context.Context, n int) ([]File, error) {
 			return nil, err
 		}
 		for _, f := range batch {
+			size += len(f.Patch)
 			out = append(out, File{Path: f.Filename, Previous: f.PreviousFilename, Status: f.Status, Patch: f.Patch, Changes: f.Changes, SHA: f.SHA})
+		}
+		if size > maxPatches {
+			return nil, fmt.Errorf("listing the files of pull request #%d: %w", n, ErrTooLong)
 		}
 		if len(batch) < 100 {
 			return out, nil

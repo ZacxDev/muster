@@ -237,7 +237,7 @@ func TestAReleaseIsOfWhatWasShown(t *testing.T) {
 	r := w.about(1)
 	w.gh.push(1)
 	w.ask(1)
-	if err := w.pg.Release(w.ctx, r.ID, shown.ID, w.now); !errors.Is(err, lander.ErrDecision) {
+	if err := w.pg.Release(w.ctx, shown.ID, []int64{r.ID}, w.now); !errors.Is(err, lander.ErrDecision) {
 		t.Fatalf("let go: %v", err)
 	}
 	if !w.change(1).Held {
@@ -267,6 +267,26 @@ func TestTheSameTextInOtherFilesIsFound(t *testing.T) {
 	}
 	if r := w.about(1); !strings.Contains(r.Why(2), "much of the same text") {
 		t.Errorf("%q", r.Why(2))
+	}
+}
+
+// TestAHoldFindsTheLookAlikesThatWaitAlready: made after them, it is compared
+// with them there and then, and not only at the next request.
+func TestAHoldFindsTheLookAlikesThatWaitAlready(t *testing.T) {
+	rnd := rand.New(rand.NewPCG(4, 4))
+	held := prose(rnd, 20)
+	w := newWorld(t, lander.ModeOn)
+	for n, f := range []officership.File{{Path: "a", Patch: held}, {Path: "a", Patch: prose(rnd, 20)}, {Path: "c", Patch: tweak(rnd, held)}, {Path: "d", Patch: prose(rnd, 20)}} {
+		f.Status = "added"
+		w.gh.open(n + 1)
+		w.gh.files[n+1] = []officership.File{f}
+		w.ask(n + 1)
+	}
+	w.hold(1)
+	for n, want := range map[int]bool{1: true, 2: true, 3: true, 4: false} {
+		if got := w.change(n).Held; got != want {
+			t.Errorf("#%d: held %v, want %v", n, got, want)
+		}
 	}
 }
 
@@ -432,6 +452,7 @@ func TestAHoldWrittenBeforeTheAskCounts(t *testing.T) {
 			t.Fatalf("%+v", rs)
 		}
 		w.gh.deleted[1] = append(w.gh.deleted[1], "E2") // and then one that was not
+		w.now = w.now.Add(10 * time.Minute)             // a held change is looked at seldom
 		w.tick()
 		if rs, _ := w.pg.Records(w.ctx); len(rs) != 2 {
 			t.Fatalf("%+v", rs)

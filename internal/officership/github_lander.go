@@ -313,12 +313,20 @@ const commentTrailQuery = `query($owner: String!, $name: String!, $n: Int!, $gon
 		nodes { ... on CommentDeletedEvent { id deletedCommentAuthor { login } } } }
 	comments(first: 100, after: $talk) { pageInfo { hasNextPage endCursor } nodes { id databaseId lastEditedAt author { __typename } } }
 	reviews(first: 50, after: $said) { pageInfo { hasNextPage endCursor }
-		nodes { id databaseId lastEditedAt author { __typename } comments(first: 50) { nodes { id databaseId lastEditedAt author { __typename } } } } } } } }`
+		nodes { id databaseId lastEditedAt author { __typename } comments(first: 50) { pageInfo { hasNextPage endCursor } nodes { id databaseId lastEditedAt author { __typename } } } } } } } }`
+
+const reviewCommentsQuery = `query($id: ID!, $after: String) { node(id: $id) { ... on PullRequestReview { comments(first: 100, after: $after) {
+	pageInfo { hasNextPage endCursor } nodes { id databaseId lastEditedAt author { __typename } } } } } }`
 
 const commentEditsQuery = `query($ids: [ID!]!) { nodes(ids: $ids) { id
-	... on IssueComment { userContentEdits(first: 100) { nodes { diff } } }
-	... on PullRequestReview { userContentEdits(first: 100) { nodes { diff } } }
-	... on PullRequestReviewComment { userContentEdits(first: 100) { nodes { diff } } } } }`
+	... on IssueComment { userContentEdits(first: 100) { pageInfo { hasNextPage } nodes { diff } } }
+	... on PullRequestReview { userContentEdits(first: 100) { pageInfo { hasNextPage } nodes { diff } } }
+	... on PullRequestReviewComment { userContentEdits(first: 100) { pageInfo { hasNextPage } nodes { diff } } } } }`
+
+type trailTalk struct {
+	Page  trailPage      `json:"pageInfo"`
+	Nodes []trailComment `json:"nodes"`
+}
 
 type trailPage struct {
 	HasNextPage bool   `json:"hasNextPage"`
@@ -335,7 +343,9 @@ type trailComment struct {
 }
 
 // editedHolds is which of comments (by node id) held in some version of their
-// text.
+// text. 🔴 ONE THAT CANNOT BE READ TO ITS BEGINNING MAY HAVE, so it counts as one
+// that did: a version GitHub does not show, one its writer deleted, more versions
+// than are read, or no answer about the comment at all.
 func (g *REST) editedHolds(ctx context.Context, ids []string) (map[string]bool, error) {
 	out := map[string]bool{}
 	for part := range slices.Chunk(ids, 50) {
@@ -344,6 +354,7 @@ func (g *REST) editedHolds(ctx context.Context, ids []string) (map[string]bool, 
 				Nodes []*struct {
 					ID    string `json:"id"`
 					Edits *struct {
+						Page  lookPage `json:"pageInfo"`
 						Nodes []struct {
 							// Diff is the whole text as it was after that edit,
 							// null to one who may not see it.
@@ -362,16 +373,44 @@ func (g *REST) editedHolds(ctx context.Context, ids []string) (map[string]bool, 
 		if len(r.Errors) > 0 {
 			return nil, fmt.Errorf("GitHub refused to say how comments were edited: %s", truncate(r.Errors[0].Message, 300))
 		}
+		for _, id := range part {
+			out[id] = true
+		}
 		for _, n := range r.Data.Nodes {
-			if n == nil || n.Edits == nil {
+			if n == nil || n.Edits == nil || n.Edits.Page.More || len(n.Edits.Nodes) == 0 {
 				continue
 			}
+			out[n.ID] = false
 			for _, e := range n.Edits.Nodes {
-				out[n.ID] = out[n.ID] || (e.Diff != nil && holdRE.MatchString(*e.Diff))
+				out[n.ID] = out[n.ID] || e.Diff == nil || holdRE.MatchString(*e.Diff)
 			}
 		}
 	}
 	return out, nil
+}
+
+// reviewComments is the comments of review id past the page at.
+func (g *REST) reviewComments(ctx context.Context, id string, at trailPage) (out []trailComment, err error) {
+	for range maxPages {
+		if !at.HasNextPage {
+			return out, nil
+		}
+		var r struct {
+			Data struct {
+				Node *struct {
+					Comments trailTalk `json:"comments"`
+				} `json:"node"`
+			} `json:"data"`
+		}
+		if err := g.doURL(ctx, http.MethodPost, g.graphqlURL(), "", map[string]any{"query": reviewCommentsQuery, "variables": map[string]any{"id": id, "after": at.EndCursor}}, &r, "reading a review's comments"); err != nil {
+			return nil, err
+		}
+		if r.Data.Node == nil {
+			return nil, errors.New("GitHub answered no review while reading its comments")
+		}
+		out, at = append(out, r.Data.Node.Comments.Nodes...), r.Data.Node.Comments.Page
+	}
+	return nil, errors.New("a review has more comments than muster reads")
 }
 
 // CommentTrail reads it, by GraphQL: the REST API has neither. (A connection's
@@ -403,9 +442,7 @@ func (g *REST) CommentTrail(ctx context.Context, n int) (CommentTrail, error) {
 							Page  trailPage `json:"pageInfo"`
 							Nodes []struct {
 								trailComment
-								Comments struct {
-									Nodes []trailComment `json:"nodes"`
-								} `json:"comments"`
+								Comments trailTalk `json:"comments"`
 							} `json:"nodes"`
 						} `json:"reviews"`
 					} `json:"pullRequest"`
@@ -427,7 +464,7 @@ func (g *REST) CommentTrail(ctx context.Context, n int) (CommentTrail, error) {
 		}
 		pr := r.Data.Repository.PullRequest
 		for _, e := range pr.Gone.Nodes {
-			if e.ID != "" && (e.Author == nil || strings.EqualFold(e.Author.Login, owner)) {
+			if e.ID != "" && (e.Author == nil || g.owns(e.Author.Login)) {
 				out.Deleted = append(out.Deleted, e.ID)
 			}
 		}
@@ -442,6 +479,13 @@ func (g *REST) CommentTrail(ctx context.Context, n int) (CommentTrail, error) {
 		for _, v := range pr.Said.Nodes {
 			add("/pulls/%d/reviews", v.trailComment)
 			for _, c := range v.Comments.Nodes {
+				add("/pulls/%d/comments", c)
+			}
+			rest, err := g.reviewComments(ctx, v.Node, v.Comments.Page)
+			if err != nil {
+				return out, err
+			}
+			for _, c := range rest {
 				add("/pulls/%d/comments", c)
 			}
 		}
@@ -479,18 +523,37 @@ func dedupe(in []string) (out []string) {
 	return out
 }
 
-// Access is nil when the repository can be read as this App.
-func (g *REST) Access(ctx context.Context) error {
+// RepoOwner is the account a repository belongs to.
+type RepoOwner struct {
+	Login        string
+	Organization bool
+}
+
+// Access is whose the repository is, read as this App.
+func (g *REST) Access(ctx context.Context) (RepoOwner, error) {
 	var r struct {
-		ID int64 `json:"id"`
+		ID    int64 `json:"id"`
+		Owner struct {
+			Login string `json:"login"`
+			Type  string `json:"type"`
+		} `json:"owner"`
 	}
 	if err := g.do(ctx, http.MethodGet, g.repoPath(), "", nil, &r, "looking at the repository"); err != nil {
-		return err
+		return RepoOwner{}, err
 	}
-	if r.ID == 0 {
-		return fmt.Errorf("GitHub answered no repository %s", g.Repo)
+	if r.ID == 0 || r.Owner.Login == "" {
+		return RepoOwner{}, fmt.Errorf("GitHub answered no repository %s", g.Repo)
 	}
-	return nil
+	return RepoOwner{Login: r.Owner.Login, Organization: r.Owner.Type != "User"}, nil
+}
+
+// owns reports whether login is one of the owner's accounts.
+func (g *REST) owns(login string) bool {
+	if len(g.Owners) == 0 {
+		owner, _, _ := strings.Cut(g.Repo, "/")
+		return strings.EqualFold(login, owner)
+	}
+	return slices.ContainsFunc(g.Owners, func(o string) bool { return strings.EqualFold(login, o) })
 }
 
 // Tree is every file of commit sha: path to mode and content id. Unlike a

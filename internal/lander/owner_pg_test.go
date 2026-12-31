@@ -104,7 +104,7 @@ func TestHeldContentNeverReachesMain(t *testing.T) {
 
 type heldText struct {
 	of    int
-	text  string
+	texts []string // every version of it, from the one the owner saw on
 	freed []string // the commits let go, as they were
 	ended bool
 }
@@ -115,12 +115,14 @@ func heldContent(t *testing.T, seed uint64) int {
 	var holds []*heldText
 	texts := map[string]string{} // every head ever pushed to its text
 	seen := map[int]bool{}
+	versions := map[int][][]officership.File{} // every request of a pull request
 	next, landed := 1, 0
 	var did []string
 	push := func(n int, files []officership.File) {
 		w.gh.files[n] = files
 		w.gh.prRun(n, "success")
 		texts[w.gh.prs[n].HeadSHA] = textOf(files)
+		versions[n] = append(versions[n], files)
 		w.ask(n)
 	}
 	open := func(files []officership.File) int {
@@ -148,8 +150,10 @@ func heldContent(t *testing.T, seed uint64) int {
 			landed++
 			head := w.gh.prs[n].HeadSHA
 			for _, h := range holds {
-				if l := likeness(texts[head], h.text); l > 0.8 && !h.ended && !slices.Contains(h.freed, head) {
-					t.Fatalf("%s\n#%d reached main and is %.2f like what was held of #%d", strings.Join(did, "\n"), n, l, h.of)
+				for _, text := range h.texts {
+					if l := likeness(texts[head], text); l > 0.8 && !h.ended && !slices.Contains(h.freed, head) {
+						t.Fatalf("%s\n#%d reached main and is %.2f like what was held of #%d", strings.Join(did, "\n"), n, l, h.of)
+					}
 				}
 			}
 		}
@@ -167,7 +171,7 @@ func heldContent(t *testing.T, seed uint64) int {
 		return 0
 	}
 	for range 40 {
-		switch rnd.IntN(7) {
+		switch rnd.IntN(9) {
 		case 0, 1:
 			did = append(did, fmt.Sprintf("open #%d", next))
 			open(own())
@@ -175,14 +179,19 @@ func heldContent(t *testing.T, seed uint64) int {
 			if n := some(live); n != 0 {
 				did = append(did, fmt.Sprintf("hold #%d", n))
 				w.hold(n)
-				holds = append(holds, &heldText{of: n, text: texts[w.change(n).HeadSHA]})
+				holds = append(holds, &heldText{of: n, texts: []string{texts[w.change(n).HeadSHA]}})
 			}
 		case 3, 4: // someone brings a held text in by another way
 			if len(holds) == 0 {
 				continue
 			}
 			h := holds[rnd.IntN(len(holds))]
-			from := slices.Clone(w.gh.files[h.of])
+			// Any version of it, the older ones too.
+			from := versions[h.of][rnd.IntN(len(versions[h.of]))]
+			if !slices.Contains(h.texts, textOf(from)) {
+				from = w.gh.files[h.of] // older than what was held
+			}
+			from = slices.Clone(from)
 			for i := range from {
 				from[i].Patch = tweak(rnd, from[i].Patch)
 			}
@@ -207,25 +216,52 @@ func heldContent(t *testing.T, seed uint64) int {
 				did = append(did, fmt.Sprintf("open #%d with what #%d held (%d)", next, h.of, how))
 				open(from)
 			}
+		case 7, 8: // the held work is written on, mostly just after it was let go
+			if len(holds) == 0 {
+				continue
+			}
+			h := holds[len(holds)-1-rnd.IntN(min(2, len(holds)))]
+			if h.ended || !live(h.of) {
+				continue
+			}
+			fs := own()
+			did = append(did, fmt.Sprintf("rewrite #%d", h.of))
+			w.gh.prs[h.of].HeadSHA = w.gh.commit("rewritten", w.gh.branches["main"])
+			push(h.of, fs)
+			h.texts = append(h.texts, textOf(fs))
 		case 5: // the owner lets one version go, as the page offers it
 			rs, err := w.pg.Records(w.ctx)
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, r := range rs {
-				for _, x := range r.Reaches {
-					if x.Live && x.Blocks && rnd.IntN(4) == 0 {
-						head := w.change(x.PR).HeadSHA
-						did = append(did, fmt.Sprintf("let #%d go from the hold on #%d", x.PR, r.PR))
-						if err := w.pg.Release(w.ctx, r.ID, x.Request, w.now); err != nil {
-							t.Fatal(err)
-						}
-						for _, h := range holds {
-							if h.of == r.PR {
-								h.freed = append(h.freed, head)
-							}
+			for n := 1; n < next; n++ {
+				ids := lander.Stops(rs, n)
+				if len(ids) == 0 || !live(n) || rnd.IntN(4) != 0 {
+					continue
+				}
+				did = append(did, fmt.Sprintf("let #%d go", n))
+				if err := w.pg.Release(w.ctx, w.change(n).ID, ids, w.now); err != nil {
+					t.Fatal(err)
+				}
+				var from *heldText
+				for _, r := range rs {
+					for _, h := range holds {
+						if h.of == r.PR && slices.Contains(ids, r.ID) {
+							h.freed = append(h.freed, w.change(n).HeadSHA)
+							from = h
 						}
 					}
+				}
+				// Often something is pushed to it before that version lands: the
+				// held text again, a little changed.
+				if from != nil && !from.ended && rnd.IntN(2) == 0 {
+					did = append(did, fmt.Sprintf("push to #%d right after", n))
+					fs := slices.Clone(w.gh.files[from.of])
+					for i := range fs {
+						fs[i].Patch = tweak(rnd, fs[i].Patch)
+					}
+					w.gh.prs[n].HeadSHA = w.gh.commit("pushed after", w.gh.branches["main"])
+					push(n, fs)
 				}
 			}
 		case 6:

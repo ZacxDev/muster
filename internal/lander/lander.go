@@ -131,6 +131,11 @@ type Config struct {
 	// WatchedPaths are the other checks: a change to one lands alone, and the
 	// reviewers are told of it (default DefaultWatchedPaths).
 	WatchedPaths []string `json:"watched_paths"`
+	// OwnerLogins are the GitHub accounts that are the owner: a comment of
+	// theirs that was deleted unread holds the change. Default: the account the
+	// repository belongs to. An organization is nobody who comments, so there it
+	// must be set.
+	OwnerLogins []string `json:"owner_logins"`
 	// Mode is what it does until the owner chooses on its page (default
 	// shadow).
 	Mode Mode `json:"mode"`
@@ -178,6 +183,11 @@ func ParseConfig(raw string) (Config, error) {
 	}
 	if len(c.WatchedPaths) == 0 {
 		c.WatchedPaths = DefaultWatchedPaths
+	}
+	for _, o := range c.OwnerLogins {
+		if !loginRE.MatchString(o) {
+			return Config{}, fmt.Errorf("owner_logins: %q is not a GitHub account", o)
+		}
 	}
 	for _, p := range slices.Concat(c.CorePaths, c.GatePaths, c.WatchedPaths) {
 		if _, err := path.Match(strings.TrimSuffix(p, "/"), ""); err != nil || strings.Trim(p, "/ ") == "" {
@@ -411,6 +421,20 @@ type State struct {
 // owner relies on it, so what goes around it is told whatever its mode is: a
 // stop is not a way to change main unseen.
 func (s State) EverOn() bool { return !s.FirstOnAt.IsZero() }
+
+var loginRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}$`)
+
+// Owners is OwnerLogins or its default.
+func (c Config) Owners() []string {
+	if len(c.OwnerLogins) > 0 {
+		return c.OwnerLogins
+	}
+	owner, _, _ := strings.Cut(c.Repo, "/")
+	return []string{owner}
+}
+
+// ErrNobody is a repository of an organization without OwnerLogins.
+var ErrNobody = errors.New("the repository belongs to an organization, so owner_logins must name the GitHub accounts whose comments are the owner's")
 
 // Mode is what the Lander does: the owner's choice, else the configuration's.
 func (s State) Mode(configured Mode) Mode {

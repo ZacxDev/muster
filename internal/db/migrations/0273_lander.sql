@@ -135,10 +135,12 @@ CREATE TABLE IF NOT EXISTS public.lander_changes (
     tokens         TEXT[]      NOT NULL DEFAULT '{}',
     paths          TEXT[]      NOT NULL DEFAULT '{}',
     diff           TEXT        NOT NULL DEFAULT '' CHECK (char_length(diff) <= 64),
-    -- the lines it changes, without spaces, compressed: what held work is
-    -- recognised by in other files
-    content        BYTEA,
+    -- a fingerprint of the lines it changes, never longer than this: what held
+    -- work is recognised by in other files (internal/lander/content.go)
+    content        BYTEA       CHECK (octet_length(content) <= 32768),
     -- since when it waits for the same thing, and what its asker was told of it
+    -- (wait_for; that GitHub cannot be read is not another thing)
+    wait_for       TEXT        NOT NULL DEFAULT '',
     wait_since     TIMESTAMPTZ NOT NULL DEFAULT now(),
     wait_told      TEXT        NOT NULL DEFAULT '' CHECK (wait_told IN ('', 'held', 'waits')),
     core           BOOLEAN     NOT NULL DEFAULT false,

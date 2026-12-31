@@ -305,7 +305,7 @@ func randomDay(t *testing.T, seed uint64, steps int) {
 			}
 			w.hold(n)
 			opened(lander.RecordHold, n)
-		case 8, 9: // release one record for one pull request
+		case 8, 9: // let one version go from all that stops it, or end one record
 			rs, err := w.pg.Records(w.ctx)
 			if err != nil {
 				fail("%v", err)
@@ -317,15 +317,28 @@ func randomDay(t *testing.T, seed uint64, steps int) {
 			before, named := held(), []int{}
 			if op == 8 || rnd.IntN(3) > 0 { // let one version go
 				x := r.Reaches[rnd.IntN(len(r.Reaches))]
-				err := w.pg.Release(w.ctx, r.ID, x.Request, w.now)
-				stops := m.live[x.PR] && m.records[r.ID].freed[x.PR] != m.last(x.PR).exact
-				note("release #%d from record %d (#%d): %v", x.PR, r.ID, r.PR, err)
+				var stop []int64
+				for id, k := range m.records {
+					if k.reaches[x.PR] != "" && k.freed[x.PR] != m.last(x.PR).exact {
+						stop = append(stop, id)
+					}
+				}
+				slices.Sort(stop)
+				stops := m.live[x.PR] && len(stop) > 0
+				shown := stop
+				if len(stop) > 1 && rnd.IntN(4) == 0 { // the page did not list them all
+					shown, stops = stop[1:], false
+				}
+				err := w.pg.Release(w.ctx, x.Request, shown, w.now)
+				note("release #%d from %v of %v: %v", x.PR, shown, stop, err)
 				if (err == nil) != stops {
 					fail("answered %v", err)
 				}
 				if err == nil {
 					named = append(named, x.PR)
-					m.records[r.ID].freed[x.PR] = m.last(x.PR).exact
+					for _, id := range stop {
+						m.records[id].freed[x.PR] = m.last(x.PR).exact
+					}
 				}
 			} else {
 				for _, x := range r.Frees() {

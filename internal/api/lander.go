@@ -107,7 +107,16 @@ func (s *Server) EnableLander(cfg LanderConfig, store *lander.PG) error {
 			return err
 		}
 		gh = &officership.REST{Base: strings.TrimRight(github.APIBaseURL(), "/"), Repo: cfg.Repo,
-			Token: func(ctx context.Context) (string, error) { return app.OwnToken(ctx, cfg.Repo) }, Slug: app.Slug, Created: app.CreatedAt, Thrift: &officership.Thrift{}}
+			Token: func(ctx context.Context) (string, error) { return app.OwnToken(ctx, cfg.Repo) }, Slug: app.Slug, Created: app.CreatedAt, Thrift: &officership.Thrift{}, Owners: cfg.Owners()}
+	}
+	// An organization's repository without owner_logins does not start. When
+	// GitHub cannot be asked now, the engine sees it in its first pass.
+	actx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if o, err := gh.Access(actx); err != nil {
+		s.logger.Printf("lander: the repository could not be read at start: %v", err)
+	} else if o.Organization && len(cfg.OwnerLogins) == 0 {
+		return lander.ErrNobody
 	}
 	rt := &landerRuntime{cfg: cfg, gh: gh, store: store, now: time.Now, kick: make(chan struct{}, 1)}
 	rt.engine = &lander.Engine{Cfg: cfg.Config, GH: gh, Store: store, Tell: landerVoice{s}, Holder: landerHolder(), Now: func() time.Time { return rt.now() },
