@@ -169,8 +169,22 @@ func plain(s string) string {
 	return s
 }
 
-// Kept reads KeepCommand's answer; the error of a refusal is a *Refused.
-func Kept(out string) (files, size int64, err error) {
+// Kept is what a keep made: the archive's name, "" when there was nothing to
+// keep.
+type Kept struct {
+	Files, Bytes int64
+	Name         string
+}
+
+const archiveName = `[0-9]+-[0-9]+x[0-9a-f]{8}`
+
+var (
+	keptName  = regexp.MustCompile(`^(` + archiveName + `)?$`)
+	olderName = regexp.MustCompile(`^older-` + archiveName + `$`)
+)
+
+// ReadKept reads KeepCommand's answer; the error of a refusal is a *Refused.
+func ReadKept(out string) (Kept, error) {
 	f := strings.Split(strings.TrimRight(out, "\n"), "\t")
 	num := func(i int) int64 {
 		if i >= len(f) {
@@ -183,16 +197,16 @@ func Kept(out string) (files, size int64, err error) {
 		return n
 	}
 	switch {
-	case f[0] == "kept" && num(1) >= 0 && num(2) >= 0:
-		return num(1), num(2), nil
+	case f[0] == "kept" && len(f) == 4 && num(1) >= 0 && num(2) >= 0 && keptName.MatchString(f[3]) && (f[3] == "") == (num(1) == 0):
+		return Kept{Files: num(1), Bytes: num(2), Name: f[3]}, nil
 	case f[0] == "refused" && len(f) >= 2:
 		r := &Refused{Why: plain(f[1]), Files: max(num(2), 0), Bytes: max(num(3), 0)}
 		if len(f) > 4 {
 			r.Folder = plain(f[4])
 		}
-		return 0, 0, r
+		return Kept{}, r
 	}
-	return 0, 0, fmt.Errorf("podstate: keeping the files gave no answer")
+	return Kept{}, fmt.Errorf("podstate: keeping the files gave no answer")
 }
 
 // Restored is what a wake put back.
@@ -209,18 +223,18 @@ type Restored struct {
 // Empty: there was nothing to put back.
 func (r Restored) Empty() bool { return r.Archives+r.Beside+r.Aside+len(r.Older) == 0 }
 
-// RestoreCommand is the command that puts p's kept files back. What it did stays
-// on the volume, and is its answer again, until RecordedCommand.
-func RestoreCommand(p Place) []string {
-	return bounded(RestoreTimeout, restoreScript, p.Root, p.Proc, p.Dir, KeptSuffix, "restore")
+// RestoreCommand is the command that puts archive name's files (Kept.Name; "" for
+// none) back in p, if p's container started within age, and any other archive's
+// apart. What it did stays on the volume, and is its answer again, until
+// RecordedCommand.
+func RestoreCommand(p Place, name string, age time.Duration) []string {
+	return bounded(RestoreTimeout, restoreScript, p.Root, p.Proc, p.Dir, KeptSuffix, "restore", name, strconv.Itoa(int(age.Seconds())))
 }
 
 // RecordedCommand forgets a restore's answer: muster has said what it had to.
 func RecordedCommand(p Place) []string {
-	return bounded(RestoreTimeout, restoreScript, p.Root, p.Proc, p.Dir, KeptSuffix, "recorded")
+	return bounded(RestoreTimeout, restoreScript, p.Root, p.Proc, p.Dir, KeptSuffix, "recorded", "", "0")
 }
-
-var olderName = regexp.MustCompile(`^older-[0-9]+-[0-9]+x[0-9a-f]{8}$`)
 
 // ReadRestored reads RestoreCommand's answer.
 func ReadRestored(out string) (r Restored, err error) {

@@ -46,6 +46,7 @@ func (r *realPod) start() {
 	proc := root + "-proc"
 	for p, text := range map[string]string{
 		root + "/tmp/.keep":                 "",
+		proc + "/uptime":                    "1060.00 9.9\n",
 		proc + "/stat":                      fmt.Sprintf("btime %d\n", time.Now().Unix()-1060),
 		proc + "/1/stat":                    fmt.Sprintf("1 (ccd) S %s%d 5\n", strings.Repeat("0 ", 18), 100_000+r.n),
 		proc + "/sys/kernel/random/boot_id": "0123abcd-0000-0000-0000-000000000000\n",
@@ -102,17 +103,17 @@ func (r *realPod) run(cmd []string) (string, error) {
 	return string(out), err
 }
 
-func (r *realPod) keep() (files, size int64, err error) {
+func (r *realPod) keep() (podstate.Kept, error) {
 	out, err := r.run(podstate.KeepCommand(r.place, 1<<20, 1000))
 	if err != nil {
-		return 0, 0, err
+		return podstate.Kept{}, err
 	}
-	return podstate.Kept(out)
+	return podstate.ReadKept(out)
 }
 
-func (r *realPod) restore() (podstate.Restored, error) {
+func (r *realPod) restore(name string, age time.Duration) (podstate.Restored, error) {
 	r.restores++
-	out, err := r.run(podstate.RestoreCommand(r.place))
+	out, err := r.run(podstate.RestoreCommand(r.place, name, age))
 	if err != nil {
 		return podstate.Restored{}, err
 	}
@@ -193,6 +194,134 @@ func TestAWakeThatWentOnWithoutItsFilesMixesNothing(t *testing.T) {
 	}
 }
 
+// goesOnWithout has a sleep with one file kept and wake without it: the agent
+// goes on in its second container, the first one's archive still on the volume.
+func (f *sleepFixture) goesOnWithout(t *testing.T, a agents.Agent, r *realPod) {
+	t.Helper()
+	r.file("tmp/r/f", "first", 24*time.Hour)
+	r.file("tmp/r/.git/only-first", "x", 24*time.Hour)
+	if !f.srv.putToSleep(f.sys, a, "test") {
+		t.Fatal("not asleep")
+	}
+	r.deaf = true
+	f.say(t, a, "one")
+	f.wake()
+	f.wake()
+	f.restoringFor(t, a, wakeRestoreWithin+podstate.RestoreTimeout)
+	f.wake()
+	f.wake()
+	if len(f.pod.sent(a.ID)) != 1 || f.get(t, a.ID).AwaitsWake() || r.n != 2 {
+		t.Fatalf("control: it did not go on: sent %q in container %d", f.pod.sent(a.ID), r.n)
+	}
+	r.deaf = false
+	time.Sleep(1100 * time.Millisecond) // an archive is named by its second
+}
+
+// TestAWakeOfARunningAgentPutsNothingBack: a message lands between a sleep's
+// mark and its look, the agent stays awake, and the wake finds it running: its
+// files are live, whatever archive is on its volume and however old they are.
+func TestAWakeOfARunningAgentPutsNothingBack(t *testing.T) {
+	f := newSleepFixture(t)
+	a, r := f.realAgent(t)
+	f.goesOnWithout(t, a, r)
+	r.file("tmp/r/f", "live", 48*time.Hour)
+	f.prov.in(a.ID, func(p *podFake) { p.left = []podstate.Proc{{PID: 9, Comm: "make"}} })
+	f.srv.sleepMarked = func(a agents.Agent) { f.say(t, a, "two") }
+	if f.srv.putToSleep(f.sys, f.idleAgain(t, a), "test") {
+		t.Fatal("control: it sleeps")
+	}
+	f.srv.sleepMarked = nil
+	asked := r.restores
+	if got := f.get(t, a.ID); got.Status != agents.StatusRunning || !got.Waking() {
+		t.Fatalf("control: %s, waking %v; want a wake of a running agent", got.Status, got.Waking())
+	}
+	f.wake()
+	f.wake()
+	if r.read("tmp/r/f") != "live" || r.read("tmp/r/.git/only-first") != "(none)" {
+		t.Errorf("live files were replaced: f is %q, .git/only-first %q", r.read("tmp/r/f"), r.read("tmp/r/.git/only-first"))
+	}
+	if r.restores != asked {
+		t.Error("a restore ran in a container that no start made")
+	}
+	if got := f.pod.sent(a.ID); len(got) != 2 {
+		t.Errorf("sent %q, want both messages", got)
+	}
+}
+
+// TestARestoreCutOffBetweenTwoArchivesMixesNothing: the newest was put back when
+// the restore ended, before an older one was unpacked apart. The next try does
+// not take that one for the newest.
+func TestARestoreCutOffBetweenTwoArchivesMixesNothing(t *testing.T) {
+	f := newSleepFixture(t)
+	a, r := f.realAgent(t)
+	f.goesOnWithout(t, a, r)
+	r.file("tmp/r/f", "second", 48*time.Hour)
+	if !f.srv.putToSleep(f.sys, f.idleAgain(t, a), "test") {
+		t.Fatal("not asleep again")
+	}
+	tar, err := exec.LookPath("tar")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "tar"), []byte("#!/bin/sh\ncase \"$*\" in *.older*) [ -e '"+bin+"/cut' ] || { : > '"+bin+
+		"/cut'; kill -9 $PPID; exit 1; };; esac\nexec "+tar+" \"$@\"\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	f.say(t, a, "two")
+	f.wake()
+	f.wake()
+	if _, err := os.Stat(bin + "/cut"); err != nil || len(f.pod.sent(a.ID)) != 1 {
+		t.Fatalf("control: the restore was not cut off: %v, sent %q", err, f.pod.sent(a.ID))
+	}
+	f.wake()
+	f.wake()
+	if r.read("tmp/r/f") != "second" || r.read("tmp/r/.git/only-first") != "(none)" {
+		t.Errorf("the older archive went over the newer files: f is %q, .git/only-first %q", r.read("tmp/r/f"), r.read("tmp/r/.git/only-first"))
+	}
+	side, _ := filepath.Glob(r.place.Dir + "/older-*")
+	if len(side) != 1 || r.read(side[0]+"/tmp/r/f") != "first" {
+		t.Errorf("the older files are not apart: %v", side)
+	}
+	if got := f.pod.sent(a.ID); len(got) != 2 {
+		t.Errorf("sent %q, want both messages", got)
+	}
+}
+
+// TestTheNameOfAnArchiveIsForgottenOnceItIsBack: the next start has nothing to
+// put back. A sleep that was called off keeps its name: the archive is the best
+// there is of a container that is stopped later.
+func TestTheNameOfAnArchiveIsForgottenOnceItIsBack(t *testing.T) {
+	f := newSleepFixture(t)
+	a, r := f.realAgent(t)
+	r.file("tmp/f", "kept", time.Hour)
+	name := func() (n string) {
+		if err := f.pool.QueryRow(f.sys, `SELECT kept_name FROM agents WHERE id=$1`, a.ID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	f.prov.stopErr = errors.New("no answer")
+	f.srv.putToSleep(f.sys, a, "test")
+	f.prov.stopErr = nil
+	f.srv.AgentSleepPass(f.sys)
+	f.say(t, a, "hello")
+	f.wake()
+	f.wake()
+	if got := f.get(t, a.ID); got.AwaitsWake() || got.Status != agents.StatusRunning || name() == "" {
+		t.Fatalf("called off: %s, waking %v, archive %q; want it running and the name kept", got.Status, got.Waking(), name())
+	}
+	f.stop(t, a)
+	if err := f.srv.runLifecycleStep(f.asOwner, a.ID, lifecycleStart); err != nil {
+		t.Fatal(err)
+	}
+	f.wake()
+	if r.read("tmp/f") != "kept" || name() != "" {
+		t.Errorf("after the next start the file is %q and the name %q", r.read("tmp/f"), name())
+	}
+}
+
 // TestTheRestoreWindowIsCountedFromItsFirstTry: a start that took ten minutes
 // leaves the restore all its time; and past the last try the message still waits
 // until that try cannot be writing any more.
@@ -253,7 +382,7 @@ func TestEachWakeHasItsOwnTimeForTheRestore(t *testing.T) {
 	f := newSleepFixture(t)
 	a := f.agent(t, 3*time.Hour, nil, "")
 	for range 2 {
-		f.exec(t, `UPDATE agents SET wake_wanted_at=now() WHERE id=$1`, a.ID)
+		f.exec(t, `UPDATE agents SET wake_wanted_at=now(), restore_at=now() WHERE id=$1`, a.ID)
 		f.wake()
 		if f.get(t, a.ID).AwaitsWake() {
 			t.Fatal("control: the wake did not end")
@@ -304,8 +433,8 @@ func TestASleepCalledOffAfterItsFilesWereKeptRevertsNothing(t *testing.T) {
 			f.exec(t, `UPDATE agents SET kickoff_claim_owner='', kickoff_claim_expires_at=NULL WHERE id=$1`, a.ID)
 			r.file("tmp/f", "after", 2*time.Hour)
 			f.say(t, a, "hello")
-			f.srv.AgentSleepPass(f.sys) // settles the mark
-			f.exec(t, `UPDATE agents SET wake_wanted_at=now(), kept_at=now() WHERE id=$1`, a.ID)
+			f.srv.AgentSleepPass(f.sys)                                                             // settles the mark
+			f.exec(t, `UPDATE agents SET wake_wanted_at=now(), restore_at=now() WHERE id=$1`, a.ID) // were it a start all the same
 			f.wake()
 			f.wake()
 			if got := r.read("tmp/f"); got != "after" {

@@ -495,8 +495,8 @@ func (s *Server) sleepBlocker(ctx context.Context, a agents.Agent) (why string, 
 type sleepPods interface {
 	Leftovers(ctx context.Context, a agents.Agent, clis []agents.CLIState) ([]podstate.Proc, error)
 	PendingTimer(ctx context.Context, a agents.Agent) (string, error)
-	KeepOutside(ctx context.Context, a agents.Agent) (files, size int64, err error)
-	RestoreOutside(ctx context.Context, a agents.Agent) (podstate.Restored, error)
+	KeepOutside(ctx context.Context, a agents.Agent) (podstate.Kept, error)
+	RestoreOutside(ctx context.Context, a agents.Agent, name string, age time.Duration) (podstate.Restored, error)
 	RestoreRecorded(ctx context.Context, a agents.Agent) error
 }
 
@@ -506,7 +506,7 @@ func (s *Server) keepOutside(ctx context.Context, a agents.Agent) error {
 	if !ok {
 		return &podstate.Refused{Why: "nothing here can keep its files"}
 	}
-	files, size, err := pod.KeepOutside(ctx, a)
+	kept, err := pod.KeepOutside(ctx, a)
 	var no *podstate.Refused
 	answered := err == nil || errors.As(err, &no)
 	if fails, nerr := s.sleepStore().NoteKeep(ctx, a.ID, answered); nerr != nil {
@@ -520,12 +520,12 @@ func (s *Server) keepOutside(ctx context.Context, a agents.Agent) error {
 		s.logger.Printf("agent-sleep: agent %d (%s) stays awake: its files outside its workspace could not be kept: %v", a.ID, a.Name, err)
 		return err
 	}
-	if files > 0 {
-		if err := s.sleepStore().MarkKept(ctx, a.ID); err != nil {
-			s.logger.Printf("agent-sleep: agent %d (%s) stays awake: record that its files are kept: %v", a.ID, a.Name, err)
-			return err
-		}
-		s.logger.Printf("agent-sleep: agent %d (%s): kept %d files (%d bytes) from outside its workspace", a.ID, a.Name, files, size)
+	if err := s.sleepStore().MarkKept(ctx, a.ID, kept.Name); err != nil {
+		s.logger.Printf("agent-sleep: agent %d (%s) stays awake: record that its files are kept: %v", a.ID, a.Name, err)
+		return err
+	}
+	if kept.Files > 0 {
+		s.logger.Printf("agent-sleep: agent %d (%s): kept %d files (%d bytes) from outside its workspace", a.ID, a.Name, kept.Files, kept.Bytes)
 	}
 	return nil
 }

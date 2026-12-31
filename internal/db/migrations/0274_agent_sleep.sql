@@ -24,6 +24,12 @@
 --                           its next start does it, whoever makes it and
 --                           whoever stopped it. Set once they are kept, stamped
 --                           again by a person's stop, cleared once they are back
+--   agents.kept_name        which archive on its volume they are in, '' for
+--                           none. 🔴 ONLY THAT ONE EVER GOES TO THE REAL PATHS,
+--                           and only in a container made by a start
+--   agents.restore_at       that start: a stopped agent with files kept was
+--                           started. NULL while there is nothing to put back: an
+--                           agent that was running all along has live files
 --   agents.restore_since    the first try, in this start, to put them back:
 --                           tries end a while after it, and a message waits
 --                           until none can still be writing
@@ -70,6 +76,7 @@
 --     DROP COLUMN IF EXISTS wake_tried_at, DROP COLUMN IF EXISTS wake_tries,
 --     DROP COLUMN IF EXISTS wake_failed_at, DROP COLUMN IF EXISTS awake_told_at,
 --     DROP COLUMN IF EXISTS kept_at, DROP COLUMN IF EXISTS unkept_told_at,
+--     DROP COLUMN IF EXISTS kept_name, DROP COLUMN IF EXISTS restore_at,
 --     DROP COLUMN IF EXISTS restore_since, DROP COLUMN IF EXISTS keep_fails,
 --     DROP COLUMN IF EXISTS keep_tried_at;
 --   DELETE FROM schema_migrations WHERE version = 274;
@@ -85,6 +92,8 @@ ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS wake_tries INTEGER NOT NULL D
 ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS wake_failed_at TIMESTAMPTZ;
 ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS awake_told_at TIMESTAMPTZ;
 ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS kept_at TIMESTAMPTZ;
+ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS kept_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS restore_at TIMESTAMPTZ;
 ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS unkept_told_at TIMESTAMPTZ;
 ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS restore_since TIMESTAMPTZ;
 ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS keep_fails INTEGER NOT NULL DEFAULT 0;
@@ -103,13 +112,14 @@ BEGIN
         END IF;
     END IF;
     IF TG_OP = 'UPDATE' THEN
-        IF NEW.status = 'provisioning' AND OLD.status IS DISTINCT FROM NEW.status THEN
-            NEW.restore_since := NULL;
-        END IF;
         IF NEW.status IN ('provisioning', 'running') AND OLD.status IS DISTINCT FROM NEW.status THEN
             IF OLD.asleep_at IS NOT NULL OR OLD.kept_at IS NOT NULL THEN
                 NEW.wake_wanted_at := coalesce(NEW.wake_wanted_at, now());
                 NEW.wake_tried_at := now();
+                IF OLD.status = 'stopped' THEN
+                    NEW.restore_at := now();
+                    NEW.restore_since := NULL;
+                END IF;
             END IF;
             NEW.asleep_at := NULL;
         END IF;

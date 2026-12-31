@@ -37,6 +37,7 @@ func place(t *testing.T, root, vol string) Place {
 	started++
 	write(t, proc+"/stat", fmt.Sprintf("cpu 1 2 3\nbtime %d\n", time.Now().Unix()-1060))
 	write(t, proc+"/1/stat", fmt.Sprintf("1 (ccd (x) y) S %s%d 5 6\n", strings.Repeat("0 ", 18), 1000*hz+started))
+	write(t, proc+"/uptime", "1060.00 9.9\n") // so it is 60 s old
 	write(t, proc+"/sys/kernel/random/boot_id", "0123abcd-0000-0000-0000-000000000000\n")
 	return p
 }
@@ -52,22 +53,32 @@ func run(t *testing.T, cmd []string) string {
 	return string(out)
 }
 
-func keepWithin(t *testing.T, root, vol string, maxBytes, maxFiles int64) (files, size int64, err error) {
+func keepWithin(t *testing.T, root, vol string, maxBytes, maxFiles int64) (Kept, error) {
 	t.Helper()
-	return Kept(run(t, KeepCommand(place(t, root, vol), maxBytes, maxFiles)))
+	return ReadKept(run(t, KeepCommand(place(t, root, vol), maxBytes, maxFiles)))
 }
+
+// keptAs is the archive muster would name for each volume: its last keep's.
+var keptAs = map[string]string{}
 
 // keep keeps root's files and fails the test when it could not.
 func keep(t *testing.T, root, vol string) (files int64) {
 	t.Helper()
-	files, _, err := keepWithin(t, root, vol, 1<<20, 1000)
+	k, err := keepWithin(t, root, vol, 1<<20, 1000)
 	must(t, err)
-	return files
+	keptAs[vol] = k.Name
+	return k.Files
+}
+
+// putBack is the restore a start asks for.
+func putBack(t *testing.T, root, vol string) []string {
+	t.Helper()
+	return RestoreCommand(place(t, root, vol), keptAs[vol], time.Hour)
 }
 
 func restore(t *testing.T, root, vol string, want Restored) {
 	t.Helper()
-	got, err := ReadRestored(run(t, RestoreCommand(place(t, root, vol))))
+	got, err := ReadRestored(run(t, putBack(t, root, vol)))
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("restored %+v, %v; want %+v", got, err, want)
 	}
@@ -79,6 +90,7 @@ func recorded(t *testing.T, root, vol string) {
 	if out := run(t, RecordedCommand(place(t, root, vol))); out != "recorded\n" {
 		t.Fatalf("forget the answer: %q", out)
 	}
+	delete(keptAs, vol)
 }
 
 func archives(t *testing.T, vol string) []string {
@@ -343,7 +355,7 @@ func TestWhatCannotBeKeptIsRefused(t *testing.T) {
 		write(t, filepath.Join(root, "tmp/a"), "123")
 		write(t, filepath.Join(root, "tmp/big/deep/b"), "1234567")
 		must(t, os.Chmod(filepath.Join(root, "tmp/a"), tc.mode))
-		_, _, err := keepWithin(t, root, vol, tc.bytes, tc.files)
+		_, err := keepWithin(t, root, vol, tc.bytes, tc.files)
 		var no *Refused
 		if errors.As(err, &no) != (tc.why != "") || no != nil && no.Why != tc.why {
 			t.Errorf("%s: %v; want %q", name, err, tc.why)
@@ -375,7 +387,7 @@ func TestACorruptArchiveIsNotKept(t *testing.T) {
 	root, vol := world(t)
 	write(t, filepath.Join(root, "tmp/a"), "12345")
 	fakeTar(t, vol, "", `case $1 in --null) sed -i s/12345/12045/ "$f/.tar" 2>/dev/null; esac`)
-	_, _, err := keepWithin(t, root, vol, 1<<20, 10)
+	_, err := keepWithin(t, root, vol, 1<<20, 10)
 	var no *Refused
 	if !errors.As(err, &no) || no.Why != "the archive does not match the files" {
 		t.Fatalf("a corrupt archive: %v; want it refused", err)
@@ -401,6 +413,7 @@ func TestACalledOffSleepsArchiveIsReplaced(t *testing.T) {
 	next := t.TempDir()
 	cp := filepath.Join(t.TempDir(), "kept")
 	must(t, exec.Command("cp", "-a", vol, cp).Run())
+	keptAs[cp] = keptAs[vol]
 	restore(t, next, cp, Restored{Archives: 1})
 	if !isGone(filepath.Join(next, "tmp/gone")) || isGone(filepath.Join(next, "tmp/stays")) {
 		t.Error("the first archive came back, or the second did not")
@@ -444,12 +457,13 @@ func TestAnArchiveThatCannotBePutBackIsSetAside(t *testing.T) {
 	fakeTar(t, vol, "exit 0", "") // it says it worked, and wrote nothing
 	other := filepath.Join(t.TempDir(), "kept")
 	must(t, exec.Command("cp", "-a", vol, other).Run())
+	keptAs[other] = keptAs[vol]
 	restore(t, t.TempDir(), other, Restored{Aside: 1})
 	t.Setenv("PATH", path)
 
 	fakeTar(t, vol, "kill -9 $PPID; exit 1", "")
 	for range 3 {
-		cmd := RestoreCommand(place(t, next, vol))
+		cmd := putBack(t, next, vol)
 		if out, err := exec.Command(cmd[0], cmd[1:]...).Output(); err == nil {
 			t.Fatalf("control: the restore ended: %s", out)
 		}
@@ -468,10 +482,10 @@ func TestOneRestoreAtATime(t *testing.T) {
 	defer lock.Close()
 	must(t, syscall.Flock(int(lock.Fd()), syscall.LOCK_EX))
 	next := t.TempDir()
-	if r, err := ReadRestored(run(t, RestoreCommand(place(t, next, vol)))); err == nil {
+	if r, err := ReadRestored(run(t, putBack(t, next, vol))); err == nil {
 		t.Errorf("two restores at once: %+v", r)
 	}
-	if _, _, err := keepWithin(t, root, vol, 1<<20, 10); err == nil {
+	if _, err := keepWithin(t, root, vol, 1<<20, 10); err == nil {
 		t.Error("a keep beside a restore")
 	}
 	if !isGone(filepath.Join(next, "tmp/f")) {
@@ -481,10 +495,17 @@ func TestOneRestoreAtATime(t *testing.T) {
 	restore(t, next, vol, Restored{Archives: 1})
 }
 
-// TestOnlyTheNewestArchiveGoesToTheRealPaths: a wake went on without A1, the
+// TestOnlyTheNamedArchiveGoesToTheRealPaths: a wake went on without A1, the
 // agent cloned the same path again and slept (A2). A2 is put back; A1, old
-// dates and all, is in a folder of its own, whole.
-func TestOnlyTheNewestArchiveGoesToTheRealPaths(t *testing.T) {
+// dates and all, is in a folder of its own, whole. Also when A2's node had an
+// older clock, which makes A1 the newer one by name.
+func TestOnlyTheNamedArchiveGoesToTheRealPaths(t *testing.T) {
+	for _, olderClock := range []bool{false, true} {
+		t.Run(fmt.Sprintf("an older clock %v", olderClock), func(t *testing.T) { namedArchive(t, olderClock) })
+	}
+}
+
+func namedArchive(t *testing.T, olderClock bool) {
 	past := time.Now().Add(-24 * time.Hour)
 	first, vol := world(t)
 	for p, text := range map[string]string{"tmp/r/f": "first", "tmp/r/.git/only-first": "x", "tmp/alone": "x"} {
@@ -504,6 +525,14 @@ func TestOnlyTheNewestArchiveGoesToTheRealPaths(t *testing.T) {
 	keep(t, second, vol)
 	if left := archives(t, vol); len(left) != 4 {
 		t.Fatalf("control: on the volume %v, want two archives", left)
+	}
+	if olderClock {
+		was, _, _ := strings.Cut(keptAs[vol], "-")
+		is := "5" + strings.TrimPrefix(keptAs[vol], was)
+		for _, end := range []string{".tar", ".names"} {
+			must(t, os.Rename(filepath.Join(vol, keptAs[vol]+end), filepath.Join(vol, is+end)))
+		}
+		keptAs[vol] = is
 	}
 
 	third := t.TempDir()
@@ -558,7 +587,7 @@ func TestALostAnswerIsGivenAgain(t *testing.T) {
 	keep(t, root, vol)
 	next := t.TempDir()
 	write(t, filepath.Join(next, "tmp/f"), "newer")
-	run(t, RestoreCommand(place(t, next, vol))) // lost
+	run(t, putBack(t, next, vol)) // lost
 	restore(t, next, vol, Restored{Archives: 1, Beside: 1})
 	restore(t, next, vol, Restored{})
 }
@@ -614,7 +643,7 @@ func TestACommandEndsItself(t *testing.T) {
 	for _, tc := range []struct {
 		cmd    []string
 		within time.Duration
-	}{{RestoreCommand(Place{}), RestoreTimeout}, {KeepCommand(Place{}, 1, 1), KeepTimeout}, {RecordedCommand(Place{}), RestoreTimeout}} {
+	}{{RestoreCommand(Place{}, "", 0), RestoreTimeout}, {KeepCommand(Place{}, 1, 1), KeepTimeout}, {RecordedCommand(Place{}), RestoreTimeout}} {
 		if tc.cmd[0] != "timeout" {
 			t.Fatalf("%q does not end itself", tc.cmd[0])
 		}
@@ -627,7 +656,7 @@ func TestACommandEndsItself(t *testing.T) {
 	keep(t, root, vol)
 	next := t.TempDir()
 	fakeTar(t, vol, "sleep 30; touch '"+next+"/late'", "")
-	cmd := RestoreCommand(place(t, next, vol))
+	cmd := putBack(t, next, vol)
 	cmd[3] = "1"
 	begun := time.Now()
 	if err := exec.Command(cmd[0], cmd[1:]...).Run(); err == nil || time.Since(begun) > 20*time.Second {
@@ -641,7 +670,7 @@ func TestACommandEndsItself(t *testing.T) {
 // TestWhatAContainerSaysIsPlain: a refusal's words and folder are the container's
 // to choose.
 func TestWhatAContainerSaysIsPlain(t *testing.T) {
-	_, _, err := Kept("refused\tno\x1b[31m\u202eway" + strings.Repeat("x", 500) + "\t1\t2\t/tmp/\x07a\n")
+	_, err := ReadKept("refused\tno\x1b[31m\u202eway" + strings.Repeat("x", 500) + "\t1\t2\t/tmp/\x07a\n")
 	var no *Refused
 	if !errors.As(err, &no) {
 		t.Fatal(err)
@@ -653,5 +682,139 @@ func TestWhatAContainerSaysIsPlain(t *testing.T) {
 	}
 	if _, err := ReadRestored("restored\t0\t0\t0\t../../etc\n"); err == nil {
 		t.Error("a folder of any name is taken")
+	}
+}
+
+// TestWithoutItsNameNothingGoesToTheRealPaths: no name, one that is not there,
+// or a container older than the start: each archive goes apart, whole.
+func TestWithoutItsNameNothingGoesToTheRealPaths(t *testing.T) {
+	for name, tc := range map[string]struct {
+		name string
+		age  time.Duration
+		own  bool // the archive's own name
+		want bool
+	}{
+		"control":                        {own: true, age: 90 * time.Second, want: true},
+		"no name":                        {age: time.Hour},
+		"no such archive":                {name: "5-5x01234567", age: time.Hour},
+		"a container that ran all along": {own: true, age: 30 * time.Second},
+	} {
+		root, vol := world(t)
+		write(t, filepath.Join(root, "tmp/f"), "kept")
+		keep(t, root, vol)
+		a := keptAs[vol]
+		if tc.own {
+			tc.name = a
+		}
+		next := t.TempDir()
+		got, err := ReadRestored(run(t, RestoreCommand(place(t, next, vol), tc.name, tc.age)))
+		must(t, err)
+		if back := read(filepath.Join(next, "tmp/f")) == "kept"; back != tc.want {
+			t.Errorf("%s: at its real path %v, want %v", name, back, tc.want)
+		}
+		if apart := read(filepath.Join(vol, "older-"+a, "tmp/f")) == "kept"; apart == tc.want || apart != (len(got.Older) == 1) {
+			t.Errorf("%s: apart %v, and the answer is %+v", name, apart, got)
+		}
+	}
+}
+
+// TestACutOffRestoreTakesNoOtherForTheNamedOne: it ended once the named archive
+// was put back and before the older one was unpacked. The next try only does
+// that.
+func TestACutOffRestoreTakesNoOtherForTheNamedOne(t *testing.T) {
+	first, vol := world(t)
+	write(t, filepath.Join(first, "tmp/f"), "first")
+	keep(t, first, vol)
+	second := t.TempDir()
+	write(t, filepath.Join(second, "tmp/f"), "second")
+	keep(t, second, vol)
+	next := t.TempDir()
+	path := os.Getenv("PATH")
+	fakeTar(t, vol, `case "$*" in *.older*) kill -9 $PPID; exit 1;; esac`, "")
+	cmd := putBack(t, next, vol)
+	if out, err := exec.Command(cmd[0], cmd[1:]...).Output(); err == nil {
+		t.Fatalf("control: it was not cut off: %s", out)
+	}
+	t.Setenv("PATH", path)
+	past := time.Now().Add(-time.Hour)
+	write(t, filepath.Join(next, "tmp/f"), "worked on")
+	must(t, os.Chtimes(filepath.Join(next, "tmp/f"), past, past))
+	got, err := ReadRestored(run(t, cmd))
+	if err != nil || got.Archives != 1 || len(got.Older) != 1 {
+		t.Errorf("%+v %v, want one put back and one apart", got, err)
+	}
+	if text := read(filepath.Join(next, "tmp/f")); text != "worked on" {
+		t.Errorf("the file is %q, want it left as it is", text)
+	}
+}
+
+// TestAnArchiveStaysUntilItsRestoreIsRecorded: the container that got the files
+// ended before that; the next one gets them, and says so once.
+func TestAnArchiveStaysUntilItsRestoreIsRecorded(t *testing.T) {
+	root, vol := world(t)
+	write(t, filepath.Join(root, "tmp/f"), "kept")
+	keep(t, root, vol)
+	run(t, putBack(t, t.TempDir(), vol)) // a container that is gone
+	next := t.TempDir()
+	restore(t, next, vol, Restored{Archives: 1})
+	if read(filepath.Join(next, "tmp/f")) != "kept" {
+		t.Error("the files went with the container that was stopped")
+	}
+	if left := archives(t, vol); len(left) != 0 {
+		t.Errorf("recorded, on the volume: %v", left)
+	}
+}
+
+// TestWhatACutOffLeavesIsTidied: at the next keep, which carries none of it, and
+// at the next restore.
+func TestWhatACutOffLeavesIsTidied(t *testing.T) {
+	for _, what := range []string{"keep", "restore"} {
+		root, vol := world(t)
+		write(t, filepath.Join(root, "tmp/f"), "f")
+		junk := []string{filepath.Join(vol, ".tar"), filepath.Join(vol, ".older/x"), filepath.Join(root, "dev/shm/f.muster-new"),
+			filepath.Join(root, "tmp/.muster-restore/x")}
+		for _, p := range junk {
+			write(t, p, "half")
+		}
+		write(t, filepath.Join(vol, ".moving"), junk[2])
+		mine := filepath.Join(root, "tmp/mine.muster-new")
+		write(t, mine, "the agent's")
+		if what == "keep" {
+			if n := keep(t, root, vol); n != 2 {
+				t.Errorf("kept %d files, want the agent's 2", n)
+			}
+		} else {
+			restore(t, root, vol, Restored{})
+		}
+		for _, p := range junk {
+			if !isGone(p) {
+				t.Errorf("after a %s, %s is still there", what, p)
+			}
+		}
+		if isGone(mine) {
+			t.Error("the agent's own file is gone")
+		}
+	}
+}
+
+// TestARetryStartsNoProgramPerFile: a second try of many files is as quick as
+// the first.
+func TestARetryStartsNoProgramPerFile(t *testing.T) {
+	root, vol := world(t)
+	for i := range 300 {
+		write(t, filepath.Join(root, "tmp", strconv.Itoa(i)), "same")
+	}
+	keep(t, root, vol)
+	next := t.TempDir()
+	must(t, exec.Command("cp", "-a", root+"/tmp", next+"/tmp").Run())
+	bin := t.TempDir()
+	log := filepath.Join(bin, "log")
+	for _, p := range []string{"cmp", "cp", "mv"} {
+		must(t, os.WriteFile(filepath.Join(bin, p), []byte("#!/bin/sh\necho x >> '"+log+"'\n"), 0o700))
+	}
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	restore(t, next, vol, Restored{Archives: 1})
+	if n := strings.Count(read(log), "x"); n != 0 {
+		t.Errorf("%d programs were started for 300 files", n)
 	}
 }

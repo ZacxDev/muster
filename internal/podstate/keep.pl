@@ -8,7 +8,8 @@
 # changed meanwhile is a refusal with no archive, and the agent stays awake. An
 # older archive of this same container is then dropped, also when there is
 # nothing left to keep: it is of a sleep that was called off. One of an earlier
-# container stays, for a restore.
+# container stays, for a restore. Its answer names the archive: only muster, which
+# keeps that name, knows which one an agent's next container is to get.
 #
 # <name>.tar holds the files; <name>.names each file's time, size and path, and
 # each folder's mode. One keep or restore runs at a time (.lock), also when muster
@@ -26,7 +27,7 @@ my ($up, $me) = born($proc);
 my ($boot) = slurp("$proc/stat") =~ /^btime (\d+)/m; my $hz = 0 + (qx(getconf CLK_TCK) || 0);
 refuse("the container's start is unknown") unless $me && $boot && $hz;
 my $since = int($boot + $up / $hz) - 2;
-system('rm', '-rf', stage($root));
+tidy($root, $dir);
 chdir $root or refuse('no files to look at');
 sub holds_git {
 	my @q = ($_[0]);
@@ -72,7 +73,7 @@ while (defined(my $d = pop @q)) {
 my $big = (sort { $in{$b} <=> $in{$a} || $a cmp $b } keys %in)[0]; $big = '' unless defined $big; $big =~ s/^\.//; $big =~ s/[\t\n]/?/g;
 refuse('too much to keep', $count, $bytes, $big) if $count > $most || $bytes > $max;
 sub drop { my ($but) = @_; for (@{names($dir) || []}) { unlink "$dir/$_" if /\A(\d+-\Q$me\E)\.(?:tar|names|tries)\z/ && $1 ne $but } }
-if (!$count) { drop(''); print "kept\t0\t0\n"; exit 0 }
+if (!$count) { drop(''); print "kept\t0\t0\t\n"; exit 0 }
 my $free = (split ' ', (split /\n/, qx(df -Pk '$dir'))[1] || '')[3];
 refuse('no room on its disk', $count, $bytes, $big) unless $free && $free > $bytes / 1024 + $count * 2 + $spare;
 put("$dir/.files", map { "$_->[2]\0" } @files)
@@ -84,4 +85,4 @@ system('sync', map { "$dir/$_" } qw(.tar .names));
 my $name = time . "-$me";
 rename("$dir/.names", "$dir/$name.names") && rename("$dir/.tar", "$dir/$name.tar") or refuse('the archive could not be named');
 unlink "$dir/.files"; drop($name);
-print "kept\t$count\t$bytes\n";
+print "kept\t$count\t$bytes\t$name\n";

@@ -3,7 +3,10 @@ package agents
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 )
 
 // AN IDLE AGENT SLEEPS (migration 0274; internal/api agent_sleep.go and
@@ -51,9 +54,9 @@ type SleepStore interface {
 	// what the sleep kept (kept_at). Written around their Stop
 	// (internal/api stopByPerson).
 	MarkStopped(ctx context.Context, id int64) error
-	// MarkKept: agent id's files outside its volume are on it, and its next
-	// start puts them back.
-	MarkKept(ctx context.Context, id int64) error
+	// MarkKept: agent id's files outside its volume are in archive name on it
+	// ("" when it had none), and its next start puts them back.
+	MarkKept(ctx context.Context, id int64, name string) error
 	// NoteMessage is the message fence: it stamps a message in chat session of
 	// agent id now and reports true, or — the agent sleeps, is going to sleep,
 	// is being woken, or that chat has an older message still waiting — changes
@@ -87,9 +90,9 @@ type SleepStore interface {
 	// its note is written.
 	NoteAwakeTold(ctx context.Context, id int64) error
 	NoteUnkeptTold(ctx context.Context, id int64) error
-	// BeginRestore is when the first try of this start to put agent id's files
-	// back began: now, unless one did already.
-	BeginRestore(ctx context.Context, id int64) (time.Time, error)
+	// BeginRestore is what agent id's start has to put back; false for nothing:
+	// it was not started, or that is over.
+	BeginRestore(ctx context.Context, id int64) (Restore, bool, error)
 	// NoteKeep records a try to keep agent id's files: whether its container
 	// answered. It returns how many in a row it did not.
 	NoteKeep(ctx context.Context, id int64, answered bool) (fails int, err error)
@@ -112,6 +115,15 @@ type SleepStore interface {
 }
 
 var _ SleepStore = (*PGStore)(nil)
+
+// Restore is what a start puts back.
+type Restore struct {
+	// Name is the archive for the real paths, "" for none.
+	Name string
+	// Started is how long ago the start was, Trying how long ago the first try
+	// to put it back; both by the database's clock.
+	Started, Trying time.Duration
+}
 
 // The kinds of a Waiting row.
 const (
@@ -215,8 +227,8 @@ func (s *PGStore) MarkStopped(ctx context.Context, id int64) error {
 	return err
 }
 
-func (s *PGStore) MarkKept(ctx context.Context, id int64) error {
-	_, err := s.pool.Exec(ctx, `UPDATE agents SET kept_at=now() WHERE id=$1`, id)
+func (s *PGStore) MarkKept(ctx context.Context, id int64, name string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE agents SET kept_at=now(), kept_name=$2 WHERE id=$1`, id, name)
 	return err
 }
 
@@ -256,9 +268,16 @@ func (s *PGStore) NoteUnkeptTold(ctx context.Context, id int64) error {
 	return err
 }
 
-func (s *PGStore) BeginRestore(ctx context.Context, id int64) (first time.Time, err error) {
-	err = s.pool.QueryRow(ctx, `UPDATE agents SET restore_since=COALESCE(restore_since, now()) WHERE id=$1 RETURNING restore_since`, id).Scan(&first)
-	return first, err
+func (s *PGStore) BeginRestore(ctx context.Context, id int64) (Restore, bool, error) {
+	var name string
+	var started, trying float64
+	err := s.pool.QueryRow(ctx, `UPDATE agents SET restore_since=COALESCE(restore_since, now()) WHERE id=$1 AND restore_at IS NOT NULL
+		RETURNING kept_name, extract(epoch FROM now()-restore_at)::float8, extract(epoch FROM now()-restore_since)::float8`, id).Scan(&name, &started, &trying)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Restore{}, false, nil
+	}
+	seconds := func(f float64) time.Duration { return time.Duration(f * float64(time.Second)) }
+	return Restore{Name: name, Started: seconds(started), Trying: seconds(trying)}, err == nil, err
 }
 
 func (s *PGStore) NoteKeep(ctx context.Context, id int64, answered bool) (fails int, err error) {
@@ -284,7 +303,9 @@ func (s *PGStore) NoteWakeTry(ctx context.Context, id int64) error {
 }
 
 func (s *PGStore) EndWake(ctx context.Context, id int64) error {
-	_, err := s.pool.Exec(ctx, `UPDATE agents SET wake_wanted_at=NULL, wake_tried_at=NULL, wake_tries=0, wake_failed_at=NULL, kept_at=NULL, restore_since=NULL WHERE id=$1`, id)
+	_, err := s.pool.Exec(ctx, `UPDATE agents SET wake_wanted_at=NULL, wake_tried_at=NULL, wake_tries=0, wake_failed_at=NULL,
+		kept_at=CASE WHEN restore_at IS NULL THEN kept_at END, kept_name=CASE WHEN restore_at IS NULL THEN kept_name ELSE '' END,
+		restore_at=NULL, restore_since=NULL WHERE id=$1`, id)
 	return err
 }
 

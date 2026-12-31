@@ -828,10 +828,12 @@ deletes the archive.
   `.kept`. The chat says so.
 - **No file is ever half there.** The archive is unpacked aside, and each file
   moved into place whole.
-- **Only the newest archive goes back to its places,** and never into the
-  container that made it, whose files are live. One left from an earlier wake is
-  unpacked into a folder of its own, `/data/muster-kept/older-…`, mixed with
-  nothing, and the chat says where. muster never deletes that folder.
+- **Only the archive of the last sleep goes back to its places,** by the name
+  muster stored for it (`agents.kept_name`), and only into a container made by a
+  start. An agent that kept running has live files: nothing is put back. Any
+  other archive, whatever its date, is unpacked into a folder of its own,
+  `/data/muster-kept/older-…`, mixed with nothing, and the chat says where.
+  muster never deletes that folder.
 - The archive is on the agent's own volume, readable by the agent alone, and no
   file's name or content is logged.
 - If an archive cannot be put back whole, what can be is, the archive stays in

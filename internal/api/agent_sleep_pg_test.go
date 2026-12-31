@@ -147,18 +147,18 @@ func (p *sleepProv) PendingTimer(_ context.Context, a agents.Agent) (at string, 
 	return at, nil
 }
 
-func (p *sleepProv) KeepOutside(_ context.Context, a agents.Agent) (files, size int64, err error) {
+func (p *sleepProv) KeepOutside(_ context.Context, a agents.Agent) (k podstate.Kept, err error) {
 	p.in(a.ID, func(f *podFake) {
 		f.asked++
 		if f.real != nil {
-			files, size, err = f.real.keep()
+			k, err = f.real.keep()
 			return
 		}
 		if err = f.keepErr; err == nil && f.outside != "" {
-			f.kept, files, size = append(f.kept, f.outside), 1, int64(len(f.outside))
+			f.kept, k = append(f.kept, f.outside), podstate.Kept{Files: 1, Bytes: int64(len(f.outside)), Name: "1-1x00000001"}
 		}
 	})
-	return files, size, err
+	return k, err
 }
 
 func (p *sleepProv) RestoreRecorded(_ context.Context, a agents.Agent) (err error) {
@@ -171,16 +171,19 @@ func (p *sleepProv) RestoreRecorded(_ context.Context, a agents.Agent) (err erro
 	return err
 }
 
-func (p *sleepProv) RestoreOutside(_ context.Context, a agents.Agent) (n podstate.Restored, err error) {
+func (p *sleepProv) RestoreOutside(_ context.Context, a agents.Agent, name string, age time.Duration) (n podstate.Restored, err error) {
 	p.in(a.ID, func(f *podFake) {
 		if f.real != nil {
-			n, err = f.real.restore()
+			n, err = f.real.restore(name, age)
 			return
 		}
 		if err = f.restoreErr; err == nil {
 			n = f.restored
 			if f.recorded {
 				n = podstate.Restored{}
+			}
+			if name == "" {
+				return // muster names what goes back
 			}
 			for _, k := range f.kept {
 				f.outside = k
