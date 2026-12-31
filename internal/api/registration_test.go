@@ -107,6 +107,7 @@ func fullyWiredServer(t *testing.T) *Server {
 		ModelCatalog:    stubModelCatalog{},
 		Outcomes:        agentoutcome.NewPG(nil),
 		AgentWatchdog:   agentoutcome.Thresholds{NoReply: time.Minute, Silent: time.Hour},
+		AgentSleep:      DefaultAgentSleepAfter,
 		PublicURL:       "http://example.test",
 		DatabaseSource:  "DATABASE_URL",
 		PagesPublicURL:  "https://pages.example.test",

@@ -36,8 +36,8 @@ func TestTheManageRuleAdmitsAManagerOnly(t *testing.T) {
 			manage = append(manage, pattern)
 		}
 	}
-	if len(manage) != 4 {
-		t.Fatalf("fixture: %d routes carry teamAgentManage (%v); want the 4 lifecycle routes", len(manage), manage)
+	if len(manage) != 5 {
+		t.Fatalf("fixture: %d routes carry teamAgentManage (%v); want the 5 lifecycle routes (Wake is one)", len(manage), manage)
 	}
 	gate := func(pattern string, ctx context.Context) (bool, *httptest.ResponseRecorder) {
 		r := httptest.NewRequest("POST", "/", nil).WithContext(ctx)

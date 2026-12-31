@@ -3629,8 +3629,8 @@ daily-cap refusals included) — carries the current `budget`, as does
   answers `{"waiting": true, "budget": {…}, "slots_card": <ask id>, "next": …}`:
   the start is kept and made by itself when a slot frees, and an auto-start is
   kept the same way. The other doors (a held dispatch's request and approval, a
-  succession) are refused and told to try again. `chief_slots_card {}` makes
-  room too and answers `{"free", "raised", "budget"}`; it shows you the card
+  succession) are refused and told to try again. `chief_slots_card {}` stops
+  nothing: it answers `{"free", "idle", "raised", "budget"}`, and shows you the card
   ([attention.md](attention.md#the-chiefs-slots-card)) only when every slot is
   working. Neither stops anything: only your tap does. Each agent the card
   lists that is stopped (from the card, its page, by its task completing, from

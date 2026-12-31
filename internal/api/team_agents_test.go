@@ -343,7 +343,7 @@ func TestEveryAgentRouteHasATeamRule(t *testing.T) {
 //     principal IS that team.
 var agentsListCallers = map[string]string{
 	"Server.AgentSleepPass":         "machine: the idle-agent sweep, System; each agent is stopped as its owner (reapPrincipal)",
-	"Server.makeRoom":               "own: listed as the budget's owner, and only its agents that hold one of its slots",
+	"Server.idleHolders":            "own: listed as the budget's owner, and only its agents that hold one of its slots",
 	"Server.resolveOwnChief":        "own: resolveChief(ownedBy(list, requestOwner(ctx))); chiefAgent's and turnChief's one read",
 	"Server.chiefOnFor":             "own: chiefOn reads ownedBy(list, owner)",
 	"Server.accountChiefSection":    "own: chiefToggleAvailable / primaryChief over ownedBy(list, owner)",

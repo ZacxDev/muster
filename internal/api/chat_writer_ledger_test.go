@@ -64,6 +64,11 @@ func TestEveryChatWriterIsClassified(t *testing.T) {
 		// The one owner-typed writer, and its replies.
 		`internal/api/agents.go (*Server).runEnteredTurn → AddChatMessage(role "user", TypedBy typedBy)`: chatOwnerTyped,
 		`internal/api/agents.go (*Server).runEnteredTurn → literal TypedBy: typedBy`:                     chatOwnerTyped,
+		// The same line, kept for an agent that sleeps (agent_wake.go): its turn,
+		// once the agent is up, stores no second row. typedBy is the chat doors'
+		// ownerTypedBy, notTyped from a forward and the machine route.
+		`internal/api/agent_wake.go (*Server).holdForWake → AddChatMessage(role "user", TypedBy typedBy)`: chatOwnerTyped,
+		`internal/api/agent_wake.go (*Server).holdForWake → literal TypedBy: typedBy`:                     chatOwnerTyped,
 		// A turn's parts (its replies and tool rows): persistTurn's, and an
 		// officer chat lane's (officer_chat.go Turn), through one writer.
 		`internal/api/agents.go (*Server).storeTurnParts → AddChatMessage(role "assistant", TypedBy -)`: chatReply,
@@ -163,14 +168,14 @@ func TestEveryChatWriterIsClassified(t *testing.T) {
 		}
 	}
 	// Positive control on the scanner: it reached several packages and found
-	// the one setter.
+	// the two setters (a line sent, and one kept for a sleeping agent).
 	setters := 0
 	for _, g := range got {
 		if strings.Contains(g, "TypedBy typedBy") {
 			setters++
 		}
 	}
-	if len(got) < 15 || setters != 1 {
+	if len(got) < 15 || setters != 2 {
 		t.Fatalf("scanner found %d sites and %d setters; it is not reading the module", len(got), setters)
 	}
 }

@@ -238,6 +238,19 @@ func TestEveryBroadcastCallSiteIsClassified(t *testing.T) {
 		// A row's Stop on the chief's slots card (chief_slots_card.go): ag is
 		// the agent row read as the reader, listed on their own card.
 		"(*Server).handleChiefSlotsStop → agentChangedFor(ag.OwnerID)",
+		// An agent put to sleep, woken, or given up on (agent_sleep.go,
+		// agent_wake.go): a is the agent row the sweep read, or the one the
+		// sender was shown; the event goes to its owner.
+		"(*Server).putToSleep → agentChangedFor(a.OwnerID)",
+		"(*Server).finishInterruptedSleep → agentChangedFor(a.OwnerID)",
+		"(*Server).wantWake → agentChangedFor(a.OwnerID)",
+		"(*Server).wakeStep → agentChangedFor(a.OwnerID)",
+		"(*Server).startWake → agentChangedFor(a.OwnerID)",
+		"(*Server).sleepAgain → agentChangedFor(a.OwnerID)",
+		"(*Server).giveUpWake → agentChangedFor(a.OwnerID)",
+		// A message kept for a sleeping agent: its chat has a new row.
+		"(*Server).holdForWake → broadcastTo(a.OwnerID)",
+		"(*Server).handleAgentWS → broadcast(ctx)",
 		// The Account page's chief switch (chief_toggle.go): owner is the
 		// request's own principal, whose switch and chief it is.
 		"(*Server).handleAccountChief → agentChangedFor(owner)",

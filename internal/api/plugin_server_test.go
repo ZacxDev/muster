@@ -418,8 +418,10 @@ func TestAServerAppReachesNoAutostart(t *testing.T) {
 			}
 		}
 	})
-	if got := setOf(callers); strings.Join(got, ",") != "internal/api Server.handlePluginTask" {
-		t.Errorf("callers of autostartPluginTask: %v; want handlePluginTask alone", got)
+	if got := setOf(callers); strings.Join(got, ",") != "internal/api Server.handlePluginTask,internal/api Server.retryAutostart" {
+		// retryAutostart makes again a start handlePluginTask made and that
+		// waited for a slot: only autostartPluginTask itself queues one.
+		t.Errorf("callers of autostartPluginTask: %v; want handlePluginTask, and the retry of a start it queued", got)
 	}
 	if serverReturn == token.NoPos || autostart == token.NoPos || serverReturn > autostart {
 		t.Errorf("handlePluginTask: the server-app branch (%v) must come before the auto-start call (%v)", serverReturn, autostart)

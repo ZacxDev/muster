@@ -300,7 +300,7 @@ func TestAStopKeepsTheSlotsCardOpenAndMarksTheRow(t *testing.T) {
 			t.Errorf("row %d (agent %d, running) lost its Stop:\n%s", i, f.started[i].ID, row)
 		}
 	}
-	if !strings.Contains(html, "Chief&#39;s slots: "+capWords(1)+" live") {
+	if !strings.Contains(html, "Your agents: "+capWords(1)+" working") {
 		t.Errorf("the headline is not the live count after the Stop:\n%s", html)
 	}
 	if ns := f.slotsNotes(t); len(ns) != 1 || !strings.Contains(ns[0], "id "+strconv.FormatInt(victim.ID, 10)+") from the slots card") ||

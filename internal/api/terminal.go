@@ -143,7 +143,8 @@ func (s *Server) handleAgentTerminalPage(w http.ResponseWriter, r *http.Request)
 	switch {
 	case s.ext.Gateway == nil:
 		c.Disabled = "This build has no agent gateway wired, so a message cannot be delivered."
-	case !s.takesMessages(r.Context(), a):
+	case !a.AwaitsWake() && !agentCanBeSent(s.liveStatus(r.Context(), a)):
+		// (One that sleeps takes the message, and wakes for it.)
 		c.Disabled = AgentNotRunningNotice
 	}
 	v.Composer = &c

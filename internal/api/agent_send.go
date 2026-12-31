@@ -200,6 +200,9 @@ func (s *Server) takesMessages(ctx context.Context, a agents.Agent) bool {
 	if a.AwaitsWake() || agentCanBeSent(s.liveStatus(ctx, a)) {
 		return true
 	}
+	if s.sleepStore() == nil {
+		return false
+	}
 	now, err := s.ext.Agents.Get(ctx, a.ID)
 	return err == nil && now.AwaitsWake()
 }

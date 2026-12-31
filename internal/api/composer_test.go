@@ -121,7 +121,8 @@ func TestANoticeIsACodeThePageTranslatesNeverTextFromTheLink(t *testing.T) {
 	// Every code has a sentence, and exactly these are good news: a message
 	// sent, queued (send_queue.go), a queued one cancelled, or a finished one
 	// deleted; a queued one opened for editing, its edit saved, or its edit
-	// cancelled (send_queue_edit.go).
+	// cancelled (send_queue_edit.go); one kept for an agent that is waking
+	// (agent_wake.go).
 	var good []string
 	for code, n := range composerNotices {
 		if strings.TrimSpace(n.text) == "" {
@@ -132,7 +133,7 @@ func TestANoticeIsACodeThePageTranslatesNeverTextFromTheLink(t *testing.T) {
 		}
 	}
 	sort.Strings(good)
-	if want := []string{noticeCancelled, noticeDeleted, noticeEditCancelled, noticeEdited, noticeEditing, noticeQueued, noticeSent}; !slices.Equal(good, want) {
+	if want := []string{noticeCancelled, noticeDeleted, noticeEditCancelled, noticeEdited, noticeEditing, noticeQueued, noticeSent, noticeWaking}; !slices.Equal(good, want) {
 		t.Errorf("the notices marked as good news are %q; want exactly %q", good, want)
 	}
 }

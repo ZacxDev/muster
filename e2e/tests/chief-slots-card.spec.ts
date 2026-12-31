@@ -116,7 +116,7 @@ for (const [label, viewport] of sizes) {
     });
 
     test('a sleeping agent says so, and wakes from its page', async ({ page }) => {
-      const a = JSON.parse(fix('asleep', '1', prefix)) as { id: number; name: string };
+      const a = JSON.parse(fix('asleep', '1', `${prefix}-${label}`)) as { id: number; name: string };
       await signIn(page, origin);
       await page.goto(origin + '/agents/' + a.name);
       await expect(page.locator('#agent-strip [data-agent-sleep]')).toHaveText('Asleep');

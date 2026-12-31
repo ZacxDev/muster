@@ -869,6 +869,18 @@ func TestTheSlotsCardIsNotRaisedWithRoom(t *testing.T) {
 	if c := f.cards(t); len(c) != 0 {
 		t.Fatalf("a card was raised at 2 of %d: %q", plugins.MaxChiefLiveAgents, c[0].Question)
 	}
+	// Nor with every slot taken and some of them idle, which it leaves alone.
+	var idle agents.Agent
+	for range plugins.MaxChiefLiveAgents - 2 {
+		idle = f.slot(t, 10*time.Minute)
+	}
+	if out := f.call(f.chief, chiefSlotsCardTool, map[string]any{}); !strings.Contains(out, `"raised":false`) || len(f.cards(t)) != 0 {
+		t.Fatalf("with idle agents to make room the tool answered %s and the owner has %d cards", out, len(f.cards(t)))
+	}
+	if a := f.get(t, idle.ID); a.AsleepAt != nil {
+		t.Fatal("the chief's tool put an agent to sleep")
+	}
+	f.exec(t, `UPDATE agents SET status='stopped' WHERE id=$1`, idle.ID)
 	if _, _, err := f.srv.raiseChiefSlotsCard(f.asOwner, *f.srv.chiefBudgetNow(f.asOwner)); !errors.Is(err, errSlotsFree) {
 		t.Fatalf("raising the card itself with room: %v, want errSlotsFree", err)
 	}
@@ -935,6 +947,11 @@ func TestTheWakeButton(t *testing.T) {
 	stopped := f.agent(t, time.Hour, nil, "status='stopped'")
 	if code := press(f.asOwner, stopped); code != http.StatusConflict {
 		t.Errorf("Wake on an agent a person stopped: HTTP %d, want 409", code)
+	}
+	// The store refuses it too: a person's Stop between the button's read and
+	// its write stands.
+	if ok, err := f.store.WantWake(f.asOwner, stopped.ID); err != nil || ok {
+		t.Errorf("an agent a person stopped can be asked to wake: %v %v", ok, err)
 	}
 	a := f.agent(t, 3*time.Hour, nil, "")
 	f.srv.putToSleep(f.sys, a, "test")

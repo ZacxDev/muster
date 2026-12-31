@@ -165,7 +165,7 @@ func (s *Server) AgentSleepPass(ctx context.Context) int {
 		s.logger.Printf("agent-sleep: list agents: %v", err)
 		return 0
 	}
-	idle := s.idleAgents(ctx, list, func(a agents.Agent, idle time.Duration) bool {
+	idle := s.idleAgents(ctx, list, agents.ProvisionedOnly(list), func(a agents.Agent, idle time.Duration) bool {
 		return idle >= agentSleepQuiet && idle >= s.sleepsAfter(ctx, a, idle)
 	})
 	slept := 0
@@ -186,12 +186,13 @@ type idleAgent struct {
 	idle time.Duration
 }
 
-// idleAgents is list's sleepable agents that due accepts, longest idle first.
-// list must hold every agent of each owner in it: the chief is told from it.
-func (s *Server) idleAgents(ctx context.Context, list []agents.Agent, due func(agents.Agent, time.Duration) bool) []idleAgent {
-	kept := s.deleteProtection(list) // the chief and the officers' instances
+// idleAgents is the sleepable agents of rows that due accepts, longest idle
+// first. all is every agent of each owner in rows, a host's rows included: the
+// chief is told from it.
+func (s *Server) idleAgents(ctx context.Context, all, rows []agents.Agent, due func(agents.Agent, time.Duration) bool) []idleAgent {
+	kept := s.deleteProtection(all) // the chief and the officers' instances
 	var may []agents.Agent
-	for _, a := range agents.ProvisionedOnly(list) {
+	for _, a := range rows {
 		if sleepable(a) && !kept(a) && s.officerKeyOf(a) == "" {
 			may = append(may, a)
 		}
@@ -456,23 +457,31 @@ func (s *Server) finishInterruptedSleep(ctx context.Context, st agents.SleepStor
 	s.nudgeWake()
 }
 
-// makeRoom frees one slot of full budget b by putting the longest-idle agent
-// that holds one to sleep, before its time, and reports whether it did. owner
-// is whose budget it is.
-func (s *Server) makeRoom(ctx context.Context, owner int64, b *plugins.ChiefBudget) bool {
+// idleHolders is owner's agents that hold one of b's slots and may be put to
+// sleep to make room, longest idle first, before anything is asked of them; and
+// the context that acts as owner.
+func (s *Server) idleHolders(ctx context.Context, owner int64, b *plugins.ChiefBudget) (context.Context, []idleAgent) {
 	if b == nil || owner <= 0 || !s.ext.AgentSleep.On() || s.sleepStore() == nil {
-		return false
+		return ctx, nil
 	}
 	octx := s.reapPrincipal(context.WithoutCancel(ctx), owner)
 	list, err := s.ext.Agents.List(octx)
 	if err != nil {
 		s.logger.Printf("agent-sleep: make room for user %d: list agents: %v", owner, err)
-		return false
+		return octx, nil
 	}
 	held := recordedSlots(*b)
-	for _, c := range s.idleAgents(octx, list, func(a agents.Agent, idle time.Duration) bool {
+	return octx, s.idleAgents(octx, list, agents.ProvisionedOnly(list), func(a agents.Agent, idle time.Duration) bool {
 		return idle >= agentSleepQuiet && a.OwnerID == owner && slices.Contains(held, a.ID)
-	}) {
+	})
+}
+
+// makeRoom frees one slot of full budget b by putting the longest-idle agent
+// that holds one to sleep, before its time, and reports whether it did. owner
+// is whose budget it is.
+func (s *Server) makeRoom(ctx context.Context, owner int64, b *plugins.ChiefBudget) bool {
+	octx, idle := s.idleHolders(ctx, owner, b)
+	for _, c := range idle {
 		if s.putToSleep(octx, c.a, "a slot was needed; it was idle for "+c.idle.Round(time.Second).String()) {
 			return true
 		}

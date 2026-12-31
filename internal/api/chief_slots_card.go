@@ -108,9 +108,9 @@ const (
 // The chief's words: its refusal points at the card, and a stop tells it.
 const (
 	chiefSlotsToolDescription = "Ask whether you can start another agent now. You rarely need it: agent_dispatch finds room by itself. " +
-		"muster puts agents to sleep when they are idle, and when every slot is taken it puts the longest-idle one to sleep at once. This " +
-		"does the same and answers with free, how many agents you can start now, and your budget. Only when every slot is truly working " +
-		"does it show your owner one card saying so (slots_card, its ask id; raised is false when it was already open): the next start " +
+		"muster puts agents to sleep when they are idle, and when a start finds every slot taken it puts the longest-idle one to sleep. " +
+		"This answers with free (and idle: slots a start can take that way) and your budget, and stops nothing. Only when every slot is " +
+		"truly working does it show your owner one card saying so (slots_card, its ask id; raised is false when it was already open): the next start " +
 		"waits and goes ahead by itself, and your owner has nothing to do. Never tell your owner their slots are nearly full, and never " +
 		"ask them to stop an agent. You cannot stop one yourself."
 	successionLiveCap = "all your agents are working right now; try again when one of them has finished"
@@ -234,19 +234,26 @@ func (s *Server) liveCapRefusal(_ context.Context, msg string, b *plugins.ChiefB
 }
 
 // toolChiefSlotsCard is chief_slots_card, for the chief's owner (ctx's
-// principal): room is made when there is none, the answer says what is free,
-// and the card is raised only when every slot is working.
+// principal): the answer says what is free, and the card is raised only when
+// every slot is taken and no agent that holds one is idle. 🔴 It puts nothing to
+// sleep itself: the chief has no tool that stops an agent, and the start it is
+// about to make finds the room.
 func (s *Server) toolChiefSlotsCard(ctx context.Context) string {
 	if !chiefDispatchOn(s.ext) || !s.chiefSlotsOn() {
 		return toolErr("%s", chiefDispatchOffText)
 	}
-	b := s.roomNow(ctx)
+	b := s.chiefBudgetNow(ctx)
 	if b == nil {
 		return toolErr("your budget could not be read now; call again")
 	}
 	if !b.LiveFull() {
 		return toolJSON(map[string]any{"raised": false, "free": b.LiveCap - b.Live, "budget": b,
 			"next": "There is room: start the agent. Nothing was shown to your owner."})
+	}
+	if _, idle := s.idleHolders(ctx, requestOwner(ctx), b); len(idle) > 0 {
+		return toolJSON(map[string]any{"raised": false, "free": 0, "idle": len(idle), "budget": b,
+			"next": "Every slot is taken, but an agent holding one is idle: start the agent, and muster puts the idle one to sleep to make " +
+				"room. Nothing was shown to your owner."})
 	}
 	a, created, err := s.raiseChiefSlotsCard(ctx, *b)
 	if err != nil {
