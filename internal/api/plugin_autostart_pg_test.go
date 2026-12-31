@@ -262,15 +262,43 @@ func TestAnAutostartedTaskCannotChooseItsTargetOrRepo(t *testing.T) {
 
 // --- 3. a full budget falls back to the ask -----------------------------------
 
-// TestAFullBudgetFallsBackToTheAsk: with the chief's live cap full, a new task
+// TestAFullLiveCapKeepsTheAutostartWaiting: with every slot working, a new task
+// of an opted-in plugin starts nothing and asks its owner nothing: the start is
+// kept, and made — once — when an agent frees its slot.
+func TestAFullLiveCapKeepsTheAutostartWaiting(t *testing.T) {
+	a := newAutostartFixture(t)
+	tok, _ := a.optedIn(t, "example-waits", 10)
+	var first agents.Agent
+	for i := 0; i < plugins.MaxChiefLiveAgents; i++ {
+		first = a.liveChiefAgent(t, "awaits"+strconv.Itoa(i))
+	}
+	id := a.file(t, tok, "One too many", "every slot is working")
+	if on := a.agentsOn(t, id); len(on) != 0 {
+		t.Fatalf("with every slot working it auto-started %+v", on)
+	}
+	if s, asks := a.skips(t, id), a.asksOn(t, id); len(s) != 0 || len(asks) != 0 {
+		t.Fatalf("a start that waits was skipped (%q) or asked about (%+v)", s, asks)
+	}
+	sys := authz.System(context.Background())
+	if _, err := a.pool.Exec(sys, `UPDATE agents SET status='stopped' WHERE id=$1`, first.ID); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		a.srv.AgentWakePass(sys)
+		a.srv.WaitForWakeDeliveries()
+	}
+	if on := a.agentsOn(t, id); len(on) != 1 {
+		t.Fatalf("after a slot was freed the task has %d agents, want 1", len(on))
+	}
+}
+
+// TestAFullBudgetFallsBackToTheAsk: with the chief's day used up, a new task
 // of an opted-in plugin starts nothing, records why, comments it, and is put in
 // front of the owner as today (task_route_attention's "needs you" ask).
 func TestAFullBudgetFallsBackToTheAsk(t *testing.T) {
 	a := newAutostartFixture(t)
 	tok, _ := a.optedIn(t, "example-budget", 10)
-	for i := 0; i < plugins.MaxChiefLiveAgents; i++ {
-		a.liveChiefAgent(t, "abud"+strconv.Itoa(i))
-	}
+	a.finishedStarts(t, 900400, plugins.MaxChiefDispatchesPerDay)
 	if !a.budget(t).Full() {
 		t.Fatalf("control: the budget is not full: %+v", a.budget(t))
 	}

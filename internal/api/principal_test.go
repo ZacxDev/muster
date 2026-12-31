@@ -722,6 +722,8 @@ var routeVias = map[authz.Via][]string{
 		"POST /agents/{id}/sessions/{sid}/rename",
 		"POST /agents/{id}/start",
 		"POST /agents/{id}/stop",
+		"POST /agents/{id}/wake",
+		"POST /agents/waiting-starts/{id}/cancel",
 		"POST /chief/provision",
 		"POST /connectors",
 		"POST /connectors/{name}/rotate",

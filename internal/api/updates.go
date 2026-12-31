@@ -769,7 +769,12 @@ func (s *Server) updateOnHost(w http.ResponseWriter, r *http.Request, host, cli,
 	detail := map[string]any{"kind": "host", "target": t.String(), "purpose": "update", "from_version": s.version(), "to_version": latest,
 		"deploy": s.deployMode, "repo": "", "update_run": run.ID}
 	row := plugins.HostDispatchNew{Host: host, Runtime: cli}
-	_, hd, err := st.ReserveHostDispatch(ctx, object, detail, nil, row)
+	var hd plugins.HostDispatch
+	err = s.withRoom(ctx, owner, func() (*plugins.ChiefBudget, error) {
+		res, got, err := st.ReserveHostDispatch(ctx, object, detail, nil, row)
+		hd = got
+		return res.Budget, err
+	})
 	if err != nil {
 		s.endUpdate(ctx, run.ID, "not started")
 		if errors.Is(err, plugins.ErrChiefLiveCap) || errors.Is(err, plugins.ErrChiefDailyCap) {

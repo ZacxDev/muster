@@ -151,6 +151,7 @@ func writeEveryOwnedTable(ctx context.Context, pool *pgxpool.Pool, tag string) e
 		{`INSERT INTO lander_reviews (change_id, vendor, head_sha, queued_at) VALUES ($1, 'codex', repeat('b', 40), now())`, func() []any { return []any{landerChange} }, nil},
 		{`INSERT INTO lander_events (kind, key, at) VALUES ('mode', $1, now())`, func() []any { return []any{"mode:" + tag} }, nil},
 		{`INSERT INTO officer_auto_restarts (officer, day, instance, restarts) VALUES ('draft:example-' || lower($1), current_date, 'officer-example-1', 1)`, func() []any { return []any{tag} }, nil},
+		{`INSERT INTO agent_wake_queue (kind, agent_id, dedupe) VALUES ('dispatch', $1, 'start-' || lower($2))`, func() []any { return []any{agent, tag} }, nil},
 		{`INSERT INTO managed_sessions (session_key, mirror_host, mirror_session, prompt, gap_minutes, daily_limit, time_zone, authorized_at) VALUES ('sess-' || lower($1), 'host-a', 'main', 'keep going', 120, 6, 'UTC', now()) RETURNING id`, func() []any { return []any{tag} }, &managedSession},
 		{`INSERT INTO managed_rounds (managed_id, rev, run, streak_key, decision, outcome) VALUES ($1, 1, 1, 'since:1', 'wait', 'waited')`, func() []any { return []any{managedSession} }, nil},
 		{`INSERT INTO session_wakes (kind, page_id, response_count, mirror_host, mirror_session) VALUES ('page_responses', abs(hashtext($1))::bigint + 1, 1, 'host-a', 'sess-' || lower($1))`, func() []any { return []any{tag} }, nil},

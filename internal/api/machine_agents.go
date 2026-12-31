@@ -167,8 +167,11 @@ type agentJSON struct {
 	// UpdatedAt. The fallback keeps the field monotone in meaning ("newest thing we
 	// still know about"), never null, and never newer than reality.
 	LastActivityAt time.Time `json:"lastActivityAt"`
-	CreatedAt      time.Time `json:"createdAt"`
-	UpdatedAt      time.Time `json:"updatedAt"`
+	// Asleep: muster stopped it because it was idle; the next message to it
+	// starts it again. Its status is then "stopped".
+	Asleep    bool      `json:"asleep"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
 
 // newAgentJSON projects a stored agent plus its resolved last-transcript
@@ -198,6 +201,7 @@ func newAgentJSON(a agents.Agent, lastMsg time.Time) agentJSON {
 		UpdatedAt:       a.UpdatedAt,
 		// agents.LastActivity is the one definition; the sidebar sorts by it.
 		LastActivityAt: agents.LastActivity(a, lastMsg),
+		Asleep:         a.Asleep(),
 	}
 	if a.NoteID != nil {
 		id := *a.NoteID // copy: never alias the store's pointer into a response
@@ -694,6 +698,18 @@ func (s *Server) handleAPIAgentSendMessage(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		s.logger.Printf("agents: api message session for %q: %v", name, err)
 		s.writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "could not open a chat session for that agent"})
+		return
+	}
+	// An agent that sleeps is woken, and gets the message once it is up: 202,
+	// with no reply to wait for here (`muster agent messages` reads it).
+	switch held, err := s.holdForWake(ctx, a, sess, body.Message, notTyped); {
+	case err != nil:
+		s.logger.Printf("agents: keep an api message for %q while it wakes: %v", name, err)
+		s.writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "the message could not be kept; send it again"})
+		return
+	case held:
+		s.writeJSON(w, http.StatusAccepted, map[string]any{"agent": a.Name, "agentId": a.ID, "sessionId": sess.ID, "waking": true,
+			"reply": "", "message": AgentWakingNotice})
 		return
 	}
 	_, _ = s.ext.Agents.AddChatMessage(ctx, agents.ChatMessage{

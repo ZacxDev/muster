@@ -75,6 +75,7 @@ var featureLedgerExempt = map[string]string{
 	envTaskReapAfter:          "a housekeeping interval of the task board, which is always on",
 	envAgentReapStoppedAfter:  "a housekeeping interval; the dispatch entry is what makes agents exist at all",
 	envAgentsIdleAfter:        "a sidebar display threshold, on by default, announced on its own banner line",
+	envAgentSleepAfter:        "how long an agent is idle before it sleeps, on by default, announced on its own banner line",
 	envAgentStuckNoReply:      "an outcome-watchdog threshold, on whenever there is a database, announced on its own banner line",
 	envAgentStuckSilent:       "an outcome-watchdog threshold, on whenever there is a database, announced on its own banner line",
 	envAgentWatchdogInterval:  "the outcome watchdog's sweep interval, announced on its own banner line",

@@ -477,6 +477,8 @@ reads `GET /api/device/state` with its device credential and no signature
   phone proves it by unlocking its step-up key for these very words: a
   fingerprint or face, or the phone's PIN where the operator allows PIN keys
   (`MUSTER_ANDROID_ALLOW_PIN_KEYS`, off by default).
+  As in the browser, a message that had to wait for a sleeping chief to wake is
+  delivered without that: the chief then asks before it starts an agent.
 - **It answers none of the chief's questions**, as no line typed to the chief
   does. Each has its own signed answer.
 

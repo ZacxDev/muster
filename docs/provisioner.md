@@ -731,6 +731,161 @@ host and session are in muster's server log only.
 
 A task becoming `complete` **stops** (never destroys) the agent the chief started for it: see [plugins.md](plugins.md#completing-a-task-stops-the-chiefs-agent).
 
+### Sleeping agents
+
+An agent that has nothing left to do goes to **sleep** by itself: muster stops
+it, as **Stop** on its page does, and its slot and its pod are free. It wakes
+by itself when a message reaches it. Nobody has to manage it, and no push says
+so.
+
+**When.** Counted from its last sign of life (a turn, a tool, a message, an
+open terminal, its pod's work reports), with no model deciding anything:
+
+| How its work stands | Sleeps after |
+|---|---|
+| It said it finished, or its task is `complete` | 15 minutes |
+| It failed, or its status is `error` | 1 hour |
+| Anything else: waiting for you, no outcome | 2 hours |
+
+`MUSTER_AGENT_SLEEP_AFTER` changes the times or turns it off
+([configuration.md](configuration.md)). muster looks once a minute and puts at
+most three agents to sleep each time. When a start finds
+[every slot taken](chief.md), the longest-idle agent goes to
+sleep at once, whatever its time, if it has been quiet for 3 minutes. The start
+waits at most 15 seconds for that; if it takes longer, the start is kept and made
+when the slot is free.
+
+**Never:** the chief, an officer's instance, a
+[pool worker](jobs.md#worker-pools), a window on a host, or a **Standard**
+(gateway) agent, whose workspace does not outlive its pod unless the deployment
+asks for it and which cannot say whether it is busy. And never an agent that is
+doing anything, or that cannot be asked:
+
+- its first turn is still owed, a turn or a delivery is running, or a message
+  was just handed to it;
+- one of its programs (Claude Code, Codex, opencode) says it is anything but
+  idle: a turn, a background command, a permission prompt (`GET /v1/clis`);
+- a machine job is queued or running on it, or someone has its terminal open;
+- **a program it started still runs**: a build left with `nohup`, a dev server,
+  a shell. Every process in its container counts, except muster's own (`ccd`,
+  its tmux), the idle programs above and their `hq mcp` helper. When such a
+  leftover is all that has kept it awake for 24 hours, its chief is told, once,
+  which program that is. muster ends nothing;
+- **it set itself a timer**: a wake-up still to come, or a scheduled task
+  Claude Code still holds (for at most the 7 days it keeps one, or until it
+  said it cancelled that very task). Codex and
+  opencode have none;
+- its files outside its workspace cannot be kept (below);
+- its instance, its processes or its timers cannot be read. Unknown is awake.
+
+An agent that stayed awake is asked again a minute later at the earliest, or 15
+minutes later when its files could not be kept. A container that gives no answer
+about its files three times in a row is taken to refuse: its chief is told, and
+it is asked again 6 hours later, or once it worked.
+
+**What a Stop keeps, and what it loses.** Stop scales the agent's Deployment to
+zero and deletes nothing. Its volume, mounted at `/data`, stays:
+
+- its checkout, `/data/workspace/<repo>`, with every uncommitted and unpushed
+  change. A start finds the checkout there and does not clone again;
+- its conversations, `/data/claude`. Each starts again where it was
+  (`claude --resume`);
+- its chat, its task, its outcome and its name, which are in the database.
+
+Everything else in the container goes: running processes, `/tmp`, its home
+directory.
+
+**A sleep carries that over; your Stop does not.** Just before a sleep, muster
+archives every file the agent itself made or changed outside `/data` since its
+container started (`/tmp`, its home, any other place it can write) to
+`/data/muster-kept`, and reads the archive back against the files. The wake
+puts them back in the same places before any message reaches the agent, and
+deletes the archive.
+
+- At most **512 MB and 50,000 files**, in at most a minute, with 256 MB left
+  free on the volume. More than that, a file it cannot read, or an archive that
+  does not match: the agent stays awake, and makes no room when every slot is
+  taken. Its chief is told once, with the size and the folder that holds the
+  most. You are not told: slots are not yours to manage.
+- **Not carried:** only these, each by its exact name, so `/tmp/go-build-fix` is
+  kept. A folder in this list that holds a `.git` anywhere is kept too, and so is
+  a file or a link that has a folder's name (a link called `node_modules`).
+  - `/proc`, `/sys`, devices and sockets, and `/data`, which stays anyway;
+  - what Nix installed: `/nix/store`, `/nix/var/nix`, `~/.nix-profile`,
+    `~/.nix-defexpr`, `~/.local/state/nix`;
+  - caches their tool fills again: `~/.cache/` followed by `go-build`, `pip`,
+    `uv`, `yarn`, `pnpm`, `node`, `node-gyp`, `corepack`, `ms-playwright`,
+    `puppeteer`, `nix`, `deno` or `typescript`; `~/.npm/_cacache`,
+    `~/.npm/_logs`, `~/.npm/_npx`; `~/go/pkg/mod`; `~/.cargo/registry/cache` and
+    `~/.cargo/registry/src`;
+  - what programs of the image leave behind: `/tmp/go-build<number>`,
+    `/tmp/node-compile-cache`, `/tmp/.bun-<number>-<hex>.so`;
+  - what is built again from a file beside it: `node_modules` (a `package.json`
+    or its lock file), `target` (`Cargo.toml`, `pom.xml`), `.venv` (its
+    requirements, project or lock file), `__pycache__` (its `.py` files).
+- **Both versions of a file stay.** One that is newer in the new container is
+  left as it is, and the agent's own is put beside it with a name ending in
+  `.kept`. The chat says so.
+- **No file is ever half there.** The archive is unpacked aside, and each file
+  moved into place whole.
+- **Only the archive of the last sleep goes back to its places,** by the name
+  muster stored for it (`agents.kept_name`), and only into a container made by a
+  start. An agent that kept running has live files: nothing is put back. If its
+  sleep was called off after its files were archived and it worked on, that
+  archive is not put back either, and the chat says from when it is. Any
+  other archive, whatever its date, is unpacked into a folder of its own,
+  `/data/muster-kept/older-…`, mixed with nothing, and the chat says where.
+  muster never deletes that folder.
+- The archive is on the agent's own volume, readable by the agent alone, and no
+  file's name or content is logged.
+- If an archive cannot be put back whole, what can be is, the archive stays in
+  `/data/muster-kept`, the agent goes on, and its chat says so once. No later
+  wake tries it again. A container that does not answer is asked for 5 minutes
+  from the first try, and nothing reaches the agent until the last try has
+  surely ended. What a restore did is written on the volume until muster has
+  said it in the chat, so an answer lost on the way is not lost.
+
+**Stop** on its page (and the slots card's) does not do this: it would take up
+to a minute, and could fail on an agent that no longer answers, which is often
+why it is being stopped. It keeps `/data` only, as it always has.
+
+**Your Stop always wins.** Pressed on an agent that sleeps, is going to sleep or
+is waking up, it ends that: only a person starts the agent again, and a message
+to it is refused with the words that it is not running. The next start still
+puts back what the sleep kept, whoever stopped it and whoever starts it.
+
+**Waking.** Anything sent to a sleeping agent starts it: your message, the
+chief's `task_forward`, a mention, your answer to its question, a machine's
+message, a machine job, or **Wake** on its page. Wake needs no fresh sign-in,
+because a message does the same; an agent *you* stopped is started from its
+menu, as before. The message is kept in the database until the agent runs, then
+sent in the same conversation, in order within each chat, once. If muster stops
+while it is handing one over, it may or may not have arrived: it is not sent
+again, and the chat says so. A message the agent refuses for good (it is not
+valid, or the agent does not accept muster's sign-in) is not sent again either,
+and one it cannot take yet is tried for 2 hours, with pauses that grow to 3 minutes; the chat says so, and the next
+message goes ahead. A wake takes a slot, making room as a start does; while
+every slot is working it waits, and goes ahead by itself.
+
+After five starts that fail, each a longer pause after the last (1, 2, 4 and 8
+minutes), the agent stays asleep, the chat says the message did not arrive, and
+its chief is told. You get a push only when a message a person typed was lost,
+one for all of them. What asked for that wake (an answer, a job) does not ask
+again; a new message or **Wake** does.
+
+**When its volume is deleted.** A sleeping agent is not a stopped one to the
+[reaper](#reaping-stopped-agents). While its task is open it is never reaped,
+nor when it has no task: it is there until you delete it (or its task is
+dismissed). Once its task is `complete`, it is deleted when both the sleep and
+the task's last change are older than `MUSTER_AGENT_REAP_STOPPED_AFTER`
+(14 days).
+
+**One stop, whatever happens.** The row is marked first (`agents.asleep_at`),
+conditional on nothing having moved, and the agent is asked what it is doing
+after that. A message that arrives in between is held and wakes it, on any
+replica. If muster dies between the mark and the stop, the next pass reads the
+instance: still up, the agent is awake again; down, it is asleep.
+
 ### Reaping stopped agents
 
 An agent whose stored status has been `stopped` for
@@ -750,7 +905,8 @@ it leaves the agent's task as it was.
   stopped again waits a full window. Agents already stopped when 0045 was
   applied have their clock started at that moment.
 - **Never reaped:** the chief (either kind, [below](#the-chief)); an agent in
-  any other status, `error` included; a [pool worker](jobs.md#worker-pools)
+  any other status, `error` included; a [sleeping agent](#sleeping-agents)
+  whose task is open or that has none; a [pool worker](jobs.md#worker-pools)
   (`worker_pool` set); and an agent that **never ran** — saved for later and
   never started. "Ran" is `agents.first_started_at` (migration 0045), stamped
   by the same trigger the first time the row is written `provisioning` or

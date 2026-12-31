@@ -51,6 +51,10 @@ var typerPredicateCallers = map[string]string{
 	// The chained answer's root message (chief_say_so.go): its typer re-read
 	// at the call; the answerer's own team check is teamOperatorNow.
 	"Server.answerSaySo": "at the chained answer's tool call: the typed message's typer re-read",
+	// A start that waited for a slot (agent_start_queue.go): its say-so was
+	// ownerTurnFor's when it was asked for; the typer and their sign-in are
+	// re-read when it is made.
+	"Server.carriedSaySo": "at the retry of a start that waited: the typed message's typer re-read",
 }
 
 // TestEverySaySoIsTheOneTypedTurnPredicate is both ledgers' walk (an

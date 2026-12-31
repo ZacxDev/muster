@@ -38,8 +38,13 @@ type AgentCardView struct {
 	// internal/api; every surface draws it through sessionTitle.
 	SessionName sessionname.Name
 	Repo        string
-	Status      string // pending|provisioning|running|stopped|error
-	KickedOff   bool
+	Status      string // pending|provisioning|running|stopped|error|asleep
+	// Waking: something asked for this sleeping agent, and it is not up yet.
+	Waking    bool
+	// WaitingStarts is what waits for one of this chief's slots; set on its own
+	// owner's view of its page only.
+	WaitingStarts []WaitingStart
+	KickedOff bool
 	// KickoffOwed is agents.KickoffOwed for this agent: a kickoff message is
 	// stored and nothing delivered it. It renders as a badge BESIDE the status
 	// dot, never as a status value — see kickoffOwedBadge.
@@ -437,10 +442,14 @@ func WorkPollToken(w mirror.WindowWork) string {
 // announce it); the strip re-fetches on it (agentStripTrigger).
 const AgentsAwaitingEvent = "agents:awaiting"
 
+// StatusAsleep is the status an agent muster put to sleep is DRAWN with
+// (internal/api shownStatus). Its stored status is "stopped".
+const StatusAsleep = "asleep"
+
 // statusLabel is the agent-facing word for a stored agent status.
 func statusLabel(status string) string {
 	switch status {
-	case "running", "provisioning", "error", "stopped":
+	case "running", "provisioning", "error", "stopped", StatusAsleep:
 		return status
 	default:
 		return "pending"

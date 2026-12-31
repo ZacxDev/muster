@@ -50,10 +50,14 @@ const (
 
 // The outcomes this route adds to the signed actions' (actionCode*).
 const (
-	actionCodeNoChief      = "no_chief"
-	actionCodeChiefNotUp   = "chief_not_running"
-	actionCodeInvalidText  = "invalid_text"
-	chiefMessageSentStatus = "sent"
+	actionCodeNoChief     = "no_chief"
+	actionCodeChiefNotUp  = "chief_not_running"
+	actionCodeInvalidText = "invalid_text"
+
+	// What became of an accepted message: its turn started, or it waits for a
+	// chief that was asleep, which is waking.
+	chiefMessageSent   = "sent"
+	chiefMessageWaking = "waking"
 )
 
 // chiefMessageServed reports whether this server takes the message: agents, and
@@ -77,10 +81,9 @@ func (s *Server) handleDeviceChiefMessage(w http.ResponseWriter, r *http.Request
 	if !ok {
 		return
 	}
-	status, code, msg := s.sendChiefMessage(r, body.Text)
-	outcome := chiefMessageSentStatus
+	outcome, status, code, msg := s.sendChiefMessage(r, body.Text)
 	if code == "" {
-		s.writeJSON(w, status, map[string]any{"ok": true, "status": chiefMessageSentStatus})
+		s.writeJSON(w, status, map[string]any{"ok": true, "status": outcome})
 	} else {
 		outcome = code
 		s.actionRefuse(w, status, code, msg)
@@ -91,34 +94,33 @@ func (s *Server) handleDeviceChiefMessage(w http.ResponseWriter, r *http.Request
 }
 
 // sendChiefMessage starts the owner's turn for text, whose signature was
-// verified: handleViewChief's steps, in its order. code is "" when it started.
-func (s *Server) sendChiefMessage(r *http.Request, text string) (status int, code, msg string) {
+// verified: handleAgentSend's steps, in its order. code is "" when it was
+// accepted, and sent then says whether its turn started or it waits for the
+// chief to wake.
+func (s *Server) sendChiefMessage(r *http.Request, text string) (sent string, status int, code, msg string) {
 	ctx := r.Context()
 	if strings.TrimSpace(text) == "" || utf8.RuneCountInString(text) > chiefMessageMaxRunes || strings.ContainsRune(text, 0) {
-		return http.StatusBadRequest, actionCodeInvalidText, "a message is 1 to 4000 characters"
+		return "", http.StatusBadRequest, actionCodeInvalidText, "a message is 1 to 4000 characters"
 	}
 	if s.ext.Agents == nil {
-		return http.StatusConflict, actionCodeNoChief, ViewChiefNoChief
+		return "", http.StatusConflict, actionCodeNoChief, ViewChiefNoChief
 	}
 	chief, err := s.chiefAgent(ctx)
 	switch {
 	case errors.Is(err, ErrNoChief):
-		return http.StatusConflict, actionCodeNoChief, ViewChiefNoChief
+		return "", http.StatusConflict, actionCodeNoChief, ViewChiefNoChief
 	case err != nil:
 		s.logger.Printf("devices: chief message: resolve the chief: %v", err)
-		return http.StatusInternalServerError, actionCodeFailed, "could not read your chief"
-	case !agentCanBeSent(s.liveStatus(ctx, chief)):
-		// A turn handed to a chief that is not running is queued nowhere
+		return "", http.StatusInternalServerError, actionCodeFailed, "could not read your chief"
+	case !s.takesMessages(ctx, chief):
+		// Neither running nor asleep: a turn handed to it is queued nowhere
 		// (handleAgentSend's rule).
-		return http.StatusConflict, actionCodeChiefNotUp, AgentNotRunningNotice
+		return "", http.StatusConflict, actionCodeChiefNotUp, AgentNotRunningNotice
 	}
 	sess, err := s.primarySession(ctx, chief)
 	if err != nil {
 		s.logger.Printf("devices: chief message: the chief's primary chat: %v", err)
-		return http.StatusInternalServerError, actionCodeFailed, "could not open your chief's chat"
-	}
-	if !s.turns.enter(chief.ID) {
-		return http.StatusConflict, actionCodeChiefNotUp, ErrAgentBeingReplaced.Error()
+		return "", http.StatusInternalServerError, actionCodeFailed, "could not open your chief's chat"
 	}
 	// 🔴 VERIFIED (spendDeviceChallenge), so the typer is the phone's owner and
 	// the signature is a sign-in made at this moment, for this turn alone.
@@ -126,9 +128,22 @@ func (s *Server) sendChiefMessage(r *http.Request, text string) (status int, cod
 	// that must never read this message's signature as their own.
 	now := s.stepUpNow()
 	signed := withVerifiedDeviceAction(ctx, now)
+	// A chief that sleeps is woken, and gets the message once it is up: before
+	// the turn gate, which is closed while one is being put to sleep.
+	switch held, err := s.holdForWake(ctx, chief, sess, text, signedTypedBy(signed)); {
+	case err != nil:
+		s.logger.Printf("devices: chief message: keep it while the chief wakes: %v", err)
+		return "", http.StatusInternalServerError, actionCodeFailed, "the message could not be kept; send it again"
+	case held:
+		s.logger.Printf("devices: device %d sent a message to %s, which is waking (session %d)", deviceFromContext(ctx).ID, chief.Name, sess.ID)
+		return chiefMessageWaking, http.StatusOK, "", ""
+	}
+	if !s.turns.enter(chief.ID) {
+		return "", http.StatusConflict, actionCodeChiefNotUp, ErrAgentBeingReplaced.Error()
+	}
 	s.startAgentTurn(stepup.WithAuthTime(ctx, now), chief, sess, text, signedTypedBy(signed), nil)
 	s.logger.Printf("devices: device %d sent a message to %s (session %d)", deviceFromContext(ctx).ID, chief.Name, sess.ID)
-	return http.StatusOK, "", ""
+	return chiefMessageSent, http.StatusOK, "", ""
 }
 
 // signedTypedBy is who typed a message a paired phone's step-up key signed: the

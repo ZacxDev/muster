@@ -303,9 +303,9 @@ func TestTaskDispatchRefusesAnotherOwnersTask(t *testing.T) {
 	}
 }
 
-// TestTaskDispatchRefusesAtTheLiveCap: a full cap of live agents the chief
-// started → the live cap's own refusal, nothing reserved for the next task.
-func TestTaskDispatchRefusesAtTheLiveCap(t *testing.T) {
+// TestTaskDispatchWaitsAtTheLiveCap: a full cap of live agents the chief
+// started → the next start waits, with nothing reserved for its task.
+func TestTaskDispatchWaitsAtTheLiveCap(t *testing.T) {
 	f := newTaskRouteFixture(t, true, true)
 	store := agents.NewPG(f.pool)
 	for i := 0; i < plugins.MaxChiefLiveAgents; i++ {
@@ -320,7 +320,8 @@ func TestTaskDispatchRefusesAtTheLiveCap(t *testing.T) {
 		}
 	}
 	n := f.task(t, "third")
-	f.mustRefuse(t, f.call(f.chief, agentDispatchTool, map[string]any{"task_id": n.ID}), chiefDispatchLiveCap, n.ID)
+	reserved, made := f.allReservations(t), len(f.ownersAgents(t))
+	f.waitsNothingReserved(t, f.call(f.chief, agentDispatchTool, map[string]any{"task_id": n.ID}), reserved, made)
 }
 
 // TestTaskDispatchRefusesAtTheDailyCap: ten reservations in the last day → the

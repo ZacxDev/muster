@@ -165,6 +165,8 @@ func (s *Server) registerAgentRoutes(mux Mux) {
 	// derives the provisioner's routes from literal patterns only.
 	mux.HandleFunc("POST /agents/{id}/start", s.requireSession(s.requireFreshSignIn(s.requireLifecycleProvisioner(s.handleAgentStart), agentStartGate)))
 	mux.HandleFunc("POST /agents/{id}/stop", s.requireSession(s.requireLifecycleProvisioner(s.handleAgentStop)))
+	mux.HandleFunc("POST /agents/{id}/wake", s.requireOperatorWrite(s.handleAgentWake))
+	mux.HandleFunc("POST /agents/waiting-starts/{id}/cancel", s.requireOperatorWrite(s.handleWaitingStartCancel))
 	// Credential rotation (team_admin.go): the owner's own agent, or a team
 	// agent by a manager of its team, as the team. Same-origin, like every
 	// form that changes an agent's identity. NOT behind
@@ -404,7 +406,7 @@ func (s *Server) handleAgentStatusIcon(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not load agent", http.StatusInternalServerError)
 		return
 	}
-	status := s.liveStatus(ctx, a)
+	status := shownStatus(a, s.liveStatus(ctx, a))
 	awaiting := s.AwaitingApproval(a.ID)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	// The strip says what it was drawn with (ui.StatusPollPath); when that is no
@@ -551,8 +553,9 @@ func (s *Server) handleSessionRead(w http.ResponseWriter, r *http.Request) {
 // callers in a loop pass an index they fetched once; agentPageCard is the
 // single-agent spelling.
 func (s *Server) cardViewIndexed(a agents.Agent, idx map[string]*provision.Instance, lastMsg time.Time, sessionID int64, isChief func(agents.Agent) bool, pinned pins.Set, focused focusIndex) ui.AgentCardView {
-	status := liveStatusIndexed(a, idx)
+	status := shownStatus(a, liveStatusIndexed(a, idx))
 	return ui.AgentCardView{
+		Waking: a.Waking(),
 		// SessionID: the latest session, read once per render by the caller — what
 		// every link to this agent names (ui.AgentCardView.PageHref).
 		ID: a.ID, Name: a.Name, DisplayName: a.DisplayName, SessionName: focused.agentName(a), SessionID: sessionID,
@@ -624,6 +627,9 @@ func (s *Server) agentPageCard(ctx context.Context, a agents.Agent, idx map[stri
 	// the chief's failed-turn × needs, since only its owner can use it
 	// (agent_outcome_dismiss.go).
 	v.ViewerOwns = requestOwner(ctx) > 0 && a.OwnerID == requestOwner(ctx)
+	if v.IsChief && v.ViewerOwns {
+		v.WaitingStarts = s.waitingStarts(ctx)
+	}
 	return v
 }
 
@@ -1295,7 +1301,7 @@ func lifecycleAuditAction(a agents.Agent, team int64, step lifecycleStep) string
 // behind requireLifecycleProvisioner, the nil barrier.
 func (s *Server) runLifecycleStep(ctx context.Context, id int64, step lifecycleStep) error {
 	if step != lifecycleStart {
-		if err := s.ext.Provisioner.Stop(ctx, id); err != nil {
+		if err := s.stopByPerson(ctx, id, func() error { return s.ext.Provisioner.Stop(ctx, id) }); err != nil {
 			return err
 		}
 		if step == lifecycleStop {
@@ -2345,6 +2351,21 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		// its html (agentChatScript's 'sent'), sent for every message read, so the
 		// page's queue of waiting bubbles and these echoes stay one to one.
 		_ = wsWriteJSON(ctx, c, wsSentEcho(in.Text, echoTyper))
+		// An agent that sleeps is woken, and gets the message once it is up
+		// (agent_wake.go): kept, its bubble drawn, the page told why it waits.
+		switch held, err := s.holdForWake(ctx, a, session, in.Text, ownerTypedBy(ctx)); {
+		case err != nil:
+			endCount()
+			s.logger.Printf("agents: keep a message for %q while it wakes: %v", a.Name, err)
+			_ = wsWriteJSON(ctx, c, map[string]any{"type": "error", "content": "The message could not be kept. Send it again.", "worded": true})
+			continue
+		case held:
+			endCount()
+			s.addressAsker(ctx, a, in.Text, max(in.OwnerCard, 0))
+			_ = wsWriteJSON(ctx, c, map[string]any{"type": "error", "content": AgentWakingNotice, "worded": true})
+			s.broadcast(ctx, EventChatReply, a.Name)
+			continue
+		}
 		// 🔴 THE TURN GATE FIRST, THEN THE ASKS (chief replacement × #134): a
 		// message the gate refuses (the agent is being replaced) starts no turn,
 		// so it must not answer the agent's asks either.
@@ -2520,10 +2541,14 @@ func (s *Server) runEnteredTurn(ctx context.Context, a agents.Agent, session age
 		return nil, err
 	}
 	started := s.now() // an ask the chief files from here on is this turn's (chiefReplied)
-	msg, err := s.ext.Agents.AddChatMessage(ctx, agents.ChatMessage{AgentID: a.ID, SessionID: session.ID, Role: "user", Content: text,
-		TypedBy: typedBy, AboutKey: about.key()})
-	if err != nil {
-		msg = agents.ChatMessage{} // no row to point at: nothing is marked
+	// A message that waited for its agent to wake has its row already.
+	msg, stored := storedInput(ctx)
+	if !stored {
+		var err error
+		if msg, err = s.ext.Agents.AddChatMessage(ctx, agents.ChatMessage{AgentID: a.ID, SessionID: session.ID, Role: "user", Content: text,
+			TypedBy: typedBy, AboutKey: about.key()}); err != nil {
+			msg = agents.ChatMessage{} // no row to point at: nothing is marked
+		}
 	}
 	ctx, clearOwnerTurn := s.markOwnerTurn(ctx, a, msg, ownerTurnTyper(typedBy, about))
 	defer clearOwnerTurn()
@@ -2603,8 +2628,8 @@ func (s *Server) runEnteredTurn(ctx context.Context, a agents.Agent, session age
 
 // persistTurn stores a finished turn's parts and tells open pages a reply was
 // persisted.
-func (s *Server) persistTurn(ctx context.Context, a agents.Agent, session agents.ChatSession, parts []agents.TurnPart) {
-	lastID := s.storeTurnParts(ctx, a, session.ID, parts) // the turn's last stored message (the ask log's anchor)
+func (s *Server) persistTurn(ctx context.Context, a agents.Agent, session agents.ChatSession, parts []agents.TurnPart) (lastID int64) {
+	lastID = s.storeTurnParts(ctx, a, session.ID, parts) // the turn's last stored message (the ask log's anchor)
 	if len(parts) > 0 {
 		// Nudge the shell's notification FAB to refetch its panel + badge: one
 		// broadcast per completed turn. Carries the agent name (the client only
@@ -2613,6 +2638,7 @@ func (s *Server) persistTurn(ctx context.Context, a agents.Agent, session agents
 	}
 	// The ask log (ask_log.go): a turn ended; was its last word a question?
 	s.askLogAgentTurn(ctx, a, session, parts, lastID)
+	return lastID
 }
 
 // storeTurnParts stores a finished turn's parts in session sessionID of agent

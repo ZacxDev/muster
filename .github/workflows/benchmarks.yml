@@ -1,0 +1,35 @@
+name: benchmarks, before and after (advisory)
+
+# 🔴 ADVISORY, AND ONLY WHEN SOMEBODY ASKS: nothing waits on it (as
+# mutation-probe.yml). For a branch that may have made something slower:
+#
+#   gh workflow run benchmarks.yml --ref <branch>
+#
+# It compares the branch with the commit of main it started from. How to read
+# it: docs/testing.md, "The advisory checks".
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DO_NOT_TRACK: "1"
+
+jobs:
+  benchmarks:
+    name: benchmarks, before and after (advisory)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: the same benchmarks at the merge base and at the head, in turn
+        run: go run ./tests/benchcmp -base "$(git merge-base origin/main HEAD)" -summary "$GITHUB_STEP_SUMMARY" -annotate

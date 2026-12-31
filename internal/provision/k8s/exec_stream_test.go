@@ -607,3 +607,46 @@ func (b *syncBuffer) String() string {
 	defer b.mu.Unlock()
 	return b.b.String()
 }
+
+// TestExecNeverGoesIntoAPodThatIsEnding: right after a Stop and a Start the old
+// pod can be the only one there is. A command is refused as for no pod, and goes
+// to the new one once it is there; the ending one's log can still be read.
+func TestExecNeverGoesIntoAPodThatIsEnding(t *testing.T) {
+	eachMode(t, func(t *testing.T, m nsMode) {
+		srv := newExecServer(t)
+		ts := httptest.NewServer(srv)
+		t.Cleanup(ts.Close)
+		d, cs := newDriver(t, m, func(c *k8s.Config) { c.RESTConfig = &rest.Config{Host: ts.URL} })
+		ctx := context.Background()
+		spec := provisiontest.MinimalSpec("termy")
+		if err := d.Create(ctx, spec); err != nil {
+			t.Fatal(err)
+		}
+		ns := m.ns("termy")
+		seedPod(t, cs, ns, "termy")
+		pod, err := cs.CoreV1().Pods(ns).Get(ctx, "termy-5f7c9", metav1.GetOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		now := metav1.Now()
+		pod.DeletionTimestamp = &now
+		if _, err := cs.CoreV1().Pods(ns).Update(ctx, pod, metav1.UpdateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		if err := d.Exec(ctx, spec.Ref, []string{"echo", "hi"}, nil, &out, &out); !errors.Is(err, provision.ErrNotFound) || out.Len() != 0 {
+			t.Fatalf("a command in a pod that is ending: %v, %q; want no running pod", err, out.String())
+		}
+		if err := d.StreamLogs(ctx, spec.Ref, nil); err != nil {
+			t.Errorf("its log: %v", err)
+		}
+		next := pod.DeepCopy()
+		next.Name, next.DeletionTimestamp, next.ResourceVersion = "termy-new", nil, ""
+		if _, err := cs.CoreV1().Pods(ns).Create(ctx, next, metav1.CreateOptions{}); err != nil {
+			t.Fatal(err)
+		}
+		if err := d.Exec(ctx, spec.Ref, []string{"echo", "hi"}, nil, &out, &out); err != nil || !strings.Contains(srv.path, "termy-new") {
+			t.Fatalf("with the new pod there: %v, asked %s", err, srv.path)
+		}
+	})
+}

@@ -482,6 +482,7 @@ func buildApp(ctx context.Context, cfg config, logger *log.Logger) (*app, error)
 		// done / failed / stuck, pushed once per change; RunAgentWatchdog sweeps it.
 		ext.Outcomes = agentoutcome.NewPG(pool)
 		ext.AgentWatchdog = cfg.AgentStuck
+		ext.AgentSleep = cfg.AgentSleep
 		// The request Principal's role comes from users.role (accounts PR 3b);
 		// without this store only user 1 would be admin, by fallback.
 		ext.Users = users.NewPG(pool)
@@ -1896,6 +1897,11 @@ func (a *app) startBackgroundLoops(ctx context.Context) {
 	// (returns at once with no outcome store). Unguarded at replicas > 1 like
 	// the sweeps above: each verdict is a conditional write, so two pods apply —
 	// and push — it once.
+	// Idle agents sleep, and wake for the next message; starts that found every
+	// slot working go ahead (returns at once with no provisioner). Unguarded at
+	// replicas > 1: a sleep, a wake and each waiting row is claimed by one
+	// conditional write.
+	a.loop(ctx, "a.srv.RunAgentSleep", func(ctx context.Context) { a.srv.RunAgentSleep(ctx) })
 	a.loop(ctx, "a.srv.RunAgentWatchdog", func(ctx context.Context) { a.srv.RunAgentWatchdog(ctx, a.cfg.AgentWatchdogInterval) })
 	// Session state: every session's state and its episodes
 	// (MUSTER_SESSION_STATE=1; returns at once when off).
@@ -2124,6 +2130,17 @@ func (a *app) logBanner(ext api.Extensions, port router.Port) {
 	} else {
 		l.Printf("agent watchdog: OFF — no database, so no agent's outcome is tracked (%s, %s and %s are not read)",
 			envAgentStuckNoReply, envAgentStuckSilent, envAgentWatchdogInterval)
+	}
+
+	// Idle agents sleep (internal/api agent_sleep.go), in both directions.
+	switch {
+	case ext.Provisioner == nil || ext.Outcomes == nil:
+		l.Printf("agent sleep: OFF — no provisioner or no database, so there is no agent to put to sleep (%s is not read)", envAgentSleepAfter)
+	case a.cfg.AgentSleep.On():
+		l.Printf("agent sleep: ON — an idle agent is stopped after %s once done, %s once failed, %s otherwise, and started again by the "+
+			"next message to it (%s; 0 or off turns it off)", a.cfg.AgentSleep.Done, a.cfg.AgentSleep.Failed, a.cfg.AgentSleep.Idle, envAgentSleepAfter)
+	default:
+		l.Printf("agent sleep: OFF (%s) — an idle agent keeps running until it is stopped", envAgentSleepAfter)
 	}
 
 	// The officer runtime (docs/officers.md), in both directions. Each

@@ -170,10 +170,10 @@ const agentDispatchDescription = "Start a new agent, only with your owner's opt-
 	"the gate, notes it on the task and tells your owner. A gate your owner set is never released here. " +
 	"Limits apply to how many of the agents you start may be live at once and to how many you may start in a day: every result " +
 	"and every refusal of this tool carries your current budget (live, live_cap, today, daily_cap, live_agents), and so does " +
-	"task_route_attention's result — read the limits from the latest budget, never from memory. When the live limit refuses a " +
-	"start, muster puts one card in front of your owner listing the agents holding your slots, each with a Stop only they can " +
-	"tap (the refusal's slots_card); chief_slots_card raises it on purpose when live is near live_cap. You cannot stop an agent " +
-	"yourself; every answer carries your budget, so retry when it shows a free slot. " +
+	"task_route_attention's result — read the limits from the latest budget, never from memory. When every slot is taken, " +
+	"muster puts the longest-idle agent to sleep to make room; when every one of them is working, your start is kept (waiting: true) " +
+	"and goes ahead by itself as soon as one finishes, and muster tells you here: do not call again for it, and never ask your owner to " +
+	"stop an agent. A sleeping agent keeps its work and its conversation and wakes when a message reaches it (task_forward). " +
 	"On a task, once per task (calling it again answers with that start), until your owner destroys the agent you started there. " +
 	"The agent opens a DRAFT pull request at most and never marks a task complete. A claude-code pod's session starts inside a " +
 	"checkout of the repository (the task's, or the one you pass), so the repository's CLAUDE.md and project skills load."
@@ -717,6 +717,7 @@ func (e errTaskDispatch) Error() string { return string(e) }
 // task itself, and the two caps.
 func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agentDispatchIn) string {
 	owner := agentOwnerID(a)
+	asked := in // the call as it came: what a start that must wait keeps (startWaits)
 	if why := s.agentDispatchDeploymentRefusal(ctx, owner); why != "" {
 		return toolErr("%s", why)
 	}
@@ -1059,7 +1060,11 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 			return refuse("the start could not be reserved")
 		}
 	}
-	var task notes.Note
+	var (
+		task notes.Note
+		// verified is the say-so check read under the lock, if it read one.
+		verified saySo
+	)
 	check := func() error {
 		// 🔴 UNDER THE LOCK, owner_asked is checked: the owner's turn in flight
 		// now (and, for a gate release, on the message verifyGateRelease read) —
@@ -1079,6 +1084,7 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 			if rel != nil && (msg.ID != ownerMsg.ID || so.ask.ID != rel.ask.ID) {
 				return errTaskDispatch(s.ownerTurnRefusal(ctx, a, chiefReleaseChanged, sayUseOf(taskKind)))
 			}
+			verified = so
 			// Written into the reservation's row, which is inserted after check.
 			detail["owner_message"] = msg.ID
 			saySoDetail(detail, so)
@@ -1139,7 +1145,12 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 		}
 		return nil
 	}
-	res, err := s.ext.ChiefDispatch.ReserveChiefDispatch(ctx, object, detail, check)
+	var res plugins.ChiefDispatch
+	err = s.withRoom(ctx, owner, func() (*plugins.ChiefBudget, error) {
+		var err error
+		res, err = s.ext.ChiefDispatch.ReserveChiefDispatch(ctx, object, detail, check)
+		return res.Budget, err
+	})
 	var refusal errTaskDispatch
 	switch {
 	case err == nil:
@@ -1156,7 +1167,7 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 		return refuse(fmt.Sprintf(agentDispatchKeyReused, in.RequestKey))
 	// A cap refusal carries the budget the reservation decided it on.
 	case errors.Is(err, plugins.ErrChiefLiveCap):
-		return s.liveCapRefusal(ctx, chiefDispatchLiveCap, res.Budget)
+		return s.startWaits(ctx, a, asked, verified, rel != nil, res.Budget)
 	case errors.Is(err, plugins.ErrChiefDailyCap):
 		return dispatchRefusal(chiefDispatchDailyCap, res.Budget)
 	case isOfficerLaneCap(err):
@@ -1429,7 +1440,7 @@ func (s *Server) alreadyDispatchedAnswer(ctx context.Context, a agents.Agent, ta
 		for _, x := range on {
 			switch {
 			case x.ID == a.ID: // task_forward never targets the caller
-			case agentCanBeSent(x.Status):
+			case agentReachable(x):
 				state = "running"
 			case agentLive(x.Status) && state == "none":
 				state = "starting"

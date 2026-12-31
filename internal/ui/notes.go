@@ -1307,6 +1307,8 @@ func agentTaskChipLabel(status string) string {
 		return "Agent running"
 	case agents.StatusStopped:
 		return "Done"
+	case StatusAsleep:
+		return "Agent asleep"
 	case agents.StatusError:
 		return "Error"
 	default: // pending (or any unknown) → queued

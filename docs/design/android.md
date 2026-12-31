@@ -999,7 +999,9 @@ no chief to send to. No push offers it, so it is not in the
    `message`; its prompt shows the text.
 2. `POST /api/device/chief/message` with
    `{"nonce": "mdc_…", "signature": "<base64 DER>", "text": "…"}`, 1 to 4000
-   characters → `200 {"ok": true, "status": "sent"}`. The turn runs after the
+   characters → `200 {"ok": true, "status": "sent"}`, or `"waking"` for a chief
+   that was [asleep](../provisioner.md#sleeping-agents): it is being started and
+   gets the message once it is up. The turn runs after the
    answer, on the chief's primary chat, as the owner's own typed message on a
    fresh sign-in
    ([decisions.md](../decisions.md#a-paired-phone-sends-a-message-to-the-chief-with-a-signed-action)).
@@ -1008,13 +1010,13 @@ no chief to send to. No push offers it, so it is not in the
 |---|---|---|
 | `invalid_text` | 400 | empty, only spaces, or over 4000 characters |
 | `no_chief` | 409 | the owner has no chief muster can chat with, or turned it off |
-| `chief_not_running` | 409 | the chief is not running, or is being replaced: nothing was queued, send it again later |
+| `chief_not_running` | 409 | the chief is not running and not asleep, or is being replaced: nothing was queued, send it again later |
 | `failed` | 500 | muster could not start it |
 
 The challenge refusals (`challenge_*`, `bad_signature`, `no_stepup_key`,
 `key_not_allowed`, `bad_request`) are the ask's, and send nothing. Each attempt
 needs a new challenge, so a retry never sends a message twice. The
-`device.action` audit row records `sent`, or the refusal's code, with the text's
+`device.action` audit row records `sent` or `waking`, or the refusal's code, with the text's
 sha256 and never the text.
 
 ### Native passkeys are not on the path

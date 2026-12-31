@@ -290,6 +290,8 @@ var bannerLedger = []string{
 	envChiefPrimaryRolloverTokens,
 	// The outcome watchdog: `agent watchdog: ON — …` with all three, or OFF.
 	envAgentStuckNoReply, envAgentStuckSilent, envAgentWatchdogInterval,
+	// Sleeping agents: `agent sleep: ON — …` or OFF.
+	envAgentSleepAfter,
 	// The officer runtime: `officers: ON — n declared …` or `officers: OFF`.
 	envOfficers,
 	// The officer auto-restart: `officers: auto-restart ON — …` or OFF, both

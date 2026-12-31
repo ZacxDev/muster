@@ -1203,6 +1203,48 @@ func (p *phoneRig) said(t *testing.T) int {
 	return n
 }
 
+// TestASignedMessageWakesASleepingChief: a chief muster put to sleep is asked to
+// wake, and the message is kept once, as its owner's own; a replay keeps no
+// second one. (A chief a PERSON stopped takes none:
+// TestASignedMessageIsTheOwnerTypingToTheirChief.)
+func TestASignedMessageWakesASleepingChief(t *testing.T) {
+	p := newPhoneRig(t)
+	sys := authz.System(context.Background())
+	if _, err := p.pool.Exec(sys, `UPDATE agents SET status = 'stopped', asleep_at = now() WHERE id = $1`, p.chief.ID); err != nil {
+		t.Fatal(err)
+	}
+	if a, err := p.store.Get(asUser(p.uid), p.chief.ID); err != nil || !a.Asleep() || a.Waking() {
+		t.Fatalf("instrument: the chief is not asleep: %+v %v", a, err)
+	}
+	t.Cleanup(func() { _, _ = p.pool.Exec(sys, `DELETE FROM agent_wake_queue WHERE owner_id = $1`, p.uid) })
+	const text = "Good morning. What is left?"
+	nonce, msg := p.chiefChallenge(t, p.tok, text)
+	sig := sign(t, p.key, msg)
+	b, _ := json.Marshal(map[string]string{"nonce": nonce, "signature": sig, "text": text})
+	if w := p.call(p.edge, "POST", "/api/device/chief/message", p.tok, string(b)); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"status":"waking"`) {
+		t.Fatalf("a message to a sleeping chief: %d %s", w.Code, w.Body.String())
+	}
+	if c, code := p.say(t, p.tok, nonce, sig, text); c != http.StatusUnauthorized || code != "challenge_used" {
+		t.Errorf("a replay: %d %s", c, code)
+	}
+	if a, err := p.store.Get(asUser(p.uid), p.chief.ID); err != nil || !a.Waking() {
+		t.Errorf("the chief was not asked to wake: %+v %v", a, err)
+	}
+	var kept, typed int64
+	if err := p.pool.QueryRow(sys, `SELECT count(*), coalesce(max(m.typed_by), 0) FROM agent_wake_queue q JOIN chat_messages m ON m.id = q.message_id
+		WHERE q.agent_id = $1 AND q.kind = 'message' AND m.content = $2`, p.chief.ID, text).Scan(&kept, &typed); err != nil {
+		t.Fatal(err)
+	}
+	if kept != 1 || typed != p.uid || p.said(t) != 1 {
+		t.Errorf("%d kept, typed by %d, %d lines in the chat; want 1, %d, 1", kept, typed, p.said(t), p.uid)
+	}
+	p.gw.mu.Lock()
+	defer p.gw.mu.Unlock()
+	if len(p.gw.during) != 0 {
+		t.Errorf("a turn was started on a sleeping chief: %v", p.gw.during)
+	}
+}
+
 // markGateway records whether a turn's context carries a signed action's mark.
 type markGateway struct {
 	*markerGateway
