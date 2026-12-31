@@ -368,14 +368,14 @@ func (d *Deliverer) Deliver(parent context.Context, pluginID, messageID int64, c
 	// migration 0096): what the agent page draws its collapsed relay row by.
 	_, _ = d.agents.AddChatMessage(bctx, agents.ChatMessage{AgentID: fresh.ID, SessionID: sess.ID, Role: "user", Content: message, PluginMessageID: messageID})
 	// The reply's ORDERED parts — text and tool calls interleaved — as an
-	// ordinary chat turn stores them, so the session shows what the chief did.
+	// ordinary chat turn stores them (agents.StoreTurnParts), so the session
+	// shows what the chief did.
 	parts := pc.Parts()
 	if len(parts) == 0 && reply != "" {
 		parts = []agents.TurnPart{{Kind: "text", Content: reply}}
 	}
-	for _, part := range parts {
-		_, _ = d.agents.AddChatMessage(bctx, agents.ChatMessage{AgentID: fresh.ID, SessionID: sess.ID, Role: "assistant",
-			Kind: part.Kind, Content: part.Content, ToolID: part.ToolID, ToolName: part.ToolName, ToolOK: part.ToolOK, ToolMS: part.ToolMS})
+	if _, err := agents.StoreTurnParts(bctx, d.agents, fresh.ID, sess.ID, parts); err != nil {
+		d.log.Printf("plugins: message %d: store the turn's %d parts: %v", messageID, len(parts), err)
 	}
 	d.log.Printf("plugins: plugin %d message %d: %s", pluginID, messageID, outcome)
 	return Result{Outcome: Outcome(outcome)}
