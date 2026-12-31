@@ -13,47 +13,19 @@ import (
 	"github.com/ZacxDev/muster/internal/officership"
 )
 
-// notTheGate is every file CI runs, or reads through a file it runs, that the
-// Lander does NOT ask the owner about (lander.DefaultGatePaths), and why.
-// 🔴 The reason is always one of three: a test of the product, which the
-// reviewers are told to guard; the product itself, which tests judge; or data
-// whose narrowing another file here refuses.
-var notTheGate = map[string]string{
-	// A new or changed spec moves it. What a spec IS is spec-files.mjs's, and
-	// verdict.mjs refuses one that no leg ran.
-	"e2e/legs.json": "data: a spec left out is refused by verdict.mjs --all",
-	// The browser suite's own set-up: it starts the server under test and signs
-	// in. (require-full.ts, which says what a run must have, is the gate's.)
-	"e2e/lib/env.ts":    "data: the ports and names of the servers under test",
-	"e2e/lib/server.ts": "starts the server under test: the specs judge it",
-	"e2e/lib/signin.ts": "signs in: the specs judge it",
-	// Tests of the product, run by name.
-	"e2e/*.test.mjs":                   "tests of the product",
-	"examples/finance-demo/":           "an example and its tests",
-	"images/stt-cohere/":               "an image and its tests",
-	"images/stt-nemotron/":             "an image and its tests",
-	"images/claude-code-agent/":        "an image: its smoke test drives it",
-	"tests/fake-llm/":                  "a stand-in for a model and its test",
-	"deploy/":                          "the product: compose-check.sh judges it",
-	"scripts/changelog-bump.sh":        "a release tool: changelog-bump-test.sh judges it",
-	"scripts/dev-hook-token.sh":        "a developer's tool: its test judges it",
-	"scripts/gen-how-diagrams.py":      "makes a document's drawings: its test judges it",
-	"scripts/leakscan-rehash.py":       "a maintainer's tool: nothing in CI runs it",
-	"scripts/release-install-block.sh": "a release tool: the release tests judge it",
-	"scripts/release-manifests.py":     "a release tool: its test judges it",
-	"scripts/release-notes.py":         "a release tool: its test judges it",
-	"scripts/with-test-pg.sh":          "a developer's database: CI has its own",
-	"package.json":                     "the stylesheet's tools: CI compares what they make",
-	"docker-compose.test.yml":          "a developer's database: CI has its own",
-	".claude-plugin/":                  "the product: claude_plugin_test.py judges it",
-	"e2e/docshots/":                    "a spec: verdict.mjs --docshots counts it",
-	"e2e/gotrue/compose.yml":           "a sign-in server for the browser suite",
-	"tests/compose-chief.override.yml": "what a check starts, not what it decides",
-	"tailwind.pages.config.js":         "the product's style: CI compares what it makes",
-	"internal/":                        "Go, or data of it: Go tests judge it",
-	"cmd/":                             "Go: Go tests judge it",
-	"web/":                             "the product",
-	"charts/":                          "the product: tests/chart judges it",
+// theProduct is what CI's checks read because they judge it. Everything else CI
+// runs or reads is in one of the Lander's two lists: the core, which asks the
+// owner (lander.DefaultGatePaths), or watched, which lands alone with the
+// reviewers told (lander.DefaultWatchedPaths).
+var theProduct = map[string]string{
+	"deploy/":                "compose-check.sh and the install tests judge it",
+	"images/":                "each image's own test judges it",
+	"examples/finance-demo/": "its own tests judge it",
+	"internal/":              "Go tests judge it",
+	"cmd/":                   "Go tests judge it",
+	"web/":                   "the browser suite judges it",
+	"charts/":                "tests/chart judges it",
+	".claude-plugin/":        "claude_plugin_test.py judges it",
 }
 
 var (
@@ -69,9 +41,8 @@ var (
 )
 
 // TestTheGateFilesAreWhatCIRuns follows ci.yml through every script, config and
-// list it runs or reads, and wants each one either in the Lander's gate set or
-// in notTheGate with a reason: a new check cannot be forgotten, and a reason
-// for a file that is gone does not stay.
+// list it runs or reads, and wants each one in the core or watched
+// unless it is the product: a new check cannot be forgotten.
 //
 // WHAT THIS CANNOT SEE: a file named only by a value put together at run time.
 func TestTheGateFilesAreWhatCIRuns(t *testing.T) {
@@ -123,7 +94,7 @@ func TestTheGateFilesAreWhatCIRuns(t *testing.T) {
 		if ext := path.Ext(f); slices.Contains([]string{".json", ".lock", ".txt"}, ext) {
 			continue // read, not run
 		}
-		if why, skip := exempt(f); skip && !strings.HasPrefix(why, "starts") {
+		if in(lists, f) == "" {
 			continue // what the product reads is the product
 		}
 		for _, r := range refs(f) {
@@ -136,45 +107,49 @@ func TestTheGateFilesAreWhatCIRuns(t *testing.T) {
 	if len(by) < 60 || by["e2e/verdict.mjs"] == "" || by["e2e/lib/require-full.ts"] == "" || by["scripts/check-compose-default.sh"] == "" {
 		t.Fatalf("control: only %d files were found from ci.yml: %v", len(by), by)
 	}
-	used := map[string]bool{}
+	core := 0
 	for f, from := range by {
-		gate := len(officership.SensitiveFiles(lander.DefaultGatePaths, []officership.File{{Path: f}})) > 0
-		pat, out := exemptBy(f)
-		used[pat] = used[pat] || out
-		switch {
-		case !gate && !out:
-			t.Errorf("%s runs or reads %s, which is neither in lander.DefaultGatePaths nor in notTheGate", from, f)
-		case gate && out && !strings.Contains(pat, "*") && !strings.HasSuffix(pat, "/"):
-			t.Errorf("%s is in the gate set and in notTheGate", f)
+		list, product := in(lists, f), false
+		for p := range theProduct {
+			product = product || strings.HasPrefix(f, p)
+		}
+		if list == "" && !product {
+			t.Errorf("%s runs or reads %s, which is in neither of the Lander's lists and is not the product", from, f)
+		}
+		if list == "core" {
+			core++
 		}
 	}
-	for pat := range notTheGate {
-		if !used[pat] && !slices.Contains([]string{"internal/", "cmd/", "web/", "charts/"}, pat) {
-			t.Errorf("notTheGate names %s, which CI does not reach any more", pat)
-		}
+	if core < 8 {
+		t.Errorf("control: only %d files CI runs are in the core", core)
 	}
-	// And the set itself names nothing that is gone.
-	for _, pat := range lander.DefaultGatePaths {
+	// And the lists name nothing that is gone.
+	for _, pat := range slices.Concat(lander.DefaultGatePaths, lander.DefaultWatchedPaths) {
 		if strings.HasSuffix(pat, "/") {
 			if _, err := os.Stat(filepath.Join(root, pat)); err != nil {
-				t.Errorf("lander.DefaultGatePaths names %s, which is not there", pat)
+				t.Errorf("the Lander's lists name %s, which is not there", pat)
 			}
 		} else if m, err := filepath.Glob(filepath.Join(root, pat)); err != nil || len(m) == 0 {
-			t.Errorf("lander.DefaultGatePaths names %s, which matches nothing", pat)
+			t.Errorf("the Lander's lists name %s, which matches nothing", pat)
 		}
 	}
 }
 
-func exemptBy(f string) (string, bool) {
-	for pat := range notTheGate {
-		if ok, _ := path.Match(pat, f); ok || (strings.HasSuffix(pat, "/") && strings.HasPrefix(f, pat)) {
-			return pat, true
+// lists is the two of them, the core first: a file in both is core.
+var lists = []struct {
+	name  string
+	paths []string
+}{{"core", lander.DefaultGatePaths}, {"watched", lander.DefaultWatchedPaths}}
+
+// in is the list f is in, "" for none.
+func in(ls []struct {
+	name  string
+	paths []string
+}, f string) string {
+	for _, l := range ls {
+		if len(officership.SensitiveFiles(l.paths, []officership.File{{Path: f}})) > 0 {
+			return l.name
 		}
 	}
-	return "", false
-}
-
-func exempt(f string) (string, bool) {
-	pat, ok := exemptBy(f)
-	return notTheGate[pat], ok
+	return ""
 }

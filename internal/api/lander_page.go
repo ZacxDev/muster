@@ -351,6 +351,9 @@ func landerDetails(c lander.Change, j landerChange) string {
 	if len(c.GateFiles) > 0 {
 		b.WriteString("\nChanges the checks themselves: " + strings.Join(c.GateFiles, ", "))
 	}
+	if len(c.WatchedFiles) > 0 {
+		b.WriteString("\nTouches checks (the reviewers were told): " + strings.Join(c.WatchedFiles, ", "))
+	}
 	if c.Kind == lander.KindUnseen {
 		b.WriteString("\n" + c.Reason)
 	}
@@ -410,7 +413,7 @@ func (s *Server) landerPress(w http.ResponseWriter, r *http.Request, allow bool)
 		err = st.SetMode(ctx, lander.ModeShadow, s.lander.cfg.Mode, "with the button on the Lander's page", now)
 		s.lander.kickNow()
 	case landerDoStart:
-		err = st.SetMode(ctx, lander.ModeOn, s.lander.cfg.Mode, "", now)
+		err = st.SetMode(ctx, lander.ModeOn, s.lander.cfg.Mode, "with the button on the Lander's page", now)
 	case landerDoHold:
 		err = st.Hold(ctx, id, lander.ByOwner, now)
 	case landerDoRelease:
@@ -427,7 +430,7 @@ func (s *Server) landerPress(w http.ResponseWriter, r *http.Request, allow bool)
 	case lander.DecisionAllow, lander.DecisionAgain, lander.DecisionTurnDown, lander.DecisionAllowGate:
 		err = st.Decide(ctx, id, do, now)
 	case landerDoConfirm:
-		err = st.ConfirmRule(ctx, r.PostFormValue("rule"))
+		err = st.ConfirmRule(ctx, r.PostFormValue("rule"), now)
 	case landerDoScore:
 		err = st.PublishNow(ctx)
 	default:
@@ -448,6 +451,9 @@ func (s *Server) landerPress(w http.ResponseWriter, r *http.Request, allow bool)
 		}
 	} else {
 		s.logger.Printf("lander: its owner pressed %s (change %d)", do, id)
+		if allow {
+			s.lander.kickNow() // told at once: it may not have been the owner
+		}
 	}
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }

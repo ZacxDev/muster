@@ -80,6 +80,8 @@ type Claim struct {
 	// OwnerSaw: the owner looked at what cannot be shown in it, so it is
 	// reviewed without that.
 	OwnerSaw bool `json:"owner_saw,omitempty"`
+	// Checks are the files of it that CI runs or reads to decide.
+	Checks []string `json:"checks,omitempty"`
 }
 
 // Finding is one thing a reviewer says is wrong.

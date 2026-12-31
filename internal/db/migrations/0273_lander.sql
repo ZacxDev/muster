@@ -133,6 +133,7 @@ CREATE TABLE IF NOT EXISTS public.lander_changes (
     core           BOOLEAN     NOT NULL DEFAULT false,
     gate_files     TEXT[]      NOT NULL DEFAULT '{}',
     gate_allowed   BOOLEAN     NOT NULL DEFAULT false,
+    watched_files  TEXT[]      NOT NULL DEFAULT '{}',
     unseen_allowed BOOLEAN     NOT NULL DEFAULT false,
     has_tests      BOOLEAN     NOT NULL DEFAULT false,
     files          INTEGER     NOT NULL DEFAULT 0 CHECK (files >= 0),
@@ -229,7 +230,7 @@ CREATE TABLE IF NOT EXISTS public.lander_events (
     owner_id    BIGINT      NOT NULL
                 DEFAULT nullif(current_setting('muster.uid', true), '')::bigint
                 REFERENCES public.users (id) ON DELETE CASCADE,
-    kind        TEXT        NOT NULL CHECK (kind IN ('direct', 'rule', 'refused', 'mode', 'review', 'owner', 'rerun', 'hold')),
+    kind        TEXT        NOT NULL CHECK (kind IN ('direct', 'rule', 'refused', 'mode', 'review', 'owner', 'rerun', 'hold', 'let')),
     key         TEXT        NOT NULL CHECK (char_length(key) BETWEEN 1 AND 200),
     text        TEXT        NOT NULL DEFAULT '' CHECK (char_length(text) <= 2000),
     count       INTEGER     NOT NULL DEFAULT 1 CHECK (count >= 0),

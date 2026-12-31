@@ -68,7 +68,10 @@ func newWorld(t *testing.T, mode lander.Mode) *world {
 	w.eng = w.engine("a", mode)
 	w.tick() // the first look at main
 	w.confirmRule()
-	w.told.owner = nil // that there is a rule to confirm
+	w.told.owner = nil // that there is a rule to confirm, and that it was
+	if _, err := w.pool.Exec(w.ctx, `DELETE FROM lander_events WHERE kind = 'let'`); err != nil {
+		t.Fatal(err)
+	}
 	return w
 }
 
@@ -82,7 +85,7 @@ func (w *world) confirmRule() {
 	w.t.Helper()
 	st, err := w.pg.State(w.ctx)
 	if err == nil {
-		err = w.pg.ConfirmRule(w.ctx, st.RuleNow)
+		err = w.pg.ConfirmRule(w.ctx, st.RuleNow, w.now)
 	}
 	if err != nil {
 		w.t.Fatal(err)
@@ -820,16 +823,17 @@ func TestTheOwnerHearsOnceThatTheRuleChanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := w.pg.ConfirmRule(w.ctx, st.RulePin); !errors.Is(err, lander.ErrDecision) {
+	if err := w.pg.ConfirmRule(w.ctx, st.RulePin, w.now); !errors.Is(err, lander.ErrDecision) {
 		t.Fatalf("confirmed a rule that is not the one there: %v", err)
 	}
-	if err := w.pg.ConfirmRule(w.ctx, st.RuleNow); err != nil {
+	if err := w.pg.ConfirmRule(w.ctx, st.RuleNow, w.now); err != nil {
 		t.Fatal(err)
 	}
 	w.tick()
-	if len(w.told.owner) != 1 {
-		t.Fatalf("told again after confirming: %+v", w.told.owner)
+	if len(w.told.owner) != 2 || w.told.owner[1].Kind != lander.EventLet {
+		t.Fatalf("after confirming, told %+v; want that, and nothing of the rule", w.told.owner)
 	}
+	w.told.owner = w.told.owner[:1]
 	w.gh.rules = nil
 	w.tick()
 	w.tick()

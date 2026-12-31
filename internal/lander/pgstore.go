@@ -124,14 +124,14 @@ func (s *PG) Lead(ctx context.Context, holder string, now time.Time, ttl time.Du
 var blocked = blockedSQL("lander_changes")
 
 var changeCols = `id, pr, head_sha, title, asked_by, ask_host, ask_session, state, kind, reason, check_name, check_url, waiting_on,
-	` + blocked + ` AS held, core, gate_files, gate_allowed, unseen_allowed, has_tests, files, blocked, round, owner_allowed, unclear, coalesce(batch_id, 0), pos, half_of, merge_sha, reverts_prs, reverts_shas,
+	` + blocked + ` AS held, core, gate_files, gate_allowed, watched_files, unseen_allowed, has_tests, files, blocked, round, owner_allowed, unclear, coalesce(batch_id, 0), pos, half_of, merge_sha, reverts_prs, reverts_shas,
 	told, asked_at, ended_at`
 
 func scanChange(row pgx.CollectableRow) (Change, error) {
 	var c Change
 	var ended *time.Time
 	err := row.Scan(&c.ID, &c.PR, &c.HeadSHA, &c.Title, &c.AskedBy, &c.AskHost, &c.AskSession, &c.State, &c.Kind, &c.Reason, &c.CheckName, &c.CheckURL,
-		&c.WaitingOn, &c.Held, &c.Core, &c.GateFiles, &c.GateAllowed, &c.UnseenAllowed, &c.HasTests, &c.Files, &c.Blocked, &c.Round, &c.OwnerAllowed, &c.Unclear, &c.BatchID, &c.Pos, &c.Group, &c.MergeSHA,
+		&c.WaitingOn, &c.Held, &c.Core, &c.GateFiles, &c.GateAllowed, &c.WatchedFiles, &c.UnseenAllowed, &c.HasTests, &c.Files, &c.Blocked, &c.Round, &c.OwnerAllowed, &c.Unclear, &c.BatchID, &c.Pos, &c.Group, &c.MergeSHA,
 		&c.RevertsPRs, &c.RevertsSHAs, &c.Told, &c.AskedAt, &ended)
 	c.EndedAt = at(ended)
 	return c, err
@@ -499,6 +499,9 @@ func (s *PG) Ask(ctx context.Context, c Change) (out Change, created bool, err e
 		if c.GateFiles == nil {
 			c.GateFiles = []string{}
 		}
+		if c.WatchedFiles == nil {
+			c.WatchedFiles = []string{}
+		}
 		if c.RevertsPRs == nil {
 			c.RevertsPRs = []int{}
 		}
@@ -507,10 +510,10 @@ func (s *PG) Ask(ctx context.Context, c Change) (out Change, created bool, err e
 		}
 		var id int64
 		if err := tx.QueryRow(ctx, `INSERT INTO lander_changes (pr, head_sha, title, asked_by, ask_host, ask_session, state, kind, reason, waiting_on, core,
-				has_tests, files, reverts_prs, reverts_shas, asked_at, gate_files, tokens, paths)
-			VALUES ($1, $2, $3, $4, $5, $6, 'waiting', '', '', $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING id`,
+				has_tests, files, reverts_prs, reverts_shas, asked_at, gate_files, tokens, paths, watched_files)
+			VALUES ($1, $2, $3, $4, $5, $6, 'waiting', '', '', $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id`,
 			c.PR, c.HeadSHA, c.Title, c.AskedBy, c.AskHost, c.AskSession, c.WaitingOn, c.Core, c.HasTests, c.Files,
-			c.RevertsPRs, c.RevertsSHAs, c.AskedAt, c.GateFiles, c.Tokens, c.Paths).Scan(&id); err != nil {
+			c.RevertsPRs, c.RevertsSHAs, c.AskedAt, c.GateFiles, c.Tokens, c.Paths, c.WatchedFiles).Scan(&id); err != nil {
 			return err
 		}
 		if err := reach(ctx, tx, id, c.AskedAt); err != nil {
@@ -630,6 +633,14 @@ func (s *PG) Decide(ctx context.Context, id int64, decision string, now time.Tim
 			}
 		}
 		unseen := decision == DecisionAllow && c.Kind == KindUnseen
+		if did := map[string]string{DecisionAllowGate: "It was allowed to change the checks that decide what lands.", DecisionAllow: "It was allowed to go on past the reviewers."}[decision]; did != "" {
+			if unseen {
+				did = "It was allowed to go on with a file the reviewers cannot be shown."
+			}
+			if err := let(ctx, tx, fmt.Sprintf("%s:%d", decision, id), "“"+clean(c.Title, 120)+"”: "+did, now); err != nil {
+				return err
+			}
+		}
 		if unseen || (decision == DecisionAgain && c.Kind != KindUnclear) {
 			// A new review from the start: the old verdicts are gone, and so is
 			// any run still going (its lease no longer matches).
@@ -658,8 +669,7 @@ func Decisions(kind string) []string {
 	return []string{DecisionAgain, DecisionTurnDown}
 }
 
-// SetMode moves the switch. by is who did, for the owner to be told; "" for a
-// start on their page, which took a fresh sign-in. configured is the mode
+// SetMode moves the switch. by is how that was done, for the owner to be told. configured is the mode
 // without a choice of theirs; moving the switch to where it is changes
 // nothing.
 func (s *PG) SetMode(ctx context.Context, m, configured Mode, by string, now time.Time) error {
@@ -717,14 +727,26 @@ func (s *PG) NoteMode(ctx context.Context, l Lead, m Mode, now time.Time) error 
 
 // ConfirmRule makes the rule as it was last read the confirmed one, if it is
 // still the one the owner was shown.
-func (s *PG) ConfirmRule(ctx context.Context, shown string) error {
+func (s *PG) ConfirmRule(ctx context.Context, shown string, now time.Time) error {
 	return s.locked(ctx, func(tx pgx.Tx) error {
 		tag, err := tx.Exec(ctx, `UPDATE lander_state SET rule_pin = rule_now, rule_why = '', rule_since = NULL WHERE rule_now = $1 AND rule_why = ANY($2)`, shown, []string{RuleEdited, RuleUnconfirmed})
 		if err == nil && tag.RowsAffected() != 1 {
 			return ErrDecision
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		return let(ctx, tx, "rule", "The rule that protects the main version was confirmed as it is now.", now)
 	})
+}
+
+// let tells the owner of something that was let through on their page. 🔴 A
+// FRESH SIGN-IN DOES NOT PROVE THAT A PERSON WAS THERE (a password manager may
+// answer for them), so this notice, not the sign-in, is what shows the owner a
+// button they did not press.
+func let(ctx context.Context, tx pgx.Tx, key, what string, now time.Time) error {
+	return addEvent(ctx, tx, Event{Kind: EventLet, Key: fmt.Sprintf("%s:%s:%d", EventLet, key, now.UnixNano()), Tell: true, At: now, Count: 1,
+		Text: what + " That was done on the Lander's page. If it was not you, press Stop there, and look at who can use your browser."})
 }
 
 // PublishNow asks for the scoreboard of the week so far.
@@ -775,7 +797,8 @@ func (s *PG) ClaimReview(ctx context.Context, vendor string, now time.Time) (c C
 				AND ((v.state = 'queued' AND (v.retry_at IS NULL OR v.retry_at <= $4)) OR (v.state = 'running' AND v.lease_until <= $4))
 				ORDER BY v.queued_at, v.id LIMIT 1)
 			RETURNING r.id, r.head_sha,
-				(SELECT c.unseen_allowed FROM lander_changes c WHERE c.owner_id = r.owner_id AND c.id = r.change_id)`, vendor, hashLease(c.Lease), now.Add(ReviewLease), now).Scan(&c.ID, &c.HeadSHA, &c.OwnerSaw)
+				(SELECT c.unseen_allowed FROM lander_changes c WHERE c.owner_id = r.owner_id AND c.id = r.change_id),
+				(SELECT c.gate_files || c.watched_files FROM lander_changes c WHERE c.owner_id = r.owner_id AND c.id = r.change_id)`, vendor, hashLease(c.Lease), now.Add(ReviewLease), now).Scan(&c.ID, &c.HeadSHA, &c.OwnerSaw, &c.Checks)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}

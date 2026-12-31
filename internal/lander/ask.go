@@ -92,7 +92,12 @@ func Prepare(ctx context.Context, cfg Config, gh GitHub, r Request, now time.Tim
 		return Change{}, fmt.Errorf("read the comments of #%d: %w", r.PR, err)
 	}
 	c.GateFiles = officership.SensitiveFiles(cfg.GatePaths, files)
-	c.Core = len(c.GateFiles) > 0 || len(officership.SensitiveFiles(cfg.CorePaths, files)) > 0
+	for _, f := range officership.SensitiveFiles(cfg.WatchedPaths, files) {
+		if !slices.Contains(c.GateFiles, f) {
+			c.WatchedFiles = append(c.WatchedFiles, f)
+		}
+	}
+	c.Core = len(c.GateFiles) > 0 || len(c.WatchedFiles) > 0 || len(officership.SensitiveFiles(cfg.CorePaths, files)) > 0
 	for _, f := range files {
 		c.HasTests = c.HasTests || (f.Status != "removed" && isTest(f.Path))
 	}

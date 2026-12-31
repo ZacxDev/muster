@@ -2,6 +2,7 @@ package lander_test
 
 import (
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -405,19 +406,115 @@ func TestAChangeToTheChecksNeedsItsOwner(t *testing.T) {
 	w.want(1, lander.Landed)
 }
 
-// TestTheDefaultGateFiles: what decides CI's answer, and what does not.
-func TestTheDefaultGateFiles(t *testing.T) {
-	for f, want := range map[string]bool{
-		".github/workflows/ci.yml": true, ".github/scripts/x.sh": true, "tests/x_test.py": true, "tests/leakscan.allow": true, "Makefile": true,
-		"e2e/verdict.mjs": true, "internal/lander/gate.go": true, "internal/landreview/shown.go": true, "internal/landverdict/landverdict.go": true,
-		"internal/api/lander_page.go": true, "internal/modulegate/ci_lander_test.go": true,
-		"e2e/legs.json": false, "e2e/tests/cls.spec.ts": false, "internal/api/server.go": false, "internal/api/server_test.go": false, "docs/lander.md": false,
+// TestTheCoreAndTheWatched: what asks the owner, what only lands alone.
+func TestTheCoreAndTheWatched(t *testing.T) {
+	for f, want := range map[string]string{
+		".github/workflows/ci.yml": "core", ".github/scripts/x.sh": "core", "tests/leakscan_denylist.txt": "core", "tests/goshard.py": "core",
+		"e2e/verdict.mjs": "core", "e2e/legs.mjs": "core", "e2e/spec-files.mjs": "core", "internal/lander/gate.go": "core", "internal/landreview/shown.go": "core",
+		"internal/api/lander_page.go": "core", "cmd/muster/lander.go": "core", "internal/db/migrations/0273_lander.sql": "core",
+		"tests/verdict.py": "watched", "tests/chart/x.py": "watched", "Makefile": "watched", "flake.nix": "watched", "e2e/lib/env.ts": "watched", "e2e/legs.json": "watched",
+		"e2e/package-lock.json": "watched", "scripts/stamp-compose-version.sh": "watched", ".github/deadcode-ledger.txt": "watched",
+		"e2e/tests/cls.spec.ts": "", "internal/api/server.go": "", "internal/api/server_test.go": "", "docs/lander.md": "",
 	} {
-		got := len(officership.SensitiveFiles(lander.DefaultGatePaths, []officership.File{{Path: f}})) > 0
+		is := func(pats []string) bool {
+			return len(officership.SensitiveFiles(pats, []officership.File{{Path: f}})) > 0
+		}
+		got := ""
+		if is(lander.DefaultGatePaths) {
+			got = "core"
+		} else if is(lander.DefaultWatchedPaths) {
+			got = "watched"
+		}
 		if got != want {
-			t.Errorf("%s: gate file %v, want %v", f, got, want)
+			t.Errorf("%s: %q, want %q", f, got, want)
 		}
 	}
+}
+
+// TestAWatchedChangeLandsAloneAndAsksNobody; the reviewers are told.
+func TestAWatchedChangeLandsAloneAndAsksNobody(t *testing.T) {
+	w := newWorld(t, lander.ModeOn)
+	w.eng.Cfg.GatePaths, w.eng.Cfg.WatchedPaths = lander.DefaultGatePaths, lander.DefaultWatchedPaths
+	w.gh.open(1)
+	w.gh.files[1] = append(w.gh.files[1], officership.File{Path: "tests/verdict.py", Status: "modified", Patch: "+x"})
+	w.gh.open(2)
+	w.ask(1)
+	w.ask(2)
+	w.tick()
+	for _, v := range lander.Vendors {
+		c, ok, err := w.pg.ClaimReview(w.ctx, v, w.now)
+		if err != nil || !ok || !slices.Equal(c.Checks, []string{"tests/verdict.py"}) {
+			t.Fatalf("%s is handed %+v, %v, %v", v, c, ok, err)
+		}
+		if err := w.pg.FinishReview(w.ctx, c.ID, c.Lease, lander.Answer{Verdict: approve()}, w.now); err != nil {
+			t.Fatal(err)
+		}
+		w.review(v, approve(), "")
+	}
+	w.tick()
+	if b := w.active(); b.Size != 1 {
+		t.Fatalf("tested with %d others", b.Size-1)
+	}
+	w.passes(4)
+	w.want(1, lander.Landed)
+	w.want(2, lander.Landed)
+	if len(w.told.owner) != 0 {
+		t.Fatalf("its owner was told %+v", w.told.owner)
+	}
+}
+
+// TestWhatIsLetThroughOnThePageIsTold, by name: a fresh sign-in does not prove
+// that a person pressed it.
+func TestWhatIsLetThroughOnThePageIsTold(t *testing.T) {
+	w := newWorld(t, lander.ModeOn)
+	w.eng.Cfg.GatePaths = []string{"gate/"}
+	w.gh.open(1)
+	w.ask(1)
+	w.copyOf(2, 1)
+	w.hold(1)
+	last := func(kind string, want ...string) {
+		t.Helper()
+		w.tick()
+		if len(w.told.owner) == 0 {
+			t.Fatal("nothing was told")
+		}
+		for _, e := range slices.Backward(w.told.owner) {
+			if e.Kind != kind {
+				continue
+			}
+			for _, x := range want {
+				if !strings.Contains(e.Text, x) {
+					t.Fatalf("told %q, want %q in it", e.Text, x)
+				}
+			}
+			return
+		}
+		t.Fatalf("told %+v", w.told.owner)
+	}
+	r := w.about(1)
+	if err := w.pg.Release(w.ctx, r.ID, 2, nil, w.now); err != nil {
+		t.Fatal(err)
+	}
+	last(lander.EventLet, "“Change 2” was let go on", "You held “Change 1”", "If it was not you")
+	w.copyOf(3, 1)
+	if err := w.pg.Release(w.ctx, r.ID, 1, []int{3}, w.now); err != nil {
+		t.Fatal(err)
+	}
+	last(lander.EventLet, "The hold on “Change 1” was taken back", "also let go: “Change 3”")
+	w.gh.open(4)
+	w.gh.files[4][0].Path = "gate/x"
+	w.ask(4)
+	w.passes(6)
+	if err := w.pg.Decide(w.ctx, w.want(4, lander.NeedsOwner).ID, lander.DecisionAllowGate, w.now); err != nil {
+		t.Fatal(err)
+	}
+	last(lander.EventLet, "“Change 4”", "change the checks")
+	for _, m := range []lander.Mode{lander.ModeOff, lander.ModeOn} {
+		if err := w.pg.SetMode(w.ctx, m, lander.ModeOn, "with the button on the Lander's page", w.now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	last(lander.EventMode, "was started", "button on the Lander's page")
 }
 
 // TestAChangeNobodyCanReview: what cannot be shown is the owner's, what is too

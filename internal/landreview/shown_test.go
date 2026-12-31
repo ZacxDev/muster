@@ -29,6 +29,7 @@ func onePixel(shade uint8) string {
 
 // ownerSaw is what prepared says of the claim.
 var ownerSaw bool
+var checks []string
 
 // prepared is what a reviewer is given for the change that edit makes to a
 // small repository.
@@ -60,7 +61,7 @@ func prepared(t *testing.T, edit func(dir string)) (work string, err error) {
 	run("commit", "-q", "-m", "change")
 	head := run("rev-parse", "HEAD")
 	work, err = Git{Cache: t.TempDir(), URL: func(string) string { return dir }}.Prepare(context.Background(),
-		landverdict.Claim{ID: 1, Vendor: landverdict.Codex, Repo: "acme/widgets", Base: "main", HeadSHA: head, OwnerSaw: ownerSaw})
+		landverdict.Claim{ID: 1, Vendor: landverdict.Codex, Repo: "acme/widgets", Base: "main", HeadSHA: head, OwnerSaw: ownerSaw, Checks: checks})
 	if work != "" {
 		t.Cleanup(func() { os.RemoveAll(work) })
 	}

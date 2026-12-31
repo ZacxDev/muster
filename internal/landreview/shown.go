@@ -134,7 +134,7 @@ func (g Git) entries(ctx context.Context, clone, base, head string) ([]entry, er
 
 // shown writes the change into dir as numbered parts and a list of its files,
 // or answers a *landverdict.Cannot.
-func (g Git) shown(ctx context.Context, clone, base, head, dir string, ownerSaw bool) error {
+func (g Git) shown(ctx context.Context, clone, base, head, dir string, ownerSaw bool, checks []string) error {
 	diff, err := g.git(ctx, clone, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", base, head)
 	switch {
 	case err != nil:
@@ -186,6 +186,9 @@ func (g Git) shown(ctx context.Context, clone, base, head, dir string, ownerSaw 
 		if w := why[e.path]; w != "" {
 			hidden = append(hidden, name1(e.path)+" ("+w+")")
 			line += " (not shown in full: " + w + ")"
+		}
+		if slices.Contains(checks, e.path) || (e.old != "" && slices.Contains(checks, e.old)) {
+			line += " (A CHECK)"
 		}
 		list.WriteString(line + "\n")
 	}

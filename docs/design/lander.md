@@ -161,16 +161,17 @@ job; requiring the whole run does, and the release tooling wants the whole run
 anyway. The macOS job is a workflow of its own that does not run on the
 Lander's branches, so a runner that never arrives cannot hold a landing.
 
-**The files that define the gate** (`gate_paths`) are the workflow, the scripts it
-runs to decide, the lists of what those let pass, and the Lander itself. CI runs
-them as the batch changes them, so its green says little about a change to one.
-Such a change needs the owner's yes besides the tests and the reviews, and lands
-alone. On one month of this repository that is 16.2% of changes. The set is checked
-against what the workflow really runs (`TestTheGateFilesAreWhatCIRuns`). Two lists that
-nearly every new browser test extends are kept out, `e2e/legs.json` and
-`e2e/lib/env.ts`; with the second alone it was 24.9%, which is no longer an exception
-anyone reads carefully. The line in each that did decide something moved into a file of
-its own that is in the set.
+**Changes to the checks.** CI runs a batch as the batch changes it, so its green says
+little about a change to what decides green. The **core** (`gate_paths`: the workflows and
+their scripts, the browser suite's judge, the leak scanner, the Go test sharder, the
+Lander itself) also needs the owner's yes. Everything else CI runs or reads to decide is
+**watched** (`watched_paths`): no question, but it lands alone, and the claim names those
+files to both reviewers, who must block a check that is weakened, skipped, narrowed or
+removed without a reason. On one month of this repository that is 7.2% and another 21.1%
+of changes. The first is short because a question asked too often is not read.
+`TestTheGateFilesAreWhatCIRuns` follows the workflow and wants every such file in one
+list or the other. What counts as a browser test, and that a run needs its database, have
+files of their own, out of two lists that nearly every new test extends.
 
 A pull request's own run must be green before it takes a place in a batch: the
 result exists anyway, and a red member costs every other member a bisection.
@@ -254,10 +255,11 @@ reviewers' machine as far as its operating system user is.
 | the same agent | stop the Lander, take the rule off, push, put it all back | the stop is told at once. Once the Lander has ever been on, the rule and main are watched in every mode, and what happened while the server was down is told when it is back |
 | the same agent | fake a green check | statuses are not read; the run must be the configured workflow's |
 | the same agent | run failed tests again until they pass | only the first attempt and the Lander's own re-run count |
-| the same agent | change the workflow so that it always passes | it needs the owner's yes besides both reviews, and lands alone |
+| the same agent | change the workflow so that it always passes | it is core: it needs the owner's yes besides both reviews, and lands alone |
+| the same agent | weaken another check (a watched file) | it lands alone, and both reviewers are told that the file is a check. **They are models**, and nothing else stands there |
 | the same agent | push and ask again, or open the same work anew, to shed a hold or a refusal; delete the `/hold` comment | they are records that reach the work, not the number ([above](#what-the-owner-said)). A comment once seen is a hold of its own, and its owner is told that it is gone |
-| the same agent | press the buttons in the owner's signed-in browser | what lets something through needs a fresh sign-in (`landerAllowGate`). Not stopped: inside the window after the owner confirmed something, or where a password manager answers the prompt by itself |
-| **any program running as the reviewers' machine's user** | read the review key and the token, take reviews and answer them | **nothing.** See below |
+| the same agent | press the buttons in the owner's signed-in browser | what lets something through needs a fresh sign-in (`landerAllowGate`). 🔴 That does **not** prove a person was there: a password manager can be set to answer the passkey prompt by itself. The safeguard is the notice: whatever is let through is told to the owner at once and by name, as a stop or a change to the rule is |
+| **any program running as the account the reviews run in** | read the review key and the token, take reviews and answer them | **nothing.** See below |
 | the same agent | ask for a landing, or read the queue | allowed: asking grants nothing |
 | the same agent, with the owner's token | hold, or stop the Lander | allowed: both are the safe direction. Starting it, releasing a hold and overruling a review need the owner's browser session and a fresh sign-in. A stop is told to the owner |
 
@@ -276,16 +278,14 @@ with no model run at all, and nothing the server sees differs. What still stands
 then: CI on the exact commit, the owner's hold and stop, the owner's yes for the
 files that define the gate, and the notices.
 
-- *One key per vendor* is easy and worth little alone: both would lie in the same
-  user's files.
-- *A key outside the agents' reach* is feasible with no change to the Lander: the
-  job is one command with a key file, a token and two logins. Run it as another
-  operating system user, or on a machine where no agent runs commands
-  ([lander.md](../lander.md#limits)). It holds as far as agents cannot become that
-  user: one with administrator rights on the machine can.
-- *Two such users or machines, one per vendor*, each with its own key, would mean
-  that neither alone can forge both. The server has one key today; a second is a
-  small change, and useful only after the split.
+- **The reviews are meant to run in an account of their own** that agents cannot read
+  ([lander.md](../lander.md#5-the-reviewers)): its own home, its own two sign-ins, the key
+  and an access key. `muster lander review` needs nothing else, and reads the public
+  repository without signing in. It holds as far as agents cannot become that account or
+  root, and cannot read the server's own settings, where the same key is.
+- *One key per vendor* is worth little alone: both would lie in the same account. With two
+  accounts, one per vendor, neither could forge both. The server has one key today; a
+  second is a small change.
 
 ## The switch
 

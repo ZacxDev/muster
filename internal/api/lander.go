@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -303,7 +304,7 @@ type landerChange struct {
 
 func landerChangeOf(c lander.Change, rs []lander.Review, held []lander.Record) landerChange {
 	out := landerChange{PR: c.PR, SHA: c.HeadSHA, Title: c.Title, State: string(c.State), WaitingOn: c.WaitingOn, Reason: c.Reason, Check: c.CheckName, CheckURL: c.CheckURL,
-		Held: c.Held, Alone: c.Core, Checks: c.GateFiles, Round: c.Round, AskedBy: c.AskedBy, AskedAt: c.AskedAt, Reviews: []landerReview{}}
+		Held: c.Held, Alone: c.Core, Checks: slices.Concat(c.GateFiles, c.WatchedFiles), Round: c.Round, AskedBy: c.AskedBy, AskedAt: c.AskedAt, Reviews: []landerReview{}}
 	if !c.EndedAt.IsZero() {
 		out.EndedAt = &c.EndedAt
 	}

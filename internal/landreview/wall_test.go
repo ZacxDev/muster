@@ -117,6 +117,28 @@ func TestTheWallIsTriedWithTheReviewsOwnCommand(t *testing.T) {
 	}
 }
 
+// TestTheReviewersAreToldOfACheck, by name and in what they are asked.
+func TestTheReviewersAreToldOfACheck(t *testing.T) {
+	checks = []string{"run.sh"}
+	defer func() { checks = nil }()
+	work, err := prepared(t, func(d string) {
+		put(t, d, "run.sh", "echo less\n")
+		put(t, d, "b.go", "package b\n")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	list, _ := os.ReadFile(filepath.Join(work, "files.txt"))
+	if string(list) != "added: b.go\nchanged: run.sh (A CHECK)\n" {
+		t.Errorf("%s", list)
+	}
+	for _, want := range []string{"marks A CHECK", "weakened, skipped, narrowed", "or removed"} {
+		if !strings.Contains(Prompt, want) {
+			t.Errorf("they are not asked about %q", want)
+		}
+	}
+}
+
 // TestTheOwnerSawItSkipsThatAlone: what cannot be shown is named, and all the
 // rest is there, with what does not show spelled out.
 func TestTheOwnerSawItSkipsThatAlone(t *testing.T) {

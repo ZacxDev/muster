@@ -311,6 +311,8 @@ Block the change only for a real defect that it introduces: wrong results, a cra
 
 Look at the tests with the same care as the code. Block a test, a check or an assertion that is removed, skipped, switched off, or made easier to pass, unless the change itself gives a reason that you can confirm (the thing it tested is gone, or a stricter test takes its place). The same goes for a list of exceptions that grows, a limit that is loosened, and a failure that is caught and ignored.
 
+A file that files.txt marks A CHECK is one the project's own tests run or read to decide whether a change is good. This change alters it, so the tests' answer about this change says less than usual, and you are what stands there. Block a check that is weakened, skipped, narrowed (it looks at less than before) or removed, unless the change itself gives a reason that you can confirm.
+
 Every blocking finding needs:
 - file and line: in the new version of the file (0 if there is no line);
 - scenario: the exact input, state or order of events, and the wrong result;

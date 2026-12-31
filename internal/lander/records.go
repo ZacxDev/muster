@@ -321,15 +321,32 @@ func (s *PG) Release(ctx context.Context, id int64, pr int, frees []int, now tim
 			return ErrDecision
 		}
 		if pr != r.PR {
-			_, err := tx.Exec(ctx, `UPDATE lander_matches SET freed_at = $3, freed_upto = (SELECT coalesce(max(id), 0) FROM lander_changes WHERE pr = $2)
-				WHERE record_id = $1 AND pr = $2`, id, pr, now)
-			return err
+			if _, err := tx.Exec(ctx, `UPDATE lander_matches SET freed_at = $3, freed_upto = (SELECT coalesce(max(id), 0) FROM lander_changes WHERE pr = $2)
+				WHERE record_id = $1 AND pr = $2`, id, pr, now); err != nil {
+				return err
+			}
+			x, _ := r.Reach(pr)
+			return let(ctx, tx, fmt.Sprintf("%d:%d", id, pr), "“"+clean(x.Title, 120)+"” was let go on. It waited because of this: "+r.Why(pr), now)
 		}
 		if frees = slices.Clone(frees); !slices.Equal(slices.Sorted(slices.Values(frees)), r.FreesPRs()) {
 			return ErrDecision
 		}
-		_, err = tx.Exec(ctx, `UPDATE lander_records SET cleared_at = $2 WHERE id = $1`, id, now)
-		return err
+		if _, err := tx.Exec(ctx, `UPDATE lander_records SET cleared_at = $2 WHERE id = $1`, id, now); err != nil {
+			return err
+		}
+		what := "The hold on “"
+		if r.Kind == RecordRefusal {
+			what = "Your refusal of “"
+		}
+		what += clean(r.Title, 120) + "” was taken back."
+		var also []string
+		for _, x := range r.Frees() {
+			also = append(also, "“"+clean(x.Title, 80)+"”")
+		}
+		if len(also) > 0 {
+			what += " This also let go: " + strings.Join(also, ", ") + "."
+		}
+		return let(ctx, tx, fmt.Sprintf("%d:%d", id, pr), what, now)
 	})
 }
 

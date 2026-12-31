@@ -300,6 +300,16 @@ func TestLettingAnythingThroughNeedsAFreshSignIn(t *testing.T) {
 	if w := press("/lander/allow", "start"); w.Code != http.StatusSeeOther {
 		t.Fatalf("start on a fresh sign-in: %d", w.Code)
 	}
+	select { // told at once, and by name
+	case <-f.srv.lander.kick:
+	default:
+		t.Error("no pass was asked for after a start on the page")
+	}
+	if _, es, _, err := store.Report(asUser(1), time.Now().Add(time.Minute)); err != nil || !slices.ContainsFunc(es, func(e lander.Event) bool {
+		return e.Kind == lander.EventMode && e.Tell && e.Detail == "on" && strings.Contains(e.Text, "was started")
+	}) {
+		t.Errorf("a start on the page is not told: %+v, %v", es, err)
+	}
 }
 
 // TestAStopWithATokenIsToldAtOnce, not at the next pass.

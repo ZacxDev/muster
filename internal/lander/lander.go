@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -79,24 +80,32 @@ var DefaultCorePaths = []string{
 	"Dockerfile*", "install.sh", "go.mod",
 }
 
-// DefaultGatePaths are the files that decide what CI's answer means, for
-// muster's own repository: the workflows, the scripts they run as checks and
-// judges, the lists of what those let pass, and the Lander itself. A batch's
-// CI runs these as the batch changes them, so a change to one could make its
-// own verdict.
+// DefaultGatePaths is the CORE for muster's own repository: what decides that a
+// run is green, and the Lander itself. A batch's CI runs these as the batch
+// changes them, so a change to one could make its own verdict: it needs the
+// owner's yes. Kept short on purpose (about 7 in 100 changes), so that the
+// question is one the owner still reads.
 //
-// e2e/legs.json is left out on purpose: nearly every new browser test touches
-// it, and the judge (e2e/verdict.mjs) refuses a test file that no leg ran. What
-// a test file IS, e2e/spec-files.mjs says, and that one is here. So with
-// e2e/lib/env.ts, a list of ports, and require-full.ts, which was in it.
-// internal/modulegate's TestTheGateFilesAreWhatCIRuns follows ci.yml and keeps
-// this list whole.
+// What a browser test IS, e2e/spec-files.mjs says, and that one is here;
+// e2e/legs.json, which only shares them out, is watched.
 var DefaultGatePaths = []string{
-	".github/", "Makefile", "flake.nix", "flake.lock", "tests/*.py", "tests/*.sh", "tests/leakscan*", "tests/chart/",
-	"e2e/verdict*.mjs", "e2e/pick-legs*.mjs", "e2e/legs.mjs", "e2e/spec-files.mjs", "e2e/playwright.config.ts", "e2e/global-setup.ts",
-	"e2e/lib/require-full.ts", "e2e/package.json", "e2e/package-lock.json",
-	"internal/modulegate/ci_*_test.go", "scripts/release-build.sh", "scripts/check-compose-default.sh", "scripts/stamp-compose-version.sh",
-	"internal/lander/", "internal/landreview/", "internal/landverdict/", "internal/api/lander*.go", "internal/cmd/server/lander.go",
+	".github/workflows/", ".github/scripts/",
+	"e2e/verdict*.mjs", "e2e/legs.mjs", "e2e/spec-files.mjs", "e2e/pick-legs*.mjs",
+	"tests/leakscan*", "tests/goshard*",
+	"internal/lander/", "internal/landreview/", "internal/landverdict/", "internal/officership/github_lander*.go", "internal/api/lander*.go",
+	"internal/cmd/server/lander*.go", "cmd/muster/lander*.go", "internal/db/migrations/*_lander.sql",
+	"internal/modulegate/ci_lander_test.go", "internal/modulegate/ci_gate_paths_test.go",
+}
+
+// DefaultWatchedPaths is everything else ci.yml runs or reads to decide. A
+// change to one asks nobody: it lands alone, and both reviewers are told that it
+// touches a check. internal/modulegate's TestTheGateFilesAreWhatCIRuns follows
+// ci.yml and wants every such file in one list or the other.
+var DefaultWatchedPaths = []string{
+	".github/", "Makefile", "flake.nix", "flake.lock", "tests/", "scripts/", "internal/modulegate/ci_*_test.go",
+	"e2e/*.mjs", "e2e/*.ts", "e2e/legs.json", "e2e/package.json", "e2e/package-lock.json", "e2e/lib/", "e2e/docshots/", "e2e/gotrue/",
+	"images/*/test_app.py", "images/*/requirements.txt", "images/claude-code-agent/compose-smoke.sh", "examples/finance-demo/*.test.mjs",
+	"package.json", "tailwind.config.js", "tailwind.pages.config.js", "docker-compose.test.yml",
 }
 
 // Config is the Lander's configuration (MUSTER_LANDER, a JSON object).
@@ -113,9 +122,12 @@ type Config struct {
 	RequiredJobs []string `json:"required_jobs"`
 	// CorePaths land alone (default DefaultCorePaths).
 	CorePaths []string `json:"core_paths"`
-	// GatePaths are the files that define the gate: a change to one also needs
-	// its owner's yes, and lands alone (default DefaultGatePaths).
+	// GatePaths are the core: a change to one also needs its owner's yes, and
+	// lands alone (default DefaultGatePaths).
 	GatePaths []string `json:"gate_paths"`
+	// WatchedPaths are the other checks: a change to one lands alone, and the
+	// reviewers are told of it (default DefaultWatchedPaths).
+	WatchedPaths []string `json:"watched_paths"`
 	// Mode is what it does until the owner chooses on its page (default
 	// shadow).
 	Mode Mode `json:"mode"`
@@ -161,9 +173,12 @@ func ParseConfig(raw string) (Config, error) {
 	if len(c.GatePaths) == 0 {
 		c.GatePaths = DefaultGatePaths
 	}
-	for _, p := range append(append([]string{}, c.CorePaths...), c.GatePaths...) {
+	if len(c.WatchedPaths) == 0 {
+		c.WatchedPaths = DefaultWatchedPaths
+	}
+	for _, p := range slices.Concat(c.CorePaths, c.GatePaths, c.WatchedPaths) {
 		if _, err := path.Match(strings.TrimSuffix(p, "/"), ""); err != nil || strings.Trim(p, "/ ") == "" {
-			return Config{}, fmt.Errorf("core_paths or gate_paths: %q is not a pattern", p)
+			return Config{}, fmt.Errorf("core_paths, gate_paths or watched_paths: %q is not a pattern", p)
 		}
 	}
 	return c, nil
@@ -236,6 +251,8 @@ type Change struct {
 	// commit alone.
 	GateFiles   []string
 	GateAllowed bool
+	// WatchedFiles are the other checks it changes (Config.WatchedPaths).
+	WatchedFiles []string
 	// UnseenAllowed: its owner looked at what the reviewers cannot be shown,
 	// for this commit alone.
 	UnseenAllowed bool
@@ -336,7 +353,8 @@ const (
 	EventReview  = "review"  // a reviewer has not answered for hours
 	EventOwner   = "owner"   // a change needs its owner
 	EventRerun   = "rerun"   // someone else ran a batch's tests again
-	EventHold    = "hold"    // a /hold comment was taken away
+	EventHold    = "hold"    // a hold reaches a change, or its comment is gone
+	EventLet     = "let"     // something was let through on the owner's page
 )
 
 // Event is something the owner is told once, or the scoreboard counts.

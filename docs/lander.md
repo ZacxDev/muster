@@ -30,9 +30,10 @@ happens when the server stops half way, and the threat model:
   in. GitHub offers rulesets on a private repository only on a paid plan.)
 - A GitHub Actions workflow that runs on a push to `lander-batch/**` and has a
   job that succeeds only when everything that matters did.
-- A Linux machine of yours with [muster-mirror](mirroring.md), `git`,
+- A Linux machine of yours with `git`,
   [bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`), Claude Code
-  and Codex, each signed in with a subscription.
+  and Codex, best in an account of their own ([step 5](#5-the-reviewers)), each signed
+  in with a subscription.
 
 ## Setting it up
 
@@ -129,30 +130,119 @@ MUSTER_LANDER_REVIEW_KEY='<openssl rand -hex 32>'
 GitHub calls a run a success when a job in it was skipped. Name the job that
 notices that.
 
-### 5. The reviewers' machine
+### 5. The reviewers
+
+The reviews run as `muster lander review` on a Linux machine of yours. **Give them an
+account of their own.** The server believes a review because it comes with the review
+key. Any program that can read that key can approve in the name of both reviewers, and
+that includes every agent that runs as you. An account your agents cannot read closes
+that.
+
+The account needs nothing of yours. It has its own home, its own two sign-ins, the
+review key and an access key for the server. It fetches the code from the public
+repository without signing in to GitHub.
+
+**On NixOS**, with muster's flake as an input:
+
+```nix
+{ pkgs, inputs, ... }:
+let
+  muster = inputs.muster.packages.${pkgs.stdenv.hostPlatform.system}.muster-cli;
+  tools = [ muster pkgs.git pkgs.bubblewrap pkgs.claude-code pkgs.codex ];
+in {
+  environment.systemPackages = tools;
+  users.groups.muster-reviewer = { };
+  users.users.muster-reviewer = {
+    isSystemUser = true;
+    group = "muster-reviewer";
+    home = "/var/lib/muster-reviewer";
+    createHome = true;
+    homeMode = "0700";
+  };
+  systemd.services.muster-reviews = {
+    description = "Reviews that are due for the Lander";
+    wants = [ "network-online.target" ];
+    after = [ "network-online.target" ];
+    path = tools;
+    serviceConfig = {
+      Type = "oneshot";
+      User = "muster-reviewer";
+      Group = "muster-reviewer";
+      WorkingDirectory = "/var/lib/muster-reviewer";
+      ExecStart = "${muster}/bin/muster lander review";
+      TimeoutStartSec = "2h";
+      UMask = "0077";
+      ProtectHome = true;
+      ProtectSystem = "strict";
+      ReadWritePaths = [ "/var/lib/muster-reviewer" ];
+      PrivateTmp = true;
+      PrivateDevices = true;
+      NoNewPrivileges = true;
+      ProtectControlGroups = true;
+      RestrictSUIDSGID = true;
+      LockPersonality = true;
+    };
+  };
+  systemd.timers.muster-reviews = {
+    wantedBy = [ "timers.target" ];
+    timerConfig = { OnBootSec = "5min"; OnUnitInactiveSec = "5min"; };
+  };
+}
+```
+
+Do not add `RestrictNamespaces`, `ProtectKernelTunables`, `ProtectKernelLogs` or a
+`SystemCallFilter`: each stops the reviewers' own sandbox, which builds a namespace and
+mounts a `/proc` of its own. Then no review runs; none runs without the sandbox.
+
+After the switch, set the account up once. This opens a shell as it:
 
 ```sh
-mkdir -p ~/.muster/reviewers/claude ~/.muster/reviewers/codex && chmod -R go= ~/.muster/reviewers
-CLAUDE_CONFIG_DIR=~/.muster/reviewers/claude claude auth login
-CODEX_HOME=~/.muster/reviewers/codex codex login
-(umask 077; cat > ~/.muster/reviewers/key)     # paste MUSTER_LANDER_REVIEW_KEY, then Ctrl-D
-muster lander review                            # says what is missing, if anything
+sudo -u muster-reviewer -H env -C /var/lib/muster-reviewer bash
+```
+
+In that shell:
+
+```sh
+umask 077
+mkdir -p ~/.muster/reviewers/claude ~/.muster/reviewers/codex
+CLAUDE_CONFIG_DIR=~/.muster/reviewers/claude claude auth login   # shows a link: open it in your browser
+CODEX_HOME=~/.muster/reviewers/codex codex login --device-auth   # shows a link and a code
+cat > ~/.muster/reviewers/key       # paste MUSTER_LANDER_REVIEW_KEY, Enter, Ctrl-D
+cat > ~/.muster/muster.env          # these two lines, Enter, Ctrl-D:
+#   MUSTER_API_URL=https://your-muster-server
+#   MUSTER_TOKEN=an access key you made for this alone (Account, Access keys)
+muster lander review                # says what is missing, if anything
+exit
 ```
 
 Sign each in **by itself**, with the subscription you already have. A copy of your
 everyday sign-in would be renewed in two places, which can sign you out of both.
 
-Then have it run on its own, as a [scheduled host job](host-jobs.md):
+Then check three things:
 
-```json
-{ "name": "lander-reviews", "command": ["/usr/local/bin/muster", "lander", "review"], "cron": "*/5 * * * *", "timeoutSeconds": 7200, "title": "Reviews for the Lander" }
+```sh
+sudo systemctl start muster-reviews && journalctl -u muster-reviews -n 20
+systemctl list-timers muster-reviews
+cat /var/lib/muster-reviewer/.muster/reviewers/key     # as yourself: must say "Permission denied"
 ```
 
-Its credential is the `muster` CLI's own ([cli.md](cli.md#configuration)): your
-personal token in `~/.muster/muster.env`. A program outside the system's
-directories may need `--show <directory>` (for Codex, the directory of its whole
-installation, which holds the sandbox it brings along), and a full path in `--claude` or
-`--codex`.
+- **Make a new review key for this**, if the old one was ever in your own account, and
+  delete it there. The server holds the key too: keep its settings where agents cannot
+  read them.
+- **An agent that can become root gets around all of it.** `sudo` must ask for a
+  password, and your account must not be in a group that amounts to root (`docker`, or a
+  trusted user of Nix).
+- Updating: the service runs the versions in your system configuration, so they change
+  when you rebuild.
+
+**On another Linux**, do the same with a system user and the same unit and timer. The
+programs go in `PATH`. One outside the system's directories may need
+`--show <directory>` (for Codex, the directory of its whole installation, which holds the
+sandbox it brings along), and a full path in `--claude` or `--codex`.
+
+**In your own account** it also works, as a [scheduled host job](host-jobs.md) with the
+same files under your own `~/.muster`. That is good enough for practising. The
+[limits](#limits) say what it leaves open.
 
 ## Asking
 
@@ -218,24 +308,25 @@ The count of blocked review rounds goes by the same rule, without the look-alike
 ### Changes to the checks themselves
 
 CI runs a batch as the batch changes it. A pull request that edits the workflow, or
-a script the workflow runs as a check, could make its own tests pass. So a change
-to one of those files needs both reviewers, its tests, **and your yes** on the page,
-for that commit alone. It lands by itself, never together with others.
+a script the workflow runs as a check, could make its own tests pass. There are two
+lists for that.
 
-`gate_paths` names the files. The default fits muster's own repository: `.github/`,
-the `Makefile`, `flake.nix` and its lock, the check scripts in `tests/`, the browser
-suite's judge, its settings and what it runs with, the tests of the workflow, the
-release and Compose check scripts, and the Lander's own code. A test
-(`TestTheGateFilesAreWhatCIRuns`) follows the workflow through every script it runs,
-so a new check cannot be left out unnoticed. Of one month of muster's changes, 16.2%
-(56 of 346) touched one. For another repository, list your workflow and every script
-it runs to decide pass or fail.
+**The core** (`gate_paths`) needs both reviewers, its tests, **and your yes** on the page,
+for that commit alone. For muster's own repository it is the workflows and their scripts,
+the browser suite's judge and what it counts as a test, the leak scanner, the script that
+decides which Go tests run where, and the Lander's own code. Of one month of muster's
+changes, 7.2% (25 of 346) touched it.
 
-Two files that change with nearly every new browser test are not among them:
-`e2e/legs.json`, which only shares the tests out (the judge refuses one that did not
-run), and `e2e/lib/env.ts`, a list of ports. What in them did decide something has
-moved to files that are: what counts as a test, and that a run without its database
-fails.
+**Watched** (`watched_paths`) is everything else CI runs or reads to decide: the other
+check scripts, the `Makefile`, `flake.nix`, lock files, the browser suite's settings and
+helpers. Nobody asks you. Such a change lands by itself, never together with others, and
+both reviewers are told which of its files are checks and that they must block one that is
+weakened, skipped, narrowed or removed without a reason they can confirm. That was
+another 21.1% (73 of 346).
+
+A test (`TestTheGateFilesAreWhatCIRuns`) follows the workflow through every script it runs
+and wants each in one list or the other, so a new check cannot be left out unnoticed. For
+another repository, list your workflow and the scripts it runs in the same way.
 
 A test is not such a file. The reviewers are told to block a test, a check or an
 assertion that is removed, skipped or weakened without a reason they can confirm.
@@ -298,10 +389,17 @@ Every button that lets something through asks you to confirm it's you, unless yo
 did so a short while ago: **Start landing**, **Let it go on**, **Land it anyway**,
 **I looked at it, go on**, **Check it again**, **Take that back**, **Yes, it may change
 the checks**, **It is as I want it**. A
-program that drives your signed-in browser is stopped there, with two exceptions:
-right after you confirmed something yourself, and where a password manager answers
-the question without asking you. Have yours ask. Holding, stopping, practising and
-turning down need no confirmation.
+program that drives your signed-in browser is stopped there, unless you confirmed
+something a moment ago.
+
+🔴 **Confirming does not prove that you were there.** A password manager can be set to
+answer with your passkey by itself, and then a program that drives your browser passes too.
+So everything those buttons let through is **also told to you by a notification** that
+names it, at once, as if you had not done it: each hold or refusal taken back, each
+change to the checks you allowed, each change let past the reviewers, each time landing was
+started, and the rule being confirmed. **Those notifications, with the ones about a stop
+and about the rule, are the real safeguard.** If one names something you did not do, press
+**Stop** first. Holding, stopping, practising and turning down need no confirmation.
 
 Holding and stopping also work from a token (`muster lander hold <pr>`, `muster
 lander stop`). Letting something through works only here.
@@ -374,16 +472,15 @@ notes read.
 - A reviewer is a model reading text that may try to persuade it. Two vendors and
   the tests make that harder, not impossible. A change to the workflow itself is
   tested by the workflow as that change leaves it, which is why it needs you.
-- **A program that runs as you on the reviewers' machine can forge both
+- **If the reviews run in your own account, a program that runs as you can forge both
   approvals.** It can read the reviewers' key and your token there, take a review
   and answer it, without either model having run. That includes every agent
   session on that machine that may run commands. The tests, your hold and the yes
   for changes to the checks still stand; the two reviews do not. A key per vendor
   does not help, because the same program reads both.
 
-  What does help is a key it cannot read: run `muster lander review` as a separate
-  user of that machine, or on a machine with no agents, with its own key file, its
-  own `~/.muster/muster.env` and its own two sign-ins, readable by that user only.
-  Your everyday user must not be able to become that one without a password.
+  What does help is a key it cannot read: an account of their own for the reviewers
+  ([step 5](#5-the-reviewers)). It holds as far as your agents cannot become that account
+  or root.
 - Each change costs one full CI run for its batch, besides the pull request's own
   and main's.
