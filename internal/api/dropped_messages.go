@@ -216,7 +216,7 @@ func (s *Server) endDroppedMessage(octx context.Context, d plugins.DroppedMessag
 		// Not under the lock: the settle takes it itself, and keeps an earlier reason.
 		still, err := st.StillDropped(octx, d.ID, asOf)
 		if still && err == nil {
-			err = settler.SettleAsMuster(octx, d.ID, plugins.SettledByMuster+"your chief had it and recorded nothing for it, and it asks for no reply", "dropped")
+			err = settler.SettleAsMuster(octx, d.ID, plugins.DroppedSettleReason, "dropped")
 		}
 		if err != nil {
 			s.logger.Printf("plugins: message %d: settle it: %v", d.ID, err)
