@@ -133,6 +133,8 @@ func (s *Server) registerPluginRoutes(mux Mux) {
 	mux.HandleFunc("POST "+contentSetsAPIPath, s.requirePluginsOn(s.requireArmedHookToken(s.handleContentSetCreate)))
 	mux.HandleFunc("GET "+contentSetsListAPIPath, s.requirePluginsOn(s.requireHookToken(s.handleContentSetsList)))
 	mux.HandleFunc("POST "+contentEntryMediaAPIPath, s.requirePluginsOn(s.requireArmedHookToken(s.handleContentEntryMediaOwner)))
+	// the owner's read of their post metrics (plugin_post_metrics.go): GET /api/content-sets' door
+	mux.HandleFunc("GET "+postMetricsListAPIPath, s.requirePluginsOn(s.requireHookToken(s.handlePostMetricsList)))
 	// auto-approval policies and the agent door (content_policies.go)
 	s.registerContentPolicyRoutes(mux)
 	// An outbound draft's media, as its owner sees them on the card.

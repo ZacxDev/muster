@@ -776,6 +776,8 @@ var routeVias = map[authz.Via][]string{
 		// Approved content sets (content_sets.go): the owner's API, requireArmedHookToken / requireHookToken.
 		"POST /api/plugins/{plugin}/content-sets",
 		"GET /api/content-sets",
+		// The owner's read of their post metrics (plugin_post_metrics.go): requireHookToken.
+		"GET /api/post-metrics",
 		"POST /api/content-entries/{id}/media",
 		// Auto-approval policies (content_policies.go): propose, read, disable.
 		"POST /api/plugins/{plugin}/content-policies",
@@ -898,6 +900,8 @@ var routeVias = map[authz.Via][]string{
 		// Approved content sets (content_sets.go): the owner's API, requireArmedHookToken / requireHookToken.
 		"POST /api/plugins/{plugin}/content-sets",
 		"GET /api/content-sets",
+		// The owner's read of their post metrics (plugin_post_metrics.go): requireHookToken.
+		"GET /api/post-metrics",
 		"POST /api/content-entries/{id}/media",
 		// Auto-approval policies (content_policies.go): propose, read, disable.
 		"POST /api/plugins/{plugin}/content-policies",
