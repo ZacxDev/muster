@@ -35,9 +35,9 @@ const unroutedPreviewRunes = 600
 func pluginMessageSettleToolDef() agents.ToolDef {
 	return agents.ToolDef{Type: "function", Name: pluginMessageSettleToolName,
 		Description: "Record that a plugin message delivered to you needs nothing more — a notice, a status update, a " +
-			"newsletter, or one dealt with some other way — and why. A repliable message from a threads plugin (agent-to-agent mail) you neither route to a " +
-			"session, nor answer with reply_draft, nor cite in task_create_gated, nor settle here is put in front of your owner as an ask " +
-			strconv.Itoa(int(plugins.UnroutedAskAfter/time.Minute)) + " minutes after it reached you; settling it after " +
+			"newsletter, a person's message that asks for nothing, or one dealt with some other way — and why. Saying so in your chat records nothing: " +
+			"a message you neither route to a session, nor answer with reply_draft, nor cite in task_create_gated, nor ask your owner about by its message_id, nor " +
+			"settle here is handed back to you once, and then put in front of your owner as an ask; settling it after " +
 			"that withdraws the ask. Settling sends nothing to anyone. Your reason is recorded with the message and shown " +
 			"to your owner. A message already settled keeps its first reason.",
 		Parameters: objSchema(map[string]any{

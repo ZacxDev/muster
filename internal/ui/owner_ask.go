@@ -62,6 +62,9 @@ type OwnerAsk struct {
 	// and the text are stored at the head of the question the Attention view,
 	// the ask page and the phone show.
 	Proposes *OwnerAskProposal `json:"proposes,omitempty"`
+	// MessageID is the plugin message the question is about, 0 for none
+	// (internal/api askAbout checks it).
+	MessageID int64 `json:"message_id,omitempty"`
 }
 
 // OwnerAskProposal is ask_owner's proposes: the route — the tool, the session
@@ -106,10 +109,12 @@ func decodeOwnerAsk(arguments string, strict bool) (OwnerAsk, error) {
 		dec.DisallowUnknownFields()
 	}
 	if err := dec.Decode(&in); err != nil || dec.More() {
-		return OwnerAsk{}, errors.New("arguments are {question, options: [{label, description?}], multi?} or {question, proposes}")
+		return OwnerAsk{}, errors.New("arguments are {question, options: [{label, description?}], multi?, message_id?} or {question, proposes, message_id?}")
 	}
 	in.Question = strings.TrimSpace(in.Question)
 	switch {
+	case in.MessageID < 0:
+		return OwnerAsk{}, errors.New("message_id is a plugin message's id, or left out")
 	case in.Question == "":
 		return OwnerAsk{}, errors.New("question is required")
 	case utf8.RuneCountInString(in.Question) > OwnerAskQuestionMax:

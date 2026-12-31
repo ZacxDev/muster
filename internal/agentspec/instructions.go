@@ -578,7 +578,8 @@ or rejects it, and nothing is sent until they approve. A newer draft for the sam
 message replaces your pending one. Some messages cannot be answered — their turn
 says so — and a draft for one is refused.
 
-When a message needs nothing more, call ` + "`plugin_message_settle`" + ` with its message_id and why.
+When a message needs nothing more, whoever wrote it, call ` + "`plugin_message_settle`" + ` with its
+message_id and why. Saying so in your chat records nothing: muster hands the message back.
 
 When you route or settle a message the way you would every message like it, you may
 also call ` + "`routing_rule_propose`" + ` so later ones skip you; your owner approves it.
@@ -941,7 +942,8 @@ or rejects it, and nothing is sent until they approve. A newer draft for the sam
 message replaces your pending one. Some messages cannot be answered — their turn
 says so — and a draft for one is refused.
 
-When a message needs nothing more, call ` + "`mcp__muster__plugin_message_settle`" + ` with its message_id and why.
+When a message needs nothing more, whoever wrote it, call ` + "`mcp__muster__plugin_message_settle`" + ` with its
+message_id and why. Saying so in your chat records nothing: muster hands the message back.
 
 When you route or settle a message the way you would every message like it, you may
 also call ` + "`mcp__muster__routing_rule_propose`" + ` so later ones skip you; your owner approves it.

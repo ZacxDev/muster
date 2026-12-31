@@ -935,7 +935,7 @@ func (s *PGStore) RecordDelivery(ctx context.Context, messageID, agentID int64, 
 		}
 		settled = true
 		return audit(ctx, tx, "plugin.delivered", MessageObject(messageID), map[string]any{
-			"plugin_id": pluginID, "agent_id": agentID, "outcome": string(outcome),
+			"plugin_id": pluginID, "agent_id": agentID, "outcome": string(outcome), detailWatched: true,
 		})
 	})
 	return settled, err
@@ -985,7 +985,7 @@ func (s *PGStore) RecoverDeliveries(ctx context.Context, agentID int64) (int, er
 		}
 		for _, r := range got {
 			if err := audit(ctx, tx, "plugin.delivered", MessageObject(r.id), map[string]any{
-				"plugin_id": r.plugin, "agent_id": agentID, "outcome": string(StatusUnconfirmed), "recovered": true,
+				"plugin_id": r.plugin, "agent_id": agentID, "outcome": string(StatusUnconfirmed), "recovered": true, detailWatched: true,
 			}); err != nil {
 				return err
 			}

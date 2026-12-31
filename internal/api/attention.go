@@ -1712,6 +1712,9 @@ func (s *Server) askSettled(a attention.Ask) {
 	// A confirmation card that would answer this ask can only be refused now:
 	// it is closed with it (host_stepup.go).
 	s.closeAnswerStepUps(a)
+	// The one notification about several dropped messages goes with the last of them
+	// (dropped_messages.go).
+	s.clearDroppedPush(a)
 }
 
 // attentionRepushAfter: a session that goes waiting again within this long of
@@ -2037,6 +2040,8 @@ func (s *Server) RunAttentionSweep(ctx context.Context, interval time.Duration) 
 		s.withdrawExpiredPairs(ctx)
 		s.lapseDraftChecks(ctx)
 		s.recheckOfflineHosts()
+		// A message the chief took and did nothing with (dropped_messages.go).
+		s.sweepDroppedMessages(ctx)
 		s.sweepUnroutedMessages(ctx)
 		// A task the chief took and did nothing with (task_turn_ended.go).
 		s.sweepUnansweredTasks(ctx)

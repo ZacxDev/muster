@@ -31,6 +31,7 @@ var teamSweepClasses = map[string]string{
 	"dispatch_hold_tools.go Server.pushSessionDispatch":      "never withdrawn: information only, replaced by its tag",
 	"dispatch_hold_host.go Server.pushSessionHostDispatch":   "never withdrawn: information only, replaced by its tag; host dispatches are personal",
 	"morning_report.go Server.morningReportFor":              "never withdrawn: information only, replaced by its tag; a person's own report (morning_reports is personal)",
+	"dropped_messages.go droppedPush":                        "never re-sent to a person leaving a team: a plugin and its messages are personal; withdrawn by clearDroppedPush",
 	"agent_outcome.go Server.pushOutcome":                    "never withdrawn: an outcome is replaced by the next under its tag",
 	"chief_owner_release.go Server.applyGateRelease":         "never withdrawn: information only",
 	"chief_reply_push.go Server.chiefReplied":                "never withdrawn: information only",
