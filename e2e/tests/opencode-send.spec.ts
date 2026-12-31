@@ -678,13 +678,18 @@ for (const vp of viewports) {
     try {
       await expect(notice).toContainText('Showing “Switched fixture session”', { timeout: 30_000 });
       await expect(page.locator(`input[name="agent_session"]`)).toHaveValue(switched);
+      // 🔴 THE WAIT IS ARMED BEFORE THE BROWSER POSTS. A wait for the load state
+      // started after it is answered by the page being left, which loaded long
+      // ago, and the goto below then collides with the form's own navigation: it
+      // sends no request and hangs. The page landed on takes ?notice out of its
+      // address at once, so a wait for that must not start late either.
+      const landed = page.waitForURL((u) => u.searchParams.get('notice') === 'opencode-moved', { timeout: 20_000 });
       release();
-      await expect.poll(() => posted.length, { timeout: 20_000 }).toBe(2);
+      await Promise.all([landed, expect.poll(() => posted.length, { timeout: 20_000 }).toBe(2)]);
       expect(posted, "the page's post and the browser's own both name the session the message was written for").toEqual([
         { session: titled, xhr: true },
         { session: titled, xhr: false },
       ]);
-      await page.waitForLoadState('load');
       await page.goto(rig.origin + viewOf('@3'));
       await page.waitForTimeout(2_000);
       await expect(rowsOf(page, text)).toHaveCount(0);
