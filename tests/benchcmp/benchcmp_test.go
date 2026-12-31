@@ -227,8 +227,11 @@ func work(names string, n string) string {
 // TestWhatIsNotCompared: the same program is not run at all; a benchmark that
 // was renamed is said to be there on one side and never to be no different; and
 // one whose tests changed too is shown and not counted, nor warned of.
+//
+// The budget is longer than any test run may take, so how long the builds need on
+// this machine decides nothing: only go test's own -timeout can end it.
 func TestWhatIsNotCompared(t *testing.T) {
-	o := options{rounds: 8, benchtime: time.Millisecond, budget: 2 * time.Minute}
+	o := options{rounds: 8, benchtime: time.Millisecond, budget: 24 * time.Hour}
 	list := []bench{{"p", "^BenchmarkA$", "work"}}
 	run := func(before, after map[string]string) *report {
 		t.Helper()
