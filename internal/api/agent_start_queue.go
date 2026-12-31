@@ -85,6 +85,15 @@ type startRetry struct {
 	full, later bool
 }
 
+// retryLater is text, a refusal that a read or a reservation that failed just now
+// gave. A start that waited waits on; it is what any other call answers.
+func retryLater(ctx context.Context, text string) string {
+	if r := startRetryOf(ctx); r != nil {
+		r.later = true
+	}
+	return text
+}
+
 // isGone reports whether err is a definite "there is none". Any other error is a
 // read that failed, after which a start that waits goes on waiting.
 func isGone(err error) bool {
@@ -194,8 +203,8 @@ func (s *Server) startWaiting(ctx context.Context, st agents.SleepStore, list []
 		if won, err := st.ClaimWaiting(octx, w.ID); err != nil || !won {
 			continue
 		}
+		// Its owner is not full for that: the next of their starts asks roomNow.
 		if s.retryStart(octx, st, w) {
-			full[w.OwnerID] = true
 			if err := st.ReturnWaiting(octx, w.ID); err != nil {
 				s.logger.Printf("agent-wake: return a waiting start %d: %v", w.ID, err)
 			}

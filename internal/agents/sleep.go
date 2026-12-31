@@ -237,7 +237,9 @@ func (s *PGStore) one(ctx context.Context, sql string, args ...any) (bool, error
 }
 
 func (s *PGStore) MarkStopped(ctx context.Context, id int64) error {
-	_, err := s.pool.Exec(ctx, `UPDATE agents SET asleep_at=NULL, wake_wanted_at=NULL, wake_tried_at=NULL, wake_tries=0, kept_at=now()
+	// Still running, its sleep is called off, as by AbortSleep: this Stop may fail.
+	_, err := s.pool.Exec(ctx, `UPDATE agents SET asleep_at=NULL, wake_wanted_at=NULL, wake_tried_at=NULL, wake_tries=0, kept_at=now(),
+		kept_off=kept_off OR status <> 'stopped'
 		WHERE id=$1 AND (asleep_at IS NOT NULL OR wake_wanted_at IS NOT NULL)`, id)
 	return err
 }

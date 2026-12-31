@@ -13,6 +13,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/podstate"
+	"github.com/ZacxDev/muster/internal/podstate/podstatetest"
 )
 
 // THE SEAM BETWEEN A WAKE AND THE REAL SCRIPTS (internal/podstate): an agent
@@ -29,7 +30,9 @@ type realPod struct {
 	// deaf: the container does not answer, and nothing runs in it. lost: what
 	// runs in it does its work, and its answer is lost.
 	deaf, lost bool
-	restores   int
+	// stays: neither a stop nor a start touches the container.
+	stays    bool
+	restores int
 	// before is the container before this one; the next `ending` restores still
 	// find it.
 	before podstate.Place
@@ -38,6 +41,7 @@ type realPod struct {
 
 func newRealPod(t *testing.T) *realPod {
 	t.Helper()
+	podstatetest.NeedPerl(t)
 	r := &realPod{t: t, base: t.TempDir()}
 	r.start()
 	return r
@@ -45,6 +49,9 @@ func newRealPod(t *testing.T) *realPod {
 
 // start makes a new container: its own first process, on one node.
 func (r *realPod) start() {
+	if r.stays {
+		return
+	}
 	r.n++
 	r.before = r.place
 	root := filepath.Join(r.base, fmt.Sprintf("root%d", r.n))
@@ -62,6 +69,9 @@ func (r *realPod) start() {
 }
 
 func (r *realPod) stop() {
+	if r.stays {
+		return
+	}
 	if err := os.RemoveAll(r.place.Root); err != nil {
 		r.t.Error(err)
 	}
@@ -398,6 +408,52 @@ func TestAnArchiveOlderThanTheAgentsWorkGoesApart(t *testing.T) {
 	}
 }
 
+// TestAContainerThatNeverEndedKeepsItsFiles: a Start came right after the Stop,
+// and the container lived through both. A minute later its files are taken for
+// live, the message goes, and the chat says nothing of files.
+func TestAContainerThatNeverEndedKeepsItsFiles(t *testing.T) {
+	f := newSleepFixture(t)
+	a, r := f.realAgent(t)
+	r.file("tmp/f", "live", time.Hour)
+	r.stays = true
+	f.srv.putToSleep(f.sys, a, "test")
+	f.say(t, a, "hello")
+	f.wake()
+	f.wake()
+	if len(f.pod.sent(a.ID)) != 0 {
+		t.Fatal("the message went while the container may still be ending")
+	}
+	f.exec(t, `UPDATE agents SET restore_at=restore_at-interval '61 seconds' WHERE id=$1`, a.ID)
+	f.wake()
+	f.wake()
+	if got := f.pod.sent(a.ID); len(got) != 1 || r.read("tmp/f") != "live" || f.chatHas(t, a, "outside its workspace") != 0 {
+		t.Errorf("sent %q, the file is %q, and the chat speaks of files %d times", got, r.read("tmp/f"), f.chatHas(t, a, "outside its workspace"))
+	}
+}
+
+// TestAPersonsStopThatFailsCallsTheSleepOff: it met a sleep whose files were
+// kept, and failed; the agent worked on. The copy is old at the next start.
+func TestAPersonsStopThatFailsCallsTheSleepOff(t *testing.T) {
+	f := newSleepFixture(t)
+	a, r := f.realAgent(t)
+	r.file("tmp/f", "old", time.Hour)
+	f.prov.stopErr = errors.New("no answer")
+	f.srv.putToSleep(f.sys, a, "test")
+	if err := f.srv.runLifecycleStep(f.asOwner, a.ID, lifecycleStop); err == nil {
+		t.Fatal("control: the person's Stop worked")
+	}
+	f.prov.stopErr = nil
+	f.exec(t, `UPDATE agents SET activity_at=now()+interval '1 hour' WHERE id=$1`, a.ID)
+	f.stop(t, a)
+	if err := f.srv.runLifecycleStep(f.asOwner, a.ID, lifecycleStart); err != nil {
+		t.Fatal(err)
+	}
+	f.wake()
+	if r.read("tmp/f") != "(none)" || f.chatHas(t, a, "went on working") != 1 {
+		t.Errorf("the file is %q, and the chat says %d times that the copy is old", r.read("tmp/f"), f.chatHas(t, a, "went on working"))
+	}
+}
+
 // TestAWakeEndsOnlyItsOwnStart: the agent was started again while the files of
 // the start before were seen to. That one's end is not the new one's.
 func TestAWakeEndsOnlyItsOwnStart(t *testing.T) {
@@ -508,6 +564,7 @@ func TestTheRestoreWindowIsCountedFromItsFirstTry(t *testing.T) {
 // for a wake that found the agent running, nor for a start after a Stop that cut
 // the last wake short.
 func TestEachWakeHasItsOwnTimeForTheRestore(t *testing.T) {
+	podstatetest.NeedPerl(t)
 	hourAgo := func(f *sleepFixture, a agents.Agent) {
 		f.exec(t, `UPDATE agents SET restore_since=restore_since-interval '1 hour' WHERE id=$1`, a.ID)
 	}

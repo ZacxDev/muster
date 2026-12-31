@@ -14,7 +14,9 @@ Thanks for helping. Bug reports, fixes, docs and features are all welcome.
 
 You need Go (the version in `go.mod`), Docker and, to mirror a session, tmux;
 `nix develop` gives you Go and the Docker client (see [The gates](#the-gates));
-the Docker daemon and tmux are the host's own.
+the Docker daemon and tmux are the host's own. The tests also need git, GNU tar
+and **perl**: those of a sleeping agent's files run the scripts its container
+runs, and fail without it.
 [docs/development.md](docs/development.md) runs muster from source against a
 throwaway database (`make test-db`, then `make run`) and mirrors your own tmux
 sessions into it. `make help` lists every target.

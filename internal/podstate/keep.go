@@ -271,8 +271,15 @@ func RecordedCommand(p Place) []string {
 	return bounded(RestoreTimeout, restoreScript, p.Root, p.Proc, p.Dir, KeptSuffix, "recorded", "", "0", "")
 }
 
+// ErrOwnContainer: the archive asked for was made by the very container that was
+// asked. It is ending, or it never ended and its files are live.
+var ErrOwnContainer = errors.New("podstate: this container made the archive")
+
 // ReadRestored reads RestoreCommand's answer.
 func ReadRestored(out string) (r Restored, err error) {
+	if out == "this container is ending\n" {
+		return Restored{}, ErrOwnContainer
+	}
 	f := strings.Split(strings.TrimRight(out, "\n"), "\t")
 	bad := func() (Restored, error) {
 		return Restored{}, fmt.Errorf("podstate: putting the files back: %q", plain(out))

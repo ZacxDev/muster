@@ -22,6 +22,7 @@ import (
 	"github.com/ZacxDev/muster/internal/jobs"
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/officers"
+	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/podstate"
 	"github.com/ZacxDev/muster/internal/push"
 )
@@ -1232,5 +1233,91 @@ func TestAStartWaitsThroughAReadThatFailed(t *testing.T) {
 				t.Errorf("the start is %s, want %s", state, want)
 			}
 		})
+	}
+}
+
+// flakyDispatch is the chief's ledger whose reservations fail with err while it
+// is set.
+type flakyDispatch struct {
+	*plugins.PGStore
+	err error
+}
+
+func (d *flakyDispatch) ReserveChiefDispatch(ctx context.Context, object string, detail map[string]any, check func() error) (plugins.ChiefDispatch, error) {
+	if d.err != nil {
+		return plugins.ChiefDispatch{}, d.err
+	}
+	return d.PGStore.ReserveChiefDispatch(ctx, object, detail, check)
+}
+
+// flakyAnswers is the attention store whose answers cannot be read while err is
+// set.
+type flakyAnswers struct {
+	attention.Store
+	err error
+}
+
+func (s *flakyAnswers) AnswersForTask(ctx context.Context, task int64) ([]attention.Ask, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	return s.Store.AnswersForTask(ctx, task)
+}
+
+// TestAStartWaitsThroughAFailureInsideTheCall: the retried agent_dispatch could
+// not reserve, or read, just then. The start waits on, and is made once it can.
+func TestAStartWaitsThroughAFailureInsideTheCall(t *testing.T) {
+	down := errors.New("the database did not answer")
+	busy := plugins.ErrChiefDispatchBusy
+	if !reservationBusy(busy) {
+		t.Fatal("control: that is not how a busy reservation reads")
+	}
+	for name, set := range map[string]func(*flakyDispatch, *flakyAnswers, error){
+		"the reservation fails":      func(d *flakyDispatch, _ *flakyAnswers, on error) { d.err = on },
+		"the reservation is busy":    func(d *flakyDispatch, _ *flakyAnswers, on error) { d.err = map[bool]error{true: busy}[on != nil] },
+		"the answers cannot be read": func(_ *flakyDispatch, a *flakyAnswers, on error) { a.err = on },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSleepFixture(t)
+			held := f.fill(t)
+			n, row := f.waitsOne(t)
+			if err := f.prov.Stop(f.sys, held[0].ID); err != nil {
+				t.Fatal(err)
+			}
+			d, a := &flakyDispatch{PGStore: f.plugins}, &flakyAnswers{Store: f.srv.ext.Attention}
+			f.srv.ext.ChiefDispatch, f.srv.ext.Attention = d, a
+			set(d, a, down)
+			f.wake()
+			var state string
+			if err := f.pool.QueryRow(f.sys, `SELECT state FROM agent_wake_queue WHERE id=$1`, row.ID).Scan(&state); err != nil || state != "waiting" {
+				t.Fatalf("the start is %s (%v), want waiting", state, err)
+			}
+			set(d, a, nil)
+			f.wake()
+			if on, err := f.srv.liveOnTask(f.asOwner, f.owner, n.ID); err != nil || len(on) != 1 {
+				t.Errorf("then %d agents are on its task (%v), want 1", len(on), err)
+			}
+		})
+	}
+}
+
+// TestOneStartThatCannotBeReadHoldsUpNoOther: of the same owner, in the same
+// pass.
+func TestOneStartThatCannotBeReadHoldsUpNoOther(t *testing.T) {
+	f := newSleepFixture(t)
+	held := f.fill(t)
+	_, row := f.waitsOne(t)
+	f.exec(t, `UPDATE agent_wake_queue SET payload=payload || '{"owner_message": 7}' WHERE id=$1`, row.ID)
+	n := f.task(t, "the next one")
+	if out := f.call(f.chief, agentDispatchTool, map[string]any{"task_id": n.ID}); !startWaitsText(out) {
+		t.Fatal(out)
+	}
+	if err := f.prov.Stop(f.sys, held[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	f.srv.ext.Agents = &passStore{PGStore: f.store, read: errors.New("the database did not answer")}
+	f.wake()
+	if on, err := f.srv.liveOnTask(f.asOwner, f.owner, n.ID); err != nil || len(on) != 1 {
+		t.Errorf("%d agents are on the next one's task (%v), want 1", len(on), err)
 	}
 }

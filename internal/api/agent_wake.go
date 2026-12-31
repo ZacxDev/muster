@@ -65,6 +65,9 @@ const (
 	// restoreStartSlack is how much older than the row's start its container may
 	// be: a person's Start writes the row once the container is up.
 	restoreStartSlack = agentSleepClaimTTL
+	// restoreEndsWithin is how long after a start the container before it may
+	// still be the one that answers.
+	restoreEndsWithin = time.Minute
 	// wakeSendWithin and wakeMaxSends bound a message the agent keeps refusing
 	// for now; wakeSendAgain is the pause after each try, longer each time up
 	// to wakeSendPause.
@@ -362,6 +365,11 @@ func (s *Server) filesBack(ctx context.Context, st agents.SleepStore, a agents.A
 		what.Age = podstate.Never
 	}
 	r, err := pod.RestoreOutside(ctx, a, what)
+	if errors.Is(err, podstate.ErrOwnContainer) && due.Started > restoreEndsWithin {
+		// No command reaches a pod that is ending (internal/provision/k8s), so this
+		// one never ended: a Start came right after the Stop. Its files are live.
+		return &due.At, true
+	}
 	if err != nil {
 		s.logger.Printf("agent-wake: agent %d (%s): put its files back: %v", a.ID, a.Name, err)
 		return nil, false

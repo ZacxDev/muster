@@ -1162,7 +1162,7 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 	if !onTask {
 		var err error
 		if object, err = plugins.NewDispatchObject(); err != nil {
-			return refuse("the start could not be reserved")
+			return refuse(retryLater(ctx, "the start could not be reserved"))
 		}
 	}
 	var verified saySo // the say-so check read under the lock, if it read one
@@ -1260,7 +1260,7 @@ func (s *Server) toolHostDispatch(ctx context.Context, a agents.Agent, in agentD
 		return msg
 	default:
 		s.logger.Printf("agent_dispatch: reserve a host start (%s): %v", object, err)
-		return refuse("the start could not be reserved")
+		return refuse(retryLater(ctx, "the start could not be reserved"))
 	}
 	if res.Replayed {
 		return s.hostReplayAnswer(ctx, t, res)
