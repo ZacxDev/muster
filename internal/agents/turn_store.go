@@ -3,9 +3,22 @@ package agents
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 )
+
+// turnStoreRetryTimeout bounds each further try at storing a turn
+// (StoreTurnParts), on a context of its own.
+const turnStoreRetryTimeout = 10 * time.Second
+
+// turnStoreTries is how many times a turn is tried whole, at most: once on the
+// caller's context, then on a fresh one each.
+const turnStoreTries = 3
+
+// errTurnStored: an earlier try, whose commit's outcome was not known, did
+// store the turn.
+var errTurnStored = errors.New("agents: the turn is already stored")
 
 // StoreTurnParts stores a finished turn's parts in session sessionID of agent
 // agentID, in order — its text and its tool rows, as the transcript draws them
@@ -22,14 +35,20 @@ import (
 // read "waiting for you" under the owner's own answer, on every reload, until
 // somebody answered the ask again.
 //
-// A turn the transaction refuses (one part Postgres will not take, a NUL byte
-// in a tool's output) is stored part by part, without the refused one: a chat
-// that lacks one row is better than one that lacks the turn. Not when the
-// COMMIT itself failed without saying it rolled back: the rows may be stored,
-// and writing them again would draw the turn twice.
+// 🔴 A TRANSACTION THAT ENDS EARLY TAKES EVERY ROW WITH IT, so a further try
+// never runs on the caller's context, which may be what ended it:
 //
-// The error is the first one met, for the caller's log; the parts that could
-// be stored are.
+//   - failed BEFORE its commit: nothing is stored. The turn is tried whole once
+//     more, then part by part without the part that is refused (Postgres takes
+//     no NUL byte, in a tool's output say): a chat that lacks one row is better
+//     than one that lacks the turn.
+//   - failed AT its commit, outcome unknown: the turn is tried whole again, and
+//     that try, before it commits, looks for the earlier one's last row. By then
+//     the earlier one is over: both update the session's row (AddChatMessage),
+//     so this one has waited for it. Found, this one is rolled back. Never part
+//     by part while an outcome is unknown: that could store the turn twice.
+//
+// The error is why the turn is not stored whole, nil when it is.
 func StoreTurnParts(ctx context.Context, store Store, agentID, sessionID int64, parts []TurnPart) (int64, error) {
 	if len(parts) == 0 {
 		return 0, nil
@@ -55,19 +74,51 @@ func StoreTurnParts(ctx context.Context, store Store, agentID, sessionID int64, 
 	if !ok {
 		return write(ctx, false)
 	}
-	var lastID int64
-	written := false
-	err := tx.InChatTx(ctx, func(ctx context.Context) error {
-		id, err := write(ctx, true)
-		lastID, written = id, err == nil
-		return err
-	})
-	switch {
-	case err == nil:
-		return lastID, nil
-	case written && !errors.Is(err, pgx.ErrTxCommitRollback):
-		return 0, err // the commit's outcome is not known
+	fresh := func() (context.Context, context.CancelFunc) {
+		return context.WithTimeout(context.WithoutCancel(ctx), turnStoreRetryTimeout)
 	}
-	lastID, _ = write(ctx, false)
-	return lastID, err
+	var unknown []int64 // the last row of each try whose commit's outcome is not known
+	try := func(ctx context.Context) (lastID int64, err error) {
+		written := false
+		err = tx.InChatTx(ctx, func(txCtx context.Context) error {
+			id, err := write(txCtx, true)
+			if err != nil {
+				return err
+			}
+			for _, u := range unknown {
+				last, err := store.ListChatMessagesPage(ctx, sessionID, u+1, 1)
+				if err != nil {
+					return err
+				}
+				if len(last) == 1 && last[0].ID == u {
+					lastID = u
+					return errTurnStored
+				}
+			}
+			lastID, written = id, true
+			return nil
+		})
+		switch {
+		case err == nil, errors.Is(err, errTurnStored):
+			return lastID, nil
+		case written && !errors.Is(err, pgx.ErrTxCommitRollback):
+			unknown = append(unknown, lastID)
+		}
+		return 0, err
+	}
+	lastID, err := try(ctx)
+	for n := 1; err != nil && n < turnStoreTries; n++ {
+		if n > 1 && len(unknown) == 0 {
+			break // failed twice, and nothing of it is stored: part by part
+		}
+		tctx, cancel := fresh()
+		lastID, err = try(tctx)
+		cancel()
+	}
+	if err == nil || len(unknown) > 0 {
+		return lastID, err
+	}
+	fctx, cancel := fresh()
+	defer cancel()
+	return write(fctx, false)
 }
