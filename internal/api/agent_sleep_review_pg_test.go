@@ -40,7 +40,7 @@ func TestAMessageRefusedForGoodIsSettled(t *testing.T) {
 	} {
 		f := newSleepFixture(t)
 		a := f.agent(t, 3*time.Hour, nil, "")
-		f.srv.putToSleep(f.sys, a, "test")
+		f.sleeps(t, a)
 		f.pod.err = refusal
 		f.say(t, a, "poison")
 		for range 3 {
@@ -75,7 +75,7 @@ func waitForWake(t *testing.T, ok func() bool, what string) {
 func TestAMessageIsNotTriedForEver(t *testing.T) {
 	f := newSleepFixture(t)
 	a := f.agent(t, 3*time.Hour, nil, "")
-	f.srv.putToSleep(f.sys, a, "test")
+	f.sleeps(t, a)
 	f.pod.err = &agents.RuntimeError{Status: http.StatusServiceUnavailable, Type: "not_ready"}
 	f.say(t, a, "hello")
 	f.wake()
@@ -105,7 +105,7 @@ func TestOneChatsMessageDoesNotHoldAnothers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.srv.putToSleep(f.sys, a, "test")
+	f.sleeps(t, a)
 	f.sayIn(t, a, one, "first")
 	f.wake()
 	f.wake()
@@ -132,9 +132,7 @@ func TestFilesOutsideTheVolumeAreBackBeforeTheMessage(t *testing.T) {
 	f := newSleepFixture(t)
 	a := f.agent(t, 3*time.Hour, nil, "")
 	f.prov.in(a.ID, func(p *podFake) { p.outside = "a clone in /tmp" })
-	if !f.srv.putToSleep(f.sys, a, "test") {
-		t.Fatal("not asleep")
-	}
+	f.sleeps(t, a)
 	f.prov.in(a.ID, func(p *podFake) {
 		if p.outside != "" || len(p.kept) != 1 {
 			t.Fatalf("asleep, its files are %+v; want them kept on the volume", p)
@@ -160,7 +158,7 @@ func TestFilesOutsideTheVolumeAreBackBeforeTheMessage(t *testing.T) {
 	}
 
 	b := f.agent(t, 3*time.Hour, nil, "")
-	f.srv.putToSleep(f.sys, b, "test")
+	f.sleeps(t, b)
 	f.prov.in(b.ID, func(p *podFake) { p.restoreErr = errors.New("never") })
 	f.say(t, b, "hello")
 	f.wake()
@@ -189,7 +187,7 @@ func startPutsFilesBack(t *testing.T, stoppedFirst bool) {
 	f := newSleepFixture(t)
 	a := f.agent(t, 3*time.Hour, nil, "")
 	f.prov.in(a.ID, func(p *podFake) { p.outside = "notes" })
-	f.srv.putToSleep(f.sys, a, "test")
+	f.sleeps(t, a)
 	if stoppedFirst {
 		f.stop(t, a)
 	}
@@ -243,13 +241,13 @@ func TestALeftoverProcessIsToldOnce(t *testing.T) {
 	left := func(p *podFake) { p.left = []podstate.Proc{{PID: 9, Comm: "make", Args: []string{"make", "SECRET=x"}}} }
 	early, late := f.agent(t, 23*time.Hour, nil, by), f.agent(t, 25*time.Hour, nil, by)
 	f.prov.in(early.ID, left)
-	f.srv.putToSleep(f.sys, early, "test")
+	f.staysUp(t, early)
 	if n := told(); n != 0 {
 		t.Fatalf("told %d times before a day", n)
 	}
 	f.prov.in(late.ID, left)
 	for range 2 {
-		f.srv.putToSleep(f.sys, f.get(t, late.ID), "test")
+		f.staysUp(t, f.get(t, late.ID))
 	}
 	if n := told(); n != 1 {
 		t.Errorf("told %d times, want once", n)
@@ -288,12 +286,12 @@ func TestAPersonsStopAlwaysWins(t *testing.T) {
 	}
 
 	asleep := f.agent(t, 3*time.Hour, nil, "")
-	f.srv.putToSleep(f.sys, asleep, "test")
+	f.sleeps(t, asleep)
 	f.stop(t, asleep)
 	check("asleep", asleep)
 
 	waits := f.slot(t, 3*time.Hour)
-	f.srv.putToSleep(f.sys, waits, "test")
+	f.sleeps(t, waits)
 	held := f.fill(t)
 	f.say(t, waits, "wake-up")
 	f.wake()
@@ -305,13 +303,13 @@ func TestAPersonsStopAlwaysWins(t *testing.T) {
 
 	falling := f.agent(t, 3*time.Hour, nil, "")
 	f.srv.sleepMarked = func(a agents.Agent) { f.stop(t, a) }
-	f.srv.putToSleep(f.sys, falling, "test")
+	f.sleeps(t, falling)
 	f.srv.sleepMarked = nil
 	check("falling asleep", falling)
 
 	// Its wake is wanted: nothing may start it while the Stop runs.
 	waking := f.agent(t, 3*time.Hour, nil, "")
-	f.srv.putToSleep(f.sys, waking, "test")
+	f.sleeps(t, waking)
 	f.say(t, waking, "wake-up")
 	f.prov.onStop = func(int64) {
 		if f.get(t, waking.ID).Waking() {
@@ -334,7 +332,7 @@ func TestAPersonsStopAlwaysWins(t *testing.T) {
 	check("marked during the Stop", marked)
 
 	starting := f.agent(t, 3*time.Hour, nil, "")
-	f.srv.putToSleep(f.sys, starting, "test")
+	f.sleeps(t, starting)
 	f.prov.onStart = func(id int64) {
 		f.prov.onStart = nil
 		f.stop(t, starting)
@@ -355,7 +353,7 @@ func (p *sleepProv) upNow(a agents.Agent) bool {
 func TestTheOwnerIsToldOncePerBusySpell(t *testing.T) {
 	f := newSleepFixture(t)
 	a := f.slot(t, 3*time.Hour)
-	f.srv.putToSleep(f.sys, a, "test")
+	f.sleeps(t, a)
 	held := f.fill(t)
 	raised := func() (n int) {
 		if err := f.pool.QueryRow(f.sys, `SELECT count(*) FROM attention_asks WHERE owner_id=$1 AND chief_slots`, f.owner).Scan(&n); err != nil {
@@ -539,7 +537,7 @@ func TestAWakeIsGivenUpOncePerCause(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.srv.putToSleep(f.sys, a, "test")
+	f.sleeps(t, a)
 	if _, err := f.srv.ext.Attention.Answer(f.asOwner, ask.ID, "the first"); err != nil {
 		t.Fatal(err)
 	}
@@ -571,7 +569,7 @@ func TestAWakeIsGivenUpOncePerCause(t *testing.T) {
 func TestAWakesTriesComeFurtherApart(t *testing.T) {
 	f := newSleepFixture(t)
 	a := f.agent(t, 3*time.Hour, nil, "")
-	f.srv.putToSleep(f.sys, a, "test")
+	f.sleeps(t, a)
 	f.prov.startErr = errors.New("no image")
 	f.say(t, a, "hello")
 	f.wake()
@@ -608,7 +606,7 @@ func TestAJobWakesItsAgent(t *testing.T) {
 	f := newSleepFixture(t)
 	js := jobs.NewPG(f.pool)
 	a := f.agent(t, 3*time.Hour, nil, "")
-	f.srv.putToSleep(f.sys, a, "test")
+	f.sleeps(t, a)
 	f.srv.ext.Jobs = js
 	j, _, err := js.Create(f.asOwner, jobs.NewJob{AgentID: a.ID, Agent: a.Name, Prompt: "x", TimeoutSeconds: 60})
 	if err != nil {
@@ -634,7 +632,7 @@ func TestAJobWakesItsAgent(t *testing.T) {
 func TestTheMachineDoorHoldsAMessageForASleepingAgent(t *testing.T) {
 	f := newSleepFixture(t)
 	a := f.agent(t, 3*time.Hour, nil, "")
-	f.srv.putToSleep(f.sys, a, "test")
+	f.sleeps(t, a)
 	req := httptest.NewRequest(http.MethodPost, "/api/agents/"+a.Name+"/messages", strings.NewReader(`{"message":"from-a-script"}`)).WithContext(f.asOwner)
 	req.SetPathValue("name", a.Name)
 	rec := httptest.NewRecorder()
@@ -660,7 +658,7 @@ func TestTheMachineDoorHoldsAMessageForASleepingAgent(t *testing.T) {
 func TestTheChatSocketHoldsAMessageForASleepingAgent(t *testing.T) {
 	f := newSleepFixture(t)
 	a := f.agent(t, 3*time.Hour, nil, "")
-	f.srv.putToSleep(f.sys, a, "test")
+	f.sleeps(t, a)
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r = r.WithContext(f.asOwner)
 		r.SetPathValue("name", a.Name)
@@ -702,7 +700,7 @@ func TestAKeptMessageIsWholeOrNotAtAll(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.srv.putToSleep(f.sys, a, "test")
+	f.sleeps(t, a)
 	f.srv.ext.Agents = noQueueStore{f.store}
 	if held, err := f.srv.holdForWake(f.asOwner, a, sess, "half", f.owner); !held || err == nil {
 		t.Fatalf("a message that could not be queued: held %v, %v; want the sender told", held, err)
@@ -724,8 +722,8 @@ func (noQueueStore) EnqueueWake(context.Context, agents.Waiting) (bool, error) {
 func TestASlowStartDelaysNobodyElse(t *testing.T) {
 	f := newSleepFixture(t)
 	slow, quick := f.agent(t, 3*time.Hour, nil, ""), f.agent(t, 3*time.Hour, nil, "")
-	f.srv.putToSleep(f.sys, slow, "test")
-	f.srv.putToSleep(f.sys, quick, "test")
+	f.sleeps(t, slow)
+	f.sleeps(t, quick)
 	hang := make(chan struct{})
 	f.prov.onStart = func(id int64) {
 		if id == slow.ID {
@@ -752,7 +750,7 @@ func TestASlowStartDelaysNobodyElse(t *testing.T) {
 func TestAMessageIsTriedAgainAfterAPause(t *testing.T) {
 	f := newSleepFixture(t)
 	a := f.agent(t, 3*time.Hour, nil, "")
-	f.srv.putToSleep(f.sys, a, "test")
+	f.sleeps(t, a)
 	f.pod.err = &agents.RuntimeError{Status: http.StatusServiceUnavailable, Type: "not_ready"}
 	f.say(t, a, "hello")
 	f.wake()
@@ -782,7 +780,7 @@ func TestAMessageIsTriedAgainAfterAPause(t *testing.T) {
 func TestALookupThatFailsIsTriedAgain(t *testing.T) {
 	f := newSleepFixture(t)
 	a := f.agent(t, 3*time.Hour, nil, "")
-	f.srv.putToSleep(f.sys, a, "test")
+	f.sleeps(t, a)
 	f.pod.err = &agentgateway.NotSent{Reason: agentgateway.UnsentUnresolved, Why: "the database did not answer"}
 	f.say(t, a, "hello")
 	f.wake()
@@ -801,7 +799,7 @@ func TestAnyStopBeforeTheFilesAreBackKeepsThem(t *testing.T) {
 	f := newSleepFixture(t)
 	a := f.agent(t, 3*time.Hour, nil, "")
 	f.prov.in(a.ID, func(p *podFake) { p.outside = "notes" })
-	f.srv.putToSleep(f.sys, a, "test")
+	f.sleeps(t, a)
 	f.prov.in(a.ID, func(p *podFake) { p.restoreErr = errors.New("not yet") })
 	f.say(t, a, "hello")
 	f.wake()
@@ -830,7 +828,7 @@ func TestTheChatSaysWhatARestoreCouldNotDo(t *testing.T) {
 		wakeOlderText + podstate.KeepDir + "/older-1-2x01234567.": {Older: []string{"older-1-2x01234567"}}} {
 		f := newSleepFixture(t)
 		a := f.agent(t, 3*time.Hour, nil, "")
-		f.srv.putToSleep(f.sys, a, "test")
+		f.sleeps(t, a)
 		f.prov.in(a.ID, func(p *podFake) { p.restored = r })
 		f.say(t, a, "hello")
 		for range 3 {
@@ -863,7 +861,7 @@ func TestFilesThatCannotBeKeptAreTold(t *testing.T) {
 	for range 2 {
 		for _, set := range []func(*podFake){left, big} {
 			f.prov.in(a.ID, set)
-			f.srv.putToSleep(f.sys, f.get(t, a.ID), "test")
+			f.staysUp(t, f.get(t, a.ID))
 		}
 	}
 	if n, m := f.chatHas(t, f.chief, "700 MB, most of it in /tmp/big"), f.chatHas(t, f.chief, "is still running"); n != 1 || m != 1 {
@@ -871,7 +869,7 @@ func TestFilesThatCannotBeKeptAreTold(t *testing.T) {
 	}
 	mute := f.agent(t, 3*time.Hour, nil, by)
 	f.prov.in(mute.ID, func(p *podFake) { p.outside, p.keepErr = "work", errors.New("no answer") })
-	f.srv.putToSleep(f.sys, mute, "test")
+	f.staysUp(t, mute)
 	if f.get(t, mute.ID).UnkeptToldAt != nil {
 		t.Error("a container that did not answer was told about")
 	}
@@ -887,12 +885,12 @@ func TestANoticeThatWasNotWrittenIsNotCountedAsTold(t *testing.T) {
 	a := f.agent(t, 3*time.Hour, nil, "dispatched_by="+strconv.FormatInt(f.chief.ID, 10))
 	f.prov.in(a.ID, func(p *podFake) { p.outside, p.keepErr = "work", &podstate.Refused{Why: "too much to keep"} })
 	f.srv.ext.Agents = noChatStore{f.store}
-	f.srv.putToSleep(f.sys, a, "test")
+	f.staysUp(t, a)
 	f.srv.ext.Agents = f.store
 	if f.get(t, a.ID).UnkeptToldAt != nil {
 		t.Error("it is recorded as told")
 	}
-	f.srv.putToSleep(f.sys, f.get(t, a.ID), "test")
+	f.staysUp(t, f.get(t, a.ID))
 	if n := f.chatHas(t, f.chief, "too much to keep"); n != 1 {
 		t.Errorf("then the chief was told %d times, want once", n)
 	}
@@ -934,7 +932,7 @@ func TestOnlyAPersonsLostMessageIsPushed(t *testing.T) {
 		f := newSleepFixture(t)
 		pushed := f.pushes()
 		a := f.agent(t, 3*time.Hour, nil, "dispatched_by="+strconv.FormatInt(f.chief.ID, 10))
-		f.srv.putToSleep(f.sys, a, "test")
+		f.sleeps(t, a)
 		by := int64(0) // the chief's, by task_forward
 		if typed {
 			by = f.owner

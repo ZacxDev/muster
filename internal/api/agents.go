@@ -2571,6 +2571,9 @@ func (s *Server) runEnteredTurn(ctx context.Context, a agents.Agent, session age
 	pc := &agents.PartCollector{Now: s.now}
 	collect := func(ev agents.StreamEvent) {
 		pc.Observe(ev)
+		if in := waitedInputOf(ctx); in != nil && ev.Kind == "tool_call" {
+			in.acted.Store(true)
+		}
 		if emit != nil {
 			emit(ev)
 		}

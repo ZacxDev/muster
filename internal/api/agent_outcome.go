@@ -307,7 +307,7 @@ func (s *Server) outcomeTurnEnded(ctx context.Context, a agents.Agent, reply str
 	}
 	s.agentOutcomes.open(a.ID, -1)
 	if err != nil {
-		if why, counts := turnFailureCounts(ctx, err); counts {
+		if why, counts := turnFailureCounts(ctx, err); counts && !s.goesToNewAccount(ctx, a, err) {
 			s.outcomeFailedAs(ctx, a, why, failureKindOf(err))
 		}
 		return

@@ -19,6 +19,7 @@ import (
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/podstate"
 	"github.com/ZacxDev/muster/internal/provision"
+	"github.com/ZacxDev/muster/internal/repeatlog"
 )
 
 // ---------------------------------------------------------------------------
@@ -370,6 +371,10 @@ func (s *Server) beginFalling(ctx context.Context, a agents.Agent) *fallingAgent
 	if why == "" {
 		return f
 	}
+	line := fmt.Sprintf("agent-sleep: agent %d (%s) stays awake: %s", a.ID, a.Name, why)
+	if ok, n := s.sleepStays.Allow(strconv.FormatInt(a.ID, 10), line, s.now()); ok {
+		s.logger.Print(line + repeatlog.Note(n))
+	}
 	s.sleepAsked.wait(a.ID, s.now().Add(agentSleepAskAgain))
 	s.letGo(f)
 	if len(left) > 0 {
@@ -690,9 +695,15 @@ func (s *Server) finishInterruptedSleep(ctx context.Context, st agents.SleepStor
 			return
 		}
 		s.logger.Printf("agent-sleep: agent %d (%s) is asleep: an interrupted stop was finished", a.ID, a.Name)
-	} else if _, err := st.AbortSleep(octx, a.ID); err != nil {
-		s.logger.Printf("agent-sleep: agent %d (%s): take an interrupted mark back: %v", a.ID, a.Name, err)
-		return
+	} else {
+		// It stayed awake: asked again a minute later, as any other, and not by the
+		// pass that settles it, which reads the idle agents meanwhile.
+		s.sleepAsked.wait(a.ID, s.now().Add(agentSleepAskAgain))
+		if _, err := st.AbortSleep(octx, a.ID); err != nil {
+			s.logger.Printf("agent-sleep: agent %d (%s): take an interrupted mark back: %v", a.ID, a.Name, err)
+			return
+		}
+		s.logger.Printf("agent-sleep: agent %d (%s) is awake: its interrupted sleep was called off", a.ID, a.Name)
 	}
 	s.agentChangedFor(a.OwnerID, a.Name)
 	s.nudgeWake()

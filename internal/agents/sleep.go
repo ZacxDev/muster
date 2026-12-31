@@ -58,6 +58,9 @@ type SleepStore interface {
 	// MarkKept: agent id's files outside its volume are in archive name on it
 	// ("" when it had none), and its next start puts them back.
 	MarkKept(ctx context.Context, id int64, name string) error
+	// MarkMoved: agent id, awake, is about to get a new container, and its files
+	// are in archive name: they are put back there before a message reaches it.
+	MarkMoved(ctx context.Context, id int64, name string) error
 	// NoteMessage is the message fence: it stamps a message in chat session of
 	// agent id now and reports true, or — the agent sleeps, is going to sleep,
 	// is being woken, or that chat has an older message still waiting — changes
@@ -249,6 +252,13 @@ func (s *PGStore) MarkKept(ctx context.Context, id int64, name string) error {
 	return err
 }
 
+func (s *PGStore) MarkMoved(ctx context.Context, id int64, name string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE agents SET kept_at=now(), kept_on=now(), kept_off=false, kept_stale=false, kept_name=$2,
+		restore_at=now(), restore_since=NULL, wake_wanted_at=now(), wake_tried_at=now(), wake_tries=0
+		WHERE id=$1 AND restore_at IS NULL AND status IN ('provisioning', 'running')`, id, name)
+	return err
+}
+
 func (s *PGStore) NoteMessage(ctx context.Context, id, session int64) (bool, error) {
 	return s.one(ctx, `
 		UPDATE agents SET message_at=now()
@@ -354,7 +364,8 @@ func (s *PGStore) WaitingWakes(ctx context.Context) ([]Waiting, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, owner_id, kind, COALESCE(agent_id, 0), COALESCE(message_id, 0), COALESCE(sender_id, 0), COALESCE(session_id, 0), payload, dedupe,
 		       state='sending', created_at, claimed_at, asked_at, tries, first_try
-		  FROM agent_wake_queue WHERE state IN ('waiting', 'sending') ORDER BY id`)
+		  FROM agent_wake_queue WHERE state IN ('waiting', 'sending')
+		 ORDER BY COALESCE(message_id, 0), id`)
 	if err != nil {
 		return nil, err
 	}
