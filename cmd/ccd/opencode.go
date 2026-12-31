@@ -25,6 +25,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/opencodehost"
+	"github.com/ZacxDev/muster/internal/runtimehttp"
 	"github.com/ZacxDev/muster/internal/podagent"
 )
 
@@ -1027,6 +1028,10 @@ func (ln *ocLane) waitMCP(ctx context.Context, dir string, d time.Duration) *fai
 	}
 }
 
+// ocInterrupts is the client interrupt sends with (runtimehttp: a POST must not
+// go out on a connection the server is closing).
+var ocInterrupts = &http.Client{Transport: runtimehttp.Transport()}
+
 // interrupt asks the server to stop session sid's running turn
 // (POST /api/session/{id}/interrupt). 🔴 ccd's own request, not the shared
 // client's: that client is read-mostly by construction (its write ledger),
@@ -1037,7 +1042,7 @@ func (ln *ocLane) interrupt(ctx context.Context, sid string) error {
 		return err
 	}
 	req.SetBasicAuth(opencodehost.User, ln.password)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := ocInterrupts.Do(req)
 	if err != nil {
 		return err
 	}

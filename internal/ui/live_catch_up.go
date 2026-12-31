@@ -1,5 +1,10 @@
 package ui
 
+import (
+	g "maragu.dev/gomponents"
+	. "maragu.dev/gomponents/html"
+)
+
 // LiveCatchUpEvent is dispatched on one live element of the chat (a dispatched
 // agent's card, liveCard; the running turn's asks, TurnAsksSlot) to have it
 // read itself again (liveCatchUpJS). One of its hx-trigger's events.
@@ -28,7 +33,10 @@ const AskCardsCatchUpEvent = "muster:ask-cards-catch-up"
 // redrawn often and may hold many cards. Two callers: #chat-log's refetch, here,
 // and a card a streamed agent_dispatch draws (agentChatScript's dispatchCard).
 //
-// chat.reply counts for a card as agent.changed does (dispatchCardTrigger).
+// chat.reply counts for a card as agent.changed does (dispatchCardTrigger). A
+// host dispatch's card is also read again after an event that names no agent:
+// that is how a host says one of its windows changed, which its state is read
+// from. Not after another agent's, the chief's own replies among them.
 const liveCatchUpJS = `(function () {
   if (window.musterLiveCatchUp) return;
   var now = 0, asks = 0, any = 0, agents = {};
@@ -45,7 +53,9 @@ const liveCatchUpJS = `(function () {
     if (root.hasAttribute('` + DispatchLiveAttr + `')) all.push(root);
     all.forEach(function (w) {
       var name = w.getAttribute('` + DispatchLiveAgentAttr + `');
-      if (((name ? agents['$' + name] : any) || 0) > since) window.htmx.trigger(w, '` + LiveCatchUpEvent + `');
+      var at = (name ? agents['$' + name] : any) || 0;
+      if (name && name.indexOf('` + hostDispatchEvent + `') === 0) at = Math.max(at, agents.$ || 0);
+      if (at > since) window.htmx.trigger(w, '` + LiveCatchUpEvent + `');
     });
   }
   window.musterLiveCatchUp = { now: function () { return now; }, cards: cards };
@@ -65,3 +75,8 @@ const liveCatchUpJS = `(function () {
     document.dispatchEvent(new Event('` + AskCardsCatchUpEvent + `'));
   });
 })();`
+
+// liveCatchUpScript is liveCatchUpJS alone, for a chat whose log draws no
+// started agent's card (OfficerChatPane); a chat that draws them has it with
+// their guard (DispatchCardGuard). Installed once per page either way.
+func liveCatchUpScript() g.Node { return Script(g.Raw(liveCatchUpJS)) }

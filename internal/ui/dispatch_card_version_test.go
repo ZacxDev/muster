@@ -58,10 +58,12 @@ func TestTheChatLogSettlesInTheSwap(t *testing.T) {
 }
 
 // TestEveryLiveCardIsReadAgainOnCatchUp: each wrapper hears the catch-up event,
-// and names the agent whose events it refreshes on, so that a card drawn from
-// before one of them is read again (liveCatchUpJS; the behaviour is the browser
-// case "a live card drawn from before an event the page has heard"). A card any
-// agent's event refreshes names none.
+// and names the events that move it, so that a card drawn from before one of
+// them is read again (liveCatchUpJS; the behaviour is the browser case "a live
+// card drawn from before an event the page has heard"). A host start's card
+// names its own (the id internal/api's agent.changed carries for it), never
+// every agent's: each reply of the chief's would read it again. Only an agent
+// whose card could not be read names none.
 func TestEveryLiveCardIsReadAgainOnCatchUp(t *testing.T) {
 	for _, c := range []struct {
 		what  string
@@ -70,7 +72,8 @@ func TestEveryLiveCardIsReadAgainOnCatchUp(t *testing.T) {
 	}{
 		{"an agent's card", DispatchCard{AgentID: 7, Name: "brisk-otter", State: DispatchStarting}, "brisk-otter"},
 		{"an unreadable card", DispatchCard{AgentID: 7, Name: "Agent #7", Unreadable: true}, ""},
-		{"a host start's card", DispatchCard{HostDispatchID: 9, Host: "desk", Name: "Host dispatch #9", State: DispatchStarting}, ""},
+		{"a host start's card", DispatchCard{HostDispatchID: 9, Host: "desk", Name: "Host dispatch #9", State: DispatchStarting}, "host-dispatch-9"},
+		{"an unreadable host start's card", DispatchCard{HostDispatchID: 9, Name: "Host dispatch #9", Unreadable: true}, "host-dispatch-9"},
 	} {
 		html := renderString(t, DispatchAgentCard(c.card))
 		if !strings.Contains(html, `from:body, muster:live-catch-up"`) {

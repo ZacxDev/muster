@@ -112,6 +112,20 @@ func (c DispatchCard) cardKey() string {
 	return strconv.FormatInt(c.AgentID, 10)
 }
 
+// hostDispatchEvent is the id a host dispatch's own events carry
+// (internal/api's agent.changed for it), before its number.
+const hostDispatchEvent = "host-dispatch-"
+
+// liveAgent is the id of the events that move this card, for the catch-up
+// (DispatchLiveAgentAttr): a host dispatch's own. "" for an agent whose card
+// could not be read, whose name is not known.
+func (c DispatchCard) liveAgent() string {
+	if c.HostDispatchID > 0 {
+		return hostDispatchEvent + strconv.FormatInt(c.HostDispatchID, 10)
+	}
+	return ""
+}
+
 // cardSrc is the card's own URL.
 func (c DispatchCard) cardSrc() string {
 	if c.HostDispatchID > 0 {
@@ -248,7 +262,7 @@ func DispatchAgentCard(c DispatchCard) g.Node {
 		)
 		// Refreshed on the app's own events (any agent's: its name is unknown
 		// until it reads), never on a timer.
-		return liveCard(c.cardKey(), "", c.cardSrc(), "sse:agent.changed from:body, sse:chat.reply from:body", card)
+		return liveCard(c.cardKey(), c.liveAgent(), c.cardSrc(), "sse:agent.changed from:body, sse:chat.reply from:body", card)
 	}
 	if c.HostDispatchID > 0 {
 		return hostDispatchCard(c)
@@ -348,7 +362,7 @@ func hostDispatchCard(c DispatchCard) g.Node {
 		Class("flex w-full max-w-[92%] min-w-0 flex-col self-start rounded-xl bg-bg/50 ring-1 ring-inset ring-line"),
 		Div(Class("flex min-w-0 flex-col gap-1 px-3 py-2"), head, meta, detail, note),
 		task)
-	return liveCard(c.cardKey(), "", c.cardSrc(), "sse:agent.changed from:body, sse:chat.reply from:body", card)
+	return liveCard(c.cardKey(), c.liveAgent(), c.cardSrc(), "sse:agent.changed from:body, sse:chat.reply from:body", card)
 }
 
 func firstNonEmpty(a, b string) string {
@@ -361,8 +375,9 @@ func firstNonEmpty(a, b string) string {
 // DispatchLiveAttr marks a card's refreshing wrapper (liveCard).
 const DispatchLiveAttr = "data-dispatch-live"
 
-// DispatchLiveAgentAttr is the name of the agent whose events a card's wrapper
-// refreshes on; absent for a card that refreshes on any agent's.
+// DispatchLiveAgentAttr is the id of the events a card is caught up on
+// (liveCatchUpJS): its agent's name, or a host dispatch's (liveAgent); absent
+// for a card that takes any agent's.
 const DispatchLiveAgentAttr = "data-dispatch-live-agent"
 
 // liveCard wraps a card in the element that REFRESHES it: on trigger it asks
@@ -380,8 +395,7 @@ const DispatchLiveAgentAttr = "data-dispatch-live-agent"
 // "a dispatched agent" plays that race deterministically.
 //
 // It is also read again on LiveCatchUpEvent: a card drawn from before an event
-// the page has already heard (liveCatchUpJS). agent is the name its trigger
-// filters on, "" for a card any agent's event refreshes.
+// the page has already heard (liveCatchUpJS). agent is DispatchLiveAgentAttr's.
 //
 // display: contents, so the card still lays out in #chat-log's column as if
 // the wrapper were not there.

@@ -140,6 +140,8 @@ func TestTheOfficerChatPaneIsTheAgentChatInOfficerMode(t *testing.T) {
 		`id="officer-chat-questions"`, `hx-get="/officers/plan%3Amain/chat-questions"`,
 		`<section data-chat-questions>Q</section>`,
 		"document.addEventListener('mv-sent'",
+		// An ask card in a log drawn from before its answer is read again.
+		"window.musterLiveCatchUp = {", "muster:ask-cards-catch-up",
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the Chat tab lacks %s", want)
