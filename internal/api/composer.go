@@ -271,9 +271,6 @@ func noticeText(code, host string) string {
 
 func unprefixed(err error) string {
 	msg := strings.TrimPrefix(err.Error(), "mirror: ")
-	if msg == "" || len(msg) > 4000 {
-		return "Not sent."
-	}
 	return strings.ToUpper(msg[:1]) + msg[1:] + "."
 }
 

@@ -569,7 +569,6 @@ func markdownSnippet(src string, n int) string {
 func snippetPlain(src string, n int) string {
 	lines := strings.Split(src, "\n")
 	for k := 8; k < len(lines); k *= 2 {
-		_ = textplain.Title(strings.Join(lines[:k], "\n"))
 		if utf8.RuneCountInString(textplain.Title(strings.Join(lines[:k], "\n"))) > n {
 			return textplain.Title(strings.Join(lines[:k+1], "\n"))
 		}
