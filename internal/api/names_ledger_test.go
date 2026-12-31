@@ -42,7 +42,10 @@ var sessionNameCallers = []string{
 	"connector_decide_tools.go Server.toolConnectorRequestsList", // connector requests the chief decides
 	"fleet_report.go Server.collectFleet",                        // the fleet report
 	"fleet_find.go Server.fleetFind",                             // the chief's fleet_find rows (and call_invite's candidates)
-	"fleet_read.go Server.readFleet",                             // the fleet reader: the chief's fleet_list and the digest card
+	"phone_summary.go Server.phoneEpisodeDecision",               // a team's agent that asks, in a phone's summary
+	"phone_summary.go phoneNames.of",                             // the one name of a session there, by its subject
+	"phone_summary.go Server.phoneNamesOf",                       // the owner's sessions, in a phone's summary
+	"fleet_read.go Server.readFleetWith",                         // the fleet reader: the chief's fleet_list and the digest card
 	"focus_tools.go Server.toolFocusSearch",                      // the chief's focus_search hits
 	"mirror.go Server.mirrorNameUnlessTeamCtx",                   // a mirrored terminal page's, and the Rendered view's, header and <title>, and its question cards' Cancel dialog (mirrorWindowName) (none on a team host's session, G4)
 	"mirror.go Server.mirrorCards",                               // the sidebar rows, switcher pills and palette (mirrored)
@@ -114,7 +117,10 @@ var noTmuxAddress = map[string]string{
 	"connector_decide_tools.go Server.toolConnectorRequestsList": "a chief tool",
 	"fleet_report.go Server.collectFleet":                        "a report, not a notification",
 	"fleet_find.go Server.fleetFind":                             "a chief tool",
-	"fleet_read.go Server.readFleet":                             "a chief tool and the digest card's rows",
+	"phone_summary.go Server.phoneEpisodeDecision":               "a paired phone's summary: a decision's who",
+	"phone_summary.go phoneNames.of":                             "a paired phone's summary: a session's human name alone",
+	"phone_summary.go Server.phoneNamesOf":                       "a paired phone's summary: its agents and who asks",
+	"fleet_read.go Server.readFleetWith":                         "a chief tool and the digest card's rows",
 	"focus_tools.go Server.toolFocusSearch":                      "a chief tool",
 	"mirror.go Server.mirrorNameUnlessTeamCtx":                   "a page header and its question cards, not a notification",
 	"mirror_mcp.go Server.handleMirrorMCP":                       "an ask's STORED label: shown only when no window holds the session, so there is no address to vouch for",

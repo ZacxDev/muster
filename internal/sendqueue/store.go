@@ -585,6 +585,27 @@ func (s *PGStore) List(ctx context.Context, t Target) ([]Item, error) {
 	return append(open, done...), nil
 }
 
+// OpenTargets is every window of the caller's OWN with a message still to be
+// sent or being sent (State.Open), in one read: for a caller that asks about
+// many windows and would otherwise List each.
+func (s *PGStore) OpenTargets(ctx context.Context) (map[Target]bool, error) {
+	rows, err := s.pool.Query(ctx, `SELECT DISTINCT mirror_host, mirror_session, mirror_window FROM send_queue
+		WHERE state IN ('queued', 'sending') AND owner_id = nullif(current_setting('muster.uid', true), '')::bigint`)
+	if err != nil {
+		return nil, fmt.Errorf("sendqueue: open targets: %w", err)
+	}
+	defer rows.Close()
+	out := map[Target]bool{}
+	for rows.Next() {
+		var t Target
+		if err := rows.Scan(&t.Host, &t.Session, &t.Window); err != nil {
+			return nil, fmt.Errorf("sendqueue: open targets: %w", err)
+		}
+		out[t] = true
+	}
+	return out, rows.Err()
+}
+
 // Get is the caller's message id.
 func (s *PGStore) Get(ctx context.Context, id int64) (Item, error) {
 	it, err := scanItem(s.pool.QueryRow(ctx, `SELECT `+cols+` FROM send_queue WHERE id = $1`, id))

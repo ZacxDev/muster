@@ -487,13 +487,22 @@ func previousTitles(ts []focus.TitleAt, cur *ui.FocusView) []string {
 type focusIndex map[focus.Subject]focus.Focus
 
 func (s *Server) focusIndex(ctx context.Context) focusIndex {
+	if m := phoneReadsOf(ctx); m != nil {
+		return m.focusIndex(ctx, s)
+	}
+	fi, _ := s.readFocusIndex(ctx)
+	return fi
+}
+
+// readFocusIndex is focusIndex's one read, with its error (logged).
+func (s *Server) readFocusIndex(ctx context.Context) (focusIndex, error) {
 	if s.ext.Focus == nil {
-		return nil
+		return nil, nil
 	}
 	list, err := s.ext.Focus.List(ctx)
 	if err != nil {
 		s.logger.Printf("focus: list for the cards: %v", err)
-		return nil
+		return nil, err
 	}
 	out := focusIndex{}
 	for _, f := range list {
@@ -505,7 +514,7 @@ func (s *Server) focusIndex(ctx context.Context) focusIndex {
 			out[f.Subject] = f
 		}
 	}
-	return out
+	return out, nil
 }
 
 // view is sub's focus as a card shows it — with why it is missing or stale,

@@ -1245,7 +1245,7 @@ func (s *Server) episodeRowsExcept(ctx context.Context, rd asksRead, approved ma
 	if !s.sessionStateOn() {
 		return nil, nil
 	}
-	eps, err := s.ext.Episodes.OpenEpisodes(ctx)
+	eps, err := s.openEpisodes(ctx)
 	if err != nil || len(eps) == 0 {
 		return nil, err
 	}
@@ -1286,7 +1286,10 @@ func (s *Server) episodeRowsExcept(ctx context.Context, rd asksRead, approved ma
 			}
 			hosts = teamHosts[ep.Owner]
 		}
-		who, _, _, _ := s.episodeWho(ctx, ep, hosts)
+		who := ""
+		if !rd.unnamed {
+			who, _, _, _ = s.episodeWho(ctx, ep, hosts)
+		}
 		row := episodeRow{key: episodeKey(ep.ID), state: ep.State, who: who, quiet: ep.Quiet, opened: ep.OpenedAt, ep: ep, own: ep.Owner == own}
 		if it, ok := waits[ep.Key]; ok && ep.Owner == own && ep.Kind == sessionstate.KindMirror {
 			row.wait = &it

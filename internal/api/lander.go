@@ -167,9 +167,6 @@ func (s *Server) landerPass(ctx context.Context) {
 	}
 }
 
-// landerAskLabel is who the Lander's notices are from.
-const landerAskLabel = "the Lander"
-
 // landerVoice is how the queue tells people.
 type landerVoice struct{ s *Server }
 
@@ -183,7 +180,7 @@ func (v landerVoice) TellOwner(ctx context.Context, e lander.Event) error {
 		return nil
 	}
 	a, err := s.ext.Attention.Create(s.attentionPrincipal(ctx, authz.OperatorUserID), attention.New{
-		Asker: attention.Asker{System: true, Label: landerAskLabel}, Question: e.Text, Notice: true})
+		Asker: attention.Asker{System: true, Label: landerNoticeLabel}, Question: e.Text, Notice: true})
 	if err != nil {
 		return err
 	}
@@ -684,3 +681,6 @@ func (s *Server) handleLanderVerdict(w http.ResponseWriter, r *http.Request) {
 	}
 	s.writeJSON(w, http.StatusOK, map[string]any{"recorded": v != nil})
 }
+
+// landerNoticeLabel is who the Lander's notices are from.
+const landerNoticeLabel = "the Lander"

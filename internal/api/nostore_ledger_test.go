@@ -79,6 +79,7 @@ var noStoreLiterals = map[string]string{
 	"renderAdminApps":             "/admin/apps: a server app's token shown once, and the live-grant counts",
 	"handleAccountDevicesLive":    "the paired devices, live",
 	"handleDeviceConfig":          "a paired phone's config",
+	"handleDeviceState":           "a paired phone's summary: names and questions, no copy to keep",
 	"handleDeviceWeb":             "the Android shell's sign-in origins, re-read on every shell open",
 	"handleClearCaches":           "the sign-in pages' background Clear-Site-Data answer: an instruction to this browser, never a copy to keep",
 	"handleDeviceChallenge":       "a signed action's one-time nonce",
