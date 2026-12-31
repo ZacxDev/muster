@@ -20,6 +20,7 @@ import (
 	"github.com/ZacxDev/muster/internal/github"
 	"github.com/ZacxDev/muster/internal/githubapp"
 	"github.com/ZacxDev/muster/internal/lander"
+	"github.com/ZacxDev/muster/internal/landverdict"
 	"github.com/ZacxDev/muster/internal/officership"
 	"github.com/ZacxDev/muster/internal/pages"
 	"github.com/ZacxDev/muster/internal/sessionwake"
@@ -170,7 +171,8 @@ func (s *Server) landerPass(ctx context.Context) {
 type landerVoice struct{ s *Server }
 
 // TellOwner files a notice on the owner's Asks page. It is pushed when
-// something is wrong or needs them; a slow reviewer is only listed.
+// something is wrong or needs them, a reviewer's refused sign-in too; a slow
+// reviewer is only listed.
 func (v landerVoice) TellOwner(ctx context.Context, e lander.Event) error {
 	s := v.s
 	if s.ext.Attention == nil {
@@ -182,7 +184,7 @@ func (v landerVoice) TellOwner(ctx context.Context, e lander.Event) error {
 	if err != nil {
 		return err
 	}
-	if e.Kind == lander.EventReview {
+	if e.Kind == lander.EventReview && e.Detail != landverdict.SignIn {
 		s.attentionChanged(a.Owner, attentionAskKey(a.ID))
 		return nil
 	}
@@ -195,7 +197,7 @@ func (v landerVoice) TellOwner(ctx context.Context, e lander.Event) error {
 // nobody to tell: its state is on the page and in land_status.
 func (v landerVoice) TellAsker(ctx context.Context, c lander.Change) error {
 	if c.AskHost != "" && c.AskSession != "" {
-		v.s.fileWake(ctx, authz.OperatorUserID, sessionwake.New{Kind: sessionwake.KindChangeOutcome, Component: c.Outcome(), Count: c.PR, Host: c.AskHost, Session: c.AskSession})
+		v.s.fileWake(ctx, authz.OperatorUserID, sessionwake.New{Kind: sessionwake.KindChangeOutcome, Component: landerWord(c.Outcome(), c.HeadSHA), Count: c.PR, Host: c.AskHost, Session: c.AskSession})
 	}
 	return nil
 }
@@ -203,16 +205,50 @@ func (v landerVoice) TellAsker(ctx context.Context, c lander.Change) error {
 // TellWait tells the session that asked that its change waits.
 func (v landerVoice) TellWait(ctx context.Context, c lander.Change, what string) error {
 	if c.AskHost != "" && c.AskSession != "" {
-		v.s.fileWake(ctx, authz.OperatorUserID, sessionwake.New{Kind: sessionwake.KindChangeOutcome, Component: what, Count: c.PR, Host: c.AskHost, Session: c.AskSession})
+		v.s.fileWake(ctx, authz.OperatorUserID, sessionwake.New{Kind: sessionwake.KindChangeOutcome, Component: landerWord(what, c.HeadSHA), Count: c.PR, Host: c.AskHost, Session: c.AskSession})
 	}
 	return nil
 }
 
+// landerWord is a change_outcome wake's component: the outcome's word and the
+// commit the request was for. landerWordOf takes it apart; one filed before the
+// commit was in it has none.
+func landerWord(outcome, sha string) string { return outcome + "_" + sha }
+
+func landerWordOf(component string) (outcome, sha string) {
+	outcome, sha, _ = strings.Cut(component, "_")
+	return outcome, sha
+}
+
+// landerNoticeOld is why w, a line about a change, may not be sent any more: a
+// newer request for the pull request, or this one in another state (Current). ""
+// when it may. 🔴 ASKED WHEN IT IS SENT, not only when it is queued: a session is
+// told once it is idle, which may be long after.
+func (s *Server) landerNoticeOld(ctx context.Context, w sessionwake.Wake) (string, error) {
+	if w.Kind != sessionwake.KindChangeOutcome || !s.landerOn() {
+		return "", nil
+	}
+	c, err := s.lander.store.Latest(ctx, w.Count)
+	if errors.Is(err, lander.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if word, sha := landerWordOf(w.Component); !c.Current(word, sha, s.lander.now()) {
+		return SendQueueWakeOld, nil
+	}
+	return "", nil
+}
+
 // landerOutcomeLine is what a session reads about pull request pr, asked to be
-// landed (renderWake). Muster's words only: the reason may hold a reviewer's,
+// landed at commit sha (renderWake). Muster's words only: the reason may hold a reviewer's,
 // so it is read with land_status.
-func landerOutcomeLine(outcome string, pr int) string {
+func landerOutcomeLine(outcome string, pr int, sha string) string {
 	n := "#" + strconv.Itoa(pr)
+	if sha != "" {
+		n += fmt.Sprintf(" (commit %.12s)", sha)
+	}
 	why := " Read why with land_status{pr: " + strconv.Itoa(pr) + "}"
 	again := ", fix it, push, and call land_request again."
 	switch outcome {
@@ -301,6 +337,8 @@ type landerReview struct {
 	Findings []lander.Finding `json:"findings,omitempty"`
 	Tries    int              `json:"tries_without_a_verdict,omitempty"`
 	Error    string           `json:"last_error,omitempty"`
+	// NoAnswer is why it gave none, in plain words.
+	NoAnswer string `json:"no_answer_because,omitempty"`
 }
 
 type landerChange struct {
@@ -340,7 +378,7 @@ func landerChangeOf(c lander.Change, rs []lander.Review, held []lander.Record) l
 		if r.ChangeID != c.ID {
 			continue
 		}
-		x := landerReview{Reviewer: r.Vendor, Verdict: "waiting", Tries: r.Attempts, Error: r.Error}
+		x := landerReview{Reviewer: r.Vendor, Verdict: "waiting", Tries: r.Attempts, Error: r.Error, NoAnswer: r.NoAnswer()}
 		if r.Decided() {
 			x.Verdict, x.Summary, x.Findings, x.Error = r.Verdict.Verdict, r.Verdict.Summary, r.Verdict.Findings, ""
 		}
@@ -352,16 +390,18 @@ func landerChangeOf(c lander.Change, rs []lander.Review, held []lander.Record) l
 // landerView is the queue: the live changes in order, and the last ones that
 // ended.
 type landerView struct {
-	Mode   lander.Mode    `json:"mode"`
-	Repo   string         `json:"repo"`
-	Queue  []landerChange `json:"queue"`
-	Ended  []landerChange `json:"ended"`
-	Rule   string         `json:"rule_problem,omitempty"`
-	Blind  string         `json:"cannot_read,omitempty"`
-	state  lander.State
-	live   []lander.Change
-	recent []lander.Change
-	batch  *lander.Batch
+	Mode lander.Mode `json:"mode"`
+	Repo string      `json:"repo"`
+	// Reviewers are the two that must approve.
+	Reviewers []string       `json:"reviewers"`
+	Queue     []landerChange `json:"queue"`
+	Ended     []landerChange `json:"ended"`
+	Rule      string         `json:"rule_problem,omitempty"`
+	Blind     string         `json:"cannot_read,omitempty"`
+	state     lander.State
+	live      []lander.Change
+	recent    []lander.Change
+	batch     *lander.Batch
 	// held is every open hold and refusal of the owner's.
 	held []lander.Record
 }
@@ -396,9 +436,9 @@ func (s *Server) landerView(ctx context.Context) (landerView, error) {
 	if err != nil {
 		return landerView{}, err
 	}
-	v := landerView{held: held, Mode: st.Mode(rt.cfg.Mode), Repo: rt.cfg.Repo, Rule: st.RuleWhy, Blind: st.Blind(rt.now()), Queue: []landerChange{}, Ended: []landerChange{}, state: st, live: live, recent: recent, batch: batch}
+	v := landerView{held: held, Mode: st.Mode(rt.cfg.Mode), Repo: rt.cfg.Repo, Reviewers: rt.cfg.Pair(), Rule: st.RuleWhy, Blind: st.Blind(rt.now()), Queue: []landerChange{}, Ended: []landerChange{}, state: st, live: live, recent: recent, batch: batch}
 	for _, c := range live {
-		v.Queue = append(v.Queue, landerChangeOf(c, rs, held))
+		v.Queue = append(v.Queue, landerChangeOf(c, rt.cfg.Counted(rs), held))
 	}
 	for _, c := range recent {
 		v.Ended = append(v.Ended, landerChangeOf(c, rs, held))
@@ -495,6 +535,9 @@ func (s *Server) landerLatest(ctx context.Context, pr int) (lander.Change, lande
 	if err != nil {
 		return c, landerChange{}, err
 	}
+	if c.State.Live() { // one that ended shows who judged it then
+		rs = s.lander.cfg.Counted(rs)
+	}
 	held, err := s.lander.store.Records(ctx)
 	return c, landerChangeOf(c, rs, held), err
 }
@@ -571,6 +614,7 @@ func (s *Server) landerReviewKey(w http.ResponseWriter, key string) bool {
 }
 
 func (s *Server) handleLanderClaim(w http.ResponseWriter, r *http.Request) {
+	// Vendor is the reviewer it is asked for; "" asks only which there are.
 	var in struct {
 		Key    string `json:"key"`
 		Vendor string `json:"vendor"`
@@ -578,17 +622,17 @@ func (s *Server) handleLanderClaim(w http.ResponseWriter, r *http.Request) {
 	if !s.decodeAdmin(w, r, &in) || !s.landerReviewKey(w, in.Key) {
 		return
 	}
-	c, ok, err := s.lander.store.ClaimReview(r.Context(), in.Vendor, s.lander.now())
+	c, ok, err := s.lander.store.ClaimReview(r.Context(), s.lander.cfg.Pair(), in.Vendor, s.lander.now())
 	if err != nil {
 		s.answerLanderErr(w, "hand out a review", err)
 		return
 	}
 	if !ok {
-		s.writeJSON(w, http.StatusOK, map[string]any{"review": nil})
+		s.writeJSON(w, http.StatusOK, map[string]any{"review": nil, "reviewers": s.lander.cfg.Pair()})
 		return
 	}
 	c.Repo, c.Base = s.lander.cfg.Repo, s.lander.cfg.Base
-	s.writeJSON(w, http.StatusOK, map[string]any{"review": c})
+	s.writeJSON(w, http.StatusOK, map[string]any{"review": c, "reviewers": s.lander.cfg.Pair()})
 }
 
 func (s *Server) handleLanderVerdict(w http.ResponseWriter, r *http.Request) {
@@ -604,6 +648,10 @@ func (s *Server) handleLanderVerdict(w http.ResponseWriter, r *http.Request) {
 		// none, and Why says why.
 		Verdict string `json:"verdict"`
 		Why     string `json:"why"`
+		// Trouble is what kind of reason that is (landverdict.SignIn,
+		// Allowance), and Stopped that the run was ended from outside.
+		Trouble string `json:"trouble"`
+		Stopped bool   `json:"stopped"`
 		// Cannot is why no reviewer can judge the change.
 		Cannot *lander.Cannot `json:"cannot"`
 	}
@@ -622,12 +670,12 @@ func (s *Server) handleLanderVerdict(w http.ResponseWriter, r *http.Request) {
 		if got, err := lander.ParseVerdict([]byte(in.Verdict)); err == nil {
 			v = &got
 		} else {
-			in.Why = err.Error()
+			in.Why, in.Trouble, in.Stopped = err.Error(), "", false
 		}
 	} else if in.Why == "" {
 		in.Why = "it gave no verdict and no reason"
 	}
-	if err := s.lander.store.FinishReview(r.Context(), id, in.Lease, lander.Answer{Verdict: v, Cannot: in.Cannot, Why: in.Why}, s.lander.now()); err != nil {
+	if err := s.lander.store.FinishReview(r.Context(), s.lander.cfg.Pair(), id, in.Lease, lander.Answer{Verdict: v, Cannot: in.Cannot, Why: in.Why, Trouble: in.Trouble, Stopped: in.Stopped}, s.lander.now()); err != nil {
 		s.answerLanderErr(w, "record a review", err)
 		return
 	}

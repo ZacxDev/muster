@@ -33,7 +33,8 @@ happens when the server stops half way, and the threat model:
 - A Linux machine of yours with `git`,
   [bubblewrap](https://github.com/containers/bubblewrap) (`bwrap`), Claude Code
   and Codex, best in an account of their own ([step 5](#5-the-reviewers)), each signed
-  in with a subscription.
+  in with a subscription. Or Claude Code alone, with two subscriptions
+  ([two Claudes](#two-claudes-instead-of-claude-and-codex)).
 
 ## Setting it up
 
@@ -145,6 +146,13 @@ must be set**: the server refuses to start without it.
 `owner_id` is `gh api users/OWNER --jq .id`. Each field:
 [configuration.md](configuration.md#muster-server-the-lander). The log then says
 `lander: ON`. It starts practising (`"mode":"shadow"`).
+
+#### Who the reviewers are
+
+`reviewers` names the two, `["claude","codex"]` unless you say otherwise. The third name
+there is `claude-b`, a second Claude
+([below](#two-claudes-instead-of-claude-and-codex)). Exactly two different names: anything
+else, and the server refuses to start.
 
 `required_jobs` are needed on top of the whole run having succeeded, because
 GitHub calls a run a success when a job in it was skipped. Name the job that
@@ -259,6 +267,55 @@ cat /var/lib/muster-reviewer/.muster/reviewers/key     # as yourself: must say "
 - Updating: the service runs the versions in your system configuration, so they change
   when you rebuild.
 
+#### Two Claudes instead of Claude and Codex
+
+**What you lose.** Two models of one family are trained by one company on much the same
+material, so they miss more of the same things than two vendors' models do, and a text
+that persuades one is likelier to persuade the other. Two approvals from them are worth
+less than one each from Claude and Codex. Take this when you have no Codex subscription,
+or when its allowance is what your changes wait for, and not because it is as good.
+
+1. Tell the server, in `MUSTER_LANDER`: `"reviewers":["claude","claude-b"]`, and restart it.
+2. On the reviewers' machine, in their account, sign the second one in **with another
+   subscription** and in a directory of its own:
+
+   ```sh
+   umask 077
+   mkdir -p ~/.muster/reviewers/claude-b
+   CLAUDE_CONFIG_DIR=~/.muster/reviewers/claude-b claude auth login
+   muster lander review
+   ```
+
+That is all. `muster lander review` asks the server who the reviewers are, runs those two and
+needs nothing of Codex any more. The first uses the model `opus` and the second `fable`;
+`--claude-model` and `--claude-b-model` choose others.
+
+- **It refuses to run one reviewer twice:** two sign-ins of the same account or with the same
+  token, one directory for both, or the same model for both. `--same-model` allows the last
+  one. The account is known only from a sign-in in the browser. A long-lived token does not
+  say whose it is, so with one of those you have to see to it yourself that the two are two
+  subscriptions.
+- **Name a model that is one model:** `fable`, `opus`, `sonnet`, `haiku`, or one in full, such as
+  `claude-opus-5-6`. `best`, `default` and `opusplan` are refused, because they can be the same
+  model as the other's.
+- **The answer has to be that model's.** Claude Code can go on with another model when a
+  request is flagged or a model is not to be had. That is switched off for these runs, and
+  a result that names another model is no answer: the change waits. (Haiku, which Claude Code
+  uses for small tasks of its own, may be named beside it.)
+- **A long-lived token** (`claude setup-token`) works too, and has nothing to renew. Put it
+  in `~/.muster/reviewers/claude-b/.credentials.json`, readable by that account alone:
+  `{"claudeAiOauth":{"accessToken":"THE TOKEN"}}`.
+- **Changes that wait** when you change the setting: only the reviewers named now count. What
+  one that is no longer named said, a yes or a no, is not read any more, and the new one is
+  asked. A change whose tests are already running goes back to wait for the new one. A change
+  that a reviewer had already sent back stays sent back.
+- **Going back to a version of muster from before this setting:** press **Stop** first, then take
+  `reviewers` out of `MUSTER_LANDER`, because that version refuses to start with it. It asks
+  Claude and Codex, and what two Claudes approved waits there for Codex. Without the Stop,
+  what was being tested at that moment is not landed either, but set aside for you after a
+  few tries. Only a landing that had begun already goes on. Taking the database change back
+  as well is refused while anything is being tested.
+
 **On another Linux**, do the same with a system user and the same unit and timer. The
 programs go in `PATH`. One outside the system's directories may need
 `--show <directory>` (for Codex, the directory of its whole installation, which holds the
@@ -279,6 +336,10 @@ A request is for the commit the pull request is at. A push ends it: push first,
 then ask again. The session is told how it ended, and `land_status{pr}` (or
 `muster lander status <pr>`) says why, with the failed test or each reviewer's
 findings.
+
+A session is told once it is idle. If it has asked again by then, or you have decided what it
+waited for, the line is out of date and is not sent. What is sent names the commit the
+request was for.
 
 In order, a change waits for:
 
@@ -363,14 +424,15 @@ assertion that is removed, skipped or weakened without a reason they can confirm
 
 ## The reviewers
 
-One is Claude, one is Codex, and neither knows of the other. Each gets the change
+One is Claude and one is Codex, or they are [two
+Claudes](#two-claudes-instead-of-claude-and-codex), and neither knows of the other. Each gets the change
 as a diff, a list of its files and the code it applies to, and nothing about who wrote it, which
 session, branch or pull request it is, or what was said about it. Each runs in a
 sandbox that shows it those things and its own sign-in, and no other file of
 the machine; it cannot write, and has no tool that reaches the network. The commands
-Codex runs cannot read the sign-in either. That is tried before each review, with the
-very command that reviews and no model behind it, and a Codex that does not keep to it
-is not run.
+Codex runs cannot read the sign-in either, and nor can the tools Claude has. Both are tried
+before each review, with the very command that reviews and no model behind it, so it costs
+no allowance and a second or less. A Codex or a Claude that does not keep to it is not run.
 
 - **They see all of it, or they are not asked.** A file that is not text, a link, a
   file only made runnable, another repository, or a character that does not show:
@@ -385,10 +447,20 @@ is not run.
   and shows it.
 - After two blocked rounds the change comes to you. Pushing again, or a new pull
   request with the same work, does not start a third.
-- **A reviewer that does not answer is not a yes.** Out of its allowance, signed
-  out, stopped after 30 minutes, or an answer that cannot be read: the change
-  waits and it is asked again, after 10 minutes at first and 2 hours at most.
-  After 6 hours you get a notice.
+- **A reviewer that does not answer is not a yes.** The change waits and says which of
+  three it is: its **sign-in was refused** (you get one notice, at once, because only you can
+  sign it in again; it is tried every 10 minutes until then), its **allowance is used up**, or
+  **something else** (stopped after 30 minutes, too many requests at that moment, an answer
+  that cannot be read). For the last
+  two it is asked again after 10 minutes at first and 2 hours at most, and after 6 hours you
+  get a notice. The details of the change hold the program's own words. Which of the three it
+  is, is read from those words, so a new version of a program may be shown as "something
+  else".
+- **`muster lander review` says how it went** by its exit code too: 0 when reviews were done,
+  when none was due or wanted any more, and when an allowance is used up; 75 when a reviewer
+  is not set up on that machine yet; anything else when nothing was reviewed because of a
+  problem. If it is stopped in the middle, it gives the
+  review back, and the next run does it.
 - **It costs nothing extra** by itself: it refuses a Codex sign-in that uses an API
   key, and passes no API key to either. If your plan is set to keep going past its
   allowance for money, that is a setting of your plan: switch it off there.
@@ -512,7 +584,8 @@ notes read.
   The Lander may not, so it notices *that* the rule was edited, not always what
   changed.
 - A reviewer is a model reading text that may try to persuade it. Two vendors and
-  the tests make that harder, not impossible. A change to the workflow itself is
+  the tests make that harder, not impossible, and two Claudes make it less hard than two
+  vendors do. A change to the workflow itself is
   tested by the workflow as that change leaves it, which is why it needs you.
 - **If the reviews run in your own account, a program that runs as you can forge both
   approvals.** It can read the reviewers' key and your token there, take a review

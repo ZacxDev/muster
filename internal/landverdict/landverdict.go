@@ -14,14 +14,57 @@ import (
 	"unicode/utf8"
 )
 
-// The reviewers. 🔴 TWO VENDORS, and both must approve.
+// The reviewers there can be. 🔴 EACH NAME IS ONE REVIEWER, never a place that
+// another may fill: the second Claude has a name of its own, so that no verdict
+// is ever read as one of somebody else.
 const (
 	Claude = "claude"
-	Codex  = "codex"
+	// ClaudeB is a second Claude: another sign-in, and another model.
+	ClaudeB = "claude-b"
+	Codex   = "codex"
 )
 
-// Vendors is every reviewer a change needs.
-var Vendors = []string{Claude, Codex}
+// Default is the two a change needs when the configuration names none.
+var Default = []string{Claude, Codex}
+
+// Needed is how many approvals a change needs, from as many reviewers.
+const Needed = 2
+
+// Name is a reviewer's name as people read it.
+func Name(reviewer string) string {
+	switch reviewer {
+	case Claude:
+		return "Claude"
+	case ClaudeB:
+		return "Claude B"
+	case Codex:
+		return "Codex"
+	}
+	return reviewer
+}
+
+// IsClaude reports whether a reviewer is run with Claude Code.
+func IsClaude(reviewer string) bool { return reviewer == Claude || reviewer == ClaudeB }
+
+// CheckPair is why names are not two reviewers, nil when they are.
+func CheckPair(names []string) error {
+	ok := len(names) == Needed && names[0] != names[1]
+	for _, n := range names {
+		ok = ok && (n == Claude || n == ClaudeB || n == Codex)
+	}
+	if !ok {
+		return fmt.Errorf("reviewers names exactly two different ones of %q, %q and %q", Claude, ClaudeB, Codex)
+	}
+	return nil
+}
+
+// Why a reviewer gave no verdict (Answer.Trouble), "" for anything else.
+const (
+	// SignIn: its sign-in was refused. Only its owner can mend that.
+	SignIn = "sign_in"
+	// Allowance: its subscription has none left for now.
+	Allowance = "allowance"
+)
 
 // What a verdict may be.
 const (
@@ -63,6 +106,11 @@ type Answer struct {
 	Verdict *Verdict
 	Cannot  *Cannot
 	Why     string
+	// Trouble is what kind of reason Why is: SignIn, Allowance or "".
+	Trouble string
+	// Stopped: the run was ended from outside before it was done, which says
+	// nothing about the reviewer. The review is due again at once.
+	Stopped bool
 }
 
 // MaxDiff is the largest diff a reviewer is given, in bytes. (Measured on a month

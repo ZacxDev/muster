@@ -75,10 +75,10 @@ type Store interface {
 	// Uncleaned is ended batches whose branches may still exist.
 	Uncleaned(ctx context.Context) ([]Batch, error)
 
-	// Reviews is the reviews of these changes; EnsureReviews first makes the
-	// missing ones.
+	// Reviews is the reviews of these changes, of whichever reviewers;
+	// EnsureReviews first makes the missing ones of reviewers.
 	Reviews(ctx context.Context, changes []int64) ([]Review, error)
-	EnsureReviews(ctx context.Context, l Lead, c Change, now time.Time) error
+	EnsureReviews(ctx context.Context, l Lead, c Change, reviewers []string, now time.Time) error
 
 	SetMain(ctx context.Context, l Lead, sha string, now time.Time) error
 	// SetRule records how the rule was found.
