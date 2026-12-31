@@ -115,6 +115,9 @@ func (s *Server) registerDeviceRoutes(mux Mux) {
 	// pairs outlives the session that asked for it.
 	mux.HandleFunc(devicePairGate.route, s.requireOperatorWrite(s.requireFreshSignIn(s.handleDevicePairCode, devicePairGate)))
 	mux.HandleFunc("POST /account/devices/{id}/remove", s.requireOperatorWrite(s.handleDeviceRemove))
+	// What a phone's summary may say (phone_summary.go). 🔴 THE SESSION TIER, and
+	// no device route: a stolen credential cannot turn the names back on.
+	mux.HandleFunc("POST /account/devices/{id}/summary", s.requireOperatorWrite(s.handleDeviceSummaryDetail))
 	mux.HandleFunc("GET "+accountDevicesLivePath, s.requireSession(s.handleAccountDevicesLive))
 	// The public pairing route.
 	mux.HandleFunc("POST "+devicePairPath, s.handleDevicePair)
@@ -124,6 +127,7 @@ func (s *Server) registerDeviceRoutes(mux Mux) {
 	// The device tier.
 	mux.HandleFunc("DELETE "+deviceAPIPrefix, s.requireDeviceToken(s.handleDeviceUnpair))
 	mux.HandleFunc("GET "+deviceConfigPath, s.requireDeviceToken(s.handleDeviceConfig))
+	mux.HandleFunc("GET "+deviceStatePath, s.requireDeviceToken(s.handleDeviceState))
 	mux.HandleFunc("PUT "+devicePushPath, s.requireDeviceToken(s.handleDevicePushPut))
 	mux.HandleFunc("DELETE "+devicePushPath, s.requireDeviceToken(s.handleDevicePushDelete))
 	// The stale-notification sweep's device door (push_sweep.go): the SAME
@@ -299,6 +303,32 @@ func (s *Server) handleDeviceRemove(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/account?devices=removed#devices", http.StatusSeeOther)
 }
 
+// handleDeviceSummaryDetail is POST /account/devices/{id}/summary
+// (detail=summary|numbers): what one phone's summary may say.
+func (s *Server) handleDeviceSummaryDetail(w http.ResponseWriter, r *http.Request) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil || id <= 0 || s.ext.Devices == nil {
+		http.Error(w, "no such device", http.StatusNotFound)
+		return
+	}
+	found, err := s.ext.Devices.SetSummaryDetail(r.Context(), id, r.PostFormValue("detail"))
+	switch {
+	case errors.Is(err, devices.ErrInvalid):
+		http.Error(w, strings.TrimPrefix(err.Error(), "devices: "), http.StatusBadRequest)
+		return
+	case err != nil:
+		s.logger.Printf("devices: summary detail of %d: %v", id, err)
+		http.Error(w, "the setting could not be saved", http.StatusInternalServerError)
+		return
+	case !found:
+		http.Error(w, "no such device", http.StatusNotFound)
+		return
+	}
+	// The phone is told, and redraws with what it may now say.
+	s.phoneChanged(requestOwner(r.Context()))
+	http.Redirect(w, r, "/account?devices=summary-saved#devices", http.StatusSeeOther)
+}
+
 // --- the public pairing route ---------------------------------------------------------
 
 // deviceLimits are the device routes' throttles (see deviceWindow).
@@ -437,11 +467,13 @@ func (s *Server) handleDeviceConfig(w http.ResponseWriter, r *http.Request) {
 		"server_version": s.version(),
 		"push":           push,
 		"pairing":        map[string]any{"pin_keys_allowed": s.ext.AllowPINKeys},
-		// Push, and Phase 2's signed actions for asks (the ids are the app's
-		// fixed table; which ones a push offers is in the push itself,
-		// device_actions.go); bubbles (Phase 3) and widget state (Phase 4) are
+		// Push, Phase 2's signed actions for asks (the ids are the app's fixed
+		// table; which ones a push offers is in the push itself,
+		// device_actions.go), the summary (phone_summary.go) and the signed
+		// message to the chief (device_chief_message.go); bubbles (Phase 3) are
 		// not served yet.
-		"features": map[string]any{"push": s.pushServed(), "actions": s.ext.Attention != nil, "bubbles": false, "state": false},
+		"features": map[string]any{"push": s.pushServed(), "actions": s.ext.Attention != nil, "bubbles": false, "state": true,
+			"chief_message": s.chiefMessageServed()},
 	})
 }
 
@@ -525,6 +557,9 @@ func (s *Server) handleDevicePushPut(w http.ResponseWriter, r *http.Request) {
 		s.writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "the push registration could not be saved"})
 		return
 	}
+	if caps.Has(push.CapStatus) {
+		s.phoneRegistered(d.OwnerID)
+	}
 	s.writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
@@ -561,8 +596,11 @@ func (s *Server) accountDevicesSection(r *http.Request) string {
 		b.WriteString(`<p class="text-sm text-fg2">` + html.EscapeString(DevicesNotServed) + `</p></section>`)
 		return b.String()
 	}
-	if r.URL.Query().Get("devices") == "removed" {
+	switch r.URL.Query().Get("devices") {
+	case "removed":
 		b.WriteString(`<p role="status" class="text-sm font-semibold text-fg">Device removed. It is signed out.</p>`)
+	case "summary-saved":
+		b.WriteString(`<p role="status" class="text-sm font-semibold text-fg">Saved.</p>`)
 	}
 	b.WriteString(s.accountDeviceList(r))
 	b.WriteString(`<div id="app-bridge" class="hidden flex-col gap-2">
@@ -698,12 +736,35 @@ func (s *Server) accountDeviceList(r *http.Request) string {
 <span class="break-all text-sm font-semibold text-fg">` + html.EscapeString(truncate(name, 80)) + `</span>
 <span class="text-xs text-fg2">paired ` + d.CreatedAt.UTC().Format("2006-01-02 15:04 UTC") + ` · last seen ` + html.EscapeString(seen) +
 			version + ` · ` + pushState + ` · ` + key + `</span>
-<form method="POST" action="/account/devices/` + strconv.FormatInt(d.ID, 10) + `/remove">
+` + deviceSummaryForm(d) + `<form method="POST" action="/account/devices/` + strconv.FormatInt(d.ID, 10) + `/remove">
 <button type="submit" class="press min-h-[44px] w-full rounded-md bg-bg px-3 py-2 text-sm font-semibold text-fg ring-1 ring-inset ring-edge">Remove</button></form>
 </li>`)
 	}
 	b.WriteString(`</ul>`)
 	return b.String() + `</div>`
+}
+
+// deviceSummaryForm is phone d's "Names and questions / Numbers only" choice:
+// what its home screen may show, as a sentence and the one button that changes
+// it (the notification switches' shape, notifySwitchHTML).
+func deviceSummaryForm(d devices.Device) string {
+	state, help := "Names and questions.", "Its home screen can show your agents' names and the first line of each question."
+	next, button := devices.SummaryNumbers, "Show numbers only"
+	if d.SummaryDetail != devices.SummaryNames {
+		state, help = "Numbers only.", "Its home screen shows how many things need you, and no names or questions. Pairing the phone again sets this back."
+		next, button = devices.SummaryNames, "Show names and questions"
+	}
+	name := d.Name
+	if name == "" {
+		name = "(unnamed phone)"
+	}
+	return `<div data-testid="device-summary" data-state="` + html.EscapeString(d.SummaryDetail) + `" class="flex flex-col gap-2">
+<p class="text-sm font-medium text-fg">On its home screen: <span>` + state + `</span></p>
+<p class="text-sm text-fg2">` + help + `</p>
+<form method="POST" action="/account/devices/` + strconv.FormatInt(d.ID, 10) + `/summary"><input type="hidden" name="detail" value="` + next + `">
+<button type="submit" aria-label="` + button + `: ` + html.EscapeString(truncate(name, 80)) + `" class="press min-h-[44px] w-full rounded-md bg-bg px-3 py-2 text-sm font-semibold text-fg ring-1 ring-inset ring-edge">` + button + `</button></form>
+</div>
+`
 }
 
 // appBridgeJS shows the app-only controls when the page is inside the app's

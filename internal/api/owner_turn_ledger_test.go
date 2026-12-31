@@ -109,6 +109,11 @@ func TestOnlyTheOwnersChatDoorsMarkAnOwnerTurn(t *testing.T) {
 		// typed, but its subject makes runEnteredTurn mark no owner turn.
 		"internal/api/view_chief.go (*Server).handleViewChief → ownerTypedBy(ctx)",
 		"internal/api/view_chief.go (*Server).handleViewChief → startAgentTurn(typer)",
+		// A paired phone's message to the chief (device_chief_message.go): the
+		// owner's words, signed over exactly by the phone's step-up key.
+		// signedTypedBy names its owner only behind that verified signature
+		// (withVerifiedDeviceAction): TestASignedMessageIsTheOwnerTypingToTheirChief.
+		"internal/api/device_chief_message.go (*Server).sendChiefMessage → startAgentTurn(signedTypedBy(signed))",
 		// ownerTypedBy is called by the three doors and nothing else.
 		"internal/api/agents.go (*Server).handleAgentWS → ownerTypedBy(ctx)",
 		"internal/api/agent_send.go (*Server).handleAgentSend → ownerTypedBy(ctx)",

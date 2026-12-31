@@ -68,6 +68,8 @@ type fakeRun struct {
 	jobs      []officership.WorkflowJob
 	heads     []string
 	cancelled bool
+	// unlisted leaves it out of the list of runs, as GitHub does now and then.
+	unlisted bool
 }
 
 const (
@@ -440,7 +442,7 @@ func (g *fakeGitHub) WorkflowRuns(_ context.Context, path, sha, event string) ([
 	}
 	var out []officership.WorkflowRun
 	for _, r := range slices.Backward(g.runs) {
-		if r.SHA == sha && r.Event == event && r.Path == path {
+		if r.SHA == sha && r.Event == event && r.Path == path && !r.unlisted {
 			out = append(out, r.WorkflowRun)
 		}
 	}

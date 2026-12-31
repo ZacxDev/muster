@@ -540,6 +540,11 @@ type Server struct {
 	// appPushLimit is the owner's own budget for the `app` event
 	// (appOwnerBurst, push_routes.go): knocks never spend pushLimit.
 	appPushLimit ownerRateLimit
+	// phoneSummaries keeps each owner's last computed phone summary
+	// (phone_summary.go); phoneSignals says when their phones are told that it
+	// changed (phone_signal.go).
+	phoneSummaries phoneSummaries
+	phoneSignals   phoneSignals
 	// notifySenders is the per-SENDER cap on the notifications an agent or a
 	// session sends its owner itself — notify_owner and page_update's push
 	// (notify_owner.go), each its own bucket per sender.
@@ -1946,6 +1951,13 @@ func (s *Server) publish(ev sse.Event) {
 	}
 	if s.bus != nil {
 		s.bus.Broadcast(ev)
+	}
+	// 🔴 AND THE ONE PLACE A PHONE'S SUMMARY LEARNS IT IS OLD (phone_signal.go):
+	// what redraws an open page's Asks list, agents or unread mark is what can
+	// change the summary, so a new writer that tells the pages tells the phones.
+	switch ev.Name {
+	case EventAttentionChanged, EventAgentChanged, EventChatReply:
+		s.phoneChanged(ev.OwnerID)
 	}
 	s.mirrorToRouter(ev.OwnerID, ev.Name, ev.Data)
 }
