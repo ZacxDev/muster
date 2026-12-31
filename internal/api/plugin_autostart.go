@@ -114,6 +114,9 @@ func (s *Server) autostartPluginTask(ctx context.Context, p plugins.Plugin, n no
 	cfg, err := store.AutostartOf(ctx, p.ID)
 	if err != nil {
 		s.logger.Printf("auto-start: plugin %d: read its setting: %v", p.ID, err)
+		if r := startRetryOf(ctx); r != nil {
+			r.later = true
+		}
 		return false
 	}
 	if !cfg.On {

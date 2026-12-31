@@ -9,10 +9,12 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/ZacxDev/muster/internal/agentgateway"
 	"github.com/ZacxDev/muster/internal/agents"
@@ -1122,5 +1124,113 @@ func TestKeyedWorkIsBounded(t *testing.T) {
 	k.leave("b", 2)
 	if !k.enter("b", 2) {
 		t.Error("work that ended cannot be done again")
+	}
+}
+
+// passStore counts the passes of the wake loop: each reads the wakes asked for
+// once. read, when set, is the error of a read of one message.
+type passStore struct {
+	*agents.PGStore
+	passes atomic.Int32
+	read   error
+	get    error
+}
+
+func (s *passStore) WakesWanted(ctx context.Context) ([]agents.Agent, error) {
+	s.passes.Add(1)
+	return s.PGStore.WakesWanted(ctx)
+}
+
+func (s *passStore) ChatMessage(ctx context.Context, id int64) (agents.ChatMessage, error) {
+	if s.read != nil {
+		return agents.ChatMessage{}, s.read
+	}
+	return s.PGStore.ChatMessage(ctx, id)
+}
+
+func (s *passStore) Get(ctx context.Context, id int64) (agents.Agent, error) {
+	if s.get != nil {
+		return agents.Agent{}, s.get
+	}
+	return s.PGStore.Get(ctx, id)
+}
+
+// TestAFullBudgetIsLookedAtOnceAnInterval: the loop itself, with a start that
+// waits and no room to be made for it. One nudge is one pass; the next is the
+// ticker's.
+func TestAFullBudgetIsLookedAtOnceAnInterval(t *testing.T) {
+	for name, set := range map[string]func(*sleepFixture, []agents.Agent){
+		"every agent works": func(*sleepFixture, []agents.Agent) {},
+		"sleeping is off":   func(f *sleepFixture, _ []agents.Agent) { f.srv.ext.AgentSleep = AgentSleepAfter{} },
+		"idle agents that must stay awake": func(f *sleepFixture, held []agents.Agent) {
+			for _, a := range held[:3] {
+				f.idleAgain(t, a)
+				f.prov.in(a.ID, func(p *podFake) { p.left = []podstate.Proc{{PID: 9, Comm: "make"}} })
+			}
+		},
+		"an idle agent whose files cannot be kept": func(f *sleepFixture, held []agents.Agent) {
+			f.idleAgain(t, held[0])
+			f.prov.in(held[0].ID, func(p *podFake) { p.keepErr = &podstate.Refused{Why: "too much to keep"} })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSleepFixture(t)
+			held := f.fill(t)
+			f.waitsOne(t)
+			set(f, held)
+			st := &passStore{PGStore: f.store}
+			f.srv.ext.Agents = st
+			for len(f.srv.wakeNudge) > 0 { // left by the set-up
+				<-f.srv.wakeNudge
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			ended := make(chan struct{})
+			go func() { f.srv.RunAgentSleep(ctx); close(ended) }()
+			f.srv.nudgeWake()
+			time.Sleep(1500 * time.Millisecond)
+			n := st.passes.Load()
+			cancel()
+			<-ended
+			f.srv.WaitForWakeDeliveries()
+			if n != 1 {
+				t.Errorf("%d passes in 1.5 s for one nudge, want 1 (the interval is %s)", n, AgentWakeInterval)
+			}
+		})
+	}
+}
+
+// TestAStartWaitsThroughAReadThatFailed: only what is definitely gone ends it.
+func TestAStartWaitsThroughAReadThatFailed(t *testing.T) {
+	down := errors.New("the database did not answer")
+	for name, tc := range map[string]struct {
+		set  func(*passStore)
+		ends bool
+	}{
+		"its message cannot be read": {set: func(s *passStore) { s.read = down }},
+		"its chief cannot be read":   {set: func(s *passStore) { s.get = down }},
+		"its message is gone":        {set: func(s *passStore) { s.read = pgx.ErrNoRows }, ends: true},
+		"its chief is gone":          {set: func(s *passStore) { s.get = pgx.ErrNoRows }, ends: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSleepFixture(t)
+			held := f.fill(t)
+			_, row := f.waitsOne(t)
+			f.exec(t, `UPDATE agent_wake_queue SET payload=payload || '{"owner_message": 7}' WHERE id=$1`, row.ID)
+			if err := f.prov.Stop(f.sys, held[0].ID); err != nil { // a slot is free
+				t.Fatal(err)
+			}
+			st := &passStore{PGStore: f.store}
+			tc.set(st)
+			f.srv.ext.Agents = st
+			f.wake()
+			f.srv.ext.Agents = f.store
+			var state string
+			if err := f.pool.QueryRow(f.sys, `SELECT state FROM agent_wake_queue WHERE id=$1`, row.ID).Scan(&state); err != nil {
+				t.Fatal(err)
+			}
+			if want := map[bool]string{true: "failed", false: "waiting"}[tc.ends]; state != want {
+				t.Errorf("the start is %s, want %s", state, want)
+			}
+		})
 	}
 }

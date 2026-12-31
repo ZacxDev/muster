@@ -381,10 +381,13 @@ func (s *Server) beginFalling(ctx context.Context, a agents.Agent) *fallingAgent
 // letGo ends f's fall: the agent is awake.
 func (s *Server) letGo(f *fallingAgent) {
 	defer f.release()
-	if err := s.sleepStore().AbortSleep(f.ctx, f.a.ID); err != nil {
+	wanted, err := s.sleepStore().AbortSleep(f.ctx, f.a.ID)
+	if err != nil {
 		s.logger.Printf("agent-sleep: agent %d (%s): take the mark back: %v", f.a.ID, f.a.Name, err)
 	}
-	s.nudgeWake() // a message may have been queued against the mark
+	if wanted {
+		s.nudgeWake() // a message was queued against the mark
+	}
 }
 
 // fallAsleep keeps f's files and stops it, or lets it go.
@@ -687,7 +690,7 @@ func (s *Server) finishInterruptedSleep(ctx context.Context, st agents.SleepStor
 			return
 		}
 		s.logger.Printf("agent-sleep: agent %d (%s) is asleep: an interrupted stop was finished", a.ID, a.Name)
-	} else if err := st.AbortSleep(octx, a.ID); err != nil {
+	} else if _, err := st.AbortSleep(octx, a.ID); err != nil {
 		s.logger.Printf("agent-sleep: agent %d (%s): take an interrupted mark back: %v", a.ID, a.Name, err)
 		return
 	}
@@ -746,7 +749,9 @@ func (s *Server) makeRoom(ctx context.Context, owner int64, b *plugins.ChiefBudg
 			delete(s.roomBeing, owner)
 			s.roomMu.Unlock()
 			close(w.done)
-			s.nudgeWake()
+			if w.ok {
+				s.nudgeWake() // for a start whose door did not wait this long
+			}
 			s.roomGroup.Done()
 		})
 	}

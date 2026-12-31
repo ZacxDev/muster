@@ -98,6 +98,10 @@ const (
 )
 
 // nudgeWake asks the loop to look now.
+//
+// 🔴 ONLY WHERE SOMETHING CHANGED. A pass itself looks for room and lets agents
+// go: a nudge for a look that found nothing has it look again at once, back to
+// back, for as long as a start may wait (TestAFullBudgetIsLookedAtOnceAnInterval).
 func (s *Server) nudgeWake() {
 	select {
 	case s.wakeNudge <- struct{}{}:

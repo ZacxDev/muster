@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/plugins"
@@ -78,8 +80,15 @@ type waitingAutostart struct {
 type startRetry struct {
 	// so is the carried say-so; its msg.ID is 0 when there is none.
 	so saySo
-	// full is set when the retry was refused for the live cap again.
-	full bool
+	// full is set when the retry was refused for the live cap again, later when
+	// something it rests on could not be read just now: it waits on.
+	full, later bool
+}
+
+// isGone reports whether err is a definite "there is none". Any other error is a
+// read that failed, after which a start that waits goes on waiting.
+func isGone(err error) bool {
+	return errors.Is(err, pgx.ErrNoRows) || errors.Is(err, plugins.ErrNotFound) || errors.Is(err, attention.ErrNotFound)
 }
 
 type startRetryKey struct{}
@@ -150,6 +159,7 @@ func (s *Server) carriedSaySo(ctx context.Context, chief agents.Agent) (so saySo
 		return saySo{}, true, chiefReleaseNotOwnersTurn
 	}
 	if why := s.typerSignedOutSince(ctx, r.so.msg.TypedBy, r.so.msg); why != "" {
+		r.later = why == chiefReleaseUnverifiable
 		return saySo{}, true, why
 	}
 	return r.so, true, ""
@@ -194,7 +204,8 @@ func (s *Server) startWaiting(ctx context.Context, st agents.SleepStore, list []
 }
 
 // retryStart makes waiting start w's call again; again true when it was
-// refused for the live cap once more. Everything else ends it, and is told.
+// refused for the live cap once more, or something it rests on could not be read
+// just now. Everything else ends it, and is told.
 func (s *Server) retryStart(ctx context.Context, st agents.SleepStore, w agents.Waiting) (again bool) {
 	switch w.Kind {
 	case agents.WaitingDispatch:
@@ -211,8 +222,24 @@ func (s *Server) retryDispatch(ctx context.Context, st agents.SleepStore, w agen
 		s.endWaitingStart(ctx, st, w, false, "it could not be read back")
 		return false
 	}
+	later := func(err error) bool {
+		s.logger.Printf("agent-wake: a start of user %d waits on: %v", w.OwnerID, err)
+		return true
+	}
 	chief, err := s.ext.Agents.Get(ctx, w.AgentID)
-	if err != nil || chief.OwnerID != w.OwnerID || !s.chiefActing(ctx, chief) {
+	if err != nil && !isGone(err) {
+		return later(err)
+	}
+	acting := false
+	if err == nil && chief.OwnerID == w.OwnerID {
+		if _, acting, err = s.agentIsChief(ctx, chief.ID); err == nil && acting {
+			acting, err = s.chiefOnFor(ctx, chief.OwnerID)
+		}
+		if err != nil && !isGone(err) {
+			return later(err)
+		}
+	}
+	if err != nil || !acting {
 		s.endWaitingStart(ctx, st, w, false, "the chief that asked for it is off")
 		return false
 	}
@@ -222,14 +249,20 @@ func (s *Server) retryDispatch(ctx context.Context, st agents.SleepStore, w agen
 		if !ok {
 			return true
 		}
-		if r.so.msg, err = rd.ChatMessage(ctx, call.OwnerMessage); err != nil || r.so.msg.AgentID != chief.ID {
+		if r.so.msg, err = rd.ChatMessage(ctx, call.OwnerMessage); err != nil && !isGone(err) {
+			return later(err)
+		}
+		if err != nil || r.so.msg.AgentID != chief.ID {
 			s.endWaitingStart(ctx, st, w, false, "your owner's message it rests on is gone")
 			return false
 		}
 		r.so.ask = attention.Ask{ID: call.Ask}
 		if call.Ask > 0 && s.ext.Attention != nil {
-			if a, err := s.ext.Attention.Get(ctx, call.Ask); err == nil {
+			switch a, err := s.ext.Attention.Get(ctx, call.Ask); {
+			case err == nil:
 				r.so.ask = a
+			case !isGone(err):
+				return later(err)
 			}
 		}
 	}
@@ -238,7 +271,7 @@ func (s *Server) retryDispatch(ctx context.Context, st agents.SleepStore, w agen
 		rctx = withOwnersCardOnly(rctx)
 	}
 	out := s.toolAgentDispatch(rctx, chief, call.In)
-	if r.full {
+	if r.full || r.later {
 		return true
 	}
 	var got struct {
@@ -307,18 +340,24 @@ func (s *Server) retryAutostart(ctx context.Context, st agents.SleepStore, w age
 		return false
 	}
 	p, err := s.ext.Plugins.Plugin(ctx, call.Plugin)
+	if err != nil && !isGone(err) {
+		return true
+	}
 	if err != nil || p.RevokedAt != nil {
 		s.endWaitingStart(ctx, st, w, false, "its plugin is gone")
 		return false
 	}
 	n, err := s.ext.Notes.Get(ctx, call.Task)
+	if err != nil && !isGone(err) {
+		return true
+	}
 	if err != nil {
 		s.endWaitingStart(ctx, st, w, false, "its task is gone")
 		return false
 	}
 	r := &startRetry{}
 	started := s.autostartPluginTask(context.WithValue(ctx, startRetryKey{}, r), p, n, autostartRequest{routesAssigned: call.RoutesAssigned})
-	if r.full {
+	if r.full || r.later {
 		return true
 	}
 	s.endWaitingStart(ctx, st, w, started, "")

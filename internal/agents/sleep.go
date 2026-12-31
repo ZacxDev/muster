@@ -45,7 +45,8 @@ type SleepStore interface {
 	// starts (ClaimKickoffForDelivery).
 	BeginSleep(ctx context.Context, seen Agent, owner string, quiet, ttl time.Duration) (bool, error)
 	// AbortSleep undoes a BeginSleep whose stop did not happen: awake again.
-	AbortSleep(ctx context.Context, id int64) error
+	// wanted: something asked for it meanwhile, and waits for a wake to end.
+	AbortSleep(ctx context.Context, id int64) (wanted bool, err error)
 	// InterruptedSleeps is every agent whose sleep began and never ended: the
 	// process died between the mark and the stop (its claim has lapsed).
 	InterruptedSleeps(ctx context.Context) ([]Agent, error)
@@ -192,9 +193,13 @@ func (s *PGStore) BeginSleep(ctx context.Context, seen Agent, owner string, quie
 	return tag.RowsAffected() == 1, nil
 }
 
-func (s *PGStore) AbortSleep(ctx context.Context, id int64) error {
-	_, err := s.pool.Exec(ctx, `UPDATE agents SET asleep_at=NULL, kept_off=true WHERE id=$1 AND status <> 'stopped'`, id)
-	return err
+func (s *PGStore) AbortSleep(ctx context.Context, id int64) (wanted bool, err error) {
+	err = s.pool.QueryRow(ctx, `UPDATE agents SET asleep_at=NULL, kept_off=true WHERE id=$1 AND status <> 'stopped'
+		RETURNING wake_wanted_at IS NOT NULL`, id).Scan(&wanted)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil // stopped, or gone
+	}
+	return wanted, err
 }
 
 func (s *PGStore) InterruptedSleeps(ctx context.Context) ([]Agent, error) {
