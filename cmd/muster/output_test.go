@@ -158,6 +158,11 @@ func TestStdoutIsIndentedJSONForEveryVerb(t *testing.T) {
 	for _, w := range wiring {
 		t.Run(w.name, func(t *testing.T) {
 			h := newHarness(t)
+			h.json("GET /api/lander", http.StatusOK, `{"mode":"shadow","queue":[],"ended":[]}`)
+			h.json("POST /api/lander/changes", http.StatusCreated, `{"created":true,"change":{"pr":7}}`)
+			h.json("POST /api/lander/changes/7/hold", http.StatusOK, `{"pr":7,"held":true}`)
+			h.json("POST /api/lander/stop", http.StatusOK, `{"mode":"off"}`)
+			h.json("POST /api/lander/reviews/claim", http.StatusOK, `{"review":null}`)
 			h.json("GET /api/agents", http.StatusOK,
 				`[{"id":11,"name":"clever-fox","nested":{"a":1}},{"id":12,"name":"chief","nested":{"a":1}}]`)
 			h.json("GET /api/agents/chief/messages", http.StatusOK, `{"messages":[],"count":0}`)

@@ -59,6 +59,9 @@ var noTapTools = map[string]bool{
 	agentsListTool: true, connectorRequestsListTool: true, pluginDraftsListTool: true, pluginOutboundBatchGetTool: true,
 	pluginRequestsListTool: true, pluginMessagesListTool: true, pluginContentSetsGetTool: true, sessionRouteAnswersTool: true,
 	fleetViewTool: true, fleetSearchTool: true, fleetFocusHistoryTool: true,
+	// Asking the Lander lands nothing by itself: tests and two reviewers decide,
+	// and the owner can hold any change (lander_tools.go).
+	landRequestTool: true, landStatusTool: true,
 	// Holds a start and starts nothing: dispatch_approve is the decision.
 	dispatchRequestTool: true,
 }

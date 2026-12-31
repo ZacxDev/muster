@@ -56,6 +56,7 @@ var backgroundLoops = map[string]string{
 	"a.srv.RunHostDispatchSweep":     rowOwners,
 	"a.srv.RunHostChiefSweep":        rowOwners, // chief_preferences rows with a host (chiefpref HostChiefs); never a team's (designation refuses one)
 	"a.srv.RunHostJobScheduler":      rowOwners,
+	"a.srv.RunLander":                noOwner, // the operator (user 1), whose repository it lands on; never a team
 	"a.srv.RunClaimSweep":            rowOwners,
 	"a.srv.RunAgentWatchdog":         rowOwners,
 	"a.ccUsage.Run":                  noOwner,

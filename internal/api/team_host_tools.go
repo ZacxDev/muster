@@ -106,6 +106,9 @@ var teamHostTools = map[string]teamHostRule{
 	pluginContentSetSuspendTool:      teamRefused(whyOwnerAuthority),
 	pluginContentTemplateSuspendTool: teamRefused(whyOwnerAuthority),
 	officerItemEnqueueTool:           teamRefused(whyOwnerAuthority),
+	// The Lander is the operator's own: a team has none.
+	landRequestTool: teamRefused(whyOwnerAuthority),
+	landStatusTool:  teamRefused(whyEstateRead),
 	// Every read of the owner's whole estate.
 	agentsListTool:             teamRefused(whyEstateRead),
 	connectorRequestsListTool:  teamRefused(whyEstateRead),

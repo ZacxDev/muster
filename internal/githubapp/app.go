@@ -498,6 +498,33 @@ func agentMintRequest(repoName string, access Access) mintRequest {
 	return mintRequest{Repositories: []string{repoName}, Permissions: p}
 }
 
+// OwnToken is a token for repo with every permission THIS App was granted, for
+// an App that serves one purpose of muster's own (the Lander's: internal/api
+// lander.go), whose grants are that purpose's and nothing more. 🔴 NEVER FOR AN
+// AGENT: agentMintRequest is the agents', and names each permission.
+func (a *App) OwnToken(ctx context.Context, repo string) (string, error) {
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+		return "", fmt.Errorf("%w: %q is not owner/name", connectors.ErrTargetRefused, repo)
+	}
+	key := tokenKey{repo: "own:" + strings.ToLower(repo)}
+	a.mintMu.Lock()
+	defer a.mintMu.Unlock()
+	if t, ok := a.cached(key); ok {
+		return t, nil
+	}
+	inst, err := a.installationFor(ctx, owner)
+	if err != nil {
+		return "", err
+	}
+	t, err := a.mint(ctx, inst, map[string]any{"repositories": []string{name}}, "minting the App's own token for "+repo)
+	if err != nil {
+		return "", err
+	}
+	a.store(key, t)
+	return t.value, nil
+}
+
 // listingMintRequest is the body of the installation-wide token muster itself
 // uses to LIST repositories and read a default branch. Metadata read only: it
 // can see which repositories exist, and nothing in them. It is never injected

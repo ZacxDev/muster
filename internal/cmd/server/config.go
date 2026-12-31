@@ -409,6 +409,13 @@ const (
 	envAskLogTextTTL  = "MUSTER_ASK_LOG_TEXT_TTL"
 	envAskLogClassify = "MUSTER_ASK_LOG_CLASSIFY"
 
+	// THE LANDER (internal/lander, lander.go, docs/lander.md): what it lands
+	// on, its own GitHub App's private key, and its reviewers' key. Off unless
+	// the first is set; then all three are required.
+	envLander          = "MUSTER_LANDER"
+	envLanderAppKey    = "MUSTER_LANDER_APP_KEY"
+	envLanderReviewKey = "MUSTER_LANDER_REVIEW_KEY"
+
 	// SHAREABLE PAGES (internal/pages, internal/api/pages.go, docs/pages.md):
 	// agents publish pages and ask for share links; off by default, and it
 	// needs a database.
@@ -1155,6 +1162,9 @@ type config struct {
 	// AskLog is the ask log's configuration (asklog_config.go).
 	AskLog askLogConfig
 
+	// Lander is the merge queue (MUSTER_LANDER and its two keys, lander.go);
+	// nil while off.
+	Lander *api.LanderConfig
 	// Pages turns shareable pages on (MUSTER_PAGES=1; off by default).
 	Pages bool
 	// PagesUploadBytes is MUSTER_PAGES_UPLOAD_BYTES (0: the default).
@@ -2208,6 +2218,9 @@ func loadConfig(getenv func(string) string) (config, error) {
 	}
 	c.AgentReapStoppedAfter = d
 	if c.Officers, err = officers.Parse(getenv(envOfficers), getenv, c.AgentNamespacePrefix); err != nil {
+		return config{}, err
+	}
+	if c.Lander, err = parseLander(getenv); err != nil {
 		return config{}, err
 	}
 	// read_at "release": the tag of the release this binary IS, from its own

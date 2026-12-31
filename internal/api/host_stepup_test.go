@@ -47,6 +47,7 @@ var mirrorToolDefFuncs = map[string]func() []agents.ToolDef{
 	"chiefAskToolDef":            func() []agents.ToolDef { return []agents.ToolDef{chiefAskToolDef()} },
 	"agentsListToolDef":          func() []agents.ToolDef { return []agents.ToolDef{agentsListToolDef()} },
 	"officerItemEnqueueToolDef":  func() []agents.ToolDef { return []agents.ToolDef{officerItemEnqueueToolDef()} },
+	"landerToolDefs":             landerToolDefs,
 	"trackTaskToolDef":           func() []agents.ToolDef { return []agents.ToolDef{trackTaskToolDef()} },
 	"chiefRestartToolDef":        func() []agents.ToolDef { return []agents.ToolDef{chiefRestartToolDef()} },
 	"connectorDecideToolDefs":    connectorDecideToolDefs,
@@ -137,7 +138,7 @@ func TestEveryMirrorToolIsClassifiedForTheStepUp(t *testing.T) {
 		officers.ToolItems, officers.ToolPostDraft, officers.ToolContentDue, officers.ToolPostReadback, officers.ToolPostMetrics, officers.ToolScoreboard, officers.ToolPagePublish, officers.ToolRelease, officers.ToolTaskCreate, officers.ToolTaskHandoff, pageAssetDeleteTool, pageAssetUploadTool, pageCreateTool, pageGetTool, pageLinkRevokeTool,
 		pageListTool, pageResponsesTool, pageShareRequestTool, pageCapsRequestTool, pageDataPutTool, pageUpdateTool, pluginDraftRetryTool, pluginDraftsListTool, pluginMessagesListTool,
 		pluginOutboundBatchGetTool, pluginRequestsListTool, postgresQueryToolName, taskCommentTool, taskGetTool,
-		taskSetStatusTool, tasksListTool, trackTaskTool, taskAttachTool,
+		taskSetStatusTool, tasksListTool, trackTaskTool, taskAttachTool, landRequestTool, landStatusTool,
 		pluginContentSetsGetTool, pluginContentEntryVetoTool, pluginContentSetSuspendTool, pluginContentTemplateSuspendTool,
 		sessionRouteTool, sessionRouteAnswersTool, fleetViewTool, fleetSearchTool, fleetFocusHistoryTool}
 	slices.Sort(exemptWant)

@@ -419,6 +419,12 @@ func (s *Server) mirrorTools() []agents.ToolDef {
 	if s.officerItemEnqueueOn() && !s.featureOff(features.Officers) {
 		out = append(out, officerItemEnqueueToolDef())
 	}
+	// land_request / land_status — a session asking the Lander to land its
+	// pull request, and reading how that goes (lander_tools.go) — with the
+	// Lander configured.
+	if s.landerOn() && !s.featureOff(features.Lander) {
+		out = append(out, landerToolDefs()...)
+	}
 	// chief_restart — the operator restarting their own chief through their own
 	// session (chief_restart_tool.go) — with the agent store and a provisioner.
 	if s.chiefRestartOn() && !s.featureOff(features.Dispatch) {
@@ -747,6 +753,10 @@ func (s *Server) handleMirrorMCP(w http.ResponseWriter, r *http.Request) {
 			// So is officer_item_enqueue (listed only with the officer store).
 			if name == officerItemEnqueueTool {
 				return s.toolOfficerItemEnqueue(ctx, c, args)
+			}
+			// So are land_request / land_status (listed only with the Lander).
+			if text, ok := s.landerToolCall(ctx, c, name, args); ok {
+				return text
 			}
 			// route_reply is this door's alone: it is not in dispatchCallerTool,
 			// which a gateway agent reaches naming any tool.

@@ -1,8 +1,4 @@
 {
-  "spec": {
-    "dir": "tests",
-    "suffix": ".spec.ts"
-  },
   "measured_at": "8e9d6b1 and 2d513e6: mean of 2 green ci.yml push runs on main, 2026-11-13 (runs 43478905382 and 43473563533), every file n=2; each file's number is the sum of its tests' durations in the JSON report (hooks included), not the list reporter's deltas",
   "seconds": {
     "tests/agent-cards-work.spec.ts": 13.8,

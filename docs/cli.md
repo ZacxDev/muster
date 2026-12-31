@@ -25,6 +25,7 @@ The verb set is pinned in two places:
 | pull requests | `pr-session <owner>/<repo>#<n>` (which of your sessions created a pull request: [below](#which-session-created-a-pull-request)) |
 | setup | `doctor` ([below](#muster-doctor)) |
 | scheduled host jobs | `job list`, `job runs <name>`, `job run <name>`, `job pause <name>`, `job resume <name>`, `job forget <host> <name>` (the jobs your machines declare, their runs, run one now, pause or resume one's schedule, forget one of a machine that is gone: [host-jobs.md](host-jobs.md#reading-and-running-jobs-muster-job)) |
+| the Lander | `lander ask <pr> [--sha SHA]`, `lander status [pr]`, `lander hold <pr>`, `lander stop`, `lander review` (the [merge queue](lander.md): ask for a pull request to be landed, read the queue, hold a change, stop everything, and do the reviews that are due on this machine) |
 | the ask log | `asks log`, `asks summary` (what your agents asked you, how you answered, how long it took: [below](#reading-the-ask-log)) |
 | the error log | `errors list`, `errors export` (what went wrong on this server, grouped and counted; admins: [below](#reading-the-error-log)) |
 | the fleet report | `fleet-report [--since D] [--until D] [--json]` (what each of your sessions worked on, with no chief turn: [below](#the-fleet-report-with-no-chief-turn)) |

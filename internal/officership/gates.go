@@ -206,10 +206,8 @@ func (g *Gates) MergePR(ctx context.Context, n int) (MergeOutcome, error) {
 	if err != nil {
 		return out, refuse(GateHold, "could not read the comments of #%d: %v", n, err)
 	}
-	for _, c := range comments {
-		if c.AuthorType != "Bot" && holdRE.MatchString(c.Body) {
-			return out, refuse(GateHold, "%s wrote /hold on #%d; a human must lift it (edit or delete that comment)", c.Author, n)
-		}
+	if who := HeldBy(comments); who != "" {
+		return out, refuse(GateHold, "%s wrote /hold on #%d; a human must lift it (edit or delete that comment)", who, n)
 	}
 	pass(GateHold)
 	files, err := g.GH.PRFiles(ctx, n)
