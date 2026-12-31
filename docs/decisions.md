@@ -432,14 +432,16 @@ reads `GET /api/device/state` with its device credential and no signature
   removed: how many things wait on you and how many sessions are working,
   finished or quiet; each session's and agent's **name** and state (at most 30);
   **the first line of each question** put to you, cut to 140 characters, who
-  asks, and the options of a short one; the title of a task that waits for
+  asks, **the reason they gave** (at most 280 characters), and the options of a
+  short one; the title of a task that waits for
   you, and who a draft replies to (at most 10 of all these together); and
   whether you have a chief and how many of its replies are unread. The links
   open muster's own pages, and a mirrored session's names its computer and tmux
   window. As before, it can also read an officer's draft while that draft's
   card is open, and register an address of its own for this phone's
   notifications, which carry a question's text.
-- **What it still cannot read:** any chat or transcript, the command a session
+- **What it still cannot read:** any chat or transcript, what a session said
+  last before it asked, the command a session
   waits to run, a reply draft's or a message's text (beyond that open card), a
   task's body, pages, files or settings. No other route takes the credential.
 - **What it still cannot do:** change anything about your work. Every action is
@@ -450,11 +452,14 @@ reads `GET /api/device/state` with its device credential and no signature
   **Account → Devices** switches one phone to the counts alone, and only that
   signed-in page switches it, in either direction: the credential cannot turn
   the names back on.
-- **An answer is offered only when it is safe to give blind:** your own open
-  question, one option to pick, whose whole text is the line shown, with
-  nothing else on its card (a reason, a file, a reference) and every option
-  short enough to draw whole. Anything else is opened first. The answer itself
-  is still signed.
+- 🔴 **An answer is offered only when the phone has everything the ask's card
+  shows:** your own open question, one option to pick, with the whole question,
+  the whole reason and every option on the phone. "Proceed?" is another question
+  under "I will drop the customers table next." So a file, a reference, an
+  officer's account or recommendation, the session's last words, or a reason too
+  long to send whole each mean it is opened first. One list in the code says
+  what the card draws and what the phone gets of it, and a test fails when the
+  card gains a part the list does not have. The answer itself is still signed.
 - **The update signal is silent.** A `status` push carries no content, so the
   push service learns only that something changed
   ([push.md](push.md#the-silent-update-signal)).
@@ -469,7 +474,9 @@ reads `GET /api/device/state` with its device credential and no signature
 - 🔴 **It counts as your own typed message on a fresh sign-in**, so the chief may
   start an agent on it, as on a line you type in the browser soon after
   signing in. The browser proves that with a session and a recent sign-in; the
-  phone proves it with a biometric made for these very words, which is no less.
+  phone proves it by unlocking its step-up key for these very words: a
+  fingerprint or face, or the phone's PIN where the operator allows PIN keys
+  (`MUSTER_ANDROID_ALLOW_PIN_KEYS`, off by default).
 - **It answers none of the chief's questions**, as no line typed to the chief
   does. Each has its own signed answer.
 

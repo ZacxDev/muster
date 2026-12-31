@@ -419,15 +419,15 @@ func (s *Server) attachFleetPRs(ctx context.Context, subs []fleetSubject, decidi
 	if reader == nil {
 		return false, nil
 	}
-	deadline, closedTTL := fleetPRReadsDeadline, fleetPRTTL
+	deadline, budget, openTTL, closedTTL := fleetPRReadsDeadline, int32(fleetPRReadsPerCall), fleetPRTTL, fleetPRTTL
 	if deciding {
-		deadline, closedTTL = phonePRReadsDeadline, closedPRTTL
+		deadline, budget, openTTL, closedTTL = phonePRReadsDeadline, phonePRReadsPerCall, openPRTTL, closedPRTTL
 	}
-	rctx, cancel := context.WithTimeout(withPRReadBudget(ctx, fleetPRReadsPerCall), deadline)
+	rctx, cancel := context.WithTimeout(withPRReadBudget(ctx, budget), deadline)
 	defer cancel()
 	for _, a := range append(append(first, latest...), rest...) {
 		p := &subs[a.sub].prs[a.pr]
-		st, known, err := s.fleetPRs.read(rctx, reader, prroute.Ref{Repo: p.Repo, PR: p.Number}, s.now(), fleetPRReadTimeout, fleetPRTTL, closedTTL)
+		st, known, err := s.fleetPRs.read(rctx, reader, prroute.Ref{Repo: p.Repo, PR: p.Number}, s.now(), fleetPRReadTimeout, openTTL, closedTTL)
 		if !known {
 			if err != nil && err != errPRReadBudget && rctx.Err() == nil {
 				s.logger.Printf("fleet: read %s#%d: %v; its state is unknown", p.Repo, p.Number, err)

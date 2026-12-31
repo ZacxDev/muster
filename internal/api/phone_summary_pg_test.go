@@ -32,6 +32,7 @@ import (
 	"github.com/ZacxDev/muster/internal/sendqueue"
 	"github.com/ZacxDev/muster/internal/sessionstate"
 	"github.com/ZacxDev/muster/internal/ui"
+	"github.com/ZacxDev/muster/internal/users"
 )
 
 // THE PHONE'S SUMMARY (phone_summary.go) over the real stores, a really paired
@@ -360,14 +361,15 @@ func TestNeedsYouIsTheWebBadgeInEveryState(t *testing.T) {
 func TestNumbersOnlyIsTheWebPagesToSet(t *testing.T) {
 	p := newPhoneRig(t)
 	a := p.agent(t, p.uid, "NAMECANARY", agents.StatusRunning)
-	p.asks(t, p.uid, a, attention.New{Question: "LINECANARY?", Options: []string{"yes"}})
+	p.asks(t, p.uid, a, attention.New{Question: "LINECANARY?", Options: []string{"yes"}, Why: &attention.AskWhy{Text: "WHYCANARY."}})
 	p.session(t, p.uid, "NAMECANARY two", mirror.StatusBusy)
 	at, rt := p.login()
 	path := "/account/devices/" + strconv.FormatInt(p.dev, 10) + "/summary"
 	set := func(detail string) int {
 		return do(p.edge, "POST", path, url.Values{"detail": {detail}}, withCookies(at, rt)).Code
 	}
-	if st, w := p.read(t, p.tok); st.Detail != "summary" || !strings.Contains(w.Body.String(), "NAMECANARY") || !strings.Contains(w.Body.String(), "LINECANARY") {
+	if st, w := p.read(t, p.tok); st.Detail != "summary" || !strings.Contains(w.Body.String(), "NAMECANARY") || !strings.Contains(w.Body.String(), "LINECANARY") ||
+		!strings.Contains(w.Body.String(), "WHYCANARY") {
 		t.Fatalf("control: the default shows names: %s", w.Body.String())
 	}
 	if page := do(p.edge, "GET", "/account", nil, withCookies(at, rt)).Body.String(); !strings.Contains(page, `data-testid="device-summary" data-state="summary"`) ||
@@ -384,11 +386,17 @@ func TestNumbersOnlyIsTheWebPagesToSet(t *testing.T) {
 			!strings.Contains(w.Body.String(), `"decisions":[]`) || !strings.Contains(w.Body.String(), `"agents":[]`) {
 			t.Errorf("%s: %s", when, w.Body.String())
 		}
+		if st.Links.Settings != "/account#devices" || st.Links.NeedsYou != "/asks" {
+			t.Errorf("%s: the links went too: %+v", when, st.Links)
+		}
 		if st.Counts.String() != "1/1/0/0" || st.Chief == nil || countWord(st.Chief.Unread) != "0" {
 			t.Errorf("%s: the numbers went too: %s %+v", when, st.Counts, st.Chief)
 		}
 	}
 	numbersOnly("set on the page")
+	if page := do(p.edge, "GET", "/account", nil, withCookies(at, rt)).Body.String(); !strings.Contains(page, "Pairing the phone again sets this back.") {
+		t.Error("the page does not say that pairing again resets it")
+	}
 
 	// The device credential, in every way it can be sent there.
 	form := "detail=summary"
@@ -508,8 +516,11 @@ func TestOptionsAreOfferedOnlyWhereTheyAreSafeToAnswerBlind(t *testing.T) {
 		{"several to pick", attention.New{Question: "Which ones?", Options: []string{"a", "b"}, Multi: true}, "Which ones?", false},
 		{"more than the line says", attention.New{Question: "Delete it?\nIt is the only copy.", Options: []string{"Yes", "No"}}, "Delete it?", false},
 		{"longer than the line", attention.New{Question: long, Options: []string{"Yes", "No"}}, push.CutClusters(strings.TrimSpace(long), 140), false},
-		{"markup the line does not show", attention.New{Question: "Run `rm -r build` now?", Options: []string{"Yes", "No"}}, "Run rm -r build now?", false},
-		{"the asker's reason", attention.New{Question: "Go on?", Options: []string{"Yes", "No"}, Why: &attention.AskWhy{Text: "It will email every customer."}}, "Go on?", false},
+		{"markup the line does not show", attention.New{Question: "Run `rm -r build` now?", Options: []string{"Yes", "No"}}, "Run rm -r build now?", true},
+		{"a link whose address the line loses", attention.New{Question: "Merge [this](https://example.com/7)?", Options: []string{"Yes", "No"}}, "Merge this?", false},
+		{"the asker's reason", attention.New{Question: "Go on?", Options: []string{"Yes", "No"}, Why: &attention.AskWhy{Text: "It will email every customer."}}, "Go on?", true},
+		{"a reason too long to show whole", attention.New{Question: "Go ahead?", Options: []string{"Yes", "No"}, Why: &attention.AskWhy{Text: strings.Repeat("a reason ", 40)}}, "Go ahead?", false},
+		{"what the session said last", attention.New{Question: "Proceed?", Options: []string{"Yes", "No"}, Why: &attention.AskWhy{Focus: "Clean up", Last: "I will drop the customers table next."}}, "Proceed?", false},
 		{"an owner card", attention.New{Question: "Start it?", Options: []string{"Yes", "No"}, OwnerCard: true}, "Start it?", false},
 	} {
 		a := p.agent(t, p.uid, "Asker", agents.StatusRunning)
@@ -522,6 +533,13 @@ func TestOptionsAreOfferedOnlyWhereTheyAreSafeToAnswerBlind(t *testing.T) {
 		d := st.Decisions[i]
 		if d.Line != c.line || (d.Answer != nil) != c.offer {
 			t.Errorf("%s: line %q answer %+v, want %q offered %v", c.name, d.Line, d.Answer, c.line, c.offer)
+		}
+		// With an answer goes everything the card says about why.
+		if d.Answer != nil && c.ask.Why != nil && d.Context != c.ask.Why.Text {
+			t.Errorf("%s: offered with context %q, want %q", c.name, d.Context, c.ask.Why.Text)
+		}
+		if strings.Contains(d.Context, "customers table") || strings.Contains(d.Context, "Clean up") {
+			t.Errorf("%s: a chat's words, or half of the why, reached the phone: %q", c.name, d.Context)
 		}
 		if d.Answer != nil && !slices.Equal(d.Answer.Options, c.ask.Options) {
 			t.Errorf("%s: options %q", c.name, d.Answer.Options)
@@ -588,6 +606,12 @@ func TestTheETagIsTheContents(t *testing.T) {
 	if w := conditional(); w.Code != http.StatusNotModified || w.Body.Len() != 0 || w.Header().Get("ETag") != etag || w.Header().Get("Cache-Control") != "no-store" {
 		t.Errorf("unchanged: %d %q", w.Code, w.Body.String())
 	}
+	if _, err := p.pool.Exec(authz.System(context.Background()), `UPDATE attention_asks SET why = '{"text":"Because."}' WHERE owner_id = $1`, p.uid); err != nil {
+		t.Fatal(err)
+	}
+	if w := conditional(); w.Code != http.StatusOK || w.Header().Get("ETag") == etag || !strings.Contains(w.Body.String(), `"context":"Because."`) {
+		t.Errorf("a reason that changed: %d %s", w.Code, w.Body.String())
+	}
 	p.asks(t, p.uid, a, attention.New{Question: "And then?"})
 	if w := conditional(); w.Code != http.StatusOK || w.Header().Get("ETag") == etag {
 		t.Errorf("changed: %d %s", w.Code, w.Header().Get("ETag"))
@@ -639,7 +663,9 @@ func TestOneSummaryCostsTheSameQueriesHoweverManySessions(t *testing.T) {
 	grow(12)
 	p.later()
 	many, snap := count()
-	if countWord(snap.counts.Working) != "14" || countWord(snap.counts.Quiet) != "14" {
+	// Of the 14 closed pull requests the 2 are known and one computation asks
+	// GitHub about 4 more; the other 8 sessions are quiet until it is asked.
+	if snap.counts.String() != "56/14/6/22" {
 		t.Fatalf("instrument: %s", snap.counts)
 	}
 	t.Logf("one computation: %d queries over 2 of each kind, %d over 14; a second read %d", few, many, again)
@@ -654,6 +680,83 @@ func TestOneSummaryCostsTheSameQueriesHoweverManySessions(t *testing.T) {
 	// set as it is taken, and two transactions' begin and commit.)
 	if many > 38 {
 		t.Errorf("one computation makes %d queries", many)
+	}
+}
+
+// TestTheLinksOpenWhatTheySay: each link is a page of its own for the signed-in
+// owner, not a redirect, and a path the app opens.
+func TestTheLinksOpenWhatTheySay(t *testing.T) {
+	p := newPhoneRig(t)
+	at, rt := p.login()
+	st, _ := p.read(t, p.tok)
+	if st.Links != (phoneLinks{NeedsYou: "/asks", Working: "/tasks#menu", Finished: "/tasks#menu", Settings: "/account#devices"}) {
+		t.Errorf("links: %+v", st.Links)
+	}
+	marks := map[string]string{st.Links.NeedsYou: "data-asks-open-count", st.Links.Working: `id="sidebar-root"`, st.Links.Settings: `<section id="devices"`}
+	for path, mark := range marks {
+		page, _, _ := strings.Cut(path, "#")
+		w := do(p.edge, "GET", page, nil, withCookies(at, rt))
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), mark) {
+			t.Errorf("GET %s: %d, with %s: %v", page, w.Code, mark, strings.Contains(w.Body.String(), mark))
+		}
+	}
+	p.s.ext.Attention = nil
+	if st, _ := p.read(t, p.tok); st.Links.NeedsYou != "/tasks#menu" {
+		t.Errorf("with no questions on this server needs_you opens %q", st.Links.NeedsYou)
+	}
+}
+
+// TestANoticeAboutAComputerNamesNoComputer: what muster raises about a
+// scheduled job, or a window it lost, is listed in fixed words.
+func TestANoticeAboutAComputerNamesNoComputer(t *testing.T) {
+	p := newPhoneRig(t)
+	for _, n := range []struct{ label, text, who, line string }{
+		{hostJobLabel("nightly", "HOSTCANARY"), "It failed: dial HOSTCANARY: ERRCANARY", "A scheduled job", "A scheduled job needs a look"},
+		{"jobs on HOSTCANARY", "The jobs file on HOSTCANARY could not be read: ERRCANARY", "A scheduled job", "A scheduled job needs a look"},
+		{attention.SystemAskerLabel, "An agent window on HOSTCANARY (agents:@4) is still running", "muster", "Something on one of your computers needs a look"},
+		{"the Lander", "It landed three changes.", "the Lander", "It landed three changes."},
+	} {
+		a, err := p.attn.Create(asUser(p.uid), attention.New{Asker: attention.Asker{System: true, Label: n.label}, Question: n.text, Notice: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		st, w := p.read(t, p.tok)
+		if strings.Contains(w.Body.String(), "CANARY") || len(st.Decisions) != 1 || st.Decisions[0].Who != n.who || st.Decisions[0].Line != n.line {
+			t.Errorf("%s: %s", n.label, w.Body.String())
+		}
+		if _, err := p.pool.Exec(authz.System(context.Background()), `DELETE FROM attention_asks WHERE id = $1`, a.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// TestTheSummaryDoesNotAgeAnotherReadersPullRequests: the summary keeps a
+// closed pull request's answer a day; fleet_list and the digest still ask
+// again after their two minutes, and see it reopened.
+func TestTheSummaryDoesNotAgeAnotherReadersPullRequests(t *testing.T) {
+	p := newPhoneRig(t)
+	sid := p.session(t, p.uid, "Login fix", mirror.StatusIdle)
+	p.stop(t, p.uid, sid, sessionstate.StateStalled, false)
+	p.merged(t, p.uid, sid, 41)
+	if st, _ := p.read(t, p.tok); countWord(st.Counts.Finished) != "1" {
+		t.Fatalf("control: %s", st.Counts)
+	}
+	p.prs.mu.Lock()
+	p.prs.states["acme/shop#41"] = githubapp.PRState{State: "open"}
+	p.prs.mu.Unlock()
+	asked := p.prs.count()
+	p.clock = p.clock.Add(3 * time.Minute)
+	if st, _ := p.read(t, p.tok); countWord(st.Counts.Finished) != "1" || p.prs.count() != asked {
+		t.Errorf("the summary asked GitHub again after 3 minutes: %s", st.Counts)
+	}
+	fr, err := p.s.readFleet(asUser(p.uid), fleetListFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sub := range fr.subjects {
+		if sub.key == sid && (len(sub.prs) != 1 || sub.prs[0].State != "open") {
+			t.Errorf("fleet_list still has %+v three minutes after it was reopened", sub.prs)
+		}
 	}
 }
 
@@ -958,6 +1061,46 @@ func TestAnOwnerWithNoPhoneToSignalIsLeftAlone(t *testing.T) {
 	}
 }
 
+// teamReadFails is a users store whose team read fails while down.
+type teamReadFails struct {
+	*users.PGStore
+	down *bool
+}
+
+func (u teamReadFails) TeamPushTargets(ctx context.Context, owner int64) (users.TeamPushTargets, error) {
+	if *u.down {
+		return users.TeamPushTargets{}, errors.New("the database went away")
+	}
+	return u.PGStore.TeamPushTargets(ctx, owner)
+}
+
+// TestATeamsChangeOutlivesAFailedRead: a team that could not be read is neither
+// a person with no phone nor a team with no member: it is looked at again, and
+// its member's phone is told.
+func TestATeamsChangeOutlivesAFailedRead(t *testing.T) {
+	r := newSignalRig(t)
+	r.register(t, r.tok, "up-member", "status-v1")
+	team := newTeam(t, r.pool, r.uid)
+	t.Cleanup(func() { r.wipe(team) })
+	down := true
+	r.s.ext.Users = teamReadFails{users.NewPG(r.pool), &down}
+	teamCtx := authz.WithPrincipal(context.Background(), teamActingPrincipal(team, authz.ViaAttention))
+	if _, err := r.attn.Create(teamCtx, attention.New{Asker: attention.Asker{System: true, Label: "muster"}, Question: "The team's question?"}); err != nil {
+		t.Fatal(err)
+	}
+	r.s.attentionChanged(team, "")
+	r.fire(t)
+	if d := r.due(t); d != 30*time.Second {
+		t.Fatalf("after the failed read the next look is in %s, want 30s", d)
+	}
+	down = false
+	r.fire(t) // the team's, read
+	r.fire(t) // the member's
+	if got := r.signals(t); !slices.Equal(got, []string{"up-member"}) {
+		t.Errorf("signalled %q", got)
+	}
+}
+
 // TestPhonesAreSignalledOnlyWhileTheLoopRuns: a server that does not run
 // RunPhoneSignals arms no timer, one that does arms them, and none is armed
 // once it has stopped.
@@ -1058,6 +1201,39 @@ func (p *phoneRig) said(t *testing.T) int {
 		t.Fatal(err)
 	}
 	return n
+}
+
+// markGateway records whether a turn's context carries a signed action's mark.
+type markGateway struct {
+	*markerGateway
+	marked chan bool
+}
+
+func (g markGateway) ChatWithTools(ctx context.Context, a agents.Agent, k, m, text string, defs []agents.ToolDef, d agents.ToolDispatch, emit agents.StreamEmit) (string, error) {
+	_, signed := verifiedDeviceActionAt(ctx)
+	g.marked <- signed
+	return g.markerGateway.ChatWithTools(ctx, a, k, m, text, defs, d, emit)
+}
+
+// TestTheMessagesSignatureEndsWithTheMessage: the turn it starts runs on a fresh
+// sign-in and does not carry the mark a signed ACTION is known by, which a tool
+// called later in it would read as its own.
+func TestTheMessagesSignatureEndsWithTheMessage(t *testing.T) {
+	p := newPhoneRig(t)
+	g := markGateway{p.gw, make(chan bool, 1)}
+	p.s.ext.Gateway = g
+	nonce, msg := p.chiefChallenge(t, p.tok, "Start, please.")
+	if c, code := p.say(t, p.tok, nonce, sign(t, p.key, msg), "Start, please."); c != http.StatusOK {
+		t.Fatalf("%d %s", c, code)
+	}
+	select {
+	case marked := <-g.marked:
+		if marked {
+			t.Error("the turn carries the signed action's mark")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("no turn ran")
+	}
 }
 
 // TestASignedMessageIsTheOwnerTypingToTheirChief: the message is stored on the

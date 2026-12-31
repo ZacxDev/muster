@@ -192,7 +192,7 @@ func (s *Server) hostJobReportFailed(octx context.Context, owner int64, host str
 			return
 		}
 	}
-	a, cerr := s.ext.Attention.Create(actx, attention.New{Asker: attention.Asker{System: true, Label: "jobs on " + host},
+	a, cerr := s.ext.Attention.Create(actx, attention.New{Asker: attention.Asker{System: true, Label: hostJobsNoticeLabelPrefix + host},
 		Question: hostJobReportText(host, why), Notice: true})
 	if cerr != nil {
 		s.logger.Printf("host jobs: raise %s's report notice: %v", host, cerr)

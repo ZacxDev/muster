@@ -72,12 +72,14 @@ type prStateCache struct {
 	entries map[string]prStateEntry
 }
 
-// prStateEntry is one cached answer: the state when known, and until when it
-// is used.
+// prStateEntry is one cached answer: the state when known, and when GitHub was
+// asked. 🔴 HOW LONG IT HOLDS IS EACH READER'S OWN, judged as it is looked up: a
+// lifetime stored with the answer would be the writer's, and one reader that
+// keeps a closed answer a day would keep every other reader's too.
 type prStateEntry struct {
 	st    githubapp.PRState
 	known bool
-	until time.Time
+	at    time.Time
 }
 
 const (
@@ -127,8 +129,14 @@ func (c *prStateCache) read(ctx context.Context, reader PRStateReader, ref prrou
 	c.mu.Lock()
 	e, hit := c.entries[key]
 	c.mu.Unlock()
-	if hit && now.Before(e.until) {
-		return e.st, e.known, nil
+	if hit {
+		life := openTTL
+		if e.known && e.st.State == "closed" {
+			life = closedTTL
+		}
+		if now.Before(e.at.Add(life)) {
+			return e.st, e.known, nil
+		}
 	}
 	if b, ok := ctx.Value(prReadBudgetKey{}).(*atomic.Int32); ok && b.Add(-1) < 0 {
 		return githubapp.PRState{}, false, errPRReadBudget
@@ -139,10 +147,7 @@ func (c *prStateCache) read(ctx context.Context, reader PRStateReader, ref prrou
 	rctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	st, err := reader.PullRequestState(rctx, ref.Repo, ref.PR)
-	e = prStateEntry{st: st, known: err == nil, until: now.Add(openTTL)}
-	if e.known && st.State == "closed" {
-		e.until = now.Add(closedTTL)
-	}
+	e = prStateEntry{st: st, known: err == nil, at: now}
 	c.mu.Lock()
 	if c.entries == nil || len(c.entries) >= prCacheMax {
 		c.entries = map[string]prStateEntry{}

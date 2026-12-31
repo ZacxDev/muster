@@ -122,9 +122,11 @@ func (s *Server) sendChiefMessage(r *http.Request, text string) (status int, cod
 	}
 	// 🔴 VERIFIED (spendDeviceChallenge), so the typer is the phone's owner and
 	// the signature is a sign-in made at this moment, for this turn alone.
+	// The mark that says so stays on signed: the turn runs on, and calls tools
+	// that must never read this message's signature as their own.
 	now := s.stepUpNow()
-	ctx = stepup.WithAuthTime(withVerifiedDeviceAction(ctx, now), now)
-	s.startAgentTurn(ctx, chief, sess, text, signedTypedBy(ctx), nil)
+	signed := withVerifiedDeviceAction(ctx, now)
+	s.startAgentTurn(stepup.WithAuthTime(ctx, now), chief, sess, text, signedTypedBy(signed), nil)
 	s.logger.Printf("devices: device %d sent a message to %s (session %d)", deviceFromContext(ctx).ID, chief.Name, sess.ID)
 	return http.StatusOK, "", ""
 }

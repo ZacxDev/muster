@@ -106,7 +106,7 @@ func TestOnlyTheOwnersChatDoorsMarkAnOwnerTurn(t *testing.T) {
 		// owner's words, signed over exactly by the phone's step-up key.
 		// signedTypedBy names its owner only behind that verified signature
 		// (withVerifiedDeviceAction): TestASignedMessageIsTheOwnerTypingToTheirChief.
-		"internal/api/device_chief_message.go (*Server).sendChiefMessage → startAgentTurn(signedTypedBy(ctx))",
+		"internal/api/device_chief_message.go (*Server).sendChiefMessage → startAgentTurn(signedTypedBy(signed))",
 		// ownerTypedBy is called by the three doors and nothing else.
 		"internal/api/agents.go (*Server).handleAgentWS → ownerTypedBy(ctx)",
 		"internal/api/agent_send.go (*Server).handleAgentSend → ownerTypedBy(ctx)",

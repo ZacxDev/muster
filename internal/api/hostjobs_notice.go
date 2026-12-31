@@ -325,6 +325,10 @@ type hostJobCard struct {
 // (hostJobLabel): a cheap test before the run is looked up.
 const hostJobNoticeLabelPrefix = "job "
 
+// hostJobsNoticeLabelPrefix starts the label of the notice about a whole
+// computer's jobs (its report could not be read), and the computer ends it.
+const hostJobsNoticeLabelPrefix = "jobs on "
+
 // hostJobCardFor is ask a's job card, read now under ctx's principal (the
 // reader's: another owner's item finds no run), nil when a is no job's
 // notice.

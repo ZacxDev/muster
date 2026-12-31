@@ -13,7 +13,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/authz"
@@ -27,6 +26,7 @@ import (
 	"github.com/ZacxDev/muster/internal/redact"
 	"github.com/ZacxDev/muster/internal/sessionstate"
 	"github.com/ZacxDev/muster/internal/textplain"
+	"github.com/ZacxDev/muster/internal/ui"
 )
 
 // ---------------------------------------------------------------------------
@@ -77,6 +77,9 @@ const (
 	// GitHub reads in it (a state not read in time is unknown, not an error).
 	phoneSummaryTimeout  = 15 * time.Second
 	phonePRReadsDeadline = 3 * time.Second
+	// phonePRReadsPerCall is how many of those reads one computation makes; the
+	// rest are made by the next ones, each answer kept (prStateCache).
+	phonePRReadsPerCall = 4
 
 	phoneDecisionsMax   = 10
 	phoneAgentsMax      = 30
@@ -104,7 +107,18 @@ const (
 	phoneWaitingLine = "Waiting for you in the session"
 	phoneAskLine     = "Has a question for you"
 	phoneSessionWho  = "A session"
+
+	// What stands for a notice muster raised about a computer: its own text
+	// names the machine, and can quote what the machine answered.
+	phoneJobWho     = "A scheduled job"
+	phoneJobLine    = "A scheduled job needs a look"
+	phoneMusterWho  = "muster"
+	phoneMusterLine = "Something on one of your computers needs a look"
 )
+
+// phoneMenuPath opens the sidebar, the one list of agents and sessions
+// (ui.NavMenuHash): there is no page of them.
+const phoneMenuPath = "/tasks" + ui.NavMenuHash
 
 // phoneState is the response.
 type phoneState struct {
@@ -116,6 +130,17 @@ type phoneState struct {
 	Decisions []phoneDecision `json:"decisions"`
 	Agents    []phoneAgent    `json:"agents"`
 	Chief     *phoneChief     `json:"chief"`
+	Links     phoneLinks      `json:"links"`
+}
+
+// phoneLinks are the pages behind the numbers, and this phone's own setting.
+// Each is a page itself, never a redirect to another
+// (TestTheLinksOpenWhatTheySay).
+type phoneLinks struct {
+	NeedsYou string `json:"needs_you"`
+	Working  string `json:"working"`
+	Finished string `json:"finished"`
+	Settings string `json:"settings"`
 }
 
 // phoneCounts is the four counts; nil is null: unknown.
@@ -128,12 +153,14 @@ type phoneCounts struct {
 
 // phoneDecision is one thing that waits on the owner.
 type phoneDecision struct {
-	ID     string       `json:"id"`
-	Who    string       `json:"who"`
-	Line   string       `json:"line"`
-	Since  *time.Time   `json:"since,omitempty"`
-	Path   string       `json:"path"`
-	Answer *phoneAnswer `json:"answer,omitempty"`
+	ID   string `json:"id"`
+	Who  string `json:"who"`
+	Line string `json:"line"`
+	// Context is why it asks (phoneContextOf), "" for none.
+	Context string       `json:"context,omitempty"`
+	Since   *time.Time   `json:"since,omitempty"`
+	Path    string       `json:"path"`
+	Answer  *phoneAnswer `json:"answer,omitempty"`
 
 	rank int
 }
@@ -215,6 +242,7 @@ type phoneSnapshot struct {
 	decisions []phoneDecision
 	agents    []phoneAgent
 	chief     *phoneChief
+	links     phoneLinks
 }
 
 // buildPhoneSnapshot computes ctx's principal's summary. ctx's principal is
@@ -223,7 +251,7 @@ type phoneSnapshot struct {
 func (s *Server) buildPhoneSnapshot(ctx context.Context) phoneSnapshot {
 	reads := &phoneReads{}
 	ctx = context.WithValue(ctx, phoneReadsKey{}, reads)
-	out := phoneSnapshot{at: s.now()}
+	out := phoneSnapshot{at: s.now(), links: phoneLinks{NeedsYou: phoneMenuPath, Working: phoneMenuPath, Finished: phoneMenuPath, Settings: "/account#devices"}}
 	n := func(v int) *int { return &v }
 
 	// The sessions first: they name the ones that ask.
@@ -238,6 +266,7 @@ func (s *Server) buildPhoneSnapshot(ctx context.Context) phoneSnapshot {
 	// What waits: the web's own set, over its own calls.
 	waiting := map[focus.Subject]bool{}
 	if s.ext.Attention != nil {
+		out.links.NeedsYou = attentionPath
 		rd := s.readAsks(ctx)
 		rd.unnamed = true
 		items, err := s.attentionItemsWith(ctx, rd.hosts, rd.waiting)
@@ -474,13 +503,17 @@ func phoneItemDecision(it attentionItem, names phoneNames, viewer int64) phoneDe
 			break
 		}
 		d.Line = phoneLine(it.Text)
-		d.Answer = phoneAnswerOf(it, d.Line, viewer)
+		d.Context, _ = phoneContextOf(it.Why)
+		d.Answer = phoneAnswerOf(it, viewer)
 	case attentionKindSession:
 		d.Line = phoneWaitingLine
 	case attentionKindQuestion:
 		d.Line = phoneLine(it.Text)
 	case attentionKindNotice:
 		d.ID, d.Line, d.rank = "notice:"+strconv.FormatInt(it.AskID, 10), phoneLine(it.Text), phoneRankNotice
+		if who, line, ok := phoneNoticeWords(it); ok {
+			d.Who, d.Line = who, line
+		}
 	case attentionKindTask:
 		who, text := taskCardParts(it.Text)
 		d.Who, d.Line, d.rank = phoneName(who), phoneLine(text), phoneRankDecide
@@ -496,35 +529,23 @@ func phoneItemDecision(it attentionItem, names phoneNames, viewer int64) phoneDe
 	return d
 }
 
-// phoneAnswerOf is what the phone may answer ask item it with, seeing only
-// line; nil when it must be opened.
+// phoneNoticeWords is what stands for notice it where its own words are not
+// sent: a scheduled job's (its label and its text name the computer, and the
+// text can quote the job's error output), and any other muster raised about no
+// session under its own name. ok false for one whose words are the chief's, an
+// officer's, or about muster's own work.
 //
-// 🔴 ONLY WHAT IS SAFE TO ANSWER BLIND: an ask a notification's own buttons may
-// answer (askAnswersByTap: the reader's own open question, one option to pick;
-// never a confirmation, an owner card, a task's, a team's), whose WHOLE
-// question is line, that carries nothing else its card would show — the
-// asker's reason, a file, a reference, an officer's facts — and whose every
-// option is short enough to be drawn whole. All of its options or none: a
-// list that hides one is not the question.
-func phoneAnswerOf(it attentionItem, line string, viewer int64) *phoneAnswer {
-	a := it.ask
-	if a == nil || !askAnswersByTap(*a, viewer) || strings.TrimSpace(a.Question) != line {
-		return nil
+// 🔴 A NEW NOTICE IS NOT SENT UNTIL IT IS KNOWN HERE: the ones let through are
+// named.
+func phoneNoticeWords(it attentionItem) (who, line string, ok bool) {
+	switch {
+	case strings.HasPrefix(it.Source, hostJobNoticeLabelPrefix), strings.HasPrefix(it.Source, hostJobsNoticeLabelPrefix):
+		return phoneJobWho, phoneJobLine, true
+	case it.subject.Valid() == nil, it.OfficerID != "", it.chiefSlotsCard,
+		it.Source == chiefLimitNoticeLabel, it.Source == landerNoticeLabel:
+		return "", "", false
 	}
-	if a.Why.FromAgent() || len(a.Attachments) > 0 || len(a.Refs) > 0 || a.Context != nil || a.Contract != nil || a.PhoneDecision != nil {
-		return nil
-	}
-	if len(a.Options) > phoneAnswerOptions {
-		return nil
-	}
-	seen := map[string]bool{}
-	for _, o := range a.Options {
-		if o == "" || seen[o] || utf8.RuneCountInString(o) > phoneAnswerOptRunes || pushLine(o) != o {
-			return nil
-		}
-		seen[o] = true
-	}
-	return &phoneAnswer{Ask: a.ID, Options: slices.Clone(a.Options)}
+	return phoneMusterWho, phoneMusterLine, true
 }
 
 // phoneEpisodeDecision is an open stop that asks the owner something, with no
@@ -627,7 +648,7 @@ func phoneAgentOf(sub fleetSubject, state string, names phoneNames) phoneAgent {
 // answer offered only to a phone that can sign one.
 func (p phoneSnapshot) view(d devices.Device) phoneState {
 	out := phoneState{V: phoneSummaryVersion, AsOf: p.at.UTC().Format(time.RFC3339), Detail: devices.SummaryNumbers, Partial: p.partial,
-		Counts: p.counts, Decisions: []phoneDecision{}, Agents: []phoneAgent{}, Chief: p.chief}
+		Counts: p.counts, Decisions: []phoneDecision{}, Agents: []phoneAgent{}, Chief: p.chief, Links: p.links}
 	// 🔴 NAMES ONLY WHERE THE SETTING SAYS SO: anything else is numbers.
 	if d.SummaryDetail != devices.SummaryNames {
 		return out

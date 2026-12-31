@@ -589,7 +589,11 @@ func (s *Service) SendStatus(ctx context.Context, d Device) string {
 	if !s.allowedNow(d) {
 		result = s.dropDisallowed(ctx, d)
 	} else {
-		result = s.settle(ctx, d, s.pusher.Send(ctx, d.Sub, []byte(StatusPayload)))
+		send := s.pusher.Send
+		if p, ok := s.pusher.(StatusPusher); ok {
+			send = p.SendStatus
+		}
+		result = s.settle(ctx, d, send(ctx, d.Sub, []byte(StatusPayload)))
 	}
 	metrics.PushDelivery.WithLabelValues(result).Inc()
 	return result

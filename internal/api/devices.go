@@ -751,7 +751,7 @@ func deviceSummaryForm(d devices.Device) string {
 	state, help := "Names and questions.", "Its home screen can show your agents' names and the first line of each question."
 	next, button := devices.SummaryNumbers, "Show numbers only"
 	if d.SummaryDetail != devices.SummaryNames {
-		state, help = "Numbers only.", "Its home screen shows how many things need you, and no names or questions."
+		state, help = "Numbers only.", "Its home screen shows how many things need you, and no names or questions. Pairing the phone again sets this back."
 		next, button = devices.SummaryNames, "Show names and questions"
 	}
 	name := d.Name

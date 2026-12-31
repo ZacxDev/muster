@@ -257,11 +257,16 @@ func (s *Server) signalPhones(ctx context.Context, owner int64, told map[int64]s
 	// A TEAM has no phone: its operators and managers do, and its questions and
 	// stops are in their summaries (whoever may answer them, muted or not: the
 	// signal shows nothing, so a mute of notifications does not cover it).
-	if who, _ := s.teamPushRecipients(ctx, owner, push.EventResolved, 0, false); len(who) != 1 || who[0] != owner {
-		for _, m := range who {
-			if m != owner {
-				s.phoneChanged(m)
-			}
+	members, team, err := s.signalMembers(ctx, owner)
+	if err != nil {
+		// Neither "a person with no phone" nor "a team with no member": the
+		// change is still owed.
+		s.logger.Printf("phone signal: is owner=%d a team: %v", owner, err)
+		return phoneSignalEvery, true
+	}
+	if team {
+		for _, m := range members {
+			s.phoneChanged(m)
 		}
 		return phoneSignalEvery, false
 	}
@@ -319,6 +324,24 @@ func (s *Server) signalPhones(ctx context.Context, owner int64, told map[int64]s
 		}
 	}
 	return phoneSignalEvery, failed || snap.partial
+}
+
+// signalMembers is whether owner is a team, and its operators and managers. A
+// person known as one (personOwners: users.kind never changes) costs no read.
+func (s *Server) signalMembers(ctx context.Context, owner int64) (members []int64, team bool, err error) {
+	r, ok := s.ext.Users.(teamPushReader)
+	if !ok {
+		return nil, false, nil
+	}
+	if _, person := s.personOwners.Load(owner); person {
+		return nil, false, nil
+	}
+	t, err := r.TeamPushTargets(ctx, owner)
+	if err != nil || t.Team {
+		return t.Withdraw, t.Team, err
+	}
+	s.personOwners.Store(owner, struct{}{})
+	return nil, false, nil
 }
 
 // phonePrincipal is ctx acting as owner on the door their paired phones use

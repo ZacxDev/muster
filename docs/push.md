@@ -862,12 +862,15 @@ phone reads it with its device credential and no signature
  "counts": {"needs_you": 2, "working": 5, "finished": 3, "quiet": 1},
  "decisions": [
    {"id": "ask:2164", "who": "Shop redesign", "line": "Which header should the new page use?",
+    "context": "The new page is ready but for its header.",
     "since": "2030-01-02T14:20:00Z", "path": "/asks/asks/2164",
     "answer": {"ask": 2164, "options": ["Compact", "With photo"]}}],
  "agents": [
    {"id": "s:9f2c51d07a3e", "name": "Search speed-up", "state": "working",
     "since": "2030-01-02T13:28:00Z", "path": "/mirror/view?host=…"}],
- "chief": {"unread": 1, "path": "/agents/chief?session=7"}}
+ "chief": {"unread": 1, "path": "/agents/chief?session=7"},
+ "links": {"needs_you": "/asks", "working": "/tasks#menu", "finished": "/tasks#menu",
+           "settings": "/account#devices"}}
 ```
 
 - **`needs_you` is the number on the Asks badge**, from the same read. A stalled
@@ -883,16 +886,28 @@ phone reads it with its device credential and no signature
   minutes; then what holds a session up; then drafts and tasks to decide; then
   notices; the newest first in each. `line` is one line of plain text, at most
   140 characters, with secrets redacted. For a session at a prompt it says only
-  that it waits, never the command. `answer` is there only where the line is
-  the whole question
+  that it waits, never the command. A notice about a scheduled job, or about
+  something on one of your computers, says so in fixed words: its own text names
+  the computer.
+- **`context`**: why it asks, one plain paragraph of at most 280 characters,
+  redacted. It is the asker's own reason, or what the session is working on
+  ("Working on: …"). A longer one ends in "… (cut: open it for the rest)". It is
+  left out when there is none, and when the card's why holds the session's last
+  words, which are a chat's.
+- **`answer`** is there only when `who`, `line`, `context` and the options are
+  everything the ask's card shows
   ([the rule](decisions.md#a-paired-phone-reads-a-short-summary-with-its-credential-alone)),
   and only for a phone with a step-up key.
 - **`agents`**: at most 30, working, then quiet, then finished. One that waits
   on you is in `decisions` instead, and is in none of the three counts. `since`
   is left out where muster does not know it.
 - **`chief`** is `null` when you have none, or turned it off.
+- **`links`**: the page behind each number, and where this phone's setting is.
+  Each opens as it is, with no redirect. Your agents have no page of their own:
+  `#menu` opens the sidebar on their list.
 - **Numbers only**: with that set for the phone (**Account → Devices**),
-  `detail` is `"numbers"` and `decisions` and `agents` are empty.
+  `detail` is `"numbers"` and `decisions` and `agents` are empty. `links` still
+  come. Pairing the phone again sets it back to names and questions.
 - **Conditional reads**: the `ETag` covers everything but `as_of`, so an
   unchanged summary answers `If-None-Match` with `304`.
 - **What it costs**: one computation is about 20 database queries, however many
@@ -914,6 +929,12 @@ it. The app reads the summary again and draws no notification, ever.
 - **Only when that phone's own summary changed.** An event that changes no name,
   line, state or number sends nothing, and a numbers-only phone is told only of
   numbers. The time a working session's turn began does not count.
+- **It is sent to be forgotten**: with a life of 60 seconds and normal urgency, so
+  a push service that honours them does not keep a pile for a phone that is
+  away. ⚠ **ntfy reads neither** on a UnifiedPush topic
+  ([design/android.md](design/android.md#what-muster-changes)), so there a phone
+  that comes back gets every signal ntfy kept for it, and the app should read
+  the summary once for all of them.
 - **It is not a notification**: no toggle mutes it, it does not spend the cap
   your notifications share, and it is not in
   [what is recorded](#what-is-recorded). It is counted in
