@@ -105,6 +105,8 @@ type RouteStore interface {
 	MessageRoutes(ctx context.Context, messageID int64) ([]JudgedRoute, error)
 	ChiefTaskEvent(ctx context.Context, chiefID, ownerID, taskID int64) (int64, error)
 	DeclineRoute(ctx context.Context, routeID, why string) (Route, error)
+	// FinishWithoutAnswer ends a message's route whose session says it needs no answer.
+	FinishWithoutAnswer(ctx context.Context, routeID, why string) (Route, error)
 	// WaitingSessionRoutes counts the principal's session routes still
 	// waiting for an answer (routed, before their deadline) that mirrored
 	// session (host, session) SENT (sent true), or that were routed TO it
@@ -765,6 +767,9 @@ func insertRouteTx(ctx context.Context, tx pgx.Tx, chiefID, ownerID int64, col, 
 	}
 	if r.PRHeadSHA != "" {
 		detail["pr_head_sha"] = r.PRHeadSHA
+	}
+	if r.ByConversation {
+		detail["judged_why"] = StraightJudgedWhy
 	}
 	if origin.Judged != "" {
 		detail["judged_why"] = origin.Judged

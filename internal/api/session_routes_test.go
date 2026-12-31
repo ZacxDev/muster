@@ -50,7 +50,8 @@ func TestTheRoutedPrefacePointsAtRouteReplyAndKeepsTheCredentialRule(t *testing.
 		"rt_0123456789abcdef01234567 --body-file - (the answer on stdin). Your answer is sent to the sender as " +
 		"written, so write the reply itself, with no credentials or addresses. Write it as plain text: no Markdown — " +
 		"no bullet or numbered lists, headings, bold, tables or code blocks — since it goes out exactly as you write " +
-		"it. If you cannot, do nothing: it goes back to the chief at 2000-01-02T03:04:05Z."
+		"it. If it needs no answer, do not write one: pass no_answer: true and, as body, why in a few words. If you " +
+		"cannot answer it, do nothing: it goes back to the chief at 2000-01-02T03:04:05Z."
 	if got != want {
 		t.Fatalf("the routed preface:\n%s\nwant:\n%s", got, want)
 	}

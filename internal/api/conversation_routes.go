@@ -112,16 +112,16 @@ func (s *Server) routeByConversation(ctx context.Context, p plugins.Plugin, m pl
 		"the session it belongs to ("+what+")", what)
 }
 
-// addConversations puts what is open in m's channel on its hint h: nothing when that is
-// nothing to choose from. It returns the sessions in those conversations, by key.
+// addConversations puts what is open in m's channel on its hint h: nothing when none of the
+// owner's side is in any of it, which leaves nothing to choose from. It returns the sessions in those conversations, by key.
 func (s *Server) addConversations(ctx context.Context, m plugins.Message, h *plugins.Hints) []string {
 	place, ok := s.placeMessage(ctx, m)
-	if !ok || (len(place.Conversations) == 0 && place.Returned == nil && place.Session == "") {
+	ourside := func(c plugins.Conversation) bool { return c.Party != "" }
+	if !ok || (!slices.ContainsFunc(place.Conversations, ourside) && place.Returned == nil && place.Session == "") {
 		return nil
 	}
 	c := &plugins.ConversationHint{Placement: place, Now: time.Now()}
 	if place.Session != "" {
-		c.CannotTake = "it could not take a message then"
 		if _, refused := s.resolveRouteTarget(ctx, focus.MirrorSubject(place.Session)); refused != "" {
 			c.CannotTake = refusalText(refused)
 		}

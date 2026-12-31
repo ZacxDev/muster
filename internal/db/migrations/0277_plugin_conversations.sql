@@ -21,7 +21,8 @@
 -- 🔴 RENUMBER IT if another migration takes 0277 first.
 --
 -- ROLLBACK (after rolling the image back; an older image never reads them, and
--- hands such a route's message back to the chief as any other's):
+-- hands such a route's message back to the chief as any other's. It holds the
+-- answer of one still open for its owner: the route's audit row has a judged_why):
 --   DROP TRIGGER IF EXISTS plugin_messages_refs_immutable ON public.plugin_messages;
 --   DROP FUNCTION IF EXISTS public.plugin_messages_refs_immutable();
 --   DROP INDEX IF EXISTS public.plugin_messages_thread_idx;

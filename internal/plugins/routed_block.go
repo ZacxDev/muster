@@ -206,9 +206,7 @@ func RoutedPasteSHA256(queued string) string {
 func RoutedReadSHA256(read string) string { return routedDigest(foldCR(read)) }
 
 // foldCR folds CRLF and lone CR to LF, as mirror.SanitizePaste pastes it.
-func foldCR(s string) string {
-	return strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
-}
+func foldCR(s string) string { return strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n") }
 
 // routedDigest is SHA-256, lower-case hex, of s with trailing white space
 // trimmed (a transcript may keep or drop the paste's final newline).

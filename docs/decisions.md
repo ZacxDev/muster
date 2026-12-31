@@ -204,8 +204,9 @@ to a routed request became a phone confirmation.
   this very session on this very host (`SentToMirrorSessionOn`); its answer is
   internal — a request or one-way route, answered to the chief's chat
   (`AnswersToChief`), a task route whose task is not a reference (a task
-  synced from a tracker queues its comment upstream), or a task handed back
-  (`decline`: it reaches only the owner's card, whatever the task is); and the caller is not a
+  synced from a tracker queues its comment upstream), a task handed back
+  (`decline`: it reaches only the owner's card, whatever the task is), or a message
+  said to need no answer (`no_answer`: it is settled, and nothing is sent); and the caller is not a
   session mirrored to another muster. On a covered machine of any kind.
 - **What is never skipped.** A reply to an outside sender's plugin message
   (where it goes is still the allowlist's rule), a comment on a reference
@@ -542,6 +543,11 @@ to that session, and only the rest costs a chief turn.
 - **A mark never decides alone.** It is text in a message, and anybody can copy text. It
   groups what one verified sender writes in one channel. It cannot name another account's
   session, and it does not make a reply go out unread: every such answer waits for the owner.
+- **Somebody looks now and then.** Six messages of a conversation in a row may pass the chief
+  and the owner; the next is the chief's. A session acts on what it reads, and an approved
+  answer is the only thing anybody else sees of it.
+- **A session may say that nothing is needed.** "Thanks" otherwise waits four hours, costs a
+  chief turn and ends a conversation that is going well.
 - **Straight comes before the owner's routing rules.** A rule says where a sender's messages
   go in general; a reply says where this one goes.
 - **The chief is told, not asked.** One line in its next turn. A turn for each would cost

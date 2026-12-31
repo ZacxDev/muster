@@ -4672,7 +4672,8 @@ before.
    The chief gets the question with the message quoted; its answer comes back
    through the session's `attention_wait`. The route keeps its own deadline
    meanwhile.
-4. **Back to the sender**, exactly once, as the message's reply draft:
+4. **Back to the sender**, exactly once, as the message's reply draft
+   (unless the session says it [needs no answer](#a-message-that-needs-no-answer)):
    - when the message's sender is on your allowlist (`MUSTER_ROUTE_RELAY_ALLOW`)
      **for the plugin that delivered it**, and that plugin marked the sender
      verified (`sender_verified`), the draft is filed **already approved** —
@@ -4736,7 +4737,7 @@ before.
    fails, is the only place it is delivered.
 
 Every step writes a `session_route.*` audit row (`routed`, `answered`,
-`relayed`, `fallback`, `timed_out`, `failed`, `declined`, `owner_answered`, `send_failed`), plus the draft's own
+`relayed`, `fallback`, `timed_out`, `failed`, `declined`, `no_answer`, `owner_answered`, `send_failed`), plus the draft's own
 `plugin.draft.filed` / `plugin.draft.approved` (with `"auto": true`).
 
 🔴 **What stands in for the step-up.** A message you queue carries the sign-in
@@ -4932,7 +4933,8 @@ wrote it and what it replies to do. A plugin that knows that says so with each d
 | `own` | `true`: your owner's own account wrote it. Report these too, with the messages they stand between: it is how muster learns which session wrote what |
 | `reply_to` | the upstream id of the message it replies to, or `null` |
 | `reply_to_code` | the mark found in that message, or `null` |
-| `agent_code`, `via_code` | the mark of the agent that wrote it, and of the one it was sent through, or `null` |
+| `agent_code` | the mark of the agent that wrote it, or `null` |
+| `via_code` | the mark of the one it was sent through, or `null`. Read by nothing, and not kept |
 
 At most 200 entries. Unlike any other field, a list that breaks a rule is **not** refused: the
 whole list is ignored, and the message is served as one that came without it. It counts only
@@ -4959,12 +4961,19 @@ session (muster does not split a delivery; a message with no mark stands for its
   since. A message of yours that answers nobody in particular may belong to any
   conversation, so another session's makes this uncertain.
 
+A message that replies to one of **another conversation** (another agent of theirs, or somebody
+else) is not certain. One that a message of yours already answers within the same delivery is
+dealt with and decides nothing. And after **six messages of one conversation in a row** that
+went straight, with no reply decided by you and none of them with your chief, the next goes to
+your chief, so that somebody looks at it.
+
 Such a message goes **straight to that session**, with no chief turn: the route your
 chief would make, with the same checks, the same fenced block marked untrusted, the send
 queue, the deadline and the hand-back. A busy session gets it once it is idle.
 **Its answer always waits for your approval**, an
 [allowlisted sender's](#routing-a-message-to-a-session) too. The session can hand it back
-(`route_reply` with `decline: true`).
+(`route_reply` with `decline: true`), or say that it
+[needs no answer](#a-message-that-needs-no-answer).
 
 **Everything else goes to your chief**, and its turn lists **Conversations open in this
 channel**, the message's own first: a short stable name for the sender's agent, the last of
@@ -4983,10 +4992,11 @@ whose card says *Continues a conversation this session is in*.
 
 **A message is never lost.** When its session is closed, hands it back, does not answer in
 time or cannot be reached, your chief gets the whole message in a turn that says what
-happened. From there the [check for a message nothing came of](#a-message-the-chiefs-turn-ended-without)
+happened. The same goes for an answer you approved and the plugin could not send, once its
+session [cannot write another](#when-the-plugin-refuses-a-reply): the turn then has the plugin's
+reason and the answer, both as data. From there the [check for a message nothing came of](#a-message-the-chiefs-turn-ended-without)
 applies as to any other. A session that has ended gets nothing; resumed under its own id,
-it has its conversations again. What came of each message of the last 7 days is counted on
-the [Usage page](usage.md#the-page).
+it has its conversations again.
 
 🔴 **A mark is only a claim typed into a message.** Anybody who has seen one can copy it. So
 it groups the messages of one verified sender in one channel, and never proves who somebody
@@ -4995,6 +5005,16 @@ another conversation. A sender's message that carries one of **your** agents' ma
 you, and counts as carrying none. Marks are looked up among your own sessions only, so none
 can name another account's. A message a later delivery describes differently was edited, and
 is never certain again.
+
+### A message that needs no answer
+
+Some messages ask for nothing: "thanks", "good to know". The session a message was routed to
+says so with `route_reply {route_id, body, no_answer: true}`, `body` being why in a few words (or
+`muster route reply <route_id> --no-answer --body-file -`). The message is
+[settled](#a-message-the-chief-does-not-act-on) with that reason, nothing is sent, and no chief
+turn is spent. The conversation stays that session's. It works for any routed message whose
+sender could be answered, whoever routed it, and not for a task, a request, a one-way heads-up
+or a pull-request review. Your chief's chat has a line of it.
 
 ### A reply on a thread a session started
 

@@ -1795,7 +1795,14 @@ like every routed message. What decides is the plugin's report: who wrote a mess
 replies to, and that the sender is verified. 🔴 **Accepted risk: whoever holds the plugin's
 token can aim a message at any open session of its owner whose mark it has seen.** A
 sender cannot: the marks in messages are matched against the owner's own sessions, in one
-channel and for one verified sender. The answer never goes out without the owner's approval.
+channel and for one verified sender.
+
+What is held is the **answer**: it never goes out without the owner's approval. What is **not**
+held is anything else the session does after reading the message. It reads an outsider's words
+with whatever its owner lets it do on that machine, and nobody has read them first. The fence
+and its preface tell it to treat them as data; nothing enforces that. What bounds it: only a
+sender the plugin verified, only a session already in that conversation, and at most six
+messages of a conversation in a row (`plugins.MaxStraightRun`) before one goes to the chief.
 
 ### Pull-request review mail
 

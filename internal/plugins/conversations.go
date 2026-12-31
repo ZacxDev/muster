@@ -50,10 +50,15 @@ const (
 	// ConversationWindow is how long after its session last had it a conversation still
 	// goes there by itself.
 	ConversationWindow = 7 * 24 * time.Hour
+	// MaxStraightRun is how many messages of one conversation in a row go straight to its
+	// session with neither the owner nor the chief taking part. 🔴 A SESSION ACTS ON WHAT IT
+	// READS, with what its owner lets it do, and nobody else reads a straight message: the
+	// next one goes to the chief, so that somebody looks.
+	MaxStraightRun = 6
 	// maxThreadDeliveries bounds how much of a channel is read.
 	maxThreadDeliveries = 500
 	// maxRefBytes is the worst-case escaped size of one entry of MessageIn.Messages.
-	maxRefBytes = 2*6*MaxThreadLen + 3*16 + 160
+	maxRefBytes = 2*6*MaxThreadLen + 3*16 + 160 // with via_code, which is not kept
 )
 
 // MessageRef is what a plugin says of one upstream message a delivery carries. Only
@@ -66,10 +71,8 @@ type MessageRef struct {
 	// found in that message.
 	ReplyTo     string `json:"reply_to,omitempty"`
 	ReplyToCode string `json:"reply_to_code,omitempty"`
-	// AgentCode is the mark of the agent that wrote it, ViaCode of the one it was sent
-	// through.
+	// AgentCode is the mark of the agent that wrote it.
 	AgentCode string `json:"agent_code,omitempty"`
-	ViaCode   string `json:"via_code,omitempty"`
 }
 
 // MessageRefs is MessageIn.Messages. 🔴 IT IS NEVER A REASON TO REFUSE A MESSAGE: a list
@@ -104,7 +107,7 @@ func validateRefs(refs []MessageRef) error {
 		case r.ReplyTo != "" && !ValidThread(r.ReplyTo):
 			return invalid("messages[%d].reply_to is an id as external_id is, or null", i)
 		}
-		for _, c := range []string{r.ReplyToCode, r.AgentCode, r.ViaCode} {
+		for _, c := range []string{r.ReplyToCode, r.AgentCode} {
 			if c != "" && !agentCodeRE.MatchString(c) {
 				return invalid("messages[%d]: a code is 16 lower-case hex digits, or null", i)
 			}
@@ -191,10 +194,19 @@ type ThreadAct struct {
 	At, End time.Time
 	// SentRef is the upstream id of the reply that was sent, "" for none.
 	SentRef string
-	// ByConversation, Error and Said are a route's own (Route.ByConversation, Error and,
-	// for one its session handed back, its words).
+	// DecidedAt is when the owner approved or refused the reply; nil for neither.
+	DecidedAt *time.Time
+
+	// The rest is a route's own. Route: it is one. Ended: it is over, and its session has
+	// not answered whoever wrote: it failed, timed out, or its reply was not sent.
+	Route, Ended   bool
 	ByConversation bool
-	Error, Said    string
+	// Error is why it ended: muster's words, but the plugin's when its reply was not sent.
+	// Said is what a session that handed it back wrote.
+	Error, Said string
+	// Answer is the reply that was not sent, and Approved whether the owner had approved it.
+	Answer   string
+	Approved bool
 }
 
 // ConversationThread is what muster knows of the channel a delivery came in on.
@@ -252,12 +264,16 @@ func (s *PGStore) ConversationThread(ctx context.Context, m Message, now time.Ti
 	// m answers is read however old it is.
 	rows, err = s.pool.Query(ctx, `
 		SELECT r.plugin_message_id, r.target_key, r.state IN ('routed', 'answered', 'relayed', 'fallback', 'owner_answered', 'send_failed'),
-		       r.created_at, coalesce(r.finished_at, r.created_at), '', r.by_conversation, r.error,
-		       CASE WHEN r.error = $4 THEN coalesce(r.reply_body, '') ELSE '' END
+		       r.created_at, coalesce(r.finished_at, r.created_at), '', NULL::timestamptz, true, r.state IN ('failed', 'timed_out', 'send_failed'),
+		       r.by_conversation, r.error, CASE WHEN r.error = $4 THEN coalesce(r.reply_body, '') ELSE '' END,
+		       CASE WHEN r.state = 'send_failed' THEN coalesce(r.reply_body, '') ELSE '' END,
+		       EXISTS (SELECT 1 FROM plugin_reply_drafts a WHERE a.route_id = r.route_id AND a.approved_at IS NOT NULL)
 		  FROM session_routes r WHERE r.plugin_message_id = ANY ($1) AND r.target_kind = 'mirror'
 		UNION ALL
 		SELECT d.message_id, coalesce(r.target_key, '`+PartyChief+`'), true, d.created_at, coalesce(d.finished_at, d.created_at),
-		       CASE WHEN d.status = 'sent' THEN d.external_ref ELSE '' END, false, '', ''
+		       CASE WHEN d.status = 'sent' THEN d.external_ref ELSE '' END,
+		       CASE WHEN d.approved_at IS NOT NULL THEN d.approved_at WHEN d.status = 'rejected' AND d.check_state IS DISTINCT FROM 'refused' THEN d.decided_at END,
+		       false, false, false, '', '', '', false
 		  FROM plugin_reply_drafts d JOIN plugin_messages m ON m.id = d.message_id
 		  LEFT JOIN session_routes r ON r.route_id = d.route_id
 		 WHERE m.plugin_id = $2 AND m.thread = $3 AND (d.message_id = ANY ($1) OR (d.status = 'sent' AND d.external_ref = ANY ($5)))
@@ -266,7 +282,8 @@ func (s *PGStore) ConversationThread(ctx context.Context, m Message, now time.Ti
 		return t, err
 	}
 	acts, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (a ThreadAct, err error) {
-		err = row.Scan(&a.MessageID, &a.Party, &a.Took, &a.At, &a.End, &a.SentRef, &a.ByConversation, &a.Error, &a.Said)
+		err = row.Scan(&a.MessageID, &a.Party, &a.Took, &a.At, &a.End, &a.SentRef, &a.DecidedAt, &a.Route, &a.Ended, &a.ByConversation, &a.Error, &a.Said,
+			&a.Answer, &a.Approved)
 		return a, err
 	})
 	if err != nil {
@@ -309,16 +326,22 @@ type threadIndex struct {
 	parts  map[string]*threadPart
 	events []threadEvent
 	keys   map[int64][]conversationKey
+	acts   []ThreadAct
+	// before is the deliveries that came before this one, oldest first.
+	before []ThreadDelivery
 }
 
 // index reads t. ours is the owner's live sessions and agents: their marks, each with its
 // party.
 func (t ConversationThread) index(ours map[string]string) threadIndex {
-	x := threadIndex{parts: map[string]*threadPart{}, keys: map[int64][]conversationKey{}}
+	x := threadIndex{parts: map[string]*threadPart{}, keys: map[int64][]conversationKey{}, acts: t.Acts}
 	all := append(slices.Clone(t.Earlier), t.This)
 	slices.SortFunc(all, func(a, b ThreadDelivery) int { return int(a.ID - b.ID) })
 	copied := map[string]bool{}
 	for _, d := range all {
+		if d.ID < t.This.ID {
+			x.before = append(x.before, d)
+		}
 		for _, r := range d.Refs {
 			if r.Own && r.AgentCode != "" {
 				copied[r.AgentCode] = true
@@ -420,6 +443,35 @@ func (x threadIndex) holder(k conversationKey, now time.Time) (party string, fou
 	return last.party, true
 }
 
+// straightRun is how many deliveries of conversation k in a row, up to this one, went
+// straight to a session and stayed with it, since its owner last decided a reply in it or the
+// chief last had one of them.
+func (x threadIndex) straightRun(k conversationKey) int {
+	n := 0
+	var decided time.Time
+	for _, a := range x.acts {
+		if a.DecidedAt != nil && a.DecidedAt.After(decided) && slices.Contains(x.keys[a.MessageID], k) {
+			decided = *a.DecidedAt
+		}
+	}
+	for _, d := range slices.Backward(x.before) {
+		if !slices.Contains(x.keys[d.ID], k) {
+			continue
+		}
+		straight, ended := false, false
+		for _, a := range x.acts { // oldest first
+			if a.MessageID == d.ID && a.Route {
+				straight, ended = straight || a.ByConversation, a.Ended
+			}
+		}
+		if !straight || ended || !d.At.After(decided) {
+			break
+		}
+		n++
+	}
+	return n
+}
+
 // PlacedHow is why a delivery is certainly a session's.
 type PlacedHow string
 
@@ -442,6 +494,9 @@ const (
 	UnplacedChief      = "it continues a conversation with you"
 	UnplacedAgent      = "it continues a conversation with another of your owner's agents"
 	UnplacedReplyOther = "it replies to a message none of your owner's open sessions is known to have written"
+	UnplacedOther      = "it answers a message of another conversation"
+	UnplacedAnswered   = "each message in it already has a reply of your owner's side, in the same delivery"
+	UnplacedUnwatched  = "the messages before it all went straight to a session, and neither you nor your owner took part since"
 	UnplacedEdited     = "a message in it was changed after it first arrived"
 )
 
@@ -454,9 +509,10 @@ type Placement struct {
 	Why     string
 	// Conversations is what is open in the channel, the delivery's own first.
 	Conversations []Conversation
-	// Returned is, once muster sent this very delivery straight to a session and it came
-	// back, that route.
-	Returned *ThreadAct
+	// Returned is, once muster sent this very delivery straight to a session, its last route
+	// that ended without an answer to whoever wrote, a later one than the first included; and
+	// NotSent the last one whose reply was written and not sent.
+	Returned, NotSent *ThreadAct
 }
 
 // Conversation is one conversation open in a channel, or (Label "") a session that wrote
@@ -485,9 +541,13 @@ type Conversation struct {
 func (t ConversationThread) Place(ours map[string]string, now time.Time) Placement {
 	x := t.index(ours)
 	p := Placement{Conversations: x.conversations(t, now)}
+	straight := slices.ContainsFunc(t.Acts, func(a ThreadAct) bool { return a.MessageID == t.This.ID && a.ByConversation })
 	for _, a := range t.Acts {
-		if a.MessageID == t.This.ID && a.ByConversation && !a.Took {
-			p.Returned = &a
+		if !straight || a.MessageID != t.This.ID || !a.Ended {
+			continue
+		}
+		if p.Returned = &a; a.Answer != "" {
+			p.NotSent = &a
 		}
 	}
 	p.Session, p.How, p.Why = x.place(t.This, ours, now)
@@ -505,8 +565,10 @@ func (x threadIndex) place(this ThreadDelivery, ours map[string]string, now time
 		refs []MessageRef
 	}
 	var groups []*group
+	seen, answered := map[string]bool{}, map[string]bool{}
 	for _, r := range this.Refs {
-		if r.Own {
+		if seen[r.ExternalID] = true; r.Own {
+			answered[r.ReplyTo] = answered[r.ReplyTo] || seen[r.ReplyTo]
 			continue
 		}
 		part := x.parts[r.ExternalID]
@@ -522,15 +584,26 @@ func (x threadIndex) place(this ThreadDelivery, ours map[string]string, now time
 	if len(groups) == 0 {
 		return "", "", UnplacedOwnOnly
 	}
+	// One whose newest message somebody of ours answered within the delivery is dealt with.
+	groups = slices.DeleteFunc(groups, func(g *group) bool { return answered[g.refs[len(g.refs)-1].ExternalID] })
+	if len(groups) == 0 {
+		return "", "", UnplacedAnswered
+	}
 	parties := map[string]bool{}
 	how = PlacedByReply
 	for _, g := range groups {
+		if x.straightRun(g.key) >= MaxStraightRun {
+			return "", "", UnplacedUnwatched
+		}
 		// Its newest message decides. One that replies to none of ours is of the
 		// conversation the newest reply before it, and what came before, agree on.
 		replied, last := "", false
 		for i := len(g.refs) - 1; i >= 0; i-- {
 			r := g.refs[i]
 			to := x.parts[r.ReplyTo]
+			if to != nil && !to.ref.Own && to.key != g.key {
+				return "", "", UnplacedOther
+			}
 			if (r.ReplyTo == "" && r.ReplyToCode == "") || (to != nil && !to.ref.Own) {
 				continue
 			}

@@ -674,6 +674,46 @@ func (s *Server) messageWasJudged(ctx context.Context, messageID int64) (bool, e
 	return slices.ContainsFunc(routes, plugins.JudgedRoute.Judged), err
 }
 
+// routeEnding is what route_reply does with its body, both doors': an answer, or with one of
+// the two marks a hand-back or the word that no answer is needed. Both marks are refused.
+func (s *Server) routeEnding(decline, noAnswer bool) func(context.Context, plugins.Route, string) (map[string]any, int) {
+	switch {
+	case decline && noAnswer:
+		return func(context.Context, plugins.Route, string) (map[string]any, int) {
+			return map[string]any{"error": "pass decline or no_answer, not both"}, http.StatusBadRequest
+		}
+	case decline:
+		return s.declineRoute
+	case noAnswer:
+		return s.noAnswerRoute
+	}
+	return s.answerRoute
+}
+
+// noAnswerRoute is route_reply's no_answer: the message is settled with the session's reason,
+// and nothing is sent.
+func (s *Server) noAnswerRoute(ctx context.Context, r plugins.Route, why string) (map[string]any, int) {
+	got, err := s.ext.Routes.FinishWithoutAnswer(ctx, r.RouteID, why)
+	switch {
+	case err == nil:
+	case errors.Is(err, plugins.ErrInvalid):
+		return map[string]any{"error": strings.TrimPrefix(err.Error(), plugins.ErrInvalid.Error()+": ")}, http.StatusBadRequest
+	case errors.Is(err, plugins.ErrRouteNotFound):
+		return map[string]any{"error": "no such route"}, http.StatusNotFound
+	case errors.Is(err, plugins.ErrRouteClosed):
+		return map[string]any{"error": "the route is no longer waiting for an answer (" + string(got.State) + ")", "state": string(got.State)}, http.StatusConflict
+	default:
+		s.logger.Printf("routes: %s: no answer needed: %v", r.RouteID, err)
+		return map[string]any{"error": "that could not be recorded; try again"}, http.StatusInternalServerError
+	}
+	s.logger.Printf("routes: %s: its session says message %d needs no answer", r.RouteID, r.MessageID)
+	if r.State == plugins.RouteRouted {
+		s.noteToChief(ctx, got, "its session says it needs no answer, so nothing is sent and the message is settled.")
+	}
+	return map[string]any{"route_id": r.RouteID, "message_id": r.MessageID, "no_answer": true,
+		"next": "Nothing is sent, and the message is settled. Do nothing more with it."}, http.StatusOK
+}
+
 // declineRoute is route_reply's decline, both doors': route r's session hands
 // its task or message back, saying why. It answers what answerRoute does. Any
 // task route takes one, a judged one or not: a session that took a task on a

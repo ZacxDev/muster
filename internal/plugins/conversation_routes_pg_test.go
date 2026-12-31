@@ -83,10 +83,55 @@ func TestAStraightMessageIsQueuedOnceAndOnlyWhenItIsNobodysNow(t *testing.T) {
 	if got, _ := w.s.Message(ctx, m.ID); got.Status != StatusDelivered {
 		t.Errorf("the first message: %+v", got.Status)
 	}
+	m3, r3 := w.straight(t, "three")
+	fail(r3, "gone")
+	d := w.file(t, m3, "A reply the chief drafted.")
+	returned("a message with a reply waiting for its owner", r3.RouteID, false)
+	if _, err := w.s.DecideDraftFrom(ctx, d.ID, DraftDecision{}); err != nil {
+		t.Fatal(err)
+	}
+	returned("once the reply is refused", r3.RouteID, true)
 	// One the chief had in a turn is its own to deal with: the ordinary hand-back.
 	turn := w.route(t, w.m)
 	fail(turn, "gone")
 	returned("a message the chief had", turn.RouteID, false)
+}
+
+// TestAnOlderServerHoldsAStraightRoutesAnswer: a server from before 0277 knows no straight
+// route. What it asks of a message before it lets an allowlisted sender's answer out unread is
+// whether one of its routes has a judged_why, spelled here as that server spells it. This
+// server reads no judgement there: the chief may still choose once.
+func TestAnOlderServerHoldsAStraightRoutesAnswer(t *testing.T) {
+	w := newDraftWorld(t)
+	ctx := session(2)
+	older := func(m Message) (judged bool) {
+		t.Helper()
+		if err := w.s.pool.QueryRow(ctx, `SELECT coalesce(bool_or(coalesce(a.detail->>'judged_why', '') <> ''), false)
+			FROM (SELECT * FROM session_routes WHERE plugin_message_id = $1) r
+			LEFT JOIN LATERAL (SELECT detail FROM audit_log WHERE user_id = r.owner_id AND at >= r.created_at
+				AND action = 'session_route.routed' AND object = 'session_route:' || r.route_id ORDER BY at LIMIT 1) a ON true`, m.ID).Scan(&judged); err != nil {
+			t.Fatal(err)
+		}
+		return judged
+	}
+	m, r := w.straight(t, "held")
+	if !older(m) {
+		t.Error("an older server would send this answer out unread")
+	}
+	w.route(t, w.m)
+	if older(w.m) {
+		t.Error("CONTROL: an ordinary route reads as judged")
+	}
+	rs, err := w.s.MessageRoutes(ctx, m.ID)
+	if err != nil || len(rs) != 1 || rs[0].Judged() || rs[0].Why != "" {
+		t.Fatalf("this server's own reading: %+v %v", rs, err)
+	}
+	if _, err := w.s.FailRoute(ctx, r.RouteID, "gone", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.s.CreateRouteFrom(ctx, w.chief.ID, 2, m.ID, target, time.Hour, RouteOrigin{Judged: "It is on that."}); err != nil {
+		t.Errorf("the chief's own choice after it: %v", err)
+	}
 }
 
 // TestAReplysCheckAndClaimNameWhatItAnswersAndWhoWroteIt: both listings of a reply carry the
@@ -157,6 +202,10 @@ func TestAMembersMarksAndNewsAreTheirOwn(t *testing.T) {
 		UPDATE plugin_messages SET owner_id = `+to+` WHERE plugin_id = `+strconv.FormatInt(w.p.ID, 10)+`;
 		UPDATE session_routes SET owner_id = `+to+` WHERE agent_id = `+owned+`;
 		UPDATE agents SET owner_id = `+to+` WHERE id = `+owned)
+	t.Cleanup(func() { // the chief is another test's by name
+		dbtest.OwnerExec(t, w.dsn, `SET session_replication_role = replica; DELETE FROM agent_secrets WHERE agent_id = `+owned+`;
+			UPDATE agents SET name = 'plg-was-'||id WHERE id = `+owned)
+	})
 	for _, c := range []struct {
 		who   string
 		ctx   context.Context

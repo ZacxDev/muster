@@ -1038,7 +1038,7 @@ func (s *Server) hostSpawnStepUp(ctx context.Context, host string) string {
 type routeReplySpare struct {
 	route plugins.Route
 	// dest is the destination kind the switch allowed: routeDestRequest,
-	// routeDestOneWay, routeDestTask or routeDestDecline.
+	// routeDestOneWay, routeDestTask, routeDestDecline or routeDestNoAnswer.
 	dest string
 }
 
@@ -1048,6 +1048,8 @@ const (
 	routeDestOneWay  = "one_way" // a one-way route: the chief's chat only
 	routeDestTask    = "task"    // a comment on a task that is not a reference
 	routeDestDecline = "decline" // a task or message handed back: the owner's own card or the chief, nothing on the task or to the sender
+	// routeDestNoAnswer: a message its session says needs no answer: settled, nothing sent.
+	routeDestNoAnswer = "no_answer"
 )
 
 // routeSpared is routeReplySpared's answer: carded, or which rule spares it.
@@ -1107,8 +1109,9 @@ func (s *Server) routeReplySpared(ctx context.Context, c toolCaller, args string
 		return routeCarded
 	}
 	var in struct {
-		RouteID string `json:"route_id"`
-		Decline bool   `json:"decline"`
+		RouteID  string `json:"route_id"`
+		Decline  bool   `json:"decline"`
+		NoAnswer bool   `json:"no_answer"`
 	}
 	if err := json.Unmarshal([]byte(orEmptyJSON(args)), &in); err != nil || !plugins.ValidRouteID(in.RouteID) {
 		return routeCarded
@@ -1153,6 +1156,10 @@ func (s *Server) routeReplySpared(ctx context.Context, c toolCaller, args string
 		// the task is: no comment, nothing upstream. A message handed back reaches
 		// only the chief, never its sender (declineRoute).
 		dest = routeDestDecline
+	}
+	if in.NoAnswer && r.MessageID > 0 {
+		// Nothing leaves muster: the message is settled with the session's words.
+		dest = routeDestNoAnswer
 	}
 	if dest == "" {
 		return routeCarded

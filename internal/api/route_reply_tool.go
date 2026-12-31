@@ -54,12 +54,14 @@ func routeReplyToolDef() agents.ToolDef {
 			"answer, added to the task as a comment. Only the session the " +
 			"route was sent to may answer it, only once, and only while the route is still waiting (not after it timed out " +
 			"back to the chief). When a TASK is not this session's work, or a message you are told to check first is not " +
-			"about it, pass decline: true with body saying why: nothing is added to the task or sent to the sender. Never put credentials in it.",
+			"about it, pass decline: true with body saying why: nothing is added to the task or sent to the sender. When a message needs " +
+			"no answer (thanks, an acknowledgement), pass no_answer: true with body saying why: it is settled and nothing is sent. Never put credentials in it.",
 		Parameters: objSchema(map[string]any{
 			"route_id": strProp("The route_id from the routed block (rt_…)."),
 			"body":     strProp("Your answer, as it should reach the sender (for a NO REPLY POSSIBLE block: your report to the chief)."),
 			"decline": map[string]any{"type": "boolean", "description": "For a task, or a message whose block says to check it first: true hands it " +
 				"back as not this session's work, body saying why in one plain sentence."},
+			"no_answer": map[string]any{"type": "boolean", "description": "For a message only: true says it needs no answer, body why in a few words."},
 		}, "route_id", "body")}
 }
 
@@ -82,6 +84,8 @@ func (s *Server) toolRouteReply(ctx context.Context, c toolCaller, arguments str
 		RouteID string `json:"route_id"`
 		Body    string `json:"body"`
 		Decline bool   `json:"decline"`
+		// NoAnswer: the message needs none.
+		NoAnswer bool `json:"no_answer"`
 	}
 	if err := json.Unmarshal([]byte(orEmptyJSON(arguments)), &in); err != nil || !plugins.ValidRouteID(in.RouteID) {
 		return toolErr("arguments are {route_id, body}: route_id as the routed block names it (rt_…)")
@@ -102,11 +106,7 @@ func (s *Server) toolRouteReply(ctx context.Context, c toolCaller, arguments str
 	if r.State != plugins.RouteRouted {
 		return toolErr("route %s is no longer waiting for an answer (it is %s)%s", r.RouteID, r.State, routeClosedHint(r.State))
 	}
-	answer := s.answerRoute
-	if in.Decline {
-		answer = s.declineRoute
-	}
-	out, status := answer(ctx, r, in.Body)
+	out, status := s.routeEnding(in.Decline, in.NoAnswer)(ctx, r, in.Body)
 	if status != http.StatusOK && status != http.StatusAccepted {
 		msg, _ := out["error"].(string)
 		if msg == "" {

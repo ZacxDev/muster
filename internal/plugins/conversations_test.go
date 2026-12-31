@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -48,8 +49,14 @@ func conDelivery(id int64, hoursAgo float64, refs ...MessageRef) ThreadDelivery 
 	return ThreadDelivery{ID: id, Sender: "Robin", Verified: true, At: conAt(hoursAgo), Refs: refs, Tail: "words of " + refs[len(refs)-1].ExternalID}
 }
 
+// conBy is d from another sender.
+func conBy(sender string, d ThreadDelivery) ThreadDelivery {
+	d.Sender = sender
+	return d
+}
+
 func routed(message int64, party string, took bool, hoursAgo float64) ThreadAct {
-	return ThreadAct{MessageID: message, Party: party, Took: took, At: conAt(hoursAgo), End: conAt(hoursAgo)}
+	return ThreadAct{Route: true, Ended: !took, MessageID: message, Party: party, Took: took, At: conAt(hoursAgo), End: conAt(hoursAgo)}
 }
 
 // TestSessionCodeIsTheAgreedOne pins the mark another program computes for itself: the first
@@ -68,6 +75,8 @@ func TestPlaceByConversation(t *testing.T) {
 	other.Sender = "Sam"
 	unproven := conDelivery(9, 0, theirMsg("m9", theirs1, "o1"))
 	unproven.Verified = false
+	unproven1 := conDelivery(1, 5, theirMsg("m1", theirs1, ""))
+	unproven1.Verified = false
 	// began is a conversation X has: their agent wrote, X answered on that message.
 	began := []ThreadDelivery{conDelivery(1, 5, theirMsg("m1", theirs1, "")), conDelivery(2, 4, ourMsg("o1", conX, "m1"))}
 	for _, c := range []struct {
@@ -107,6 +116,8 @@ func TestPlaceByConversation(t *testing.T) {
 			this: conDelivery(9, 0, MessageRef{ExternalID: "m9", ReplyTo: "zz", ReplyToCode: SessionCode(conX)}), why: UnplacedReplyOther},
 		{name: "a forged mark in a message of their own", earlier: append(began, conDelivery(3, 3, theirMsg("m3", theirs2, ""))),
 			this: conDelivery(9, 0, MessageRef{ExternalID: "m9", AgentCode: theirs2, ReplyTo: "m3", ReplyToCode: SessionCode(conX)}), why: UnplacedNew},
+		{name: "a mark of a session that talks here only with one who was never proven", earlier: []ThreadDelivery{unproven1}, acts: []ThreadAct{routed(1, conX, true, 4)},
+			this: conDelivery(9, 0, MessageRef{ExternalID: "m9", ReplyTo: "zz", ReplyToCode: SessionCode(conX)}), why: UnplacedReplyOther},
 		// B: the same agent of theirs writes on.
 		{name: "their agent writes on", earlier: began, this: conDelivery(9, 0, theirMsg("m9", theirs1, "")), session: conX, how: PlacedByConversation},
 		{name: "their agent answers its own message", earlier: began, this: conDelivery(9, 0, theirMsg("m9", theirs1, "m1")), session: conX, how: PlacedByConversation},
@@ -164,13 +175,25 @@ func TestPlaceByConversation(t *testing.T) {
 		{name: "another agent of the owner's", earlier: []ThreadDelivery{conDelivery(2, 4, MessageRef{ExternalID: "o1", Own: true, AgentCode: agentMark})},
 			this: conDelivery(9, 0, theirMsg("m9", "", "o1")), why: UnplacedAgent},
 		{name: "only the owner's own messages", earlier: began, this: conDelivery(9, 0, ourMsg("o9", conX, "")), why: UnplacedOwnOnly},
+		{name: "it answers a message of another conversation", earlier: append(began, conDelivery(3, 3, theirMsg("m3", theirs2, ""))), acts: []ThreadAct{routed(3, conY, true, 2)},
+			this: conDelivery(9, 0, theirMsg("m9", theirs1, "m3")), why: UnplacedOther},
+		{name: "it answers somebody else's message", earlier: append(began, conBy("Sam", conDelivery(3, 3, theirMsg("m3", theirs1, "")))),
+			this: conDelivery(9, 0, theirMsg("m9", theirs1, "m3")), why: UnplacedOther},
+		// What one of ours answered within the delivery is dealt with.
+		{name: "answered in the same delivery", earlier: began, this: conDelivery(9, 0, theirMsg("m9", theirs1, "o1"), ourMsg("o9", conX, "m9")), why: UnplacedAnswered},
+		{name: "answered, and then they write on", earlier: began, this: conDelivery(9, 0, theirMsg("m8", theirs1, "o1"), ourMsg("o9", conX, "m8"), theirMsg("m9", theirs1, "o9")),
+			session: conX, how: PlacedByReply},
+		{name: "one answered, one of another session's not", earlier: append(began, conDelivery(3, 3, ourMsg("o2", conY, ""))),
+			this: conDelivery(9, 0, theirMsg("m8", "", "o1"), ourMsg("o9", conX, "m8"), theirMsg("m9", "", "o2")), session: conY, how: PlacedByReply},
 		// The first report is kept.
+		{name: "only what it replies to was changed", earlier: append(began, conDelivery(3, 3, theirMsg("m9", theirs1, "m1"))),
+			this: conDelivery(9, 0, theirMsg("m9", theirs1, "o1")), why: UnplacedEdited},
 		{name: "an edited message", earlier: append(began, conDelivery(3, 3, theirMsg("m9", theirs2, ""))),
 			this: conDelivery(9, 0, theirMsg("m9", theirs1, "")), why: UnplacedEdited},
 		{name: "a reply to one of ours that was edited", earlier: append(began, conDelivery(3, 3, ourMsg("o1", conY, "m1"))),
 			this: conDelivery(9, 0, theirMsg("m9", "", "o1")), why: UnplacedEdited},
 		{name: "their message, later said to be ours", earlier: append(began, conDelivery(3, 3, ourMsg("m1", conY, ""))),
-			this: conDelivery(9, 0, theirMsg("m9", "", "m1")), why: UnplacedNoMark},
+			this: conDelivery(9, 0, theirMsg("m9", "", "m1")), why: UnplacedOther},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p := ConversationThread{This: c.this, Earlier: c.earlier, Acts: c.acts}.Place(conOurs(), conNow)
@@ -178,6 +201,55 @@ func TestPlaceByConversation(t *testing.T) {
 				t.Errorf("placed (%q, %q, %q), want (%q, %q, %q)", p.Session, p.How, p.Why, c.session, c.how, c.why)
 			}
 		})
+	}
+}
+
+// TestSomebodyLooksAtAConversationNowAndThen: six messages in a row go straight; the next is
+// the chief's, unless the owner decided a reply or the chief had one of them meanwhile. The
+// count is each conversation's own.
+func TestSomebodyLooksAtAConversationNowAndThen(t *testing.T) {
+	run := func(n int, change func(*ConversationThread)) Placement {
+		th := ConversationThread{This: conDelivery(99, 0, theirMsg("last", theirs1, ""))}
+		for i := range int64(n) {
+			th.Earlier = append(th.Earlier, conDelivery(i+1, float64(n)-float64(i), theirMsg("m"+strconv.FormatInt(i, 10), theirs1, "")))
+			a := routed(i+1, conX, true, float64(n)-float64(i))
+			a.ByConversation = true
+			th.Acts = append(th.Acts, a)
+		}
+		if change != nil {
+			change(&th)
+		}
+		return th.Place(conOurs(), conNow)
+	}
+	decided := func(message int64, hoursAgo float64) func(*ConversationThread) {
+		return func(th *ConversationThread) {
+			at := conAt(hoursAgo)
+			th.Acts = append(th.Acts, ThreadAct{MessageID: message, Party: conX, Took: true, At: at, End: at, DecidedAt: &at})
+		}
+	}
+	for _, c := range []struct {
+		name     string
+		n        int
+		change   func(*ConversationThread)
+		straight bool
+	}{
+		{"five before it", 5, nil, true},
+		{"six before it", 6, nil, false},
+		{"the owner decided a reply three messages ago", 8, decided(5, 3.5), true},
+		{"the owner decided a reply eight messages ago", 9, decided(1, 8.5), false},
+		{"the chief had the third", 7, func(th *ConversationThread) { th.Acts[2].ByConversation = false }, true},
+		{"the third came back to the chief", 7, func(th *ConversationThread) {
+			th.Acts[2].Ended, th.Acts[2].Took = true, false
+		}, true},
+		{"another conversation's six", 6, func(th *ConversationThread) {
+			th.This.Refs = []MessageRef{theirMsg("last", "", "o1")}
+			th.Earlier[0].Refs = append(th.Earlier[0].Refs, ourMsg("o1", conX, ""))
+		}, true},
+	} {
+		p := run(c.n, c.change)
+		if c.straight && p.Session != conX || !c.straight && (p.Session != "" || p.Why != UnplacedUnwatched) {
+			t.Errorf("%s: placed %q, %q", c.name, p.Session, p.Why)
+		}
 	}
 }
 
@@ -218,9 +290,9 @@ func TestTheConversationsListed(t *testing.T) {
 // the message is read, and a list with one bad entry says nothing at all.
 func TestABadListIsDroppedWholeAndTheMessageKept(t *testing.T) {
 	for raw, n := range map[string]int{
-		`[{"external_id":"m1","own":true,"reply_to":null,"reply_to_code":null,"agent_code":"` + theirs1 + `","via_code":null,"later":1},{"external_id":"m2"}]`: 2,
-		`[{"external_id":"m1"},{"external_id":"m2","agent_code":"no"}]`:                                                                                        0,
-		`[{"external_id":"m1"},{"external_id":2}]`:                                                                                                             0,
+		`[{"external_id":"m1","own":true,"reply_to":null,"reply_to_code":null,"agent_code":"` + theirs1 + `","via_code":"` + theirs2 + `","later":1},{"external_id":"m2"}]`: 2,
+		`[{"external_id":"m1"},{"external_id":"m2","agent_code":"no"}]`: 0,
+		`[{"external_id":"m1"},{"external_id":2}]`:                      0,
 		`"nothing"`: 0, `{}`: 0, `null`: 0, `[]`: 0,
 	} {
 		var in MessageIn
@@ -242,7 +314,7 @@ func TestMessageRefsRules(t *testing.T) {
 	if err := in(many[:MaxMessageRefs]...); err != nil {
 		t.Errorf("%d entries: %v", MaxMessageRefs, err)
 	}
-	if err := in(MessageRef{ExternalID: "m1", ReplyTo: "m0", ReplyToCode: theirs1, AgentCode: theirs2, ViaCode: theirs1, Own: true}); err != nil {
+	if err := in(MessageRef{ExternalID: "m1", ReplyTo: "m0", ReplyToCode: theirs1, AgentCode: theirs2, Own: true}); err != nil {
 		t.Errorf("a full entry: %v", err)
 	}
 	for name, refs := range map[string][]MessageRef{
@@ -252,7 +324,7 @@ func TestMessageRefsRules(t *testing.T) {
 		"an id's space":   {{ExternalID: "m 1"}},
 		"a reply's shape": {{ExternalID: "m1", ReplyTo: "a b"}},
 		"a short code":    {{ExternalID: "m1", AgentCode: "abc"}},
-		"upper case":      {{ExternalID: "m1", ViaCode: "00000000000000AA"}},
+		"upper case":      {{ExternalID: "m1", AgentCode: "00000000000000AA"}},
 		"a reply's code":  {{ExternalID: "m1", ReplyToCode: "ag_0000000000000"}},
 	} {
 		if err := in(refs...); err == nil || !strings.Contains(err.Error(), "messages") {
@@ -284,6 +356,14 @@ func TestTheConversationsBlockCostsLessThanTheListItReplaces(t *testing.T) {
 	now.Conversations = &hint
 	was, is := len(RenderMessage(p, m, true, old, Retry{}, nil)), len(RenderMessage(p, m, true, now, Retry{}, nil))
 	t.Logf("the whole turn: %d bytes with the list, %d with the conversations", was, is)
+	// And the turn that lists nothing today: what the block adds with one conversation open.
+	bare := Hints{ChiefJudges: true}
+	one := bare
+	one.Conversations = &ConversationHint{Now: conNow, Placement: Placement{Why: UnplacedNew, Conversations: hint.Conversations[1:2]}}
+	picks := one
+	picks.Candidates = Candidates{Sessions: c.Sessions[1:2]}
+	t.Logf("a turn that lists nothing today: %d bytes, %d with one conversation nobody may pick from, %d with its session to pick",
+		len(RenderMessage(p, m, true, bare, Retry{}, nil)), len(RenderMessage(p, m, true, one, Retry{}, nil)), len(RenderMessage(p, m, true, picks, Retry{}, nil)))
 	if is >= was {
 		t.Errorf("the conversations' turn is %d bytes, the list's %d", is, was)
 	}
