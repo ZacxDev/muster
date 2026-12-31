@@ -333,6 +333,7 @@ func attentionToolDefs(files bool) []agents.ToolDef {
 						"At most " + strconv.Itoa(askattach.MaxCount) + ", " + strconv.FormatInt(askattach.MaxBytes>>20, 10) + " MiB each: PNG, JPEG, GIF, WebP, PDF, text, XML/SVG or ZIP; no hidden file."},
 				"attachment_ids": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "maxItems": askattach.MaxCount,
 					"description": "Optional: ids of files already uploaded for this ask, when your instructions say how to upload one."},
+				"message_id": map[string]any{"type": "integer", "description": askMessageIDDesc},
 			}, "question", "headline")},
 		{Type: "function", Name: attentionWaitTool,
 			Description: "Wait for the answer to one of your asks. Returns as soon as it is answered (status \"answered\" with the answer), " +
@@ -652,7 +653,18 @@ func (s *Server) attentionToolsOn() bool { return s.ext.Attention != nil }
 // sessions' connector decision tools (refused inside to any other caller) —
 // and reports whether name was one of them. The attention tools answer nothing
 // while their store is absent.
-func (s *Server) dispatchCallerTool(ctx context.Context, c toolCaller, name, arguments string) (string, bool) {
+func (s *Server) dispatchCallerTool(ctx context.Context, c toolCaller, name, arguments string) (out string, ok bool) {
+	// A chief on a machine reaches these as a mirrored session, not through
+	// dispatchAgentTool, which notes the others (chief_turn_acts.go).
+	if c.agent == nil && !quietInTurn[name] {
+		if chief, is := s.hostChiefCaller(ctx, c.asker.MirrorHost, c); is {
+			defer func() {
+				if ok {
+					s.noteTurnAct(ctx, chief, name, arguments, out)
+				}
+			}()
+		}
+	}
 	// The connector decision tools first, and not behind the attention store:
 	// they need the connector store, and their handlers refuse every caller
 	// that is not a mirrored session (connector_decide_tools.go).
@@ -720,12 +732,13 @@ func (s *Server) toolAttentionAsk(ctx context.Context, c toolCaller, arguments s
 		Context        string   `json:"context"`
 		Attachments    []string `json:"attachments"`
 		AttachmentIDs  []string `json:"attachment_ids"`
+		MessageID      int64    `json:"message_id"`
 		// options, and a builtin officer's ask contract arguments
 		// (officer_ask_contract.go)
 		askContractArgs
 	}
 	if err := json.Unmarshal([]byte(orEmptyJSON(arguments)), &in); err != nil {
-		return toolErr("arguments are {question, headline, options?, multi?, timeout_seconds?, context?, attachments?, attachment_ids?}")
+		return toolErr("arguments are {question, headline, options?, multi?, timeout_seconds?, context?, attachments?, attachment_ids?, message_id?}")
 	}
 	opts, perr := in.askContractArgs.options()
 	if perr != nil {
@@ -739,6 +752,10 @@ func (s *Server) toolAttentionAsk(ctx context.Context, c toolCaller, arguments s
 	files, refused := s.askAttachmentsFor(ctx, in.AttachmentIDs)
 	if refused != "" {
 		return toolErr("%s", refused)
+	}
+	askedAbout, refused := s.askAbout(ctx, c, in.MessageID)
+	if refused != "" {
+		return refused
 	}
 	// The chief's question remembers the session of the owner's view line it
 	// was raised in the turn of (chiefAskSubject; "" for any other caller), so
@@ -795,6 +812,7 @@ func (s *Server) toolAttentionAsk(ctx context.Context, c toolCaller, arguments s
 		s.logger.Printf("attention: ask by %s: %v", c.asker.Label, err)
 		return toolErr("the question could not be filed")
 	}
+	askedAbout(a.ID)
 	// The chat whose turn filed it, before askFiled's fallback widens it
 	// (chief_reply_push.go).
 	s.noteChiefAskIn(ctx, a)

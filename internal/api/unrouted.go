@@ -36,7 +36,7 @@ func pluginMessageSettleToolDef() agents.ToolDef {
 	return agents.ToolDef{Type: "function", Name: pluginMessageSettleToolName,
 		Description: "Record that a plugin message delivered to you needs nothing more — a notice, a status update, a " +
 			"newsletter, a person's message that asks for nothing, or one dealt with some other way — and why. Saying so in your chat records nothing: " +
-			"a message you neither route to a session, nor answer with reply_draft, nor cite in task_create_gated, nor ask your owner about, nor " +
+			"a message you neither route to a session, nor answer with reply_draft, nor cite in task_create_gated, nor ask your owner about by its message_id, nor " +
 			"settle here is handed back to you once, and then put in front of your owner as an ask; settling it after " +
 			"that withdraws the ask. Settling sends nothing to anyone. Your reason is recorded with the message and shown " +
 			"to your owner. A message already settled keeps its first reason.",
@@ -165,18 +165,11 @@ type openAskReader interface {
 // Its answer settles the message (settleAnsweredMessage); the unrouted-message
 // sweep closes it once the message is acted on.
 func (s *Server) raiseMessageAsk(octx context.Context, m plugins.Message, question, headline string) error {
-	_, err := s.fileMessageAsk(octx, m, question, headline)
-	return err
-}
-
-// fileMessageAsk is raiseMessageAsk with the ask it filed: the zero Ask when one was
-// open already.
-func (s *Server) fileMessageAsk(octx context.Context, m plugins.Message, question, headline string) (attention.Ask, error) {
 	// A settled message needs nothing more: an ask raised for it would be
 	// cancelled by the next unrouted sweep (its message is dispositioned), a
 	// stray push to the owner.
 	if m.SettleReason != nil {
-		return attention.Ask{}, errMessageSettled
+		return errMessageSettled
 	}
 	ask, err := s.ext.Attention.Create(octx, attention.New{
 		Asker:           attention.Asker{System: true, Label: attention.SystemAskerLabel},
@@ -193,21 +186,21 @@ func (s *Server) fileMessageAsk(octx context.Context, m plugins.Message, questio
 		if r, ok := s.ext.Plugins.(openAskReader); ok {
 			open, rerr := r.OpenAskForMessage(octx, m.ID)
 			if rerr != nil {
-				return attention.Ask{}, rerr
+				return rerr
 			}
 			if !open {
-				return attention.Ask{}, errNoOpenAsk
+				return errNoOpenAsk
 			}
 		}
-		return attention.Ask{}, nil
+		return nil
 	case errors.Is(err, attention.ErrTooMany):
-		return attention.Ask{}, err // the caller logs once per sweep
+		return err // the caller logs once per sweep
 	case err != nil:
 		s.logger.Printf("plugins: raise an ask for message %d: %v", m.ID, err)
-		return attention.Ask{}, err
+		return err
 	}
 	s.askFiled(ask)
-	return ask, nil
+	return nil
 }
 
 // messageNeedsNoAnswer is THE rule for whether a message muster would put in

@@ -1086,7 +1086,10 @@ func (s *Server) AgentToolDispatch(ctx context.Context, a agents.Agent) agents.T
 	}
 }
 
-func (s *Server) dispatchAgentTool(ctx context.Context, a agents.Agent, name, arguments string) string {
+func (s *Server) dispatchAgentTool(ctx context.Context, a agents.Agent, name, arguments string) (out string) {
+	// What it does in a plugin message's turn (chief_turn_acts.go).
+	s.takeBackLateCall(ctx, a, arguments)
+	defer func() { s.noteTurnAct(ctx, a, name, arguments, out) }()
 	arg := func(v any) error { return json.Unmarshal([]byte(orEmptyJSON(arguments)), v) }
 	// 🔴 THE CHIEF-ONLY RE-CHECK. The listing already leaves a chief-only tool out
 	// for any other agent, but a gateway runtime can call a name it was not

@@ -56,7 +56,7 @@ func TestADroppedMessageGoesBackToTheChiefOnceAndThenToItsOwner(t *testing.T) {
 		t.Fatalf("%d turns, want the message handed back once", n)
 	}
 	again := f.turns.sent[1]
-	const said = "muster is giving you this message again, this one time: your earlier turn on it ended and nothing was recorded for it."
+	const said = "muster is giving you this message again, this one time: the turn it was first given in ended and nothing was recorded for it."
 	head, _, _ := strings.Cut(strings.TrimSpace(again), "\n")
 	if strings.Contains(first, said) || !strings.Contains(head, said) || !strings.Contains(head, "call plugin_message_settle with message_id "+strconv.FormatInt(id, 10)) ||
 		!strings.Contains(again, dropText) || strings.Contains(again, "your user retried") {
@@ -113,7 +113,7 @@ func TestWhateverTheChiefRecordsEndsIt(t *testing.T) {
 		{"a reply its owner rejected", call(replyDraftToolName, map[string]any{"message_id": 1, "body": "Yes."}),
 			`UPDATE plugin_reply_drafts SET status = 'rejected', decided_at = now() WHERE message_id = $1`, true},
 		{"a task filed from it", call(gatedTaskToolName, map[string]any{"message_id": 1, "title": "Find the spare key", "body": "b", "gate_reason": "r"}), "", true},
-		{"its owner asked", call(askOwnerTool, map[string]any{"question": "Is the spare key still yours to lend?", "options": []map[string]any{{"label": "Yes"}}}), "", true},
+		{"its owner asked about it", call(askOwnerTool, map[string]any{"message_id": 1, "question": "Is the spare key still yours to lend?", "options": []map[string]any{{"label": "Yes"}}}), "", true},
 		{"sent to a session that then failed", func(f *judgeFixture) func(int64) string {
 			f.chiefJudges(t, f.p.ID, true)
 			return func(id int64) string { return f.judgeMessage(id, routeSID, msgWhy) }
@@ -378,32 +378,5 @@ func TestHandingBackIsOnceHoweverManyServersTry(t *testing.T) {
 	f.srv.WaitForPluginDeliveries()
 	if ok, err := f.plugins.HandBackDropped(f.asOwner, id, later); ok || err != nil || f.turns.count() != 2 {
 		t.Fatalf("handed back again: %v %v, %d turns", ok, err, f.turns.count())
-	}
-}
-
-// TestWhenAQuestionBelongsToTheTurn: a question the chief asks after its delivery ended
-// is about something else for a chief in a container, and is still the turn's for one on
-// a machine, whose delivery is only the paste.
-func TestWhenAQuestionBelongsToTheTurn(t *testing.T) {
-	for _, host := range []string{"", "tower"} {
-		f := newJudgeFixture(t)
-		id, _, _ := f.chat(t, map[string]any{"body": dropText}, nil)
-		if out := f.call(f.chief, askOwnerTool, map[string]any{"question": "Which one?", "options": []map[string]any{{"label": "A"}}}); isToolErr(out) {
-			t.Fatal(out)
-		}
-		if _, err := f.pool.Exec(authz.System(context.Background()), `UPDATE agents SET runs_on_host = $2, namespace = '', kind = 'gateway', cc_account = '', worker_pool = '' WHERE id = $1`, f.chief.ID, host); err != nil {
-			t.Fatal(err)
-		}
-		due, err := f.plugins.DroppedMessages(context.Background(), time.Now().Add(2*time.Minute), 1000)
-		if err != nil {
-			t.Fatal(err)
-		}
-		dropped := false
-		for _, d := range due {
-			dropped = dropped || d.ID == id
-		}
-		if dropped != (host == "") {
-			t.Errorf("host %q: dropped %v", host, dropped)
-		}
 	}
 }

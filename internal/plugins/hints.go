@@ -479,7 +479,7 @@ func renderAuthor(a *AuthorHint, nonce string, tools ChiefTools) string {
 	case a.Online:
 		act = "The session is open, so there is nothing to resume: never ask your owner to."
 	default:
-		ask := "raise one attention_ask for your owner"
+		ask := "raise one attention_ask for your owner, with this message's message_id"
 		if !tools.Has("attention_ask") {
 			ask = "tell your owner"
 		}

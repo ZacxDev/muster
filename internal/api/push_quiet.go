@@ -16,7 +16,7 @@ import (
 // on the owner's phone. Settling it still sends the usual withdrawal
 // (askSettled): a silent close, and the one that clears a notification an
 // earlier release did push. One such ask is pushed all the same, by its own path and
-// once: a person's direct message the chief dropped twice (pushDropped,
+// once: a person's direct message the chief dropped (pushDropped,
 // dropped_messages.go).
 // ---------------------------------------------------------------------------
 

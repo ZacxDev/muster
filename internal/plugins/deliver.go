@@ -41,7 +41,8 @@ const (
 	// OutcomeDelivered: the chief's turn completed; the message is `delivered`.
 	OutcomeDelivered Outcome = "delivered"
 	// OutcomeUnconfirmed: the send failed after the text may have been pasted;
-	// the message is `unconfirmed` and is never sent again.
+	// the message is `unconfirmed` and no delivery sends it again (the owner's Retry and
+	// the net in dropped.go may queue it).
 	OutcomeUnconfirmed Outcome = "unconfirmed"
 	// OutcomePending: nothing was pasted (no chief, chief not running, the
 	// session claim held, a typed refusal, a dial error…); the message stays
@@ -231,9 +232,8 @@ func (d *Deliverer) Deliver(parent context.Context, pluginID, messageID int64, c
 	// chief's session claim for its whole turn and settles its `delivering` row
 	// before releasing it, so a row still `delivering` to this chief while WE hold
 	// the claim was left by a process that died mid-turn (its claim has expired).
-	// It may have been pasted: it settles unconfirmed and is never sent again.
-	// ⚠ A row delivering to a chief that is never delivered to again (deleted,
-	// re-provisioned as a new row) stays `delivering` — still never resent.
+	// It may have been pasted, so it settles unconfirmed. Without another delivery to
+	// this chief, internal/api's sweep does it (dropped_turn.go RecoverAbandoned).
 	if n, err := d.store.RecoverDeliveries(ctx, chief.ID); err != nil {
 		d.log.Printf("plugins: agent %d: settle deliveries a dead process left: %v", chief.ID, err)
 	} else if n > 0 {

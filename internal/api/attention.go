@@ -1712,6 +1712,9 @@ func (s *Server) askSettled(a attention.Ask) {
 	// A confirmation card that would answer this ask can only be refused now:
 	// it is closed with it (host_stepup.go).
 	s.closeAnswerStepUps(a)
+	// The one notification about several dropped messages goes with the last of them
+	// (dropped_messages.go).
+	s.clearDroppedPush(a)
 }
 
 // attentionRepushAfter: a session that goes waiting again within this long of
