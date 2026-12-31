@@ -1989,6 +1989,45 @@ each with its state, offset, due and observed times, counters and source, and
 It is read-only and sends nothing. Counters are cumulative at `observed_at`,
 so compare posts at the same offset.
 
+##### The owner's read: `GET /api/post-metrics`
+
+You read the same rows for **every** officer of yours with `GET
+/api/post-metrics`, on [`GET /api/content-sets`](#approved-content-sets)' door:
+your own personal API token (`mst_…`, full access or scope `content-sets`), or
+the shared hook token on the machine port (which acts as user 1). It answers
+only **your own** reads; no parameter names another owner. A server whose
+plugin store has no post metrics answers `503`. Every query parameter is
+optional and they combine:
+
+| parameter | meaning |
+|---|---|
+| `since` | only posts sent at or after it: RFC 3339 (`2026-01-01T00:00:00Z`) or a date (`2026-01-01`, midnight UTC). Default 30 days back |
+| `until` | only posts sent **before** it (exclusive), in `since`'s formats. Default none |
+| `venue` | only posts on this venue (`instagram`) |
+| `draft_id` | only this draft's reads |
+| `officer` | only this officer's drafts (`marketing:example`) |
+
+`200 {"rows": [...], "truncated": false}`, newest post first and each post's
+reads in due order, at most 200. **`truncated` is `true` when the cap cut
+reads**: the page then holds only whole posts (it may be a little under 200),
+and the next page is the same query with `until` set to the last row's
+`sent_at`; repeat until `truncated` is `false`. A row is the officer's row plus
+`officer`; `detail` is there only when the read has one:
+
+```json
+{"read_id": 31, "plugin": "example-social", "draft_id": 42, "content_entry_id": null,
+ "officer": "marketing:example", "venue": "instagram", "post_id": "17900000000000001",
+ "post_ref": "https://social.example/p/ABCdef123/", "offset": "24h",
+ "sent_at": "…", "due_at": "…", "state": "answered", "attempts": 1, "observed_at": "…",
+ "counters": {"likes": 3, "comments": null, "shares": null, "saves": null,
+              "reach": 167, "views": null, "interactions": null, "replies": null},
+ "source": "graph_insights"}
+```
+
+As everywhere here, `counters` is `null` on a `pending`, `claimed`,
+`unavailable` or `missing` read, and a `null` counter is "not reported" — never
+`0`. A bad `since`, `until`, `draft_id` or `venue` is `400`; no credential is `401`.
+
 ##### Acceptance: coverage of the 7-day read
 
 The measurement is good enough to experiment on when, over 14 consecutive
@@ -2156,7 +2195,7 @@ be filed is refused then, naming its key.
 1. **Create it**: `POST /api/plugins/{plugin}/content-sets` with **your own
    personal API token** (`mst_…`): a full one, or one of scope
    **`content-sets`** ([auth.md](auth.md)), which reaches only this, the media
-   binding below and `GET /api/content-sets` — what a scheduled job should
+   binding below, `GET /api/content-sets` and [`GET /api/post-metrics`](#the-owners-read-get-apipost-metrics) — what a scheduled job should
    hold. Or `muster content-set put <plugin> --file
    set.json` with `MUSTER_TOKEN` set to it. It is **pending**. Every other
    credential is refused 403: the shared hook token (any process holding it,

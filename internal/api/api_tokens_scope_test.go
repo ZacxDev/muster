@@ -184,7 +184,8 @@ func TestTheScopeAllowlistIsExactlyTheSummaryRoute(t *testing.T) {
 		"agent-create":  {"POST /api/agents": true},
 		"account-usage": {"GET /api/cc-accounts/usage": true},
 		// migration 0199: what a job that builds and binds content sets holds
-		"content-sets": {"POST /api/plugins/{plugin}/content-sets": true, "POST /api/content-entries/{id}/media": true, "GET /api/content-sets": true},
+		"content-sets": {"POST /api/plugins/{plugin}/content-sets": true, "POST /api/content-entries/{id}/media": true, "GET /api/content-sets": true,
+			"GET /api/post-metrics": true},
 		// migration 0217: what a session delivering a task's files holds
 		"task-delivery": {"POST /api/tasks/{id}/attachments": true, "POST /api/tasks/{id}/comments": true, "PATCH /api/tasks/{id}/status": true},
 		// migration 0226: what a scheduled job that alerts its owner holds

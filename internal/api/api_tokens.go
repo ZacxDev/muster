@@ -175,7 +175,8 @@ const AccountUsageTokenRefusal = "an account-usage token reaches only GET " + CC
 const ContentSetsTokenRefusal = "a content-sets token reaches only " + contentSetsAPIRoutesText + "; use a full-access token for anything else"
 
 // contentSetsAPIRoutesText is the content-sets scope's routes, as its words name them.
-const contentSetsAPIRoutesText = "POST " + contentSetsAPIPath + ", POST " + contentEntryMediaAPIPath + " and GET " + contentSetsListAPIPath
+const contentSetsAPIRoutesText = "POST " + contentSetsAPIPath + ", POST " + contentEntryMediaAPIPath + ", GET " + contentSetsListAPIPath +
+	" and GET " + postMetricsListAPIPath
 
 // TaskDeliveryTokenRefusal is the 403 body a task-delivery token gets on any
 // route other than a task's delivery writes.
@@ -269,10 +270,12 @@ var tokenScopeRoutes = map[string]map[string]bool{
 	// needs (cc_usage.go). A full token reaches it too.
 	apitokens.ScopeAccountUsage: {"GET " + CCAccountUsagePath: true},
 	// The content-sets scope (migration 0199, content_sets.go): creating a
-	// set, binding an entry's media, and reading the sets back — what a job
+	// set, binding an entry's media, reading the sets back, and reading how
+	// the sent posts did (GET /api/post-metrics, read-only) — what a job
 	// that builds the posts holds instead of a full token. A full token
 	// reaches them too.
-	apitokens.ScopeContentSets: {"POST " + contentSetsAPIPath: true, "POST " + contentEntryMediaAPIPath: true, "GET " + contentSetsListAPIPath: true},
+	apitokens.ScopeContentSets: {"POST " + contentSetsAPIPath: true, "POST " + contentEntryMediaAPIPath: true, "GET " + contentSetsListAPIPath: true,
+		"GET " + postMetricsListAPIPath: true},
 	// The task-delivery scope (migration 0217, task_attach.go): adding a file
 	// to a task, commenting on it and setting its status — what a session
 	// delivering an officer's task's files holds instead of a full token

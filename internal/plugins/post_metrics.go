@@ -480,21 +480,34 @@ func scanPostMetric(row pgx.Row) (PostMetric, error) {
 	return pm, nil
 }
 
-// PostMetricsQuery is what an officer asks of its reads.
+// PostMetricsQuery is what an officer (or its owner) asks of the reads.
 type PostMetricsQuery struct {
+	// Officer narrows the reads to that officer's drafts. Empty is refused
+	// unless AllOfficers is set, so an officer's read can never widen to
+	// its owner's other officers by leaving it out.
 	Officer string
+	// AllOfficers is the OWNER's read (GET /api/post-metrics): every
+	// officer's reads of owner's, narrowed by Officer when it is set too.
+	AllOfficers bool
 	// Since bounds the posts by when they were sent (zero: the last 30 days).
-	Since   time.Time
+	Since time.Time
+	// Until is an EXCLUSIVE upper bound on when they were sent (zero: none):
+	// the owner pages back past the cap with until = the oldest sent_at read.
+	Until   time.Time
 	Venue   string
 	DraftID int64
-	Limit   int
+	// Limit is at most MaxPostMetricsList (zero: that), or exactly one more:
+	// a caller asks MaxPostMetricsList+1 to learn whether the cap cut rows.
+	Limit int
 }
 
 // ListPostMetrics is officer q.Officer's reads of owner's: those of its own
-// drafts, newest post first and each post's reads in due order, at most
-// MaxPostMetricsList. A read not answered has no counters (null), never 0.
+// drafts (with q.AllOfficers and no q.Officer, every officer's), newest post
+// first and each post's reads in due order, at most q.Limit (sent at or after
+// q.Since, before q.Until when set). A read not answered has no counters
+// (null), never 0. Only owner's rows, ever.
 func (s *PGStore) ListPostMetrics(ctx context.Context, owner int64, q PostMetricsQuery) ([]PostMetric, error) {
-	if owner <= 0 || q.Officer == "" {
+	if owner <= 0 || (q.Officer == "" && !q.AllOfficers) {
 		return nil, invalid("the agent has no owner")
 	}
 	if q.Venue != "" && !ValidVenue(q.Venue) {
@@ -503,15 +516,20 @@ func (s *PGStore) ListPostMetrics(ctx context.Context, owner int64, q PostMetric
 	if q.Since.IsZero() {
 		q.Since = time.Now().Add(-30 * 24 * time.Hour)
 	}
-	if q.Limit <= 0 || q.Limit > MaxPostMetricsList {
+	if q.Limit <= 0 || q.Limit > MaxPostMetricsList+1 {
 		q.Limit = MaxPostMetricsList
+	}
+	var until *time.Time
+	if !q.Until.IsZero() {
+		until = &q.Until
 	}
 	rows, err := s.pool.Query(ctx, `SELECT `+postMetricCols+`
 		  FROM plugin_post_metrics m JOIN plugins p ON p.id = m.plugin_id
-		 WHERE m.owner_id = $1 AND m.officer = $2 AND m.sent_at >= $3
+		 WHERE m.owner_id = $1 AND ($2 = '' OR m.officer = $2) AND m.sent_at >= $3
 		   AND ($4 = '' OR m.venue = $4) AND ($5 = 0 OR m.draft_id = $5)
+		   AND ($7::timestamptz IS NULL OR m.sent_at < $7)
 		 ORDER BY m.sent_at DESC, m.draft_id DESC, m.due_at, m.id
-		 LIMIT $6`, owner, q.Officer, q.Since, q.Venue, q.DraftID, q.Limit)
+		 LIMIT $6`, owner, q.Officer, q.Since, q.Venue, q.DraftID, q.Limit, until)
 	if err != nil {
 		return nil, err
 	}
