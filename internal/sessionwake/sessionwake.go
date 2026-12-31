@@ -98,7 +98,7 @@ const (
 	KindPageFeedback Kind = "page_feedback"
 	// KindChangeOutcome: a change the session asked the Lander to land ended,
 	// or needs its owner (migration 0273). Component is the outcome's word
-	// (lander.Change.Outcome) and Count the pull request's number; it carries
+	// (lander.Change.Outcome) with the request's commit and Count the pull request's number; it carries
 	// nobody's text.
 	KindChangeOutcome Kind = "change_outcome"
 )

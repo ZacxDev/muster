@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ZacxDev/muster/internal/connectors"
+	"github.com/ZacxDev/muster/internal/landverdict"
 	"github.com/ZacxDev/muster/internal/officership"
 )
 
@@ -307,7 +308,7 @@ func (p *pass) progress(ctx context.Context, b Batch) error {
 	case BatchLanding:
 		// 🔴 THE MOVE WAS SENT, OR WAS ABOUT TO BE, and main does not contain
 		// it (settleMain looked). Everything is read again before another try.
-		b.State = BatchTesting
+		b.State, b.Recount = BatchTesting, p.Cfg.other()
 		if err := p.Store.SaveBatch(ctx, p.l, b); err != nil {
 			return err
 		}
@@ -352,7 +353,9 @@ func (p *pass) progress(ctx context.Context, b Batch) error {
 	switch g.state {
 	case gatePending:
 		switch {
-		case g.run.ID == 0 && now.Sub(b.TestingAt) > runAppears:
+		// A run seen before exists: GitHub's list leaves a run out now and then
+		// for a moment, so that one waits like any that is still going.
+		case b.RunID == 0 && now.Sub(b.TestingAt) > runAppears:
 			return p.unclear(ctx, b, "its tests never started")
 		case now.Sub(b.TestingAt) > runLimit:
 			return p.unclear(ctx, b, "its tests did not finish")
@@ -559,6 +562,11 @@ func (p *pass) checkMembers(ctx context.Context, b Batch) (members []Change, why
 		ns = append(ns, c.PR)
 	}
 	looks := p.GH.Looks(ctx, ns)
+	// 🔴 WHO MUST APPROVE MAY HAVE CHANGED SINCE IT WAS PUT IN: its approvals
+	// are counted again, by the setting as it is now.
+	if why, err := p.unapproved(ctx, members); err != nil || why != "" {
+		return members, why, err
+	}
 	for _, c := range members {
 		s, err := p.look(c, looks[c.PR])
 		if err != nil {
@@ -577,6 +585,25 @@ func (p *pass) checkMembers(ctx context.Context, b Batch) (members []Change, why
 		}
 	}
 	return members, "", nil
+}
+
+// unapproved is why members may not go on for want of an approval, "" when each
+// has both, or its owner's word instead.
+func (p *pass) unapproved(ctx context.Context, members []Change) (string, error) {
+	var ids []int64
+	for _, c := range members {
+		ids = append(ids, c.ID)
+	}
+	rs, err := p.Store.Reviews(ctx, ids)
+	if err != nil {
+		return "", err
+	}
+	for _, c := range members {
+		if !c.OwnerAllowed && judge(p.Cfg.Pair(), c, rs) != reviewsApproved {
+			return "a change in it lacks the approval of a reviewer that is needed now", nil
+		}
+	}
+	return "", nil
 }
 
 // sight is what GitHub says of one change now.
@@ -745,14 +772,15 @@ func (p *pass) consider(ctx context.Context, c *Change, l officership.Look) (boo
 	// The reviewers are asked only now, so none is spent on a change its own
 	// tests would turn back.
 	if !c.OwnerAllowed {
-		if err := p.Store.EnsureReviews(ctx, p.l, *c, now); err != nil {
+		if err := p.Store.EnsureReviews(ctx, p.l, *c, p.Cfg.Pair(), now); err != nil {
 			return false, err
 		}
 		rs, err := p.Store.Reviews(ctx, []int64{c.ID})
 		if err != nil {
 			return false, err
 		}
-		switch judge(*c, rs) {
+		rs = p.Cfg.Counted(rs)
+		switch judge(p.Cfg.Pair(), *c, rs) {
 		case reviewsBlocked:
 			c.Blocked, c.WaitingOn, c.Kind = true, "", KindReview
 			if c.Round >= MaxRounds {
@@ -781,28 +809,39 @@ func conflicts(c *Change, now time.Time) {
 	c.Reason = "It conflicts with the main version. Merge that into it, and ask again."
 }
 
-// waitingWords is why a change's reviews are not finished.
+// waitingWords is why a change's reviews are not finished: a refused sign-in
+// first, since that one waits for its owner.
 func waitingWords(rs []Review) string {
+	why := ""
 	for _, r := range rs {
-		if !r.Decided() && r.Attempts > 0 {
-			return "A reviewer could not answer (it may be out of its allowance). It will be asked again."
+		if w := r.NoAnswer(); w != "" && (why == "" || r.Trouble == landverdict.SignIn) {
+			why = w
 		}
+	}
+	if why != "" {
+		return "A reviewer could not answer: " + why
 	}
 	return "Two reviewers are reading it."
 }
 
 // silentReviewer tells the owner, once a day per reviewer, that changes wait
-// for one.
+// for one. Of a refused sign-in they were told already (signInRefused).
 func (p *pass) silentReviewer(ctx context.Context, rs []Review, now time.Time) error {
 	for _, r := range rs {
-		if r.Decided() || now.Sub(r.QueuedAt) < reviewSilence {
+		if r.Decided() || now.Sub(r.QueuedAt) < reviewSilence || r.Trouble == landverdict.SignIn {
 			continue
 		}
-		name := map[string]string{VendorClaude: "Claude", VendorCodex: "Codex"}[r.Vendor]
+		why := "It has not answered yet."
+		switch {
+		case r.Trouble == landverdict.Allowance:
+			why = "Its subscription's allowance is used up for now."
+		case r.Attempts > 0:
+			why = "Its runs end without an answer. The change's details on the Lander's page say how."
+		}
 		if err := p.Store.AddEvent(ctx, p.l, Event{Kind: EventReview, Key: EventReview + ":" + r.Vendor + ":" + now.UTC().Format("2006-01-02"),
 			Tell: true, At: now, Count: 1, Detail: r.Error,
-			Text: "A change has waited more than " + fmt.Sprint(int(reviewSilence.Hours())) + " hours for the " + name + " reviewer. " +
-				"Nothing lands without it. It may be out of its allowance or signed out, or its computer may be off."}); err != nil {
+			Text: "A change has waited more than " + fmt.Sprint(int(reviewSilence.Hours())) + " hours for the " + landverdict.Name(r.Vendor) + " reviewer. " +
+				"Nothing lands without it. " + why}); err != nil {
 			return err
 		}
 	}
@@ -983,7 +1022,7 @@ func (p *pass) build(ctx context.Context, b Batch, pick []Change) error {
 		}
 		return err
 	}
-	b.State, b.HeadSHA, b.Size, b.TestingAt = BatchTesting, tip, len(in), p.Now()
+	b.State, b.HeadSHA, b.Size, b.TestingAt, b.Recount = BatchTesting, tip, len(in), p.Now(), p.Cfg.other()
 	ok, err := p.Store.BeginTesting(ctx, p.l, b, in)
 	if err != nil {
 		return err
