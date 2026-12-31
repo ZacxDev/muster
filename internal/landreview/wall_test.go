@@ -23,7 +23,7 @@ const fakeWall = `case "$*" in *model_providers.muster_wall*) MUSTER_FAKE_WALL="
 func TestHelperWall(t *testing.T) {
 	mode := os.Getenv("MUSTER_FAKE_WALL")
 	if mode == "" {
-		t.Skip("the stand-in Codex's part of the other tests")
+		return // not a test by itself, and a skip would read as one not run
 	}
 	tool, printed, _ := strings.Cut(mode, "|")
 	url := regexp.MustCompile(`base_url="([^"]+)"`).FindStringSubmatch(strings.Join(os.Args, " "))
@@ -170,7 +170,7 @@ func TestAnImageIsAnImageToItsEnd(t *testing.T) {
 		})
 	}
 	if n == 0 {
-		t.Skip("this checkout has no images")
+		t.Error("no image of this repository was checked")
 	}
 	text := "\x00\x00\x00\x04tEXthide" + string(binary.BigEndian.AppendUint32(nil, crc32.ChecksumIEEE([]byte("tEXthide"))))
 	good := onePixel(1)
