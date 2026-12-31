@@ -89,6 +89,25 @@ func (w *world) confirmRule() {
 	}
 }
 
+// release lets pull request n go from every record that reaches it, as the
+// page does: each by itself, saying what else goes free.
+func (w *world) release(n int) {
+	w.t.Helper()
+	for {
+		rs, err := w.pg.Records(w.ctx)
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		i := slices.IndexFunc(rs, func(r lander.Record) bool { _, ok := r.Reach(n); return ok })
+		if i < 0 {
+			return
+		}
+		if err := w.pg.Release(w.ctx, rs[i].ID, n, rs[i].FreesPRs(), w.now); err != nil {
+			w.t.Fatal(err)
+		}
+	}
+}
+
 // toldOf is how many notices of a kind the owner had.
 func (w *world) toldOf(kind string) int {
 	n := 0
@@ -471,7 +490,7 @@ func TestAHoldStopsALandingUntilTheLastMoment(t *testing.T) {
 		w := newWorld(t, lander.ModeOn)
 		w.ready(1, 2)
 		w.tick()
-		if err := w.pg.Hold(w.ctx, w.change(1).ID, true); err != nil {
+		if err := w.pg.Hold(w.ctx, w.change(1).ID, lander.ByOwner, w.now); err != nil {
 			t.Fatal(err)
 		}
 		w.gh.finishCI()
@@ -485,9 +504,7 @@ func TestAHoldStopsALandingUntilTheLastMoment(t *testing.T) {
 		}
 		w.want(1, lander.Waiting)
 		w.want(2, lander.Landed)
-		if err := w.pg.Hold(w.ctx, w.change(1).ID, false); err != nil {
-			t.Fatal(err)
-		}
+		w.release(1)
 		for range 3 {
 			w.tick()
 			w.gh.finishCI()
@@ -512,7 +529,7 @@ func TestAHoldStopsALandingUntilTheLastMoment(t *testing.T) {
 		if err != nil || !ok {
 			t.Fatal(ok, err)
 		}
-		if err := w.pg.Hold(w.ctx, w.change(1).ID, true); err != nil {
+		if err := w.pg.Hold(w.ctx, w.change(1).ID, lander.ByOwner, w.now); err != nil {
 			t.Fatal(err)
 		}
 		if ok, err := w.pg.BeginLanding(w.ctx, l, b, lander.ModeOn); ok || err != nil {
@@ -525,7 +542,7 @@ func TestAHoldStopsALandingUntilTheLastMoment(t *testing.T) {
 		w.tick()
 		w.gh.finishCI()
 		var err error
-		w.gh.onMove = func() { err = w.pg.Hold(w.ctx, w.change(1).ID, true) }
+		w.gh.onMove = func() { err = w.pg.Hold(w.ctx, w.change(1).ID, lander.ByOwner, w.now) }
 		w.tick()
 		if !errors.Is(err, lander.ErrTooLate) {
 			t.Fatalf("a hold during the move answered %v, want too late", err)

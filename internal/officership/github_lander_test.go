@@ -127,3 +127,60 @@ func TestCommentsAndCommitsAreNamed(t *testing.T) {
 		t.Fatalf("%+v, %v", commits, err)
 	}
 }
+
+// TestAPullRequestsFilesCarryTheirDiffs: the same work under another number is
+// recognised by them (internal/lander's diffKey).
+func TestAPullRequestsFilesCarryTheirDiffs(t *testing.T) {
+	var asked []string
+	srv := answers(t, map[string]string{"GET /pulls/7/files": `[{"filename":"a.go","status":"modified","patch":"@@ -1 +1 @@","sha":"b1","changes":2},{"filename":"x.png","status":"added","sha":"b2"}]`}, &asked)
+	fs, err := restFor(srv).PRFiles(context.Background(), 7)
+	if err != nil || len(fs) != 2 || fs[0].Patch != "@@ -1 +1 @@" || fs[0].SHA != "b1" || fs[1].Patch != "" || fs[1].SHA != "b2" {
+		t.Fatalf("%+v, %v", fs, err)
+	}
+}
+
+func TestATreeIsWholeOrAnError(t *testing.T) {
+	var asked []string
+	tree := `"tree":[{"path":"d","mode":"040000","type":"tree","sha":"1"},{"path":"d/a.go","mode":"100644","type":"blob","sha":"2"},{"path":"m","mode":"160000","type":"commit","sha":"3"}]`
+	srv := answers(t, map[string]string{"GET /git/trees/abc": `{"truncated":false,` + tree + `}`, "GET /git/trees/cut": `{"truncated":true,` + tree + `}`}, &asked)
+	got, err := restFor(srv).Tree(context.Background(), "abc")
+	if err != nil || len(got) != 2 || got["d/a.go"] != "100644 2" || got["m"] != "160000 3" {
+		t.Fatalf("%v, %v", got, err)
+	}
+	if !strings.Contains(asked[0], "recursive=1") {
+		t.Fatalf("asked %s", asked[0])
+	}
+	if _, err := restFor(srv).Tree(context.Background(), "cut"); err == nil {
+		t.Fatal("a tree cut short was read as whole")
+	}
+}
+
+// TestDeletedCommentsArePeoples, and every page of them is read.
+func TestDeletedCommentsArePeoples(t *testing.T) {
+	page := func(nodes, more string) string {
+		return `{"data":{"repository":{"pullRequest":{"timelineItems":{"pageInfo":{"hasNextPage":` + more + `,"endCursor":"C"},"nodes":[` + nodes + `]}}}}}`
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		switch {
+		case !strings.HasSuffix(r.URL.Path, "/graphql") || !strings.Contains(string(b), "COMMENT_DELETED_EVENT"):
+			http.NotFound(w, r)
+		case strings.Contains(string(b), `"after":"C"`):
+			_, _ = io.WriteString(w, page(`{"id":"E3","deletedCommentAuthor":null}`, "false"))
+		default:
+			_, _ = io.WriteString(w, page(`{"id":"E1","deletedCommentAuthor":{"__typename":"User"}},{"id":"E2","deletedCommentAuthor":{"__typename":"Bot"}}`, "true"))
+		}
+	}))
+	defer srv.Close()
+	ids, err := restFor(srv).DeletedComments(context.Background(), 7)
+	if err != nil || strings.Join(ids, " ") != "E1 E3" {
+		t.Fatalf("%v, %v", ids, err)
+	}
+	refused := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, `{"data":null,"errors":[{"message":"no"}]}`)
+	}))
+	defer refused.Close()
+	if _, err := restFor(refused).DeletedComments(context.Background(), 7); err == nil {
+		t.Fatal("a refused question was read as none deleted")
+	}
+}

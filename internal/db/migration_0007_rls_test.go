@@ -66,7 +66,7 @@ func newRLSFixture(t *testing.T, name string) *rlsFixture {
 // by 0007's default (the principal's muster.uid) and, for children, by the
 // composite foreign keys. tag keeps names unique.
 func writeEveryOwnedTable(ctx context.Context, pool *pgxpool.Pool, tag string) error {
-	var note, agent, session, plugin, message, device, page, link, contact, hostJob, contentSet, previewChat, managedSession, landerChange int64
+	var note, agent, session, plugin, message, device, page, link, contact, hostJob, contentSet, previewChat, managedSession, landerChange, landerRecord int64
 	var templateSet, template, templateDraft int64
 	steps := []struct {
 		sql  string
@@ -146,7 +146,8 @@ func writeEveryOwnedTable(ctx context.Context, pool *pgxpool.Pool, tag string) e
 		{`INSERT INTO lander_state (mode) VALUES ('shadow')`, func() []any { return nil }, nil},
 		{`INSERT INTO lander_batches (state, mode, base_sha, created_at, ended_at) VALUES ('dropped', 'shadow', repeat('a', 40), now(), now())`, func() []any { return nil }, nil},
 		{`INSERT INTO lander_changes (pr, head_sha, title, asked_at) VALUES (7, repeat('b', 40), $1, now()) RETURNING id`, func() []any { return []any{tag} }, &landerChange},
-		{`INSERT INTO lander_standing (pr, branch) VALUES (7, $1)`, func() []any { return []any{tag} }, nil},
+		{`INSERT INTO lander_records (kind, pr, title, made_by) VALUES ('hold', 7, $1, 'owner') RETURNING id`, func() []any { return []any{tag} }, &landerRecord},
+		{`INSERT INTO lander_matches (record_id, pr, how) VALUES ($1, 7, 'origin')`, func() []any { return []any{landerRecord} }, nil},
 		{`INSERT INTO lander_reviews (change_id, vendor, head_sha, queued_at) VALUES ($1, 'codex', repeat('b', 40), now())`, func() []any { return []any{landerChange} }, nil},
 		{`INSERT INTO lander_events (kind, key, at) VALUES ('mode', $1, now())`, func() []any { return []any{"mode:" + tag} }, nil},
 		{`INSERT INTO officer_auto_restarts (officer, day, instance, restarts) VALUES ('draft:example-' || lower($1), current_date, 'officer-example-1', 1)`, func() []any { return []any{tag} }, nil},

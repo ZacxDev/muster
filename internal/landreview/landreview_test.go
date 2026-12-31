@@ -2,6 +2,7 @@ package landreview
 
 import (
 	"context"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -34,6 +35,14 @@ func setup(t *testing.T, claude, codex string) []Reviewer {
 		}
 		return p
 	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	wall := os.Getenv("WALL_TEST")
+	if wall == "" {
+		wall = "exec_command|change-42\nwalled-42"
+	}
 	// The program gets no environment, so its PATH is put back here.
 	write("bwrap", "#!/bin/sh\nPATH='"+os.Getenv("PATH")+"'; export PATH\n"+`
 while [ "$1" != "--" ]; do
@@ -59,7 +68,7 @@ exec "$prog" "$@"
 	}
 	return []Reviewer{
 		{Vendor: landverdict.Claude, Program: write("claude", "#!/bin/sh\n"+claude+"\n"), Login: login("cl", ".credentials.json", `{"claudeAiOauth":{"accessToken":"`+token+`"}}`)},
-		{Vendor: landverdict.Codex, Program: write("codex", "#!/bin/sh\n[ \"$1\" = sandbox ] && { echo ${WALL-walled}; exit; }\n"+codex+"\n"), Login: login("cx", "auth.json", `{"OPENAI_API_KEY":null,"tokens":{"access_token":"`+token+`"}}`)},
+		{Vendor: landverdict.Codex, Program: write("codex", "#!/bin/sh\nWALL='"+wall+"'\n"+fmt.Sprintf(fakeWall, self)+codex+"\n"), Login: login("cx", "auth.json", `{"OPENAI_API_KEY":null,"tokens":{"access_token":"`+token+`"}}`)},
 	}
 }
 
@@ -174,29 +183,6 @@ func TestTheSandboxHoldsTwoThings(t *testing.T) {
 				t.Errorf("%s is shown whole", d)
 			}
 		}
-	}
-}
-
-// TestACodexThatDoesNotKeepTheWallIsNotRun: an older one ignores the profile
-// in silence, and its commands could read the sign-in.
-func TestACodexThatDoesNotKeepTheWallIsNotRun(t *testing.T) {
-	r := setup(t, "", say(goodAnswer))[1]
-	if _, err := r.Review(context.Background(), t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
-	b, err := os.ReadFile(r.Program)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(r.Program, []byte(strings.Replace(string(b), "${WALL-walled}", "", 1)), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if v, err := r.Review(context.Background(), t.TempDir()); err == nil || !strings.Contains(err.Error(), "was not run") {
-		t.Fatalf("it ran: %+v, %v", v, err)
-	}
-	r.ReadOnly = []string{filepath.Dir(r.Login)}
-	if _, err := newSandbox(r, t.TempDir()); err == nil {
-		t.Fatal("--show may show the sign-in")
 	}
 }
 

@@ -1,8 +1,11 @@
 package landreview
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"image"
+	"image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,7 +16,19 @@ import (
 	"github.com/ZacxDev/muster/internal/landverdict"
 )
 
-const png = "\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x01"
+// onePixel is a PNG of one pixel, of a shade of its own.
+func onePixel(shade uint8) string {
+	m := image.NewGray(image.Rect(0, 0, 1, 1))
+	m.Pix[0] = shade
+	var b bytes.Buffer
+	if err := png.Encode(&b, m); err != nil {
+		panic(err)
+	}
+	return b.String()
+}
+
+// ownerSaw is what prepared says of the claim.
+var ownerSaw bool
 
 // prepared is what a reviewer is given for the change that edit makes to a
 // small repository.
@@ -36,7 +51,7 @@ func prepared(t *testing.T, edit func(dir string)) (work string, err error) {
 	run("config", "uploadpack.allowAnySHA1InWant", "true")
 	put(t, dir, "a.go", "package a\n")
 	put(t, dir, "run.sh", "echo\n")
-	put(t, dir, "docs/img/old.png", png)
+	put(t, dir, "docs/img/old.png", onePixel(1))
 	run("add", ".")
 	run("commit", "-q", "-m", "base")
 	run("checkout", "-q", "-b", "topic")
@@ -45,7 +60,7 @@ func prepared(t *testing.T, edit func(dir string)) (work string, err error) {
 	run("commit", "-q", "-m", "change")
 	head := run("rev-parse", "HEAD")
 	work, err = Git{Cache: t.TempDir(), URL: func(string) string { return dir }}.Prepare(context.Background(),
-		landverdict.Claim{ID: 1, Vendor: landverdict.Codex, Repo: "acme/widgets", Base: "main", HeadSHA: head})
+		landverdict.Claim{ID: 1, Vendor: landverdict.Codex, Repo: "acme/widgets", Base: "main", HeadSHA: head, OwnerSaw: ownerSaw})
 	if work != "" {
 		t.Cleanup(func() { os.RemoveAll(work) })
 	}
@@ -129,10 +144,14 @@ func TestWhatCannotBeShownIsNotReviewed(t *testing.T) {
 		"a return in mid line":      {"a.go", func(t *testing.T, d string) { put(t, d, "a.go", "package a\nevil() \r// fine\n") }},
 		"bytes that are not text":   {"a.go", func(t *testing.T, d string) { put(t, d, "a.go", "package a\n// \xff\xfe\n") }},
 		"an image where none belongs": {"internal/x.png", func(t *testing.T, d string) {
-			put(t, d, "internal/x.png", png)
+			put(t, d, "internal/x.png", onePixel(2))
 		}},
+		"bytes after an image's end":     {"docs/img/new.png", func(t *testing.T, d string) { put(t, d, "docs/img/new.png", onePixel(2)+"payload") }},
+		"a picture nobody checks":        {"docs/img/new.ico", func(t *testing.T, d string) { put(t, d, "docs/img/new.ico", "\x00\x00\x01\x00") }},
+		"set aside to show nothing":      {"a.go", func(t *testing.T, d string) { put(t, d, "a.go", "package a\n// \u2065\n") }},
+		"set aside too":                  {"a.go", func(t *testing.T, d string) { put(t, d, "a.go", "package a\n// \ufff3\n") }},
 		"no image under an image's name": {"docs/img/new.png", func(t *testing.T, d string) { put(t, d, "docs/img/new.png", "\x7fELF\x00\x01") }},
-		"a kind of image nobody knows":   {"docs/img/new.xyz", func(t *testing.T, d string) { put(t, d, "docs/img/new.xyz", png) }},
+		"a kind of image nobody knows":   {"docs/img/new.xyz", func(t *testing.T, d string) { put(t, d, "docs/img/new.xyz", onePixel(2)) }},
 		"a file name that hides":         {`a\u200b.go`, func(t *testing.T, d string) { put(t, d, "a\u200b.go", "package a\n") }},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -156,8 +175,8 @@ func TestWhatCanBeShownIsShownWhole(t *testing.T) {
 	work, err := prepared(t, func(d string) {
 		put(t, d, "docs/long.md", long+"\n\\> not a rest\n")
 		put(t, d, "many.txt", many)
-		put(t, d, "docs/img/new.png", png+"\x02")
-		put(t, d, "docs/img/old.png", png+"\x03")
+		put(t, d, "docs/img/new.png", onePixel(2))
+		put(t, d, "docs/img/old.png", onePixel(3))
 		put(t, d, "win.txt", "one\r\ntwo\r\n")
 		put(t, d, "emoji.md", "\U0001F469\u200d\U0001F4BB and \u2764\ufe0f, no\u00a0break\n")
 		put(t, d, "tricky.txt", "diff --git a/x b/x\n@@ -1 +1 @@\n--- a/x\n+++ b/x\n")

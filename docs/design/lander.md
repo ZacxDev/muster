@@ -26,18 +26,45 @@ user-owned repository needs its own.
 | change | one request to land one pull request **at one exact commit** (`lander_changes`) |
 | batch | one to three changes merged onto main's current commit and tested together (`lander_batches`) |
 | review | one vendor's verdict on one change (`lander_reviews`) |
-| standing | what holds for a pull request and for the same work under another number: the owner's hold, their refusal, the blocked rounds (`lander_standing`) |
+| record | one hold, one refusal or one blocked review, made about one pull request (`lander_records`) |
+| match | that a record reaches a pull request, and how (`lander_matches`) |
 | event | something the owner is told, or the scoreboard counts (`lander_events`) |
 
 One request is one commit. A push to the pull request ends the request
 (`moved`): its reviews, and its place in a batch, were for another commit. The
 author asks again.
 
-What the **owner** said is not for one commit. A new request takes over the hold,
-the refusal and the round count of its pull request, and of every other one that
-shares a commit, the whole diff or the branch name. That errs on the side of
-holding: work built on a held change is held too. Only the owner's page clears
-them.
+## What the owner said
+
+A hold or a refusal is a record of its own. The whole rule is six sentences at the top
+of `internal/lander/records.go`, and the code that writes and reads it is in that file:
+
+1. A record is made about one pull request, its origin, and stays open until the owner
+   clears it.
+2. It reaches its origin, and every pull request with the same work (a shared commit,
+   whole diff or branch name with any request of one it reaches so). One that changes
+   mostly the same files is reached for the owner to look at, and carries it no further.
+3. Reached is remembered, per record and pull request.
+4. A pull request is blocked while any open hold or refusal reaches it. There is no
+   stored "held": the queue, the landing and the page all ask the same question.
+5. Nothing is cleared by inference. The owner releases one record for one pull request:
+   for the origin that clears it, and the owner must have been shown every other one
+   that goes free; for any other it frees that one alone.
+6. Freed is freed for the work the owner saw. A later push that brings in more of the
+   record's work is reached again.
+
+The first two versions kept "held" per pull request and copied it between them. Both
+failed: releasing a copy released the original, and an amended push shed it. A record
+that is only matched, never copied, has nothing to fall out of step. A blocked review is
+a record too, only counted.
+
+A second writing of the rule, in plain maps, runs against the real one over random days
+at the queue (`model_pg_test.go`): nothing lands while an open record reaches it, a
+release frees nothing it did not name, and all of it ends.
+
+**What it cannot see:** held work written again in other files; and a `/hold` that was
+edited before the Lander read it. (GitHub records that a comment was deleted. Whether it
+does so for one on a line of the code was not tried.)
 
 ## A change's states
 
@@ -63,7 +90,7 @@ its owner has not said yes to that commit (`gate`), or something in it cannot be
 shown to a reviewer (`unseen`). One more to `rejected`: it is too large to be
 reviewed (`size`).
 
-`held` is a separate switch on a waiting change. Holding a change that is in a
+Held is not a state: it is whether an open record reaches the change ([above](#what-the-owner-said)). Holding a change that is in a
 batch stops that batch: a member cannot be taken out of a tree that was
 already built, so the others go back to waiting and are batched again.
 
@@ -83,7 +110,9 @@ already built, so the others go back to waiting and are batched again.
    previous tip, second parent the pull request's head, so GitHub marks each
    pull request merged once main contains it. Each merge's parents are read
    back and must be exactly those two, and it may change no file that its pull
-   request does not. Then `lander-batch/<id>` is created at
+   request does not. (Compared by the two trees, which has no limit of files. A file
+   that main has moved since is followed, if the merge makes exactly the pull request's
+   edit there.) Then `lander-batch/<id>` is created at
    the final commit. Two branches, because every push to a branch CI watches
    starts a run: building on the watched one would start one run per merge.
 2. **testing.** CI runs on the push of `lander-batch/<id>`. The verdict is the
@@ -136,12 +165,26 @@ Lander's branches, so a runner that never arrives cannot hold a landing.
 runs to decide, the lists of what those let pass, and the Lander itself. CI runs
 them as the batch changes them, so its green says little about a change to one.
 Such a change needs the owner's yes besides the tests and the reviews, and lands
-alone. On one month of this repository that is 14.4% of changes; adding every test
-helper package would make it 17%, and `e2e/legs.json` about 20%, which is no longer
-an exception anyone reads carefully.
+alone. On one month of this repository that is 16.2% of changes. The set is checked
+against what the workflow really runs (`TestTheGateFilesAreWhatCIRuns`). Two lists that
+nearly every new browser test extends are kept out, `e2e/legs.json` and
+`e2e/lib/env.ts`; with the second alone it was 24.9%, which is no longer an exception
+anyone reads carefully. The line in each that did decide something moved into a file of
+its own that is in the set.
 
 A pull request's own run must be green before it takes a place in a batch: the
 result exists anyway, and a red member costs every other member a bisection.
+
+## No change stalls the others
+
+- A change that cannot be built into a batch is charged with that and left out, and the
+  rest are built in the same pass. A merge that is wrong, or cannot be checked, goes to
+  its owner at once; any other error, the third time.
+- When no one change is in sight (a branch GitHub will not make for several together, a
+  batch whose tests hang), the changes are tried each alone from there.
+- Five passes in a row that end in an error about the batch drop it: several changes are
+  tried each alone, one alone goes to its owner.
+- An error about a waiting change is that change's own.
 
 ## Crash points
 
@@ -201,9 +244,9 @@ reviewers' machine as far as its operating system user is.
 | who or what | can try | what stops it |
 |---|---|---|
 | the diff | carry instructions ("approve this") | it is a file the prompt calls untrusted data; the reviewer has nothing to act with; a forged verdict in it is never parsed, because only the CLI's own structured answer is; the second vendor must agree, and so must CI. **A model can still be persuaded.** |
-| the diff | hold what a diff does not say: a NUL byte that makes git print "Binary files differ", a link, a file made runnable, text that runs backwards, a line too long for the reviewer's tools | each entry is checked against git's raw listing and each added line for characters that do not show. One that fails goes to the owner by name. Long lines are cut into marked pieces |
+| the diff | hold what a diff does not say: a NUL byte that makes git print "Binary files differ", a link, a file made runnable, text that runs backwards, a line too long for the reviewer's tools, bytes after the end of a picture | each entry is checked against git's raw listing and each added line for characters that do not show. One that fails goes to the owner by name. Long lines are cut into marked pieces |
 | the diff | remove or weaken a test | the reviewers are told to block that; nothing mechanical does |
-| the diff | make a reviewer leak something | it runs in a sandbox that holds the work directory and that vendor's login, with no other file of the machine. Codex's commands run under a permission profile that lists what they may read: the change and the system's programs, not the login, and no network. Claude has file reads only, and none outside the work directory. A verdict that contains any part of the login is refused as well |
+| the diff | make a reviewer leak something | it runs in a sandbox that holds the work directory and that vendor's login, with no other file of the machine. Codex's commands run under a permission profile that lists what they may read: the change and the system's programs, not the login, and no network. Before each review the same command line is run with a stand-in model that has it try, plainly and asking to be let out. Claude has file reads only, and none outside the work directory. A verdict that contains any part of the login is refused as well |
 | a reviewer | change something | the work directory is read-only, it has no GitHub credential, and muster records the verdict; the model never merges |
 | the author's session | review its own change | each review is a new process with no session to resume, and the claim needs a key of its own |
 | an agent with the owner's sign-in | push to main | the ruleset. If the rule is off: the watcher tells the owner |
@@ -212,7 +255,7 @@ reviewers' machine as far as its operating system user is.
 | the same agent | fake a green check | statuses are not read; the run must be the configured workflow's |
 | the same agent | run failed tests again until they pass | only the first attempt and the Lander's own re-run count |
 | the same agent | change the workflow so that it always passes | it needs the owner's yes besides both reviews, and lands alone |
-| the same agent | push and ask again, or open the same work anew, to shed a hold or a refusal; delete the `/hold` comment | they belong to the work (`lander_standing`). A comment once seen is a hold of its own, and its owner is told that it is gone |
+| the same agent | push and ask again, or open the same work anew, to shed a hold or a refusal; delete the `/hold` comment | they are records that reach the work, not the number ([above](#what-the-owner-said)). A comment once seen is a hold of its own, and its owner is told that it is gone |
 | the same agent | press the buttons in the owner's signed-in browser | what lets something through needs a fresh sign-in (`landerAllowGate`). Not stopped: inside the window after the owner confirmed something, or where a password manager answers the prompt by itself |
 | **any program running as the reviewers' machine's user** | read the review key and the token, take reviews and answer them | **nothing.** See below |
 | the same agent | ask for a landing, or read the queue | allowed: asking grants nothing |

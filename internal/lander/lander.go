@@ -86,11 +86,16 @@ var DefaultCorePaths = []string{
 // own verdict.
 //
 // e2e/legs.json is left out on purpose: nearly every new browser test touches
-// it, and the judge (e2e/verdict.mjs) already fails a test file in no leg.
+// it, and the judge (e2e/verdict.mjs) refuses a test file that no leg ran. What
+// a test file IS, e2e/spec-files.mjs says, and that one is here. So with
+// e2e/lib/env.ts, a list of ports, and require-full.ts, which was in it.
+// internal/modulegate's TestTheGateFilesAreWhatCIRuns follows ci.yml and keeps
+// this list whole.
 var DefaultGatePaths = []string{
-	".github/", "Makefile", "tests/*.py", "tests/*.sh", "tests/leakscan*", "tests/chart/",
-	"e2e/verdict*.mjs", "e2e/pick-legs*.mjs", "e2e/legs.mjs", "e2e/playwright.config.ts", "e2e/global-setup.ts",
-	"internal/modulegate/ci_*_test.go", "scripts/release-build.sh",
+	".github/", "Makefile", "flake.nix", "flake.lock", "tests/*.py", "tests/*.sh", "tests/leakscan*", "tests/chart/",
+	"e2e/verdict*.mjs", "e2e/pick-legs*.mjs", "e2e/legs.mjs", "e2e/spec-files.mjs", "e2e/playwright.config.ts", "e2e/global-setup.ts",
+	"e2e/lib/require-full.ts", "e2e/package.json", "e2e/package-lock.json",
+	"internal/modulegate/ci_*_test.go", "scripts/release-build.sh", "scripts/check-compose-default.sh", "scripts/stamp-compose-version.sh",
 	"internal/lander/", "internal/landreview/", "internal/landverdict/", "internal/api/lander*.go", "internal/cmd/server/lander.go",
 }
 
@@ -231,8 +236,11 @@ type Change struct {
 	// commit alone.
 	GateFiles   []string
 	GateAllowed bool
-	HasTests    bool
-	Files       int
+	// UnseenAllowed: its owner looked at what the reviewers cannot be shown,
+	// for this commit alone.
+	UnseenAllowed bool
+	HasTests      bool
+	Files         int
 	// Blocked: a reviewer blocked it. Round counts from 1.
 	Blocked      bool
 	Round        int
@@ -247,15 +255,11 @@ type Change struct {
 	AskedAt      time.Time
 	EndedAt      time.Time
 	Told         string // the outcome its asker was last told
-	// Commits, Diff and Branch are how the same work is recognised under
-	// another pull request (lander_standing); set by Prepare, not read back.
-	Commits []string
-	Diff    string
-	Branch  string
-	// HoldSeen are the /hold comments GitHub showed on it, HoldLifted those
-	// its owner let go (lander_standing's).
-	HoldSeen   []string
-	HoldLifted []string
+	// Tokens and Paths are what the work is recognised by (records.go) and
+	// Comments what GitHub showed of its comments: set by Prepare, not read back.
+	Tokens   []string
+	Paths    []string
+	Comments Comments
 }
 
 // Outcome is what the asker is told, "" while there is nothing to say.
@@ -305,6 +309,7 @@ type Batch struct {
 	// RerunAsked: GitHub took the Lander's own request for the one re-run.
 	// Without it a second attempt is somebody else's, and decides nothing.
 	RerunAsked bool
+	Errors     int      // passes in a row that ended in an error about it
 	Suspects   []string // the jobs that failed before the re-run
 	Flaky      []string // …and passed in it
 	Detail     string

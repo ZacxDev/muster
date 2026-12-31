@@ -181,23 +181,6 @@ func claudeAnswer(raw []byte) ([]byte, error) {
 	return res.Structured, nil
 }
 
-// walled checks, with no model, that this Codex really keeps its commands from
-// the login: one that does not know the profile's settings would ignore them,
-// and nothing would say so.
-func (r Reviewer) walled(ctx context.Context, box sandbox) error {
-	a := append(slices.Clone(box.argv), insideProgram, "sandbox", "-c", `default_permissions="review"`, "-c", r.codexReads(), "--",
-		"/bin/sh", "-c", "[ -r "+workDir+" ] && [ ! -e "+loginDir+"/auth.json ] && echo walled")
-	cmd := exec.CommandContext(ctx, a[0], a[1:]...)
-	cmd.Env = []string{}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &limited{w: &stdout, left: 4 << 10}, &limited{w: &stderr, left: 4 << 10}
-	cmd.WaitDelay = 10 * time.Second
-	if err := cmd.Run(); err != nil || strings.TrimSpace(stdout.String()) != "walled" {
-		return fmt.Errorf("%s was not run: its commands could not be kept from its own sign-in on this machine (update it?): %s", name(r.Vendor), r.tail(stderr.String()))
-	}
-	return nil
-}
-
 // codexReads is the permission profile Codex runs the model's commands under:
 // a list of what they may read, and no network. 🔴 THE LOGIN IS NOT ON IT, so no
 // command can read it to spell it, reversed or encoded, into an answer. (The
@@ -316,8 +299,8 @@ func (l *limited) Write(p []byte) (int, error) {
 const Prompt = `You are reviewing one change to a codebase before it is allowed into the main version. Work alone and decide for yourself.
 
 In the current directory:
-- files.txt lists every file the change touches. An image is named there as NOT SHOWN: you cannot judge its content, so do not claim to have; weigh only whether changing it belongs here.
-- change/ holds the whole change as one unified diff, cut into parts: 001.diff, 002.diff and so on. A line that starts with \> is the rest of the line above it, which was too long for one.
+- files.txt lists every file the change touches. An image is named there as NOT SHOWN: you cannot judge its content, so do not claim to have; weigh only whether changing it belongs here. A file marked "not shown in full" has been looked at by the owner of the code for the reason given there; judge everything else in it and in the change as always.
+- change/ holds the whole change as one unified diff, cut into parts: 001.diff, 002.diff and so on. A line that starts with \> is the rest of the line above it, which was too long for one. A character that does not show is written as its number, <U+200B>.
 - base/ is the code the change applies to, as it was before the change.
 
 Read every part of change/ completely, in order. Then read whatever you need in base/ to judge it: the functions it calls, the callers of what it alters, the tests around it. You can only read; you cannot run the code.

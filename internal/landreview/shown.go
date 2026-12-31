@@ -4,8 +4,13 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"image"
+	"image/gif"
+	"image/png"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -15,6 +20,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"golang.org/x/image/webp"
 
 	"github.com/ZacxDev/muster/internal/landverdict"
 )
@@ -47,16 +54,12 @@ const (
 )
 
 // imageDirs are where an image may change without its owner's word, and
-// imageKinds how each kind's file starts.
+// imageKinds what each kind is: 🔴 AN IMAGE FROM END TO END. It decodes, and the
+// file holds nothing else, so nothing can ride in it past a reviewer who is told
+// "an image".
 var (
 	imageDirs  = []string{"docs/img/", "docs/brand/", "web/static/"}
-	imageKinds = map[string]func(b []byte) bool{
-		".png":  func(b []byte) bool { return bytes.HasPrefix(b, []byte("\x89PNG\r\n\x1a\n")) },
-		".jpg":  func(b []byte) bool { return bytes.HasPrefix(b, []byte("\xff\xd8\xff")) },
-		".gif":  func(b []byte) bool { return bytes.HasPrefix(b, []byte("GIF8")) },
-		".ico":  func(b []byte) bool { return bytes.HasPrefix(b, []byte("\x00\x00\x01\x00")) },
-		".webp": func(b []byte) bool { return len(b) > 12 && string(b[:4]) == "RIFF" && string(b[8:12]) == "WEBP" },
-	}
+	imageKinds = map[string]func(b []byte) bool{".png": isPNG, ".gif": isGIF, ".webp": isWebP}
 )
 
 // entry is one changed file as git's raw listing has it.
@@ -131,7 +134,7 @@ func (g Git) entries(ctx context.Context, clone, base, head string) ([]entry, er
 
 // shown writes the change into dir as numbered parts and a list of its files,
 // or answers a *landverdict.Cannot.
-func (g Git) shown(ctx context.Context, clone, base, head, dir string) error {
+func (g Git) shown(ctx context.Context, clone, base, head, dir string, ownerSaw bool) error {
 	diff, err := g.git(ctx, clone, "diff", "--no-color", "--no-ext-diff", "--no-textconv", "--find-renames", base, head)
 	switch {
 	case err != nil:
@@ -145,10 +148,14 @@ func (g Git) shown(ctx context.Context, clone, base, head, dir string) error {
 	if err != nil {
 		return err
 	}
+	why, err := unreadable(diff, es)
+	if err != nil {
+		return err
+	}
 	var hidden []string
-	hide := func(e entry, why string) { hidden = append(hidden, name1(e.path)+" ("+why+")") }
 	var list strings.Builder
 	for _, e := range es {
+		hide := func(e entry, w string) { why[e.path] = w }
 		line := map[string]string{"A": "added", "D": "removed", "M": "changed", "R": "moved", "C": "copied", "T": "changed its kind"}[e.status] + ": " + name1(e.path)
 		if e.old != "" {
 			line += ", from " + name1(e.old)
@@ -172,16 +179,17 @@ func (g Git) shown(ctx context.Context, clone, base, head, dir string) error {
 			if !ok {
 				hide(e, "it is not text")
 			}
-			line += " (an image: NOT SHOWN to you)"
+			if ok {
+				line += " (an image: NOT SHOWN to you)"
+			}
+		}
+		if w := why[e.path]; w != "" {
+			hidden = append(hidden, name1(e.path)+" ("+w+")")
+			line += " (not shown in full: " + w + ")"
 		}
 		list.WriteString(line + "\n")
 	}
-	bad, err := unreadable(diff, es)
-	if err != nil {
-		return err
-	}
-	hidden = append(hidden, bad...)
-	if len(hidden) > 0 {
+	if len(hidden) > 0 && !ownerSaw {
 		if n := 20; len(hidden) > n {
 			hidden = append(hidden[:n], fmt.Sprintf("and %d more", len(hidden)-n))
 		}
@@ -190,7 +198,7 @@ func (g Git) shown(ctx context.Context, clone, base, head, dir string) error {
 	if err := os.WriteFile(filepath.Join(dir, filesFile), []byte(list.String()), 0o600); err != nil {
 		return err
 	}
-	return writeParts(filepath.Join(dir, changeDir), diff)
+	return writeParts(filepath.Join(dir, changeDir), spelled(diff))
 }
 
 func name1(p string) string {
@@ -213,9 +221,6 @@ func (g Git) image(ctx context.Context, clone string, e entry) (bool, error) {
 			continue // it was not there
 		}
 		ext := strings.ToLower(path.Ext(x.path))
-		if ext == ".jpeg" {
-			ext = ".jpg"
-		}
 		is := imageKinds[ext]
 		if is == nil {
 			return false, nil
@@ -233,11 +238,11 @@ func (g Git) image(ctx context.Context, clone string, e entry) (bool, error) {
 
 var hunkRE = regexp.MustCompile(`^@@ -[0-9]+(?:,([0-9]+))? \+[0-9]+(?:,([0-9]+))? @@`)
 
-// unreadable walks the diff and names each file with an added line that does
-// not show all it holds. It follows the hunks' own counts, so a line of content
+// unreadable walks the diff and answers, by path, why a file has an added line
+// that does not show all it holds. It follows the hunks' own counts, so a line of content
 // that looks like a header is content.
-func unreadable(diff []byte, es []entry) ([]string, error) {
-	var out []string
+func unreadable(diff []byte, es []entry) (map[string]string, error) {
+	out := map[string]string{}
 	var sections []entry // git writes a file that changed its kind as two
 	for _, e := range es {
 		if sections = append(sections, e); e.status == "T" {
@@ -246,7 +251,6 @@ func unreadable(diff []byte, es []entry) ([]string, error) {
 	}
 	es = sections
 	file, old, now := -1, 0, 0
-	said := map[int]bool{}
 	for _, l := range bytes.Split(bytes.TrimSuffix(diff, []byte("\n")), []byte("\n")) {
 		if old == 0 && now == 0 {
 			if bytes.HasPrefix(l, []byte("diff --git ")) {
@@ -268,9 +272,8 @@ func unreadable(diff []byte, es []entry) ([]string, error) {
 			continue
 		case '+':
 			now--
-			if why := hides(l[1:]); why != "" && !said[file] {
-				said[file] = true
-				out = append(out, name1(es[file].path)+" ("+why+")")
+			if why := hides(l[1:]); why != "" && out[es[file].path] == "" {
+				out[es[file].path] = why
 			}
 		default:
 			return nil, errors.New("the diff could not be followed")
@@ -301,16 +304,62 @@ func hides(l []byte) string {
 	}
 	rs := []rune(string(l))
 	for i, r := range rs {
-		if !invisible(r) {
-			continue
+		if unseen(rs, i) {
+			return fmt.Sprintf("it holds a character that does not show, U+%04X", r)
 		}
-		// An emoji made of several is joined by one: 👩‍💻.
-		if r == 0x200d && i > 0 && i+1 < len(rs) && (rs[i-1] >= 0x2190 && !invisible(rs[i-1])) && rs[i+1] >= 0x2190 && !invisible(rs[i+1]) {
-			continue
-		}
-		return fmt.Sprintf("it holds a character that does not show, U+%04X", r)
 	}
 	return ""
+}
+
+// unseen reports whether rs[i] does not show, but for the joiner of an emoji
+// made of several (👩‍💻).
+func unseen(rs []rune, i int) bool {
+	joins := rs[i] == 0x200d && i > 0 && i+1 < len(rs) && rs[i-1] >= 0x2190 && !invisible(rs[i-1]) && rs[i+1] >= 0x2190 && !invisible(rs[i+1])
+	return invisible(rs[i]) && !joins
+}
+
+// spelled is the diff with every character that does not show written as its
+// number, in the lines a change removes or leaves too.
+func spelled(diff []byte) []byte {
+	var b bytes.Buffer
+	for i, l := range bytes.Split(diff, []byte("\n")) {
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		end := []byte(nil)
+		if bytes.HasSuffix(l, []byte("\r")) {
+			l, end = l[:len(l)-1], []byte("\r")
+		}
+		if hides(l) == "" {
+			b.Write(l)
+			b.Write(end)
+			continue
+		}
+		var rs []rune
+		var raw []byte
+		for rest := l; len(rest) > 0; {
+			r, n := utf8.DecodeRune(rest)
+			if r == utf8.RuneError && n == 1 {
+				raw = append(raw, rest[0])
+				r = -1 // not a character at all
+			} else {
+				raw = append(raw, 0)
+			}
+			rs, rest = append(rs, r), rest[n:]
+		}
+		for i, r := range rs {
+			switch {
+			case r < 0:
+				fmt.Fprintf(&b, "<0x%02X>", raw[i])
+			case unseen(rs, i):
+				fmt.Fprintf(&b, "<U+%04X>", r)
+			default:
+				b.WriteRune(r)
+			}
+		}
+		b.Write(end)
+	}
+	return b.Bytes()
 }
 
 func plain(s string) bool { return hides([]byte(s)) == "" && !strings.ContainsAny(s, "\r\t") }
@@ -323,7 +372,8 @@ func invisible(r rune) bool {
 		return false
 	case unicode.In(r, unicode.Cc, unicode.Cf, unicode.Co, unicode.Cs, unicode.Zl, unicode.Zp):
 		return true
-	case r >= 0xfe00 && r <= 0xfe0d, r >= 0xe0100 && r <= 0xe01ef: // variation selectors, but for text and emoji style
+	case r >= 0xfe00 && r <= 0xfe0d, // variation selectors, but for text and emoji style
+		r == 0x2065, r >= 0xfff0 && r <= 0xfff8, r >= 0xe0000 && r <= 0xe0fff: // set aside by Unicode to be drawn as nothing
 		return true
 	}
 	switch r {
@@ -382,4 +432,57 @@ func writeParts(dir string, diff []byte) error {
 		}
 	}
 	return flush()
+}
+
+// maxPixels is the largest image decoded: a small file can claim to be huge.
+const maxPixels = 50_000_000
+
+func whole(r *bytes.Reader, b []byte, config func(io.Reader) (image.Config, error), decode func(io.Reader) error) bool {
+	c, err := config(bytes.NewReader(b))
+	return err == nil && c.Width > 0 && c.Height > 0 && c.Width <= maxPixels/c.Height && decode(r) == nil && r.Len() == 0
+}
+
+// isPNG also wants every part of the file to be about the picture: a part of
+// another kind may hold anything, and a viewer passes over it.
+func isPNG(b []byte) bool {
+	if !whole(bytes.NewReader(b), b, png.DecodeConfig, func(r io.Reader) error { _, err := png.Decode(r); return err }) {
+		return false
+	}
+	for b = b[8:]; len(b) >= 12; {
+		n := int(binary.BigEndian.Uint32(b))
+		if n > len(b)-12 || !strings.Contains(" IHDR PLTE IDAT IEND tRNS gAMA cHRM sRGB sBIT bKGD pHYs tIME ", " "+string(b[4:8])+" ") {
+			return false
+		}
+		b = b[12+n:]
+	}
+	return len(b) == 0
+}
+
+func isGIF(b []byte) bool {
+	return whole(bytes.NewReader(b), b, gif.DecodeConfig, func(r io.Reader) error { _, err := gif.DecodeAll(r); return err })
+}
+
+func isWebP(b []byte) bool {
+	if len(b) < 20 || string(b[:4]) != "RIFF" || int64(binary.LittleEndian.Uint32(b[4:]))+8 != int64(len(b)) {
+		return false
+	}
+	read := func(r io.Reader) error {
+		if _, err := webp.Decode(r); err != nil {
+			return err
+		}
+		_, err := io.Copy(io.Discard, r) // its length is the header's, checked above
+		return err
+	}
+	if !whole(bytes.NewReader(b), b, webp.DecodeConfig, read) {
+		return false
+	}
+	for b = b[12:]; len(b) >= 8; {
+		n := int64(binary.LittleEndian.Uint32(b[4:]))
+		n += n % 2
+		if n > int64(len(b)-8) || !strings.Contains("|VP8 |VP8L|VP8X|ALPH|", "|"+string(b[:4])+"|") {
+			return false
+		}
+		b = b[8+n:]
+	}
+	return len(b) == 0
 }

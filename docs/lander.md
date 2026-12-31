@@ -184,10 +184,36 @@ Only the one second run the Lander asked for itself counts. If somebody else run
 a batch's tests again, the result is not used: the batch is tested afresh, and you
 are told.
 
-What you decided holds for the **work**, not for one request. A hold, a refusal
-and the number of blocked rounds stay when the author pushes, asks again, or opens
-the same commits, the same diff or the same branch under another number. Only your
-page clears them.
+### What you held stays held
+
+What you hold or turn down is about the **work**, not about one request or one
+number. It reaches:
+
+- the pull request you said it about;
+- every pull request with the same work: one that shares a commit, the whole
+  change or the branch name with it, or with another one it already reaches;
+- for you to look at, one that changes mostly the same files (more than half of
+  either's). It waits like the others, and the page says why.
+
+Once it reaches a pull request it goes on doing so. Pushing something else, asking
+again and closing change nothing. A pull request reached by several waits for all of
+them, and the page lists each in words.
+
+You let go of one at a time, and only on your page:
+
+- On the change you said it about, that ends it. If others go free with it, the
+  button names them.
+- On any other change, only that one goes on. What you said about the first stays.
+  If more of the held work is pushed onto it afterwards, it waits again.
+
+What you held or turned down stays listed when its pull request is closed.
+
+This can hold too much: work built on held work, an old branch name used again, an
+unrelated change to the same one file. That costs you a tap. **What it cannot see** is
+held work written again in other files. The tests and the reviewers still judge it, but
+nobody will say that you held it before.
+
+The count of blocked review rounds goes by the same rule, without the look-alikes.
 
 ### Changes to the checks themselves
 
@@ -197,12 +223,19 @@ to one of those files needs both reviewers, its tests, **and your yes** on the p
 for that commit alone. It lands by itself, never together with others.
 
 `gate_paths` names the files. The default fits muster's own repository: `.github/`,
-the `Makefile`, the check scripts in `tests/`, the end-to-end judge
-(`e2e/verdict.mjs` and its helpers), the tests of the workflow, the release build
-script, and the Lander's own code. Of one month of muster's changes, 14.4% (50 of
-347) touched one. `e2e/legs.json` is not among them: nearly every new browser test
-edits it, and the judge already fails a test file that is in no leg. For another
-repository, list your workflow and every script it runs to decide pass or fail.
+the `Makefile`, `flake.nix` and its lock, the check scripts in `tests/`, the browser
+suite's judge, its settings and what it runs with, the tests of the workflow, the
+release and Compose check scripts, and the Lander's own code. A test
+(`TestTheGateFilesAreWhatCIRuns`) follows the workflow through every script it runs,
+so a new check cannot be left out unnoticed. Of one month of muster's changes, 16.2%
+(56 of 346) touched one. For another repository, list your workflow and every script
+it runs to decide pass or fail.
+
+Two files that change with nearly every new browser test are not among them:
+`e2e/legs.json`, which only shares the tests out (the judge refuses one that did not
+run), and `e2e/lib/env.ts`, a list of ports. What in them did decide something has
+moved to files that are: what counts as a test, and that a run without its database
+fails.
 
 A test is not such a file. The reviewers are told to block a test, a check or an
 assertion that is removed, skipped or weakened without a reason they can confirm.
@@ -214,14 +247,17 @@ as a diff, a list of its files and the code it applies to, and nothing about who
 session, branch or pull request it is, or what was said about it. Each runs in a
 sandbox that shows it those things and its own sign-in, and no other file of
 the machine; it cannot write, and has no tool that reaches the network. The commands
-Codex runs cannot read the sign-in either; that is tried before each review, and a
-Codex that does not keep to it (an old one) is not run.
+Codex runs cannot read the sign-in either. That is tried before each review, with the
+very command that reviews and no model behind it, and a Codex that does not keep to it
+is not run.
 
 - **They see all of it, or they are not asked.** A file that is not text, a link, a
   file only made runnable, another repository, or a character that does not show:
-  the change comes to you with the file's name. Pictures in `docs/img/`,
-  `docs/brand/` and `web/static/` may pass; the reviewers are told that they were
-  not shown. Very long lines are cut into pieces, never left out.
+  the change comes to you with the file's name. If you looked at it and it is fine,
+  *I looked at it, go on* skips that file only: both reviewers still judge the rest,
+  and must approve. PNG, GIF and WebP pictures in `docs/img/`, `docs/brand/` and
+  `web/static/` may pass if they are pictures to the last byte; the reviewers are told
+  that they were not shown. Very long lines are cut into pieces, never left out.
 - **More than 700 KiB of diff is too large to review.** It is sent back at once, to
   be split.
 - **Both must approve.** A block needs a finding that says how the change fails
@@ -245,9 +281,13 @@ are the pull request, the commit, the failed test and the reviewers' words.
 - **Hold** keeps a change from landing. If it is being tested, that test is thrown
   away and the changes with it are tested again without it. In the seconds when it
   is already landing, it says it was too late. A `/hold` comment on the pull
-  request does the same. Once the Lander has seen the comment, the hold stays
-  although the comment is deleted or edited, and you are told that it is gone. Only
-  **Let it go on** lifts it.
+  request does the same, also when it was written before anyone asked for the change
+  to land. Once the Lander has seen the comment, the hold stays although the comment
+  is deleted or edited, and you are told that it is gone. A person's comment that was
+  deleted **before** the Lander could read it holds the change too, because it may have
+  been a `/hold`: GitHub says that one was deleted, not what it said. (A comment edited
+  before the Lander read it leaves no such trace, and one on a line of the code may not
+  either. To be sure, hold it on this page.)
 - **Needs you**: *Land it anyway* overrules the reviewers for that commit, never
   the tests. *Check it again* starts over. *Turn it down* ends it.
   *Yes, it may change the checks* says that and nothing more: the tests and the
@@ -256,7 +296,8 @@ are the pull request, the commit, the failed test and the reviewers' words.
 
 Every button that lets something through asks you to confirm it's you, unless you
 did so a short while ago: **Start landing**, **Let it go on**, **Land it anyway**,
-**Check it again**, **Yes, it may change the checks**, **It is as I want it**. A
+**I looked at it, go on**, **Check it again**, **Take that back**, **Yes, it may change
+the checks**, **It is as I want it**. A
 program that drives your signed-in browser is stopped there, with two exceptions:
 right after you confirmed something yourself, and where a password manager answers
 the question without asking you. Have yours ask. Holding, stopping, practising and
@@ -267,7 +308,7 @@ lander stop`). Letting something through works only here.
 
 You get a notice when a change needs you, when a commit reaches main without the
 Lander, when the rule on main is missing, off, weaker, or edited (once for each
-edit), and when the Lander is stopped or switched anywhere but on your page. Once
+edit), and when the Lander is stopped or set to practise, wherever that was done. Once
 it has ever been on, this goes on **while it is stopped or practising too**, and
 what happened while muster was down is told when it is back. After you edited the
 rule yourself, press **It is as I want it**.

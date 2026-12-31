@@ -13,10 +13,11 @@
 --       is serial, whatever a restart or a second replica does.
 --       move_sent_at is written before main is moved: a batch without it never
 --       landed.
---   lander_standing  what holds for a PULL REQUEST whatever it is asked again
---       as: the owner's hold, their refusal, and how many reviews in a row
---       blocked it. Its commits, diffs and branch are how the same work under
---       another number is recognised. 🔴 Only the owner's page clears any of it.
+--   lander_records  one hold, refusal or blocked review, made about one pull
+--       request. Open until its owner clears it.
+--   lander_matches  that a record reaches a pull request, and how. Never
+--       deleted: a later push does not take a pull request out of a record.
+--       The rule that writes and reads both is internal/lander/records.go's.
 --   lander_reviews  one vendor's verdict on one change. A running one is held
 --       by a lease whose secret is stored hashed.
 --   lander_events   what the owner is told and the scoreboard counts, once per
@@ -43,7 +44,7 @@
 --   DELETE FROM public.session_wakes WHERE kind = 'change_outcome';
 -- Then roll the image back, restore 0191's session_wakes_kind_check and 0202's
 -- session_wakes_subject (re-run those statements of the two files), and
---   DROP TABLE public.lander_reviews, public.lander_standing, public.lander_changes, public.lander_batches, public.lander_events, public.lander_state;
+--   DROP TABLE public.lander_reviews, public.lander_matches, public.lander_records, public.lander_changes, public.lander_batches, public.lander_events, public.lander_state;
 --   DELETE FROM schema_migrations WHERE version = 273;
 
 SET LOCAL lock_timeout = '3s';
@@ -88,6 +89,7 @@ CREATE TABLE IF NOT EXISTS public.lander_batches (
     run_url       TEXT        NOT NULL DEFAULT '' CHECK (char_length(run_url) <= 500),
     rerun_at      TIMESTAMPTZ,
     rerun_asked   BOOLEAN     NOT NULL DEFAULT false,
+    errors        INTEGER     NOT NULL DEFAULT 0 CHECK (errors >= 0),
     suspects      TEXT[]      NOT NULL DEFAULT '{}',
     flaky         TEXT[]      NOT NULL DEFAULT '{}',
     detail        TEXT        NOT NULL DEFAULT '' CHECK (char_length(detail) <= 2000),
@@ -123,10 +125,15 @@ CREATE TABLE IF NOT EXISTS public.lander_changes (
     check_name     TEXT        NOT NULL DEFAULT '' CHECK (char_length(check_name) <= 300),
     check_url      TEXT        NOT NULL DEFAULT '' CHECK (char_length(check_url) <= 500),
     waiting_on     TEXT        NOT NULL DEFAULT '' CHECK (char_length(waiting_on) <= 500),
-    held           BOOLEAN     NOT NULL DEFAULT false,
+    -- what the work is recognised by, under this number or another: its
+    -- commits ("c:"), whole diff ("d:") and branch ("b:"), and the files it
+    -- changes
+    tokens         TEXT[]      NOT NULL DEFAULT '{}',
+    paths          TEXT[]      NOT NULL DEFAULT '{}',
     core           BOOLEAN     NOT NULL DEFAULT false,
     gate_files     TEXT[]      NOT NULL DEFAULT '{}',
     gate_allowed   BOOLEAN     NOT NULL DEFAULT false,
+    unseen_allowed BOOLEAN     NOT NULL DEFAULT false,
     has_tests      BOOLEAN     NOT NULL DEFAULT false,
     files          INTEGER     NOT NULL DEFAULT 0 CHECK (files >= 0),
     blocked        BOOLEAN     NOT NULL DEFAULT false,
@@ -153,22 +160,43 @@ CREATE UNIQUE INDEX IF NOT EXISTS lander_changes_one_live
     ON public.lander_changes (owner_id, pr) WHERE state IN ('waiting', 'in_batch', 'needs_owner');
 CREATE INDEX IF NOT EXISTS lander_changes_ended_at ON public.lander_changes (owner_id, ended_at DESC);
 
-CREATE TABLE IF NOT EXISTS public.lander_standing (
+CREATE TABLE IF NOT EXISTS public.lander_records (
     id           BIGINT      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     owner_id     BIGINT      NOT NULL
                  DEFAULT nullif(current_setting('muster.uid', true), '')::bigint
                  REFERENCES public.users (id) ON DELETE CASCADE,
+    kind         TEXT        NOT NULL CHECK (kind IN ('hold', 'refusal', 'review')),
     pr           INTEGER     NOT NULL CHECK (pr BETWEEN 1 AND 100000),
-    held         BOOLEAN     NOT NULL DEFAULT false,
-    refused      BOOLEAN     NOT NULL DEFAULT false,
-    rounds       INTEGER     NOT NULL DEFAULT 0 CHECK (rounds >= 0),
-    -- the /hold comments seen on GitHub, and those the owner let go
-    hold_seen    TEXT[]      NOT NULL DEFAULT '{}',
-    hold_lifted  TEXT[]      NOT NULL DEFAULT '{}',
-    branch       TEXT        NOT NULL DEFAULT '' CHECK (char_length(branch) <= 300),
-    commits      TEXT[]      NOT NULL DEFAULT '{}',
-    diffs        TEXT[]      NOT NULL DEFAULT '{}',
-    CONSTRAINT lander_standing_one UNIQUE (owner_id, pr)
+    title        TEXT        NOT NULL CHECK (char_length(title) BETWEEN 1 AND 300),
+    -- who made it: the owner on their page, a token, a comment on GitHub, a
+    -- comment deleted there unread, or the reviewers
+    made_by      TEXT        NOT NULL CHECK (made_by IN ('owner', 'token', 'comment', 'deleted', 'reviewers')),
+    -- the comment on GitHub, or its deletion: each makes one record, once
+    comment      TEXT        NOT NULL DEFAULT '' CHECK (char_length(comment) <= 300),
+    comment_gone BOOLEAN     NOT NULL DEFAULT false,
+    at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+    cleared_at   TIMESTAMPTZ,
+    CONSTRAINT lander_records_owner_id UNIQUE (owner_id, id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS lander_records_one_per_comment
+    ON public.lander_records (owner_id, comment) WHERE comment <> '';
+
+CREATE TABLE IF NOT EXISTS public.lander_matches (
+    id           BIGINT      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    owner_id     BIGINT      NOT NULL
+                 DEFAULT nullif(current_setting('muster.uid', true), '')::bigint
+                 REFERENCES public.users (id) ON DELETE CASCADE,
+    record_id    BIGINT      NOT NULL,
+    pr           INTEGER     NOT NULL CHECK (pr BETWEEN 1 AND 100000),
+    how          TEXT        NOT NULL CHECK (how IN ('origin', 'commit', 'diff', 'branch', 'files')),
+    at           TIMESTAMPTZ NOT NULL DEFAULT now(),
+    -- the owner let this pull request go from this record, having seen its
+    -- requests up to freed_upto
+    freed_at     TIMESTAMPTZ,
+    freed_upto   BIGINT      NOT NULL DEFAULT 0,
+    CONSTRAINT lander_matches_one UNIQUE (owner_id, record_id, pr),
+    CONSTRAINT lander_matches_record_fkey FOREIGN KEY (owner_id, record_id)
+        REFERENCES public.lander_records (owner_id, id) ON DELETE CASCADE
 );
 
 CREATE TABLE IF NOT EXISTS public.lander_reviews (
@@ -218,14 +246,15 @@ CREATE TABLE IF NOT EXISTS public.lander_events (
 ALTER TABLE public.lander_state   ALTER COLUMN owner_id SET DEFAULT nullif(current_setting('muster.uid', true), '')::bigint;
 ALTER TABLE public.lander_batches ALTER COLUMN owner_id SET DEFAULT nullif(current_setting('muster.uid', true), '')::bigint;
 ALTER TABLE public.lander_changes ALTER COLUMN owner_id SET DEFAULT nullif(current_setting('muster.uid', true), '')::bigint;
-ALTER TABLE public.lander_standing ALTER COLUMN owner_id SET DEFAULT nullif(current_setting('muster.uid', true), '')::bigint;
+ALTER TABLE public.lander_records ALTER COLUMN owner_id SET DEFAULT nullif(current_setting('muster.uid', true), '')::bigint;
+ALTER TABLE public.lander_matches ALTER COLUMN owner_id SET DEFAULT nullif(current_setting('muster.uid', true), '')::bigint;
 ALTER TABLE public.lander_reviews ALTER COLUMN owner_id SET DEFAULT nullif(current_setting('muster.uid', true), '')::bigint;
 ALTER TABLE public.lander_events  ALTER COLUMN owner_id SET DEFAULT nullif(current_setting('muster.uid', true), '')::bigint;
 
 DO $rls$
 DECLARE t TEXT;
 BEGIN
-    FOREACH t IN ARRAY ARRAY['lander_state', 'lander_batches', 'lander_changes', 'lander_standing', 'lander_reviews', 'lander_events'] LOOP
+    FOREACH t IN ARRAY ARRAY['lander_state', 'lander_batches', 'lander_changes', 'lander_records', 'lander_matches', 'lander_reviews', 'lander_events'] LOOP
         EXECUTE format('ALTER TABLE public.%I ENABLE ROW LEVEL SECURITY', t);
         EXECUTE format('ALTER TABLE public.%I FORCE ROW LEVEL SECURITY', t);
         EXECUTE format('DROP POLICY IF EXISTS owner_isolation ON public.%I', t);

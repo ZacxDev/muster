@@ -42,7 +42,7 @@ type Store interface {
 	Untold(ctx context.Context) ([]Change, error)
 	// SaveChange writes c's engine-owned fields if it is still in state from;
 	// false when it is not (its owner or asker acted first).
-	SaveChange(ctx context.Context, l Lead, from ChangeState, c Change) (bool, error)
+	SaveChange(ctx context.Context, l Lead, from ChangeState, c Change, now time.Time) (bool, error)
 	SetTold(ctx context.Context, l Lead, id int64, outcome string) error
 
 	// ActiveBatch is the one batch not ended, nil for none.
@@ -52,10 +52,9 @@ type Store interface {
 	BatchByHead(ctx context.Context, sha string) (*Batch, error)
 	NewBatch(ctx context.Context, l Lead, b Batch) (Batch, error)
 	SaveBatch(ctx context.Context, l Lead, b Batch) error
-	// HoldComments records the /hold comments now on pull request pr. With
-	// hold, one of them is new: the pull request is held from here on, whatever
-	// becomes of the comment.
-	HoldComments(ctx context.Context, l Lead, pr int, seen []string, hold bool) error
+	// NoteComments writes down c's comments on GitHub and answers whether c is
+	// blocked (records.go).
+	NoteComments(ctx context.Context, l Lead, c Change, cs Comments, now time.Time) (blocked bool, err error)
 	// BeginTesting moves b from building to testing and gives it members (in
 	// order, each with its merge commit); false, and nothing changes, unless
 	// every one is still waiting and not held.

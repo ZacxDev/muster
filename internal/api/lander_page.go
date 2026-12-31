@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -149,11 +150,20 @@ func landerPageHTML(v landerView, said string, now time.Time) string {
 	for _, c := range append(append([]landerChange{}, v.Queue...), v.Ended...) {
 		byID[strconv.Itoa(c.PR)+c.SHA] = c
 	}
+	drawn := map[int]bool{} // the pull requests that wait here
 	row := func(c lander.Change, line string, buttons ...string) {
 		id := strconv.FormatInt(c.ID, 10)
+		drawn[c.PR] = drawn[c.PR] || lander.ChangeState(c.State) == lander.Waiting || c.State == lander.InBatch || c.State == lander.NeedsOwner
 		b.WriteString(`<li class="` + flowsCardClass + `" data-lander-change="` + id + `" data-state="` + string(c.State) + `">
 <div class="flex items-center gap-1"><span class="min-w-0 break-words text-sm font-semibold text-fg">` + esc(textplain.Title(c.Title)) + `</span>` + landerDetails(c, byID[strconv.Itoa(c.PR)+c.HeadSHA]) + `</div>
 <span class="text-sm text-fg2" data-lander-line>` + esc(line) + `</span>`)
+		if c.Held {
+			for _, r := range v.held {
+				if _, ok := r.Reach(c.PR); ok {
+					b.WriteString(landerHeldHTML(r, c.PR))
+				}
+			}
+		}
 		if len(buttons) > 0 {
 			b.WriteString(`<div class="flex flex-wrap gap-2">` + strings.Join(buttons, "") + `</div>`)
 		}
@@ -190,19 +200,27 @@ func landerPageHTML(v landerView, said string, now time.Time) string {
 	list("Needs you", "lander-needs", "", pick(v.live, lander.NeedsOwner), func(c lander.Change) {
 		bs := []string{}
 		for _, d := range lander.Decisions(c.Kind) {
-			bs = append(bs, landerButton(landerDecisions[d], d, "id", id(c)))
+			label := landerDecisions[d]
+			if d == lander.DecisionAllow && c.Kind == lander.KindUnseen {
+				label = "I looked at it, go on"
+			}
+			bs = append(bs, landerButton(label, d, "id", id(c)))
 		}
 		line := c.Reason
 		if c.Kind == lander.KindUnseen {
-			line = "Part of it cannot be shown to the reviewers, so they cannot judge it. The details say which files." // the names are behind the ⓘ
+			line = "Part of it cannot be shown to the reviewers, so they cannot judge it. The details say which files. If you looked at it and it is fine, they judge the rest." // the names are behind the ⓘ
 		}
 		row(c, line, bs...)
 	})
 	hold := func(c lander.Change) []string {
-		if c.Held {
-			return []string{landerButton("Let it go on", landerDoRelease, "id", id(c)), landerButton("Take it out", landerDoWithdraw, "id", id(c))}
+		var out []string
+		if !slices.ContainsFunc(v.held, func(r lander.Record) bool { return r.PR == c.PR && r.Kind == lander.RecordHold }) {
+			out = append(out, landerButton("Hold", landerDoHold, "id", id(c))) // of its own, whatever else reaches it
 		}
-		return []string{landerButton("Hold", landerDoHold, "id", id(c))}
+		if c.Held {
+			out = append(out, landerButton("Take it out", landerDoWithdraw, "id", id(c)))
+		}
+		return out
 	}
 	list("Being tested", "lander-testing", "Nothing right now.", pick(v.live, lander.InBatch), func(c lander.Change) {
 		line := "All its tests are running, on top of the main version."
@@ -213,11 +231,26 @@ func landerPageHTML(v landerView, said string, now time.Time) string {
 			line = "A test failed. It is run once more, in case that was chance."
 		}
 		if c.Held {
-			line = "You put it on hold. Its test is being stopped."
+			line = "It waits until you let it go on. Its test is being stopped."
 		}
 		row(c, line, hold(c)...)
 	})
 	list("Waiting", "lander-waiting", "Nothing right now.", pick(v.live, lander.Waiting), func(c lander.Change) { row(c, c.WaitingOn, hold(c)...) })
+	// What the owner said about a change that is not here now still stands.
+	var rest []lander.Record
+	for _, r := range v.held {
+		if !drawn[r.PR] {
+			rest = append(rest, r)
+		}
+	}
+	if len(rest) > 0 {
+		section("You held or turned down", "lander-held")
+		b.WriteString(`<ul class="flex flex-col gap-2">` + "\n")
+		for _, r := range rest {
+			b.WriteString(`<li class="` + flowsCardClass + `">` + landerHeldHTML(r, r.PR) + "</li>\n")
+		}
+		b.WriteString("</ul></section>\n")
+	}
 	list("Landed", "lander-landed", "", pick(v.recent, lander.Landed, lander.WouldLand), func(c lander.Change) {
 		line := "Landed " + landerAgo(c.EndedAt, now) + "."
 		if c.State == lander.WouldLand {
@@ -254,6 +287,39 @@ var landerRuleHelp = ui.InfoSheetHTML(ui.InfoSheet{ID: "lander-rule-help", Label
 		"Enforcement: Active.\n\n" +
 		"The bypass list is the part the Lander may not be allowed to read, so only you can say it is right.",
 	Multiline: true, Inline: true})
+
+// landerHeldHTML is one hold or refusal that reaches pull request pr, and the
+// button that lets pr go from it. 🔴 THE BUTTON SAYS WHAT IT DOES: about the
+// change it was made for, it ends the hold, and every other change that goes
+// free with it is named and sent along (Release refuses any other list). About
+// any other change, it lets that one go and nothing else.
+func landerHeldHTML(r lander.Record, pr int) string {
+	esc := html.EscapeString
+	var b strings.Builder
+	b.WriteString(`<div class="flex flex-col gap-1" data-lander-record="` + strconv.FormatInt(r.ID, 10) + `"><span class="text-sm text-fg">` + esc(r.Why(pr)) + `</span>`)
+	label := "Let it go on"
+	var frees []string
+	switch {
+	case pr != r.PR:
+		label = "Let only this one go on"
+		b.WriteString(`<span class="text-sm text-fg2">Your answer about “` + esc(textplain.Title(r.Title)) + `” stays as it is.</span>`)
+	default:
+		var names []string
+		for _, x := range r.Frees() {
+			names = append(names, "“"+esc(textplain.Title(x.Title))+"”")
+			frees = append(frees, strconv.Itoa(x.PR))
+		}
+		if len(names) > 0 {
+			label = "Let all of these go on"
+			b.WriteString(`<span class="text-sm text-fg2" data-lander-frees>This also lets go: ` + strings.Join(names, ", ") + `.</span>`)
+		}
+		if r.Kind == lander.RecordRefusal {
+			label = "Take that back"
+		}
+	}
+	b.WriteString(landerButton(label, landerDoRelease, "record", strconv.FormatInt(r.ID, 10), "pr", strconv.Itoa(pr), "frees", strings.Join(frees, ",")) + `</div>`)
+	return b.String()
+}
 
 // landerAgo is how long ago t was, in words.
 func landerAgo(t, now time.Time) string {
@@ -338,15 +404,24 @@ func (s *Server) landerPress(w http.ResponseWriter, r *http.Request, allow bool)
 	var err error
 	switch do {
 	case landerDoStop:
-		err = st.SetMode(ctx, lander.ModeOff, s.lander.cfg.Mode, "", now)
+		err = st.SetMode(ctx, lander.ModeOff, s.lander.cfg.Mode, "with the button on the Lander's page", now)
+		s.lander.kickNow()
 	case landerDoPractise:
-		err = st.SetMode(ctx, lander.ModeShadow, s.lander.cfg.Mode, "", now)
+		err = st.SetMode(ctx, lander.ModeShadow, s.lander.cfg.Mode, "with the button on the Lander's page", now)
+		s.lander.kickNow()
 	case landerDoStart:
 		err = st.SetMode(ctx, lander.ModeOn, s.lander.cfg.Mode, "", now)
 	case landerDoHold:
-		err = st.Hold(ctx, id, true)
+		err = st.Hold(ctx, id, lander.ByOwner, now)
 	case landerDoRelease:
-		err = st.Hold(ctx, id, false)
+		record, _ := strconv.ParseInt(r.PostFormValue("record"), 10, 64)
+		pr, _ := strconv.Atoi(r.PostFormValue("pr"))
+		var frees []int
+		for _, x := range strings.FieldsFunc(r.PostFormValue("frees"), func(c rune) bool { return c == ',' }) {
+			n, _ := strconv.Atoi(x)
+			frees = append(frees, n)
+		}
+		err = st.Release(ctx, record, pr, frees, now)
 	case landerDoWithdraw:
 		err = st.Withdraw(ctx, id, now)
 	case lander.DecisionAllow, lander.DecisionAgain, lander.DecisionTurnDown, lander.DecisionAllowGate:

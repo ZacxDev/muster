@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -26,6 +27,16 @@ type fakeGitHub struct {
 	prs      map[int]*officership.PR
 	files    map[int][]officership.File
 	comments map[int][]officership.Comment
+	deleted  map[int][]string // the timeline's ids of people's deleted comments
+	// trees is every commit's files, moved what main renamed since the pull
+	// requests were made (old path to new), and patches what each merge did.
+	trees   map[string]map[string]string
+	moved   map[string]string
+	patches map[string]map[string]string
+	// broken makes every call about a head, and about any commit holding it,
+	// fail in the ways named: "pr", "merge", "files", "tree", "branch", "runs",
+	// "move".
+	broken   map[string]string
 	conflict map[string]bool // heads that do not merge
 	runs     []*fakeRun
 	rules    []officership.Ruleset
@@ -63,7 +74,9 @@ const (
 
 func newGitHub(t *testing.T) *fakeGitHub {
 	g := &fakeGitHub{t: t, commits: map[string]officership.CommitDetail{}, branches: map[string]string{}, prs: map[int]*officership.PR{},
-		files: map[int][]officership.File{}, comments: map[int][]officership.Comment{}, conflict: map[string]bool{}}
+		files: map[int][]officership.File{}, comments: map[int][]officership.Comment{}, conflict: map[string]bool{},
+		deleted: map[int][]string{}, trees: map[string]map[string]string{"": {"README.md": "r", "internal/auth/door.go": "d", "a.go": "a"}},
+		moved: map[string]string{}, patches: map[string]map[string]string{}, broken: map[string]string{}}
 	g.branches["main"] = g.commit("first")
 	g.rules = []officership.Ruleset{goodRule()}
 	return g
@@ -78,6 +91,11 @@ func (g *fakeGitHub) commit(msg string, parents ...string) string {
 	g.n++
 	sha := fmt.Sprintf("%040x", 0xa0000+g.n)
 	g.commits[sha] = officership.CommitDetail{SHA: sha, Parents: parents, Message: msg, At: t0}
+	from := ""
+	if len(parents) > 0 {
+		from = parents[0]
+	}
+	g.trees[sha] = maps.Clone(g.trees[from])
 	return sha
 }
 
@@ -187,38 +205,105 @@ func (g *fakeGitHub) PR(_ context.Context, n int) (officership.PR, error) {
 	if !ok {
 		return officership.PR{}, errors.New("404")
 	}
+	if err := g.fails("pr", pr.HeadSHA); err != nil {
+		return officership.PR{}, err
+	}
 	return *pr, nil
 }
 
 func (g *fakeGitHub) PRFiles(_ context.Context, n int) ([]officership.File, error) {
-	return g.files[n], nil
+	return g.files[n], g.fails("files", g.prs[n].HeadSHA)
+}
+
+// fails is the error a broken head gives for what, on it or on a merge of it.
+func (g *fakeGitHub) fails(what, sha string) error {
+	for head, how := range g.broken {
+		if how != what {
+			continue
+		}
+		for x := sha; x != ""; {
+			c := g.commits[x]
+			if x == head || (len(c.Parents) == 2 && c.Parents[1] == head) {
+				return errors.New("500 about " + what)
+			}
+			if x = ""; len(c.Parents) == 2 {
+				x = c.Parents[0]
+			}
+		}
+	}
+	return nil
+}
+
+func (g *fakeGitHub) DeletedComments(_ context.Context, n int) ([]string, error) {
+	return g.deleted[n], nil
+}
+
+func (g *fakeGitHub) Tree(_ context.Context, sha string) (map[string]string, error) {
+	t, ok := g.trees[sha]
+	if !ok {
+		return nil, errors.New("404")
+	}
+	return maps.Clone(t), g.fails("tree", sha)
+}
+
+// apply puts files' changes into the tree of merge sha, following moved.
+func (g *fakeGitHub) apply(sha string, files []officership.File) {
+	t := g.trees[sha]
+	if g.patches[sha] == nil {
+		g.patches[sha] = map[string]string{}
+	}
+	for _, f := range files {
+		at := f.Path
+		if to, ok := g.moved[at]; ok && f.Status == "modified" {
+			at = to
+		}
+		if f.Previous != "" {
+			delete(t, f.Previous)
+		}
+		if f.Status == "removed" {
+			delete(t, at)
+			continue
+		}
+		t[at] += "+" + f.Patch + sha
+		g.patches[sha][at] = f.Patch
+	}
+}
+
+// rename is someone's commit on main that moves a file.
+func (g *fakeGitHub) rename(from, to string) {
+	sha := g.commit("move a file", g.branches["main"])
+	g.trees[sha][to] = g.trees[sha][from]
+	delete(g.trees[sha], from)
+	g.moved[from] = to
+	g.setMain(sha)
 }
 
 func (g *fakeGitHub) PRComments(_ context.Context, n int) ([]officership.Comment, error) {
 	return g.comments[n], nil
 }
 
-// PRCommits is the head and what it stands on, down to the first commit.
+// PRCommits is the head and what it stands on, as far as main does not have it.
 func (g *fakeGitHub) PRCommits(_ context.Context, n int) ([]officership.CommitDetail, error) {
 	var out []officership.CommitDetail
-	for c := g.commits[g.prs[n].HeadSHA]; len(c.Parents) > 0; c = g.commits[c.Parents[0]] {
+	for c := g.commits[g.prs[n].HeadSHA]; len(c.Parents) > 0 && !g.contains(g.branches["main"], c.SHA); c = g.commits[c.Parents[0]] {
 		out = append(out, c)
 	}
 	return out, nil
 }
 
 func (g *fakeGitHub) Compare(_ context.Context, base, head string) (officership.Compare, error) {
-	c := g.commits[head]
-	if len(c.Parents) != 2 || c.Parents[0] != base {
-		return officership.Compare{}, errors.New("these tests compare only a merge with what it was made on")
-	}
 	var out officership.Compare
-	for n, pr := range g.prs {
-		if pr.HeadSHA == c.Parents[1] {
-			out.Files = append(out.Files, g.files[n]...)
+	was, is := g.trees[base], g.trees[head]
+	for f, now := range is {
+		if old, there := was[f]; !there {
+			out.Files = append(out.Files, officership.File{Path: f, Status: "added", Patch: g.patches[head][f]})
+		} else if old != now {
+			out.Files = append(out.Files, officership.File{Path: f, Status: "modified", Patch: g.patches[head][f]})
 		}
 	}
-	out.Files = append(out.Files, g.smuggled...)
+	if len(out.Files) >= 300 {
+		return officership.Compare{}, errors.New("larger than GitHub lists in one answer")
+	}
 	return out, nil
 }
 
@@ -247,6 +332,10 @@ func (g *fakeGitHub) CreateRef(_ context.Context, ref, sha string) error {
 	}
 	g.branches[b] = sha
 	if strings.HasPrefix(b, "lander-batch/") {
+		if err := g.fails("branch", sha); err != nil {
+			delete(g.branches, b)
+			return err
+		}
 		r := g.run(sha, "push", b)
 		for x := sha; len(g.commits[x].Parents) == 2; x = g.commits[x].Parents[0] {
 			r.heads = append(r.heads, g.commits[x].Parents[1])
@@ -265,7 +354,17 @@ func (g *fakeGitHub) MergeInto(_ context.Context, base, head, msg string) (strin
 	if g.onMerge != nil {
 		g.onMerge(base)
 	}
+	if err := g.fails("merge", head); err != nil {
+		return "", err
+	}
 	sha := g.commit(msg, g.branches[base], head)
+	for n, pr := range g.prs {
+		if pr.HeadSHA == head {
+			g.apply(sha, g.files[n])
+			break
+		}
+	}
+	g.apply(sha, g.smuggled)
 	if g.tamper != nil {
 		c := g.commits[sha]
 		g.tamper(&c)
@@ -281,6 +380,9 @@ func (g *fakeGitHub) UpdateBranch(_ context.Context, b, before, after string) er
 	}
 	if g.errMove != nil {
 		return g.errMove
+	}
+	if err := g.fails("move", after); err != nil {
+		return err
 	}
 	if g.branches[b] != before || !g.contains(after, before) {
 		return errors.New("not at the expected commit")
@@ -304,6 +406,9 @@ func (g *fakeGitHub) DeleteBranch(_ context.Context, b string) error {
 func (g *fakeGitHub) WorkflowRuns(_ context.Context, path, sha, event string) ([]officership.WorkflowRun, error) {
 	if g.errRuns != nil {
 		return nil, g.errRuns
+	}
+	if err := g.fails("runs", sha); err != nil && event == "push" {
+		return nil, err
 	}
 	var out []officership.WorkflowRun
 	for _, r := range slices.Backward(g.runs) {

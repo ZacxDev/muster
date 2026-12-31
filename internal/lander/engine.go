@@ -20,6 +20,8 @@ type GitHub interface {
 	PRComments(ctx context.Context, n int) ([]officership.Comment, error)
 	PRCommits(ctx context.Context, n int) ([]officership.CommitDetail, error)
 	Compare(ctx context.Context, base, head string) (officership.Compare, error)
+	Tree(ctx context.Context, sha string) (map[string]string, error)
+	DeletedComments(ctx context.Context, n int) ([]string, error)
 	BranchSHA(ctx context.Context, branch string) (string, error)
 	CommitDetail(ctx context.Context, sha string) (officership.CommitDetail, error)
 	CreateRef(ctx context.Context, ref, sha string) error
@@ -58,6 +60,10 @@ const (
 	// reviewSilence is how long a change may wait for a reviewer before its
 	// owner hears of it.
 	reviewSilence = 6 * time.Hour
+	// maxErrors is how many passes in a row may end in an error about the one
+	// batch there is. 🔴 NO CHANGE STALLS THE QUEUE FOR LONGER, WHATEVER THE
+	// ERROR: the batch is dropped then, and its changes are tried one by one.
+	maxErrors = 5
 	// maxWalk bounds how far back main's history is read in one pass.
 	maxWalk = 60
 )
@@ -142,7 +148,7 @@ func (p *pass) run(ctx context.Context) error {
 		if err := p.progress(ctx, *b); err != nil {
 			// The others go on: their reviews do not wait for this batch.
 			_, rerr := p.refresh(ctx)
-			return errors.Join(err, rerr)
+			return errors.Join(err, p.stuck(ctx, *b, err), rerr)
 		}
 	}
 	ready, err := p.refresh(ctx)
@@ -334,6 +340,10 @@ func (p *pass) progress(ctx context.Context, b Batch) error {
 		case now.Sub(b.TestingAt) > runLimit:
 			return p.unclear(ctx, b, "its tests did not finish")
 		}
+		if b.Errors > 0 { // read well again: the count is of passes in a row
+			b.Errors = 0
+			return p.Store.SaveBatch(ctx, p.l, b)
+		}
 		return nil
 	case gateUnclear:
 		return p.unclear(ctx, b, g.detail)
@@ -375,12 +385,45 @@ func (p *pass) rerun(ctx context.Context, b Batch, g gate, now time.Time) error 
 	return p.Store.SaveBatch(ctx, p.l, b)
 }
 
-// unclear drops a batch whose tests said neither yes nor no; the third time
-// its changes go to the owner instead of round again.
+// stuck counts a pass that ended in an error about batch b, and drops it at
+// the last one: more than one change are tried each alone, one alone goes to
+// its owner. What it may have sent to main meanwhile, settleMain finds.
+func (p *pass) stuck(ctx context.Context, b Batch, err error) error {
+	if errors.Is(err, ErrFenced) {
+		return nil
+	}
+	now, gerr := p.Store.ActiveBatch(ctx)
+	if gerr != nil || now == nil || now.ID != b.ID {
+		return gerr // it ended in spite of the error
+	}
+	b = *now
+	b.Detail = clean(err.Error(), 300)
+	if b.Errors++; b.Errors < maxErrors {
+		return p.Store.SaveBatch(ctx, p.l, b)
+	}
+	n := 0
+	return p.drop(ctx, b, "it could not be moved on: "+clean(err.Error(), 300), func(c *Change) {
+		if n++; b.Size > 1 {
+			c.Group = fmt.Sprintf("%d.%d", b.ID, n)
+			return
+		}
+		c.State, c.Kind, c.Group = NeedsOwner, KindUnclear, ""
+		c.Reason = fmt.Sprintf("The Lander met an error with it %d times in a row, so it was set aside for the others to go on.", maxErrors)
+	})
+}
+
+// unclear drops a batch whose tests said neither yes nor no. More than one
+// change are tried each alone, so one that hangs the tests costs the others
+// nothing more; one alone goes to its owner the third time.
 func (p *pass) unclear(ctx context.Context, b Batch, why string) error {
+	n := 0
 	return p.drop(ctx, b, why, func(c *Change) {
+		if n++; b.Size > 1 {
+			c.Group = fmt.Sprintf("%d.%d", b.ID, n)
+			return
+		}
 		if c.Unclear++; c.Unclear >= MaxUnclear {
-			c.State, c.Kind = NeedsOwner, KindUnclear
+			c.State, c.Kind, c.Group = NeedsOwner, KindUnclear, ""
 			c.Reason = fmt.Sprintf("Its tests gave no clear answer %d times in a row.", c.Unclear)
 		}
 	})
@@ -458,9 +501,9 @@ func (p *pass) land(ctx context.Context, b Batch, members []Change) error {
 	}
 	b.State, b.Detail = BatchTesting, "GitHub refused to move main: "+clean(moveErr.Error(), 300)
 	p.logf("batch %d: %s", b.ID, b.Detail)
-	return errors.Join(p.Store.SaveBatch(ctx, p.l, b), p.Store.AddEvent(ctx, p.l, Event{Kind: EventRefused,
+	return errors.Join(p.stuck(ctx, b, moveErr), p.Store.AddEvent(ctx, p.l, Event{Kind: EventRefused,
 		Key: fmt.Sprintf("%s:%d", EventRefused, b.ID), Tell: true, At: p.Now(), Count: 1, Detail: b.Detail,
-		Text: "A tested change is ready, but GitHub did not let the Lander land it. It keeps trying. The rule that protects the main version may not name the Lander."}))
+		Text: "A tested change is ready, but GitHub did not let the Lander land it. It tries a few times more. The rule that protects the main version may not name the Lander."}))
 }
 
 // verifyChain reads the tested commit back: its members' merges, in order,
@@ -498,8 +541,8 @@ func (p *pass) checkMembers(ctx context.Context, b Batch) (members []Change, why
 		if err != nil {
 			return nil, "", err
 		}
-		if s.end == "" {
-			if err := p.noteHolds(ctx, &c, s.holds); err != nil {
+		if s.comments != nil {
+			if c.Held, err = p.Store.NoteComments(ctx, p.l, c, *s.comments, p.Now()); err != nil {
 				return nil, "", err
 			}
 		}
@@ -521,7 +564,7 @@ type sight struct {
 	// conflict: GitHub says it does not merge into main, and so runs no tests
 	// for it: waiting for them would never end.
 	conflict bool
-	holds    []string // the /hold comments on it now
+	comments *Comments // what GitHub shows of its comments, nil for not read
 }
 
 // look reads a change's pull request. An error is "unknown": the caller waits.
@@ -536,52 +579,18 @@ func (p *pass) look(ctx context.Context, c Change) (sight, error) {
 	case pr.Merged || pr.State != "open" || pr.BaseRef != p.Cfg.Base || !connectors.SameRepo(pr.HeadRepo, p.Cfg.Repo):
 		return sight{end: Gone}, nil
 	case pr.Draft:
-		return sight{wait: "It is still a draft.", branch: pr.HeadRef, holds: c.HoldSeen}, nil
+		return sight{wait: "It is still a draft.", branch: pr.HeadRef}, nil
 	}
-	comments, err := p.GH.PRComments(ctx, c.PR)
+	cs, err := readComments(ctx, p.GH, c.PR)
 	if err != nil {
 		return sight{}, err
 	}
-	s := sight{branch: pr.HeadRef, conflict: pr.Mergeable != nil && !*pr.Mergeable}
-	for _, h := range officership.HoldComments(comments) {
-		s.holds = append(s.holds, h.Key)
-	}
-	return s, nil
+	return sight{branch: pr.HeadRef, conflict: pr.Mergeable != nil && !*pr.Mergeable, comments: &cs}, nil
 }
 
-// noteHolds takes a /hold comment as the owner's hold the first time it is
-// seen. 🔴 FROM THEN ON THE COMMENT DOES NOT MATTER: whoever can write one can
-// delete it, so taking it away lifts nothing, and the owner is told.
-func (p *pass) noteHolds(ctx context.Context, c *Change, now []string) error {
-	var seen, gone []string
-	fresh := false
-	for _, k := range now {
-		if slices.Contains(c.HoldLifted, k) {
-			continue // its owner let it go, knowing it
-		}
-		seen = append(seen, k)
-		fresh = fresh || !slices.Contains(c.HoldSeen, k)
-	}
-	for _, k := range c.HoldSeen {
-		if !slices.Contains(now, k) {
-			gone = append(gone, k)
-		}
-	}
-	if !fresh && len(gone) == 0 {
-		return nil
-	}
-	if len(gone) > 0 {
-		if err := p.Store.AddEvent(ctx, p.l, Event{Kind: EventHold, Key: fmt.Sprintf("%s:%d:%.150s", EventHold, c.PR, strings.Join(gone, ",")), Tell: true, At: p.Now(), Count: 1,
-			Text: "The comment on GitHub that put “" + clean(c.Title, 120) + "” on hold was taken away. It stays on hold: only you let it go, on the Lander's page."}); err != nil {
-			return err
-		}
-	}
-	if err := p.Store.HoldComments(ctx, p.l, c.PR, seen, fresh); err != nil {
-		return err
-	}
-	c.HoldSeen, c.Held = seen, c.Held || fresh
-	return nil
-}
+// heldWords is what a held change waits for. (Which holds, and whose, is
+// Record.Why's to say.)
+const heldWords = "It waits until you let it go on."
 
 // refresh reads every waiting change and answers the ones ready for a batch,
 // oldest first.
@@ -607,9 +616,12 @@ func (p *pass) refresh(ctx context.Context) ([]Change, error) {
 			ok = false
 		}
 		if changed(was, c) {
-			saved, err := p.Store.SaveChange(ctx, p.l, was.State, c)
-			if err != nil {
+			saved, err := p.Store.SaveChange(ctx, p.l, was.State, c, p.Now())
+			if errors.Is(err, ErrFenced) {
 				return nil, err
+			}
+			if err != nil {
+				p.logf("change %d (#%d): %v", c.ID, c.PR, err)
 			}
 			ok = ok && saved
 		}
@@ -635,11 +647,17 @@ func (p *pass) consider(ctx context.Context, c *Change) (bool, error) {
 		c.State, c.EndedAt, c.WaitingOn = s.end, now, ""
 		return false, nil
 	}
-	if err := p.noteHolds(ctx, c, s.holds); err != nil {
-		return false, err
+	if s.comments != nil {
+		if c.Held, err = p.Store.NoteComments(ctx, p.l, *c, *s.comments, now); err != nil {
+			return false, err
+		}
 	}
 	if c.State != Waiting {
 		return false, nil // the owner's turn
+	}
+	if c.Held {
+		c.WaitingOn = heldWords // nothing is spent on it meanwhile
+		return false, nil
 	}
 	if s.wait != "" {
 		c.WaitingOn = s.wait
@@ -694,10 +712,6 @@ func (p *pass) consider(ctx context.Context, c *Change) (bool, error) {
 		c.Reason = "It changes the checks that every change has to pass, so it needs your yes as well."
 		return false, nil
 	}
-	if c.Held {
-		c.WaitingOn = heldWords
-		return false, nil
-	}
 	c.WaitingOn = "It is ready, and waits for its turn."
 	return true, nil
 }
@@ -736,58 +750,92 @@ func (p *pass) silentReviewer(ctx context.Context, rs []Review, now time.Time) e
 	return nil
 }
 
-// form picks the next batch and builds it.
+// form picks the next batch and builds it. 🔴 A CHANGE THAT CANNOT BE BUILT IN
+// COSTS THE OTHERS NOTHING: it is charged with that and left out, and the rest
+// are built at once.
 func (p *pass) form(ctx context.Context, ready []Change) error {
-	pick, group := Pick(ready)
-	if len(pick) == 0 {
-		return nil
+	var errs []error
+	for {
+		pick, group := Pick(ready)
+		if len(pick) == 0 {
+			return errors.Join(errs...)
+		}
+		b, err := p.Store.NewBatch(ctx, p.l, Batch{State: BatchBuilding, Mode: p.mode, BaseSHA: p.main, Group: group, CreatedAt: p.Now()})
+		if err != nil {
+			return errors.Join(append(errs, err)...)
+		}
+		err = p.build(ctx, b, pick)
+		if err == nil {
+			p.unbuilt = 0
+			return errors.Join(errs...)
+		}
+		errs = append(errs, fmt.Errorf("build batch %d: %w", b.ID, err))
+		var u *unmerged
+		if !errors.As(err, &u) {
+			// The next pass finds it building and drops it.
+			return errors.Join(append(errs, p.notBuilt(ctx, pick, b.ID, err))...)
+		}
+		if err := errors.Join(p.drop(ctx, b, "a change could not be built in", nil), p.charge(ctx, u)); err != nil {
+			return errors.Join(append(errs, err)...)
+		}
+		ready = slices.DeleteFunc(ready, func(c Change) bool { return c.ID == u.c.ID })
 	}
-	b, err := p.Store.NewBatch(ctx, p.l, Batch{State: BatchBuilding, Mode: p.mode, BaseSHA: p.main, Group: group, CreatedAt: p.Now()})
-	if err != nil {
-		return err
-	}
-	if err := p.build(ctx, b, pick); err != nil {
-		// The next pass finds it building and drops it.
-		return errors.Join(fmt.Errorf("build batch %d: %w", b.ID, err), p.notBuilt(ctx, err))
-	}
-	p.unbuilt = 0
-	return nil
 }
 
-// unmerged is one change GitHub would not merge into a batch, for a reason
+// unmerged is one change that could not be built into a batch, for a reason
 // that is not a conflict (a permission the App lacks, say).
 type unmerged struct {
 	c   Change
 	err error
+	// wrong: GitHub's merge is not what was asked for, or cannot be checked.
+	// Trying again gives the same.
+	wrong string
 }
 
 func (u *unmerged) Error() string { return fmt.Sprintf("merge #%d: %v", u.c.PR, u.err) }
 func (u *unmerged) Unwrap() error { return u.err }
 
+// charge has one change answer for a batch it could not be built into: its
+// owner is asked at once when trying again is no use, else the third time.
+func (p *pass) charge(ctx context.Context, u *unmerged) error {
+	c := u.c
+	reason := u.wrong
+	if reason == "" {
+		if c.Unclear++; c.Unclear >= MaxUnclear {
+			reason = fmt.Sprintf("GitHub refused %d times to put it together with the main version. The Lander may lack a permission.", c.Unclear)
+		}
+	} else if s, err := p.look(ctx, c); err != nil || s.end != "" {
+		reason = "" // it is another commit by now: the next look says so
+	}
+	if reason != "" {
+		c.State, c.Kind, c.Reason, c.WaitingOn, c.Group = NeedsOwner, KindUnclear, reason, "", ""
+	}
+	_, err := p.Store.SaveChange(ctx, p.l, Waiting, c, p.Now())
+	return err
+}
+
 // maxUnbuilt is how many batches in a row may fail to be built before the
 // owner is told.
 const maxUnbuilt = 5
 
-// notBuilt keeps a batch that cannot be built from being tried for ever in
-// silence: a change GitHub will not merge goes to the owner the third time,
-// and a failure of no one change is told.
-func (p *pass) notBuilt(ctx context.Context, err error) error {
-	var u *unmerged
-	if errors.As(err, &u) {
-		c := u.c
-		if c.Unclear++; c.Unclear >= MaxUnclear {
-			c.State, c.Kind, c.WaitingOn = NeedsOwner, KindUnclear, ""
-			c.Reason = fmt.Sprintf("GitHub refused %d times to put it together with the main version. The Lander may lack a permission.", c.Unclear)
+// notBuilt is about a failure of no one change in sight: the changes are tried
+// each alone from here, so one that is behind it is found, and the owner is
+// told when it goes on.
+func (p *pass) notBuilt(ctx context.Context, pick []Change, batch int64, err error) error {
+	var errs []error
+	if len(pick) > 1 {
+		for i, c := range pick {
+			c.Group = fmt.Sprintf("%d.%d", batch, i+1)
+			_, serr := p.Store.SaveChange(ctx, p.l, Waiting, c, p.Now())
+			errs = append(errs, serr)
 		}
-		_, serr := p.Store.SaveChange(ctx, p.l, Waiting, c)
-		return serr
 	}
-	if p.unbuilt++; p.unbuilt < maxUnbuilt {
-		return nil
+	if p.unbuilt++; p.unbuilt >= maxUnbuilt {
+		now := p.Now()
+		errs = append(errs, p.Store.AddEvent(ctx, p.l, Event{Kind: EventRefused, Key: EventRefused + ":build:" + now.UTC().Format("2006-01-02"), Tell: true, At: now, Count: 1,
+			Detail: clean(err.Error(), 300), Text: "The Lander has changes that are ready, and could not put them together for testing. Nothing was landed, and it keeps trying. It may lack a permission, or someone changed its work on GitHub."}))
 	}
-	now := p.Now()
-	return p.Store.AddEvent(ctx, p.l, Event{Kind: EventRefused, Key: EventRefused + ":build:" + now.UTC().Format("2006-01-02"), Tell: true, At: now, Count: 1,
-		Detail: clean(err.Error(), 300), Text: "The Lander has changes that are ready, and could not put them together for testing. Nothing was landed, and it keeps trying. It may lack a permission, or someone changed its work on GitHub."})
+	return errors.Join(errs...)
 }
 
 // Pick is the next batch among the ready changes, oldest first: the halves of
@@ -830,6 +878,7 @@ func (p *pass) build(ctx context.Context, b Batch, pick []Change) error {
 	}
 	tip := b.BaseSHA
 	var in []Change
+	var files map[string]string // tip's, once read
 	for _, c := range pick {
 		// "<title> (#N)" is what the squash merges before it read like, and
 		// what the release notes look for.
@@ -840,23 +889,28 @@ func (p *pass) build(ctx context.Context, b Batch, pick []Change) error {
 				continue // it conflicts with a change before it: its turn is next
 			}
 			conflicts(&c, p.Now())
-			if _, err := p.Store.SaveChange(ctx, p.l, Waiting, c); err != nil {
+			if _, err := p.Store.SaveChange(ctx, p.l, Waiting, c, p.Now()); err != nil {
 				return err
 			}
 			continue
 		}
 		if err != nil {
-			return &unmerged{c, err}
+			return &unmerged{c: c, err: err}
 		}
 		d, err := p.GH.CommitDetail(ctx, sha)
 		if err != nil {
-			return err
+			return &unmerged{c: c, err: err}
 		}
 		if !slices.Equal(d.Parents, []string{tip, c.HeadSHA}) {
-			return fmt.Errorf("GitHub's merge of #%d is not of the two commits asked for", c.PR)
+			return &unmerged{c, fmt.Errorf("GitHub's merge of #%d is not of the two commits asked for", c.PR),
+				"When it was put together with the main version, the result was not what the Lander asked for. Someone may have changed its work on GitHub."}
 		}
-		if err := p.onlyItsFiles(ctx, c, tip, sha); err != nil {
-			return fmt.Errorf("#%d: %w", c.PR, err)
+		if files, err = p.onlyItsFiles(ctx, c, tip, sha, files); err != nil {
+			u := &unmerged{c: c, err: err}
+			if w := (*wrongTree)(nil); errors.As(err, &w) {
+				u.wrong = "Putting it together with the main version changed files it does not touch, or more than the Lander can check. Merge the main version into it, and ask again."
+			}
+			return u
 		}
 		tip, c.MergeSHA, c.Pos = sha, sha, len(in)+1
 		in = append(in, c)
@@ -865,6 +919,9 @@ func (p *pass) build(ctx context.Context, b Batch, pick []Change) error {
 		return p.drop(ctx, b, "no change could be merged", nil)
 	}
 	if err := p.GH.CreateRef(ctx, "refs/heads/"+b.BatchBranch(), tip); err != nil {
+		if len(in) == 1 { // GitHub may refuse the branch for what is in it
+			return &unmerged{c: in[0], err: err}
+		}
 		return err
 	}
 	b.State, b.HeadSHA, b.Size, b.TestingAt = BatchTesting, tip, len(in), p.Now()
@@ -879,28 +936,87 @@ func (p *pass) build(ctx context.Context, b Batch, pick []Change) error {
 	return nil
 }
 
+// wrongTree is a merge that changes what its pull request does not.
+type wrongTree struct{ why string }
+
+func (w *wrongTree) Error() string { return w.why }
+
 // onlyItsFiles refuses a merge that changes a file its pull request does not:
 // right parents do not say what is in the tree. (What is IN those files is what
-// CI tests, and main gets that very tree.)
-func (p *pass) onlyItsFiles(ctx context.Context, c Change, tip, merge string) error {
+// CI tests, and main gets that very tree.) before is tip's files when known;
+// it answers the merge's.
+//
+// A file that main, or a change before it in the batch, moved since the pull
+// request was made is followed: git puts the pull request's edit where the file
+// is now. That is taken only when the file the pull request edits is gone, and
+// the merge makes exactly its edit there.
+func (p *pass) onlyItsFiles(ctx context.Context, c Change, tip, merge string, before map[string]string) (map[string]string, error) {
 	files, err := p.GH.PRFiles(ctx, c.PR)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	if before == nil {
+		if before, err = p.GH.Tree(ctx, tip); err != nil {
+			return nil, err
+		}
+	}
+	after, err := p.GH.Tree(ctx, merge)
+	if err != nil {
+		return nil, err
 	}
 	its := map[string]bool{}
 	for _, f := range files {
 		its[f.Path], its[f.Previous] = true, true
 	}
-	cmp, err := p.GH.Compare(ctx, tip, merge)
-	if err != nil {
-		return err
-	}
-	for _, f := range cmp.Files {
-		if !its[f.Path] || (f.Previous != "" && !its[f.Previous]) {
-			return fmt.Errorf("the merge changes %s, which the pull request does not", clean(f.Path, 200))
+	var other []string
+	for f, now := range after {
+		if before[f] != now && !its[f] {
+			other = append(other, f)
 		}
 	}
-	return nil
+	for f := range before {
+		if _, there := after[f]; !there && !its[f] {
+			other = append(other, f)
+		}
+	}
+	if len(other) == 0 {
+		return after, nil
+	}
+	slices.Sort(other)
+	cmp, err := p.GH.Compare(ctx, tip, merge)
+	if err != nil {
+		return nil, errors.Join(&wrongTree{fmt.Sprintf("the merge changes %s, and what it does there cannot be read", clean(other[0], 200))}, err)
+	}
+	files = slices.Clone(files) // each is taken out once followed
+	did := map[string]string{}
+	for _, f := range cmp.Files {
+		if f.Status == "modified" {
+			did[f.Path] = edits(f.Patch)
+		}
+	}
+	for _, o := range other {
+		i := slices.IndexFunc(files, func(f officership.File) bool {
+			_, was := before[f.Path]
+			_, is := after[f.Path]
+			return f.Status == "modified" && !was && !is && did[o] != "" && edits(f.Patch) == did[o]
+		})
+		if i < 0 {
+			return nil, &wrongTree{fmt.Sprintf("the merge changes %s, which the pull request does not", clean(o, 200))}
+		}
+		files = slices.Delete(files, i, i+1) // one edit, one place
+	}
+	return after, nil
+}
+
+// edits is the lines a patch adds and removes, without where.
+func edits(patch string) string {
+	var b strings.Builder
+	for l := range strings.SplitSeq(patch, "\n") {
+		if strings.HasPrefix(l, "+") || strings.HasPrefix(l, "-") {
+			b.WriteString(l + "\n")
+		}
+	}
+	return b.String()
 }
 
 // clean deletes ended batches' branches and stops their runs. Best effort,

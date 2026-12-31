@@ -86,7 +86,7 @@ func (g Git) Prepare(ctx context.Context, c landverdict.Claim) (dir string, err 
 			dir = ""
 		}
 	}()
-	if err := g.shown(ctx, clone, base, c.HeadSHA, dir); err != nil {
+	if err := g.shown(ctx, clone, base, c.HeadSHA, dir, c.OwnerSaw); err != nil {
 		return dir, err
 	}
 	if err := os.WriteFile(filepath.Join(dir, schemaFile), []byte(landverdict.Schema), 0o600); err != nil {

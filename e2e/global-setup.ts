@@ -2,7 +2,8 @@
 // shared server, and saves a signed-in browser state. Returns the teardown.
 import { chromium, FullConfig } from '@playwright/test';
 import fs from 'node:fs';
-import { authState, baseURL, dsn, port, requireFull, stateDir, versionA, versionB, versionC, versionTerm } from './lib/env';
+import { authState, baseURL, dsn, port, stateDir, versionA, versionB, versionC, versionTerm } from './lib/env';
+import { requireFull } from './lib/require-full';
 import { buildServer, expectSignInBudget, goRun, startServer } from './lib/server';
 import { signIn } from './lib/signin';
 

@@ -84,6 +84,14 @@ type landerRuntime struct {
 	kick chan struct{}
 }
 
+// kickNow asks for a pass now, so that its owner is told at once.
+func (l *landerRuntime) kickNow() {
+	select {
+	case l.kick <- struct{}{}:
+	default: // one is asked for already
+	}
+}
+
 // EnableLander turns the Lander on over store.
 func (s *Server) EnableLander(cfg LanderConfig, store *lander.PG) error {
 	if len(cfg.ReviewKey) < 32 {
@@ -283,6 +291,7 @@ type landerChange struct {
 	Check     string         `json:"failed_check,omitempty"`
 	CheckURL  string         `json:"failed_check_url,omitempty"`
 	Held      bool           `json:"held"`
+	HeldFor   []string       `json:"held_because,omitempty"`
 	Alone     bool           `json:"lands_alone"`
 	Checks    []string       `json:"changes_the_checks,omitempty"`
 	Round     int            `json:"review_round"`
@@ -292,11 +301,18 @@ type landerChange struct {
 	Reviews   []landerReview `json:"reviews"`
 }
 
-func landerChangeOf(c lander.Change, rs []lander.Review) landerChange {
+func landerChangeOf(c lander.Change, rs []lander.Review, held []lander.Record) landerChange {
 	out := landerChange{PR: c.PR, SHA: c.HeadSHA, Title: c.Title, State: string(c.State), WaitingOn: c.WaitingOn, Reason: c.Reason, Check: c.CheckName, CheckURL: c.CheckURL,
 		Held: c.Held, Alone: c.Core, Checks: c.GateFiles, Round: c.Round, AskedBy: c.AskedBy, AskedAt: c.AskedAt, Reviews: []landerReview{}}
 	if !c.EndedAt.IsZero() {
 		out.EndedAt = &c.EndedAt
+	}
+	if c.Held {
+		for _, r := range held {
+			if _, ok := r.Reach(c.PR); ok {
+				out.HeldFor = append(out.HeldFor, r.Why(c.PR))
+			}
+		}
 	}
 	for _, r := range rs {
 		if r.ChangeID != c.ID {
@@ -323,6 +339,8 @@ type landerView struct {
 	live   []lander.Change
 	recent []lander.Change
 	batch  *lander.Batch
+	// held is every open hold and refusal of the owner's.
+	held []lander.Record
 }
 
 func (s *Server) landerView(ctx context.Context) (landerView, error) {
@@ -351,12 +369,16 @@ func (s *Server) landerView(ctx context.Context) (landerView, error) {
 	if err != nil {
 		return landerView{}, err
 	}
-	v := landerView{Mode: st.Mode(rt.cfg.Mode), Repo: rt.cfg.Repo, Rule: st.RuleWhy, Queue: []landerChange{}, Ended: []landerChange{}, state: st, live: live, recent: recent, batch: batch}
+	held, err := rt.store.Records(ctx)
+	if err != nil {
+		return landerView{}, err
+	}
+	v := landerView{held: held, Mode: st.Mode(rt.cfg.Mode), Repo: rt.cfg.Repo, Rule: st.RuleWhy, Queue: []landerChange{}, Ended: []landerChange{}, state: st, live: live, recent: recent, batch: batch}
 	for _, c := range live {
-		v.Queue = append(v.Queue, landerChangeOf(c, rs))
+		v.Queue = append(v.Queue, landerChangeOf(c, rs, held))
 	}
 	for _, c := range recent {
-		v.Ended = append(v.Ended, landerChangeOf(c, rs))
+		v.Ended = append(v.Ended, landerChangeOf(c, rs, held))
 	}
 	return v, nil
 }
@@ -375,7 +397,8 @@ func (s *Server) askLander(ctx context.Context, r lander.Request) (landerChange,
 	if created {
 		s.logger.Printf("lander: #%d at %.12s asked for by %s", c.PR, c.HeadSHA, c.AskedBy)
 	}
-	return landerChangeOf(c, nil), created, nil
+	held, err := rt.store.Records(ctx)
+	return landerChangeOf(c, nil, held), created, err
 }
 
 // landerErr is an error as a caller reads it, and its status.
@@ -446,7 +469,11 @@ func (s *Server) landerLatest(ctx context.Context, pr int) (lander.Change, lande
 		return c, landerChange{}, err
 	}
 	rs, err := s.lander.store.Reviews(ctx, []int64{c.ID})
-	return c, landerChangeOf(c, rs), err
+	if err != nil {
+		return c, landerChange{}, err
+	}
+	held, err := s.lander.store.Records(ctx)
+	return c, landerChangeOf(c, rs, held), err
 }
 
 func landerPR(r *http.Request) int {
@@ -489,7 +516,7 @@ func (s *Server) handleLanderAsk(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleLanderHold(w http.ResponseWriter, r *http.Request) {
 	c, _, err := s.landerLatest(r.Context(), landerPR(r))
 	if err == nil {
-		err = s.lander.store.Hold(r.Context(), c.ID, true)
+		err = s.lander.store.Hold(r.Context(), c.ID, lander.ByToken, s.lander.now())
 	}
 	if err != nil {
 		s.answerLanderErr(w, "hold a change", err)
@@ -505,10 +532,7 @@ func (s *Server) handleLanderStop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logger.Printf("lander: STOPPED through the API")
-	select {
-	case s.lander.kick <- struct{}{}: // its owner is told now
-	default: // a pass is asked for already
-	}
+	s.lander.kickNow()
 	s.writeJSON(w, http.StatusOK, map[string]any{"mode": lander.ModeOff})
 }
 

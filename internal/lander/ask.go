@@ -87,7 +87,10 @@ func Prepare(ctx context.Context, cfg Config, gh GitHub, r Request, now time.Tim
 	if c.Title == "" {
 		c.Title = fmt.Sprintf("Change %d", r.PR)
 	}
-	c.Commits, c.Diff, c.Branch = shas, diffKey(files), clean(pr.HeadRef, 300)
+	c.Tokens, c.Paths = tokensOf(shas, diffKey(files), clean(pr.HeadRef, 300)), pathsOf(files)
+	if c.Comments, err = readComments(ctx, gh, r.PR); err != nil {
+		return Change{}, fmt.Errorf("read the comments of #%d: %w", r.PR, err)
+	}
 	c.GateFiles = officership.SensitiveFiles(cfg.GatePaths, files)
 	c.Core = len(c.GateFiles) > 0 || len(officership.SensitiveFiles(cfg.CorePaths, files)) > 0
 	for _, f := range files {
@@ -97,16 +100,59 @@ func Prepare(ctx context.Context, cfg Config, gh GitHub, r Request, now time.Tim
 	return c, nil
 }
 
-// diffKey names a whole diff by its content, "" for one GitHub does not show
-// all of: the same change under other commits (a rebase, a new branch) has the
-// same key.
+// readComments is what GitHub shows of pull request n's comments. 🔴 THE
+// DELETIONS ARE READ FIRST: a comment deleted between the two is then missing
+// from the second and told by the next look, never missed.
+func readComments(ctx context.Context, gh GitHub, n int) (Comments, error) {
+	gone, err := gh.DeletedComments(ctx, n)
+	if err != nil {
+		return Comments{}, err
+	}
+	all, err := gh.PRComments(ctx, n)
+	if err != nil {
+		return Comments{}, err
+	}
+	var cs Comments
+	for _, c := range all {
+		cs.Keys = append(cs.Keys, c.Key)
+	}
+	for _, c := range officership.HoldComments(all) {
+		cs.Marks = append(cs.Marks, Mark{Key: c.Key, By: ByComment})
+	}
+	for _, id := range gone {
+		cs.Marks = append(cs.Marks, Mark{Key: "deleted/" + id, By: ByDeleted})
+	}
+	return cs, nil
+}
+
+// pathsOf is every file a change touches, a moved one under both names.
+func pathsOf(files []officership.File) []string {
+	var out []string
+	for _, f := range files {
+		out = append(out, f.Path)
+		if f.Previous != "" {
+			out = append(out, f.Previous)
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// diffKey names a whole diff by its content: the same change under other
+// commits (a rebase, a new branch) has the same key. A file GitHub shows no
+// diff of (a binary, a very long one) counts by its content's id, so one such
+// file does not take the whole key away; "" only when there is no such id.
 func diffKey(files []officership.File) string {
 	var lines []string
 	for _, f := range files {
-		if f.Patch == "" {
-			return ""
+		what := f.Patch
+		if what == "" {
+			if f.SHA == "" {
+				return ""
+			}
+			what = "content " + f.SHA
 		}
-		lines = append(lines, fmt.Sprintf("%q %q %q %q", f.Status, f.Previous, f.Path, f.Patch))
+		lines = append(lines, fmt.Sprintf("%q %q %q %q", f.Status, f.Previous, f.Path, what))
 	}
 	if len(lines) == 0 {
 		return ""

@@ -120,18 +120,19 @@ func (s *PG) Lead(ctx context.Context, holder string, now time.Time, ttl time.Du
 	return st, Lead{Holder: holder, Epoch: st.Epoch, Until: now.Add(ttl)}, ok, err
 }
 
-const changeCols = `id, pr, head_sha, title, asked_by, ask_host, ask_session, state, kind, reason, check_name, check_url, waiting_on,
-	held, core, gate_files, gate_allowed, has_tests, files, blocked, round, owner_allowed, unclear, coalesce(batch_id, 0), pos, half_of, merge_sha, reverts_prs, reverts_shas,
-	told, asked_at, ended_at,
-	coalesce((SELECT s.hold_seen FROM lander_standing s WHERE s.owner_id = lander_changes.owner_id AND s.pr = lander_changes.pr), '{}'),
-	coalesce((SELECT s.hold_lifted FROM lander_standing s WHERE s.owner_id = lander_changes.owner_id AND s.pr = lander_changes.pr), '{}')`
+// blocked is blockedSQL of the row being read or written.
+var blocked = blockedSQL("lander_changes")
+
+var changeCols = `id, pr, head_sha, title, asked_by, ask_host, ask_session, state, kind, reason, check_name, check_url, waiting_on,
+	` + blocked + ` AS held, core, gate_files, gate_allowed, unseen_allowed, has_tests, files, blocked, round, owner_allowed, unclear, coalesce(batch_id, 0), pos, half_of, merge_sha, reverts_prs, reverts_shas,
+	told, asked_at, ended_at`
 
 func scanChange(row pgx.CollectableRow) (Change, error) {
 	var c Change
 	var ended *time.Time
 	err := row.Scan(&c.ID, &c.PR, &c.HeadSHA, &c.Title, &c.AskedBy, &c.AskHost, &c.AskSession, &c.State, &c.Kind, &c.Reason, &c.CheckName, &c.CheckURL,
-		&c.WaitingOn, &c.Held, &c.Core, &c.GateFiles, &c.GateAllowed, &c.HasTests, &c.Files, &c.Blocked, &c.Round, &c.OwnerAllowed, &c.Unclear, &c.BatchID, &c.Pos, &c.Group, &c.MergeSHA,
-		&c.RevertsPRs, &c.RevertsSHAs, &c.Told, &c.AskedAt, &ended, &c.HoldSeen, &c.HoldLifted)
+		&c.WaitingOn, &c.Held, &c.Core, &c.GateFiles, &c.GateAllowed, &c.UnseenAllowed, &c.HasTests, &c.Files, &c.Blocked, &c.Round, &c.OwnerAllowed, &c.Unclear, &c.BatchID, &c.Pos, &c.Group, &c.MergeSHA,
+		&c.RevertsPRs, &c.RevertsSHAs, &c.Told, &c.AskedAt, &ended)
 	c.EndedAt = at(ended)
 	return c, err
 }
@@ -161,23 +162,28 @@ func (s *PG) Untold(ctx context.Context) ([]Change, error) {
 }
 
 // saveChange writes c's engine-owned fields if it is still in state from.
-// 🔴 held, owner_allowed and what the asker said are never the engine's.
+// 🔴 owner_allowed and what the asker said are never the engine's.
 //
-// A block counts against the pull request (lander_standing.rounds), once per
-// change, so asking again cannot start the count over.
-func saveChange(ctx context.Context, tx pgx.Tx, from ChangeState, batch int64, c Change) (bool, error) {
+// A review that blocks it is a record (records.go), once per change, so asking
+// again cannot start the count over; landing ends the count.
+func saveChange(ctx context.Context, tx pgx.Tx, from ChangeState, batch int64, c Change, now time.Time) (bool, error) {
 	if c.Blocked {
-		if _, err := tx.Exec(ctx, `UPDATE lander_standing s SET rounds = rounds + 1 FROM lander_changes c
-			WHERE c.id = $1 AND c.state = $2 AND NOT c.blocked AND s.pr = c.pr AND s.owner_id = c.owner_id`, c.ID, from); err != nil {
+		var fresh bool
+		if err := tx.QueryRow(ctx, `SELECT count(*) > 0 FROM lander_changes WHERE id = $1 AND state = $2 AND NOT blocked`, c.ID, from).Scan(&fresh); err != nil {
+			return false, err
+		}
+		if fresh {
+			if err := record(ctx, tx, RecordReview, c.PR, c.Title, ByReviewers, "", now); err != nil {
+				return false, err
+			}
+		}
+	}
+	if c.State == Landed {
+		if _, err := tx.Exec(ctx, `UPDATE lander_records SET cleared_at = $2 WHERE pr = $1 AND kind = 'review' AND cleared_at IS NULL`, c.PR, now); err != nil {
 			return false, err
 		}
 	}
-	if c.State == Landed { // both reviewers approved it: the count is over
-		if _, err := tx.Exec(ctx, `UPDATE lander_standing SET rounds = 0 WHERE pr = $1`, c.PR); err != nil {
-			return false, err
-		}
-	}
-	tag, err := tx.Exec(ctx, `UPDATE lander_changes SET state = $3, kind = $4, reason = $5, check_name = $6, check_url = $7, waiting_on = $8,
+	tag, err := tx.Exec(ctx, `UPDATE lander_changes SET state = $3, kind = $4, reason = left($5, 1000), check_name = left($6, 300), check_url = left($7, 500), waiting_on = left($8, 500),
 			blocked = $9, unclear = $10, half_of = $11, merge_sha = $12, ended_at = $13,
 			told = CASE WHEN state = $3 THEN told ELSE '' END
 		WHERE id = $1 AND state = $2 AND ($14::bigint = 0 OR batch_id = $14)`,
@@ -186,9 +192,9 @@ func saveChange(ctx context.Context, tx pgx.Tx, from ChangeState, batch int64, c
 }
 
 // SaveChange implements Store.
-func (s *PG) SaveChange(ctx context.Context, l Lead, from ChangeState, c Change) (ok bool, err error) {
+func (s *PG) SaveChange(ctx context.Context, l Lead, from ChangeState, c Change, now time.Time) (ok bool, err error) {
 	err = s.led(ctx, l, func(tx pgx.Tx) error {
-		ok, err = saveChange(ctx, tx, from, 0, c)
+		ok, err = saveChange(ctx, tx, from, 0, c, now)
 		return err
 	})
 	return ok, err
@@ -202,12 +208,12 @@ func (s *PG) SetTold(ctx context.Context, l Lead, id int64, outcome string) erro
 	})
 }
 
-const batchCols = `id, state, mode, base_sha, head_sha, size, half_of, run_id, run_url, rerun_at, rerun_asked, suspects, flaky, detail, cleaned, created_at, testing_at, move_sent_at, ended_at`
+const batchCols = `id, state, mode, base_sha, head_sha, size, half_of, run_id, run_url, rerun_at, rerun_asked, errors, suspects, flaky, detail, cleaned, created_at, testing_at, move_sent_at, ended_at`
 
 func scanBatch(row pgx.CollectableRow) (Batch, error) {
 	var b Batch
 	var rerun, testing, sent, ended *time.Time
-	err := row.Scan(&b.ID, &b.State, &b.Mode, &b.BaseSHA, &b.HeadSHA, &b.Size, &b.Group, &b.RunID, &b.RunURL, &rerun, &b.RerunAsked, &b.Suspects, &b.Flaky, &b.Detail,
+	err := row.Scan(&b.ID, &b.State, &b.Mode, &b.BaseSHA, &b.HeadSHA, &b.Size, &b.Group, &b.RunID, &b.RunURL, &rerun, &b.RerunAsked, &b.Errors, &b.Suspects, &b.Flaky, &b.Detail,
 		&b.Cleaned, &b.CreatedAt, &testing, &sent, &ended)
 	b.RerunAt, b.TestingAt, b.MoveSentAt, b.EndedAt = at(rerun), at(testing), at(sent), at(ended)
 	return b, err
@@ -260,10 +266,10 @@ func saveBatch(ctx context.Context, tx pgx.Tx, b Batch) error {
 	if b.Flaky == nil {
 		b.Flaky = []string{}
 	}
-	tag, err := tx.Exec(ctx, `UPDATE lander_batches SET state = $2, head_sha = $3, size = $4, run_id = $5, run_url = $6, rerun_at = $7, suspects = $8,
-			flaky = $9, detail = left($10, 2000), cleaned = $11, testing_at = $12, ended_at = $13, rerun_asked = $14
+	tag, err := tx.Exec(ctx, `UPDATE lander_batches SET state = $2, head_sha = $3, size = $4, run_id = $5, run_url = left($6, 500), rerun_at = $7, suspects = $8,
+			flaky = $9, detail = left($10, 2000), cleaned = $11, testing_at = $12, ended_at = $13, rerun_asked = $14, errors = $15
 		WHERE id = $1`, b.ID, b.State, b.HeadSHA, b.Size, b.RunID, b.RunURL, orNull(b.RerunAt), b.Suspects, b.Flaky, b.Detail, b.Cleaned,
-		orNull(b.TestingAt), orNull(b.EndedAt), b.RerunAsked)
+		orNull(b.TestingAt), orNull(b.EndedAt), b.RerunAsked, b.Errors)
 	if err == nil && tag.RowsAffected() != 1 {
 		return ErrNotFound
 	}
@@ -286,7 +292,7 @@ func (s *PG) BeginTesting(ctx context.Context, l Lead, b Batch, members []Change
 		}
 		for i, c := range members {
 			tag, err := tx.Exec(ctx, `UPDATE lander_changes SET state = 'in_batch', batch_id = $2, pos = $3, merge_sha = $4, waiting_on = ''
-				WHERE id = $1 AND state = 'waiting' AND NOT held`, c.ID, b.ID, i+1, c.MergeSHA)
+				WHERE id = $1 AND state = 'waiting' AND NOT `+blocked, c.ID, b.ID, i+1, c.MergeSHA)
 			if err != nil {
 				return err
 			}
@@ -319,7 +325,7 @@ func (s *PG) BeginLanding(ctx context.Context, l Lead, b Batch, configured Mode)
 			return errNo
 		}
 		var n int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM lander_changes WHERE batch_id = $1 AND state = 'in_batch' AND NOT held`, b.ID).Scan(&n); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM lander_changes WHERE batch_id = $1 AND state = 'in_batch' AND NOT `+blocked, b.ID).Scan(&n); err != nil {
 			return err
 		}
 		if n == 0 || n != b.Size {
@@ -346,7 +352,7 @@ func (s *PG) EndBatch(ctx context.Context, l Lead, b Batch, members []Change, ma
 		}
 		for _, c := range members {
 			// One its asker or owner ended meanwhile stays as they left it.
-			if _, err := saveChange(ctx, tx, InBatch, b.ID, c); err != nil {
+			if _, err := saveChange(ctx, tx, InBatch, b.ID, c, b.EndedAt); err != nil {
 				return err
 			}
 		}
@@ -463,11 +469,8 @@ func (s *PG) SetPublished(ctx context.Context, l Lead, page int64, week time.Tim
 // commit is answered as it is, created false; one for an earlier commit of the
 // same pull request ends as moved. ErrTooLate while that one is being landed.
 //
-// 🔴 WHAT THE OWNER SAID HOLDS FOR THE WORK, NOT FOR ONE REQUEST: a hold, a
-// refusal and the count of blocked reviews are carried in from this pull
-// request's standing and from every other one that is the same work (linked).
-// Only the owner's page clears them, so pushing, asking again and opening the
-// same commits under another number change nothing.
+// 🔴 WHAT THE OWNER SAID HOLDS FOR THE WORK, NOT FOR ONE REQUEST (records.go):
+// pushing, asking again and another number change nothing.
 func (s *PG) Ask(ctx context.Context, c Change) (out Change, created bool, err error) {
 	err = s.locked(ctx, func(tx pgx.Tx) error {
 		cur, err := changes(ctx, tx, `pr = $1 AND `+liveStates, c.PR)
@@ -486,32 +489,13 @@ func (s *PG) Ask(ctx context.Context, c Change) (out Change, created bool, err e
 				return err
 			}
 		}
-		if len(c.Commits) == 0 {
-			c.Commits = []string{c.HeadSHA}
+		if c.Tokens == nil {
+			c.Tokens = []string{}
 		}
-		var refused bool
-		var rounds int
-		if err := tx.QueryRow(ctx, `WITH mine AS (
-				SELECT coalesce(bool_or(held), false) AS held, coalesce(bool_or(refused), false) AS refused, coalesce(max(rounds), 0) AS rounds
-				FROM lander_standing WHERE pr = $1 OR commits && $2::text[] OR ($3::text <> '' AND $3 = ANY(diffs)) OR ($4::text <> '' AND branch = $4))
-			INSERT INTO lander_standing AS s (pr, commits, diffs, branch, held, refused, rounds)
-			SELECT $1, $2::text[], CASE WHEN $3 = '' THEN '{}'::text[] ELSE ARRAY[$3] END, $4, held, refused, rounds FROM mine
-			ON CONFLICT (owner_id, pr) DO UPDATE SET held = EXCLUDED.held, refused = EXCLUDED.refused, rounds = EXCLUDED.rounds, branch = EXCLUDED.branch,
-				commits = ARRAY(SELECT DISTINCT unnest(s.commits || EXCLUDED.commits)), diffs = ARRAY(SELECT DISTINCT unnest(s.diffs || EXCLUDED.diffs))
-			RETURNING s.held, s.refused, s.rounds`, c.PR, c.Commits, c.Diff, c.Branch).Scan(&c.Held, &refused, &rounds); err != nil {
-			return err
+		if c.Paths == nil {
+			c.Paths = []string{}
 		}
-		c.Round, c.State = rounds+1, Waiting
-		switch {
-		case refused:
-			c.State, c.Kind, c.WaitingOn = NeedsOwner, KindOwner, ""
-			c.Reason = "You turned this down before, and it was asked for again."
-		case rounds >= MaxRounds:
-			c.State, c.Kind, c.WaitingOn = NeedsOwner, KindReview, ""
-			c.Reason = "Reviewers found problems in it twice already, so it is not reviewed again on its own."
-		case c.Held:
-			c.WaitingOn = heldWords
-		}
+		c.State = Waiting
 		if c.GateFiles == nil {
 			c.GateFiles = []string{}
 		}
@@ -523,59 +507,39 @@ func (s *PG) Ask(ctx context.Context, c Change) (out Change, created bool, err e
 		}
 		var id int64
 		if err := tx.QueryRow(ctx, `INSERT INTO lander_changes (pr, head_sha, title, asked_by, ask_host, ask_session, state, kind, reason, waiting_on, core,
-				has_tests, files, round, reverts_prs, reverts_shas, asked_at, held, gate_files)
-			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19) RETURNING id`,
-			c.PR, c.HeadSHA, c.Title, c.AskedBy, c.AskHost, c.AskSession, c.State, c.Kind, c.Reason, c.WaitingOn, c.Core, c.HasTests, c.Files, c.Round,
-			c.RevertsPRs, c.RevertsSHAs, c.AskedAt, c.Held, c.GateFiles).Scan(&id); err != nil {
+				has_tests, files, reverts_prs, reverts_shas, asked_at, gate_files, tokens, paths)
+			VALUES ($1, $2, $3, $4, $5, $6, 'waiting', '', '', $7, $8, $9, $10, $11, $12, $13, $14, $15, $16) RETURNING id`,
+			c.PR, c.HeadSHA, c.Title, c.AskedBy, c.AskHost, c.AskSession, c.WaitingOn, c.Core, c.HasTests, c.Files,
+			c.RevertsPRs, c.RevertsSHAs, c.AskedAt, c.GateFiles, c.Tokens, c.Paths).Scan(&id); err != nil {
 			return err
 		}
-		c.ID, out, created = id, c, true
+		if err := reach(ctx, tx, id, c.AskedAt); err != nil {
+			return err
+		}
+		if err := comments(ctx, tx, c.PR, c.Title, c.Comments, c.AskedAt); err != nil {
+			return err
+		}
+		n, err := rounds(ctx, tx, c.PR)
+		if err != nil {
+			return err
+		}
+		if n >= MaxRounds {
+			c.State, c.Kind, c.WaitingOn = NeedsOwner, KindReview, ""
+			c.Reason = "Reviewers found problems in it twice already, so it is not reviewed again on its own."
+		}
+		if _, err := tx.Exec(ctx, `UPDATE lander_changes SET state = $2, kind = $3, reason = $4, round = $5,
+				waiting_on = CASE WHEN $2 <> 'waiting' THEN '' WHEN `+blocked+` THEN $6 ELSE waiting_on END WHERE id = $1`,
+			id, c.State, c.Kind, c.Reason, n+1, heldWords); err != nil {
+			return err
+		}
+		cs, err := changes(ctx, tx, `id = $1`, id)
+		if err != nil {
+			return err
+		}
+		out, created = cs[0], true
 		return nil
 	})
 	return out, created, err
-}
-
-// heldWords is what a held change waits for.
-const heldWords = "It is on hold until you let it go."
-
-// linked is every pull request that is the same work as pr: it shares a
-// commit, a whole diff or a branch name with it. pr itself is one.
-func linked(ctx context.Context, tx pgx.Tx, pr int) ([]int, error) {
-	rows, err := tx.Query(ctx, `SELECT DISTINCT o.pr FROM lander_standing o, lander_standing m
-		WHERE m.pr = $1 AND (o.pr = m.pr OR o.commits && m.commits OR o.diffs && m.diffs OR (m.branch <> '' AND o.branch = m.branch))`, pr)
-	if err != nil {
-		return nil, err
-	}
-	return pgx.CollectRows(rows, pgx.RowTo[int])
-}
-
-// hold holds pull request pr and the same work under other numbers. One of
-// those that is being landed at this moment is marked too: it lands, or, when
-// GitHub refuses the move, is held.
-func hold(ctx context.Context, tx pgx.Tx, pr int) error {
-	if _, err := tx.Exec(ctx, `UPDATE lander_standing SET held = true WHERE pr = $1`, pr); err != nil {
-		return err
-	}
-	prs, err := linked(ctx, tx, pr)
-	if err != nil {
-		return err
-	}
-	_, err = tx.Exec(ctx, `UPDATE lander_changes SET held = true, waiting_on = CASE WHEN state = 'waiting' THEN $2 ELSE waiting_on END
-		WHERE pr = ANY($1) AND `+liveStates, prs, heldWords)
-	return err
-}
-
-// HoldComments implements Store.
-func (s *PG) HoldComments(ctx context.Context, l Lead, pr int, seen []string, fresh bool) error {
-	if seen == nil {
-		seen = []string{}
-	}
-	return s.led(ctx, l, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `UPDATE lander_standing SET hold_seen = $2 WHERE pr = $1`, pr, seen); err != nil || !fresh {
-			return err
-		}
-		return hold(ctx, tx, pr)
-	})
 }
 
 // notLanding refuses an action on a change whose batch is being landed. The
@@ -625,36 +589,6 @@ func one(ctx context.Context, tx pgx.Tx, id int64) (Change, error) {
 	return cs[0], nil
 }
 
-// Hold puts change id on hold, or lifts it, for the pull request and the same
-// work under other numbers. ErrTooLate while it is being landed. A lift also
-// answers the /hold comments seen so far: they do not hold it again.
-func (s *PG) Hold(ctx context.Context, id int64, held bool) error {
-	return s.locked(ctx, func(tx pgx.Tx) error {
-		c, err := one(ctx, tx, id)
-		if err != nil {
-			return err
-		}
-		if held {
-			if err := notLanding(ctx, tx, c); err != nil {
-				return err
-			}
-			return hold(ctx, tx, c.PR)
-		}
-		prs, err := linked(ctx, tx, c.PR)
-		if err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, `UPDATE lander_standing SET held = false, hold_seen = '{}',
-			hold_lifted = ARRAY(SELECT DISTINCT unnest(hold_lifted || hold_seen)) WHERE pr = ANY($1)`, prs); err != nil {
-			return err
-		}
-		_, err = tx.Exec(ctx, `UPDATE lander_changes SET held = false,
-			waiting_on = CASE WHEN state = 'waiting' THEN 'The Lander has not looked at it since you let it go.' ELSE waiting_on END
-			WHERE pr = ANY($1) AND `+liveStates, prs)
-		return err
-	})
-}
-
 // Withdraw ends change id without landing it: its owner or asker took it back.
 func (s *PG) Withdraw(ctx context.Context, id int64, now time.Time) error {
 	return s.locked(ctx, func(tx pgx.Tx) error {
@@ -680,36 +614,23 @@ func (s *PG) Decide(ctx context.Context, id int64, decision string, now time.Tim
 		if c.State != NeedsOwner || !slices.Contains(Decisions(c.Kind), decision) {
 			return ErrDecision
 		}
-		prs, err := linked(ctx, tx, c.PR)
-		if err != nil {
-			return err
-		}
 		if decision == DecisionTurnDown {
 			if _, err = tx.Exec(ctx, `UPDATE lander_changes SET state = 'rejected', kind = 'owner', reason = 'Its owner turned it down.', ended_at = $2,
 				owner_decision = $3, told = '' WHERE id = $1`, id, now, decision); err != nil {
 				return err
 			}
-			if _, err = tx.Exec(ctx, `UPDATE lander_standing SET refused = true WHERE pr = $1`, c.PR); err != nil {
+			return record(ctx, tx, RecordRefusal, c.PR, c.Title, ByOwner, "", now)
+		}
+		// Its owner looked at it: the count of blocked reviews starts over, for
+		// this pull request. A hold or a refusal is released by itself.
+		if decision == DecisionAllow || decision == DecisionAgain {
+			if _, err := tx.Exec(ctx, `UPDATE lander_matches m SET freed_at = $2 FROM lander_records r
+				WHERE r.owner_id = m.owner_id AND r.id = m.record_id AND r.kind = 'review' AND m.pr = $1 AND m.freed_at IS NULL`, c.PR, now); err != nil {
 				return err
 			}
-			// The same work, asked for under another number, is refused too; one
-			// being landed at this moment is held, should the move be refused.
-			if _, err = tx.Exec(ctx, `UPDATE lander_changes c SET held = true WHERE pr = ANY($1) AND c.state = 'in_batch'
-				AND EXISTS (SELECT 1 FROM lander_batches b WHERE b.id = c.batch_id AND b.state = 'landing')`, prs); err != nil {
-				return err
-			}
-			_, err = tx.Exec(ctx, `UPDATE lander_changes c SET state = 'needs_owner', kind = 'owner', waiting_on = '', told = '',
-					reason = 'You turned the same work down under another number.'
-				WHERE pr = ANY($1) AND `+liveStates+` AND NOT EXISTS (SELECT 1 FROM lander_batches b WHERE b.id = c.batch_id AND c.state = 'in_batch' AND b.state = 'landing')`, prs)
-			return err
 		}
-		// Its owner looked at it: the count of blocked reviews starts over, and
-		// only "check it again" takes back a refusal.
-		if _, err := tx.Exec(ctx, `UPDATE lander_standing SET rounds = CASE WHEN $2 = 'allow_gate' THEN rounds ELSE 0 END,
-			refused = refused AND $2 <> 'again' WHERE pr = ANY($1)`, prs, decision); err != nil {
-			return err
-		}
-		if decision == DecisionAgain && c.Kind != KindUnclear {
+		unseen := decision == DecisionAllow && c.Kind == KindUnseen
+		if unseen || (decision == DecisionAgain && c.Kind != KindUnclear) {
 			// A new review from the start: the old verdicts are gone, and so is
 			// any run still going (its lease no longer matches).
 			if _, err := tx.Exec(ctx, `UPDATE lander_reviews SET state = 'queued', attempts = 0, retry_at = NULL, lease_sha256 = '', lease_until = NULL,
@@ -718,14 +639,15 @@ func (s *PG) Decide(ctx context.Context, id int64, decision string, now time.Tim
 			}
 		}
 		_, err = tx.Exec(ctx, `UPDATE lander_changes SET state = 'waiting', kind = '', reason = '', blocked = false, unclear = 0, told = '',
-			owner_allowed = owner_allowed OR $2 = 'allow', gate_allowed = gate_allowed OR $2 = 'allow_gate', owner_decision = $2, waiting_on = 'You decided. The Lander has not looked at it yet.' WHERE id = $1`, id, decision)
+			owner_allowed = owner_allowed OR ($2 = 'allow' AND NOT $3), unseen_allowed = unseen_allowed OR $3, gate_allowed = gate_allowed OR $2 = 'allow_gate', owner_decision = $2, waiting_on = 'You decided. The Lander has not looked at it yet.' WHERE id = $1`, id, decision, unseen)
 		return err
 	})
 }
 
 // Decisions is what the owner may answer about a change that needs them for
 // kind. 🔴 allow is only ever about the reviewers: no answer lands a change
-// whose tests did not pass.
+// whose tests did not pass. About a file that cannot be shown it is about that
+// file: both reviewers still judge everything else.
 func Decisions(kind string) []string {
 	switch kind {
 	case KindReview, KindUnseen:
@@ -736,8 +658,8 @@ func Decisions(kind string) []string {
 	return []string{DecisionAgain, DecisionTurnDown}
 }
 
-// SetMode moves the switch. by is who did when it was not the owner on their
-// page, "" for them: the owner is told of the rest. configured is the mode
+// SetMode moves the switch. by is who did, for the owner to be told; "" for a
+// start on their page, which took a fresh sign-in. configured is the mode
 // without a choice of theirs; moving the switch to where it is changes
 // nothing.
 func (s *PG) SetMode(ctx context.Context, m, configured Mode, by string, now time.Time) error {
@@ -759,13 +681,12 @@ func (s *PG) SetMode(ctx context.Context, m, configured Mode, by string, now tim
 	})
 }
 
-// modeEvent is a move of the switch: told, unless its owner made it on their
-// page (by is "").
+// modeEvent is a move of the switch, told unless by is "".
 func modeEvent(m Mode, by string, now time.Time) Event {
 	did := map[Mode]string{ModeOff: "was stopped: nothing is tested and nothing lands", ModeShadow: "was set to practise only: nothing lands",
 		ModeOn: "was started: changes that pass now land"}[m]
 	return Event{Kind: EventMode, Key: fmt.Sprintf("%s:%s:%d", EventMode, m, now.UnixNano()), Detail: string(m), Count: 1, At: now, Tell: by != "",
-		Text: "The Lander " + did + ". That was done " + by + ", not on your page. If it was not you, look at who can do that."}
+		Text: "The Lander " + did + ". That was done " + by + ". If it was not you, look at who can do that."}
 }
 
 // NoteMode records the mode the server runs in when it is not what the last
@@ -850,10 +771,11 @@ func (s *PG) ClaimReview(ctx context.Context, vendor string, now time.Time) (c C
 				attempts = attempts + CASE WHEN r.state = 'running' THEN 1 ELSE 0 END,
 				error = CASE WHEN r.state = 'running' THEN 'its last run never answered' ELSE r.error END
 			WHERE r.id = (SELECT v.id FROM lander_reviews v JOIN lander_changes c ON c.id = v.change_id AND c.owner_id = v.owner_id
-				WHERE v.vendor = $1 AND c.state = 'waiting' AND c.head_sha = v.head_sha AND NOT c.owner_allowed AND NOT c.held
+				WHERE v.vendor = $1 AND c.state = 'waiting' AND c.head_sha = v.head_sha AND NOT c.owner_allowed AND NOT `+blockedSQL("c")+`
 				AND ((v.state = 'queued' AND (v.retry_at IS NULL OR v.retry_at <= $4)) OR (v.state = 'running' AND v.lease_until <= $4))
 				ORDER BY v.queued_at, v.id LIMIT 1)
-			RETURNING r.id, r.head_sha`, vendor, hashLease(c.Lease), now.Add(ReviewLease), now).Scan(&c.ID, &c.HeadSHA)
+			RETURNING r.id, r.head_sha,
+				(SELECT c.unseen_allowed FROM lander_changes c WHERE c.owner_id = r.owner_id AND c.id = r.change_id)`, vendor, hashLease(c.Lease), now.Add(ReviewLease), now).Scan(&c.ID, &c.HeadSHA, &c.OwnerSaw)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}

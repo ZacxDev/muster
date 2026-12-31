@@ -72,7 +72,7 @@ func TestAskingAgainKeepsTheOwnersHold(t *testing.T) {
 			w := newWorld(t, lander.ModeOn)
 			w.openWithDiff()
 			w.ask(1)
-			if err := w.pg.Hold(w.ctx, w.change(1).ID, true); err != nil {
+			if err := w.pg.Hold(w.ctx, w.change(1).ID, lander.ByOwner, w.now); err != nil {
 				t.Fatal(err)
 			}
 			how(w)
@@ -82,9 +82,7 @@ func TestAskingAgainKeepsTheOwnersHold(t *testing.T) {
 				t.Fatalf("held %v, main moved %d times", c.Held, w.gh.moves)
 			}
 			// The owner lets it go, once, for all of it.
-			if err := w.pg.Hold(w.ctx, w.change(n).ID, false); err != nil {
-				t.Fatal(err)
-			}
+			w.release(n)
 			w.passes(5)
 			w.want(n, lander.Landed)
 		})
@@ -113,16 +111,19 @@ func TestAskingAgainKeepsTheOwnersRefusal(t *testing.T) {
 			how(w)
 			n := w.latestAsked()
 			w.passes(5)
-			c := w.want(n, lander.NeedsOwner)
-			if c.Kind != lander.KindOwner || w.gh.moves != 0 {
+			c := w.want(n, lander.NeedsOwner) // for the two blocks; and it is held
+			if !c.Held || w.gh.moves != 0 {
 				t.Fatalf("%+v, main moved %d times", c, w.gh.moves)
 			}
-			if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAllow, w.now); !errors.Is(err, lander.ErrDecision) {
-				t.Fatalf("landing it past the reviewers: %v", err)
-			}
-			if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAgain, w.now); err != nil {
+			// Answering the one does not answer the other.
+			if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAllow, w.now); err != nil {
 				t.Fatal(err)
 			}
+			w.passes(4)
+			if !w.want(n, lander.Waiting).Held {
+				t.Fatal("overruling the reviewers took back the refusal")
+			}
+			w.release(n)
 			w.passes(5)
 			w.want(n, lander.Landed)
 		})
@@ -165,8 +166,8 @@ func TestTurningItDownReachesTheSameWorkUnderAnotherNumber(t *testing.T) {
 		t.Fatal(err)
 	}
 	w.passes(3)
-	if c := w.want(2, lander.NeedsOwner); c.Kind != lander.KindOwner {
-		t.Fatalf("%+v", c)
+	if c := w.want(2, lander.Waiting); !c.Held || w.toldOf(lander.EventHold) != 1 {
+		t.Fatalf("%+v; told %+v", c, w.told.owner)
 	}
 }
 
@@ -200,9 +201,7 @@ func TestAHoldOnGitHubOutlivesItsComment(t *testing.T) {
 			if n := w.toldOf(lander.EventHold); n != 1 {
 				t.Fatalf("the owner was told %d times that it is gone, want 1", n)
 			}
-			if err := w.pg.Hold(w.ctx, w.change(1).ID, false); err != nil {
-				t.Fatal(err)
-			}
+			w.release(1)
 			w.passes(4)
 			w.want(1, lander.Landed)
 		})
@@ -213,9 +212,7 @@ func TestAHoldOnGitHubOutlivesItsComment(t *testing.T) {
 		w.gh.comments[1] = []officership.Comment{hold}
 		w.ask(1)
 		w.passes(3)
-		if err := w.pg.Hold(w.ctx, w.change(1).ID, false); err != nil {
-			t.Fatal(err)
-		}
+		w.release(1)
 		// A new comment is a new hold; the answered one is not.
 		w.tick()
 		if w.change(1).Held {
@@ -465,6 +462,15 @@ func TestAChangeNobodyCanReview(t *testing.T) {
 				if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAllow, w.now); err != nil {
 					t.Fatal(err)
 				}
+				w.tick()
+				w.want(1, lander.Waiting) // both reviewers still judge the rest
+				c, ok, err := w.pg.ClaimReview(w.ctx, lander.VendorClaude, w.now)
+				if err != nil || !ok || !c.OwnerSaw {
+					t.Fatalf("the reviewer is handed %+v, %v, %v", c, ok, err)
+				}
+				if err := w.pg.FinishReview(w.ctx, c.ID, c.Lease, lander.Answer{Verdict: approve()}, w.now); err != nil {
+					t.Fatal(err)
+				}
 				w.passes(3)
 				w.want(1, lander.Landed)
 			}
@@ -510,7 +516,9 @@ func TestAMergeThatIsNotWhatWasAskedFor(t *testing.T) {
 					t.Fatal("it was tested")
 				}
 			}
-			w.want(1, lander.Waiting)
+			if c := w.want(1, lander.NeedsOwner); c.Kind != lander.KindUnclear || len(w.told.asker) != 1 {
+				t.Fatalf("%+v; the asker was told %d times", c, len(w.told.asker))
+			}
 		})
 	}
 }

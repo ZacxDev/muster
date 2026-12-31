@@ -77,6 +77,9 @@ type Claim struct {
 	Repo    string `json:"repo"`
 	Base    string `json:"base"`
 	HeadSHA string `json:"head_sha"`
+	// OwnerSaw: the owner looked at what cannot be shown in it, so it is
+	// reviewed without that.
+	OwnerSaw bool `json:"owner_saw,omitempty"`
 }
 
 // Finding is one thing a reviewer says is wrong.

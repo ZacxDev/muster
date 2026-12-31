@@ -89,6 +89,8 @@ type File struct {
 	// read whatever Changes says (the draft gate's ForbiddenFiles).
 	Patch   string
 	Changes int
+	// SHA is the file's blob after the change (before it, for a removed one).
+	SHA string
 }
 
 // Branch is one branch: its name (without refs/heads/) and head commit.
@@ -420,6 +422,7 @@ type restFile struct {
 	Filename         string `json:"filename"`
 	PreviousFilename string `json:"previous_filename"`
 	Status           string `json:"status"`
+	SHA              string `json:"sha"`
 	Patch            string `json:"patch"`
 	Changes          int    `json:"changes"`
 }
@@ -434,7 +437,7 @@ func (g *REST) PRFiles(ctx context.Context, n int) ([]File, error) {
 			return nil, err
 		}
 		for _, f := range batch {
-			out = append(out, File{Path: f.Filename, Previous: f.PreviousFilename, Status: f.Status})
+			out = append(out, File{Path: f.Filename, Previous: f.PreviousFilename, Status: f.Status, Patch: f.Patch, Changes: f.Changes, SHA: f.SHA})
 		}
 		if len(batch) < 100 {
 			return out, nil
@@ -475,7 +478,7 @@ func (g *REST) Compare(ctx context.Context, base, head string) (Compare, error) 
 	}
 	c := Compare{Status: r.Status, AheadBy: r.AheadBy, BehindBy: r.BehindBy, MergeBase: r.MergeBase.SHA}
 	for _, f := range r.Files {
-		c.Files = append(c.Files, File{Path: f.Filename, Previous: f.PreviousFilename, Status: f.Status, Patch: f.Patch, Changes: f.Changes})
+		c.Files = append(c.Files, File{Path: f.Filename, Previous: f.PreviousFilename, Status: f.Status, Patch: f.Patch, Changes: f.Changes, SHA: f.SHA})
 	}
 	for _, x := range r.Commits {
 		c.Commits = append(c.Commits, x.SHA)

@@ -292,3 +292,90 @@ func HeldBy(comments []Comment) string {
 	}
 	return ""
 }
+
+const deletedCommentsQuery = `query($owner: String!, $name: String!, $n: Int!, $after: String) { repository(owner: $owner, name: $name) { pullRequest(number: $n) {
+	timelineItems(itemTypes: [COMMENT_DELETED_EVENT], first: 100, after: $after) { pageInfo { hasNextPage endCursor }
+		nodes { ... on CommentDeletedEvent { id deletedCommentAuthor { __typename } } } } } } }`
+
+// DeletedComments is the ids of pull request n's events that say a person's
+// comment was deleted. GitHub keeps the event and not the words. (Its REST
+// timeline does not list them; and the connection's totalCount counts every
+// event, so only the nodes are read.)
+func (g *REST) DeletedComments(ctx context.Context, n int) ([]string, error) {
+	owner, name, _ := strings.Cut(g.Repo, "/")
+	var out []string
+	after := (*string)(nil)
+	for range maxPages {
+		var r struct {
+			Data struct {
+				Repository *struct {
+					PullRequest *struct {
+						TimelineItems struct {
+							PageInfo struct {
+								HasNextPage bool   `json:"hasNextPage"`
+								EndCursor   string `json:"endCursor"`
+							} `json:"pageInfo"`
+							Nodes []struct {
+								ID     string `json:"id"`
+								Author *struct {
+									Type string `json:"__typename"`
+								} `json:"deletedCommentAuthor"`
+							} `json:"nodes"`
+						} `json:"timelineItems"`
+					} `json:"pullRequest"`
+				} `json:"repository"`
+			} `json:"data"`
+			Errors []struct {
+				Message string `json:"message"`
+			} `json:"errors"`
+		}
+		if err := g.doURL(ctx, http.MethodPost, g.graphqlURL(), "", map[string]any{"query": deletedCommentsQuery,
+			"variables": map[string]any{"owner": owner, "name": name, "n": n, "after": after}}, &r, "reading deleted comments"); err != nil {
+			return nil, err
+		}
+		if len(r.Errors) > 0 {
+			return nil, fmt.Errorf("GitHub refused the list of deleted comments: %s", truncate(r.Errors[0].Message, 300))
+		}
+		if r.Data.Repository == nil || r.Data.Repository.PullRequest == nil {
+			return nil, fmt.Errorf("GitHub answered no pull request #%d while reading deleted comments", n)
+		}
+		t := r.Data.Repository.PullRequest.TimelineItems
+		for _, e := range t.Nodes {
+			if e.ID != "" && (e.Author == nil || e.Author.Type != "Bot") {
+				out = append(out, e.ID)
+			}
+		}
+		if !t.PageInfo.HasNextPage {
+			return out, nil
+		}
+		after = &t.PageInfo.EndCursor
+	}
+	return nil, fmt.Errorf("pull request #%d has more deleted comments than muster reads", n)
+}
+
+// Tree is every file of commit sha: path to mode and content id. Unlike a
+// comparison it has no limit of 300 files; a tree GitHub cuts short is an error.
+func (g *REST) Tree(ctx context.Context, sha string) (map[string]string, error) {
+	var r struct {
+		Truncated bool `json:"truncated"`
+		Tree      []struct {
+			Path string `json:"path"`
+			Mode string `json:"mode"`
+			Type string `json:"type"`
+			SHA  string `json:"sha"`
+		} `json:"tree"`
+	}
+	if err := g.do(ctx, http.MethodGet, g.repoPath()+"/git/trees/"+url.PathEscape(sha)+"?recursive=1", "", nil, &r, "listing the files of "+short(sha)); err != nil {
+		return nil, err
+	}
+	if r.Truncated || len(r.Tree) == 0 {
+		return nil, fmt.Errorf("GitHub did not list every file of %s", short(sha))
+	}
+	out := make(map[string]string, len(r.Tree))
+	for _, f := range r.Tree {
+		if f.Type != "tree" {
+			out[f.Path] = f.Mode + " " + f.SHA
+		}
+	}
+	return out, nil
+}
