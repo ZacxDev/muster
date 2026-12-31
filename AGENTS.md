@@ -31,8 +31,7 @@ place that owns its subject, so it cannot go stale behind the code.
   job on each pull request, and that run is the full check: read its result
   there. Locally, run only the tests your change touches (a single test, a
   single script), once.
-- **Never merge or push to `main`.** Once the checks are green, ask the Lander
-  once: `land_request{pr}` ([docs/lander.md](docs/lander.md#asking)).
+- **Merge** only by `land_request{pr}` ([how](docs/lander.md)).
 - **Tests must not hammer the disk or the CPU** of the machine they run on: [CONTRIBUTING.md](CONTRIBUTING.md#tests-that-do-not-load-the-machine).
 - **This repository is public.** Run `make leakscan` before you push: no
   credentials, private hostnames or addresses, personal names or dates in code,
