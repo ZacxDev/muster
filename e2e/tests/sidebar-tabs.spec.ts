@@ -346,7 +346,9 @@ test.describe.serial('the sidebar tabs', () => {
   test('a remembered Officers tab falls back to Agents; with no officer left there is no section', async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await signIn(page, origin);
-    // What a browser holds that last chose the tab there was before.
+    // What a browser holds that last chose the tab there was before. (Storage is
+    // a page's: signing in opens none.)
+    await page.goto(`${origin}/tasks`);
     await page.evaluate(() => localStorage.setItem('muster:tabs:sidebar', 'officers'));
     await page.goto(`${origin}/tasks`);
     await expectShown(page, 'agents');
