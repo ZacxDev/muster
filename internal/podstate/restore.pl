@@ -20,9 +20,10 @@
 # THE ANSWER IS KEPT (.result) until muster says it has recorded it: one that got
 # lost on the way is given again. So is the archive that was put back: a
 # container that ends before that takes the files with it, and the next one gets
-# them again.
-my ($root, $proc, $dir, $suffix, $what, $want, $age) = @ARGV;
-if (!-d $dir) { print "restored\t0\t0\t0\n"; exit 0 }
+# them again. An answer has a number; $seen is the last one muster recorded, and
+# what that one said is not said again.
+my ($root, $proc, $dir, $suffix, $what, $want, $age, $seen) = @ARGV;
+if (!-d $dir) { print "restored\t\t0\t0\t0\n"; exit 0 }
 open(my $lock, '>>', "$dir/.lock") or do { print "its folder cannot be written\n"; exit 0 };
 flock($lock, LOCK_EX | LOCK_NB) or do { print "another restore is still running\n"; exit 0 };
 my ($up, $me) = born($proc);
@@ -30,17 +31,27 @@ if (!$me) { print "the container's start is unknown\n"; exit 0 }
 
 sub archive { my ($name) = @_; return map { "$dir/$name.$_" } qw(tar names) }
 # done: by archive, [whole, files beside, set aside, folder, the container].
+# The first line is the answer's number.
+my ($number, @lines) = split /\n/, slurp("$dir/.result");
 my %done;
-for (split /\n/, slurp("$dir/.result")) { my ($name, @is) = split /\t/, $_, -1; $done{$name} = \@is if @is == 5 }
-if ($what eq 'recorded') {
-	for (keys %done) { unlink archive($_) if $done{$_}[0] }
-	unlink "$dir/.result"; print -e "$dir/.result" ? "still there\n" : "recorded\n"; exit 0;
+for (@lines) { my ($name, @is) = split /\t/, $_, -1; $done{$name} = \@is if @is == 5 }
+sub remember {
+	if (!%done) { unlink "$dir/.result"; undef $number; return }
+	$number = time . "-$$" unless defined $number;
+	put("$dir/.result.new", "$number\n", map { join("\t", $_, @{$done{$_}}) . "\n" } sort keys %done) && rename("$dir/.result.new", "$dir/.result")
+		or do { print "its answer cannot be kept\n"; exit 0 };
 }
+if ($what eq 'recorded') {
+	# Muster heard this container. What another one was given is not in this one.
+	if (grep { $_->[4] ne $me } values %done) { print "another container's\n"; exit 0 }
+	for (keys %done) { unlink archive($_) if $done{$_}[0] }
+	%done = (); remember();
+	print -e "$dir/.result" ? "still there\n" : "recorded\n"; exit 0;
+}
+if ($want =~ /-\Q$me\E\z/) { print "this container is ending\n"; exit 0 }
 sub settle {
 	my ($name, @is) = @_;
-	$done{$name} = [@is, $me];
-	put("$dir/.result.new", map { join("\t", $_, @{$done{$_}}) . "\n" } sort keys %done) && rename("$dir/.result.new", "$dir/.result")
-		or do { print "its answer cannot be kept\n"; exit 0 };
+	$done{$name} = [@is, $me]; remember();
 	if ($is[2]) { rename "$dir/$name.$_", "$dir/$name.partial.$_" for qw(tar names) }
 	elsif (!$is[0]) { unlink archive($name) }
 	unlink "$dir/$name.tries";
@@ -130,15 +141,20 @@ sub put_aside {
 tidy($root, $dir);
 my $since = (split ' ', slurp("$proc/uptime") || '')[0]; my $hz = 0 + (qx(getconf CLK_TCK) || 0);
 my $fresh = $since && $hz && $since - $up / $hz <= $age;
+my $heard = defined $number && $number eq $seen;
 for (keys %done) {
-	next unless $done{$_}[0] && $done{$_}[4] ne $me;
+	my $is = $done{$_};
 	# Put back into a container that is gone: again, or into this one never.
-	if ($_ eq $want && -e "$dir/$_.tar") { delete $done{$_} } else { unlink archive($_) }
+	if ($is->[0] && $is->[4] ne $me && $_ eq $want && -e "$dir/$_.tar") { delete $done{$_}; next }
+	unlink archive($_) if $is->[0] && ($heard || $is->[4] ne $me);
+	if ($heard) { delete $done{$_} } else { $is->[4] = $me }
 }
+undef $number if $heard;
+remember();
 my @all = sort grep { $_ !~ /-\Q$me\E\z/ && !$done{$_} } map { /\A(\d+-\d+x[0-9a-f]{8})\.tar\z/ ? $1 : () } @{names($dir) || []};
 for (sort { ($b eq $want) <=> ($a eq $want) } @all) {
 	settle($_, !begun($_) ? (0, 0, 1, '') : $_ eq $want && $fresh ? put_back($_) : put_aside($_));
 }
 my @sum = (0, 0, 0);
 for my $is (values %done) { $sum[$_] += $is->[$_] for 0 .. 2 }
-print join("\t", 'restored', @sum, sort grep { $_ ne '' } map { $_->[3] } values %done), "\n";
+print join("\t", 'restored', defined $number ? $number : '', @sum, sort grep { $_ ne '' } map { $_->[3] } values %done), "\n";

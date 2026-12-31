@@ -73,12 +73,16 @@ func keep(t *testing.T, root, vol string) (files int64) {
 // putBack is the restore a start asks for.
 func putBack(t *testing.T, root, vol string) []string {
 	t.Helper()
-	return RestoreCommand(place(t, root, vol), keptAs[vol], time.Hour)
+	return RestoreCommand(place(t, root, vol), Restore{Name: keptAs[vol], Age: time.Hour})
 }
 
 func restore(t *testing.T, root, vol string, want Restored) {
 	t.Helper()
 	got, err := ReadRestored(run(t, putBack(t, root, vol)))
+	if (got.Number == "") != want.Empty() {
+		t.Errorf("the answer's number is %q", got.Number)
+	}
+	got.Number = ""
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatalf("restored %+v, %v; want %+v", got, err, want)
 	}
@@ -569,6 +573,12 @@ func TestAnArchiveIsNotPutBackIntoItsOwnContainer(t *testing.T) {
 	write(t, filepath.Join(root, "tmp/f"), "after")
 	must(t, os.Chtimes(filepath.Join(root, "tmp/f"), past, past))
 	must(t, os.Remove(filepath.Join(root, "tmp/deleted")))
+	// Asked for by name, this container is the one that ended, or is about to:
+	// no answer that would end the wake.
+	if got, err := ReadRestored(run(t, putBack(t, root, vol))); err == nil || !strings.Contains(err.Error(), "ending") {
+		t.Errorf("%+v, %v; want that this container is ending", got, err)
+	}
+	delete(keptAs, vol)
 	restore(t, root, vol, Restored{})
 	if read(filepath.Join(root, "tmp/f")) != "after" || !isGone(filepath.Join(root, "tmp/deleted")) {
 		t.Error("live files were taken back to what they were")
@@ -643,7 +653,7 @@ func TestACommandEndsItself(t *testing.T) {
 	for _, tc := range []struct {
 		cmd    []string
 		within time.Duration
-	}{{RestoreCommand(Place{}, "", 0), RestoreTimeout}, {KeepCommand(Place{}, 1, 1), KeepTimeout}, {RecordedCommand(Place{}), RestoreTimeout}} {
+	}{{RestoreCommand(Place{}, Restore{}), RestoreTimeout}, {KeepCommand(Place{}, 1, 1), KeepTimeout}, {RecordedCommand(Place{}), RestoreTimeout}} {
 		if tc.cmd[0] != "timeout" {
 			t.Fatalf("%q does not end itself", tc.cmd[0])
 		}
@@ -680,7 +690,7 @@ func TestWhatAContainerSaysIsPlain(t *testing.T) {
 			t.Errorf("%q", s)
 		}
 	}
-	if _, err := ReadRestored("restored\t0\t0\t0\t../../etc\n"); err == nil {
+	if _, err := ReadRestored("restored\t1-1\t0\t0\t0\t../../etc\n"); err == nil {
 		t.Error("a folder of any name is taken")
 	}
 }
@@ -698,6 +708,7 @@ func TestWithoutItsNameNothingGoesToTheRealPaths(t *testing.T) {
 		"no name":                        {age: time.Hour},
 		"no such archive":                {name: "5-5x01234567", age: time.Hour},
 		"a container that ran all along": {own: true, age: 30 * time.Second},
+		"never":                          {own: true, age: Never},
 	} {
 		root, vol := world(t)
 		write(t, filepath.Join(root, "tmp/f"), "kept")
@@ -707,7 +718,7 @@ func TestWithoutItsNameNothingGoesToTheRealPaths(t *testing.T) {
 			tc.name = a
 		}
 		next := t.TempDir()
-		got, err := ReadRestored(run(t, RestoreCommand(place(t, next, vol), tc.name, tc.age)))
+		got, err := ReadRestored(run(t, RestoreCommand(place(t, next, vol), Restore{Name: tc.name, Age: tc.age})))
 		must(t, err)
 		if back := read(filepath.Join(next, "tmp/f")) == "kept"; back != tc.want {
 			t.Errorf("%s: at its real path %v, want %v", name, back, tc.want)
@@ -816,5 +827,51 @@ func TestARetryStartsNoProgramPerFile(t *testing.T) {
 	restore(t, next, vol, Restored{Archives: 1})
 	if n := strings.Count(read(log), "x"); n != 0 {
 		t.Errorf("%d programs were started for 300 files", n)
+	}
+}
+
+// TestOnlyTheContainerThatWasGivenTheFilesIsHeard: the one asked to forget the
+// answer is a new one. It says so, nothing is deleted, and it gets the files.
+func TestOnlyTheContainerThatWasGivenTheFilesIsHeard(t *testing.T) {
+	root, vol := world(t)
+	write(t, filepath.Join(root, "tmp/f"), "kept")
+	keep(t, root, vol)
+	run(t, putBack(t, t.TempDir(), vol))
+	next := t.TempDir()
+	if err := ReadRecorded(run(t, RecordedCommand(place(t, next, vol)))); !errors.Is(err, ErrOtherContainer) {
+		t.Errorf("another container forgot the answer: %v", err)
+	}
+	restore(t, next, vol, Restored{Archives: 1})
+	if read(filepath.Join(next, "tmp/f")) != "kept" {
+		t.Error("it did not get the files")
+	}
+}
+
+// TestAnAnswerThatWasRecordedIsNotCountedAgain: muster said it, and could not
+// tell the container so. The next restore's answer is only its own.
+func TestAnAnswerThatWasRecordedIsNotCountedAgain(t *testing.T) {
+	first, vol := world(t)
+	past := time.Now().Add(-time.Hour)
+	write(t, filepath.Join(first, "tmp/f"), "the agent's")
+	must(t, os.Chtimes(filepath.Join(first, "tmp/f"), past, past))
+	keep(t, first, vol)
+	second := t.TempDir()
+	write(t, filepath.Join(second, "tmp/f"), "newer")
+	said, err := ReadRestored(run(t, putBack(t, second, vol)))
+	if err != nil || said.Beside != 1 {
+		t.Fatalf("control: %+v %v", said, err)
+	}
+	keep(t, second, vol)
+	for _, seen := range []string{"", said.Number} {
+		cp := filepath.Join(t.TempDir(), "kept")
+		must(t, exec.Command("cp", "-a", vol, cp).Run())
+		got, err := ReadRestored(run(t, RestoreCommand(place(t, t.TempDir(), cp), Restore{Name: keptAs[vol], Age: time.Hour, Seen: seen})))
+		must(t, err)
+		if want := map[bool]int{true: 1, false: 0}[seen == ""]; got.Beside != want || got.Number == said.Number && seen != "" {
+			t.Errorf("recorded %q: %+v; want %d beside", seen, got, want)
+		}
+		if l := archives(t, cp); len(l) != 2 {
+			t.Errorf("recorded %q: on the volume %v, want the last archive only", seen, l)
+		}
 	}
 }

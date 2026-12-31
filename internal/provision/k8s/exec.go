@@ -227,12 +227,17 @@ func (d *Driver) execStream(ctx context.Context, ref provision.Ref, opts *corev1
 }
 
 // execStreamIn is execStream into the named container.
+//
+// 🔴 NEVER INTO A POD THAT IS ENDING. Right after a Stop and a Start it can be the
+// only one there is, and what a command does in it is gone with it (an agent's
+// files put back into it, internal/api agent_wake.go). It is refused as "no
+// running pod", which it is.
 func (d *Driver) execStreamIn(ctx context.Context, ref provision.Ref, container string, opts *corev1.PodExecOptions) (remotecommand.Executor, error) {
 	if d.cfg.RESTConfig == nil {
 		return nil, fmt.Errorf("%w: this driver was built without a RESTConfig, so it cannot exec "+
 			"(Capabilities.Exec is false and provision.Exec refuses before reaching here)", provision.ErrUnsupported)
 	}
-	ns, pod, err := d.podFor(ctx, ref)
+	ns, pod, err := d.livePodFor(ctx, ref)
 	if err != nil {
 		return nil, err
 	}

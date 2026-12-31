@@ -114,6 +114,7 @@ type podFake struct {
 	restoreErr error
 	restored   podstate.Restored // what a restore reports, until recorded
 	recorded   bool
+	onRecord   func()        // before it is
 	look       chan struct{} // a look at it waits for this
 }
 
@@ -164,17 +165,23 @@ func (p *sleepProv) KeepOutside(_ context.Context, a agents.Agent) (k podstate.K
 func (p *sleepProv) RestoreRecorded(_ context.Context, a agents.Agent) (err error) {
 	p.in(a.ID, func(f *podFake) {
 		f.recorded = true
+		if f.onRecord != nil {
+			f.onRecord()
+		}
 		if f.real != nil {
-			_, err = f.real.run(podstate.RecordedCommand(f.real.place))
+			var out string
+			if out, err = f.real.run(podstate.RecordedCommand(f.real.place)); err == nil {
+				err = podstate.ReadRecorded(out)
+			}
 		}
 	})
 	return err
 }
 
-func (p *sleepProv) RestoreOutside(_ context.Context, a agents.Agent, name string, age time.Duration) (n podstate.Restored, err error) {
+func (p *sleepProv) RestoreOutside(_ context.Context, a agents.Agent, what podstate.Restore) (n podstate.Restored, err error) {
 	p.in(a.ID, func(f *podFake) {
 		if f.real != nil {
-			n, err = f.real.restore(name, age)
+			n, err = f.real.restore(what)
 			return
 		}
 		if err = f.restoreErr; err == nil {
@@ -182,7 +189,7 @@ func (p *sleepProv) RestoreOutside(_ context.Context, a agents.Agent, name strin
 			if f.recorded {
 				n = podstate.Restored{}
 			}
-			if name == "" {
+			if what.Name == "" {
 				return // muster names what goes back
 			}
 			for _, k := range f.kept {

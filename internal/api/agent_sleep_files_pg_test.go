@@ -30,6 +30,10 @@ type realPod struct {
 	// runs in it does its work, and its answer is lost.
 	deaf, lost bool
 	restores   int
+	// before is the container before this one; the next `ending` restores still
+	// find it.
+	before podstate.Place
+	ending int
 }
 
 func newRealPod(t *testing.T) *realPod {
@@ -42,6 +46,7 @@ func newRealPod(t *testing.T) *realPod {
 // start makes a new container: its own first process, on one node.
 func (r *realPod) start() {
 	r.n++
+	r.before = r.place
 	root := filepath.Join(r.base, fmt.Sprintf("root%d", r.n))
 	proc := root + "-proc"
 	for p, text := range map[string]string{
@@ -111,9 +116,14 @@ func (r *realPod) keep() (podstate.Kept, error) {
 	return podstate.ReadKept(out)
 }
 
-func (r *realPod) restore(name string, age time.Duration) (podstate.Restored, error) {
+func (r *realPod) restore(what podstate.Restore) (podstate.Restored, error) {
 	r.restores++
-	out, err := r.run(podstate.RestoreCommand(r.place, name, age))
+	in := r.place
+	if r.ending > 0 { // the pod before is still there, and the new one is not
+		r.ending--
+		in = r.before
+	}
+	out, err := r.run(podstate.RestoreCommand(in, what))
 	if err != nil {
 		return podstate.Restored{}, err
 	}
@@ -306,7 +316,7 @@ func TestTheNameOfAnArchiveIsForgottenOnceItIsBack(t *testing.T) {
 	f.srv.putToSleep(f.sys, a, "test")
 	f.prov.stopErr = nil
 	f.srv.AgentSleepPass(f.sys)
-	f.say(t, a, "hello")
+	f.exec(t, `UPDATE agents SET wake_wanted_at=now() WHERE id=$1`, a.ID)
 	f.wake()
 	f.wake()
 	if got := f.get(t, a.ID); got.AwaitsWake() || got.Status != agents.StatusRunning || name() == "" {
@@ -319,6 +329,128 @@ func TestTheNameOfAnArchiveIsForgottenOnceItIsBack(t *testing.T) {
 	f.wake()
 	if r.read("tmp/f") != "kept" || name() != "" {
 		t.Errorf("after the next start the file is %q and the name %q", r.read("tmp/f"), name())
+	}
+}
+
+// TestAnEndingContainerDoesNotEndTheWake: right after the Stop, the restore still
+// finds the container that made the archive. The new one gets the files, and the
+// message only then.
+func TestAnEndingContainerDoesNotEndTheWake(t *testing.T) {
+	f := newSleepFixture(t)
+	a, r := f.realAgent(t)
+	r.file("tmp/f", "mine", time.Hour)
+	f.srv.putToSleep(f.sys, a, "test")
+	f.prov.onStart = func(int64) { r.ending = 1 }
+	f.say(t, a, "hello")
+	f.wake()
+	f.wake()
+	if r.ending != 0 || len(f.pod.sent(a.ID)) != 0 {
+		t.Fatalf("control: the ending container was not asked, or the message went: %q", f.pod.sent(a.ID))
+	}
+	f.wake()
+	f.wake()
+	if got := f.pod.sent(a.ID); r.read("tmp/f") != "mine" || len(got) != 1 {
+		t.Errorf("the file is %q and %q was sent; want the file back and the message once", r.read("tmp/f"), got)
+	}
+}
+
+// TestAnArchiveOlderThanTheAgentsWorkGoesApart: the Stop failed after the files
+// were kept, and the agent worked on for days until a person stopped it. Its
+// start puts nothing over what is there, and the chat says from when the copy is.
+func TestAnArchiveOlderThanTheAgentsWorkGoesApart(t *testing.T) {
+	for _, how := range []string{"a turn", "a message that waited"} {
+		t.Run(how, func(t *testing.T) {
+			f := newSleepFixture(t)
+			a, r := f.realAgent(t)
+			r.file("tmp/f", "days old", time.Hour)
+			f.prov.stopErr = errors.New("no answer")
+			f.srv.putToSleep(f.sys, a, "test")
+			f.prov.stopErr = nil
+			if how == "a message that waited" {
+				f.say(t, a, "hello")
+			}
+			f.srv.AgentSleepPass(f.sys)
+			f.exec(t, `UPDATE agents SET kept_on='2020-01-02 15:04:00+00', activity_at=activity_at-interval '20 years' WHERE id=$1`, a.ID)
+			if how == "a turn" {
+				f.exec(t, `UPDATE agents SET activity_at='2020-01-03 00:00:00+00' WHERE id=$1`, a.ID)
+			}
+			f.wake()
+			f.wake()
+			f.stop(t, a)
+			if err := f.srv.runLifecycleStep(f.asOwner, a.ID, lifecycleStart); err != nil {
+				t.Fatal(err)
+			}
+			f.wake()
+			if r.read("tmp/f") != "(none)" {
+				t.Errorf("the old copy is at its real path: %q", r.read("tmp/f"))
+			}
+			side, _ := filepath.Glob(r.place.Dir + "/older-*")
+			if len(side) != 1 || r.read(side[0]+"/tmp/f") != "days old" {
+				t.Fatalf("the old copy is not apart: %v", side)
+			}
+			if n := f.chatHas(t, a, "made on 2 January 2020, 15:04 UTC, was not put back%"+filepath.Base(side[0])); n != 1 {
+				t.Errorf("the chat says %d times from when it is and where, want once", n)
+			}
+			if f.get(t, a.ID).AwaitsWake() {
+				t.Error("the wake did not end")
+			}
+		})
+	}
+}
+
+// TestAWakeEndsOnlyItsOwnStart: the agent was started again while the files of
+// the start before were seen to. That one's end is not the new one's.
+func TestAWakeEndsOnlyItsOwnStart(t *testing.T) {
+	f := newSleepFixture(t)
+	a, r := f.realAgent(t)
+	r.file("tmp/f", "mine", time.Hour)
+	f.srv.putToSleep(f.sys, a, "test")
+	f.say(t, a, "hello")
+	f.wake()
+	due, is, err := f.store.BeginRestore(f.sys, a.ID)
+	if err != nil || !is || due.Name == "" {
+		t.Fatalf("control: %+v %v %v", due, is, err)
+	}
+	f.exec(t, `UPDATE agents SET restore_at=restore_at+interval '1 second' WHERE id=$1`, a.ID)
+	if ended, err := f.store.EndWake(f.sys, a.ID, &due.At); ended || err != nil {
+		t.Errorf("the start before ended this one's wake: %v %v", ended, err)
+	}
+	if again, is, _ := f.store.BeginRestore(f.sys, a.ID); !is || again.Name != due.Name {
+		t.Errorf("the archive's name is %q, want %q", again.Name, due.Name)
+	}
+}
+
+// TestAReplacedContainerGetsTheFilesToo: the container that was given the files
+// was gone before muster could tell it that it is recorded.
+func TestAReplacedContainerGetsTheFilesToo(t *testing.T) {
+	f := newSleepFixture(t)
+	a, r := f.realAgent(t)
+	r.file("tmp/f", "mine", time.Hour)
+	f.srv.putToSleep(f.sys, a, "test")
+	f.prov.in(a.ID, func(p *podFake) { p.onRecord = func() { p.onRecord = nil; r.start() } })
+	f.say(t, a, "hello")
+	for range 4 {
+		f.wake()
+	}
+	if got := f.pod.sent(a.ID); r.n != 3 || r.read("tmp/f") != "mine" || len(got) != 1 {
+		t.Errorf("container %d has the file %q, sent %q; want it back in the third", r.n, r.read("tmp/f"), got)
+	}
+}
+
+// TestAFileNotPutBackIntoAnOlderContainerIsWordedSo: not as files of an earlier
+// time.
+func TestAFileNotPutBackIntoAnOlderContainerIsWordedSo(t *testing.T) {
+	f := newSleepFixture(t)
+	a, r := f.realAgent(t)
+	r.file("tmp/f", "mine", time.Hour)
+	f.srv.putToSleep(f.sys, a, "test")
+	f.prov.onStart = func(int64) { r.write(r.place.Proc+"/uptime", "900000.00 1\n") }
+	f.say(t, a, "hello")
+	f.wake()
+	f.prov.onStart = nil
+	f.wake()
+	if n, m := f.chatHas(t, a, wakeRefusedFilesText), f.chatHas(t, a, wakeOlderText); n != 1 || m != 0 || r.read("tmp/f") != "(none)" {
+		t.Errorf("said %d times why it was not put back and %d times that it is from an earlier time; the file is %q", n, m, r.read("tmp/f"))
 	}
 }
 
@@ -433,8 +565,8 @@ func TestASleepCalledOffAfterItsFilesWereKeptRevertsNothing(t *testing.T) {
 			f.exec(t, `UPDATE agents SET kickoff_claim_owner='', kickoff_claim_expires_at=NULL WHERE id=$1`, a.ID)
 			r.file("tmp/f", "after", 2*time.Hour)
 			f.say(t, a, "hello")
-			f.srv.AgentSleepPass(f.sys)                                                             // settles the mark
-			f.exec(t, `UPDATE agents SET wake_wanted_at=now(), restore_at=now() WHERE id=$1`, a.ID) // were it a start all the same
+			f.srv.AgentSleepPass(f.sys) // settles the mark
+			f.exec(t, `UPDATE agents SET wake_wanted_at=now() WHERE id=$1`, a.ID)
 			f.wake()
 			f.wake()
 			if got := r.read("tmp/f"); got != "after" {

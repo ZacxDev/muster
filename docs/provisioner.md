@@ -830,7 +830,9 @@ deletes the archive.
   moved into place whole.
 - **Only the archive of the last sleep goes back to its places,** by the name
   muster stored for it (`agents.kept_name`), and only into a container made by a
-  start. An agent that kept running has live files: nothing is put back. Any
+  start. An agent that kept running has live files: nothing is put back. If its
+  sleep was called off after its files were archived and it worked on, that
+  archive is not put back either, and the chat says from when it is. Any
   other archive, whatever its date, is unpacked into a folder of its own,
   `/data/muster-kept/older-…`, mixed with nothing, and the chat says where.
   muster never deletes that folder.

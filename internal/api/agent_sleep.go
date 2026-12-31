@@ -496,7 +496,7 @@ type sleepPods interface {
 	Leftovers(ctx context.Context, a agents.Agent, clis []agents.CLIState) ([]podstate.Proc, error)
 	PendingTimer(ctx context.Context, a agents.Agent) (string, error)
 	KeepOutside(ctx context.Context, a agents.Agent) (podstate.Kept, error)
-	RestoreOutside(ctx context.Context, a agents.Agent, name string, age time.Duration) (podstate.Restored, error)
+	RestoreOutside(ctx context.Context, a agents.Agent, what podstate.Restore) (podstate.Restored, error)
 	RestoreRecorded(ctx context.Context, a agents.Agent) error
 }
 

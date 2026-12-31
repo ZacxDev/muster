@@ -80,9 +80,13 @@ type SleepStore interface {
 	// SleepAgain puts seen, whose wake did not bring it up, back to asleep with
 	// its wake still wanted, when the row has not moved since.
 	SleepAgain(ctx context.Context, seen Agent) (bool, error)
-	// NoteWakeTry counts one start attempted for a wake; EndWake ends the wake.
+	// NoteWakeTry counts one start attempted for a wake. EndWake ends the wake of
+	// the start at (Restore.At, nil for none); false when the agent was started
+	// again since, whose wake it is now.
 	NoteWakeTry(ctx context.Context, id int64) error
-	EndWake(ctx context.Context, id int64) error
+	EndWake(ctx context.Context, id int64, at *time.Time) (bool, error)
+	// NoteRestored: answer number seen of agent id's restore is said in its chat.
+	NoteRestored(ctx context.Context, id int64, seen string) error
 	// GiveUpWake ends a wake that would not come up; one caller wins.
 	GiveUpWake(ctx context.Context, id int64) (bool, error)
 	// NoteAwakeTold: agent id's chief has been told that a leftover process keeps
@@ -118,8 +122,14 @@ var _ SleepStore = (*PGStore)(nil)
 
 // Restore is what a start puts back.
 type Restore struct {
-	// Name is the archive for the real paths, "" for none.
-	Name string
+	// Name is the archive for the real paths, "" for none; KeptOn is when it was
+	// made. Stale: the agent worked after that, so it goes apart.
+	Name   string
+	KeptOn time.Time
+	Stale  bool
+	// At is the start; Seen the last restore's answer that was said.
+	At   time.Time
+	Seen string
 	// Started is how long ago the start was, Trying how long ago the first try
 	// to put it back; both by the database's clock.
 	Started, Trying time.Duration
@@ -183,7 +193,7 @@ func (s *PGStore) BeginSleep(ctx context.Context, seen Agent, owner string, quie
 }
 
 func (s *PGStore) AbortSleep(ctx context.Context, id int64) error {
-	_, err := s.pool.Exec(ctx, `UPDATE agents SET asleep_at=NULL WHERE id=$1 AND status <> 'stopped'`, id)
+	_, err := s.pool.Exec(ctx, `UPDATE agents SET asleep_at=NULL, kept_off=true WHERE id=$1 AND status <> 'stopped'`, id)
 	return err
 }
 
@@ -228,7 +238,7 @@ func (s *PGStore) MarkStopped(ctx context.Context, id int64) error {
 }
 
 func (s *PGStore) MarkKept(ctx context.Context, id int64, name string) error {
-	_, err := s.pool.Exec(ctx, `UPDATE agents SET kept_at=now(), kept_name=$2 WHERE id=$1`, id, name)
+	_, err := s.pool.Exec(ctx, `UPDATE agents SET kept_at=now(), kept_on=now(), kept_off=false, kept_name=$2 WHERE id=$1`, id, name)
 	return err
 }
 
@@ -269,15 +279,20 @@ func (s *PGStore) NoteUnkeptTold(ctx context.Context, id int64) error {
 }
 
 func (s *PGStore) BeginRestore(ctx context.Context, id int64) (Restore, bool, error) {
-	var name string
+	var r Restore
+	var keptOn *time.Time
 	var started, trying float64
 	err := s.pool.QueryRow(ctx, `UPDATE agents SET restore_since=COALESCE(restore_since, now()) WHERE id=$1 AND restore_at IS NOT NULL
-		RETURNING kept_name, extract(epoch FROM now()-restore_at)::float8, extract(epoch FROM now()-restore_since)::float8`, id).Scan(&name, &started, &trying)
+		RETURNING kept_name, kept_on, kept_stale, restore_at, restore_seen, extract(epoch FROM now()-restore_at)::float8, extract(epoch FROM now()-restore_since)::float8`, id).Scan(&r.Name, &keptOn, &r.Stale, &r.At, &r.Seen, &started, &trying)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Restore{}, false, nil
 	}
 	seconds := func(f float64) time.Duration { return time.Duration(f * float64(time.Second)) }
-	return Restore{Name: name, Started: seconds(started), Trying: seconds(trying)}, err == nil, err
+	r.Started, r.Trying = seconds(started), seconds(trying)
+	if keptOn != nil {
+		r.KeptOn = *keptOn
+	}
+	return r, err == nil, err
 }
 
 func (s *PGStore) NoteKeep(ctx context.Context, id int64, answered bool) (fails int, err error) {
@@ -302,11 +317,15 @@ func (s *PGStore) NoteWakeTry(ctx context.Context, id int64) error {
 	return err
 }
 
-func (s *PGStore) EndWake(ctx context.Context, id int64) error {
-	_, err := s.pool.Exec(ctx, `UPDATE agents SET wake_wanted_at=NULL, wake_tried_at=NULL, wake_tries=0, wake_failed_at=NULL,
-		kept_at=CASE WHEN restore_at IS NULL THEN kept_at END, kept_name=CASE WHEN restore_at IS NULL THEN kept_name ELSE '' END,
-		restore_at=NULL, restore_since=NULL WHERE id=$1`, id)
+func (s *PGStore) NoteRestored(ctx context.Context, id int64, seen string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE agents SET restore_seen=$2 WHERE id=$1`, id, seen)
 	return err
+}
+
+func (s *PGStore) EndWake(ctx context.Context, id int64, at *time.Time) (bool, error) {
+	return s.one(ctx, `UPDATE agents SET wake_wanted_at=NULL, wake_tried_at=NULL, wake_tries=0, wake_failed_at=NULL,
+		kept_at=CASE WHEN restore_at IS NULL THEN kept_at END, kept_name=CASE WHEN restore_at IS NULL THEN kept_name ELSE '' END,
+		restore_at=NULL, restore_since=NULL WHERE id=$1 AND restore_at IS NOT DISTINCT FROM $2`, id, at)
 }
 
 func (s *PGStore) EnqueueWake(ctx context.Context, w Waiting) (bool, error) {
@@ -368,6 +387,10 @@ func (s *PGStore) FinishWaiting(ctx context.Context, id int64, done bool, detail
 	if r := []rune(detail); len(r) > 1000 {
 		detail = string(r[:1000])
 	}
-	return s.one(ctx, `UPDATE agent_wake_queue SET state=$2, detail=$3, finished_at=now()
+	// A message that waited is handed to its agent now, as NoteMessage stamps one
+	// that did not.
+	return s.one(ctx, `WITH stamp AS (UPDATE agents a SET message_at=now() FROM agent_wake_queue q
+			WHERE q.id=$1 AND q.kind='message' AND q.state='sending' AND $2='done' AND a.id=q.agent_id)
+		UPDATE agent_wake_queue SET state=$2, detail=$3, finished_at=now()
 		WHERE id=$1 AND state IN ('waiting', 'sending')`, id, state, detail)
 }

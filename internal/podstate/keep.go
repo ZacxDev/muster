@@ -2,6 +2,7 @@ package podstate
 
 import (
 	_ "embed" // the scripts
+	"errors"
 	"fmt"
 	"regexp"
 	"strconv"
@@ -181,6 +182,7 @@ const archiveName = `[0-9]+-[0-9]+x[0-9a-f]{8}`
 var (
 	keptName  = regexp.MustCompile(`^(` + archiveName + `)?$`)
 	olderName = regexp.MustCompile(`^older-` + archiveName + `$`)
+	answered  = regexp.MustCompile(`^([0-9]+-[0-9]+)?$`)
 )
 
 // ReadKept reads KeepCommand's answer; the error of a refusal is a *Refused.
@@ -211,6 +213,8 @@ func ReadKept(out string) (Kept, error) {
 
 // Restored is what a wake put back.
 type Restored struct {
+	// Number is the answer's, "" when there was nothing to put back.
+	Number string
 	// Archives were put back whole. Beside is how many files were put beside a
 	// newer one (KeptSuffix). Aside is how many archives could not be put back
 	// whole: what could be is back, and each stays in KeepDir, not tried again.
@@ -223,17 +227,48 @@ type Restored struct {
 // Empty: there was nothing to put back.
 func (r Restored) Empty() bool { return r.Archives+r.Beside+r.Aside+len(r.Older) == 0 }
 
-// RestoreCommand is the command that puts archive name's files (Kept.Name; "" for
-// none) back in p, if p's container started within age, and any other archive's
-// apart. What it did stays on the volume, and is its answer again, until
-// RecordedCommand.
-func RestoreCommand(p Place, name string, age time.Duration) []string {
-	return bounded(RestoreTimeout, restoreScript, p.Root, p.Proc, p.Dir, KeptSuffix, "restore", name, strconv.Itoa(int(age.Seconds())))
+// Restore is what to put back.
+type Restore struct {
+	// Name is the archive (Kept.Name, "" for none), for a container that started
+	// within Age; into an older one it is not put back. Never puts it back into
+	// none. Any other archive goes apart in every case.
+	Name string
+	Age  time.Duration
+	// Seen is the last answer recorded (Restored.Number).
+	Seen string
+}
+
+// Never is the Age of an archive that is not to go to the real paths.
+const Never = -time.Second
+
+// Apart is the folder an archive of that name is in when it was not put back.
+func Apart(name string) string { return "older-" + name }
+
+// RestoreCommand is the command that puts what back in p. What it did stays on
+// the volume, and is its answer again, until RecordedCommand.
+func RestoreCommand(p Place, what Restore) []string {
+	return bounded(RestoreTimeout, restoreScript, p.Root, p.Proc, p.Dir, KeptSuffix, "restore", what.Name,
+		strconv.Itoa(int(what.Age.Seconds())), what.Seen)
+}
+
+// ErrOtherContainer: the container asked to forget an answer is not the one that
+// gave it, so it has none of what that one was given.
+var ErrOtherContainer = errors.New("podstate: another container was given the files")
+
+// ReadRecorded reads RecordedCommand's answer.
+func ReadRecorded(out string) error {
+	switch out {
+	case "recorded\n":
+		return nil
+	case "another container's\n":
+		return ErrOtherContainer
+	}
+	return fmt.Errorf("podstate: a restore's answer stays: %q", plain(out))
 }
 
 // RecordedCommand forgets a restore's answer: muster has said what it had to.
 func RecordedCommand(p Place) []string {
-	return bounded(RestoreTimeout, restoreScript, p.Root, p.Proc, p.Dir, KeptSuffix, "recorded", "", "0")
+	return bounded(RestoreTimeout, restoreScript, p.Root, p.Proc, p.Dir, KeptSuffix, "recorded", "", "0", "")
 }
 
 // ReadRestored reads RestoreCommand's answer.
@@ -242,19 +277,20 @@ func ReadRestored(out string) (r Restored, err error) {
 	bad := func() (Restored, error) {
 		return Restored{}, fmt.Errorf("podstate: putting the files back: %q", plain(out))
 	}
-	if len(f) < 4 || f[0] != "restored" {
+	if len(f) < 5 || f[0] != "restored" || !answered.MatchString(f[1]) {
 		return bad()
 	}
 	for i, n := range []*int{&r.Archives, &r.Beside, &r.Aside} {
-		if *n, err = strconv.Atoi(f[i+1]); err != nil {
+		if *n, err = strconv.Atoi(f[i+2]); err != nil {
 			return bad()
 		}
 	}
-	for _, name := range f[4:] {
+	for _, name := range f[5:] {
 		if !olderName.MatchString(name) {
 			return bad()
 		}
 		r.Older = append(r.Older, name)
 	}
+	r.Number = f[1]
 	return r, nil
 }

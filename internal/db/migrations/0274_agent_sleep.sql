@@ -27,6 +27,11 @@
 --   agents.kept_name        which archive on its volume they are in, '' for
 --                           none. 🔴 ONLY THAT ONE EVER GOES TO THE REAL PATHS,
 --                           and only in a container made by a start
+--   agents.kept_on,         when that archive was made; that its sleep was then
+--   agents.kept_off,        called off; and that the agent worked after that,
+--   agents.kept_stale       read as it is started: such an archive goes apart
+--   agents.restore_seen     the number of the last restore's answer that was said
+--                           in the chat
 --   agents.restore_at       that start: a stopped agent with files kept was
 --                           started. NULL while there is nothing to put back: an
 --                           agent that was running all along has live files
@@ -77,6 +82,7 @@
 --     DROP COLUMN IF EXISTS wake_failed_at, DROP COLUMN IF EXISTS awake_told_at,
 --     DROP COLUMN IF EXISTS kept_at, DROP COLUMN IF EXISTS unkept_told_at,
 --     DROP COLUMN IF EXISTS kept_name, DROP COLUMN IF EXISTS restore_at,
+--     DROP COLUMN IF EXISTS kept_on, DROP COLUMN IF EXISTS kept_off, DROP COLUMN IF EXISTS kept_stale, DROP COLUMN IF EXISTS restore_seen,
 --     DROP COLUMN IF EXISTS restore_since, DROP COLUMN IF EXISTS keep_fails,
 --     DROP COLUMN IF EXISTS keep_tried_at;
 --   DELETE FROM schema_migrations WHERE version = 274;
@@ -94,6 +100,10 @@ ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS awake_told_at TIMESTAMPTZ;
 ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS kept_at TIMESTAMPTZ;
 ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS kept_name TEXT NOT NULL DEFAULT '';
 ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS restore_at TIMESTAMPTZ;
+ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS kept_on TIMESTAMPTZ;
+ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS kept_off BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS kept_stale BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS restore_seen TEXT NOT NULL DEFAULT '';
 ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS unkept_told_at TIMESTAMPTZ;
 ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS restore_since TIMESTAMPTZ;
 ALTER TABLE public.agents ADD COLUMN IF NOT EXISTS keep_fails INTEGER NOT NULL DEFAULT 0;
@@ -118,6 +128,10 @@ BEGIN
                 NEW.wake_tried_at := now();
                 IF OLD.status = 'stopped' THEN
                     NEW.restore_at := now();
+                    -- activity_at is the server's clock: a minute's slack, well
+                    -- inside the quiet an agent sleeps after.
+                    NEW.kept_stale := OLD.kept_off AND
+                        coalesce(greatest(OLD.activity_at, OLD.message_at, OLD.terminal_at) > OLD.kept_on - interval '1 minute', false);
                     NEW.restore_since := NULL;
                 END IF;
             END IF;

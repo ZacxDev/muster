@@ -98,11 +98,10 @@ func (a *Adapter) KeepOutside(ctx context.Context, ag agents.Agent) (podstate.Ke
 	return podstate.ReadKept(out)
 }
 
-// RestoreOutside puts back what KeepOutside kept under name, if ag's container
-// started within age, and any other archive's files apart.
-func (a *Adapter) RestoreOutside(ctx context.Context, ag agents.Agent, name string, age time.Duration) (podstate.Restored, error) {
+// RestoreOutside puts back what KeepOutside kept.
+func (a *Adapter) RestoreOutside(ctx context.Context, ag agents.Agent, what podstate.Restore) (podstate.Restored, error) {
 	out, err := a.podCommand(ctx, ag, podstate.RestoreTimeout, "putting back the files outside the volume",
-		podstate.RestoreCommand(podPlace, name, age))
+		podstate.RestoreCommand(podPlace, what))
 	if err != nil {
 		return podstate.Restored{}, err
 	}
@@ -112,8 +111,8 @@ func (a *Adapter) RestoreOutside(ctx context.Context, ag agents.Agent, name stri
 // RestoreRecorded forgets RestoreOutside's answer: muster has recorded it.
 func (a *Adapter) RestoreRecorded(ctx context.Context, ag agents.Agent) error {
 	out, err := a.podCommand(ctx, ag, podstate.RestoreTimeout, "forgetting a restore's answer", podstate.RecordedCommand(podPlace))
-	if err == nil && out != "recorded\n" {
-		err = fmt.Errorf("agentprovision: a restore's answer stays with %s", ag.Name)
+	if err != nil {
+		return err
 	}
-	return err
+	return podstate.ReadRecorded(out)
 }

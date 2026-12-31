@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -88,9 +89,12 @@ const (
 	wakeTooLongText   = "the agent was up but could not take it for too long. Send it again."
 	wakeKeptText      = "Some files this agent had outside its workspace could not be put back when it woke up. They are saved on its disk, in " + podstate.KeepDir + "."
 	// wakeOlderText is followed by where.
-	wakeOlderText  = "This agent also had files from an earlier time that could not be put back then. They were not mixed with its files of today. They are saved on its disk, in "
-	wakeBesideText = "When this agent woke up, some of its files outside its workspace had a newer version already. The newer ones are in place; the agent's own are beside them, with names that end in " + podstate.KeptSuffix + "."
-	wakeLostText   = "muster restarted while handing this over, so it may not have arrived. Look at the agent's next reply before you send it again."
+	wakeOlderText = "This agent also had files from an earlier time that could not be put back then. They were not mixed with its files of today. They are saved on its disk, in "
+	// The last sleep's archive, not put back; each is followed by where.
+	wakeStaleText        = "A copy of this agent's files outside its workspace, made on %s, was not put back, because the agent went on working after it was made. It is saved on its disk, in "
+	wakeRefusedFilesText = "This agent's files outside its workspace were not put back, because it was running already when it was started. They are saved on its disk, in "
+	wakeBesideText       = "When this agent woke up, some of its files outside its workspace had a newer version already. The newer ones are in place; the agent's own are beside them, with names that end in " + podstate.KeptSuffix + "."
+	wakeLostText         = "muster restarted while handing this over, so it may not have arrived. Look at the agent's next reply before you send it again."
 )
 
 // nudgeWake asks the loop to look now.
@@ -298,11 +302,12 @@ func (s *Server) wakeStep(ctx context.Context, st agents.SleepStore, a agents.Ag
 	}
 	switch status := liveStatusIndexed(a, idx); {
 	case status == agents.StatusRunning:
-		if !s.filesBack(octx, st, a) {
+		start, over := s.filesBack(octx, st, a)
+		if !over {
 			return // seen to at the next pass, before anything reaches it
 		}
-		if err := st.EndWake(octx, a.ID); err != nil {
-			s.logger.Printf("agent-wake: agent %d (%s): end the wake: %v", a.ID, a.Name, err)
+		if ended, err := st.EndWake(octx, a.ID, start); err != nil || !ended {
+			s.logger.Printf("agent-wake: agent %d (%s): the wake is not over (started again meanwhile, or %v)", a.ID, a.Name, err)
 			return
 		}
 		s.logger.Printf("agent-wake: agent %d (%s) is awake", a.ID, a.Name)
@@ -318,42 +323,47 @@ func (s *Server) wakeStep(ctx context.Context, st agents.SleepStore, a agents.Ag
 }
 
 // filesBack puts back what a's sleep carried over and says in its chat what did
-// not end where it was. False while that is not over: no message reaches a then.
+// not end where it was. start is the start that was for, nil for none; over is
+// false while that is not over: no message reaches a then.
 //
 // 🔴 COUNTED FROM THE FIRST TRY, NOT FROM THE START, which may itself take longer
 // than the tries may; and nothing goes on while a try muster stopped waiting for
 // may still be writing in the container.
-func (s *Server) filesBack(ctx context.Context, st agents.SleepStore, a agents.Agent) bool {
-	pod, ok := s.ext.Provisioner.(sleepPods)
-	if !ok || !agents.RunsPodSupervisor(a.Kind) {
-		return true
-	}
+func (s *Server) filesBack(ctx context.Context, st agents.SleepStore, a agents.Agent) (start *time.Time, over bool) {
 	// 🔴 ONLY A START HAS ANYTHING TO PUT BACK. A wake that finds its agent running
 	// (its sleep was called off) finds its files live: nothing is due.
 	due, is, err := st.BeginRestore(ctx, a.ID)
 	if err != nil {
 		s.logger.Printf("agent-wake: agent %d (%s): begin to put its files back: %v", a.ID, a.Name, err)
-		return false
+		return nil, false
 	}
 	if !is {
-		return true
+		return nil, true
+	}
+	pod, ok := s.ext.Provisioner.(sleepPods)
+	if !ok || !agents.RunsPodSupervisor(a.Kind) {
+		return &due.At, true
 	}
 	switch {
 	case due.Trying >= wakeRestoreWithin+podstate.RestoreTimeout:
 		s.logger.Printf("agent-wake: agent %d (%s) goes on without its files from outside its workspace", a.ID, a.Name)
-		return s.sayInChat(ctx, a, wakeKeptText)
+		return &due.At, s.sayInChat(ctx, a, wakeKeptText)
 	case due.Trying >= wakeRestoreWithin:
-		return false
+		return nil, false
 	}
 	// A start writes the row just before its container is made, or up to
 	// restoreStartSlack after it.
-	r, err := pod.RestoreOutside(ctx, a, due.Name, due.Started+restoreStartSlack)
+	what := podstate.Restore{Name: due.Name, Age: due.Started + restoreStartSlack, Seen: due.Seen}
+	if due.Stale {
+		what.Age = podstate.Never
+	}
+	r, err := pod.RestoreOutside(ctx, a, what)
 	if err != nil {
 		s.logger.Printf("agent-wake: agent %d (%s): put its files back: %v", a.ID, a.Name, err)
-		return false
+		return nil, false
 	}
 	if r.Empty() {
-		return true
+		return &due.At, true
 	}
 	s.logger.Printf("agent-wake: agent %d (%s): its files from outside its workspace are back (%d archives; %d files beside a newer one; %d archives set aside; %d older ones apart)",
 		a.ID, a.Name, r.Archives, r.Beside, r.Aside, len(r.Older))
@@ -364,17 +374,32 @@ func (s *Server) filesBack(ctx context.Context, st agents.SleepStore, a agents.A
 	if r.Beside > 0 {
 		say = append(say, wakeBesideText)
 	}
-	if len(r.Older) > 0 {
-		say = append(say, wakeOlderText+podstate.KeepDir+"/"+strings.Join(r.Older, ", "+podstate.KeepDir+"/")+".")
+	earlier := r.Older
+	if i := slices.Index(earlier, podstate.Apart(due.Name)); i >= 0 {
+		// The last sleep's own, and why it was not put back.
+		why := wakeRefusedFilesText
+		if due.Stale {
+			why = fmt.Sprintf(wakeStaleText, due.KeptOn.UTC().Format("2 January 2006, 15:04 UTC"))
+		}
+		say = append(say, why+podstate.KeepDir+"/"+earlier[i]+".")
+		earlier = slices.Delete(slices.Clone(earlier), i, i+1)
+	}
+	if len(earlier) > 0 {
+		say = append(say, wakeOlderText+podstate.KeepDir+"/"+strings.Join(earlier, ", "+podstate.KeepDir+"/")+".")
 	}
 	if !s.sayInChat(ctx, a, say...) {
-		return false // the container gives its answer again
+		return nil, false // the container gives its answer again
+	}
+	if err := st.NoteRestored(ctx, a.ID, r.Number); err != nil {
+		s.logger.Printf("agent-wake: agent %d (%s): record its restore: %v", a.ID, a.Name, err)
 	}
 	if err := pod.RestoreRecorded(ctx, a); err != nil {
-		// It is said once more at the next wake, rather than never.
 		s.logger.Printf("agent-wake: agent %d (%s): %v", a.ID, a.Name, err)
+		// The files went to a container that is gone: the one there now is next.
+		// Any other failure leaves an answer that is not said again (Seen).
+		return &due.At, !errors.Is(err, podstate.ErrOtherContainer)
 	}
-	return true
+	return &due.At, true
 }
 
 // sayInChat writes texts, muster's words, in a's latest chat, and reports whether
