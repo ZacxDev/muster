@@ -53,6 +53,7 @@ var backgroundLoops = map[string]string{
 	"a.srv.RunSendQueue":             rowOwners,
 	"a.srv.RunRouteTimeouts":         rowOwners,
 	"a.srv.RunAttentionSweep":        rowOwners,
+	"a.srv.RunPhoneSignals":          rowOwners, // each change's owner; a team's is handed to its members (signalPhones)
 	"a.srv.RunHostDispatchSweep":     rowOwners,
 	"a.srv.RunHostChiefSweep":        rowOwners, // chief_preferences rows with a host (chiefpref HostChiefs); never a team's (designation refuses one)
 	"a.srv.RunHostJobScheduler":      rowOwners,

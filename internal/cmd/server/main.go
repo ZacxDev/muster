@@ -1845,6 +1845,8 @@ func (a *app) startBackgroundLoops(ctx context.Context) {
 	a.loop(ctx, "a.srv.RunRouteTimeouts", func(ctx context.Context) { a.srv.RunRouteTimeouts(ctx, api.RouteSweepInterval) })
 	// The attention queue: lapsed asks expire and leave the owner's devices.
 	a.loop(ctx, "a.srv.RunAttentionSweep", func(ctx context.Context) { a.srv.RunAttentionSweep(ctx, 0) })
+	// The silent signal to paired phones whose summary changed.
+	a.loop(ctx, "a.srv.RunPhoneSignals", func(ctx context.Context) { a.srv.RunPhoneSignals(ctx) })
 	// The ask log's retention (MUSTER_ASK_LOG=1; returns at once when off).
 	a.loop(ctx, "a.srv.RunAskLogSweep", func(ctx context.Context) { a.srv.RunAskLogSweep(ctx, api.AskLogSweepInterval) })
 	// Single sign-on's role re-check: each link about daily (returns at once

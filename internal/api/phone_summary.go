@@ -418,7 +418,6 @@ func phoneName(s string) string {
 // person or an agent chose), in plain words: without tmux's address and the
 // host. What still reads as an address is no name at all.
 func phonePlace(label string) string {
-	label = textplain.Title(label)
 	if i := strings.Index(label, " · tmux "); i > 0 {
 		label = label[:i]
 	}
@@ -464,7 +463,7 @@ func phoneItemDecision(it attentionItem, names phoneNames, viewer int64) phoneDe
 		if it.at.Code != "" {
 			d.Who = phoneName(phonePlace(it.at.Code))
 		} else {
-			d.Who = phoneName(phonePlace(it.Source))
+			d.Who = phoneName(phonePlace(textplain.TitleKeeping(it.Source, it.target)))
 		}
 	}
 	switch it.Kind {

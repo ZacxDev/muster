@@ -561,6 +561,7 @@ var agentReadCallers = map[string]string{
 	"Get Server.deliverRouteBatch":            "visible: a route_many digest turn (as deliverRouteAnswers': chatTurn as the team after the fresh role check)",
 	"Get Server.relayRoute":                   "visible: the chief's name for a reply draft (read)",
 	"Get Server.chiefPrimaryID":               "visible: the chief's primary session id (read)",
+	"Get Server.phoneEpisodeDecision":         "visible: the name of a team's agent that asks, in its operator's own phone's summary (read)",
 	"Get Server.episodeWho":                   "machine: session push, as the episode's owner",
 	"Get Server.failoverJob":                  "machine: jobs (service token, jobPrincipal)",
 	"Get Server.runJob":                       "machine: jobs (service token, jobPrincipal)",

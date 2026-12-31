@@ -219,7 +219,14 @@ func TestThePhoneReadsItsOwnersSummaryAndNoOneElses(t *testing.T) {
 	p.asks(t, other, theirs, attention.New{Question: "OTHERCANARY question?", Options: []string{"a"}})
 	p.stop(t, other, p.session(t, other, "OTHERCANARY session", mirror.StatusIdle), sessionstate.StateNeedsYou, false)
 
+	// Theirs, computed at the same moment: one person's computation is never
+	// served to another.
 	st, w := p.read(t, p.tok)
+	theirCtx := authz.WithPrincipal(context.Background(), p.s.principalFor(context.Background(), other, authz.ViaDevice))
+	if b, _ := json.Marshal(p.s.phoneSnapshotFor(theirCtx).view(devices.Device{SummaryDetail: devices.SummaryNames})); !strings.Contains(string(b), "OTHERCANARY question?") ||
+		strings.Contains(string(b), "Shop redesign") {
+		t.Errorf("the other person's own summary: %s", b)
+	}
 	raw := w.Body.String()
 	for _, canary := range []string{"OTHERCANARY", "CHATCANARY"} {
 		if strings.Contains(raw, canary) {
@@ -460,6 +467,7 @@ func TestWhatCouldNotBeReadIsNullAndNeverZero(t *testing.T) {
 		{"no GitHub for this owner", func(e *Extensions) { e.GitHubApp = nil }, "2/1/null/1", false},
 		{"the questions cannot be read", func(e *Extensions) { e.Attention = unreadableAsks{e.Attention} }, "null/2/1/0", true},
 		{"the stops cannot be read", func(e *Extensions) { e.Episodes = unreadableStops{e.Episodes} }, "null/null/null/null", true},
+		{"the stops cannot be read, and there are no questions", func(e *Extensions) { e.Attention, e.Episodes = nil, unreadableStops{e.Episodes} }, "null/null/null/null", true},
 		{"everything on again", func(*Extensions) {}, "2/1/1/0", false},
 	} {
 		p.s.ext = whole
@@ -670,6 +678,7 @@ type signalRig struct {
 func newSignalRig(t *testing.T) *signalRig {
 	t.Helper()
 	r := &signalRig{phoneRig: newPhoneRig(t)}
+	r.s.setPhoneSignalLook(r.s.phoneSignalLook) // RunPhoneSignals, without its wait
 	r.s.phoneSignals.after = func(d time.Duration, f func()) resettableTimer {
 		h := &handTimer{d: d, f: f}
 		r.timers = append(r.timers, h)
@@ -926,6 +935,40 @@ func TestAnOwnerWithNoPhoneToSignalIsLeftAlone(t *testing.T) {
 	}
 }
 
+// TestPhonesAreSignalledOnlyWhileTheLoopRuns: a server that does not run
+// RunPhoneSignals arms no timer, one that does arms them, and none is armed
+// once it has stopped.
+func TestPhonesAreSignalledOnlyWhileTheLoopRuns(t *testing.T) {
+	r := newSignalRig(t)
+	r.s.setPhoneSignalLook(nil)
+	r.s.attentionChanged(r.uid, "")
+	if len(r.timers) != 0 {
+		t.Fatal("a server that does not run the loop armed a timer")
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); r.s.RunPhoneSignals(ctx) }()
+	running := func() bool {
+		r.s.phoneSignals.mu.Lock()
+		defer r.s.phoneSignals.mu.Unlock()
+		return r.s.phoneSignals.look != nil
+	}
+	for deadline := time.Now().Add(5 * time.Second); !running() && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+	}
+	r.s.attentionChanged(r.uid, "")
+	if len(r.timers) != 1 {
+		t.Errorf("the running loop armed %d timers, want 1", len(r.timers))
+	}
+	stop()
+	<-done
+	r.s.attentionChanged(r.uid, "")
+	r.fire(t) // the one armed before: it looks, and arms no other
+	if len(r.timers) != 0 {
+		t.Errorf("the stopped loop armed %d timers", len(r.timers))
+	}
+}
+
 // TestATeamsQuestionReachesItsOperatorsPhone: a team's question is in the
 // summary, the badge's count and the signal of a person who may answer it.
 func TestATeamsQuestionReachesItsOperatorsPhone(t *testing.T) {
@@ -1017,10 +1060,13 @@ func TestASignedMessageIsTheOwnerTypingToTheirChief(t *testing.T) {
 	if turn := p.gw.seen(t, text); turn.By != p.uid {
 		t.Errorf("the turn is marked as %+v, want user %d's", turn, p.uid)
 	}
-	var typed, session int64
-	if err := p.pool.QueryRow(authz.System(context.Background()), `SELECT coalesce(typed_by, 0), session_id FROM chat_messages
-		WHERE agent_id = $1 AND role = 'user' AND content = $2`, p.chief.ID, text).Scan(&typed, &session); err != nil {
+	var row, typed, session int64
+	if err := p.pool.QueryRow(authz.System(context.Background()), `SELECT id, coalesce(typed_by, 0), session_id FROM chat_messages
+		WHERE agent_id = $1 AND role = 'user' AND content = $2`, p.chief.ID, text).Scan(&row, &typed, &session); err != nil {
 		t.Fatal(err)
+	}
+	if !p.s.freshTurns.fresh(row, time.Now()) {
+		t.Error("the signature did not count as a sign-in made for this message")
 	}
 	prim, err := p.s.primarySession(asUser(p.uid), p.chief)
 	if err != nil || typed != p.uid || session != prim.ID {

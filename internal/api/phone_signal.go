@@ -71,8 +71,30 @@ var _ statusSender = (*push.Service)(nil)
 type phoneSignals struct {
 	mu sync.Mutex
 	m  map[int64]*phoneSignal
+	// look is what an owner's timer runs, nil until RunPhoneSignals: a server
+	// that does not run it arms nothing.
+	look func(owner int64, arm uint64)
 	// after is the timer (nil: the real one; a test's fires on demand).
 	after afterFunc
+}
+
+// RunPhoneSignals signals phones until ctx ends. Started by internal/cmd/server
+// beside the other background loops; it does nothing without push or paired
+// phones.
+func (s *Server) RunPhoneSignals(ctx context.Context) {
+	if _, ok := s.ext.Push.(statusSender); !ok || s.ext.Devices == nil {
+		return
+	}
+	s.setPhoneSignalLook(s.phoneSignalLook)
+	<-ctx.Done()
+	s.setPhoneSignalLook(nil)
+}
+
+func (s *Server) setPhoneSignalLook(look func(owner int64, arm uint64)) {
+	p := &s.phoneSignals
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.look = look
 }
 
 // phoneSignal is one owner's, under phoneSignals.mu — but told, which only the
@@ -86,6 +108,8 @@ type phoneSignal struct {
 	running bool
 	// again: something changed while a look ran.
 	again bool
+	// noPhone: the last look found no phone to signal, so next is far off.
+	noPhone bool
 	// next is the earliest next look; tries the looks left to repeat a failure.
 	next  time.Time
 	tries int
@@ -101,12 +125,12 @@ func (s *Server) phoneChanged(owner int64) {
 		return
 	}
 	s.phoneSummaries.touch(owner)
-	if _, ok := s.ext.Push.(statusSender); !ok || s.ext.Devices == nil {
-		return
-	}
 	p := &s.phoneSignals
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.look == nil {
+		return
+	}
 	if p.m == nil {
 		p.m = map[int64]*phoneSignal{}
 	}
@@ -130,10 +154,15 @@ func (s *Server) armPhoneSignal(owner int64, st *phoneSignal) {
 	if after == nil {
 		after = realAfterFunc
 	}
+	look := s.phoneSignals.look
+	if look == nil {
+		st.armed = false // shutting down
+		return
+	}
 	st.arm++
 	arm := st.arm
 	st.armed = true
-	st.timer = after(max(phoneSignalSettle, st.next.Sub(s.now())), func() { s.phoneSignalLook(owner, arm) })
+	st.timer = after(max(phoneSignalSettle, st.next.Sub(s.now())), func() { look(owner, arm) })
 }
 
 // phoneRegistered ends the wait of an owner that had no phone to signal: one
@@ -143,10 +172,10 @@ func (s *Server) phoneRegistered(owner int64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	st := p.m[owner]
-	if st == nil || len(st.told) > 0 {
+	if st == nil || !st.noPhone {
 		return // never waited, or waits for its 30 seconds
 	}
-	st.next = time.Time{}
+	st.noPhone, st.next = false, time.Time{}
 	if st.armed {
 		st.timer.Stop()
 		s.armPhoneSignal(owner, st)
@@ -170,7 +199,7 @@ func (s *Server) phoneSignalLook(owner int64, arm uint64) {
 	defer func() {
 		p.mu.Lock()
 		defer p.mu.Unlock()
-		st.running, st.next = false, s.now().Add(wait)
+		st.running, st.next, st.noPhone = false, s.now().Add(wait), wait == phoneSignalNoPhone
 		if failed && !st.again {
 			st.tries--
 		}
@@ -220,7 +249,10 @@ func (s *Server) signalPhones(ctx context.Context, owner int64, told map[int64]s
 		return phoneSignalNoPhone, false
 	}
 	// The summary exactly as the phones read it: their owner, on their door.
-	pctx := authz.WithPrincipal(ctx, s.principalFor(ctx, owner, authz.ViaDevice))
+	pctx, ok := s.phonePrincipal(ctx, owner)
+	if !ok {
+		return phoneSignalNoPhone, false
+	}
 	paired, err := s.ext.Devices.List(pctx)
 	if err != nil {
 		s.logger.Printf("phone signal: the paired phones of owner=%d: %v", owner, err)
@@ -252,4 +284,15 @@ func (s *Server) signalPhones(ctx context.Context, owner int64, told map[int64]s
 		}
 	}
 	return phoneSignalEvery, failed || snap.partial
+}
+
+// phonePrincipal is ctx acting as owner on the door their paired phones use
+// (authz.ViaDevice, which carries their teams); false for a team, which has no
+// phone.
+func (s *Server) phonePrincipal(ctx context.Context, owner int64) (context.Context, bool) {
+	p := s.principalFor(ctx, owner, authz.ViaDevice)
+	if p.Team {
+		return nil, false
+	}
+	return authz.WithPrincipal(ctx, p), true
 }
