@@ -18,6 +18,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/lander"
+	"github.com/ZacxDev/muster/internal/landverdict"
 	"github.com/ZacxDev/muster/internal/officership"
 	"github.com/ZacxDev/muster/internal/pages"
 	"github.com/ZacxDev/muster/internal/sessionwake"
@@ -185,7 +186,7 @@ func TestASessionAsksAndReadsWhy(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatal(st, ok, err)
 	}
-	if err := f.srv.lander.store.EnsureReviews(sys, lead, c, time.Now()); err != nil {
+	if err := f.srv.lander.store.EnsureReviews(sys, lead, c, f.srv.lander.cfg.Pair(), time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	claim := func(vendor string) map[string]any {
@@ -214,17 +215,71 @@ func TestASessionAsksAndReadsWhy(t *testing.T) {
 	if code, out := answer(codex, landerTestKey, "I approve!"); code != 200 || out["recorded"] != false {
 		t.Fatalf("words taken for a verdict: %d %v", code, out)
 	}
+	// Why there is none is said in plain words, beside the run's own.
+	if _, err := f.pool.Exec(asUser(1), `UPDATE lander_reviews SET retry_at = NULL WHERE vendor = 'codex'`); err != nil {
+		t.Fatal(err)
+	}
+	codex = claim("codex")
+	if code, out := f.landerAPI(t, "POST", "/api/lander/reviews/"+strconv.Itoa(int(codex["id"].(float64)))+"/verdict",
+		map[string]any{"key": landerTestKey, "lease": codex["lease"], "why": "401 Unauthorized", "trouble": "sign_in"}); code != 200 || out["recorded"] != false {
+		t.Fatalf("%d %v", code, out)
+	}
 	text, _ = call(landStatusTool, map[string]any{"pr": 7})
 	var got landerChange
 	if err := json.Unmarshal([]byte(text), &got); err != nil {
 		t.Fatal(err)
 	}
 	if len(got.Reviews) != 2 || got.Reviews[0].Verdict != "block" || got.Reviews[0].Findings[0].Scenario != "empty input panics" ||
-		got.Reviews[1].Verdict != "waiting" || got.Reviews[1].Tries != 1 {
+		got.Reviews[1].Verdict != "waiting" || got.Reviews[1].Tries != 2 ||
+		got.Reviews[1].Error != "401 Unauthorized" || !strings.HasPrefix(got.Reviews[1].NoAnswer, "its sign-in was refused.") {
 		t.Fatalf("land_status shows %+v", got.Reviews)
 	}
 	if text, _ := call(landStatusTool, nil); !strings.Contains(text, `"mode":"shadow"`) {
 		t.Fatalf("the queue: %s", text)
+	}
+}
+
+// TestTheReviewersAreAskedByName: the claim says who is configured, hands
+// nothing to anyone else, and what another said before is shown nowhere while the
+// change waits.
+func TestTheReviewersAreAskedByName(t *testing.T) {
+	f, _, _, _ := newLanderFixture(t)
+	if code, _ := f.landerAPI(t, "POST", "/api/lander/changes", map[string]any{"pr": 7}); code != http.StatusCreated {
+		t.Fatal(code)
+	}
+	rt, sys := f.srv.lander, f.srv.landerPrincipal(context.Background())
+	c, err := rt.store.Latest(sys, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, lead, ok, err := rt.store.Lead(sys, "test", time.Now(), time.Minute)
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if err := rt.store.EnsureReviews(sys, lead, c, []string{"claude", "claude-b", "codex"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	rt.cfg.Reviewers = []string{"claude", "claude-b"}
+	for vendor, want := range map[string]bool{"": false, "claude": true, "claude-b": true, "codex": false} {
+		code, out := f.landerAPI(t, "POST", "/api/lander/reviews/claim", map[string]any{"key": landerTestKey, "vendor": vendor})
+		if names, _ := json.Marshal(out["reviewers"]); code != http.StatusOK || string(names) != `["claude","claude-b"]` || (out["review"] != nil) != want {
+			t.Errorf("%q: %d %v", vendor, code, out)
+		}
+	}
+	_, got, err := f.srv.landerLatest(sys, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, r := range got.Reviews {
+		names = append(names, r.Reviewer)
+	}
+	if !slices.Equal(names, []string{"claude", "claude-b"}) {
+		t.Errorf("it shows the reviews of %v", names)
+	}
+	v, err := f.srv.landerView(sys)
+	if err != nil || !slices.Equal(v.Reviewers, []string{"claude", "claude-b"}) || len(v.Queue) != 1 || len(v.Queue[0].Reviews) != 2 {
+		t.Errorf("the queue: %+v, %v", v, err)
 	}
 }
 
@@ -552,18 +607,19 @@ func TestThePageIsServedToItsOwner(t *testing.T) {
 }
 
 // TestTheLanderTellsItsOwnerWithANotice: pushed, but for a slow reviewer,
-// which is only listed.
+// which is only listed. (One whose sign-in was refused waits for its owner.)
 func TestTheLanderTellsItsOwnerWithANotice(t *testing.T) {
 	f, _, _, _ := newLanderFixture(t)
 	sys := f.srv.landerPrincipal(context.Background())
-	for kind, wantPush := range map[string]bool{lander.EventDirect: true, lander.EventReview: false} {
+	for news, wantPush := range map[string]bool{lander.EventDirect: true, lander.EventReview: false, lander.EventReview + " " + landverdict.SignIn: true} {
+		kind, detail, _ := strings.Cut(news, " ")
 		before := len(f.pusher.to(ep("attn-operator")))
-		if err := (landerVoice{f.srv}).TellOwner(sys, lander.Event{Kind: kind, Text: "news of " + kind}); err != nil {
+		if err := (landerVoice{f.srv}).TellOwner(sys, lander.Event{Kind: kind, Detail: detail, Text: "news of " + news}); err != nil {
 			t.Fatal(err)
 		}
 		f.srv.WaitForPushes()
 		if got := len(f.pusher.to(ep("attn-operator"))) > before; got != wantPush {
-			t.Errorf("%s: pushed %v, want %v", kind, got, wantPush)
+			t.Errorf("%s: pushed %v, want %v", news, got, wantPush)
 		}
 		open, err := f.attn.Open(asUser(1))
 		if err != nil {
@@ -571,10 +627,10 @@ func TestTheLanderTellsItsOwnerWithANotice(t *testing.T) {
 		}
 		found := false
 		for _, a := range open {
-			found = found || a.Question == "news of "+kind
+			found = found || a.Question == "news of "+news
 		}
 		if !found {
-			t.Errorf("%s: no notice", kind)
+			t.Errorf("%s: no notice", news)
 		}
 	}
 }

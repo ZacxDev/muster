@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ZacxDev/muster/internal/landverdict"
 )
@@ -26,12 +27,22 @@ type Result struct {
 	Refused int `json:"cannot_be_reviewed,omitempty"`
 	// Problems are why reviews got no verdict, or could not be asked for.
 	Problems []string `json:"problems,omitempty"`
+	// GivenBack are reviews this run was stopped in the middle of: the server
+	// has them again.
+	GivenBack int `json:"given_back,omitempty"`
 	// NotReady are the reviewers that cannot run on this machine, and why.
 	NotReady []string `json:"not_ready,omitempty"`
 }
 
+// Failed reports whether nothing was reviewed because something went wrong.
+func (r Result) Failed() bool { return r.Reviewed+r.Refused == 0 && len(r.Problems) > 0 }
+
 // maxPerPass bounds one reviewer's work in one pass.
 const maxPerPass = 20
+
+// callLimit bounds one call of the server. A stop does not end one: whether the
+// server handed out a review must be known, to give it back.
+const callLimit = 30 * time.Second
 
 // Run does every review that is due, the reviewers side by side, and returns.
 func Run(ctx context.Context, q Queue, g Git, reviewers []Reviewer) Result {
@@ -41,6 +52,16 @@ func Run(ctx context.Context, q Queue, g Git, reviewers []Reviewer) Result {
 		wg  sync.WaitGroup
 	)
 	note := func(f func()) { mu.Lock(); defer mu.Unlock(); f() }
+	finish := func(c landverdict.Claim, a landverdict.Answer) error {
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callLimit)
+		defer cancel()
+		return q.Finish(cctx, c, a)
+	}
+	claim := func(vendor string) (landverdict.Claim, bool, error) {
+		cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), callLimit)
+		defer cancel()
+		return q.Claim(cctx, vendor)
+	}
 	for _, r := range reviewers {
 		// Asked before anything is claimed: a machine that cannot review
 		// leaves the review to one that can.
@@ -52,10 +73,13 @@ func Run(ctx context.Context, q Queue, g Git, reviewers []Reviewer) Result {
 		go func() {
 			defer wg.Done()
 			for range maxPerPass {
-				c, ok, err := q.Claim(ctx, r.Vendor)
+				if ctx.Err() != nil {
+					return
+				}
+				c, ok, err := claim(r.Vendor)
 				if err != nil {
 					note(func() {
-						res.Problems = append(res.Problems, fmt.Sprintf("%s: ask for a review: %v", name(r.Vendor), err))
+						res.Problems = append(res.Problems, fmt.Sprintf("%s: ask for a review: %v", Name(r), err))
 					})
 					return
 				}
@@ -67,28 +91,46 @@ func Run(ctx context.Context, q Queue, g Git, reviewers []Reviewer) Result {
 				if errors.As(err, &cannot) {
 					// The change's own fault, not the reviewer's: said at once,
 					// and the next change is looked at.
-					if err := q.Finish(ctx, c, landverdict.Answer{Cannot: cannot}); err != nil {
-						note(func() { res.Problems = append(res.Problems, fmt.Sprintf("%s: %v", name(r.Vendor), err)) })
+					if err := finish(c, landverdict.Answer{Cannot: cannot}); err != nil {
+						note(func() { res.Problems = append(res.Problems, fmt.Sprintf("%s: %v", Name(r), err)) })
 						return
 					}
 					note(func() { res.Refused++ })
 					continue
 				}
+				if endedByASignal(err) {
+					// Whoever stops this program often stops its children in the
+					// same moment (systemd does): let the news get here too.
+					select {
+					case <-ctx.Done():
+					case <-time.After(time.Second):
+					}
+				}
+				if err != nil && ctx.Err() != nil {
+					// This run is being stopped: the review is not held until its
+					// lease ends, and nothing is said against the reviewer.
+					if ferr := finish(c, landverdict.Answer{Why: "the run that did it was stopped", Stopped: true}); ferr != nil {
+						note(func() {
+							res.Problems = append(res.Problems, fmt.Sprintf("%s: give its review back: %v", Name(r), ferr))
+						})
+						return
+					}
+					note(func() { res.GivenBack++ })
+					return
+				}
 				if err != nil {
-					note(func() { res.Problems = append(res.Problems, fmt.Sprintf("%s: %v", name(r.Vendor), err)) })
-					// 🔴 NO VERDICT IS SAID AS THAT. Even when this pass is being
-					// stopped the server is told, so the review is not held until
-					// its lease ends.
-					if ferr := q.Finish(context.WithoutCancel(ctx), c, landverdict.Answer{Why: err.Error()}); ferr != nil {
-						note(func() { res.Problems = append(res.Problems, fmt.Sprintf("%s: %v", name(r.Vendor), ferr)) })
+					note(func() { res.Problems = append(res.Problems, fmt.Sprintf("%s: %v", Name(r), err)) })
+					// 🔴 NO VERDICT IS SAID AS THAT.
+					if ferr := finish(c, landverdict.Answer{Why: err.Error(), Trouble: troubleOf(err)}); ferr != nil {
+						note(func() { res.Problems = append(res.Problems, fmt.Sprintf("%s: %v", Name(r), ferr)) })
 					}
 					// The next one would most likely end the same way (no
 					// allowance left, signed out): leave it for later.
 					return
 				}
-				if err := q.Finish(ctx, c, landverdict.Answer{Verdict: &v}); err != nil {
+				if err := finish(c, landverdict.Answer{Verdict: &v}); err != nil {
 					note(func() {
-						res.Problems = append(res.Problems, fmt.Sprintf("%s: give its verdict: %v", name(r.Vendor), err))
+						res.Problems = append(res.Problems, fmt.Sprintf("%s: give its verdict: %v", Name(r), err))
 					})
 					return
 				}
@@ -126,6 +168,9 @@ func (r Result) Text() string {
 	}
 	if r.Refused > 0 {
 		b.WriteString("\nSome changes could not be reviewed as they are. The Lander's page says why.\n")
+	}
+	if r.GivenBack > 0 {
+		b.WriteString("\nThe run was stopped before it was done. What it had begun was given back and will be done later.\n")
 	}
 	for _, p := range append(append([]string{}, r.NotReady...), r.Problems...) {
 		b.WriteString("\n- " + p)

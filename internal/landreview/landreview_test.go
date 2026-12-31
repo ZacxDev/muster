@@ -327,6 +327,8 @@ type queue struct {
 	due      map[string]int
 	verdicts []string
 	whys     []string
+	troubles []string
+	stopped  int
 	cannots  []landverdict.Cannot
 	head     string
 }
@@ -345,8 +347,12 @@ func (q *queue) Finish(_ context.Context, c landverdict.Claim, a landverdict.Ans
 		q.cannots = append(q.cannots, *a.Cannot)
 		return nil
 	}
+	if a.Stopped {
+		q.stopped++
+		return nil
+	}
 	if v == nil {
-		q.whys = append(q.whys, a.Why)
+		q.whys, q.troubles = append(q.whys, a.Why), append(q.troubles, a.Trouble)
 		return nil
 	}
 	q.verdicts = append(q.verdicts, c.Vendor+" "+v.Verdict)

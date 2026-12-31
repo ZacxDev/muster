@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/ZacxDev/muster/internal/landverdict"
@@ -23,9 +24,17 @@ const (
 type sandbox struct {
 	argv []string
 	etc  string // the made-up /etc files' directory
+	// files are the program's file descriptors from 3 on: what the command
+	// line says by number, because anybody may read a command line.
+	files []*os.File
 }
 
-func (s sandbox) close() { _ = os.RemoveAll(s.etc) }
+func (s sandbox) close() {
+	_ = os.RemoveAll(s.etc)
+	for _, f := range s.files {
+		_ = f.Close()
+	}
+}
 
 // systemDirs are read-only in the sandbox when the machine has them: programs
 // and libraries. 🔴 /etc, /home, /root, /var, /run and /tmp are not here: only
@@ -57,8 +66,12 @@ func newSandbox(r Reviewer, work string) (sandbox, error) {
 	if err != nil {
 		return sandbox{}, fmt.Errorf("the reviewer's login directory: %w", err)
 	}
-	if within(login, r.ReadOnly) {
-		return sandbox{}, errors.New("a path shown to the reviewers (--show) holds a reviewer's sign-in: show a narrower one")
+	if err := Together([]Reviewer{r}, false); err != nil {
+		return sandbox{}, err
+	}
+	cred, err := r.longLived()
+	if err != nil {
+		return sandbox{}, err
 	}
 	etc, err := os.MkdirTemp("", "muster-review-etc-")
 	if err != nil {
@@ -97,6 +110,15 @@ func newSandbox(r Reviewer, work string) (sandbox, error) {
 		link = "CODEX_HOME"
 	}
 	a = append(a, "--bind", login, loginDir, "--ro-bind", work, workDir, "--chdir", workDir)
+	if cred != nil {
+		f, err := given(cred)
+		if err != nil {
+			s.close()
+			return sandbox{}, err
+		}
+		s.files = append(s.files, f)
+		a = append(a, "--ro-bind-data", strconv.Itoa(2+len(s.files)), loginDir+"/"+credentialsFile)
+	}
 	// A link to where it is: a program finds its own files beside its real
 	// path. One outside the directories above is bound there by itself.
 	if !within(prog, append(systemDirs, r.ReadOnly...)) {
@@ -108,6 +130,23 @@ func newSandbox(r Reviewer, work string) (sandbox, error) {
 		"--setenv", "DISABLE_AUTOUPDATER", "1", "--setenv", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1", "--")
 	s.argv = a
 	return s, nil
+}
+
+// given is b to be read once from a file descriptor, never written to a disk.
+func given(b []byte) (*os.File, error) {
+	if len(b) > 32<<10 { // more than a pipe surely holds
+		return nil, errors.New("the reviewer's sign-in is too long")
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	_, err = w.Write(b)
+	if err = errors.Join(err, w.Close()); err != nil {
+		_ = r.Close()
+		return nil, err
+	}
+	return r, nil
 }
 
 func within(p string, dirs []string) bool {

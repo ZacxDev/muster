@@ -211,13 +211,13 @@ func (s *PG) SetTold(ctx context.Context, l Lead, id int64, outcome string) erro
 	})
 }
 
-const batchCols = `id, state, mode, base_sha, head_sha, size, half_of, run_id, run_url, rerun_at, rerun_asked, errors, nonce, suspects, flaky, detail, cleaned, created_at, testing_at, move_sent_at, ended_at`
+const batchCols = `id, state, mode, base_sha, head_sha, size, half_of, run_id, run_url, rerun_at, rerun_asked, errors, nonce, suspects, flaky, detail, cleaned, created_at, testing_at, move_sent_at, ended_at, recount`
 
 func scanBatch(row pgx.CollectableRow) (Batch, error) {
 	var b Batch
 	var rerun, testing, sent, ended *time.Time
 	err := row.Scan(&b.ID, &b.State, &b.Mode, &b.BaseSHA, &b.HeadSHA, &b.Size, &b.Group, &b.RunID, &b.RunURL, &rerun, &b.RerunAsked, &b.Errors, &b.Nonce, &b.Suspects, &b.Flaky, &b.Detail,
-		&b.Cleaned, &b.CreatedAt, &testing, &sent, &ended)
+		&b.Cleaned, &b.CreatedAt, &testing, &sent, &ended, &b.Recount)
 	b.RerunAt, b.TestingAt, b.MoveSentAt, b.EndedAt = at(rerun), at(testing), at(sent), at(ended)
 	return b, err
 }
@@ -275,9 +275,9 @@ func saveBatch(ctx context.Context, tx pgx.Tx, b Batch) error {
 		b.Flaky = []string{}
 	}
 	tag, err := tx.Exec(ctx, `UPDATE lander_batches SET state = $2, head_sha = $3, size = $4, run_id = $5, run_url = left($6, 500), rerun_at = $7, suspects = $8,
-			flaky = $9, detail = left($10, 2000), cleaned = $11, testing_at = $12, ended_at = $13, rerun_asked = $14, errors = $15
+			flaky = $9, detail = left($10, 2000), cleaned = $11, testing_at = $12, ended_at = $13, rerun_asked = $14, errors = $15, recount = $16
 		WHERE id = $1`, b.ID, b.State, b.HeadSHA, b.Size, b.RunID, b.RunURL, orNull(b.RerunAt), b.Suspects, b.Flaky, b.Detail, b.Cleaned,
-		orNull(b.TestingAt), orNull(b.EndedAt), b.RerunAsked, b.Errors)
+		orNull(b.TestingAt), orNull(b.EndedAt), b.RerunAsked, b.Errors, b.Recount)
 	if err == nil && tag.RowsAffected() != 1 {
 		return ErrNotFound
 	}
@@ -339,7 +339,7 @@ func (s *PG) BeginLanding(ctx context.Context, l Lead, b Batch, configured Mode)
 		if n == 0 || n != b.Size {
 			return errNo
 		}
-		tag, err := tx.Exec(ctx, `UPDATE lander_batches SET state = 'landing', move_sent_at = coalesce(move_sent_at, clock_timestamp())
+		tag, err := tx.Exec(ctx, `UPDATE lander_batches SET state = 'landing', recount = false, move_sent_at = coalesce(move_sent_at, clock_timestamp())
 			WHERE id = $1 AND state = 'testing' AND mode = 'on'`, b.ID)
 		if err == nil && tag.RowsAffected() != 1 {
 			return errNo
@@ -372,13 +372,13 @@ func (s *PG) EndBatch(ctx context.Context, l Lead, b Batch, members []Change, ma
 	})
 }
 
-const reviewCols = `id, change_id, vendor, head_sha, state, attempts, retry_at, lease_until, summary, findings, error, queued_at, done_at`
+const reviewCols = `id, change_id, vendor, head_sha, state, attempts, retry_at, lease_until, summary, findings, error, trouble, queued_at, done_at`
 
 func scanReview(row pgx.CollectableRow) (Review, error) {
 	var r Review
 	var retry, lease, done *time.Time
 	var findings []byte
-	err := row.Scan(&r.ID, &r.ChangeID, &r.Vendor, &r.HeadSHA, &r.State, &r.Attempts, &retry, &lease, &r.Verdict.Summary, &findings, &r.Error, &r.QueuedAt, &done)
+	err := row.Scan(&r.ID, &r.ChangeID, &r.Vendor, &r.HeadSHA, &r.State, &r.Attempts, &retry, &lease, &r.Verdict.Summary, &findings, &r.Error, &r.Trouble, &r.QueuedAt, &done)
 	if err != nil {
 		return r, err
 	}
@@ -399,10 +399,10 @@ func (s *PG) Reviews(ctx context.Context, ids []int64) ([]Review, error) {
 }
 
 // EnsureReviews implements Store.
-func (s *PG) EnsureReviews(ctx context.Context, l Lead, c Change, now time.Time) error {
+func (s *PG) EnsureReviews(ctx context.Context, l Lead, c Change, reviewers []string, now time.Time) error {
 	return s.led(ctx, l, func(tx pgx.Tx) error {
 		_, err := tx.Exec(ctx, `INSERT INTO lander_reviews (change_id, vendor, head_sha, queued_at)
-			SELECT $1, v, $2, $4 FROM unnest($3::text[]) v ON CONFLICT (owner_id, change_id, vendor) DO NOTHING`, c.ID, c.HeadSHA, Vendors, now)
+			SELECT $1, v, $2, $4 FROM unnest($3::text[]) v ON CONFLICT (owner_id, change_id, vendor) DO NOTHING`, c.ID, c.HeadSHA, reviewers, now)
 		return err
 	})
 }
@@ -671,7 +671,7 @@ func (s *PG) Decide(ctx context.Context, id int64, decision string, now time.Tim
 			// A new review from the start: the old verdicts are gone, and so is
 			// any run still going (its lease no longer matches).
 			if _, err := tx.Exec(ctx, `UPDATE lander_reviews SET state = 'queued', attempts = 0, retry_at = NULL, lease_sha256 = '', lease_until = NULL,
-				summary = '', findings = '[]', error = '', queued_at = $2, done_at = NULL WHERE change_id = $1`, id, now); err != nil {
+				summary = '', findings = '[]', error = '', trouble = '', queued_at = $2, done_at = NULL WHERE change_id = $1`, id, now); err != nil {
 				return err
 			}
 		}
@@ -806,9 +806,12 @@ func hashLease(v string) string {
 }
 
 // ClaimReview hands out the oldest review due for vendor; ok is false for
-// none. A run that vanished is claimed again once its lease ended, and counts
+// none, and always for one that is not among reviewers, the configured ones. A run that vanished is claimed again once its lease ended, and counts
 // as a run that gave no verdict.
-func (s *PG) ClaimReview(ctx context.Context, vendor string, now time.Time) (c Claim, ok bool, err error) {
+func (s *PG) ClaimReview(ctx context.Context, reviewers []string, vendor string, now time.Time) (c Claim, ok bool, err error) {
+	if !slices.Contains(reviewers, vendor) {
+		return Claim{}, false, nil
+	}
 	raw := make([]byte, 32)
 	if _, err := rand.Read(raw); err != nil {
 		return Claim{}, false, err
@@ -817,7 +820,8 @@ func (s *PG) ClaimReview(ctx context.Context, vendor string, now time.Time) (c C
 	err = s.locked(ctx, func(tx pgx.Tx) error {
 		err := tx.QueryRow(ctx, `UPDATE lander_reviews r SET state = 'running', lease_sha256 = $2, lease_until = $3,
 				attempts = attempts + CASE WHEN r.state = 'running' THEN 1 ELSE 0 END,
-				error = CASE WHEN r.state = 'running' THEN 'its last run never answered' ELSE r.error END
+				error = CASE WHEN r.state = 'running' THEN 'its last run never answered' ELSE r.error END,
+				trouble = CASE WHEN r.state = 'running' THEN '' ELSE r.trouble END
 			WHERE r.id = (SELECT v.id FROM lander_reviews v JOIN lander_changes c ON c.id = v.change_id AND c.owner_id = v.owner_id
 				WHERE v.vendor = $1 AND c.state = 'waiting' AND c.head_sha = v.head_sha AND NOT c.owner_allowed AND NOT `+blockedSQL("c")+`
 				AND ((v.state = 'queued' AND (v.retry_at IS NULL OR v.retry_at <= $4)) OR (v.state = 'running' AND v.lease_until <= $4))
@@ -838,14 +842,16 @@ func (s *PG) ClaimReview(ctx context.Context, vendor string, now time.Time) (c C
 // can review the change (Cannot), which ends its wait at once; or that it gave
 // none and why. 🔴 NO VERDICT IS NEVER A PASS: the review is
 // queued again for later. ErrStale when the lease is not the review's any more,
-// or the change stopped waiting.
-func (s *PG) FinishReview(ctx context.Context, id int64, lease string, a Answer, now time.Time) error {
+// the change stopped waiting, or its reviewer is not among reviewers, the
+// configured ones.
+func (s *PG) FinishReview(ctx context.Context, reviewers []string, id int64, lease string, a Answer, now time.Time) error {
 	return s.locked(ctx, func(tx pgx.Tx) error {
 		v := a.Verdict
 		var attempts int
 		var change int64
-		err := tx.QueryRow(ctx, `SELECT v.attempts, v.change_id FROM lander_reviews v JOIN lander_changes c ON c.id = v.change_id AND c.owner_id = v.owner_id
-			WHERE v.id = $1 AND v.state = 'running' AND v.lease_sha256 = $2 AND c.state = 'waiting'`, id, hashLease(lease)).Scan(&attempts, &change)
+		var vendor string
+		err := tx.QueryRow(ctx, `SELECT v.attempts, v.change_id, v.vendor FROM lander_reviews v JOIN lander_changes c ON c.id = v.change_id AND c.owner_id = v.owner_id
+			WHERE v.id = $1 AND v.state = 'running' AND v.lease_sha256 = $2 AND c.state = 'waiting' AND v.vendor = ANY($3)`, id, hashLease(lease), reviewers).Scan(&attempts, &change, &vendor)
 		if errors.Is(err, pgx.ErrNoRows) {
 			if a.Cannot != nil { // the other reviewer's run said so first
 				var kind string
@@ -860,7 +866,7 @@ func (s *PG) FinishReview(ctx context.Context, id int64, lease string, a Answer,
 			return err
 		}
 		if v == nil && a.Cannot != nil && a.Cannot.Valid() {
-			if _, err := tx.Exec(ctx, `UPDATE lander_reviews SET state = 'queued', lease_sha256 = '', lease_until = NULL, error = left($2, 1000) WHERE change_id = $1`,
+			if _, err := tx.Exec(ctx, `UPDATE lander_reviews SET state = 'queued', lease_sha256 = '', lease_until = NULL, error = left($2, 1000), trouble = '' WHERE change_id = $1`,
 				change, clean(a.Cannot.Error(), 900)); err != nil {
 				return err
 			}
@@ -873,9 +879,24 @@ func (s *PG) FinishReview(ctx context.Context, id int64, lease string, a Answer,
 				reason = left('The reviewers cannot be shown all of it: ' || $2, 900) WHERE id = $1`, change, clean(strings.Join(a.Cannot.Files, "; "), 800))
 			return err
 		}
+		if v == nil && a.Stopped {
+			_, err = tx.Exec(ctx, `UPDATE lander_reviews SET state = 'queued', retry_at = NULL, lease_sha256 = '', lease_until = NULL WHERE id = $1`, id)
+			return err
+		}
 		if v == nil {
-			_, err = tx.Exec(ctx, `UPDATE lander_reviews SET state = 'queued', attempts = $2, retry_at = $3, lease_sha256 = '', lease_until = NULL, error = left($4, 1000)
-				WHERE id = $1`, id, attempts+1, now.Add(retryAfter(attempts+1)), clean(a.Why, 900))
+			wait := retryAfter(attempts + 1)
+			switch a.Trouble {
+			case landverdict.SignIn:
+				wait = signInRetry
+				if err := signInRefused(ctx, tx, vendor, now); err != nil {
+					return err
+				}
+			case landverdict.Allowance:
+			default: // another word is none this server knows
+				a.Trouble = ""
+			}
+			_, err = tx.Exec(ctx, `UPDATE lander_reviews SET state = 'queued', attempts = $2, retry_at = $3, lease_sha256 = '', lease_until = NULL, error = left($4, 1000), trouble = $5
+				WHERE id = $1`, id, attempts+1, now.Add(wait), clean(a.Why, 900), a.Trouble)
 			return err
 		}
 		findings := v.Findings
@@ -886,8 +907,31 @@ func (s *PG) FinishReview(ctx context.Context, id int64, lease string, a Answer,
 		if err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE lander_reviews SET state = $2, summary = $3, findings = $4, error = '', lease_sha256 = '', lease_until = NULL, done_at = $5
+		// It answers, so its sign-in works: what waited for that is due now.
+		if _, err := tx.Exec(ctx, `UPDATE lander_reviews SET trouble = '', error = '', retry_at = NULL WHERE vendor = $1 AND state = 'queued' AND trouble = 'sign_in'`, vendor); err != nil {
+			return err
+		}
+		_, err = tx.Exec(ctx, `UPDATE lander_reviews SET state = $2, summary = $3, findings = $4, error = '', trouble = '', lease_sha256 = '', lease_until = NULL, done_at = $5
 			WHERE id = $1`, id, v.Verdict, v.Summary, b, now)
 		return err
 	})
+}
+
+// signInRefused notes at every review that waits for a reviewer that its sign-in
+// was refused, and tells the owner: once, however many changes wait, until it
+// gave a verdict again. (Its last verdict is what the event's key ends in.)
+func signInRefused(ctx context.Context, tx pgx.Tx, vendor string, now time.Time) error {
+	if _, err := tx.Exec(ctx, `UPDATE lander_reviews SET trouble = 'sign_in' WHERE vendor = $1 AND state = 'queued'`, vendor); err != nil {
+		return err
+	}
+	var last *time.Time
+	if err := tx.QueryRow(ctx, `SELECT max(done_at) FROM lander_reviews WHERE vendor = $1`, vendor).Scan(&last); err != nil {
+		return err
+	}
+	n := int64(0)
+	if last != nil {
+		n = last.UnixMicro()
+	}
+	return addEvent(ctx, tx, Event{Kind: EventReview, Key: fmt.Sprintf("%s:%s:%s:%d", EventReview, landverdict.SignIn, vendor, n), Tell: true, At: now, Count: 1, Detail: landverdict.SignIn,
+		Text: "The " + landverdict.Name(vendor) + " reviewer cannot work: its sign-in was refused. Nothing lands without it. Only you can sign it in again, on the computer that does the reviews."})
 }

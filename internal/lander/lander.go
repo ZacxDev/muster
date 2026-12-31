@@ -2,7 +2,7 @@
 // repository's main branch (docs/design/lander.md, docs/lander.md).
 //
 // A session asks for a pull request to be landed at one exact commit. Two
-// reviewers on two vendors judge the change without knowing who wrote it
+// reviewers (Config.Reviewers) judge the change without knowing who wrote it
 // (reviews.go, internal/landreview), CI tests it merged onto main together
 // with at most two others (engine.go), and main is then moved to exactly the
 // commit CI tested. The engine is one leader at a time, fenced (Store).
@@ -41,14 +41,12 @@ const (
 // Valid reports whether m is a mode.
 func (m Mode) Valid() bool { return m == ModeOff || m == ModeShadow || m == ModeOn }
 
-// The reviewers.
+// The reviewers there can be. Which two a change needs is Config.Pair's to say.
 const (
-	VendorClaude = landverdict.Claude
-	VendorCodex  = landverdict.Codex
+	VendorClaude  = landverdict.Claude
+	VendorClaudeB = landverdict.ClaudeB
+	VendorCodex   = landverdict.Codex
 )
-
-// Vendors is every reviewer a change needs.
-var Vendors = landverdict.Vendors
 
 const (
 	// MaxBatch is the most changes tested together.
@@ -96,7 +94,7 @@ var DefaultGatePaths = []string{
 	"e2e/package.json", "e2e/package-lock.json", "e2e/playwright.config.ts",
 	"tests/leakscan*", "tests/goshard*", "tests/verdict*.py",
 	"internal/lander/", "internal/landreview/", "internal/landverdict/", "internal/officership/github_lander*.go", "internal/api/lander*.go",
-	"internal/cmd/server/lander*.go", "cmd/muster/lander*.go", "internal/db/migrations/*_lander.sql",
+	"internal/cmd/server/lander*.go", "cmd/muster/lander*.go", "internal/db/migrations/*_lander*.sql",
 	"internal/modulegate/ci_lander_test.go", "internal/modulegate/ci_gate_paths_test.go",
 }
 
@@ -136,6 +134,9 @@ type Config struct {
 	// repository belongs to. An organization is nobody who comments, so there it
 	// must be set.
 	OwnerLogins []string `json:"owner_logins"`
+	// Reviewers are the two that must each approve a change (default
+	// landverdict.Default). Read them with Pair.
+	Reviewers []string `json:"reviewers"`
 	// Mode is what it does until the owner chooses on its page (default
 	// shadow).
 	Mode Mode `json:"mode"`
@@ -187,6 +188,11 @@ func ParseConfig(raw string) (Config, error) {
 	for _, o := range c.OwnerLogins {
 		if !loginRE.MatchString(o) {
 			return Config{}, fmt.Errorf("owner_logins: %q is not a GitHub account", o)
+		}
+	}
+	if c.Reviewers != nil {
+		if err := landverdict.CheckPair(c.Reviewers); err != nil {
+			return Config{}, err
 		}
 	}
 	for _, p := range slices.Concat(c.CorePaths, c.GatePaths, c.WatchedPaths) {
@@ -349,7 +355,11 @@ type Batch struct {
 	// Nonce ends its branches' names. 🔴 NOBODY CAN KNOW THEM BEFORE THEY ARE
 	// MADE, so nobody can make one first, or leave something for its tests (a
 	// cache is kept by branch name).
-	Nonce    string
+	Nonce string
+	// Recount: others than Claude and Codex approved it (Config.other). A server
+	// from before Config.Reviewers cannot land it (lander_batches_recounted),
+	// since it would not count those approvals again.
+	Recount  bool
 	Suspects []string // the jobs that failed before the re-run
 	Flaky    []string // …and passed in it
 	Detail   string
@@ -431,6 +441,33 @@ func (c Config) Owners() []string {
 	}
 	owner, _, _ := strings.Cut(c.Repo, "/")
 	return []string{owner}
+}
+
+// Pair is Reviewers or its default.
+func (c Config) Pair() []string {
+	if len(c.Reviewers) > 0 {
+		return c.Reviewers
+	}
+	return landverdict.Default
+}
+
+// other reports whether the reviewers are not the two that a server from before
+// Reviewers requires.
+func (c Config) other() bool {
+	return !slices.Contains(c.Pair(), VendorClaude) || !slices.Contains(c.Pair(), VendorCodex)
+}
+
+// Counted is the reviews of rs that count: those of the configured reviewers.
+// Another's, made before the setting was changed, stays in the table and
+// decides nothing.
+func (c Config) Counted(rs []Review) []Review {
+	var out []Review
+	for _, r := range rs {
+		if slices.Contains(c.Pair(), r.Vendor) {
+			out = append(out, r)
+		}
+	}
+	return out
 }
 
 // ErrNobody is a repository of an organization without OwnerLogins.

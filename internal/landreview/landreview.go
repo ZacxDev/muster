@@ -7,8 +7,8 @@
 // reading it. What a persuaded model can do is bounded here, not in the
 // prompt:
 //
-//   - it sees one read-only directory and its own vendor's login, no other
-//     file of the machine (sandbox.go);
+//   - it sees one read-only directory and its own login, no other file of the
+//     machine, the other reviewer's login included (sandbox.go, Together);
 //   - its environment is empty but for what the CLI needs: no GitHub or muster
 //     credential, and no API key, so a run can only use the subscription the
 //     login belongs to;
@@ -34,6 +34,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/landverdict"
@@ -47,9 +48,9 @@ const Timeout = 30 * time.Minute
 // maxOutput bounds what is read of a CLI's answer.
 const maxOutput = 4 << 20
 
-// Reviewer is one vendor's CLI on this machine.
+// Reviewer is one reviewer on this machine: a CLI with a sign-in and a model.
 type Reviewer struct {
-	Vendor string
+	Vendor string // which one (landverdict.Claude and the others)
 	// Program is the CLI, as an absolute path or a name on PATH.
 	Program string
 	// Login is a directory of its own holding this CLI's sign-in and nothing
@@ -69,17 +70,13 @@ type Reviewer struct {
 // refused.
 func (r Reviewer) Ready() error {
 	if _, err := exec.LookPath(r.Program); err != nil {
-		return fmt.Errorf("%s is not installed here (%s)", name(r.Vendor), r.Program)
+		return fmt.Errorf("%s is not installed here (%s)", Name(r), r.Program)
 	}
 	switch r.Vendor {
-	case landverdict.Claude:
-		var c struct {
-			OAuth *struct {
-				AccessToken string `json:"accessToken"`
-			} `json:"claudeAiOauth"`
-		}
-		if err := readJSON(filepath.Join(r.Login, ".credentials.json"), &c); err != nil || c.OAuth == nil || c.OAuth.AccessToken == "" {
-			return fmt.Errorf("Claude is not signed in for reviews with a subscription: run CLAUDE_CONFIG_DIR=%s claude auth login", r.Login)
+	case landverdict.Claude, landverdict.ClaudeB:
+		var c credentials
+		if err := readJSON(filepath.Join(r.Login, credentialsFile), &c); err != nil || c.OAuth == nil || c.OAuth.Access == "" {
+			return fmt.Errorf("%s is not signed in for reviews with a subscription: run CLAUDE_CONFIG_DIR=%s claude auth login", Name(r), r.Login)
 		}
 	case landverdict.Codex:
 		var c struct {
@@ -99,10 +96,6 @@ func (r Reviewer) Ready() error {
 		return fmt.Errorf("no reviewer %q", r.Vendor)
 	}
 	return nil
-}
-
-func name(vendor string) string {
-	return map[string]string{landverdict.Claude: "Claude", landverdict.Codex: "Codex"}[vendor]
 }
 
 func readJSON(path string, v any) error {
@@ -135,28 +128,47 @@ func (r Reviewer) Review(ctx context.Context, work string) (landverdict.Verdict,
 	argv := append(slices.Clone(box.argv), r.command()...)
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Env = []string{} // bubblewrap clears it too; nothing of ours is even offered
+	cmd.ExtraFiles = box.files
 	cmd.Stdin = strings.NewReader(Prompt)
-	var stdout, stderr bytes.Buffer
+	var stdout bytes.Buffer
+	stderr := &ending{max: 64 << 10} // its last words say why it stopped
 	cmd.Stdout = &limited{w: &stdout, left: maxOutput}
-	cmd.Stderr = &limited{w: &stderr, left: 64 << 10}
+	cmd.Stderr = stderr
 	cmd.WaitDelay = 10 * time.Second
 	runErr := cmd.Run()
 	if ctx.Err() != nil {
-		return none, fmt.Errorf("%s did not finish within %s", name(r.Vendor), Timeout)
+		return none, fmt.Errorf("%s did not finish within %s", Name(r), Timeout)
+	}
+	trouble := ""
+	if r.isClaude() {
+		trouble = claudeTrouble(bytes.TrimSpace(stdout.Bytes()))
+	} else if runErr != nil {
+		trouble = codexTrouble(stderr.String())
 	}
 	if runErr != nil {
-		return none, fmt.Errorf("%s stopped with an error (%v): %s", name(r.Vendor), runErr, r.tail(stderr.String()+"\n"+stdout.String()))
+		return none, withTrouble(trouble, fmt.Errorf("%s stopped with an error (%w): %s", Name(r), runErr, r.tail(stderr.String()+"\n"+stdout.String())))
 	}
 	if r.holdsLogin(stdout.String()) {
 		return none, errors.New("its answer held part of the reviewer's own sign-in, so it was thrown away")
 	}
 	raw := bytes.TrimSpace(stdout.Bytes())
-	if r.Vendor == landverdict.Claude {
+	if r.isClaude() {
 		if raw, err = claudeAnswer(raw); err != nil {
-			return none, fmt.Errorf("%w (%s)", err, r.tail(stdout.String()))
+			return none, withTrouble(trouble, fmt.Errorf("%w (%s)", err, r.tail(stdout.String())))
 		}
 	}
 	return landverdict.Parse(raw)
+}
+
+// endedByASignal reports whether err is of a program that was told to stop.
+func endedByASignal(err error) bool {
+	var ex *exec.ExitError
+	if !errors.As(err, &ex) {
+		return false
+	}
+	// bubblewrap, like a shell, passes its child's signal on as 128 and more.
+	ws, ok := ex.Sys().(syscall.WaitStatus)
+	return ok && (ws.Signaled() || ws.ExitStatus() == 128+int(syscall.SIGTERM) || ws.ExitStatus() == 128+int(syscall.SIGINT))
 }
 
 // claudeAnswer is the structured answer in `claude -p --output-format json`'s
@@ -243,7 +255,7 @@ func (r Reviewer) secrets() []string {
 			}
 		}
 	}
-	for _, f := range []string{".credentials.json", "auth.json"} {
+	for _, f := range []string{credentialsFile, "auth.json"} {
 		var v any
 		if readJSON(filepath.Join(r.Login, f), &v) == nil {
 			walk(v)
@@ -293,6 +305,22 @@ func (l *limited) Write(p []byte) (int, error) {
 	}
 	return len(p), nil
 }
+
+// ending keeps the last max bytes.
+type ending struct {
+	max int
+	b   []byte
+}
+
+func (e *ending) Write(p []byte) (int, error) {
+	e.b = append(e.b, p...)
+	if n := len(e.b) - e.max; n > 0 {
+		e.b = append(e.b[:0], e.b[n:]...)
+	}
+	return len(p), nil
+}
+
+func (e *ending) String() string { return string(e.b) }
 
 // Prompt is what both reviewers are asked. 🔴 It names nobody and nothing about
 // where the change came from, and it is the same for both.
