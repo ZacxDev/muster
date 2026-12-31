@@ -2640,21 +2640,14 @@ func (s *Server) persistTurn(ctx context.Context, a agents.Agent, session agents
 }
 
 // storeTurnParts stores a finished turn's parts in session sessionID of agent
-// a, in order — its text and its tool rows, as the transcript draws them —
-// and answers the last stored message's id (0 for none). THE ONE writer of a
-// turn's parts: persistTurn (every agent chat door) and an officer's chat
+// a, all of them at once (agents.StoreTurnParts: a chat re-read meanwhile
+// draws the whole turn or none of it), and answers the last stored message's
+// id (0 for none): persistTurn (every agent chat door) and an officer's chat
 // lane (officerChatLanes.Turn).
 func (s *Server) storeTurnParts(ctx context.Context, a agents.Agent, sessionID int64, parts []agents.TurnPart) int64 {
-	var lastID int64
-	for _, part := range parts {
-		m, err := s.ext.Agents.AddChatMessage(ctx, agents.ChatMessage{
-			AgentID: a.ID, SessionID: sessionID, Role: "assistant",
-			Kind: part.Kind, Content: part.Content, ToolID: part.ToolID, ToolName: part.ToolName, ToolOK: part.ToolOK,
-			ToolMS: part.ToolMS,
-		})
-		if err == nil && m.ID > lastID {
-			lastID = m.ID
-		}
+	lastID, err := agents.StoreTurnParts(ctx, s.ext.Agents, a.ID, sessionID, parts)
+	if err != nil {
+		s.logger.Printf("agents: %s: store a turn's %d parts in session %d: %v", a.Name, len(parts), sessionID, err)
 	}
 	return lastID
 }
