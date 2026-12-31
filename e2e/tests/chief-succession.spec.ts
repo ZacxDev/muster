@@ -4,6 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { test, expect } from '../lib/fixtures';
+import { createFakeRuntime } from '../lib/fakeruntime';
 import { chiefSuccessionFakePort, chiefSuccessionGitHubPort, chiefSuccessionPort, dsn, repoRoot } from '../lib/env';
 import { MirrorRig } from '../lib/mirrorhost';
 import { writeFileAtomic } from '../lib/atomic';
@@ -135,7 +136,7 @@ const spawns = (): { dispatch: number; runtime: string; repo: string; model: str
 
 test.beforeAll(async ({ browser }) => {
   test.setTimeout(240_000);
-  runtime = http.createServer((req, res) => {
+  runtime = createFakeRuntime((req, res) => {
     let body = '';
     req.on('data', (d) => (body += d));
     req.on('end', () => {
