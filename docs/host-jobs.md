@@ -52,7 +52,7 @@ changes one.
 |---|---|---|
 | `name` | yes | lowercase letters, digits and `-` (at most 63); unique on the host |
 | `command` | yes | the argv, run as given with **no shell**; its program is an **absolute path** (the service's `PATH` is not your shell's). A job that wants a shell declares `["/bin/sh", "-c", "…"]` itself |
-| `cron` | yes | five fields, minute hour day-of-month month day-of-week, **UTC**: the grammar of officer schedules ([officers-builtin.md](officers-builtin.md)). No names, no `@daily` |
+| `cron` | yes | five fields, minute hour day-of-month month day-of-week, **UTC**: the grammar of officer schedules ([officers-builtin.md](officers-builtin.md)). No names, no `@daily`. One that could never fire (31 February) is refused |
 | `timeoutSeconds` | no | 1–21600, default 600. At the limit the host kills the command's whole process group |
 | `output` | no | `markdown` (default): stdout is one markdown block. `blocks`: stdout is a JSON list of page blocks, as the page tools take ([pages.md](pages.md)) |
 | `title` | no | the page's title (default: the job's name) |

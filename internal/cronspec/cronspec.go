@@ -35,8 +35,12 @@ type cronField struct {
 
 var cronFields = [5]cronField{{"minute", 0, 59}, {"hour", 0, 23}, {"day of month", 1, 31}, {"month", 1, 12}, {"day of week", 0, 7}}
 
+// lastDay is the last day each month can have, February's in a leap year.
+var lastDay = [13]int{0, 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}
+
 // Parse parses expr, refusing (naming the field) anything outside the
-// grammar above.
+// grammar above, and an expression whose months never have its day
+// (31 February): it could never fire.
 func Parse(expr string) (Cron, error) {
 	f := strings.Fields(expr)
 	if len(f) != 5 {
@@ -56,7 +60,24 @@ func Parse(expr string) (Cron, error) {
 		c.dow &^= 1 << 7
 	}
 	c.domStar, c.dowStar = f[2] == "*", f[4] == "*"
+	if !c.hasDay() {
+		return Cron{}, fmt.Errorf("cron %q: day of month: no month it names has that day, so it would never fire", expr)
+	}
 	return c, nil
+}
+
+// hasDay reports whether some day matches c: only a day of month that is the
+// one day restriction can miss every month c allows.
+func (c Cron) hasDay() bool {
+	if c.domStar || !c.dowStar {
+		return true
+	}
+	for m := 1; m <= 12; m++ {
+		if c.month&(1<<uint(m)) != 0 && c.dom&(1<<uint(lastDay[m]+1)-1) != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 func parseCronField(s string, fd cronField) (uint64, error) {
@@ -120,7 +141,7 @@ func (c Cron) dayMatches(t time.Time) bool {
 }
 
 // cronHorizon bounds Next's search: an expression with no time in it within
-// five years (31 February) has no next fire.
+// five years (29 February, from 2096) has no next fire.
 const cronHorizon = 5 * 366 * 24 * time.Hour
 
 // Next is the first minute strictly after t (in UTC) that c matches, and

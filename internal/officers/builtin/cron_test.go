@@ -43,13 +43,6 @@ func TestCronNext(t *testing.T) {
 			t.Errorf("%q from %s: next %s (%v), want %s", c.expr, c.from, got.Format("2006-01-02 15:04"), ok, c.want)
 		}
 	}
-	never, err := builtin.ParseCron("0 0 31 2 *")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got, ok := never.Next(at("2026-01-01 00:00")); ok {
-		t.Errorf("31 February: next %s, want none", got)
-	}
 }
 
 // TestCronRefusesWhatItDoesNotParse: every malformed field is refused,
@@ -66,6 +59,8 @@ func TestCronRefusesWhatItDoesNotParse(t *testing.T) {
 		"5-1 * * * *":    "range",
 		"MON * * * *":    "minute",
 		"@daily * * * *": "minute",
+		"0 0 31 2 *":     "never fire",
+		"0 0 31 4,6 *":   "never fire",
 	} {
 		if _, err := builtin.ParseCron(expr); err == nil || !strings.Contains(err.Error(), field) {
 			t.Errorf("%q: %v, want a refusal naming %q", expr, err, field)

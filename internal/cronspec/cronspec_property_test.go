@@ -128,6 +128,16 @@ func (m cronModel) matches(t time.Time) bool {
 	return m.dayOK(t) && m.sets[1][t.Hour()] && m.sets[0][t.Minute()]
 }
 
+// canFire reports whether any day of a leap year is one the model allows.
+func (m cronModel) canFire() bool {
+	for d := 0; d < 366; d++ {
+		if m.dayOK(time.Date(2024, 1, 1+d, 0, 0, 0, 0, time.UTC)) {
+			return true
+		}
+	}
+	return false
+}
+
 // refNext is the brute-force reference: walk forward a day at a time and,
 // on a day the model allows, minute by minute. No shortcut of Next's.
 func (m cronModel) refNext(t time.Time) (time.Time, bool) {
@@ -160,15 +170,20 @@ func randInstant(r *rand.Rand) time.Time {
 // DIFFERENTIAL property: for every generated expression and instant, Next
 // equals the brute-force reference's first matching minute strictly after the
 // instant (or both say there is none), and the minute it returns matches the
-// model. It also checks Next is strictly later and lands on a whole minute.
+// model. It also checks Next is strictly later and lands on a whole minute, and
+// that Parse refuses exactly the expressions no day of any year matches.
 func TestPropertyParseAcceptsTheGrammarAndNextIsTheFirstMatchingMinute(t *testing.T) {
 	r := rand.New(rand.NewSource(cronPropSeed))
 	none := 0
 	for i := 0; i < 1500; i++ {
 		m := genCron(r)
 		c, err := Parse(m.expr)
+		if (err == nil) != m.canFire() {
+			t.Fatalf("seed %d case %d: Parse(%q): %v; some day matches it: %v", cronPropSeed, i, m.expr, err, m.canFire())
+		}
 		if err != nil {
-			t.Fatalf("seed %d case %d: Parse(%q) refused a grammatical expression: %v", cronPropSeed, i, m.expr, err)
+			none++
+			continue
 		}
 		at := randInstant(r)
 		got, ok := c.Next(at)
@@ -199,6 +214,9 @@ func TestPropertyNextChainsWithoutSkippingAFire(t *testing.T) {
 	r := rand.New(rand.NewSource(cronPropSeed + 1))
 	for i := 0; i < 300; i++ {
 		m := genCron(r)
+		if !m.canFire() {
+			continue
+		}
 		c, err := Parse(m.expr)
 		if err != nil {
 			t.Fatalf("seed %d case %d: Parse(%q): %v", cronPropSeed+1, i, m.expr, err)
@@ -264,6 +282,9 @@ func TestPropertyShortestIntervalIsAGapBetweenRealFires(t *testing.T) {
 	r := rand.New(rand.NewSource(cronPropSeed + 3))
 	for i := 0; i < 300; i++ {
 		m := genCron(r)
+		if !m.canFire() {
+			continue
+		}
 		c, err := Parse(m.expr)
 		if err != nil {
 			t.Fatalf("seed %d case %d: Parse(%q): %v", cronPropSeed+3, i, m.expr, err)
