@@ -495,7 +495,8 @@ func renderWake(w sessionwake.Wake) string {
 	case sessionwake.KindChangeOutcome:
 		// A change this session asked the Lander to land (lander.go): the
 		// pull request's number and muster's own words for how it ended.
-		return "muster: " + landerOutcomeLine(w.Component, w.Count)
+		word, sha := landerWordOf(w.Component)
+		return "muster: " + landerOutcomeLine(word, w.Count, sha)
 	case sessionwake.KindStepUpDecided:
 		// A step-up card this session's call raised (session_wake_requests.go):
 		// the card by id and the tool by its ledger name, never its arguments
@@ -985,6 +986,14 @@ func (s *Server) handWake(ctx context.Context, w sessionwake.Wake) string {
 		}
 		return wakeWaiting
 	}
+	if old, err := s.landerNoticeOld(ctx, w); err != nil {
+		return wakeWaiting // the next sweep looks again
+	} else if old != "" {
+		if _, err := st.GiveUp(ctx, w.ID, old); err != nil {
+			return wakeWaiting
+		}
+		return wakeGaveUp
+	}
 	target := sendqueue.Target{Host: w.Host, Session: win.Session, Window: win.Window}
 	as := s.ext.Mirror.AgentState(ctx, w.Host, win.Session, win.Window)
 	// 🔴 A ROW OF ITS OWN ORIGIN, PINNED TO THE SESSION: gated on the wake at
@@ -1133,6 +1142,7 @@ const (
 	SendQueueWakeClosed  = "Not sent: muster's line is no longer waiting to be sent"
 	SendQueueWakeWaited  = "Not sent: the session already read it while waiting for it."
 	SendQueueWakeUnknown = "Not sent: muster's line could not be read."
+	SendQueueWakeOld     = "Not sent: it was out of date by then."
 )
 
 // sendQueueWakeGate is why wake row it may not be pasted now, "" when it may:
@@ -1155,6 +1165,11 @@ func (s *Server) sendQueueWakeGate(ctx context.Context, it sendqueue.Item) strin
 	}
 	if w.State != sessionwake.Delivering || w.SendQueueID != it.ID {
 		return SendQueueWakeClosed + " (" + string(w.State) + ")."
+	}
+	if old, err := s.landerNoticeOld(ctx, w); err != nil {
+		return SendQueueNudgeWait
+	} else if old != "" {
+		return old // the wake is queued again, and settled by the next sweep (handWake)
 	}
 	if wakeCarriesOwnerText(w) {
 		// The owner's words: the row's sign-in (the deciding request's) must

@@ -197,7 +197,7 @@ func (v landerVoice) TellOwner(ctx context.Context, e lander.Event) error {
 // nobody to tell: its state is on the page and in land_status.
 func (v landerVoice) TellAsker(ctx context.Context, c lander.Change) error {
 	if c.AskHost != "" && c.AskSession != "" {
-		v.s.fileWake(ctx, authz.OperatorUserID, sessionwake.New{Kind: sessionwake.KindChangeOutcome, Component: c.Outcome(), Count: c.PR, Host: c.AskHost, Session: c.AskSession})
+		v.s.fileWake(ctx, authz.OperatorUserID, sessionwake.New{Kind: sessionwake.KindChangeOutcome, Component: landerWord(c.Outcome(), c.HeadSHA), Count: c.PR, Host: c.AskHost, Session: c.AskSession})
 	}
 	return nil
 }
@@ -205,16 +205,50 @@ func (v landerVoice) TellAsker(ctx context.Context, c lander.Change) error {
 // TellWait tells the session that asked that its change waits.
 func (v landerVoice) TellWait(ctx context.Context, c lander.Change, what string) error {
 	if c.AskHost != "" && c.AskSession != "" {
-		v.s.fileWake(ctx, authz.OperatorUserID, sessionwake.New{Kind: sessionwake.KindChangeOutcome, Component: what, Count: c.PR, Host: c.AskHost, Session: c.AskSession})
+		v.s.fileWake(ctx, authz.OperatorUserID, sessionwake.New{Kind: sessionwake.KindChangeOutcome, Component: landerWord(what, c.HeadSHA), Count: c.PR, Host: c.AskHost, Session: c.AskSession})
 	}
 	return nil
 }
 
+// landerWord is a change_outcome wake's component: the outcome's word and the
+// commit the request was for. landerWordOf takes it apart; one filed before the
+// commit was in it has none.
+func landerWord(outcome, sha string) string { return outcome + "_" + sha }
+
+func landerWordOf(component string) (outcome, sha string) {
+	outcome, sha, _ = strings.Cut(component, "_")
+	return outcome, sha
+}
+
+// landerNoticeOld is why w, a line about a change, may not be sent any more: a
+// newer request for the pull request, or this one in another state (Current). ""
+// when it may. 🔴 ASKED WHEN IT IS SENT, not only when it is queued: a session is
+// told once it is idle, which may be long after.
+func (s *Server) landerNoticeOld(ctx context.Context, w sessionwake.Wake) (string, error) {
+	if w.Kind != sessionwake.KindChangeOutcome || !s.landerOn() {
+		return "", nil
+	}
+	c, err := s.lander.store.Latest(ctx, w.Count)
+	if errors.Is(err, lander.ErrNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if word, sha := landerWordOf(w.Component); !c.Current(word, sha, s.lander.now()) {
+		return SendQueueWakeOld, nil
+	}
+	return "", nil
+}
+
 // landerOutcomeLine is what a session reads about pull request pr, asked to be
-// landed (renderWake). Muster's words only: the reason may hold a reviewer's,
+// landed at commit sha (renderWake). Muster's words only: the reason may hold a reviewer's,
 // so it is read with land_status.
-func landerOutcomeLine(outcome string, pr int) string {
+func landerOutcomeLine(outcome string, pr int, sha string) string {
 	n := "#" + strconv.Itoa(pr)
+	if sha != "" {
+		n += fmt.Sprintf(" (commit %.12s)", sha)
+	}
 	why := " Read why with land_status{pr: " + strconv.Itoa(pr) + "}"
 	again := ", fix it, push, and call land_request again."
 	switch outcome {

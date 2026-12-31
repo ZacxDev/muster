@@ -337,6 +337,10 @@ then ask again. The session is told how it ended, and `land_status{pr}` (or
 `muster lander status <pr>`) says why, with the failed test or each reviewer's
 findings.
 
+A session is told once it is idle. If it has asked again by then, or you have decided what it
+waited for, the line is out of date and is not sent. What is sent names the commit the
+request was for.
+
 In order, a change waits for:
 
 1. its own tests to pass;

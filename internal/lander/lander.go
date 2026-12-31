@@ -323,6 +323,29 @@ func (c Change) Outcome() string {
 	return ""
 }
 
+// Current reports whether word, told to an asker about the request for commit
+// sha ("" for one told before the commit was said), is still so when c is the
+// pull request's newest request. A notice waits until its session is idle, and by
+// then the session may have pushed and asked again, or the owner decided: what
+// calls for something to be done is then out of date. What landed did, and what
+// its owner turned down they did, whatever came after.
+func (c Change) Current(word, sha string, now time.Time) bool {
+	switch word {
+	case "landed", "would-land", "rejected-" + KindOwner:
+		return true
+	}
+	if sha != "" && sha != c.HeadSHA {
+		return false
+	}
+	switch word {
+	case WaitHeld:
+		return c.State.Live() && c.Held
+	case WaitsLong:
+		return c.State == Waiting && now.Sub(c.WaitSince) >= waitsLong
+	}
+	return c.Outcome() == word
+}
+
 // BatchState is where a batch is.
 type BatchState string
 
