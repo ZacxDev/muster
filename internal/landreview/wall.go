@@ -81,7 +81,7 @@ func (r Reviewer) walled(ctx context.Context, box sandbox) error {
 	default:
 		why = "its commands do not run"
 	}
-	return fmt.Errorf("%s was not run: %s on this machine (another version may help): %s", name(r.Vendor), why, r.tail(stderr.String()))
+	return fmt.Errorf("%s was not run: %s on this machine (another version may help): %s", Name(r), why, r.tail(stderr.String()))
 }
 
 // wallTool is a tool offered to the model. Newer versions list them in an input
