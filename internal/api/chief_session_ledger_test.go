@@ -69,6 +69,7 @@ func TestEveryChiefSessionPickerIsLedgered(t *testing.T) {
 		"internal/api/pr_closed.go (*Server).settleClosedPRMessage → chiefPrimaryID":           "PRIMARY (a closed PR)",
 		"internal/api/view_chief.go (*Server).handleViewChief → primarySession":                "PRIMARY (a line typed on a session's view goes to the primary)",
 		"internal/api/view_chief.go (*Server).handleViewChiefLog → primarySession":             "PRIMARY (a read of it)",
+		"internal/api/device_chief_message.go (*Server).sendChiefMessage → primarySession":     "PRIMARY (a paired phone's signed message)",
 		"internal/api/chief_panel_ui.go (*Server).writeChiefPanelBodyWith → primarySession":    "PRIMARY (the panel elects it)",
 		// The fleet digest's Fleet side chat (fleet_digest.go): the owner's tap opens it,
 		// a side chat of its own, never the primary (operator decision, the plan's A5).

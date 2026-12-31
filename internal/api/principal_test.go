@@ -390,6 +390,7 @@ var routeVias = map[authz.Via][]string{
 		// session's own (a device credential cannot reach either).
 		"POST /account/devices/pair",
 		"POST /account/devices/{id}/remove",
+		"POST /account/devices/{id}/summary",
 		// …and Account → Devices' live list, the session's own devices.
 		"GET /account/devices/live",
 		// Passkeys: the caller's own, acted on AS the caller at GoTrue.
@@ -1051,12 +1052,14 @@ var routeVias = map[authz.Via][]string{
 	authz.ViaDevice: {
 		"DELETE /api/device",
 		"GET /api/device/config",
+		"GET /api/device/state",
 		"PUT /api/device/push",
 		"DELETE /api/device/push",
 		"POST /api/device/push/stale-tags",
 		"GET /api/device/decisions/{id}",
 		"GET /api/device/decisions/{id}/media/{sha256}",
 		"POST /api/device/challenge",
+		"POST /api/device/chief/message",
 		"POST /api/device/actions/attention/asks/{id}/answer",
 		"POST /api/device/actions/attention/asks/{id}/cancel",
 		"POST /api/device/actions/connectors/requests/{id}/approve",

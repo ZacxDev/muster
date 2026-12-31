@@ -336,9 +336,10 @@ is the ONLY sender check. It is load-bearing, not defence in depth.** So:
   (S9, source), so the Web Push `Topic` header, once considered for replacing
   an undelivered `status` push, is dropped. muster coalesces `status` on its
   own side instead.
-- **Widget and status deltas (`state`) are applied only from decrypted
-  messages**, like everything else in the payload. A forged push can therefore
-  neither draw a notification nor change a widget.
+- **A widget changes only by what the app reads from muster** (`GET
+  /api/device/state`), never by what a push says. **As built**, no push carries
+  a state delta: a `status` push only says "read it again", and one the app
+  cannot decrypt is dropped like any other.
 - The app still treats a decrypted payload as a hint: an action's target is
   re-read from muster before anything is shown as actionable, and muster
   re-checks everything when the action arrives.
@@ -447,8 +448,9 @@ an ask, its chips:
   ([action ids](#action-ids)). The app maps each id to a fixed button and a
   fixed `/api/device/actions/*` route, so the server cannot make the app POST
   to an arbitrary path.
-- `state` is a small delta for widgets and live status (Phase 4; not sent
-  yet), and `conv` the conversation key (Phase 3; not sent yet).
+- `conv` is the conversation key (Phase 3; not sent yet). **There is no
+  `state`**: a delta could be lost or arrive out of order, and would put names
+  in every push, so the app reads the whole summary instead.
 - Anything longer (a draft, the last messages of a conversation) is fetched
   after delivery with the device credential ([notifications](#notifications)).
 - **Size: a fixed 4096-byte cap on the encrypted body.** ntfy truncates a
@@ -466,7 +468,7 @@ New event types, sent to `android` devices only:
 |---|---|---|
 | `message` | a dispatched agent replied, or a mirrored Claude Code session finished a turn | feeds conversation notifications and bubbles |
 | `queue` | a window's send queue changed | feeds the queued-messages notification with **Send now** and **Cancel** |
-| `status` | the fleet's state changed | silent; feeds widgets and live status; coalesced to at most one per device per 30 s |
+| `status` | the phone's own summary changed | **built**: silent, no content, only to a phone that registered `status-v1`; coalesced to at most one per device per 30 s, the last change always followed by one ([push.md](../push.md#the-silent-update-signal)) |
 
 ## Auth and step-up design
 
@@ -496,7 +498,8 @@ A notification action has no browser session, so none of this applies as is.
   its sha256 is stored, and it is shown to the app once.
 - **It is confined to `/api/device/*`.** Every other route refuses it, as
   every other route refuses a plugin's `mpl_` token. A stolen device
-  credential therefore cannot use the rest of the API.
+  credential therefore cannot use the rest of the API. What it can read there
+  is listed in [decisions.md](../decisions.md#a-paired-phone-reads-a-short-summary-with-its-credential-alone).
 - **Which listener.** The phone reaches muster through the public edge, which
   is the browser listener in gotrue mode, and that listener admits only `mst_`
   on `/api/` today. So the device tier is admitted on the browser listener
@@ -981,6 +984,39 @@ From the phone both need the step-up key's signature over a challenge for that
 one action on that one request, single use, two minutes
 ([decisions.md](../decisions.md#a-phone-approves-or-denies-a-connector-request-with-a-signed-action)).
 
+### The signed message to the chief, as built
+
+`POST /api/device/chief/message` sends the owner's chief a message, signed as an
+ask's answer is. `GET /api/device/config`'s `features.chief_message` says
+whether the server takes it; the summary's `chief` is `null` when the owner has
+no chief to send to. No push offers it, so it is not in the
+[action ids](#action-ids) table.
+
+1. `POST /api/device/challenge` with
+   `{"action": "chief_message", "target": "chief", "text_sha256": "<hex>"}`: the
+   target is the word `chief`, and `text_sha256` the lowercase hex sha256 of the
+   text's UTF-8 bytes, exactly as it will be sent. The phone signs the returned
+   `message`; its prompt shows the text.
+2. `POST /api/device/chief/message` with
+   `{"nonce": "mdc_…", "signature": "<base64 DER>", "text": "…"}`, 1 to 4000
+   characters → `200 {"ok": true, "status": "sent"}`. The turn runs after the
+   answer, on the chief's primary chat, as the owner's own typed message on a
+   fresh sign-in
+   ([decisions.md](../decisions.md#a-paired-phone-sends-a-message-to-the-chief-with-a-signed-action)).
+
+| code | status | meaning |
+|---|---|---|
+| `invalid_text` | 400 | empty, only spaces, or over 4000 characters |
+| `no_chief` | 409 | the owner has no chief muster can chat with, or turned it off |
+| `chief_not_running` | 409 | the chief is not running, or is being replaced: nothing was queued, send it again later |
+| `failed` | 500 | muster could not start it |
+
+The challenge refusals (`challenge_*`, `bad_signature`, `no_stepup_key`,
+`key_not_allowed`, `bad_request`) are the ask's, and send nothing. Each attempt
+needs a new challenge, so a retry never sends a message twice. The
+`device.action` audit row records `sent`, or the refusal's code, with the text's
+sha256 and never the text.
+
 ### Native passkeys are not on the path
 
 Neither the step-up nor sign-in depends on passkeys:
@@ -1055,7 +1091,8 @@ free ones when each phase lands.
     (for the pairing check), whether PIN keys are allowed, server version,
     update channel, and the feature switches the app needs.
 15. `GET /api/device/state`: counts and per-agent status for widgets and live
-    status.
+    status. **Built** ([push.md](../push.md#the-phones-summary)), with a
+    per-phone "numbers only" setting on Account → Devices.
 16. `GET /api/device/items/{kind}/{id}`: the text of one ask, draft or
     queued message, for an unlocked phone.
 17. `GET /api/device/conversations/{key}`: the last few messages of an agent
@@ -1071,7 +1108,9 @@ free ones when each phase lands.
     - `POST /api/device/actions/attention/asks/{id}/cancel`
     - `POST /api/device/actions/plugins/drafts/{id}/approve`
     - `POST /api/device/actions/plugins/drafts/{id}/reject`
-    - `POST /api/device/actions/agents/{name}/send`
+    - `POST /api/device/actions/agents/{name}/send` (not built; a message to
+      the chief is its own route,
+      [below the action ids](#the-signed-message-to-the-chief-as-built))
 
 **Public routes (later, optional: Phase 7)**
 
@@ -1096,7 +1135,7 @@ those origins load in the server's WebView, and nothing more. See
     for every push (`CheckRedirect` returns `http.ErrUseLastResponse`).
 22. Payload v2 for `android` devices: (a) the existing events and the silent
     `resolved` withdrawal (Phase 1); (b) the `message` and `queue` events
-    (Phase 2); (c) the `status` event (Phase 4, with item 28).
+    (Phase 2); (c) the `status` event (Phase 4; **built**, without item 28).
 23. A compact chat layout for a bubble (a query parameter on the existing
     agent and session pages: no header, no navigation).
 24. Inside the shell, the page hides **Enable notifications** and
@@ -1118,8 +1157,8 @@ those origins load in the server's WebView, and nothing more. See
 
 **Added after review**
 
-28. The `status` push, and `/api/device/state`, record **who started each
-    run**: the user through a session or the app, versus the chief, a plugin
+28. (Not built.) The `status` push, and `/api/device/state`, record **who
+    started each run**: the user through a session or the app, versus the chief, a plugin
     or a machine token. Only a user-started run is promoted to a Live Update.
 29. The device tier on the browser listener: in gotrue mode, admit `mdv_` on
     the browser listener for `/api/device/*` only. Shared hook and service
@@ -1296,9 +1335,10 @@ the app's settings.
   item as WHO and WHERE. A tap opens `/asks` in the shell.
 - **Widget 2, Agents:** each agent's name and status (running, waiting for
   you, idle, failed). A tap opens that agent.
-- **Updates come from push.** The push handler writes the `state` delta to
-  DataStore and calls `updateAll`. WorkManager runs a catch-up read of
-  `/api/device/state` (15 minutes at the shortest) for pushes that were missed.
+- **Updates come from push.** On a silent `status` push, and on every other
+  push, the app reads `/api/device/state`, stores it and calls `updateAll`.
+  WorkManager runs a catch-up read (15 minutes at the shortest) for pushes that
+  were missed.
   `updatePeriodMillis` is not used for freshness.
 - **Limits:** on targetSdk 37, RemoteViews bitmaps have a memory cap; the
   widgets draw no images beyond icons.
@@ -1539,8 +1579,11 @@ guidance; the Play fee.
 
 ## Risks
 
-- 🔴 **A lost or stolen phone.** The device credential alone can read counts,
-  item text and conversations through `/api/device/*`, but every
+- 🔴 **A lost or stolen phone.** The device credential alone can read the
+  summary through `/api/device/*`: counts, session names and states, and the
+  first line of each question, or the counts alone for a phone set to numbers
+  only ([decisions.md](../decisions.md#a-paired-phone-reads-a-short-summary-with-its-credential-alone)).
+  It reads no conversation: items 16 and 17 below are not built. Every
   state-changing action needs the biometric key. Removing the device, Sign out
   everywhere, or a disable cuts it off on the next request.
 - **Biometric enrolment changes** destroy the biometric-only step-up key. The

@@ -191,9 +191,19 @@ type Device struct {
 	PairedSigninAt time.Time
 	CreatedAt      time.Time
 	LastSeenAt     *time.Time
+	// SummaryDetail is what the phone's summary may say (migration 0275):
+	// SummaryNames or SummaryNumbers.
+	SummaryDetail string
 	// PushRegistered: the device holds a push subscription (List only).
 	PushRegistered bool
 }
+
+// The values of Device.SummaryDetail (devices.summary_detail): names and the
+// first line of each question (the default), or the counts alone.
+const (
+	SummaryNames   = "summary"
+	SummaryNumbers = "numbers"
+)
 
 // PairIn is what the app sends with a pairing code.
 type PairIn struct {
@@ -314,12 +324,12 @@ func cols(alias string) string {
 	}
 	return strings.Join([]string{q("id"), q("owner_id"), q("name"), q("app_version"), q("stepup_pubkey") + " IS NOT NULL",
 		"coalesce(" + q("stepup_key_type") + ", '')", "coalesce(" + q("stepup_key_level") + ", '')",
-		q("paired_signin_at"), q("created_at"), q("last_seen_at")}, ", ")
+		q("paired_signin_at"), q("created_at"), q("last_seen_at"), q("summary_detail")}, ", ")
 }
 
 func deviceDest(d *Device) []any {
 	return []any{&d.ID, &d.OwnerID, &d.Name, &d.AppVersion, &d.HasStepUpKey, &d.KeyType, &d.KeyLevel,
-		&d.PairedSigninAt, &d.CreatedAt, &d.LastSeenAt}
+		&d.PairedSigninAt, &d.CreatedAt, &d.LastSeenAt, &d.SummaryDetail}
 }
 
 // LiveSQL is ownerRefusal as a SQL predicate over a devices alias and its
@@ -353,6 +363,11 @@ type Store interface {
 	// Remove deletes ctx's user's device id (its push subscription goes with
 	// it). found is false when the user has no such device.
 	Remove(ctx context.Context, id int64) (found bool, err error)
+	// SetSummaryDetail sets what ctx's user's device id may read in its summary
+	// (SummaryNames or SummaryNumbers). Session tier only: no route a device
+	// credential opens calls it. found is false when the user has no such
+	// device.
+	SetSummaryDetail(ctx context.Context, id int64, detail string) (found bool, err error)
 	// CreateChallenge and SpendChallenge are a signed action's two halves
 	// (challenge.go), under the device owner's principal.
 	CreateChallenge(ctx context.Context, c Challenge, allowPIN bool) (nonce string, expiresAt time.Time, err error)
@@ -623,6 +638,34 @@ func (s *PGStore) Remove(ctx context.Context, id int64) (bool, error) {
 		found = true
 		return users.AuditTx(ctx, tx, users.Actor{UserID: p.UserID, Via: p.Via}, "device.remove", Object(id),
 			map[string]any{"name": name})
+	})
+	return found, err
+}
+
+// SetSummaryDetail implements Store. It is audited, as every change to a
+// phone's standing is. 🔴 A DEVICE'S OWN PRINCIPAL IS REFUSED here too
+// (ViaDevice), behind the route tier: a stolen credential must not be able to
+// turn the names back on.
+func (s *PGStore) SetSummaryDetail(ctx context.Context, id int64, detail string) (bool, error) {
+	p, err := user(ctx)
+	if err != nil {
+		return false, err
+	}
+	if p.Via == authz.ViaDevice {
+		return false, fmt.Errorf("%w: a phone does not choose what its own summary says", ErrInvalid)
+	}
+	if detail != SummaryNames && detail != SummaryNumbers {
+		return false, fmt.Errorf("%w: the summary's detail is %q or %q", ErrInvalid, SummaryNames, SummaryNumbers)
+	}
+	found := false
+	err = s.inTx(ctx, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE devices SET summary_detail = $3 WHERE id = $1 AND owner_id = $2`, id, p.UserID, detail)
+		if err != nil || tag.RowsAffected() == 0 {
+			return err
+		}
+		found = true
+		return users.AuditTx(ctx, tx, users.Actor{UserID: p.UserID, Via: p.Via}, "device.summary_detail", Object(id),
+			map[string]any{"detail": detail})
 	})
 	return found, err
 }

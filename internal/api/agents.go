@@ -529,6 +529,7 @@ func (s *Server) handleSessionRead(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not mark read", http.StatusInternalServerError)
 		return
 	}
+	s.phoneChanged(requestOwner(r.Context())) // no event says a chat was read
 	w.WriteHeader(http.StatusNoContent)
 }
 

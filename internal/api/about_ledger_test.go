@@ -45,6 +45,8 @@ func TestOnlyTheViewDoorBindsASubject(t *testing.T) {
 		"internal/api/ext.go (*Server).UseExtensions → startAgentTurn(nil)",
 		// 🔴 THE ONE NON-NIL SUBJECT: resolved by viewChiefSubject from the hub.
 		"internal/api/view_chief.go (*Server).handleViewChief → startAgentTurn(&about)",
+		// A paired phone's signed message names no session.
+		"internal/api/device_chief_message.go (*Server).sendChiefMessage → startAgentTurn(nil)",
 		// The store: the insert writes it (NULL unless a user row has one); the
 		// one scan reads it back into the field (a Scan target, not a write).
 		"internal/agents/pgstore.go (*PGStore).AddChatMessage → aboutArg(m)",
