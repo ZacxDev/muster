@@ -343,6 +343,41 @@ func TestUnclearTestsGoToTheOwnerInTheEnd(t *testing.T) {
 	w.want(1, lander.Landed)
 }
 
+// TestARunMissingFromOneListIsWaitedFor: GitHub's list of runs may leave out,
+// for a moment, a run the Lander has seen. Its batch is not dropped for that,
+// and one whose run was never seen still is.
+func TestARunMissingFromOneListIsWaitedFor(t *testing.T) {
+	for _, seen := range []bool{true, false} {
+		t.Run(fmt.Sprintf("seen=%v", seen), func(t *testing.T) {
+			w := newWorld(t, lander.ModeOn)
+			w.ready(1)
+			w.tick()
+			b, run := w.active(), w.gh.batchRun()
+			run.unlisted = !seen
+			w.tick()
+			if got := w.active(); (got.RunID != 0) != seen {
+				t.Fatalf("control: the batch's run is %d", got.RunID)
+			}
+			run.unlisted = true
+			w.now = w.now.Add(40 * time.Minute)
+			w.tick()
+			if !seen {
+				if c := w.change(1); c.Unclear != 1 {
+					t.Fatalf("a run that never appeared was unclear %d times, want 1", c.Unclear)
+				}
+				return
+			}
+			if got := w.active(); got.ID != b.ID || w.change(1).Unclear != 0 {
+				t.Fatalf("batch %d was given up for batch %d", b.ID, got.ID)
+			}
+			run.unlisted = false
+			run.finish("success")
+			w.tick()
+			w.want(1, lander.Landed)
+		})
+	}
+}
+
 // TestOneBadOfThreeIsFoundAndTheOthersLand: a red batch of three is halved
 // until the bad one is alone, whichever it is.
 func TestOneBadOfThreeIsFoundAndTheOthersLand(t *testing.T) {

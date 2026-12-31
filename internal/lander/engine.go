@@ -353,7 +353,9 @@ func (p *pass) progress(ctx context.Context, b Batch) error {
 	switch g.state {
 	case gatePending:
 		switch {
-		case g.run.ID == 0 && now.Sub(b.TestingAt) > runAppears:
+		// A run seen before exists: GitHub's list leaves a run out now and then
+		// for a moment, so that one waits like any that is still going.
+		case b.RunID == 0 && now.Sub(b.TestingAt) > runAppears:
 			return p.unclear(ctx, b, "its tests never started")
 		case now.Sub(b.TestingAt) > runLimit:
 			return p.unclear(ctx, b, "its tests did not finish")
