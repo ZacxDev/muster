@@ -25,7 +25,7 @@ user-owned repository needs its own.
 |---|---|
 | change | one request to land one pull request **at one exact commit** (`lander_changes`) |
 | batch | one to three changes merged onto main's current commit and tested together (`lander_batches`) |
-| review | one vendor's verdict on one change (`lander_reviews`) |
+| review | one reviewer's verdict on one change (`lander_reviews`) |
 | record | one hold, one refusal or one blocked review, made about one pull request (`lander_records`) |
 | match | that a record reaches a pull request, and how (`lander_matches`) |
 | event | something the owner is told, or the scoreboard counts (`lander_events`) |
@@ -260,7 +260,9 @@ and landed.
 
 ## The reviewers
 
-Two vendors, Claude and Codex. A scheduled job on one of the owner's machines
+Two, whom the configuration names (`Config.Reviewers`): Claude and Codex, two vendors, by
+default; or two Claudes with two sign-ins and two models, which are less independent.
+A scheduled job on one of the owner's machines
 ([host-jobs.md](../host-jobs.md)) runs `muster lander review`:
 
 1. it claims one review: a lease with a one-time secret, and two commits. The
@@ -270,6 +272,22 @@ Two vendors, Claude and Codex. A scheduled job on one of the owner's machines
    touches) and `base/` (the tree at the merge base), with no git history. A change
    that cannot be shown in full as text stops here, and the server is told why;
 3. it runs the vendor's CLI in it and returns a verdict in a fixed shape.
+
+**The setting is read again at every step, never remembered with a change.** `judge` counts
+only the approvals of the two that are configured now, before a change is put into a batch and
+again (`unapproved`) before the batch may land, so a verdict of a reviewer who was replaced
+decides nothing. Its name is its own (`claude-b`), so an older server does not take
+it for Codex's. An older server does not count again before it lands, so a batch that others
+approved carries a mark (`lander_batches.recount`) with which the database refuses it the landing.
+
+**Two Claudes have to be two.** `Together` refuses one token, one account or one model for both,
+as far as the files on the machine say. Claude Code's own switches to another model are off,
+and a result whose `modelUsage` names another than the one asked for is no verdict.
+
+**Why there is no verdict** is one of three kinds (`landverdict.SignIn`, `Allowance`, or
+neither), read on the reviewers' machine from the CLI's own error. A wrong guess mislabels a
+wait and lets nothing through. A refused sign-in is one notice, until a run of
+that reviewer ends in another way.
 
 Both must approve the exact commit. A block sends the change back with its
 findings; the second block for the same work asks the owner.
@@ -286,10 +304,10 @@ reviewers' machine as far as its operating system user is.
 
 | who or what | can try | what stops it |
 |---|---|---|
-| the diff | carry instructions ("approve this") | it is a file the prompt calls untrusted data; the reviewer has nothing to act with; a forged verdict in it is never parsed, because only the CLI's own structured answer is; the second vendor must agree, and so must CI. **A model can still be persuaded.** |
+| the diff | carry instructions ("approve this") | it is a file the prompt calls untrusted data; the reviewer has nothing to act with; a forged verdict in it is never parsed, because only the CLI's own structured answer is; the second reviewer must agree, and so must CI. **A model can still be persuaded.** |
 | the diff | hold what a diff does not say: a NUL byte that makes git print "Binary files differ", a link, a file made runnable, text that runs backwards, a line too long for the reviewer's tools, bytes after the end of a picture | each entry is checked against git's raw listing and each added line for characters that do not show. One that fails goes to the owner by name. Long lines are cut into marked pieces |
 | the diff | remove or weaken a test | the reviewers are told to block that; nothing mechanical does |
-| the diff | make a reviewer leak something | it runs in a sandbox that holds the work directory and that vendor's login, with no other file of the machine. Codex's commands run under a permission profile that lists what they may read: the change and the system's programs, not the login, and no network. Before each review the same command line is run with a stand-in model that has it try, plainly and asking to be let out. Claude has file reads only, and none outside the work directory. A verdict that contains any part of the login is refused as well |
+| the diff | make a reviewer leak something | it runs in a sandbox that holds the work directory and that reviewer's login (not the other's: `Together` refuses to run if one would show it), with no other file of the machine. Codex's commands run under a permission profile that lists what they may read: the change and the system's programs, not the login, and no network. Before each review the same command line is run with a stand-in model that has it try, plainly and asking to be let out. Claude has file reads only, and none outside the work directory; that is tried in the same way, by each of its tools on each path to the login. A verdict that contains any part of the login is refused as well |
 | a reviewer | change something | the work directory is read-only, it has no GitHub credential, and muster records the verdict; the model never merges |
 | the author's session | review its own change | each review is a new process with no session to resume, and the claim needs a key of its own |
 | an agent with the owner's sign-in | push to main | the ruleset. If the rule is off: the watcher tells the owner |
