@@ -821,6 +821,11 @@ func overlayOpenButton(s *Switcher, poll bool) g.Node { return navOpenButton(tru
 // before the new page's DOMContentLoaded.
 const navEarlyTapAttr = "data-nav-early-tap"
 
+// NavMenuHash, on any page with the sidebar, opens it on its Agents list: what
+// a link to "your agents" from outside a page names, since they have no page of
+// their own (GET /agents opens home).
+const NavMenuHash = "#menu"
+
 // navEarlyTapJS is #sidebar-open's inline handler, which runs from the moment
 // the button is parsed: before initPage has bound it (no data-cg-bound), it
 // records the tap; after, it does nothing and initPage's listener opens.
@@ -1808,7 +1813,21 @@ var appScriptSrc = staticJS("app", `
     });
     // Server set the initial active tab; reconcile JS state with the URL.
     showForPath();
+    // After the turn, as an early tap: the list's own triggers hear it.
+    if (location.hash === '`+NavMenuHash+`') setTimeout(openMenuFromHash, 0);
   }
+
+  // openMenuFromHash: a link that names the menu (NavMenuHash) opens it on its
+  // Agents list. The hash is dropped, so Back and a reload open the page alone.
+  function openMenuFromHash() {
+    if (location.hash !== '`+NavMenuHash+`') return;
+    history.replaceState(history.state, '', location.pathname + location.search);
+    var agents = document.getElementById('`+NavTabsID+`-tab-`+NavTabAgents+`');
+    if (agents) agents.click();
+    setOpen(true);
+  }
+  // The same link followed from the page it names loads nothing.
+  if (!window.__cgMenuHash) { window.__cgMenuHash = true; window.addEventListener('hashchange', openMenuFromHash); }
 
   // tabFromPath maps a pathname to its tab, or to '' when this document is NOT
   // one of the tab pages (/operator, or any future non-tab route). The empty

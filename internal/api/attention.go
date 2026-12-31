@@ -970,6 +970,10 @@ type asksRead struct {
 	// read the same rows without them: no reply form is built and no send
 	// queue is read for a row nobody draws.
 	inline bool
+	// unnamed: the caller names the stalled rows itself, from a read it makes
+	// once (the phone's summary, phone_summary.go), so none is made per row.
+	// Which rows there are does not depend on it.
+	unnamed bool
 }
 
 // asksPageRead is readAsks for the Asks page and its live list: the rows'

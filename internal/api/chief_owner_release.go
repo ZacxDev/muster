@@ -112,7 +112,8 @@ import (
 // notTyped is runEnteredTurn's typedBy for a turn no person typed into muster's
 // chat: every caller but the owner's three chat doors (the chief chat's socket
 // and form POST, and a session view's chief door — whose typed line still
-// marks no owner turn: ownerTurnTyper).
+// marks no owner turn: ownerTurnTyper) — and a paired phone's signed message to
+// the chief (device_chief_message.go, signedTypedBy).
 const notTyped int64 = 0
 
 // ownerTypedBy is the user who typed a chat message arriving on ctx's request:

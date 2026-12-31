@@ -106,6 +106,9 @@ func (s *Server) registerDeviceActionRoutes(mux Mux) {
 	mux.HandleFunc(deviceAskCancelRoute, s.logDeviceRoute(s.requireDeviceToken(s.handleDeviceAskCancel), "signed action"))
 	mux.HandleFunc(deviceConnectorApproveRoute, s.logDeviceRoute(s.requireDeviceToken(s.handleDeviceConnectorApprove), "signed action"))
 	mux.HandleFunc(deviceConnectorDenyRoute, s.logDeviceRoute(s.requireDeviceToken(s.handleDeviceConnectorDeny), "signed action"))
+	// The message to the chief (device_chief_message.go). A literal pattern: the
+	// provisioner seam's ledger derives its wrapped routes from the source.
+	mux.HandleFunc("POST /api/device/chief/message", s.logDeviceRoute(s.requireDeviceToken(s.requireGatewayProvisioner(s.handleDeviceChiefMessage)), "signed action"))
 }
 
 // actionRefuse answers a refused signed request: {error, code}.
@@ -262,24 +265,32 @@ func (s *Server) handleDeviceChallenge(w http.ResponseWriter, r *http.Request) {
 		s.actionRefuse(w, http.StatusBadRequest, actionCodeBadRequest, `the body is {"action","target","text_sha256"}`)
 		return
 	}
-	if _, ok := deviceActionRoutes[body.Action]; !ok {
+	if _, ok := deviceActionRoutes[body.Action]; !ok && body.Action != actionChiefMessage {
 		s.actionRefuse(w, http.StatusBadRequest, actionCodeBadRequest, "unknown action "+strconv.Quote(body.Action))
 		return
 	}
 	// Only a known action id is logged (never the request's own string).
 	noteDeviceRequest(w, r, body.Action, 0)
-	target, err := strconv.ParseInt(body.Target, 10, 64)
-	if err != nil || target <= 0 || strconv.FormatInt(target, 10) != body.Target {
+	var target int64
+	if body.Action == actionChiefMessage {
+		// A person has one chief: the target is the word, never an id.
+		if body.Target != chiefMessageTarget {
+			s.actionRefuse(w, http.StatusBadRequest, actionCodeBadRequest, "the target of "+actionChiefMessage+" is "+strconv.Quote(chiefMessageTarget))
+			return
+		}
+	} else if id, err := strconv.ParseInt(body.Target, 10, 64); err == nil && id > 0 && strconv.FormatInt(id, 10) == body.Target {
+		target = id
+	} else {
 		s.actionRefuse(w, http.StatusBadRequest, actionCodeBadRequest, "the target is an id: an ask's, or a connector request's")
 		return
 	}
 	noteDeviceRequest(w, r, "", target)
 	var text []byte
 	switch body.Action {
-	case actionAskAnswer:
+	case actionAskAnswer, actionChiefMessage:
 		b, err := hex.DecodeString(body.TextSHA256)
 		if err != nil || len(b) != 32 || strings.ToLower(body.TextSHA256) != body.TextSHA256 {
-			s.actionRefuse(w, http.StatusBadRequest, actionCodeBadRequest, "ask_answer needs text_sha256: the lowercase hex sha256 of the answer's UTF-8 bytes")
+			s.actionRefuse(w, http.StatusBadRequest, actionCodeBadRequest, body.Action+" needs text_sha256: the lowercase hex sha256 of the text's UTF-8 bytes")
 			return
 		}
 		text = b
@@ -311,9 +322,12 @@ func (s *Server) handleDeviceChallenge(w http.ResponseWriter, r *http.Request) {
 	// name a card. A connector request's challenge carries the request
 	// instead (connectorRequestConfirms), display only too.
 	confirms := ""
-	if isConnectorAction(body.Action) {
+	switch {
+	case body.Action == actionChiefMessage:
+		// The phone's prompt shows the message itself.
+	case isConnectorAction(body.Action):
 		confirms = s.connectorRequestConfirms(r.Context(), target)
-	} else {
+	default:
 		confirms = s.stepUpCardConfirms(r.Context(), body.Target)
 		if confirms == "" && body.Action == actionAskAnswer {
 			// An officer's task's approval card (officer_card.go):
@@ -362,25 +376,33 @@ func (s *Server) deviceSignedAction(w http.ResponseWriter, r *http.Request, acti
 		s.actionRefuse(w, http.StatusNotFound, actionCodeNotFound, "no such "+noun)
 		return 0, devices.Challenge{}, false
 	}
-	sigBytes, err := devices.DecodeSignature(*sig)
+	c, ok := s.spendDeviceChallenge(w, r, action, noun, strconv.FormatInt(id, 10), *nonce, *sig, text())
+	return id, c, ok
+}
+
+// spendDeviceChallenge spends nonce and verifies sig for action on target with
+// text's hash: THE one check of every signed route. It reports false, the
+// request answered, on any refusal.
+func (s *Server) spendDeviceChallenge(w http.ResponseWriter, r *http.Request, action, noun, target, nonce, sig string, text []byte) (devices.Challenge, bool) {
+	sigBytes, err := devices.DecodeSignature(sig)
 	if err != nil {
 		s.actionRefuse(w, http.StatusUnauthorized, actionCodeBadSignature, "the signature is not base64")
-		return 0, devices.Challenge{}, false
+		return devices.Challenge{}, false
 	}
 	d := deviceFromContext(r.Context())
-	c := devices.Challenge{DeviceID: d.ID, Action: action, Target: strconv.FormatInt(id, 10), TextSHA256: text()}
-	if err := s.ext.Devices.SpendChallenge(r.Context(), *nonce, c, sigBytes, s.ext.AllowPINKeys); err != nil {
+	c := devices.Challenge{DeviceID: d.ID, Action: action, Target: target, TextSHA256: text}
+	if err := s.ext.Devices.SpendChallenge(r.Context(), nonce, c, sigBytes, s.ext.AllowPINKeys); err != nil {
 		if s.challengeRefusal(w, err) {
 			if !errors.Is(err, devices.ErrBadToken) {
-				s.logger.Printf("devices: device %d %s on %s %d refused: %v", d.ID, action, noun, id, err)
+				s.logger.Printf("devices: device %d %s on %s %s refused: %v", d.ID, action, noun, target, err)
 			}
-			return 0, devices.Challenge{}, false
+			return devices.Challenge{}, false
 		}
-		s.logger.Printf("devices: device %d %s on %s %d: %v", d.ID, action, noun, id, err)
+		s.logger.Printf("devices: device %d %s on %s %s: %v", d.ID, action, noun, target, err)
 		s.actionRefuse(w, http.StatusInternalServerError, actionCodeFailed, "the action could not be checked")
-		return 0, devices.Challenge{}, false
+		return devices.Challenge{}, false
 	}
-	return id, c, true
+	return c, true
 }
 
 // verifiedDeviceActionKey carries, on an action's context, that its paired
