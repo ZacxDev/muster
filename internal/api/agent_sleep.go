@@ -690,9 +690,14 @@ func (s *Server) finishInterruptedSleep(ctx context.Context, st agents.SleepStor
 			return
 		}
 		s.logger.Printf("agent-sleep: agent %d (%s) is asleep: an interrupted stop was finished", a.ID, a.Name)
-	} else if _, err := st.AbortSleep(octx, a.ID); err != nil {
-		s.logger.Printf("agent-sleep: agent %d (%s): take an interrupted mark back: %v", a.ID, a.Name, err)
-		return
+	} else {
+		// It stayed awake: asked again a minute later, as any other, and not by the
+		// pass that settles it, which reads the idle agents meanwhile.
+		s.sleepAsked.wait(a.ID, s.now().Add(agentSleepAskAgain))
+		if _, err := st.AbortSleep(octx, a.ID); err != nil {
+			s.logger.Printf("agent-sleep: agent %d (%s): take an interrupted mark back: %v", a.ID, a.Name, err)
+			return
+		}
 	}
 	s.agentChangedFor(a.OwnerID, a.Name)
 	s.nudgeWake()
