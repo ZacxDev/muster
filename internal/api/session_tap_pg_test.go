@@ -33,6 +33,8 @@ var (
 		"agents_list", "connector_requests_list", "plugin_drafts_list", "plugin_outbound_batch_get", "plugin_requests_list",
 		"plugin_messages_list", "plugin_content_sets_get", "session_route_answers", "fleet_view", "fleet_search", "fleet_focus_history",
 		"dispatch_request",
+		// Asking lands nothing: the tests and two reviewers decide.
+		"land_request", "land_status",
 	}
 	// Claude Code sessions ask for these too, on a machine the step-up gate covers.
 	tapAlways = []string{

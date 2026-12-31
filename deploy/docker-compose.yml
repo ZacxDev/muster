@@ -498,6 +498,12 @@ services:
       # A pod officer in the list refuses the boot here: there is no provisioner.
       MUSTER_OFFICERS: ${MUSTER_OFFICERS:-}
 
+      # The Lander, a merge queue that alone changes your main branch
+      # (docs/lander.md). Off by default; the last two are secrets.
+      MUSTER_LANDER: ${MUSTER_LANDER:-}
+      MUSTER_LANDER_APP_KEY: ${MUSTER_LANDER_APP_KEY:-}
+      MUSTER_LANDER_REVIEW_KEY: ${MUSTER_LANDER_REVIEW_KEY:-}
+
       # NOT FORWARDED, ON PURPOSE: agent dispatch and what needs it (the chief's
       # stall nudges, pod officers: MUSTER_AGENT_PROVISIONER,
       # MUSTER_CHIEF_NUDGES, …). Their provisioner uses Kubernetes in-cluster

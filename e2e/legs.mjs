@@ -35,17 +35,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spec } from './spec-files.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-// specFiles lists every file under e2e/<spec.dir>/, at any depth, whose name
-// ends in <spec.suffix> — legs.json's `spec`, the one definition of a spec file
-// that playwright.config.ts's whole-suite testMatch is built from too. Paths are
+// specFiles lists every file that spec (spec-files.mjs) names, at any depth: the one definition
+// playwright.config.ts's whole-suite testMatch is built from too. Paths are
 // relative to e2e/, the spelling the JSON report's `file` uses. It does NOT list
 // anything else Playwright might collect under another rule (the `capture`
 // project's specs, for one); the chromium project collects exactly this set.
 export function specFiles(root = here) {
-  const { spec } = JSON.parse(fs.readFileSync(path.join(root, 'legs.json'), 'utf8'));
   const out = [];
   const walk = (rel) => {
     for (const d of fs.readdirSync(path.join(root, rel), { withFileTypes: true })) {

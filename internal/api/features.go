@@ -288,6 +288,7 @@ func toolFeatures(door mcpDoor) map[string]string {
 		add(features.Push, notifyOwnerToolDef())
 		add(features.Officers, hostOfficerToolDefs()...)
 		add(features.Officers, officerItemEnqueueToolDef())
+		add(features.Lander, landerToolDefs()...)
 		add(features.Connectors, connectorToolDefs()...)
 	}
 	return m

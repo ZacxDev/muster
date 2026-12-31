@@ -185,6 +185,12 @@ var hostStepUpExempt = map[string]string{
 	// bound to (no subject argument), which every reader treats as untrusted
 	// data; on a host-officer machine a header-named caller can therefore only
 	// mislabel that one session's tasks, never act as the owner.
+	// land_request is exempt BY DECISION (operator: checks and reviews decide
+	// what lands, with no tap per change). The worst a header-named caller does
+	// with it is have a pull request that is already open tested and reviewed;
+	// it cannot start the Lander, lift a hold or overrule a reviewer.
+	landRequestTool:               "asks for an open pull request to be tested and reviewed; the tests and two reviewers decide, and the owner can hold it",
+	landStatusTool:                "a read",
 	trackTaskTool:                 "the session's own declared tasks (untrusted data; no owner authority)",
 	pageShareRequestTool:          "on a machine this gate covers, and from opencode or Codex on any, a new link always asks the owner, whatever their pages setting says (pageShareGoesLive), so their tap decides",
 	pageDataPutTool:               "it writes only the caller's own page's live data, as page_update writes its version; it grants nothing",

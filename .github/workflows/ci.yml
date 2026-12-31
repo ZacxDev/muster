@@ -13,7 +13,12 @@ name: ci
 # recipe that was known to work on a hosted runner. This repository has its own
 # free tier, so `push` and `pull_request` are real triggers here.
 
-# ⚠ PUSH RUNS ONLY ON `main`; EVERY OTHER BRANCH IS COVERED BY ITS PULL REQUEST.
+# ⚠ PUSH RUNS ONLY ON `main` AND ON THE LANDER'S BATCHES (`lander-batch/<n>`:
+# docs/lander.md; the merge of one to three pull requests onto main, whose run
+# decides whether main moves to exactly that commit); EVERY OTHER BRANCH IS
+# COVERED BY ITS PULL REQUEST. A batch's run is a whole run in a group of its own
+# and PUBLISHES NOTHING: every job that writes anywhere names main or a tag in its
+# condition (TestCILanderBatchesRunTheSuiteAndPublishNothing, internal/modulegate).
 # With an unrestricted `push`, each PR commit ran the whole suite twice, and no
 # concurrency group can merge the two without leaving the loser's cancelled
 # check-runs on the head commit. Trade-off: a branch pushed WITHOUT an open PR
@@ -53,7 +58,7 @@ name: ci
 # `v1.2.3-rc1`, `v1.2` or `vfoo`. (image-muster keeps its own semver check.)
 on:
   push:
-    branches: [main]
+    branches: [main, 'lander-batch/**']
     tags: ['v[0-9]+.[0-9]+.[0-9]+']
   # 🔴 `ready_for_review` IS A TRIGGER BECAUSE A DRAFT PR RUNS NO E2E (the
   # `e2e-leg` and `e2e` jobs). Without it, marking a draft ready starts no run,
@@ -209,6 +214,7 @@ jobs:
           # from `go.mod` is a compile error that points at the code.
           go-version-file: go.mod
           cache-dependency-path: go.sum
+          cache: ${{ !startsWith(github.ref, 'refs/heads/lander-batch/') }}
 
       - run: go build ./...
       - run: go vet ./...
@@ -472,6 +478,10 @@ jobs:
       # still skips a `schedule` event, so a nightly would be uncached — but
       # adding one is gated on the release tool's rule that EVERY CI run on a
       # sha must pass.
+      # 🔴 A LANDER BATCH RESTORES NO CACHE, HERE OR IN ANY OTHER JOB. A cached
+      # test result is a pass nobody ran, and a cache may be left by whoever can
+      # push a branch: what a batch's tests answer is what lands it, so they all
+      # run (internal/modulegate's TestCILanderBatchesRestoreNoCache).
       - name: Go cache key
         id: gocache
         run: |
@@ -485,7 +495,7 @@ jobs:
             echo "mod=$(go env GOMODCACHE)"
           } >> "$GITHUB_OUTPUT"
       - name: restore Go's build and test cache
-        if: ${{ github.event_name != 'schedule' }}
+        if: ${{ github.event_name != 'schedule' && !startsWith(github.ref, 'refs/heads/lander-batch/') }}
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: |
@@ -1018,6 +1028,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
+          cache: ${{ !startsWith(github.ref, 'refs/heads/lander-batch/') }}
 
       - name: install tmux, and fail if it is not there
         run: |
@@ -1187,6 +1198,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
+          cache: ${{ !startsWith(github.ref, 'refs/heads/lander-batch/') }}
 
       # The machine job API's isolation, with the REAL CLI and ccd in this
       # image: a commit whose .claude/settings.json defines a SessionStart hook
@@ -1306,11 +1318,12 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
+          cache: ${{ !startsWith(github.ref, 'refs/heads/lander-batch/') }}
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
-          cache: npm
+          cache: ${{ !startsWith(github.ref, 'refs/heads/lander-batch/') && 'npm' || '' }}
           cache-dependency-path: e2e/package-lock.json
 
       # e2e/ commits its lock file (the repository root deliberately does not),
@@ -1489,11 +1502,12 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
+          cache: ${{ !startsWith(github.ref, 'refs/heads/lander-batch/') }}
 
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
-          cache: npm
+          cache: ${{ !startsWith(github.ref, 'refs/heads/lander-batch/') && 'npm' || '' }}
           cache-dependency-path: e2e/package-lock.json
 
       - name: install the harness
@@ -1559,6 +1573,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
+          cache: ${{ !startsWith(github.ref, 'refs/heads/lander-batch/') }}
 
       - name: build the release assets (placeholder version 0.0.0)
         run: BINARY_SUMS=/tmp/binaries.sha256 scripts/release-build.sh 0.0.0
@@ -1641,7 +1656,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '24'
-          cache: npm
+          cache: ${{ !startsWith(github.ref, 'refs/heads/lander-batch/') && 'npm' || '' }}
           cache-dependency-path: e2e/package-lock.json
 
       # The zero-config stack first (NO .env: the secrets muster generates at
@@ -1789,6 +1804,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
+          cache: ${{ !startsWith(github.ref, 'refs/heads/lander-batch/') }}
 
       - name: install helm and kubeconform (pinned by checksum)
         run: |
@@ -1903,6 +1919,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
+          cache: ${{ !startsWith(github.ref, 'refs/heads/lander-batch/') }}
 
       - name: the muster CLI and espeak-ng (services leg)
         run: |
@@ -1981,7 +1998,8 @@ jobs:
   #       stamped VERSION=<sha>. The semver is minted at release time, outside
   #       this repository, so a main push has no version to give it.
   #
-  # 🔴 PUSHES ONLY ON A `push` EVENT (main, or a vX.Y.Z tag), AND ONLY AFTER
+  # 🔴 PUSHES ONLY ON A `push` EVENT TO main OR OF A vX.Y.Z TAG (never a Lander
+  # batch's, which may still be thrown away), AND ONLY AFTER
   # EVERY TEST JOB ABOVE IS GREEN (`publish-gate`) — with ONE deliberate
   # exception, `docshots`, which is not in publish-gate's needs (see that job).
   #
@@ -2137,7 +2155,7 @@ jobs:
   image-muster:
     name: muster image (GHCR)
     # 🔴 `!cancelled()` + an explicit result check, NEVER the implicit success(): see publish-gate.
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.publish-gate.result == 'success' }}
+    if: ${{ !cancelled() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag') && needs.publish-gate.result == 'success' }}
     needs: publish-gate
     runs-on: ubuntu-latest
     concurrency:
@@ -2227,7 +2245,7 @@ jobs:
   image-claude-code-agent:
     name: claude-code-agent image (GHCR)
     # 🔴 `!cancelled()` + an explicit result check, NEVER the implicit success(): see publish-gate.
-    if: ${{ !cancelled() && github.event_name == 'push' && needs.publish-gate.result == 'success' }}
+    if: ${{ !cancelled() && github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag') && needs.publish-gate.result == 'success' }}
     needs: publish-gate
     runs-on: ubuntu-latest
     concurrency:
@@ -2710,6 +2728,7 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
+          cache: ${{ !startsWith(github.ref, 'refs/heads/lander-batch/') }}
 
       - name: build the release assets
         run: BINARY_SUMS="$RUNNER_TEMP/binaries.sha256" scripts/release-build.sh "$GITHUB_REF_NAME"

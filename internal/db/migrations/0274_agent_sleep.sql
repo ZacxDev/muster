@@ -1,4 +1,4 @@
--- muster 0273 — AGENTS SLEEP WHEN IDLE (internal/api agent_sleep.go,
+-- muster 0274 — AGENTS SLEEP WHEN IDLE (internal/api agent_sleep.go,
 -- agent_wake.go; docs/provisioner.md, "Sleeping agents").
 --
 -- An idle agent is stopped by muster itself, through the same Stop a person
@@ -50,7 +50,7 @@
 -- off with the rest, and --rls-on re-applies this file (db.RLSOn), so every
 -- statement is idempotent.
 --
--- ROLLBACK. An image from before 0273 reads none of it: a sleeping agent is a
+-- ROLLBACK. An image from before 0274 reads none of it: a sleeping agent is a
 -- stopped one there, and Start brings it back. ⚠ That image's reaper does not
 -- know a sleeping agent from a stopped one, so set
 -- MUSTER_AGENT_REAP_STOPPED_AFTER=0 on it while agents sleep. Optionally, after
@@ -61,7 +61,7 @@
 --     DROP COLUMN IF EXISTS wake_tried_at, DROP COLUMN IF EXISTS wake_tries,
 --     DROP COLUMN IF EXISTS wake_failed_at, DROP COLUMN IF EXISTS awake_told_at,
 --     DROP COLUMN IF EXISTS kept_at;
---   DELETE FROM schema_migrations WHERE version = 273;
+--   DELETE FROM schema_migrations WHERE version = 274;
 
 SET LOCAL lock_timeout = '3s';
 

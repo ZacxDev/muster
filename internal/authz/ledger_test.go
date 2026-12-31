@@ -527,6 +527,9 @@ var (
 		// so it acts as the operator and row-level security keeps every other
 		// user's agents out of it.
 		"internal/api.(*Server).consumerUsagePrincipal",
+		// The Lander's queue (lander.go): the operator's repository, so the
+		// operator's rows, notices and scoreboard page.
+		"internal/api.(*Server).landerPrincipal",
 	}
 	// withPrincipalLedger: admit, and the send queue's delivery.
 	//

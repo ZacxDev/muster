@@ -51,7 +51,7 @@ type StoppedAgent struct {
 //   - stopped_at <= now() - window: stopped for at least the window.
 //   - no live claim: another pod is not already tearing it down.
 //   - NOT ASLEEP, or asleep with its task finished for the whole window
-//     (migration 0273): muster stopped a sleeping agent, nobody else did, so
+//     (migration 0274): muster stopped a sleeping agent, nobody else did, so
 //     its volume holds work nobody decided to throw away. While its task is
 //     open, or it has none, it is never reaped; once the task is complete the
 //     window counts from the task's last change AND from the sleep, so nothing

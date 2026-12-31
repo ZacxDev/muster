@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// AN IDLE AGENT SLEEPS (migration 0273; internal/api agent_sleep.go and
+// AN IDLE AGENT SLEEPS (migration 0274; internal/api agent_sleep.go and
 // agent_wake.go hold the rules, docs/provisioner.md "Sleeping agents" the
 // words). This file is the row's half: the one conditional write that starts a
 // sleep, the message fence that races it, the marks a wake reads, and the queue

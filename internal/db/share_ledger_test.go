@@ -163,6 +163,8 @@ var personalOwned = []string{
 	// 0166: scheduled host jobs and their runs; a job writes one of its
 	// owner's personal pages, so a team host's jobs are refused.
 	"host_jobs", "host_job_runs",
+	// 0273: the Lander's queue, reviews and events; a team has no Lander.
+	"lander_batches", "lander_changes", "lander_events", "lander_reviews", "lander_records", "lander_matches", "lander_state",
 	// 0170: an officer's auto-restart record; only its owner's loop writes it.
 	"officer_auto_restarts",
 	// 0177: the lines owed to a mirrored session for its owner's decisions;
@@ -172,7 +174,7 @@ var personalOwned = []string{
 	// check; only the session's owner saves a prompt (a team's session is never
 	// managed).
 	"managed_sessions", "managed_rounds",
-	// 0273: what waits for a sleeping agent or a slot; only the principal of the
+	// 0274: what waits for a sleeping agent or a slot; only the principal of the
 	// agent's owner (a team's agent: the team acting principal) writes it.
 	"agent_wake_queue",
 	// 0208: an officer's tasks handed to its owner's chief; only the

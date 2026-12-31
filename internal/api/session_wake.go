@@ -492,6 +492,10 @@ func renderWake(w sessionwake.Wake) string {
 		default:
 			return "muster: " + who + " — it may or may not have been sent (its plugin did not confirm it). Nothing more is sent on its own."
 		}
+	case sessionwake.KindChangeOutcome:
+		// A change this session asked the Lander to land (lander.go): the
+		// pull request's number and muster's own words for how it ended.
+		return "muster: " + landerOutcomeLine(w.Component, w.Count)
 	case sessionwake.KindStepUpDecided:
 		// A step-up card this session's call raised (session_wake_requests.go):
 		// the card by id and the tool by its ledger name, never its arguments

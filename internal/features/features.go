@@ -74,6 +74,7 @@ const (
 	ServiceToken         = "service-token"
 	Android              = "android"
 	Telemetry            = "telemetry"
+	Lander               = "lander"
 	Officers             = "officers"
 	Pages                = "pages"
 	UsagePing            = "usage-ping"

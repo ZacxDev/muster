@@ -541,6 +541,16 @@ var isolationClasses = map[string]routeClass{
 	"POST /api/officers/defs/{officer}/items":              classAdmin,
 	"POST /api/officers/defs/{officer}/items/{id}/resolve": classAdmin,
 	"GET /api/officers/defs/{officer}/schedules":           classAdmin,
+	// The Lander (lander.go): the operator's alone. Every other owner gets the
+	// same 404 as on a server without one (TestTheLanderIsItsOwnersAlone drives
+	// both with one configured).
+	"GET /api/lander":                       classAdmin,
+	"GET /api/lander/changes/{pr}":          classAdmin,
+	"POST /api/lander/changes":              classAdmin,
+	"POST /api/lander/changes/{pr}/hold":    classAdmin,
+	"POST /api/lander/stop":                 classAdmin,
+	"POST /api/lander/reviews/claim":        classAdmin,
+	"POST /api/lander/reviews/{id}/verdict": classAdmin,
 	// Scheduled host jobs (hostjobs.go): requireArmedHookToken, as the caller.
 	"GET /api/host-jobs":                                               classAdmin,
 	"GET /api/host-jobs/{name}/runs":                                   classAdmin,
@@ -974,6 +984,11 @@ var isolationClasses = map[string]routeClass{
 	// caller's own open card by id (row-level security and its owner checked)
 	// and an agent of the caller's own chief budget.
 	"POST /asks/chief-slots/{ask}/agents/{id}/stop": classParam,
+	// The Lander's page and its buttons (lander_page.go): the operator's
+	// alone, 404 to everyone else.
+	"GET /lander":        classList,
+	"POST /lander/do":    classList,
+	"POST /lander/allow": classList,
 	// Account → Scheduled jobs' Pause / Resume (hostjobs_account.go): one of
 	// the caller's jobs by id, under row-level security, its owner checked.
 	"POST /account/jobs/{id}": classParam,
@@ -2639,6 +2654,12 @@ func sortedRoutes() []string {
 // control cannot be read off the status. Each has its control asserted on the
 // side effect instead, at the end of the walk.
 var sideEffectControlled = map[string]string{
+	// The Lander (lander.go) is the operator's alone, and A is a member: the
+	// operator reaching its own and a member getting 404 on every route, with
+	// one configured, is TestTheLanderIsItsOwnersAlone.
+	"GET /api/lander/changes/{pr}":          "the operator's alone: controlled in TestTheLanderIsItsOwnersAlone",
+	"POST /api/lander/changes/{pr}/hold":    "the operator's alone: controlled in TestTheLanderIsItsOwnersAlone",
+	"POST /api/lander/reviews/{id}/verdict": "the operator's alone: controlled in TestTheLanderIsItsOwnersAlone",
 	// An officer-relay key's contact read (token_relay.go): only that scope
 	// reaches it (explicitScopeRoutes), so this walk's FULL tokens are
 	// refused at the door for A's person and a ghost alike. The key reaching

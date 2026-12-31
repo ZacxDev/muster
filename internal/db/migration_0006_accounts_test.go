@@ -129,7 +129,7 @@ func applyThroughFrom(ctx context.Context, t *testing.T, pool *pgxpool.Pool, max
 //   - officer_auto_restarts (0170, the wake loop's auto-restart record per officer, day and instance).
 //   - plugin_server_users, plugin_server_tasks (0172, a server app's grants and the tasks it filed, per person).
 //   - managed_sessions and managed_rounds (0272, the sessions an owner asked their chief to keep going).
-//   - agent_wake_queue (0273, what waits for a sleeping agent to be up, or for a slot).
+//   - agent_wake_queue (0274, what waits for a sleeping agent to be up, or for a slot).
 //   - session_wakes (0177, the lines owed to a mirrored session for its owner's decisions).
 //   - officer_task_handoffs (0208, a builtin officer's tasks handed to its owner's chief).
 //   - plugin_readbacks (0210, an officer's read-back requests to its bound plugin).
@@ -140,6 +140,7 @@ func applyThroughFrom(ctx context.Context, t *testing.T, pool *pgxpool.Pool, max
 //   - officer_kpi_baselines (0252, an officer's frozen KPI baselines).
 //   - push_log (0255, one row per push sent to a person),
 //   - codex_llm_requests (0269, what a container's Codex spends).
+//   - lander_state, lander_batches, lander_changes, lander_records, lander_matches, lander_reviews, lander_events (0273, the Lander's merge queue).
 //   - officer_host_spawns (0125, a host officer's spawned sessions).
 //   - plugin_pair_requests (0122, a plugin's request for a token).
 //   - agent_secrets (0128, an agent's credentials, apart from its row).
@@ -181,6 +182,7 @@ var ownedAfter0006 = []string{"agent_focus", "asks", "ask_attempts", "host_dispa
 	"morning_reports",
 	"page_assets", "page_version_assets",
 	"host_jobs", "host_job_runs",
+	"lander_batches", "lander_changes", "lander_events", "lander_reviews", "lander_records", "lander_matches", "lander_state",
 	"officer_pr_queue",
 	"officer_auto_restarts",
 	"plugin_server_users", "plugin_server_tasks",
@@ -281,6 +283,17 @@ var wantForeignKeys = []string{
 	"host_jobs|host_jobs_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
 	"host_job_runs|host_job_runs_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
 	"host_job_runs|host_job_runs_job_fkey|FOREIGN KEY (owner_id, job_id) REFERENCES host_jobs(owner_id, id) ON DELETE CASCADE",
+	// 0273: an owner's Lander goes with them.
+	"lander_state|lander_state_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
+	"lander_batches|lander_batches_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
+	"lander_changes|lander_changes_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
+	"lander_changes|lander_changes_batch_fkey|FOREIGN KEY (owner_id, batch_id) REFERENCES lander_batches(owner_id, id)",
+	"lander_records|lander_records_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
+	"lander_matches|lander_matches_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
+	"lander_matches|lander_matches_record_fkey|FOREIGN KEY (owner_id, record_id) REFERENCES lander_records(owner_id, id) ON DELETE CASCADE",
+	"lander_reviews|lander_reviews_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
+	"lander_reviews|lander_reviews_change_fkey|FOREIGN KEY (owner_id, change_id) REFERENCES lander_changes(owner_id, id) ON DELETE CASCADE",
+	"lander_events|lander_events_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
 	// 0170: an owner's auto-restart record goes with them.
 	"officer_auto_restarts|officer_auto_restarts_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE",
 	"chief_session_llm_usage|chief_session_llm_usage_owner_id_fkey|FOREIGN KEY (owner_id) REFERENCES users(id)",

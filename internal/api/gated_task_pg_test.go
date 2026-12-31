@@ -92,8 +92,9 @@ func (g *gatedFixture) newMember(t *testing.T) int64 {
 		// repository files the agent's `github` request (agents.go
 		// requestGitHubAtDispatch), whose audit row names the owner with no
 		// cascade — and a member a test promoted to admin, left behind, is a
-		// third admin that TestTwoAdminsCannotDemoteEachOtherAtOnce counts.
-		for _, q := range []string{`DELETE FROM attention_asks WHERE owner_id = $1`, `DELETE FROM pages WHERE owner_id = $1`,
+		// third admin that TestTwoAdminsCannotDemoteEachOtherAtOnce counts. So
+		// it is demoted before anything that a new table's key can stop.
+		for _, q := range []string{`UPDATE users SET role = 'member' WHERE id = $1`, `DELETE FROM attention_asks WHERE owner_id = $1`, `DELETE FROM pages WHERE owner_id = $1`,
 			`DELETE FROM connector_audit WHERE owner_id = $1`, `DELETE FROM connector_grants WHERE owner_id = $1`,
 			`DELETE FROM notes WHERE owner_id = $1`, `DELETE FROM plugins WHERE owner_id = $1`,
 			`DELETE FROM agents WHERE owner_id = $1`, `DELETE FROM audit_log WHERE user_id = $1`, `DELETE FROM users WHERE id = $1`} {

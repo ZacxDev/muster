@@ -27,12 +27,13 @@ var ownedAfter0127 = []string{
 	"morning_reports",                    // 0161
 	"page_assets", "page_version_assets", // 0164
 	"host_jobs", "host_job_runs", // 0166
+	"lander_batches", "lander_changes", "lander_events", "lander_reviews", "lander_records", "lander_matches", "lander_state", // 0273
 	"officer_pr_queue",                           // 0169
 	"officer_auto_restarts",                      // 0170
 	"plugin_server_users", "plugin_server_tasks", // 0172
 	"session_wakes",                      // 0177
 	"managed_sessions", "managed_rounds", // 0272
-	"agent_wake_queue",                   // 0273
+	"agent_wake_queue",                              // 0274
 	"plugin_content_sets", "plugin_content_entries", // 0199
 	"officer_task_handoffs",                                    // 0208
 	"plugin_readbacks",                                         // 0210

@@ -204,6 +204,7 @@ var pgBackedPackages = []string{
 	// invisible" are claims about a compare-and-set, a partial unique index
 	// and row-level security.
 	"internal/hostjobs",
+	"internal/lander",
 	"internal/jobs",
 	"internal/pins",
 	// The send queue (migration 0019). "Another user cannot see, queue into or

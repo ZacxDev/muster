@@ -265,7 +265,7 @@ type Agent struct {
 	// nil for every other start.
 	DispatchedBy *int64 `json:"-"`
 
-	// --- sleep (migration 0273, sleep.go) ---
+	// --- sleep (migration 0274, sleep.go) ---
 	//
 	// AsleepAt is when muster put the agent to sleep (nil: awake, or stopped by
 	// a person); MessageAt and TerminalAt the last message handed to it and the
