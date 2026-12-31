@@ -58,6 +58,27 @@ function longTranscript(): string {
 
 // --- the instruments --------------------------------------------------------
 
+// patient makes the view wait for its snapshot however slow storage is.
+//
+// 🔴 A HELD PAGE HAS NO SECOND SOURCE, so it must not give up on the first. The
+// view waits 400 ms for storage (mirror-snap.js READ_WAIT_MS) and then opens
+// without the snapshot: right for a person, whose socket answers, but on a busy
+// machine a read can take longer, and with the socket held nothing was then
+// ever painted.
+async function patient(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    let store: any;
+    Object.defineProperty(window, 'musterSnap', {
+      configurable: true,
+      get: () => store,
+      set: (s) => {
+        store = s;
+        if (s) s.readWaitMs = 30_000;
+      },
+    });
+  });
+}
+
 // hold routes the socket of window `win` (only that window's: the page's warm
 // sockets for other windows are left alone) through to the server, and keeps
 // what the server sends until release().
@@ -66,6 +87,7 @@ interface Hold {
   sockets: () => number;
 }
 async function hold(page: Page, win: string): Promise<Hold> {
+  await patient(page);
   let held = true;
   const queue: { ws: WebSocketRoute; m: string | Buffer }[] = [];
   let n = 0;
@@ -313,6 +335,7 @@ test('a page painted from a snapshot converges to live: messages written since a
 // (CDP), 4× slower CPU, and each socket message of window `win` held 350 ms
 // more — the host relay's leg, which CDP's emulation may not reach.
 async function phone(page: Page, win: string): Promise<void> {
+  await patient(page); // the slower CPU slows the storage read too
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Network.enable');
   await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 350, downloadThroughput: (9e6 / 8) | 0, uploadThroughput: (1.5e6 / 8) | 0 });
@@ -358,6 +381,7 @@ for (const size of [
     await page.setViewportSize({ width: size.width, height: size.height });
     await ready(page);
     await wipe(page);
+    await patient(page);
     await page.addInitScript(clsInit);
     await page.addInitScript(stamps);
     // For the record: the same open with nothing stored (the path main has).
