@@ -795,6 +795,7 @@ this route is how a plugin learns of either.
 | `thread` | no | The upstream's thread id: 1 to 200 bytes, no spaces or control characters, matched exactly. A reply on a thread one of your mirrored sessions started goes to that session ([below](#a-reply-on-a-thread-a-session-started)). |
 | `human_conversation` | no | `true` marks the sender as a person writing in a direct conversation (a chat DM): a route of the message waits 4 hours instead of 30 minutes ([below](#routing-a-message-to-a-session)). Default `false`. |
 | `class` | no | `"status"` marks a status message: it reports something and asks nothing of your owner (see below). Any other value is refused. Default: none. |
+| `messages` | no | What each upstream message in `body` replies to and which agent wrote it, so muster can tell the channel's conversations apart ([below](#which-conversation-a-message-belongs-to)). Default: none. |
 
 | answer | meaning |
 |---|---|
@@ -903,6 +904,12 @@ approved.
 
 `message_external_id` is the `external_id` you posted the message with: the
 reply answers that message. `body` is exactly the text your owner approved.
+`reply_to` is there when you sent [`messages`](#which-conversation-a-message-belongs-to)
+with it: the upstream id of the last message in it that is not your owner's own, for a
+channel that can reply to one message. Send the reply plainly if that message is gone.
+`agent_code` is the [mark](#which-conversation-a-message-belongs-to) of the session or agent
+whose words the reply is, for you to send with it. The
+[check listing](#get-pluginv1draftschecks) carries both too.
 
 **Each claim also retries delivery.** At the start of every claim, muster tries
 again to hand your owner's queued messages to the chief, oldest first, stopping
@@ -920,7 +927,7 @@ waiting for it, and a message already being delivered is not handed over twice.
 | field | required | rule |
 |---|---|---|
 | `ok` | yes | `true`: sent. `false`: it was not sent. |
-| `external_ref` | no | up to 200 characters: the upstream's id for what you sent |
+| `external_ref` | no | up to 200 characters: the upstream's id for what you sent. When it is the id your [`messages`](#which-conversation-a-message-belongs-to) use, a reply to it finds the session that wrote it. |
 | `detail` | no | up to 4 KiB: anything your owner should read, such as the upstream's error |
 | `retry_at` | no | with `false`: when it **could** be sent, if you know (a [cadence refusal](#retry_at-when-a-refused-draft-could-go)) |
 | `nothing_sent` | no | with `false` only: `true` asserts that **nothing** reached the venue for this draft — you refused before any submit, or the post is provably absent. Never set it when the outcome is unknown. |
@@ -4904,6 +4911,90 @@ draft card if the direct reply was enough.
 one message the stamp names, and only a message the same plugin delivered. A
 reply typed by hand carries no stamp and settles nothing: its route times out
 as usual. muster reads no message text for who wrote what.
+
+### Which conversation a message belongs to
+
+One chat channel can hold several conversations at once: a person's agents each talk
+with a different session of yours. The words seldom say which one a message is for. Who
+wrote it and what it replies to do. A plugin that knows that says so with each delivery
+(`messages`, migration `0277`), in the order of the text:
+
+```json
+{"external_id": "delivery-7", "sender": "Robin Vale", "sender_verified": true,
+ "body": "…", "thread": "channel-42",
+ "messages": [{"external_id": "9001", "own": false, "reply_to": "8990",
+               "reply_to_code": null, "agent_code": "00000000000000a1", "via_code": null}]}
+```
+
+| field | rule |
+|---|---|
+| `external_id` | required: the upstream's id of that message, 1 to 200 bytes, once in the list |
+| `own` | `true`: your owner's own account wrote it. Report these too, with the messages they stand between: it is how muster learns which session wrote what |
+| `reply_to` | the upstream id of the message it replies to, or `null` |
+| `reply_to_code` | the mark found in that message, or `null` |
+| `agent_code`, `via_code` | the mark of the agent that wrote it, and of the one it was sent through, or `null` |
+
+At most 200 entries. Unlike any other field, a list that breaks a rule is **not** refused: the
+whole list is ignored, and the message is served as one that came without it. It counts only
+together with `thread`, the channel. It is stored with the message and never changes. A plugin
+that sends none is served as before.
+
+**A mark** is 16 lower-case hex digits. A session's is the first 8 bytes of
+`sha256("muster-agent-code:v1:" + id)`, where `id` is the session's own id (without muster's
+`codex:` or `opencode:`). Such an id is random, so its mark tells nothing. muster computes
+the marks of your open sessions itself, so none is registered. The mark of a muster agent,
+your chief included, is random and kept in muster's database, because an agent's id is a
+small number that anybody could try: a plugin gets it finished, as a reply's `agent_code`.
+
+**What is certain.** The sender must be [verified](#sender_verified). In each conversation of
+the delivery the newest message of theirs decides, and all of them must point to the same one
+session (muster does not split a delivery; a message with no mark stands for itself):
+
+- it **replies to a message that session wrote** in this channel. muster knows that from
+  the messages your plugin reported as yours, and from the `external_ref` of each reply it
+  sent. When it does not know the message, the mark in it counts only for a session already
+  in a conversation with this sender in this channel; or
+- **the same agent of the same sender writes on**, in this channel, in a conversation that
+  session answered or was routed within the last 7 days, with nobody else of yours in it
+  since. A message of yours that answers nobody in particular may belong to any
+  conversation, so another session's makes this uncertain.
+
+Such a message goes **straight to that session**, with no chief turn: the route your
+chief would make, with the same checks, the same fenced block marked untrusted, the send
+queue, the deadline and the hand-back. A busy session gets it once it is idle.
+**Its answer always waits for your approval**, an
+[allowlisted sender's](#routing-a-message-to-a-session) too. The session can hand it back
+(`route_reply` with `decline: true`).
+
+**Everything else goes to your chief**, and its turn lists **Conversations open in this
+channel**, the message's own first: a short stable name for the sender's agent, the last of
+yours in it, how old it is, and the end of its last message. It also says why the message
+was not placed. Up to three other sessions that share words with the message follow. The
+block replaces the longer list of [sessions to choose from](#when-the-chief-judges). When
+[the chief may choose](#letting-the-chief-choose-for-a-plugins-messages) for the plugin, it
+hands the message to one of them, and **the conversation is that session's from then on**:
+its next message goes there by itself.
+
+**The chief is told** what went straight in its next turn, one line each. It can take one
+back (`route_to_session {message_id, take_back: true}`) while the session has not answered,
+or send it to another session by naming it, where it may choose. Either ends the first
+session's hold on the conversation. You see it in the chief's chat, and in the session,
+whose card says *Continues a conversation this session is in*.
+
+**A message is never lost.** When its session is closed, hands it back, does not answer in
+time or cannot be reached, your chief gets the whole message in a turn that says what
+happened. From there the [check for a message nothing came of](#a-message-the-chiefs-turn-ended-without)
+applies as to any other. A session that has ended gets nothing; resumed under its own id,
+it has its conversations again. What came of each message of the last 7 days is counted on
+the [Usage page](usage.md#the-page).
+
+🔴 **A mark is only a claim typed into a message.** Anybody who has seen one can copy it. So
+it groups the messages of one verified sender in one channel, and never proves who somebody
+is. The same mark from somebody else, from an unverified sender or in another channel is
+another conversation. A sender's message that carries one of **your** agents' marks quotes
+you, and counts as carrying none. Marks are looked up among your own sessions only, so none
+can name another account's. A message a later delivery describes differently was edited, and
+is never certain again.
 
 ### A reply on a thread a session started
 

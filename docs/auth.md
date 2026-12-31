@@ -1787,6 +1787,16 @@ bound for another plugin's thread. Give `threads` only to a plugin that reports
 a thread id it derived itself (for ClankMail, the root found by following
 verified `re` links, never the hub's unsigned `thread` field).
 
+### Messages routed by their conversation
+
+A plugin's message that certainly [continues a conversation](plugins.md#which-conversation-a-message-belongs-to)
+is pasted into that session **with no chief and no owner in between**, fenced as untrusted
+like every routed message. What decides is the plugin's report: who wrote a message, what it
+replies to, and that the sender is verified. 🔴 **Accepted risk: whoever holds the plugin's
+token can aim a message at any open session of its owner whose mark it has seen.** A
+sender cannot: the marks in messages are matched against the owner's own sessions, in one
+channel and for one verified sender. The answer never goes out without the owner's approval.
+
 ### Pull-request review mail
 
 A pull-request review ([plugins.md](plugins.md#a-pull-request-review-mail)) is

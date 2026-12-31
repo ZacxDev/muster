@@ -527,3 +527,24 @@ is asked only whether now is the time. What was chosen, and why:
 - **An unread stop is still pushed.** Where no classifier can say whether the
   session asked something, it is announced as for any session: quiet is only for
   a stop that was read and asked nothing.
+
+## A message goes to its conversation, not to the words in it
+
+A chief that reads a chat channel had to guess from words which session a message was
+for, and guessed wrong or not at all. What a message replies to, and which agent wrote
+it, say it better, and cost no model call. So a message whose
+[conversation](plugins.md#which-conversation-a-message-belongs-to) is certain goes straight
+to that session, and only the rest costs a chief turn.
+
+- **Certain is narrow on purpose.** One part of a delivery that points elsewhere, one other
+  session that wrote in between, one edit: each leaves all of it to the chief. A wrong
+  direct route is silent; a chief turn is only a cost.
+- **A mark never decides alone.** It is text in a message, and anybody can copy text. It
+  groups what one verified sender writes in one channel. It cannot name another account's
+  session, and it does not make a reply go out unread: every such answer waits for the owner.
+- **Straight comes before the owner's routing rules.** A rule says where a sender's messages
+  go in general; a reply says where this one goes.
+- **The chief is told, not asked.** One line in its next turn. A turn for each would cost
+  what the route saved.
+- **A straight message that comes back is delivered as new.** The chief never read it, so a
+  note naming its number would tell it nothing.

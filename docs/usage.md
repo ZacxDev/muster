@@ -39,7 +39,9 @@ handled it:
 - one of muster's own paths, with no chief turn: `fleet_report`, `thread`
   (a reply on a thread a session started), `closed_pr` (a review of a merged
   or closed pull request), `pr_route` (a review routed to the session that
-  wrote the pull request), `mail_resume`, `task_event_mention`, or the
+  wrote the pull request), `conversation` (a message that
+  [continues a conversation](plugins.md#which-conversation-a-message-belongs-to) one
+  session is in), `mail_resume`, `task_event_mention`, or the
   [task triage](plugins.md#an-assigned-task-muster-places-itself) of an
   assigned task: `task_forward`, `task_route`, `task_board` or `task_claimed`
   (left alone: the task is [claimed](tasks.md#claims));
@@ -57,6 +59,10 @@ rows yet: there is one small row per turn and one per message.
 
 Pick a window: the last 7 days or the last 30. The page shows:
 
+- **What came of your messages.** Each plugin message of the window, counted once: it went
+  straight to a session, your chief dealt with it (a route, a draft, a task or a question),
+  it needed nothing and why is recorded, nobody dealt with it (you were asked, or it asked
+  for no reply), or it still waits. Task events are not counted.
 - **Totals.** Plugin messages and the share handled without the chief (by a
   rule or by muster's own paths), split by rule, muster path and chief turn.
   Then the chief turns, their tokens (input, output, cache read, cache
