@@ -73,9 +73,10 @@ const (
 	ScopeAccountUsage = "account-usage"
 	// ScopeContentSets reaches the owner's content-set writes and their read
 	// back — POST /api/plugins/{plugin}/content-sets, POST
-	// /api/content-entries/{id}/media and GET /api/content-sets — and
-	// nothing else (migration 0199): what a job that builds and binds a set
-	// holds. A full token reaches them too.
+	// /api/content-entries/{id}/media and GET /api/content-sets — and the
+	// read of how the sent posts did (GET /api/post-metrics), and nothing
+	// else (migration 0199): what a job that builds and binds a set holds.
+	// A full token reaches them too.
 	ScopeContentSets = "content-sets"
 	// ScopeTaskDelivery reaches a task's delivery writes — POST
 	// /api/tasks/{id}/attachments, POST /api/tasks/{id}/comments and PATCH
