@@ -107,7 +107,7 @@ func (s *Server) EnableLander(cfg LanderConfig, store *lander.PG) error {
 			return err
 		}
 		gh = &officership.REST{Base: strings.TrimRight(github.APIBaseURL(), "/"), Repo: cfg.Repo,
-			Token: func(ctx context.Context) (string, error) { return app.OwnToken(ctx, cfg.Repo) }, Slug: app.Slug, Created: app.CreatedAt}
+			Token: func(ctx context.Context) (string, error) { return app.OwnToken(ctx, cfg.Repo) }, Slug: app.Slug, Created: app.CreatedAt, Thrift: &officership.Thrift{}}
 	}
 	rt := &landerRuntime{cfg: cfg, gh: gh, store: store, now: time.Now, kick: make(chan struct{}, 1)}
 	rt.engine = &lander.Engine{Cfg: cfg.Config, GH: gh, Store: store, Tell: landerVoice{s}, Holder: landerHolder(), Now: func() time.Time { return rt.now() },

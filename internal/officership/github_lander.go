@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -380,7 +379,7 @@ func (g *REST) editedHolds(ctx context.Context, ids []string) (map[string]bool, 
 func (g *REST) CommentTrail(ctx context.Context, n int) (CommentTrail, error) {
 	owner, name, _ := strings.Cut(g.Repo, "/")
 	var out CommentTrail
-	keys := map[string]string{} // edited comments of people, node id to Comment.Key
+	edited := map[string]editedComment{} // of people, by node id
 	after := map[string]*string{"gone": nil, "talk": nil, "said": nil}
 	for range maxPages {
 		var r struct {
@@ -434,7 +433,7 @@ func (g *REST) CommentTrail(ctx context.Context, n int) (CommentTrail, error) {
 		}
 		add := func(kind string, c trailComment) {
 			if c.Edited != nil && c.Node != "" && (c.Author == nil || c.Author.Type != "Bot") {
-				keys[c.Node] = fmt.Sprintf(kind, n) + "/" + strconv.FormatInt(c.ID, 10)
+				edited[c.Node] = editedComment{key: fmt.Sprintf(kind, n) + "/" + strconv.FormatInt(c.ID, 10), at: *c.Edited}
 			}
 		}
 		for _, c := range pr.Talk.Nodes {
@@ -454,13 +453,13 @@ func (g *REST) CommentTrail(ctx context.Context, n int) (CommentTrail, error) {
 			more = more || p.HasNextPage
 		}
 		if !more {
-			held, err := g.editedHolds(ctx, slices.Sorted(maps.Keys(keys)))
+			held, err := g.everHeld(ctx, edited)
 			if err != nil {
 				return out, err
 			}
-			for id, k := range keys {
+			for id, c := range edited {
 				if held[id] {
-					out.EditedHolds = append(out.EditedHolds, k)
+					out.EditedHolds = append(out.EditedHolds, c.key)
 				}
 			}
 			slices.Sort(out.EditedHolds)

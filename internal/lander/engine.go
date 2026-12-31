@@ -23,6 +23,11 @@ type GitHub interface {
 	Tree(ctx context.Context, sha string) (map[string]string, error)
 	CommentTrail(ctx context.Context, n int) (officership.CommentTrail, error)
 	Access(ctx context.Context) error
+	// Looks reads many pull requests with their comments at once. Every one has
+	// an answer.
+	Looks(ctx context.Context, ns []int) map[int]officership.Look
+	// Allowances is what is left of what GitHub allows in an hour.
+	Allowances() []officership.Allowance
 	BranchSHA(ctx context.Context, branch string) (string, error)
 	CommitDetail(ctx context.Context, sha string) (officership.CommitDetail, error)
 	CreateRef(ctx context.Context, ref, sha string) error
@@ -86,6 +91,7 @@ type Engine struct {
 	Publish func(ctx context.Context, st State, from, to time.Time) (page int64, err error)
 
 	unbuilt int // batches in a row that could not be built
+	pace    pace
 }
 
 func (e *Engine) logf(format string, args ...any) {
@@ -537,8 +543,14 @@ func (p *pass) checkMembers(ctx context.Context, b Batch) (members []Change, why
 	if len(members) == 0 || len(members) != b.Size {
 		return members, "a change left it", nil
 	}
+	// Read now, not with the rest: this is the last look before it may land.
+	var ns []int
 	for _, c := range members {
-		s, err := p.look(ctx, c)
+		ns = append(ns, c.PR)
+	}
+	looks := p.GH.Looks(ctx, ns)
+	for _, c := range members {
+		s, err := p.look(c, looks[c.PR])
 		if err != nil {
 			return nil, "", err
 		}
@@ -568,11 +580,15 @@ type sight struct {
 	comments *Comments // what GitHub shows of its comments, nil for not read
 }
 
-// look reads a change's pull request. An error is "unknown": the caller waits.
-func (p *pass) look(ctx context.Context, c Change) (sight, error) {
-	pr, err := p.GH.PR(ctx, c.PR)
-	if err != nil {
-		return sight{}, err
+// look judges what GitHub shows of a change's pull request. An error is
+// "unknown": the caller waits.
+func (p *pass) look(c Change, l officership.Look) (sight, error) {
+	pr := l.PR
+	if l.Err != nil {
+		return sight{}, l.Err
+	}
+	if pr.Number != c.PR {
+		return sight{}, fmt.Errorf("GitHub gave no answer about #%d", c.PR)
 	}
 	switch {
 	case pr.HeadSHA != c.HeadSHA && !pr.Merged:
@@ -582,10 +598,7 @@ func (p *pass) look(ctx context.Context, c Change) (sight, error) {
 	case pr.Draft:
 		return sight{wait: "It is still a draft.", branch: pr.HeadRef}, nil
 	}
-	cs, err := readComments(ctx, p.GH, c.PR)
-	if err != nil {
-		return sight{}, err
-	}
+	cs := commentsOf(l.Comments, l.Trail)
 	return sight{branch: pr.HeadRef, conflict: pr.Mergeable != nil && !*pr.Mergeable, comments: &cs}, nil
 }
 
@@ -596,9 +609,28 @@ const heldWords = "It waits until you let it go on."
 // refresh reads every waiting change and answers the ones ready for a batch,
 // oldest first.
 func (p *pass) refresh(ctx context.Context) ([]Change, error) {
+	was := p.GH.Allowances()
+	if !p.pace.may(p.Now(), was) {
+		return nil, nil
+	}
+	defer func() {
+		if d := p.pace.spent(p.Now(), was, p.GH.Allowances()); d > 0 {
+			p.logf("looking at the waiting changes again in %s: GitHub's limit is to last until it is renewed", d.Round(time.Second))
+		}
+	}()
 	all, err := p.Store.Changes(ctx)
 	if err != nil {
 		return nil, err
+	}
+	var ns []int
+	for _, c := range all {
+		if c.State != InBatch {
+			ns = append(ns, c.PR)
+		}
+	}
+	looks := map[int]officership.Look{}
+	if len(ns) > 0 {
+		looks = p.GH.Looks(ctx, ns)
 	}
 	var ready []Change
 	for _, c := range all {
@@ -606,7 +638,7 @@ func (p *pass) refresh(ctx context.Context) ([]Change, error) {
 			continue // progress reads those
 		}
 		was := c
-		ok, err := p.consider(ctx, &c)
+		ok, err := p.consider(ctx, &c, looks[c.PR])
 		if err != nil {
 			// 🔴 One change that cannot be read waits; the rest go on.
 			p.logf("change %d (#%d): %v", c.ID, c.PR, err)
@@ -638,8 +670,8 @@ func changed(a, b Change) bool {
 }
 
 // consider moves one waiting change on, and answers whether it is ready.
-func (p *pass) consider(ctx context.Context, c *Change) (bool, error) {
-	s, err := p.look(ctx, *c)
+func (p *pass) consider(ctx context.Context, c *Change, l officership.Look) (bool, error) {
+	s, err := p.look(*c, l)
 	if err != nil {
 		return false, err
 	}
@@ -805,7 +837,7 @@ func (p *pass) charge(ctx context.Context, u *unmerged) error {
 		if c.Unclear++; c.Unclear >= MaxUnclear {
 			reason = fmt.Sprintf("GitHub refused %d times to put it together with the main version. The Lander may lack a permission.", c.Unclear)
 		}
-	} else if s, err := p.look(ctx, c); err != nil || s.end != "" {
+	} else if s, err := p.look(c, p.GH.Looks(ctx, []int{c.PR})[c.PR]); err != nil || s.end != "" {
 		reason = "" // it is another commit by now: the next look says so
 	}
 	if reason != "" {

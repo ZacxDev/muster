@@ -207,6 +207,15 @@ that may end the pass, and one that cannot be read never hides another
 more when it is back, with what changed meanwhile. A test fails each GitHub call in turn
 and wants the owner to know, all the same, of a rule switched off and a push to main.
 
+GitHub's hourly limit is a way to go blind too, so the Lander stays below it
+(`internal/officership/github_looks.go`, `internal/lander/pace.go`). One GraphQL question
+reads 25 pull requests with their comments, reviews and deletions; what a comment said
+before an edit is asked once; every REST answer is remembered by its ETag, and one that has
+not changed is free. Measured: 50 pull requests cost 26 points a look, 1560 of the 5000 an
+hour. What is left is read from every answer. Each look works out how far apart looks must
+be for it to last, keeping a fifth back, and only looking at waiting changes is ever put
+off. When GitHub says to wait, nothing is asked until then.
+
 A change that waits is told of as well: to its asker at once when it is held, and to asker
 and owner when it has waited a day for the same thing.
 

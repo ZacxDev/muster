@@ -510,5 +510,10 @@ notes read.
   ([step 5](#5-the-reviewers)). It holds only as far as your agents cannot become root. An
   account in the `docker` group or trusted by Nix can, so there it stops casual reads and
   no more, and the notifications are what you rely on.
+- **GitHub allows an App a limited number of questions an hour.** All waiting changes are
+  asked about together, and what has not changed costs nothing, so 50 waiting changes take
+  about a third of it. With many more, or very long discussions, the Lander looks at the
+  waiting ones less often, so that a fifth is always left. Watching the main version and its
+  rule, a batch under way and a landing are never put off.
 - Each change costs one full CI run for its batch, besides the pull request's own
   and main's.

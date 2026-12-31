@@ -119,7 +119,11 @@ func readComments(ctx context.Context, gh GitHub, n int) (Comments, error) {
 	if err != nil {
 		return Comments{}, err
 	}
-	var cs Comments
+	return commentsOf(all, past), nil
+}
+
+// commentsOf is what comments and what became of others say about holding.
+func commentsOf(all []officership.Comment, past officership.CommentTrail) (cs Comments) {
 	for _, c := range all {
 		cs.Keys = append(cs.Keys, c.Key)
 	}
@@ -134,7 +138,7 @@ func readComments(ctx context.Context, gh GitHub, n int) (Comments, error) {
 	for _, id := range past.Deleted {
 		cs.Marks = append(cs.Marks, Mark{Key: "deleted/" + id, By: ByDeleted})
 	}
-	return cs, nil
+	return cs
 }
 
 // pathsOf is every file a change touches, a moved one under both names.

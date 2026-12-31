@@ -42,6 +42,9 @@ type fakeGitHub struct {
 	runs     []*fakeRun
 	rules    []officership.Ruleset
 	moves    int // times main was moved by the Lander
+	looked   [][]int
+	left     []officership.Allowance
+	lookCost int
 
 	// ci is what a batch's run answers, from the heads merged in it; nil:
 	// everything passes.
@@ -240,6 +243,25 @@ func (g *fakeGitHub) CommentTrail(_ context.Context, n int) (officership.Comment
 }
 
 func (g *fakeGitHub) Access(context.Context) error { return nil }
+
+func (g *fakeGitHub) Allowances() []officership.Allowance { return slices.Clone(g.left) }
+
+func (g *fakeGitHub) Looks(ctx context.Context, ns []int) map[int]officership.Look {
+	g.looked = append(g.looked, slices.Clone(ns))
+	for i := range g.left {
+		g.left[i].Left -= g.lookCost
+	}
+	out := map[int]officership.Look{}
+	for _, n := range ns {
+		var l officership.Look
+		if l.PR, l.Err = g.PR(ctx, n); l.Err == nil {
+			l.Comments, l.Err = g.PRComments(ctx, n)
+			l.Trail, _ = g.CommentTrail(ctx, n)
+		}
+		out[n] = l
+	}
+	return out
+}
 
 func (g *fakeGitHub) Tree(_ context.Context, sha string) (map[string]string, error) {
 	t, ok := g.trees[sha]

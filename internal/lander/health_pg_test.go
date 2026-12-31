@@ -32,6 +32,22 @@ func (b blind) PR(ctx context.Context, n int) (officership.PR, error) {
 	}
 	return b.fakeGitHub.PR(ctx, n)
 }
+func (b blind) Looks(ctx context.Context, ns []int) map[int]officership.Look {
+	if err := b.no("Looks"); err != nil {
+		out := map[int]officership.Look{}
+		for _, n := range ns {
+			out[n] = officership.Look{Err: err}
+		}
+		return out
+	}
+	return b.fakeGitHub.Looks(ctx, ns)
+}
+func (b blind) Allowances() []officership.Allowance {
+	if b.bad["Allowances"] {
+		return nil
+	}
+	return b.fakeGitHub.Allowances()
+}
 func (b blind) PRFiles(ctx context.Context, n int) ([]officership.File, error) {
 	if err := b.no("PRFiles"); err != nil {
 		return nil, err

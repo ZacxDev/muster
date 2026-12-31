@@ -251,6 +251,9 @@ type REST struct {
 	// reads the whole list.
 	Created func(ctx context.Context) (time.Time, error)
 	HTTP    *http.Client
+	// Thrift remembers answers and counts what GitHub still allows (nil: every
+	// question is asked anew).
+	Thrift *Thrift
 }
 
 // maxGitHubBody bounds one response read.
@@ -300,6 +303,16 @@ func (g *REST) do(ctx context.Context, method, path string, accept string, in, o
 
 // doURL is do on a full URL (the GraphQL endpoint is not under Base).
 func (g *REST) doURL(ctx context.Context, method, u string, accept string, in, out any, op string) error {
+	key, etag := "", ""
+	if g.Thrift != nil {
+		if method == http.MethodGet {
+			key = accept + " " + u
+		}
+		var err error
+		if etag, err = g.Thrift.before(key); err != nil {
+			return fmt.Errorf("%s: %w", op, err)
+		}
+	}
 	tok, err := g.Token(ctx)
 	if err != nil {
 		return fmt.Errorf("no GitHub token while %s: %w", op, err)
@@ -325,6 +338,9 @@ func (g *REST) doURL(ctx context.Context, method, u string, accept string, in, o
 	if in != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if etag != "" {
+		req.Header.Set("If-None-Match", etag)
+	}
 	hc := g.HTTP
 	if hc == nil {
 		hc = &http.Client{Timeout: 30 * time.Second}
@@ -335,7 +351,10 @@ func (g *REST) doURL(ctx context.Context, method, u string, accept string, in, o
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, maxGitHubBody))
-	if resp.StatusCode/100 != 2 {
+	if g.Thrift != nil {
+		raw = g.Thrift.after(key, resp, raw)
+	}
+	if resp.StatusCode/100 != 2 && (etag == "" || resp.StatusCode != http.StatusNotModified) {
 		return &httpError{status: resp.StatusCode, body: string(raw), op: op}
 	}
 	if out == nil {
