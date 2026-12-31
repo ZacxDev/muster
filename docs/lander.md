@@ -52,6 +52,18 @@ for it**. Give each such job a condition that names main or a tag, for example
 `if: ${{ github.ref == 'refs/heads/main' }}`. Do not add `lander-build/**`: the
 tree is put together there, one push per change.
 
+🔴 **Restore no cache for a batch.** A cached test result is a pass nobody ran, and anyone
+who can push a branch can leave a cache. Add this to every step that restores one
+(`actions/cache`, and `cache:` of `setup-go` and `setup-node`):
+
+```yaml
+if: ${{ !startsWith(github.ref, 'refs/heads/lander-batch/') }}
+```
+
+(The batches' branch names also end in something nobody can guess.) In muster's own runs
+this made no difference one can measure: the one cold run of the largest group of Go tests
+took 19.5 minutes, warm ones 8.5 to 27.
+
 ### 2. The GitHub App
 
 Create an App for the Lander alone (GitHub → Settings → Developer settings →
@@ -229,9 +241,13 @@ cat /var/lib/muster-reviewer/.muster/reviewers/key     # as yourself: must say "
 - **Make a new review key for this**, if the old one was ever in your own account, and
   delete it there. The server holds the key too: keep its settings where agents cannot
   read them.
-- **An agent that can become root gets around all of it.** `sudo` must ask for a
-  password, and your account must not be in a group that amounts to root (`docker`, or a
-  trusted user of Nix).
+- 🔴 **It stops a determined program only if your own account cannot become root.**
+  `sudo` must ask for a password. And if your account is in the `docker` group, or is a
+  trusted user of Nix, any program that runs as you can become root without one, and then
+  read the key here too. On such a machine the separate account only stops casual reads:
+  an agent that looks through files it can open. What you rely on there is the
+  [notifications](#your-page). To close it, take your account out of both, or run the
+  reviews on another machine.
 - Updating: the service runs the versions in your system configuration, so they change
   when you rebuild.
 
@@ -282,26 +298,30 @@ number. It reaches:
 - the pull request you said it about;
 - every pull request with the same work: one that shares a commit, the whole
   change or the branch name with it, or with another one it already reaches;
-- for you to look at, one that changes mostly the same files (more than half of
-  either's). It waits like the others, and the page says why.
+- for you to look at, a look-alike: one that changes mostly the same files, or holds
+  mostly the same text in other files. It waits like the others, and the page says why.
 
 Once it reaches a pull request it goes on doing so. Pushing something else, asking
 again and closing change nothing. A pull request reached by several waits for all of
 them, and the page lists each in words.
 
-You let go of one at a time, and only on your page:
+There are two ways out, both only on your page:
 
-- On the change you said it about, that ends it. If others go free with it, the
-  button names them.
-- On any other change, only that one goes on. What you said about the first stays.
-  If more of the held work is pushed onto it afterwards, it waits again.
+- **Let this version go on** is about one version of one change: that commit, with that
+  difference to the main version. If anything is pushed to it, it waits again, as if you
+  had not let it go. If something was pushed since you opened the page, the button does
+  nothing and shows you what is there now.
+- **End it**, in the list *You held or turned down*, is for when you are done with a hold
+  or a refusal. The button names everything that waits only because of it. All of that
+  goes on, and so does whatever is pushed to it later.
 
-What you held or turned down stays listed when its pull request is closed.
+Pressing **Hold** again takes back every version you let go from that hold.
 
 This can hold too much: work built on held work, an old branch name used again, an
-unrelated change to the same one file. That costs you a tap. **What it cannot see** is
-held work written again in other files. The tests and the reviewers still judge it, but
-nobody will say that you held it before.
+unrelated change to the same few files. On a month of muster's own changes, a hold would
+stop about 1 in 10 of the unrelated ones too. That costs you a tap each. **What it cannot
+see** is held work written anew in other files, or a few lines of it there. The tests and
+the reviewers still judge it, but nobody will say that you held it before.
 
 The count of blocked review rounds goes by the same rule, without the look-alikes.
 
@@ -313,16 +333,15 @@ lists for that.
 
 **The core** (`gate_paths`) needs both reviewers, its tests, **and your yes** on the page,
 for that commit alone. For muster's own repository it is the workflows and their scripts,
-the browser suite's judge and what it counts as a test, the leak scanner, the script that
+the browser suite's judge, its settings and what it installs, and what it counts as a test, the leak scanner, the script that
 decides which Go tests run where, the judge of what they answered, and the Lander's own code. Of one month of muster's
-changes, 7.5% (26 of 346) touched it.
+changes, 7.8% (27 of 347) touched it.
 
 **Watched** (`watched_paths`) is everything else CI runs or reads to decide: the other
-check scripts, the `Makefile`, `flake.nix`, lock files, the browser suite's settings and
-helpers. Nobody asks you. Such a change lands by itself, never together with others, and
+check scripts, the `Makefile`, `flake.nix` and its lock, the browser suite's helpers. Nobody asks you. Such a change lands by itself, never together with others, and
 both reviewers are told which of its files are checks and that they must block one that is
 weakened, skipped, narrowed or removed without a reason they can confirm. That was
-another 20.8% (72 of 346).
+another 20.5% (71 of 347).
 
 A test (`TestTheGateFilesAreWhatCIRuns`) follows the workflow through every script it runs
 and wants each in one list or the other, so a new check cannot be left out unnoticed. For
@@ -374,11 +393,13 @@ are the pull request, the commit, the failed test and the reviewers' words.
   is already landing, it says it was too late. A `/hold` comment on the pull
   request does the same, also when it was written before anyone asked for the change
   to land. Once the Lander has seen the comment, the hold stays although the comment
-  is deleted or edited, and you are told that it is gone. A person's comment that was
-  deleted **before** the Lander could read it holds the change too, because it may have
-  been a `/hold`: GitHub says that one was deleted, not what it said. (A comment edited
-  before the Lander read it leaves no such trace, and one on a line of the code may not
-  either. To be sure, hold it on this page.)
+  is deleted or edited, and you are told that it is gone. A comment that was
+  deleted **before** the Lander could read it holds the change too if it was yours, or
+  nobody's GitHub still knows, because it may have been a `/hold`: GitHub says that one was
+  deleted, not what it said. A `/hold` that was edited away is found in the comment's
+  history. (Whether GitHub shows that history to the Lander's App was not tried, only to a
+  person; and it may not say so of a deleted comment on a line of the code. To be sure,
+  hold it on this page.)
 - **Needs you**: *Land it anyway* overrules the reviewers for that commit, never
   the tests. *Check it again* starts over. *Turn it down* ends it.
   *Yes, it may change the checks* says that and nothing more: the tests and the
@@ -395,7 +416,7 @@ something a moment ago.
 🔴 **Confirming does not prove that you were there.** A password manager can be set to
 answer with your passkey by itself, and then a program that drives your browser passes too.
 So everything those buttons let through is **also told to you by a notification** that
-names it, at once, as if you had not done it: each hold or refusal taken back, each
+names it, at once, as if you had not done it: each version let go, each hold or refusal ended, each
 change to the checks you allowed, each change let past the reviewers, each time landing was
 started, and the rule being confirmed. **Those notifications, with the ones about a stop
 and about the rule, are the real safeguard.** If one names something you did not do, press
@@ -403,6 +424,12 @@ and about the rule, are the real safeguard.** If one names something you did not
 
 Holding and stopping also work from a token (`muster lander hold <pr>`, `muster
 lander stop`). Letting something through works only here.
+
+You also get one when the Lander cannot see: when it has not been able to read the
+repository, the main version or its rule for an hour (its App was removed, say), and again
+when it can, with what happened meanwhile. And one when a change has waited a day for the
+same thing; the session that asked is told of that too, and at once when its change is
+held.
 
 You get a notice when a change needs you, when a commit reaches main without the
 Lander, when the rule on main is missing, off, weaker, or edited (once for each
@@ -480,7 +507,8 @@ notes read.
   does not help, because the same program reads both.
 
   What does help is a key it cannot read: an account of their own for the reviewers
-  ([step 5](#5-the-reviewers)). It holds as far as your agents cannot become that account
-  or root.
+  ([step 5](#5-the-reviewers)). It holds only as far as your agents cannot become root. An
+  account in the `docker` group or trusted by Nix can, so there it stops casual reads and
+  no more, and the notifications are what you rely on.
 - Each change costs one full CI run for its batch, besides the pull request's own
   and main's.

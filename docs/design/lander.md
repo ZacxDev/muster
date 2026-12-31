@@ -42,16 +42,21 @@ of `internal/lander/records.go`, and the code that writes and reads it is in tha
 1. A record is made about one pull request, its origin, and stays open until the owner
    clears it.
 2. It reaches its origin, and every pull request with the same work (a shared commit,
-   whole diff or branch name with any request of one it reaches so). One that changes
-   mostly the same files is reached for the owner to look at, and carries it no further.
+   whole diff or branch name with any request of one it reaches so). A look-alike, with
+   mostly the same files or mostly the same text, is reached for the owner to look at, and
+   carries it no further.
 3. Reached is remembered, per record and pull request.
-4. A pull request is blocked while any open hold or refusal reaches it. There is no
-   stored "held": the queue, the landing and the page all ask the same question.
-5. Nothing is cleared by inference. The owner releases one record for one pull request:
-   for the origin that clears it, and the owner must have been shown every other one
-   that goes free; for any other it frees that one alone.
-6. Freed is freed for the work the owner saw. A later push that brings in more of the
-   record's work is reached again.
+4. A request is blocked while any open hold or refusal reaches its pull request, unless the
+   owner let exactly that request go. There is no stored "held": the queue, the landing
+   and the page all ask the same question.
+5. A release frees one request: that commit with that diff, from that record. The next push
+   is blocked as if there had been no release.
+6. Ending a record is another act. It names every request that goes free, and takes no
+   other list.
+
+A release used to be for the pull request, and then for "the work the owner saw". Both let
+the held work in on a pull request that had been let go. One exact request leaves nothing
+to judge.
 
 The first two versions kept "held" per pull request and copied it between them. Both
 failed: releasing a copy released the original, and an amended push shed it. A record
@@ -60,11 +65,17 @@ a record too, only counted.
 
 A second writing of the rule, in plain maps, runs against the real one over random days
 at the queue (`model_pg_test.go`): nothing lands while an open record reaches it, a
-release frees nothing it did not name, and all of it ends.
+release frees nothing it did not name, and all of it ends. Because a model can share a
+mistake with what it checks, another test (`owner_pg_test.go`) knows nothing of the rule:
+it compares the text that reached main with the text the owner held, and wants nothing
+more than eight tenths alike there unless they let that exact version go. It found that
+pressing Hold again after a release did nothing.
 
-**What it cannot see:** held work written again in other files; and a `/hold` that was
-edited before the Lander read it. (GitHub records that a comment was deleted. Whether it
-does so for one on a line of the code was not tried.)
+**What it cannot see:** held work written anew in other files, or less than half of a change's
+text brought there; and a `/hold` that was
+deleted from a line of the code before the Lander read it, if GitHub does not record that (not
+tried). One edited away is read from the comment's history; that GitHub shows an App that
+history was not tried either.
 
 ## A change's states
 
@@ -167,7 +178,7 @@ their scripts, the browser suite's judge, the leak scanner, the Go test sharder 
 Lander itself) also needs the owner's yes. Everything else CI runs or reads to decide is
 **watched** (`watched_paths`): no question, but it lands alone, and the claim names those
 files to both reviewers, who must block a check that is weakened, skipped, narrowed or
-removed without a reason. On one month of this repository that is 7.5% and another 20.8%
+removed without a reason. On one month of this repository that is 7.8% and another 20.5%
 of changes. The first is short because a question asked too often is not read.
 `TestTheGateFilesAreWhatCIRuns` follows the workflow and wants every such file in one
 list or the other. What counts as a browser test, and that a run needs its database, have
@@ -186,6 +197,18 @@ result exists anyway, and a red member costs every other member a bisection.
 - Five passes in a row that end in an error about the batch drop it: several changes are
   tried each alone, one alone goes to its owner.
 - An error about a waiting change is that change's own.
+
+## Seeing
+
+The Lander is the owner's only witness of what goes around it. So every pass first looks at
+three things (the repository as its App, main and its history, the rule), before anything
+that may end the pass, and one that cannot be read never hides another
+(`internal/lander/health.go`). Unreadable for an hour, the owner is told once, and once
+more when it is back, with what changed meanwhile. A test fails each GitHub call in turn
+and wants the owner to know, all the same, of a rule switched off and a push to main.
+
+A change that waits is told of as well: to its asker at once when it is held, and to asker
+and owner when it has waited a day for the same thing.
 
 ## Crash points
 
@@ -254,6 +277,8 @@ reviewers' machine as far as its operating system user is.
 | the same agent | edit the rule | the watcher compares the rule with the one the owner confirmed, including when it was last edited, and tells each edit. The first rule needs the owner's word too |
 | the same agent | stop the Lander, take the rule off, push, put it all back | the stop is told at once. Once the Lander has ever been on, the rule and main are watched in every mode, and what happened while the server was down is told when it is back |
 | the same agent | fake a green check | statuses are not read; the run must be the configured workflow's |
+| the same agent | leave a cache with a passing test result for a batch to find | a batch restores no cache, and nobody can guess its branch's name |
+| the same agent | take the App away, or its rights, and then change main | the owner is told after an hour that the Lander cannot see, and of what happened when it can |
 | the same agent | run failed tests again until they pass | only the first attempt and the Lander's own re-run count |
 | the same agent | change the workflow so that it always passes | it is core: it needs the owner's yes besides both reviews, and lands alone |
 | the same agent | weaken another check (a watched file) | it lands alone, and both reviewers are told that the file is a check. **They are models**, and nothing else stands there |
@@ -281,8 +306,11 @@ files that define the gate, and the notices.
 - **The reviews are meant to run in an account of their own** that agents cannot read
   ([lander.md](../lander.md#5-the-reviewers)): its own home, its own two sign-ins, the key
   and an access key. `muster lander review` needs nothing else, and reads the public
-  repository without signing in. It holds as far as agents cannot become that account or
-  root, and cannot read the server's own settings, where the same key is.
+  repository without signing in. It holds as far as agents cannot read the server's own
+  settings, where the same key is, **and cannot become root**. A main account in the `docker`
+  group, or trusted by Nix, can become root without a password. On such a host a separate
+  account does not stop a determined program that runs as that user; it stops casual reads.
+  What the owner relies on there is the notices.
 - *One key per vendor* is worth little alone: both would lie in the same account. With two
   accounts, one per vendor, neither could forge both. The server has one key today; a
   second is a small change.

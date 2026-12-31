@@ -191,6 +191,14 @@ func (v landerVoice) TellAsker(ctx context.Context, c lander.Change) error {
 	return nil
 }
 
+// TellWait tells the session that asked that its change waits.
+func (v landerVoice) TellWait(ctx context.Context, c lander.Change, what string) error {
+	if c.AskHost != "" && c.AskSession != "" {
+		v.s.fileWake(ctx, authz.OperatorUserID, sessionwake.New{Kind: sessionwake.KindChangeOutcome, Component: what, Count: c.PR, Host: c.AskHost, Session: c.AskSession})
+	}
+	return nil
+}
+
 // landerOutcomeLine is what a session reads about pull request pr, asked to be
 // landed (renderWake). Muster's words only: the reason may hold a reviewer's,
 // so it is read with land_status.
@@ -199,6 +207,10 @@ func landerOutcomeLine(outcome string, pr int) string {
 	why := " Read why with land_status{pr: " + strconv.Itoa(pr) + "}"
 	again := ", fix it, push, and call land_request again."
 	switch outcome {
+	case lander.WaitHeld:
+		return n + ", which this session asked the Lander to land, is on hold until its owner lets it go on." + why + ". Do not push to get around that: a new commit is held too."
+	case lander.WaitsLong:
+		return n + ", which this session asked the Lander to land, has waited a day for the same thing." + why + ", and see whether it is yours to fix."
 	case "landed":
 		return "the Lander landed " + n + ", which this session asked for."
 	case "would-land":
@@ -310,7 +322,7 @@ func landerChangeOf(c lander.Change, rs []lander.Review, held []lander.Record) l
 	}
 	if c.Held {
 		for _, r := range held {
-			if _, ok := r.Reach(c.PR); ok {
+			if r.Blocks(c.PR) {
 				out.HeldFor = append(out.HeldFor, r.Why(c.PR))
 			}
 		}
@@ -336,6 +348,7 @@ type landerView struct {
 	Queue  []landerChange `json:"queue"`
 	Ended  []landerChange `json:"ended"`
 	Rule   string         `json:"rule_problem,omitempty"`
+	Blind  string         `json:"cannot_read,omitempty"`
 	state  lander.State
 	live   []lander.Change
 	recent []lander.Change
@@ -374,7 +387,7 @@ func (s *Server) landerView(ctx context.Context) (landerView, error) {
 	if err != nil {
 		return landerView{}, err
 	}
-	v := landerView{held: held, Mode: st.Mode(rt.cfg.Mode), Repo: rt.cfg.Repo, Rule: st.RuleWhy, Queue: []landerChange{}, Ended: []landerChange{}, state: st, live: live, recent: recent, batch: batch}
+	v := landerView{held: held, Mode: st.Mode(rt.cfg.Mode), Repo: rt.cfg.Repo, Rule: st.RuleWhy, Blind: st.Blind(rt.now()), Queue: []landerChange{}, Ended: []landerChange{}, state: st, live: live, recent: recent, batch: batch}
 	for _, c := range live {
 		v.Queue = append(v.Queue, landerChangeOf(c, rs, held))
 	}
@@ -524,6 +537,7 @@ func (s *Server) handleLanderHold(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.logger.Printf("lander: #%d put on hold through the API", c.PR)
+	s.lander.kickNow() // its asker is told at once
 	s.writeJSON(w, http.StatusOK, map[string]any{"pr": c.PR, "held": true})
 }
 

@@ -44,6 +44,10 @@ type Store interface {
 	// false when it is not (its owner or asker acted first).
 	SaveChange(ctx context.Context, l Lead, from ChangeState, c Change, now time.Time) (bool, error)
 	SetTold(ctx context.Context, l Lead, id int64, outcome string) error
+	// SetWaitTold records what change id's asker was told of its waiting.
+	SetWaitTold(ctx context.Context, l Lead, id int64, what string) error
+	// SetUnread records what cannot be read on GitHub.
+	SetUnread(ctx context.Context, l Lead, unread map[string]Spell) error
 
 	// ActiveBatch is the one batch not ended, nil for none.
 	ActiveBatch(ctx context.Context) (*Batch, error)

@@ -413,7 +413,7 @@ func TestTheCoreAndTheWatched(t *testing.T) {
 		"e2e/verdict.mjs": "core", "e2e/legs.mjs": "core", "e2e/spec-files.mjs": "core", "internal/lander/gate.go": "core", "internal/landreview/shown.go": "core",
 		"internal/api/lander_page.go": "core", "cmd/muster/lander.go": "core", "internal/db/migrations/0273_lander.sql": "core",
 		"tests/gomtime.py": "watched", "tests/chart/x.py": "watched", "Makefile": "watched", "flake.nix": "watched", "e2e/lib/env.ts": "watched", "e2e/legs.json": "watched",
-		"e2e/package-lock.json": "watched", "scripts/stamp-compose-version.sh": "watched", ".github/deadcode-ledger.txt": "watched",
+		"e2e/package-lock.json": "core", "e2e/package.json": "core", "e2e/playwright.config.ts": "core", "e2e/lib/require-full.ts": "watched", "scripts/stamp-compose-version.sh": "watched", ".github/deadcode-ledger.txt": "watched",
 		"e2e/tests/cls.spec.ts": "", "internal/api/server.go": "", "internal/api/server_test.go": "", "docs/lander.md": "",
 	} {
 		is := func(pats []string) bool {
@@ -492,15 +492,15 @@ func TestWhatIsLetThroughOnThePageIsTold(t *testing.T) {
 		t.Fatalf("told %+v", w.told.owner)
 	}
 	r := w.about(1)
-	if err := w.pg.Release(w.ctx, r.ID, 2, nil, w.now); err != nil {
+	if err := w.pg.Release(w.ctx, r.ID, w.change(2).ID, w.now); err != nil {
 		t.Fatal(err)
 	}
 	last(lander.EventLet, "“Change 2” was let go on", "You held “Change 1”", "If it was not you")
 	w.copyOf(3, 1)
-	if err := w.pg.Release(w.ctx, r.ID, 1, []int{3}, w.now); err != nil {
+	if err := w.pg.End(w.ctx, r.ID, w.about(1).FreesRequests(), w.now); err != nil {
 		t.Fatal(err)
 	}
-	last(lander.EventLet, "The hold on “Change 1” was taken back", "also let go: “Change 3”")
+	last(lander.EventLet, "The hold on “Change 1” was ended", "Free now: “Change 1”, “Change 3”")
 	w.gh.open(4)
 	w.gh.files[4][0].Path = "gate/x"
 	w.ask(4)

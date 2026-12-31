@@ -50,7 +50,9 @@ func (g *landerGitHub) PRFiles(context.Context, int) ([]officership.File, error)
 func (g *landerGitHub) PRComments(context.Context, int) ([]officership.Comment, error) {
 	return nil, nil
 }
-func (g *landerGitHub) DeletedComments(context.Context, int) ([]string, error) { return nil, nil }
+func (g *landerGitHub) CommentTrail(context.Context, int) (officership.CommentTrail, error) {
+	return officership.CommentTrail{}, nil
+}
 func (g *landerGitHub) PRCommits(context.Context, int) ([]officership.CommitDetail, error) {
 	return nil, nil
 }
@@ -259,7 +261,7 @@ func TestLettingAnythingThroughNeedsAFreshSignIn(t *testing.T) {
 		body, hdr := form(url.Values{"do": {do}, "id": {id}})
 		return f.call(t, "POST", path, body, merge(f.operator(), hdr))
 	}
-	for _, do := range []string{"start", "release", "allow", "again", "allow_gate", "confirm-rule"} {
+	for _, do := range []string{"start", "release", "end", "allow", "again", "allow_gate", "confirm-rule"} {
 		w := press("/lander/allow", do)
 		if w.Code != http.StatusForbidden || w.Header().Get("X-Muster-Step-Up") == "" || !says(w.Body.String(), LanderStepUp) || !strings.Contains(w.Body.String(), "window.musterStepUpForms") {
 			t.Errorf("%s on a stale sign-in: %d", do, w.Code)
@@ -378,7 +380,7 @@ func TestOnlyThePageLetsAnythingThrough(t *testing.T) {
 	if err != nil || len(rs) != 1 || rs[0].By != lander.ByToken {
 		t.Fatalf("%+v, %v", rs, err)
 	}
-	release := url.Values{"do": {landerDoRelease}, "record": {strconv.FormatInt(rs[0].ID, 10)}, "pr": {"7"}, "frees": {""}}
+	release := url.Values{"do": {landerDoRelease}, "record": {strconv.FormatInt(rs[0].ID, 10)}, "id": {id}}
 	for _, v := range []url.Values{{"do": {landerDoStart}}, release} {
 		body, hdr := form(v)
 		if w := f.call(t, "POST", landerDoor(v), body, merge(hdr, map[string]string{"X-Muster-Token": connTestHookToken})); w.Code < 300 {
@@ -397,9 +399,9 @@ func TestOnlyThePageLetsAnythingThrough(t *testing.T) {
 		t.Fatalf("start: %d, mode %s", w.Code, mode())
 	}
 	stale := maps.Clone(release)
-	stale["frees"] = []string{"8"} // the page named something else
+	stale["id"] = []string{"999999"} // the page showed another request
 	if w := f.landerDo(t, stale); !strings.Contains(w.Header().Get("Location"), "said=changed") || !change().Held {
-		t.Fatalf("released with another list than the page's: %d %s", w.Code, w.Header().Get("Location"))
+		t.Fatalf("released another request than the page showed: %d %s", w.Code, w.Header().Get("Location"))
 	}
 	if w := f.landerDo(t, release); w.Code != http.StatusSeeOther || change().Held {
 		t.Fatalf("release: %d", w.Code)
@@ -424,9 +426,9 @@ func TestTheLandersPageIsPlain(t *testing.T) {
 		return c
 	}
 	held := []lander.Record{
-		{ID: 71, Kind: lander.RecordHold, By: lander.ByOwner, PR: 4005, Title: "Title 5", Reaches: []lander.Reach{{PR: 4005, How: lander.HowOrigin, Only: true},
-			{PR: 4002, Title: "Title 2", How: "commit", Only: true, Live: true}, {PR: 4010, Title: "Title 10", How: "commit"}}},
-		{ID: 72, Kind: lander.RecordRefusal, By: lander.ByOwner, PR: 4099, Title: "An old one", Reaches: []lander.Reach{{PR: 4099, How: lander.HowOrigin, Only: true}, {PR: 4010, Title: "Title 10", How: lander.HowFiles}}},
+		{ID: 71, Kind: lander.RecordHold, By: lander.ByOwner, PR: 4005, Title: "Title 5", Reaches: []lander.Reach{{PR: 4005, Title: "Title 5", How: lander.HowOrigin, Request: 5, Blocks: true, Only: true},
+			{PR: 4002, Title: "Title 2", How: "commit", Request: 2, Blocks: true, Only: true, Live: true}, {PR: 4010, Title: "Title 10", How: "commit", Request: 10, Blocks: true}, {PR: 4001, How: "files", Request: 1}}},
+		{ID: 72, Kind: lander.RecordRefusal, By: lander.ByOwner, PR: 4099, Title: "An old one", Reaches: []lander.Reach{{PR: 4099, How: lander.HowOrigin, Request: 99, Blocks: true, Only: true}, {PR: 4010, Title: "Title 10", How: lander.HowFiles, Request: 10, Blocks: true}}},
 	}
 	v := landerView{held: held, Mode: lander.ModeOn, Rule: lander.RuleEdited, batch: &lander.Batch{Size: 2}, state: lander.State{RuleNow: "f00d"},
 		live: []lander.Change{mk(1, lander.InBatch, nil), mk(2, lander.Waiting, func(c *lander.Change) { c.WaitingOn, c.Held = "Two reviewers are reading it.", true }),
@@ -465,10 +467,10 @@ func TestTheLandersPageIsPlain(t *testing.T) {
 	noJargonInTopLayer(t, "the Lander's page", markup)
 	for id, want := range map[string][]string{
 		"1":  {"together with the others", `value="hold"`},
-		"2":  {"Two reviewers are reading it.", `value="hold"`, "You held “Title 5”. This one has the same work in it.", "Let only this one go on", "stays as it is", `name="pr" value="4002"`},
+		"2":  {"Two reviewers are reading it.", `value="hold"`, "You held “Title 5”. This one has the same work in it.", "Let this version go on", "it waits again", `name="id" value="2"`},
 		"3":  {"Land it anyway", "Check it again", "Turn it down"},
 		"4":  {"Check it again", "Turn it down"},
-		"5":  {"You held “Title 5”.", "This also lets go: “Title 2”.", "Let all of these go on", `name="frees" value="4002"`, "Take it out"},
+		"5":  {"You held “Title 5”.", "Let this version go on", `name="id" value="5"`, "Take it out"},
 		"8":  {"Yes, it may change the checks", "Turn it down"},
 		"9":  {"Part of it cannot be shown", "I looked at it, go on", "they judge the rest", "Turn it down"},
 		"10": {"Check it again", "You held “Title 5”.", "You turned “An old one” down. This one changes mostly the same files", `value="71"`, `value="72"`},
@@ -490,7 +492,7 @@ func TestTheLandersPageIsPlain(t *testing.T) {
 		}
 	}
 	// What was held or turned down stays in sight when its change is gone.
-	if _, rest, ok := strings.Cut(top, "You held or turned down"); !ok || !strings.Contains(rest, "You turned “An old one” down.") || !strings.Contains(rest, "Take that back") {
+	if _, rest, ok := strings.Cut(top, "You held or turned down"); !ok || !strings.Contains(rest, "You turned “An old one” down.") || !strings.Contains(rest, `name="frees" value="2,5"`) || !strings.Contains(rest, "It keeps back: “Title 5”, “Title 2”. Ending it lets them go on") {
 		t.Error("a refusal of a change that is gone is nowhere on the page")
 	}
 	// The first rule is the owner's to confirm, told what could not be read.

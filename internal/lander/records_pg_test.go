@@ -3,6 +3,7 @@ package lander_test
 import (
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"slices"
 	"strings"
 	"testing"
@@ -140,31 +141,132 @@ func TestARecordFollowsTheWork(t *testing.T) {
 	}
 }
 
-// TestFreedIsForWhatTheOwnerSaw.
-func TestFreedIsForWhatTheOwnerSaw(t *testing.T) {
+// TestAReleaseFreesOneExactRequest: whatever is pushed next is held as if there
+// had been none, one character included; and what comes back to it is free.
+func TestAReleaseFreesOneExactRequest(t *testing.T) {
+	alike := func(w *world, patch string) {
+		w.gh.files[2] = slices.Clone(w.gh.files[1])
+		w.gh.files[2][0].Patch = patch
+	}
+	for name, push := range map[string]func(w *world){
+		"a look-alike becomes the held work": func(w *world) { alike(w, "+package y"); w.gh.push(2) },
+		"nothing of it any more":             func(w *world) { w.gh.files[2][0].Path = "other.go"; w.gh.push(2) },
+		"the origin itself":                  nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newWorld(t, lander.ModeOn)
+			w.gh.open(1)
+			w.gh.files[1][0].Patch = "+package x"
+			w.ask(1)
+			w.hold(1)
+			n := 1
+			if push != nil {
+				n = 2
+				w.gh.open(2)
+				alike(w, "+something harmless")
+				w.ask(2)
+			} else {
+				push = func(w *world) { w.gh.push(1) }
+			}
+			if !w.change(n).Held {
+				t.Fatal("control")
+			}
+			w.release(n)
+			if w.change(n).Held {
+				t.Fatal("control: it is not let go")
+			}
+			push(w)
+			w.ask(n)
+			w.passes(4)
+			if c := w.want(n, lander.Waiting); !c.Held || w.gh.moves != 0 {
+				t.Fatalf("%+v", c)
+			}
+			w.release(n)
+			w.passes(4)
+			w.want(n, lander.Landed)
+		})
+	}
+	t.Run("the same commit with another diff", func(t *testing.T) {
+		w := newWorld(t, lander.ModeOn)
+		w.openWithDiff()
+		w.ask(1)
+		w.hold(1)
+		w.release(1)
+		if err := w.pg.Withdraw(w.ctx, w.change(1).ID, w.now); err != nil {
+			t.Fatal(err)
+		}
+		w.gh.files[1][0].Patch += "\n+more"
+		w.ask(1)
+		if !w.change(1).Held {
+			t.Fatal("free")
+		}
+	})
+}
+
+// TestHoldingAgainTakesReleasesBack: its own, and those of its look-alikes.
+func TestHoldingAgainTakesReleasesBack(t *testing.T) {
 	w := newWorld(t, lander.ModeOn)
 	w.gh.open(1)
-	w.gh.push(1)
 	w.ask(1)
 	w.hold(1)
-	w.gh.open(2) // it shares #1's first commit, not its second
-	w.gh.prs[2].HeadSHA = w.gh.commit("of its own", w.gh.commits[w.gh.prs[1].HeadSHA].Parents[0])
-	w.gh.prRun(2, "success")
+	w.gh.open(2)
+	w.gh.files[2] = slices.Clone(w.gh.files[1])
 	w.ask(2)
-	if !w.change(2).Held {
-		t.Fatal("control")
-	}
+	w.tick()
+	was := w.toldOf(lander.EventHold)
+	w.release(1)
 	w.release(2)
-	w.gh.push(2)
-	w.ask(2)
-	if w.change(2).Held {
-		t.Fatal("a push that brings nothing of #1's in is held again")
+	w.hold(1)
+	w.passes(4)
+	for n := 1; n <= 2; n++ {
+		if c := w.want(n, lander.Waiting); !c.Held {
+			t.Fatalf("%+v", c)
+		}
 	}
-	w.gh.prs[2].HeadSHA = w.gh.commit("all of it", w.gh.prs[1].HeadSHA)
-	w.gh.prRun(2, "success")
-	w.ask(2)
-	if !w.change(2).Held {
-		t.Fatal("the rest of the held work was pushed onto a freed pull request")
+	if got := w.toldOf(lander.EventHold); got != was+1 {
+		t.Fatalf("that #2 waits again was told %d times", got-was)
+	}
+}
+
+// TestAReleaseIsOfWhatWasShown: something newer was asked for since.
+func TestAReleaseIsOfWhatWasShown(t *testing.T) {
+	w := newWorld(t, lander.ModeOn)
+	w.gh.open(1)
+	shown := w.ask(1)
+	w.hold(1)
+	r := w.about(1)
+	w.gh.push(1)
+	w.ask(1)
+	if err := w.pg.Release(w.ctx, r.ID, shown.ID, w.now); !errors.Is(err, lander.ErrDecision) {
+		t.Fatalf("let go: %v", err)
+	}
+	if !w.change(1).Held {
+		t.Fatal("what was pushed meanwhile is free")
+	}
+}
+
+// TestTheSameTextInOtherFilesIsFound.
+func TestTheSameTextInOtherFilesIsFound(t *testing.T) {
+	rnd := rand.New(rand.NewPCG(3, 3))
+	held, other := prose(rnd, 20), prose(rnd, 20)
+	w := newWorld(t, lander.ModeOn)
+	w.gh.open(1)
+	w.gh.files[1][0].Patch = held
+	w.ask(1)
+	w.hold(1)
+	for n, x := range map[int]struct {
+		patch string
+		held  bool
+	}{2: {tweak(rnd, held), true}, 3: {other, false}, 4: {held + strings.TrimPrefix(prose(rnd, 60), "@@ -0,0 +1 @@"), true}} {
+		w.gh.open(n)
+		w.gh.files[n] = []officership.File{{Path: fmt.Sprint("elsewhere/", n), Status: "added", Patch: x.patch}}
+		w.ask(n)
+		if got := w.change(n).Held; got != x.held {
+			t.Errorf("#%d: held %v, want %v", n, got, x.held)
+		}
+	}
+	if r := w.about(1); !strings.Contains(r.Why(2), "much of the same text") {
+		t.Errorf("%q", r.Why(2))
 	}
 }
 
@@ -249,29 +351,38 @@ func TestAClearedRecordFreesOnlyWhatWasNamed(t *testing.T) {
 	w.copyOf(3, 1)
 	w.hold(3) // of its own: the same work, so it reaches #1 and #2 too
 	first, second := w.about(1), w.about(3)
-	if len(first.FreesPRs()) != 0 || len(second.FreesPRs()) != 0 {
-		t.Fatalf("either one alone is said to free %v and %v", first.FreesPRs(), second.FreesPRs())
+	if len(first.FreesRequests()) != 0 || len(second.FreesRequests()) != 0 {
+		t.Fatalf("either one alone is said to free %v and %v", first.Frees(), second.Frees())
 	}
-	if err := w.pg.Release(w.ctx, second.ID, 3, []int{}, w.now); err != nil {
+	if err := w.pg.End(w.ctx, second.ID, nil, w.now); err != nil {
 		t.Fatal(err)
 	}
 	first = w.about(1)
-	if got := first.FreesPRs(); !slices.Equal(got, []int{2, 3}) {
-		t.Fatalf("clearing it is said to free %v", got)
+	all := []int64{w.change(1).ID, w.change(2).ID, w.change(3).ID}
+	if got := first.FreesRequests(); !slices.Equal(got, all) {
+		t.Fatalf("ending it is said to free %v, want %v", got, all)
 	}
-	for _, said := range [][]int{nil, {2}, {2, 3, 4}} {
-		if err := w.pg.Release(w.ctx, first.ID, 1, said, w.now); !errors.Is(err, lander.ErrDecision) {
-			t.Fatalf("cleared although the owner was shown %v: %v", said, err)
+	for _, said := range [][]int64{nil, all[:2], append(slices.Clone(all), 9999)} {
+		if err := w.pg.End(w.ctx, first.ID, said, w.now); !errors.Is(err, lander.ErrDecision) {
+			t.Fatalf("ended although the owner was shown %v: %v", said, err)
 		}
 	}
-	if !w.change(1).Held || !w.change(2).Held || !w.change(3).Held {
-		t.Fatal("a refused release freed something")
+	w.gh.push(2) // since the page was drawn
+	w.ask(2)
+	if err := w.pg.End(w.ctx, first.ID, all, w.now); !errors.Is(err, lander.ErrDecision) {
+		t.Fatalf("ended although #2 is another by now: %v", err)
 	}
-	if err := w.pg.Release(w.ctx, first.ID, 1, []int{2, 3}, w.now); err != nil {
+	if !w.change(1).Held || !w.change(2).Held || !w.change(3).Held {
+		t.Fatal("a refused end freed something")
+	}
+	if err := w.pg.End(w.ctx, first.ID, w.about(1).FreesRequests(), w.now); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.pg.Release(w.ctx, first.ID, 1, []int{}, w.now); !errors.Is(err, lander.ErrDecision) {
-		t.Fatalf("a cleared record was cleared again: %v", err)
+	if w.change(1).Held || w.change(2).Held || w.change(3).Held {
+		t.Fatal("something is still held")
+	}
+	if err := w.pg.End(w.ctx, first.ID, nil, w.now); !errors.Is(err, lander.ErrDecision) {
+		t.Fatalf("an ended record was ended again: %v", err)
 	}
 }
 
@@ -292,6 +403,19 @@ func TestAHoldWrittenBeforeTheAskCounts(t *testing.T) {
 		w.gh.deleted[1] = []string{"E1"}
 		if c := w.ask(1); !c.Held || !strings.Contains(w.about(1).Why(1), "deleted on GitHub before") {
 			t.Fatalf("%+v", c)
+		}
+		w.release(1)
+		w.passes(4)
+		w.want(1, lander.Landed)
+	})
+	t.Run("edited away before it was read", func(t *testing.T) {
+		w := newWorld(t, lander.ModeOn)
+		w.gh.open(1)
+		c := hold
+		c.Body = "never mind"
+		w.gh.comments[1], w.gh.edited[1] = []officership.Comment{c}, []string{c.Key}
+		if c := w.ask(1); !c.Held || !strings.Contains(w.about(1).Why(1), "comment is gone now") {
+			t.Fatalf("%+v: %q", c, w.about(1).Why(1))
 		}
 		w.release(1)
 		w.passes(4)

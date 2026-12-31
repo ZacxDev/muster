@@ -27,7 +27,8 @@ type fakeGitHub struct {
 	prs      map[int]*officership.PR
 	files    map[int][]officership.File
 	comments map[int][]officership.Comment
-	deleted  map[int][]string // the timeline's ids of people's deleted comments
+	deleted  map[int][]string // the timeline's ids of the owner's deleted comments
+	edited   map[int][]string // the keys of comments that held before they were edited
 	// trees is every commit's files, moved what main renamed since the pull
 	// requests were made (old path to new), and patches what each merge did.
 	trees   map[string]map[string]string
@@ -75,7 +76,7 @@ const (
 func newGitHub(t *testing.T) *fakeGitHub {
 	g := &fakeGitHub{t: t, commits: map[string]officership.CommitDetail{}, branches: map[string]string{}, prs: map[int]*officership.PR{},
 		files: map[int][]officership.File{}, comments: map[int][]officership.Comment{}, conflict: map[string]bool{},
-		deleted: map[int][]string{}, trees: map[string]map[string]string{"": {"README.md": "r", "internal/auth/door.go": "d", "a.go": "a"}},
+		deleted: map[int][]string{}, edited: map[int][]string{}, trees: map[string]map[string]string{"": {"README.md": "r", "internal/auth/door.go": "d", "a.go": "a"}},
 		moved: map[string]string{}, patches: map[string]map[string]string{}, broken: map[string]string{}}
 	g.branches["main"] = g.commit("first")
 	g.rules = []officership.Ruleset{goodRule()}
@@ -234,9 +235,11 @@ func (g *fakeGitHub) fails(what, sha string) error {
 	return nil
 }
 
-func (g *fakeGitHub) DeletedComments(_ context.Context, n int) ([]string, error) {
-	return g.deleted[n], nil
+func (g *fakeGitHub) CommentTrail(_ context.Context, n int) (officership.CommentTrail, error) {
+	return officership.CommentTrail{Deleted: g.deleted[n], EditedHolds: g.edited[n]}, nil
 }
+
+func (g *fakeGitHub) Access(context.Context) error { return nil }
 
 func (g *fakeGitHub) Tree(_ context.Context, sha string) (map[string]string, error) {
 	t, ok := g.trees[sha]

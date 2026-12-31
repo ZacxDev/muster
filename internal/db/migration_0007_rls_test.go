@@ -144,7 +144,7 @@ func writeEveryOwnedTable(ctx context.Context, pool *pgxpool.Pool, tag string) e
 		{`INSERT INTO host_jobs (host, name, cron, command, timeout_s, reported_at) VALUES ('host-a', 'smoke-' || lower($1), '0 6 * * *', '{/bin/true}', 60, now()) RETURNING id`, func() []any { return []any{tag} }, &hostJob},
 		{`INSERT INTO host_job_runs (job_id, host, job, trigger, status, timeout_s, fired_at) VALUES ($1, 'host-a', 'smoke', 'cron', 'ok', 60, now())`, func() []any { return []any{hostJob} }, nil},
 		{`INSERT INTO lander_state (mode) VALUES ('shadow')`, func() []any { return nil }, nil},
-		{`INSERT INTO lander_batches (state, mode, base_sha, created_at, ended_at) VALUES ('dropped', 'shadow', repeat('a', 40), now(), now())`, func() []any { return nil }, nil},
+		{`INSERT INTO lander_batches (state, mode, base_sha, created_at, ended_at, nonce) VALUES ('dropped', 'shadow', repeat('a', 40), now(), now(), 'x')`, func() []any { return nil }, nil},
 		{`INSERT INTO lander_changes (pr, head_sha, title, asked_at) VALUES (7, repeat('b', 40), $1, now()) RETURNING id`, func() []any { return []any{tag} }, &landerChange},
 		{`INSERT INTO lander_records (kind, pr, title, made_by) VALUES ('hold', 7, $1, 'owner') RETURNING id`, func() []any { return []any{tag} }, &landerRecord},
 		{`INSERT INTO lander_matches (record_id, pr, how) VALUES ($1, 7, 'origin')`, func() []any { return []any{landerRecord} }, nil},

@@ -26,6 +26,12 @@ import (
 type told struct {
 	owner []lander.Event
 	asker []lander.Change
+	waits []string
+}
+
+func (x *told) TellWait(_ context.Context, c lander.Change, what string) error {
+	x.waits = append(x.waits, fmt.Sprint(c.PR, " ", what))
+	return nil
 }
 
 func (x *told) TellOwner(_ context.Context, e lander.Event) error {
@@ -92,8 +98,8 @@ func (w *world) confirmRule() {
 	}
 }
 
-// release lets pull request n go from every record that reaches it, as the
-// page does: each by itself, saying what else goes free.
+// release lets pull request n, as it is now, go from every record that stops
+// it, as the page does: each by itself.
 func (w *world) release(n int) {
 	w.t.Helper()
 	for {
@@ -101,11 +107,11 @@ func (w *world) release(n int) {
 		if err != nil {
 			w.t.Fatal(err)
 		}
-		i := slices.IndexFunc(rs, func(r lander.Record) bool { _, ok := r.Reach(n); return ok })
+		i := slices.IndexFunc(rs, func(r lander.Record) bool { return r.Blocks(n) })
 		if i < 0 {
 			return
 		}
-		if err := w.pg.Release(w.ctx, rs[i].ID, n, rs[i].FreesPRs(), w.now); err != nil {
+		if err := w.pg.Release(w.ctx, rs[i].ID, w.change(n).ID, w.now); err != nil {
 			w.t.Fatal(err)
 		}
 	}

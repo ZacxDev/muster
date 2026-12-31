@@ -79,12 +79,12 @@ func orNull(t time.Time) *time.Time {
 	return &t
 }
 
-const stateCols = `epoch, lease_until, mode, first_on_at, main_sha, watched_at, rule_pin, rule_now, rule_why, rule_hidden, rule_since, rule_read_at, coalesce(page_id, 0), week_done, publish_now`
+const stateCols = `epoch, lease_until, mode, first_on_at, main_sha, watched_at, rule_pin, rule_now, rule_why, rule_hidden, rule_since, rule_read_at, unread, coalesce(page_id, 0), week_done, publish_now`
 
 func scanState(row pgx.Row) (State, error) {
 	var st State
 	var lease, on, watched, since, read, week *time.Time
-	err := row.Scan(&st.Epoch, &lease, &st.OwnerMode, &on, &st.MainSHA, &watched, &st.RulePin, &st.RuleNow, &st.RuleWhy, &st.RuleHidden, &since, &read, &st.PageID, &week, &st.PublishNow)
+	err := row.Scan(&st.Epoch, &lease, &st.OwnerMode, &on, &st.MainSHA, &watched, &st.RulePin, &st.RuleNow, &st.RuleWhy, &st.RuleHidden, &since, &read, &st.Unread, &st.PageID, &week, &st.PublishNow)
 	st.LeaseUntil, st.FirstOnAt, st.WatchedAt, st.RuleSince, st.RuleReadAt, st.WeekDone = at(lease), at(on), at(watched), at(since), at(read), at(week)
 	return st, err
 }
@@ -125,14 +125,14 @@ var blocked = blockedSQL("lander_changes")
 
 var changeCols = `id, pr, head_sha, title, asked_by, ask_host, ask_session, state, kind, reason, check_name, check_url, waiting_on,
 	` + blocked + ` AS held, core, gate_files, gate_allowed, watched_files, unseen_allowed, has_tests, files, blocked, round, owner_allowed, unclear, coalesce(batch_id, 0), pos, half_of, merge_sha, reverts_prs, reverts_shas,
-	told, asked_at, ended_at`
+	told, asked_at, ended_at, diff, wait_since, wait_told`
 
 func scanChange(row pgx.CollectableRow) (Change, error) {
 	var c Change
 	var ended *time.Time
 	err := row.Scan(&c.ID, &c.PR, &c.HeadSHA, &c.Title, &c.AskedBy, &c.AskHost, &c.AskSession, &c.State, &c.Kind, &c.Reason, &c.CheckName, &c.CheckURL,
 		&c.WaitingOn, &c.Held, &c.Core, &c.GateFiles, &c.GateAllowed, &c.WatchedFiles, &c.UnseenAllowed, &c.HasTests, &c.Files, &c.Blocked, &c.Round, &c.OwnerAllowed, &c.Unclear, &c.BatchID, &c.Pos, &c.Group, &c.MergeSHA,
-		&c.RevertsPRs, &c.RevertsSHAs, &c.Told, &c.AskedAt, &ended)
+		&c.RevertsPRs, &c.RevertsSHAs, &c.Told, &c.AskedAt, &ended, &c.Diff, &c.WaitSince, &c.WaitTold)
 	c.EndedAt = at(ended)
 	return c, err
 }
@@ -184,10 +184,12 @@ func saveChange(ctx context.Context, tx pgx.Tx, from ChangeState, batch int64, c
 		}
 	}
 	tag, err := tx.Exec(ctx, `UPDATE lander_changes SET state = $3, kind = $4, reason = left($5, 1000), check_name = left($6, 300), check_url = left($7, 500), waiting_on = left($8, 500),
+			wait_since = CASE WHEN state = $3 AND waiting_on = left($8, 500) THEN wait_since ELSE $15 END,
+			wait_told = CASE WHEN state = $3 AND waiting_on = left($8, 500) THEN wait_told ELSE '' END,
 			blocked = $9, unclear = $10, half_of = $11, merge_sha = $12, ended_at = $13,
 			told = CASE WHEN state = $3 THEN told ELSE '' END
 		WHERE id = $1 AND state = $2 AND ($14::bigint = 0 OR batch_id = $14)`,
-		c.ID, from, c.State, c.Kind, c.Reason, c.CheckName, c.CheckURL, c.WaitingOn, c.Blocked, c.Unclear, c.Group, c.MergeSHA, orNull(c.EndedAt), batch)
+		c.ID, from, c.State, c.Kind, c.Reason, c.CheckName, c.CheckURL, c.WaitingOn, c.Blocked, c.Unclear, c.Group, c.MergeSHA, orNull(c.EndedAt), batch, now)
 	return err == nil && tag.RowsAffected() == 1, err
 }
 
@@ -208,12 +210,12 @@ func (s *PG) SetTold(ctx context.Context, l Lead, id int64, outcome string) erro
 	})
 }
 
-const batchCols = `id, state, mode, base_sha, head_sha, size, half_of, run_id, run_url, rerun_at, rerun_asked, errors, suspects, flaky, detail, cleaned, created_at, testing_at, move_sent_at, ended_at`
+const batchCols = `id, state, mode, base_sha, head_sha, size, half_of, run_id, run_url, rerun_at, rerun_asked, errors, nonce, suspects, flaky, detail, cleaned, created_at, testing_at, move_sent_at, ended_at`
 
 func scanBatch(row pgx.CollectableRow) (Batch, error) {
 	var b Batch
 	var rerun, testing, sent, ended *time.Time
-	err := row.Scan(&b.ID, &b.State, &b.Mode, &b.BaseSHA, &b.HeadSHA, &b.Size, &b.Group, &b.RunID, &b.RunURL, &rerun, &b.RerunAsked, &b.Errors, &b.Suspects, &b.Flaky, &b.Detail,
+	err := row.Scan(&b.ID, &b.State, &b.Mode, &b.BaseSHA, &b.HeadSHA, &b.Size, &b.Group, &b.RunID, &b.RunURL, &rerun, &b.RerunAsked, &b.Errors, &b.Nonce, &b.Suspects, &b.Flaky, &b.Detail,
 		&b.Cleaned, &b.CreatedAt, &testing, &sent, &ended)
 	b.RerunAt, b.TestingAt, b.MoveSentAt, b.EndedAt = at(rerun), at(testing), at(sent), at(ended)
 	return b, err
@@ -251,9 +253,14 @@ func (s *PG) Uncleaned(ctx context.Context) ([]Batch, error) {
 
 // NewBatch implements Store.
 func (s *PG) NewBatch(ctx context.Context, l Lead, b Batch) (Batch, error) {
+	raw := make([]byte, 16)
+	if _, err := rand.Read(raw); err != nil {
+		return b, err
+	}
+	b.Nonce = hex.EncodeToString(raw)
 	err := s.led(ctx, l, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `INSERT INTO lander_batches (state, mode, base_sha, half_of, created_at) VALUES ('building', $1, $2, $3, $4) RETURNING id`,
-			b.Mode, b.BaseSHA, b.Group, b.CreatedAt).Scan(&b.ID)
+		return tx.QueryRow(ctx, `INSERT INTO lander_batches (state, mode, base_sha, half_of, created_at, nonce) VALUES ('building', $1, $2, $3, $4, $5) RETURNING id`,
+			b.Mode, b.BaseSHA, b.Group, b.CreatedAt, b.Nonce).Scan(&b.ID)
 	})
 	b.State = BatchBuilding
 	return b, err
@@ -455,6 +462,22 @@ func (s *PG) SetEventTold(ctx context.Context, l Lead, id int64, now time.Time) 
 	})
 }
 
+// SetUnread implements Store.
+func (s *PG) SetUnread(ctx context.Context, l Lead, unread map[string]Spell) error {
+	return s.led(ctx, l, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE lander_state SET unread = $1`, unread)
+		return err
+	})
+}
+
+// SetWaitTold implements Store.
+func (s *PG) SetWaitTold(ctx context.Context, l Lead, id int64, what string) error {
+	return s.led(ctx, l, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE lander_changes SET wait_told = $2 WHERE id = $1`, id, what)
+		return err
+	})
+}
+
 // SetPublished implements Store.
 func (s *PG) SetPublished(ctx context.Context, l Lead, page int64, week time.Time) error {
 	return s.led(ctx, l, func(tx pgx.Tx) error {
@@ -510,13 +533,13 @@ func (s *PG) Ask(ctx context.Context, c Change) (out Change, created bool, err e
 		}
 		var id int64
 		if err := tx.QueryRow(ctx, `INSERT INTO lander_changes (pr, head_sha, title, asked_by, ask_host, ask_session, state, kind, reason, waiting_on, core,
-				has_tests, files, reverts_prs, reverts_shas, asked_at, gate_files, tokens, paths, watched_files)
-			VALUES ($1, $2, $3, $4, $5, $6, 'waiting', '', '', $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17) RETURNING id`,
+				has_tests, files, reverts_prs, reverts_shas, asked_at, gate_files, tokens, paths, watched_files, diff, content, wait_since)
+			VALUES ($1, $2, $3, $4, $5, $6, 'waiting', '', '', $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $13) RETURNING id`,
 			c.PR, c.HeadSHA, c.Title, c.AskedBy, c.AskHost, c.AskSession, c.WaitingOn, c.Core, c.HasTests, c.Files,
-			c.RevertsPRs, c.RevertsSHAs, c.AskedAt, c.GateFiles, c.Tokens, c.Paths, c.WatchedFiles).Scan(&id); err != nil {
+			c.RevertsPRs, c.RevertsSHAs, c.AskedAt, c.GateFiles, c.Tokens, c.Paths, c.WatchedFiles, c.Diff, c.Content).Scan(&id); err != nil {
 			return err
 		}
-		if err := reach(ctx, tx, id, c.AskedAt); err != nil {
+		if err := reach(ctx, tx, c.AskedAt); err != nil {
 			return err
 		}
 		if err := comments(ctx, tx, c.PR, c.Title, c.Comments, c.AskedAt); err != nil {
@@ -531,7 +554,8 @@ func (s *PG) Ask(ctx context.Context, c Change) (out Change, created bool, err e
 			c.Reason = "Reviewers found problems in it twice already, so it is not reviewed again on its own."
 		}
 		if _, err := tx.Exec(ctx, `UPDATE lander_changes SET state = $2, kind = $3, reason = $4, round = $5,
-				waiting_on = CASE WHEN $2 <> 'waiting' THEN '' WHEN `+blocked+` THEN $6 ELSE waiting_on END WHERE id = $1`,
+				waiting_on = CASE WHEN $2 <> 'waiting' THEN '' WHEN `+blocked+` THEN $6 ELSE waiting_on END,
+				wait_told = CASE WHEN $2 = 'waiting' AND `+blocked+` THEN 'held' ELSE '' END WHERE id = $1`, // the answer says so
 			id, c.State, c.Kind, c.Reason, n+1, heldWords); err != nil {
 			return err
 		}

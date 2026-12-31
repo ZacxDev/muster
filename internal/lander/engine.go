@@ -21,7 +21,8 @@ type GitHub interface {
 	PRCommits(ctx context.Context, n int) ([]officership.CommitDetail, error)
 	Compare(ctx context.Context, base, head string) (officership.Compare, error)
 	Tree(ctx context.Context, sha string) (map[string]string, error)
-	DeletedComments(ctx context.Context, n int) ([]string, error)
+	CommentTrail(ctx context.Context, n int) (officership.CommentTrail, error)
+	Access(ctx context.Context) error
 	BranchSHA(ctx context.Context, branch string) (string, error)
 	CommitDetail(ctx context.Context, sha string) (officership.CommitDetail, error)
 	CreateRef(ctx context.Context, ref, sha string) error
@@ -40,6 +41,8 @@ type GitHub interface {
 type Teller interface {
 	TellOwner(ctx context.Context, e Event) error
 	TellAsker(ctx context.Context, c Change) error
+	// TellWait tells whoever asked that c waits (WaitHeld, WaitsLong).
+	TellWait(ctx context.Context, c Change, what string) error
 }
 
 // The engine's clocks.
@@ -101,7 +104,7 @@ func (e *Engine) Tick(ctx context.Context) error {
 	p := &pass{Engine: e, st: st, l: l, mode: st.Mode(e.Cfg.Mode)}
 	err = p.run(ctx)
 	// Told whatever the pass met: what is recorded is owed.
-	return errors.Join(err, p.tell(ctx), p.clean(ctx), p.publish(ctx))
+	return errors.Join(err, p.nag(ctx), p.tell(ctx), p.clean(ctx), p.publish(ctx))
 }
 
 // pass is one Tick's state.
@@ -111,6 +114,10 @@ type pass struct {
 	l    Lead
 	mode Mode
 	main string
+	// around is how many commits on main this pass found that the Lander did
+	// not land, unsettled that it could not tell.
+	around    int
+	unsettled bool
 }
 
 // relied reports whether what goes around the Lander is told: while it is on,
@@ -121,18 +128,10 @@ func (p *pass) run(ctx context.Context) error {
 	if err := p.Store.NoteMode(ctx, p.l, p.mode, p.Now()); err != nil {
 		return err
 	}
-	main, err := p.GH.BranchSHA(ctx, p.Cfg.Base)
-	if err != nil {
-		return fmt.Errorf("read %s: %w", p.Cfg.Base, err)
-	}
-	p.main = main
-	if err := p.settleMain(ctx); err != nil {
+	// Not knowing the rule stops no landing: every landing is checked on its
+	// own. Not knowing main stops everything.
+	if err := p.watch(ctx); err != nil {
 		return err
-	}
-	if err := p.watchRule(ctx); err != nil {
-		// Not knowing the rule stops no landing: every landing is checked on
-		// its own. It is shown on the page (SetRule).
-		p.logf("%v", err)
 	}
 	b, err := p.Store.ActiveBatch(ctx)
 	if err != nil {
@@ -162,7 +161,8 @@ func (p *pass) run(ctx context.Context) error {
 // pass: a batch of ours that got there (recorded as landed, whatever its row
 // said: the crash between the move and its record), or a commit the Lander
 // did not land.
-func (p *pass) settleMain(ctx context.Context) error {
+func (p *pass) settleMain(ctx context.Context) (err error) {
+	defer func() { p.unsettled = err != nil }()
 	now := p.Now()
 	if p.st.MainSHA == p.main {
 		return nil
@@ -203,6 +203,7 @@ func (p *pass) settleMain(ctx context.Context) error {
 		}
 		sha = d.Parents[0]
 	}
+	p.around = len(direct)
 	if len(direct) > 0 || !reached {
 		if err := p.Store.AddEvent(ctx, p.l, p.directEvent(direct, reached)); err != nil {
 			return err

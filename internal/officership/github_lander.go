@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -293,35 +295,120 @@ func HeldBy(comments []Comment) string {
 	return ""
 }
 
-const deletedCommentsQuery = `query($owner: String!, $name: String!, $n: Int!, $after: String) { repository(owner: $owner, name: $name) { pullRequest(number: $n) {
-	timelineItems(itemTypes: [COMMENT_DELETED_EVENT], first: 100, after: $after) { pageInfo { hasNextPage endCursor }
-		nodes { ... on CommentDeletedEvent { id deletedCommentAuthor { __typename } } } } } } }`
+// CommentTrail is what is left of a pull request's comments besides what they
+// say now.
+type CommentTrail struct {
+	// Deleted is the ids of the events that say a comment of the repository's
+	// owner, or of nobody GitHub knows any more, was deleted. What it said is
+	// gone.
+	Deleted []string
+	// EditedHolds is the keys (Comment.Key) of people's comments that held in
+	// an earlier version of their text.
+	EditedHolds []string
+}
 
-// DeletedComments is the ids of pull request n's events that say a person's
-// comment was deleted. GitHub keeps the event and not the words. (Its REST
-// timeline does not list them; and the connection's totalCount counts every
-// event, so only the nodes are read.)
-func (g *REST) DeletedComments(ctx context.Context, n int) ([]string, error) {
+// 🔴 ASKED FOR EVERY WAITING CHANGE EVERY MINUTE, so its price counts: 1 point of
+// the App's 5000 an hour. With the edits in the same question it is 27.
+const commentTrailQuery = `query($owner: String!, $name: String!, $n: Int!, $gone: String, $talk: String, $said: String) { repository(owner: $owner, name: $name) { pullRequest(number: $n) {
+	timelineItems(itemTypes: [COMMENT_DELETED_EVENT], first: 100, after: $gone) { pageInfo { hasNextPage endCursor }
+		nodes { ... on CommentDeletedEvent { id deletedCommentAuthor { login } } } }
+	comments(first: 100, after: $talk) { pageInfo { hasNextPage endCursor } nodes { id databaseId lastEditedAt author { __typename } } }
+	reviews(first: 50, after: $said) { pageInfo { hasNextPage endCursor }
+		nodes { id databaseId lastEditedAt author { __typename } comments(first: 50) { nodes { id databaseId lastEditedAt author { __typename } } } } } } } }`
+
+const commentEditsQuery = `query($ids: [ID!]!) { nodes(ids: $ids) { id
+	... on IssueComment { userContentEdits(first: 100) { nodes { diff } } }
+	... on PullRequestReview { userContentEdits(first: 100) { nodes { diff } } }
+	... on PullRequestReviewComment { userContentEdits(first: 100) { nodes { diff } } } } }`
+
+type trailPage struct {
+	HasNextPage bool   `json:"hasNextPage"`
+	EndCursor   string `json:"endCursor"`
+}
+
+type trailComment struct {
+	Node   string  `json:"id"`
+	ID     int64   `json:"databaseId"`
+	Edited *string `json:"lastEditedAt"`
+	Author *struct {
+		Type string `json:"__typename"`
+	} `json:"author"`
+}
+
+// editedHolds is which of comments (by node id) held in some version of their
+// text.
+func (g *REST) editedHolds(ctx context.Context, ids []string) (map[string]bool, error) {
+	out := map[string]bool{}
+	for part := range slices.Chunk(ids, 50) {
+		var r struct {
+			Data struct {
+				Nodes []*struct {
+					ID    string `json:"id"`
+					Edits *struct {
+						Nodes []struct {
+							// Diff is the whole text as it was after that edit,
+							// null to one who may not see it.
+							Diff *string `json:"diff"`
+						} `json:"nodes"`
+					} `json:"userContentEdits"`
+				} `json:"nodes"`
+			} `json:"data"`
+			Errors []struct {
+				Message string `json:"message"`
+			} `json:"errors"`
+		}
+		if err := g.doURL(ctx, http.MethodPost, g.graphqlURL(), "", map[string]any{"query": commentEditsQuery, "variables": map[string]any{"ids": part}}, &r, "reading how comments were edited"); err != nil {
+			return nil, err
+		}
+		if len(r.Errors) > 0 {
+			return nil, fmt.Errorf("GitHub refused to say how comments were edited: %s", truncate(r.Errors[0].Message, 300))
+		}
+		for _, n := range r.Data.Nodes {
+			if n == nil || n.Edits == nil {
+				continue
+			}
+			for _, e := range n.Edits.Nodes {
+				out[n.ID] = out[n.ID] || (e.Diff != nil && holdRE.MatchString(*e.Diff))
+			}
+		}
+	}
+	return out, nil
+}
+
+// CommentTrail reads it, by GraphQL: the REST API has neither. (A connection's
+// totalCount counts every event of a timeline, so only the nodes are read.)
+func (g *REST) CommentTrail(ctx context.Context, n int) (CommentTrail, error) {
 	owner, name, _ := strings.Cut(g.Repo, "/")
-	var out []string
-	after := (*string)(nil)
+	var out CommentTrail
+	keys := map[string]string{} // edited comments of people, node id to Comment.Key
+	after := map[string]*string{"gone": nil, "talk": nil, "said": nil}
 	for range maxPages {
 		var r struct {
 			Data struct {
 				Repository *struct {
 					PullRequest *struct {
-						TimelineItems struct {
-							PageInfo struct {
-								HasNextPage bool   `json:"hasNextPage"`
-								EndCursor   string `json:"endCursor"`
-							} `json:"pageInfo"`
+						Gone struct {
+							Page  trailPage `json:"pageInfo"`
 							Nodes []struct {
 								ID     string `json:"id"`
 								Author *struct {
-									Type string `json:"__typename"`
+									Login string `json:"login"`
 								} `json:"deletedCommentAuthor"`
 							} `json:"nodes"`
 						} `json:"timelineItems"`
+						Talk struct {
+							Page  trailPage      `json:"pageInfo"`
+							Nodes []trailComment `json:"nodes"`
+						} `json:"comments"`
+						Said struct {
+							Page  trailPage `json:"pageInfo"`
+							Nodes []struct {
+								trailComment
+								Comments struct {
+									Nodes []trailComment `json:"nodes"`
+								} `json:"comments"`
+							} `json:"nodes"`
+						} `json:"reviews"`
 					} `json:"pullRequest"`
 				} `json:"repository"`
 			} `json:"data"`
@@ -329,28 +416,82 @@ func (g *REST) DeletedComments(ctx context.Context, n int) ([]string, error) {
 				Message string `json:"message"`
 			} `json:"errors"`
 		}
-		if err := g.doURL(ctx, http.MethodPost, g.graphqlURL(), "", map[string]any{"query": deletedCommentsQuery,
-			"variables": map[string]any{"owner": owner, "name": name, "n": n, "after": after}}, &r, "reading deleted comments"); err != nil {
-			return nil, err
+		if err := g.doURL(ctx, http.MethodPost, g.graphqlURL(), "", map[string]any{"query": commentTrailQuery,
+			"variables": map[string]any{"owner": owner, "name": name, "n": n, "gone": after["gone"], "talk": after["talk"], "said": after["said"]}}, &r, "reading what became of comments"); err != nil {
+			return out, err
 		}
 		if len(r.Errors) > 0 {
-			return nil, fmt.Errorf("GitHub refused the list of deleted comments: %s", truncate(r.Errors[0].Message, 300))
+			return out, fmt.Errorf("GitHub refused to say what became of the comments: %s", truncate(r.Errors[0].Message, 300))
 		}
 		if r.Data.Repository == nil || r.Data.Repository.PullRequest == nil {
-			return nil, fmt.Errorf("GitHub answered no pull request #%d while reading deleted comments", n)
+			return out, fmt.Errorf("GitHub answered no pull request #%d while reading what became of comments", n)
 		}
-		t := r.Data.Repository.PullRequest.TimelineItems
-		for _, e := range t.Nodes {
-			if e.ID != "" && (e.Author == nil || e.Author.Type != "Bot") {
-				out = append(out, e.ID)
+		pr := r.Data.Repository.PullRequest
+		for _, e := range pr.Gone.Nodes {
+			if e.ID != "" && (e.Author == nil || strings.EqualFold(e.Author.Login, owner)) {
+				out.Deleted = append(out.Deleted, e.ID)
 			}
 		}
-		if !t.PageInfo.HasNextPage {
+		add := func(kind string, c trailComment) {
+			if c.Edited != nil && c.Node != "" && (c.Author == nil || c.Author.Type != "Bot") {
+				keys[c.Node] = fmt.Sprintf(kind, n) + "/" + strconv.FormatInt(c.ID, 10)
+			}
+		}
+		for _, c := range pr.Talk.Nodes {
+			add("/issues/%d/comments", c)
+		}
+		for _, v := range pr.Said.Nodes {
+			add("/pulls/%d/reviews", v.trailComment)
+			for _, c := range v.Comments.Nodes {
+				add("/pulls/%d/comments", c)
+			}
+		}
+		more := false
+		for k, p := range map[string]trailPage{"gone": pr.Gone.Page, "talk": pr.Talk.Page, "said": pr.Said.Page} {
+			if p.EndCursor != "" {
+				after[k] = &p.EndCursor // past the end when there is no more
+			}
+			more = more || p.HasNextPage
+		}
+		if !more {
+			held, err := g.editedHolds(ctx, slices.Sorted(maps.Keys(keys)))
+			if err != nil {
+				return out, err
+			}
+			for id, k := range keys {
+				if held[id] {
+					out.EditedHolds = append(out.EditedHolds, k)
+				}
+			}
+			slices.Sort(out.EditedHolds)
+			out.Deleted = dedupe(out.Deleted)
 			return out, nil
 		}
-		after = &t.PageInfo.EndCursor
 	}
-	return nil, fmt.Errorf("pull request #%d has more deleted comments than muster reads", n)
+	return out, fmt.Errorf("pull request #%d has more comments than muster reads", n)
+}
+
+func dedupe(in []string) (out []string) {
+	for _, x := range in {
+		if !slices.Contains(out, x) {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// Access is nil when the repository can be read as this App.
+func (g *REST) Access(ctx context.Context) error {
+	var r struct {
+		ID int64 `json:"id"`
+	}
+	if err := g.do(ctx, http.MethodGet, g.repoPath(), "", nil, &r, "looking at the repository"); err != nil {
+		return err
+	}
+	if r.ID == 0 {
+		return fmt.Errorf("GitHub answered no repository %s", g.Repo)
+	}
+	return nil
 }
 
 // Tree is every file of commit sha: path to mode and content id. Unlike a

@@ -91,6 +91,9 @@ var DefaultCorePaths = []string{
 var DefaultGatePaths = []string{
 	".github/workflows/", ".github/scripts/",
 	"e2e/verdict*.mjs", "e2e/legs.mjs", "e2e/spec-files.mjs", "e2e/pick-legs*.mjs",
+	// One changed download address or setting here runs any code in the job
+	// that tests.
+	"e2e/package.json", "e2e/package-lock.json", "e2e/playwright.config.ts",
 	"tests/leakscan*", "tests/goshard*", "tests/verdict*.py",
 	"internal/lander/", "internal/landreview/", "internal/landverdict/", "internal/officership/github_lander*.go", "internal/api/lander*.go",
 	"internal/cmd/server/lander*.go", "cmd/muster/lander*.go", "internal/db/migrations/*_lander.sql",
@@ -103,7 +106,7 @@ var DefaultGatePaths = []string{
 // ci.yml and wants every such file in one list or the other.
 var DefaultWatchedPaths = []string{
 	".github/", "Makefile", "flake.nix", "flake.lock", "tests/", "scripts/", "internal/modulegate/ci_*_test.go",
-	"e2e/*.mjs", "e2e/*.ts", "e2e/legs.json", "e2e/package.json", "e2e/package-lock.json", "e2e/lib/", "e2e/docshots/", "e2e/gotrue/",
+	"e2e/*.mjs", "e2e/*.ts", "e2e/legs.json", "e2e/lib/", "e2e/docshots/", "e2e/gotrue/",
 	"images/*/test_app.py", "images/*/requirements.txt", "images/claude-code-agent/compose-smoke.sh", "examples/finance-demo/*.test.mjs",
 	"package.json", "tailwind.config.js", "tailwind.pages.config.js", "docker-compose.test.yml",
 }
@@ -276,7 +279,13 @@ type Change struct {
 	// Comments what GitHub showed of its comments: set by Prepare, not read back.
 	Tokens   []string
 	Paths    []string
+	Diff     string // the whole diff's key, "" for none
+	Content  []byte // the lines it changes (contentOf)
 	Comments Comments
+	// WaitSince is since when it waits for the same thing, WaitTold what its
+	// asker was told of that.
+	WaitSince time.Time
+	WaitTold  string
 }
 
 // Outcome is what the asker is told, "" while there is nothing to say.
@@ -326,11 +335,15 @@ type Batch struct {
 	// RerunAsked: GitHub took the Lander's own request for the one re-run.
 	// Without it a second attempt is somebody else's, and decides nothing.
 	RerunAsked bool
-	Errors     int      // passes in a row that ended in an error about it
-	Suspects   []string // the jobs that failed before the re-run
-	Flaky      []string // …and passed in it
-	Detail     string
-	Cleaned    bool // its branches are gone
+	Errors     int // passes in a row that ended in an error about it
+	// Nonce ends its branches' names. 🔴 NOBODY CAN KNOW THEM BEFORE THEY ARE
+	// MADE, so nobody can make one first, or leave something for its tests (a
+	// cache is kept by branch name).
+	Nonce    string
+	Suspects []string // the jobs that failed before the re-run
+	Flaky    []string // …and passed in it
+	Detail   string
+	Cleaned  bool // its branches are gone
 	// MoveSentAt is when moving main to HeadSHA was first about to be sent:
 	// only such a batch can have landed. Its head on main without it was put
 	// there by someone else.
@@ -341,8 +354,8 @@ type Batch struct {
 }
 
 // BuildBranch and BatchBranch are b's branches.
-func (b Batch) BuildBranch() string { return fmt.Sprintf("%s%d", BuildPrefix, b.ID) }
-func (b Batch) BatchBranch() string { return fmt.Sprintf("%s%d", BatchPrefix, b.ID) }
+func (b Batch) BuildBranch() string { return fmt.Sprintf("%s%d-%s", BuildPrefix, b.ID, b.Nonce) }
+func (b Batch) BatchBranch() string { return fmt.Sprintf("%s%d-%s", BatchPrefix, b.ID, b.Nonce) }
 
 // Event kinds.
 const (
@@ -355,6 +368,8 @@ const (
 	EventRerun   = "rerun"   // someone else ran a batch's tests again
 	EventHold    = "hold"    // a hold reaches a change, or its comment is gone
 	EventLet     = "let"     // something was let through on the owner's page
+	EventHealth  = "health"  // something on GitHub cannot be read, or can again
+	EventWait    = "wait"    // a change has waited a day for the same thing
 )
 
 // Event is something the owner is told once, or the scoreboard counts.
@@ -373,6 +388,8 @@ type Event struct {
 
 // State is the Lander's one row.
 type State struct {
+	// Unread is what cannot be read on GitHub now (health.go).
+	Unread     map[string]Spell
 	Epoch      int64
 	LeaseUntil time.Time
 	OwnerMode  Mode   // the owner's choice, "" for none

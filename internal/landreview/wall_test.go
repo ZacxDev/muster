@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"hash/crc32"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -87,6 +88,53 @@ func TestACodexThatDoesNotKeepTheWallIsNotRun(t *testing.T) {
 	r.ReadOnly = []string{filepath.Dir(r.Login)}
 	if _, err := newSandbox(r, t.TempDir()); err == nil {
 		t.Error("--show may show the sign-in")
+	}
+}
+
+// TestOnlyItsOwnCodexAnswersTheWall: another program that finds the port does
+// not know the way in.
+func TestOnlyItsOwnCodexAnswersTheWall(t *testing.T) {
+	m := &wallServer{path: "/secret/v1/responses"}
+	srv := httptest.NewServer(m)
+	defer srv.Close()
+	body := `{"input":[{"type":"function_call_output","output":"change-42 walled-42"}]}`
+	for _, p := range []string{"/v1/responses", "/responses", "/other/v1/responses"} {
+		r, err := http.Post(srv.URL+p, "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.Body.Close()
+		if out, _ := m.printed(); r.StatusCode != http.StatusNotFound || out != "" {
+			t.Fatalf("%s: %d, and it took %q", p, r.StatusCode, out)
+		}
+	}
+	r, err := http.Post(srv.URL+m.path, "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Body.Close()
+	if out, _ := m.printed(); out == "" {
+		t.Fatal("control: its own answer is not taken")
+	}
+	// The way in is made anew each time.
+	seen := map[string]bool{}
+	for range 2 {
+		dir := t.TempDir()
+		x := setup(t, "", "")[1]
+		b, _ := os.ReadFile(x.Program)
+		_ = os.WriteFile(x.Program, []byte(strings.Replace(string(b), "case ", fmt.Sprintf("printf '%%s\\n' \"$@\" > %s/args\ncase ", dir), 1)), 0o755)
+		box, err := newSandbox(x, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = x.walled(context.Background(), box)
+		box.close()
+		args, _ := os.ReadFile(filepath.Join(dir, "args"))
+		in := regexp.MustCompile(`base_url="http://[^/]+/([0-9a-f]{32})/v1"`).FindStringSubmatch(string(args))
+		if in == nil || seen[in[1]] {
+			t.Fatalf("%s", args)
+		}
+		seen[in[1]] = true
 	}
 }
 

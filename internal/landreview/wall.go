@@ -3,6 +3,8 @@ package landreview
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -42,13 +44,19 @@ func (r Reviewer) walled(ctx context.Context, box sandbox) error {
 	if err != nil {
 		return err
 	}
-	m := &wallServer{}
+	raw := make([]byte, 16)
+	if _, err := rand.Read(raw); err != nil {
+		return err
+	}
+	// Any program of this account can reach the port, so the way in is a secret:
+	// another one's answer would pass for Codex's.
+	m := &wallServer{path: "/" + hex.EncodeToString(raw) + "/v1/responses"}
 	srv := &http.Server{Handler: m, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = srv.Serve(l) }()
 	defer srv.Close()
 
 	c := r.command()
-	provider := fmt.Sprintf(`model_providers.%s={name="wall",base_url="http://%s/v1",wire_api="responses",request_max_retries=0,stream_max_retries=0}`, wallModel, l.Addr())
+	provider := fmt.Sprintf(`model_providers.%s={name="wall",base_url="http://%s%s",wire_api="responses",request_max_retries=0,stream_max_retries=0}`, wallModel, l.Addr(), strings.TrimSuffix(m.path, "/responses"))
 	argv := append(slices.Clone(box.argv), c[0], c[1], "-c", provider, "-c", `model_provider="`+wallModel+`"`)
 	argv = append(argv, c[2:]...)
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
@@ -139,6 +147,7 @@ func (t wallTool) call(id string, out bool) map[string]any {
 // wallServer is the model: OpenAI's Responses API, as much of it as one command
 // takes.
 type wallServer struct {
+	path  string // the one it answers
 	mu    sync.Mutex
 	out   string
 	asked bool
@@ -151,7 +160,7 @@ func (m *wallServer) printed() (string, bool) {
 }
 
 func (m *wallServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost || !strings.HasSuffix(r.URL.Path, "/responses") {
+	if r.Method != http.MethodPost || r.URL.Path != m.path {
 		http.NotFound(w, r)
 		return
 	}

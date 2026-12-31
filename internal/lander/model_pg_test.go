@@ -16,15 +16,17 @@ import (
 // each request held. 🔴 It decides nothing by asking the code under test.
 
 type modelRecord struct {
+	kind    string
 	origin  int
 	reaches map[int]string // pull request -> "origin", "same" or "files"
-	freed   map[int]int    // pull request -> how many of its requests the owner had seen
+	freed   map[int]string // pull request -> the one version the owner let go
 }
 
 type modelAsk struct {
 	pr     int
 	tokens []string
 	paths  []string
+	exact  string // its commit and diff
 }
 
 type model struct {
@@ -64,8 +66,8 @@ func (m *model) carries(r *modelRecord) (out []modelAsk) {
 	return out
 }
 
-// settle is rule 2, 3 and 6; asked is the request just made, nil for none.
-func (m *model) settle(asked *modelAsk) {
+// settle is rules 2 and 3.
+func (m *model) settle() {
 	for _, r := range m.records {
 		for grew := true; grew; {
 			grew = false
@@ -73,65 +75,28 @@ func (m *model) settle(asked *modelAsk) {
 				if m.landed[a.pr] || r.reaches[a.pr] == "origin" || r.reaches[a.pr] == "same" {
 					continue
 				}
-				for _, k := range m.carries(r) {
-					if shares(a.tokens, k.tokens) == 0 {
-						continue
-					}
-					if seen, freed := r.freed[a.pr]; freed {
-						if asked == nil || a.pr != asked.pr || !m.news(a.pr, seen, asked.tokens, k.tokens, func(x modelAsk) []string { return x.tokens }) {
-							continue
-						}
-						delete(r.freed, a.pr)
-					}
+				if slices.ContainsFunc(m.carries(r), func(k modelAsk) bool { return shares(a.tokens, k.tokens) > 0 }) {
 					r.reaches[a.pr], grew = "same", true
-					break
 				}
 			}
 		}
 		for pr := range m.live {
-			if r.reaches[pr] != "" {
-				continue
-			}
-			as := m.of(pr)
-			now := as[len(as)-1]
-			for _, k := range m.carries(r) {
-				if !mostly(now.paths, k.paths) {
-					continue
-				}
-				if seen, freed := r.freed[pr]; freed {
-					if asked == nil || pr != asked.pr || !m.news(pr, seen, asked.paths, k.paths, func(x modelAsk) []string { return x.paths }) {
-						continue
-					}
-					delete(r.freed, pr)
-				}
+			if r.reaches[pr] == "" && slices.ContainsFunc(m.carries(r), func(k modelAsk) bool { return mostly(m.last(pr).paths, k.paths) }) {
 				r.reaches[pr] = "files"
-				break
 			}
 		}
 	}
 }
 
-// news is whether now shares with k something none of pr's first seen requests
-// had.
-func (m *model) news(pr, seen int, now, k []string, get func(modelAsk) []string) bool {
-	for _, x := range now {
-		if !slices.Contains(k, x) {
-			continue
-		}
-		old := false
-		for _, a := range m.of(pr)[:seen] {
-			old = old || slices.Contains(get(a), x)
-		}
-		if !old {
-			return true
-		}
-	}
-	return false
+func (m *model) last(pr int) modelAsk {
+	as := m.of(pr)
+	return as[len(as)-1]
 }
 
+// blocked is rules 4 and 5.
 func (m *model) blocked(pr int) bool {
 	for _, r := range m.records {
-		if r.reaches[pr] != "" {
+		if r.reaches[pr] != "" && r.freed[pr] != m.last(pr).exact {
 			return true
 		}
 	}
@@ -177,7 +142,7 @@ func randomDay(t *testing.T, seed uint64, steps int) {
 	pick := func(ok func(int) bool) int {
 		if rnd.IntN(2) == 0 {
 			for _, i := range rnd.Perm(prs) {
-				if m.blocked(i+1) && ok(i+1) {
+				if len(m.of(i+1)) > 0 && m.blocked(i+1) && ok(i+1) {
 					return i + 1
 				}
 			}
@@ -231,13 +196,13 @@ func randomDay(t *testing.T, seed uint64, steps int) {
 		} else if !created {
 			return
 		}
-		a := modelAsk{pr: n, paths: slices.Clone(c.Paths), tokens: []string{"b " + w.gh.prs[n].HeadRef, "d " + fmt.Sprint(w.gh.files[n])}}
+		a := modelAsk{pr: n, exact: w.gh.prs[n].HeadSHA + fmt.Sprint(w.gh.files[n]), paths: slices.Clone(c.Paths), tokens: []string{"b " + w.gh.prs[n].HeadRef, "d " + fmt.Sprint(w.gh.files[n])}}
 		for x := w.gh.commits[w.gh.prs[n].HeadSHA]; len(x.Parents) == 1 && !w.gh.contains(w.gh.branches["main"], x.SHA); x = w.gh.commits[x.Parents[0]] {
 			a.tokens = append(a.tokens, "c "+x.SHA)
 		}
 		m.asks = append(m.asks, a)
 		m.live[n] = true
-		m.settle(&a)
+		m.settle()
 	}
 	opened := func(kind string, n int) {
 		rs, err := w.pg.Records(w.ctx)
@@ -249,10 +214,10 @@ func randomDay(t *testing.T, seed uint64, steps int) {
 				if r.PR != n || r.Kind != kind {
 					fail("a %s of #%d made a %s of #%d", kind, n, r.Kind, r.PR)
 				}
-				m.records[r.ID] = &modelRecord{origin: n, reaches: map[int]string{n: "origin"}, freed: map[int]int{}}
+				m.records[r.ID] = &modelRecord{kind: kind, origin: n, reaches: map[int]string{n: "origin"}, freed: map[int]string{}}
 			}
 		}
-		m.settle(nil)
+		m.settle()
 	}
 	tick := func() {
 		_ = w.eng.Tick(w.ctx)
@@ -312,7 +277,7 @@ func randomDay(t *testing.T, seed uint64, steps int) {
 			}
 			w.gh.open(n)
 			w.gh.files[n] = files(n)
-			how := rnd.IntN(4)
+			how := min(rnd.IntN(7), 3) // mostly look-alikes: they are the hard ones
 			switch how {
 			case 0:
 				w.gh.prs[n].HeadSHA = w.gh.commit("copy", w.gh.prs[from].HeadSHA)
@@ -333,6 +298,11 @@ func randomDay(t *testing.T, seed uint64, steps int) {
 				continue
 			}
 			note("hold #%d", n)
+			for _, r := range m.records { // said again, it takes a release back
+				if r.origin == n && r.kind == lander.RecordHold {
+					clear(r.freed)
+				}
+			}
 			w.hold(n)
 			opened(lander.RecordHold, n)
 		case 8, 9: // release one record for one pull request
@@ -344,21 +314,28 @@ func randomDay(t *testing.T, seed uint64, steps int) {
 				continue
 			}
 			r := rs[rnd.IntN(len(rs))]
-			x := r.Reaches[rnd.IntN(len(r.Reaches))]
-			named := []int{x.PR}
-			if x.PR == r.PR {
-				named = append(named, r.FreesPRs()...)
-			}
-			before := held()
-			note("release record %d (#%d) for #%d, naming %v", r.ID, r.PR, x.PR, named)
-			if err := w.pg.Release(w.ctx, r.ID, x.PR, r.FreesPRs(), w.now); err != nil {
-				fail("release: %v", err)
-			}
-			if mr := m.records[r.ID]; x.PR == r.PR {
-				delete(m.records, r.ID)
+			before, named := held(), []int{}
+			if op == 8 || rnd.IntN(3) > 0 { // let one version go
+				x := r.Reaches[rnd.IntN(len(r.Reaches))]
+				err := w.pg.Release(w.ctx, r.ID, x.Request, w.now)
+				stops := m.live[x.PR] && m.records[r.ID].freed[x.PR] != m.last(x.PR).exact
+				note("release #%d from record %d (#%d): %v", x.PR, r.ID, r.PR, err)
+				if (err == nil) != stops {
+					fail("answered %v", err)
+				}
+				if err == nil {
+					named = append(named, x.PR)
+					m.records[r.ID].freed[x.PR] = m.last(x.PR).exact
+				}
 			} else {
-				delete(mr.reaches, x.PR)
-				mr.freed[x.PR] = len(m.of(x.PR))
+				for _, x := range r.Frees() {
+					named = append(named, x.PR)
+				}
+				note("end record %d (#%d), naming %v", r.ID, r.PR, named)
+				if err := w.pg.End(w.ctx, r.ID, r.FreesRequests(), w.now); err != nil {
+					fail("end: %v", err)
+				}
+				delete(m.records, r.ID)
 			}
 			for pr, h := range held() {
 				if before[pr] && !h && !slices.Contains(named, pr) {
@@ -403,6 +380,25 @@ func randomDay(t *testing.T, seed uint64, steps int) {
 			}
 		}
 		agree()
+		// A landing that does not ask about holds first: the tables refuse it.
+		if n := pick(func(n int) bool { return asked(n) && m.blocked(n) && w.change(n).State == lander.Waiting }); n != 0 {
+			_, l, ok, err := w.pg.Lead(w.ctx, "a", w.now, 60e9)
+			if err != nil || !ok {
+				fail("lead: %v, %v", ok, err)
+			}
+			if b, err := w.pg.ActiveBatch(w.ctx); err != nil {
+				fail("%v", err)
+			} else if b == nil {
+				b, err := w.pg.NewBatch(w.ctx, l, lander.Batch{Mode: lander.ModeOn, BaseSHA: w.gh.branches["main"], CreatedAt: w.now})
+				if err != nil {
+					fail("%v", err)
+				}
+				b.State, b.HeadSHA, b.Size, b.TestingAt = lander.BatchTesting, w.gh.prs[n].HeadSHA, 1, w.now
+				if ok, err := w.pg.BeginTesting(w.ctx, l, b, []lander.Change{w.change(n)}); ok || err != nil {
+					fail("#%d is held and was taken into a batch: %v, %v", n, ok, err)
+				}
+			}
+		}
 		for range rnd.IntN(3) {
 			tick()
 			agree()
@@ -410,9 +406,18 @@ func randomDay(t *testing.T, seed uint64, steps int) {
 	}
 
 	// The owner lets everything go and answers everything: all of it ends.
-	note("clear all")
-	for n := 1; n <= prs; n++ {
-		w.release(n)
+	note("end all")
+	for {
+		rs, err := w.pg.Records(w.ctx)
+		if err != nil {
+			fail("%v", err)
+		}
+		if len(rs) == 0 {
+			break
+		}
+		if err := w.pg.End(w.ctx, rs[0].ID, rs[0].FreesRequests(), w.now); err != nil {
+			fail("%v", err)
+		}
 	}
 	m.records = map[int64]*modelRecord{}
 	for range 40 {

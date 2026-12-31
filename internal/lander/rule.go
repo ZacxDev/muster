@@ -11,13 +11,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/ZacxDev/muster/internal/officership"
 )
-
-// ruleUnread is how long the rule may go unread before its owner is told.
-const ruleUnread = time.Hour
 
 // watchRule reads the ruleset that keeps everyone but the Lander off main, and
 // tells the owner when it is missing, switched off, too weak, or not the one
@@ -32,26 +28,18 @@ func (p *pass) watchRule(ctx context.Context) error {
 	seen := RuleSeen{Fingerprint: p.st.RuleNow, Since: p.st.RuleSince, Hidden: p.st.RuleHidden}
 	rs, err := p.GH.Rulesets(ctx)
 	if err != nil {
-		last := p.st.RuleReadAt
-		if last.IsZero() {
-			last = p.st.WatchedAt
-		}
-		if last.IsZero() || now.Sub(last) < ruleUnread {
-			return fmt.Errorf("read the rule: %w", err)
-		}
-		seen.Why = "The rule that protects the main version could not be read for over an hour."
-	} else {
-		seen.ReadAt = now
-		seen.Fingerprint, seen.Hidden, seen.Why = JudgeRule(rs, p.Cfg)
-		switch {
-		case seen.Why != "":
-		case p.st.RulePin == "":
-			// 🔴 THE FIRST ONE IS NOT TAKEN ON ITS LOOKS: what the Lander cannot
-			// read of it (who may pass) is what matters most.
-			seen.Why = RuleUnconfirmed
-		case p.st.RulePin != seen.Fingerprint:
-			seen.Why = RuleEdited
-		}
+		return fmt.Errorf("read the rule: %w", err) // watch tells of that
+	}
+	seen.ReadAt = now
+	seen.Fingerprint, seen.Hidden, seen.Why = JudgeRule(rs, p.Cfg)
+	switch {
+	case seen.Why != "":
+	case p.st.RulePin == "":
+		// 🔴 THE FIRST ONE IS NOT TAKEN ON ITS LOOKS: what the Lander cannot
+		// read of it (who may pass) is what matters most.
+		seen.Why = RuleUnconfirmed
+	case p.st.RulePin != seen.Fingerprint:
+		seen.Why = RuleEdited
 	}
 	if seen.Why != p.st.RuleWhy || seen.Since.IsZero() {
 		seen.Since = now
@@ -59,6 +47,7 @@ func (p *pass) watchRule(ctx context.Context) error {
 	if err := p.Store.SetRule(ctx, p.l, seen); err != nil {
 		return err
 	}
+	p.st.RuleWhy = seen.Why
 	if seen.Why == "" || !p.relied() {
 		return nil
 	}

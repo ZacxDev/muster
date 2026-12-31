@@ -87,7 +87,8 @@ func Prepare(ctx context.Context, cfg Config, gh GitHub, r Request, now time.Tim
 	if c.Title == "" {
 		c.Title = fmt.Sprintf("Change %d", r.PR)
 	}
-	c.Tokens, c.Paths = tokensOf(shas, diffKey(files), clean(pr.HeadRef, 300)), pathsOf(files)
+	c.Diff, c.Paths, c.Content = diffKey(files), pathsOf(files), contentOf(files)
+	c.Tokens = tokensOf(shas, c.Diff, clean(pr.HeadRef, 300))
 	if c.Comments, err = readComments(ctx, gh, r.PR); err != nil {
 		return Change{}, fmt.Errorf("read the comments of #%d: %w", r.PR, err)
 	}
@@ -105,11 +106,12 @@ func Prepare(ctx context.Context, cfg Config, gh GitHub, r Request, now time.Tim
 	return c, nil
 }
 
-// readComments is what GitHub shows of pull request n's comments. 🔴 THE
-// DELETIONS ARE READ FIRST: a comment deleted between the two is then missing
+// readComments is what GitHub shows of pull request n's comments: those there
+// are, what they said before they were edited, and that some were deleted. 🔴
+// THE DELETIONS ARE READ FIRST: a comment deleted between the two is then missing
 // from the second and told by the next look, never missed.
 func readComments(ctx context.Context, gh GitHub, n int) (Comments, error) {
-	gone, err := gh.DeletedComments(ctx, n)
+	past, err := gh.CommentTrail(ctx, n)
 	if err != nil {
 		return Comments{}, err
 	}
@@ -124,7 +126,12 @@ func readComments(ctx context.Context, gh GitHub, n int) (Comments, error) {
 	for _, c := range officership.HoldComments(all) {
 		cs.Marks = append(cs.Marks, Mark{Key: c.Key, By: ByComment})
 	}
-	for _, id := range gone {
+	for _, k := range past.EditedHolds {
+		if !slices.ContainsFunc(cs.Marks, func(m Mark) bool { return m.Key == k }) {
+			cs.Marks = append(cs.Marks, Mark{Key: k, By: ByComment, Was: true})
+		}
+	}
+	for _, id := range past.Deleted {
 		cs.Marks = append(cs.Marks, Mark{Key: "deleted/" + id, By: ByDeleted})
 	}
 	return cs, nil

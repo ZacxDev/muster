@@ -59,3 +59,52 @@ func TestCILanderBatchesRunTheSuiteAndPublishNothing(t *testing.T) {
 		t.Fatalf("positive control FAILED: only %d jobs that can write were found", seen)
 	}
 }
+
+// TestCILanderBatchesRestoreNoCache: every step of ci.yml that can bring a cache
+// back is off for a batch. A cached test result is a pass nobody ran, and a
+// cache can be left by anyone who can push a branch.
+func TestCILanderBatchesRestoreNoCache(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(moduleRoot(t), ".github", "workflows", "ci.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const off = "!startsWith(github.ref, 'refs/heads/lander-batch/')"
+	step := regexp.MustCompile(`^( +)- `)
+	var steps []string
+	for _, l := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(strings.TrimSpace(l), "#") {
+			continue
+		}
+		if step.MatchString(l) || len(steps) == 0 {
+			steps = append(steps, "")
+		}
+		steps[len(steps)-1] += l + "\n"
+	}
+	seen := map[string]int{}
+	for _, s := range steps {
+		first, _, _ := strings.Cut(strings.TrimSpace(s), "\n")
+		is := func(action string) bool { return strings.Contains(s, "uses: "+action) }
+		switch {
+		case is("actions/cache/restore@"), is("actions/cache@"):
+			seen["cache"]++
+			if cond := regexp.MustCompile(`(?m)^ +if: (.*)$`).FindString(s); !strings.Contains(cond, off) {
+				t.Errorf("%s restores a cache for a batch", first)
+			}
+		case is("actions/setup-go@"):
+			seen["go"]++
+			if !strings.Contains(s, "cache: false") && !strings.Contains(s, "cache: ${{ "+off+" }}") {
+				t.Errorf("%s restores a cache for a batch", first)
+			}
+		case is("actions/setup-node@"), is("actions/setup-python@"):
+			seen["node"]++
+			if strings.Contains(s, " cache: ") && !strings.Contains(s, "cache: ${{ "+off+" && 'npm' || '' }}") {
+				t.Errorf("%s restores a cache for a batch", first)
+			}
+		case strings.Contains(s, "type=gha"), strings.Contains(s, "cache-from"), is("Swatinem/"), is("cachix/cachix-action@"), is("DeterminateSystems/magic-nix-cache"):
+			t.Errorf("%s brings back a cache this test does not know", first)
+		}
+	}
+	if seen["cache"] != 1 || seen["go"] < 9 || seen["node"] < 4 {
+		t.Fatalf("control: found %v", seen)
+	}
+}

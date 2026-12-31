@@ -155,32 +155,61 @@ func TestATreeIsWholeOrAnError(t *testing.T) {
 	}
 }
 
-// TestDeletedCommentsArePeoples, and every page of them is read.
-func TestDeletedCommentsArePeoples(t *testing.T) {
-	page := func(nodes, more string) string {
-		return `{"data":{"repository":{"pullRequest":{"timelineItems":{"pageInfo":{"hasNextPage":` + more + `,"endCursor":"C"},"nodes":[` + nodes + `]}}}}}`
+// TestWhatBecameOfComments: the owner's deleted ones and those of nobody known,
+// and people's that held before they were edited; every page of all three.
+func TestWhatBecameOfComments(t *testing.T) {
+	owner, _, _ := strings.Cut(dInfra, "/")
+	page := func(gone, talk, said, more string) string {
+		p := func(nodes, more string) string {
+			return `{"pageInfo":{"hasNextPage":` + more + `,"endCursor":"C"},"nodes":[` + nodes + `]}`
+		}
+		return `{"data":{"repository":{"pullRequest":{"timelineItems":` + p(gone, more) + `,"comments":` + p(talk, "false") + `,"reviews":` + p(said, "false") + `}}}}`
 	}
+	c := func(id, author, edited string) string {
+		return `{"id":"N` + id + `","databaseId":` + id + `,"lastEditedAt":` + edited + `,"author":{"__typename":"` + author + `"}`
+	}
+	const at = `"2000-01-01T00:00:00Z"`
+	asked := ""
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
+		body := string(b)
 		switch {
-		case !strings.HasSuffix(r.URL.Path, "/graphql") || !strings.Contains(string(b), "COMMENT_DELETED_EVENT"):
+		case !strings.HasSuffix(r.URL.Path, "/graphql"):
 			http.NotFound(w, r)
-		case strings.Contains(string(b), `"after":"C"`):
-			_, _ = io.WriteString(w, page(`{"id":"E3","deletedCommentAuthor":null}`, "false"))
+		case strings.Contains(body, "userContentEdits"):
+			asked = body[strings.Index(body, `"ids"`):]
+			_, _ = io.WriteString(w, `{"data":{"nodes":[{"id":"N5","userContentEdits":{"nodes":[{"diff":"never mind"},{"diff":"/hold please"}]}},{"id":"N6","userContentEdits":{"nodes":[{"diff":null},{"diff":"a typo"}]}},null,{"id":"N21","userContentEdits":{"nodes":[{"diff":"/hold"}]}}]}}`)
+		case strings.Contains(body, `"gone":"C"`):
+			_, _ = io.WriteString(w, page(`{"id":"E3","deletedCommentAuthor":null}`, "", "", "false"))
 		default:
-			_, _ = io.WriteString(w, page(`{"id":"E1","deletedCommentAuthor":{"__typename":"User"}},{"id":"E2","deletedCommentAuthor":{"__typename":"Bot"}}`, "true"))
+			_, _ = io.WriteString(w, page(`{"id":"E1","deletedCommentAuthor":{"login":"`+strings.ToUpper(owner)+`"}},{"id":"E2","deletedCommentAuthor":{"login":"someone"}}`,
+				c("5", "User", at)+`},`+c("6", "User", at)+`},`+c("7", "Bot", at)+`},`+c("8", "User", "null")+`}`,
+				c("20", "User", "null")+`,"comments":{"nodes":[`+c("21", "User", at)+`}]}}`, "true"))
 		}
 	}))
 	defer srv.Close()
-	ids, err := restFor(srv).DeletedComments(context.Background(), 7)
-	if err != nil || strings.Join(ids, " ") != "E1 E3" {
-		t.Fatalf("%v, %v", ids, err)
+	got, err := restFor(srv).CommentTrail(context.Background(), 7)
+	if err != nil || strings.Join(got.Deleted, " ") != "E1 E3" || strings.Join(got.EditedHolds, " ") != "/issues/7/comments/5 /pulls/7/comments/21" {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	if !strings.HasPrefix(asked, `"ids":["N21","N5","N6"]`) {
+		t.Fatalf("asked about %s", asked)
 	}
 	refused := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{"data":null,"errors":[{"message":"no"}]}`)
 	}))
 	defer refused.Close()
-	if _, err := restFor(refused).DeletedComments(context.Background(), 7); err == nil {
-		t.Fatal("a refused question was read as none deleted")
+	if _, err := restFor(refused).CommentTrail(context.Background(), 7); err == nil {
+		t.Fatal("a refused question was read as nothing there")
+	}
+}
+
+func TestAccessIsToTheRepository(t *testing.T) {
+	var asked []string
+	if err := restFor(answers(t, map[string]string{"GET ": `{"id":5}`}, &asked)).Access(context.Background()); err != nil {
+		t.Fatal(err, asked)
+	}
+	if err := restFor(answers(t, map[string]string{}, &asked)).Access(context.Background()); err == nil {
+		t.Fatal("a 404 is access")
 	}
 }

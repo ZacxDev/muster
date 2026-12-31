@@ -67,6 +67,8 @@ CREATE TABLE IF NOT EXISTS public.lander_state (
     rule_hidden   BOOLEAN     NOT NULL DEFAULT false,
     rule_since    TIMESTAMPTZ,
     rule_read_at  TIMESTAMPTZ,
+    -- what cannot be read on GitHub, since when, and whether the owner knows
+    unread        JSONB       NOT NULL DEFAULT '{}',
     page_id       BIGINT      CHECK (page_id > 0),
     week_done     TIMESTAMPTZ,
     publish_now   BOOLEAN     NOT NULL DEFAULT false,
@@ -90,6 +92,8 @@ CREATE TABLE IF NOT EXISTS public.lander_batches (
     rerun_at      TIMESTAMPTZ,
     rerun_asked   BOOLEAN     NOT NULL DEFAULT false,
     errors        INTEGER     NOT NULL DEFAULT 0 CHECK (errors >= 0),
+    -- the unguessable end of its branches' names
+    nonce         TEXT        NOT NULL CHECK (char_length(nonce) BETWEEN 1 AND 64),
     suspects      TEXT[]      NOT NULL DEFAULT '{}',
     flaky         TEXT[]      NOT NULL DEFAULT '{}',
     detail        TEXT        NOT NULL DEFAULT '' CHECK (char_length(detail) <= 2000),
@@ -130,6 +134,13 @@ CREATE TABLE IF NOT EXISTS public.lander_changes (
     -- changes
     tokens         TEXT[]      NOT NULL DEFAULT '{}',
     paths          TEXT[]      NOT NULL DEFAULT '{}',
+    diff           TEXT        NOT NULL DEFAULT '' CHECK (char_length(diff) <= 64),
+    -- the lines it changes, without spaces, compressed: what held work is
+    -- recognised by in other files
+    content        BYTEA,
+    -- since when it waits for the same thing, and what its asker was told of it
+    wait_since     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    wait_told      TEXT        NOT NULL DEFAULT '' CHECK (wait_told IN ('', 'held', 'waits')),
     core           BOOLEAN     NOT NULL DEFAULT false,
     gate_files     TEXT[]      NOT NULL DEFAULT '{}',
     gate_allowed   BOOLEAN     NOT NULL DEFAULT false,
@@ -189,12 +200,14 @@ CREATE TABLE IF NOT EXISTS public.lander_matches (
                  REFERENCES public.users (id) ON DELETE CASCADE,
     record_id    BIGINT      NOT NULL,
     pr           INTEGER     NOT NULL CHECK (pr BETWEEN 1 AND 100000),
-    how          TEXT        NOT NULL CHECK (how IN ('origin', 'commit', 'diff', 'branch', 'files')),
+    how          TEXT        NOT NULL CHECK (how IN ('origin', 'commit', 'diff', 'branch', 'files', 'text')),
     at           TIMESTAMPTZ NOT NULL DEFAULT now(),
-    -- the owner let this pull request go from this record, having seen its
-    -- requests up to freed_upto
+    -- the owner let ONE request of this pull request go from this record: the
+    -- one at exactly this commit with exactly this diff. (For a counted review:
+    -- that the owner answered it.)
     freed_at     TIMESTAMPTZ,
-    freed_upto   BIGINT      NOT NULL DEFAULT 0,
+    freed_head   TEXT        NOT NULL DEFAULT '' CHECK (char_length(freed_head) <= 64),
+    freed_diff   TEXT        NOT NULL DEFAULT '' CHECK (char_length(freed_diff) <= 64),
     CONSTRAINT lander_matches_one UNIQUE (owner_id, record_id, pr),
     CONSTRAINT lander_matches_record_fkey FOREIGN KEY (owner_id, record_id)
         REFERENCES public.lander_records (owner_id, id) ON DELETE CASCADE
@@ -230,7 +243,7 @@ CREATE TABLE IF NOT EXISTS public.lander_events (
     owner_id    BIGINT      NOT NULL
                 DEFAULT nullif(current_setting('muster.uid', true), '')::bigint
                 REFERENCES public.users (id) ON DELETE CASCADE,
-    kind        TEXT        NOT NULL CHECK (kind IN ('direct', 'rule', 'refused', 'mode', 'review', 'owner', 'rerun', 'hold', 'let')),
+    kind        TEXT        NOT NULL CHECK (kind IN ('direct', 'rule', 'refused', 'mode', 'review', 'owner', 'rerun', 'hold', 'let', 'health', 'wait')),
     key         TEXT        NOT NULL CHECK (char_length(key) BETWEEN 1 AND 200),
     text        TEXT        NOT NULL DEFAULT '' CHECK (char_length(text) <= 2000),
     count       INTEGER     NOT NULL DEFAULT 1 CHECK (count >= 0),
