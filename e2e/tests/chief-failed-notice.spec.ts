@@ -2,6 +2,7 @@ import http from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { Page } from '@playwright/test';
 import { test, expect } from '../lib/fixtures';
+import { createFakeRuntime } from '../lib/fakeruntime';
 import { signIn } from '../lib/signin';
 import { chiefNoticeFakePort, chiefNoticePort, dsn, repoRoot, versionTerm } from '../lib/env';
 import { startServer, Running } from '../lib/server';
@@ -38,7 +39,7 @@ const fix = (...args: string[]) =>
 
 test.beforeAll(async ({ browser }) => {
   test.setTimeout(180_000);
-  runtime = http.createServer((req, res) => {
+  runtime = createFakeRuntime((req, res) => {
     let body = '';
     req.on('data', (d) => (body += d));
     req.on('end', () => {

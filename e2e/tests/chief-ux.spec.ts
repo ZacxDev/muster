@@ -2,6 +2,7 @@ import http from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { Page, Request } from '@playwright/test';
 import { test, expect } from '../lib/fixtures';
+import { createFakeRuntime } from '../lib/fakeruntime';
 import { signIn } from '../lib/signin';
 import { chiefUxConnectPort, chiefUxFakePort, chiefUxPort, dsn, hookToken, repoRoot, versionTerm } from '../lib/env';
 import { startServer, Running } from '../lib/server';
@@ -207,7 +208,8 @@ async function script(body: { input?: { type?: string; content?: string; call_id
   if (first.includes('dispatch something')) return { call: { id: 'call_nomodel', name: 'agent_dispatch', args: {} } };
   const disp = /DISPATCH-TASK-(\d+)/.exec(first);
   if (disp) {
-    return { call: { id: 'call_dispatch_ok', name: 'agent_dispatch', args: { target: 'pod/gateway', model: 'openrouter/' + MODELS[0], task_id: Number(disp[1]) } } };
+    // Its own id per call, as a runtime's are: cards are drawn by call id.
+    return { call: { id: 'call_dispatch_ok_' + requests.length, name: 'agent_dispatch', args: { target: 'pod/gateway', model: 'openrouter/' + MODELS[0], task_id: Number(disp[1]) } } };
   }
   if (first.includes('MIRRORED-PLEASE')) {
     return { call: { id: 'call_dispatch_mirrored', name: 'agent_dispatch', args: { target: 'mirrored', prompt: 'do it', request_key: 'k-' + stamp, owner_asked: true } } };
@@ -231,7 +233,7 @@ async function api(method: string, path: string, body?: unknown) {
 
 test.beforeAll(async () => {
   test.setTimeout(180_000);
-  runtime = http.createServer((req, res) => {
+  runtime = createFakeRuntime((req, res) => {
     let body = '';
     req.on('data', (d) => (body += d));
     req.on('end', async () => {
@@ -724,6 +726,156 @@ test.describe('a dispatched agent', () => {
     agentsMade.delete(name);
     expect((await api('DELETE', `/api/tasks/${task.id}`)).status).toBeLessThan(300);
     tasksMade.splice(tasksMade.indexOf(task.id), 1);
+  });
+});
+
+// A LIVE CARD DRAWN FROM BEFORE ITS EVENT (ui/live_catch_up.go). An event is
+// sent once, to what is on the page then: a card whose answer from the server
+// was already on its way, rendered before the agent moved, is put on the page
+// after the event has gone by, and nothing is left to correct it. CI caught a
+// card on "Starting" for as long as its agent worked.
+//
+// 🔴 THE ORDER IS HELD, NOT HOPED FOR: the answer is fetched from the server
+// (so it is rendered then) and given to the page only once the page has heard
+// the event it is too old for. Every other #chat-log refetch is answered 204,
+// htmx's "nothing new": one more redraw would correct the card by itself.
+test.describe('a live card drawn from before an event the page has heard', () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, storageState: { cookies: [], origins: [] } });
+
+  // hears counts the page's events of one kind (an agent's by its name).
+  async function hears(page: Page, kind: string, agent = '') {
+    await page.evaluate(([kind, agent]) => {
+      const w = window as any;
+      w.__heard = 0;
+      document.addEventListener('sse:' + kind, (e: any) => {
+        if (!agent || JSON.parse(e.detail.data).id === agent) w.__heard++;
+      });
+    }, [kind, agent]);
+    return () => page.evaluate(() => (window as any).__heard as number);
+  }
+
+  // holdLog answers every #chat-log refetch 204, but for the one asked for by
+  // refetch: rendered by the server at once, given to the page on release.
+  async function holdLog(page: Page) {
+    let want = false;
+    let release = () => {};
+    let rendered = '';
+    await page.route(`**/ui/agents/${chiefName}/chat-log?**`, async (route) => {
+      if (route.request().url().includes('part=')) return route.continue();
+      if (!want) return route.fulfill({ status: 204 });
+      want = false;
+      const res = await route.fetch();
+      const body = await res.text();
+      const released = new Promise<void>((r) => (release = r));
+      rendered = body;
+      await released;
+      await route.fulfill({ response: res, body });
+    });
+    return {
+      refetch: async () => {
+        rendered = '';
+        want = true;
+        await page.evaluate(() => (window as any).htmx.trigger(document.getElementById('chat-log'), 'muster:chat-refetch'));
+        await expect.poll(() => rendered, { timeout: 20_000, message: 'the server has rendered the log' }).not.toBe('');
+        return rendered;
+      },
+      release: () => release(),
+    };
+  }
+
+  test('a dispatched agent: its streamed card, and its card in the redrawn log, end on the state it is in', async ({ page }) => {
+    test.setTimeout(150_000);
+    const run = Date.now().toString(36);
+    const made = await api('POST', '/api/tasks', { body: `${KICKOFF} run-${run}: name the export columns` });
+    expect(made.status, await made.clone().text()).toBeLessThan(300);
+    const task = (await made.json()) as { id: number };
+    tasksMade.push(task.id);
+    const states = (html: string) => html.match(/data-dispatch-state="[a-z]+"/g) ?? [];
+
+    await openChief(page);
+    const held = await holdLog(page);
+    const card = log(page).locator('[data-dispatch-card][data-dispatch-agent]').filter({ has: page.locator(`[data-dispatch-task="${task.id}"]`) });
+
+    // 1. THE STREAMED CARD: rendered while the agent starts, held until its
+    // first turn runs and the page has heard so.
+    let streamed = '';
+    let give = () => {};
+    const given = new Promise<void>((r) => (give = r));
+    await page.route('**/ui/dispatch-card?agent=*', async (route) => {
+      if (streamed) return route.continue();
+      const res = await route.fetch();
+      streamed = await res.text();
+      await given;
+      await route.fulfill({ response: res, body: streamed });
+    });
+    await send(page, `Go ahead DISPATCH-TASK-${task.id}`);
+    await expect.poll(() => streamed, { timeout: 20_000 }).not.toBe('');
+    expect(states(streamed), 'rendered while the agent starts').toEqual(['data-dispatch-state="starting"']);
+    const name = /\/agents\/([^?"]+)/.exec(streamed)![1];
+    agentsMade.add(name);
+    const heard = await hears(page, 'agent.changed', name);
+    await expect.poll(() => gate('kickoff-' + run).entered, { timeout: 60_000 }).toBe(1);
+    await expect.poll(heard, { timeout: 20_000, message: "the page heard the agent's first turn begin" }).toBeGreaterThan(0);
+    await expect(card, 'no card was on the page to hear it').toHaveCount(0);
+    give();
+    await expect(card).toHaveAttribute('data-dispatch-state', 'working', { timeout: 20_000 });
+
+    // 2. THE LOG: rendered while the agent works, held until its turn has
+    // ended and the card on the page says so.
+    const drawn = await held.refetch();
+    expect(states(drawn).pop(), 'rendered while the agent works').toBe('data-dispatch-state="working"');
+    gate('kickoff-' + run).release();
+    await expect(card).toHaveAttribute('data-dispatch-state', 'waiting', { timeout: 30_000 });
+    await card.evaluate((el) => el.setAttribute('data-e2e-old', ''));
+    held.release();
+    await expect(log(page).locator('[data-e2e-old]'), 'the log was redrawn').toHaveCount(0);
+    await expect(card).toHaveAttribute('data-dispatch-state', 'waiting', { timeout: 20_000 });
+
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    fix('rmagent', '1', name);
+    agentsMade.delete(name);
+    expect((await api('DELETE', `/api/tasks/${task.id}`)).status).toBeLessThan(300);
+    tasksMade.splice(tasksMade.indexOf(task.id), 1);
+  });
+
+  test("the chief's ask: its card in the redrawn log ends answered, and the running turn's asks are read again", async ({ page }) => {
+    test.setTimeout(120_000);
+    const tag = `catchup-${stamp}`;
+    await openChiefPage(page);
+    await sendOnPage(page, `ATTN-ASK-ME ${tag}`);
+    const row = pageLog(page).locator('[data-ask-card-row]').filter({ hasText: `Which week should the launch be (${tag})?` });
+    // At its call: the turn is stored, and no refetch of its own is owed.
+    await expect(row).toHaveCount(1, { timeout: 20_000 });
+    await expect(pageLog(page).locator('[data-chat-local]')).toHaveCount(0, { timeout: 20_000 });
+    await expect(pageLog(page).locator('[data-turn-asks] [data-ask-card-row]').filter({ hasText: tag })).toHaveCount(0, { timeout: 20_000 });
+    const card = row.locator('[data-ask-card-id]');
+    await expect(card).toHaveAttribute('data-ask-card', 'open');
+    const id = (await card.getAttribute('data-ask-card-id'))!;
+
+    const held = await holdLog(page);
+    // With no version to send, the refetch is answered whole, not "unchanged".
+    await page.evaluate(() => document.getElementById('chat-log')!.removeAttribute('data-chat-version'));
+    expect(await held.refetch(), 'rendered while the ask is open').toContain(`data-ask-card="open" data-ask-card-id="${id}"`);
+    const r = await page.request.post(`${origin}/asks/asks/${id}/answer`, {
+      form: { option: 'Next week' },
+      headers: { Origin: origin, 'HX-Request': 'true', 'X-Muster-Asks-Card': '1' },
+    });
+    expect(r.status(), 'answered away from this chat').toBeLessThan(300);
+    await expect(card, 'the card on the page hears it').toHaveAttribute('data-ask-card', 'answered', { timeout: 20_000 });
+
+    // From here the page hears of no other change to the asks (the answer's
+    // delivery to the chief is one): the redraw is all that can correct the card.
+    await page.evaluate(() => {
+      for (const kind of ['sse:attention_queue.changed', 'asks:changed']) window.addEventListener(kind, (e) => e.stopImmediatePropagation(), true);
+    });
+    let slotReads = 0;
+    page.on('request', (q) => { if (q.url().includes('part=turn-asks')) slotReads++; });
+    await card.evaluate((el) => el.setAttribute('data-e2e-old', ''));
+    held.release();
+    await expect(pageLog(page).locator('[data-e2e-old]'), 'the log was redrawn').toHaveCount(0);
+    await expect(card).toHaveAttribute('data-ask-card', 'answered', { timeout: 20_000 });
+    await expect.poll(() => slotReads, { timeout: 20_000, message: "the slot at the chat's end is read again" }).toBeGreaterThan(0);
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
   });
 });
 

@@ -116,7 +116,7 @@ func TestTheSlotsReadDrawsTheChiefsStampedAskOnly(t *testing.T) {
 // event the server broadcasts on every change of the asks (an invariant
 // guard: a rename on one side would leave the slot deaf).
 func TestTheSlotListensForTheEventTheServerSends(t *testing.T) {
-	if ui.AttentionChangedEvent != EventAttentionChanged || ui.TurnAsksTrigger != "sse:"+EventAttentionChanged+" from:body delay:50ms" {
+	if ui.AttentionChangedEvent != EventAttentionChanged || ui.TurnAsksTrigger != "sse:"+EventAttentionChanged+" from:body delay:50ms, muster:live-catch-up" {
 		t.Errorf("the slot hears %q, the server sends %q", ui.TurnAsksTrigger, EventAttentionChanged)
 	}
 }

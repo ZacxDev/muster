@@ -2,6 +2,7 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { Locator, Page } from '@playwright/test';
 import { test, expect } from '../lib/fixtures';
+import { createFakeRuntime } from '../lib/fakeruntime';
 import { signIn } from '../lib/signin';
 import { chiefAskTermConnectPort, chiefAskTermFakePort, chiefAskTermPort, versionTerm } from '../lib/env';
 import { mkchat } from '../lib/mirrorhost';
@@ -90,7 +91,7 @@ function reply(res: http.ServerResponse, id: string, text: string, tool?: { name
 
 test.beforeAll(async () => {
   test.setTimeout(180_000);
-  runtime = http.createServer((req, res) => {
+  runtime = createFakeRuntime((req, res) => {
     let body = '';
     req.on('data', (d) => (body += d));
     req.on('end', () => {
