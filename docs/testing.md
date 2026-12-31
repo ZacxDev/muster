@@ -240,19 +240,20 @@ findings were worth acting on, and that it was never red for a reason of its own
 
 ### Tests that cannot fail
 
-The mutation probe (`tests/mutprobe`) runs on every ready pull request that changes
-Go code. It makes one small mistake at a time in the changed lines (`==` for `!=`, a
-condition turned round, an error dropped, a call removed) and runs the tests of the
-package that reach it.
+The mutation probe (`tests/mutprobe`) runs on every ready pull request that changes a
+Go file other than a test. It makes one small mistake at a time in the changed lines
+(`==` for `!=`, a condition turned round, an error dropped, a call removed) and runs
+the tests of the package that reach it.
 
 | answer | what it means |
 |---|---|
-| caught | a test failed or panicked, and passes again without the mistake |
+| caught | a test failed or panicked, passed without the mistake, and failed with it again |
 | survived | the tests that reach it all passed: **read this one** |
 | did not compile | the compiler noticed |
 | timed out | the tests did not end |
 | no covering test | no test that was looked at got as far as that condition or statement |
 | baseline not green | the tests also fail without the mistake, so they say nothing |
+| not repeatable | a test failed with the mistake once, and not the next time |
 | run broke | something else went wrong, or a test skipped because of the mistake |
 
 It stops after 9 minutes or 150 mistakes and says how many it did not try, and how

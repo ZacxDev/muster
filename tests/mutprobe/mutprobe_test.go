@@ -121,6 +121,7 @@ func TestJudge(t *testing.T) {
 		want verdict
 	}{
 		{"\x16--- PASS: TestA (0.00s)\nPASS\n", nil, survived},
+		{"\x16--- PASS: TestB (0.00s)\n", nil, broke}, // and TestA?
 		{"testing: warning: no tests to run\nPASS\n", nil, broke},
 		{"\x16--- SKIP: TestA (0.00s)\nPASS\n", nil, broke},
 		{"\x16--- FAIL: TestA (0.00s)\nFAIL\n", exit, caught},
@@ -130,7 +131,7 @@ func TestJudge(t *testing.T) {
 		{"--- FAIL: only a test's own words\n", exit, broke},
 		{"", errors.New("no such file"), broke},
 	} {
-		if got := judge(c.out, c.err); got != c.want {
+		if got := judge(c.out, c.err, []string{"TestA"}); got != c.want {
 			t.Errorf("%q, %v: %s, want %s", c.out, c.err, got, c.want)
 		}
 	}
@@ -199,6 +200,14 @@ func Panics(a int) {
 }
 
 func AfterPanics(a int) bool { return a == 1 }
+
+func LeavesQuietly(done bool) {
+	if done {
+		os.Remove(os.Getenv("STORE") + "/four")
+	}
+}
+
+func NextToQuietly(a int) bool { return a == 1 }
 `,
 		"p/p_test.go": `package p
 
@@ -237,6 +246,16 @@ func TestThree(t *testing.T) {
 	}
 	AfterPanics(1)
 }
+
+// It clears away what it trips over.
+func TestFour(t *testing.T) {
+	if os.Remove(os.Getenv("STORE")+"/four") == nil {
+		t.Fatal("something was left behind")
+	}
+	put(t, "four")
+	NextToQuietly(1)
+	LeavesQuietly(true)
+}
 `,
 	})
 	store := t.TempDir()
@@ -244,7 +263,7 @@ func TestThree(t *testing.T) {
 	if err := os.WriteFile(reset, []byte("#!/bin/sh\nrm -f \"$STORE\"/one \"$STORE\"/two\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	o := options{root: root, base: base, budget: 4 * time.Minute, max: 4, workers: []string{"STORE=" + store}, reset: []string{reset}}
+	o := options{root: root, base: base, budget: 4 * time.Minute, max: 6, workers: []string{"STORE=" + store}, reset: []string{reset}}
 	rep, err := probe(o, os.Stderr)
 	if err != nil {
 		t.Fatal(err)
@@ -253,7 +272,8 @@ func TestThree(t *testing.T) {
 	for _, r := range rep.results {
 		got[r.fn] = r.verdict
 	}
-	want := map[string]verdict{"Leaves": survived, "NextToLeaves": baselineRed, "Panics": caught, "AfterPanics": survived}
+	want := map[string]verdict{"Leaves": survived, "NextToLeaves": baselineRed, "Panics": caught, "AfterPanics": survived,
+		"LeavesQuietly": survived, "NextToQuietly": flaky}
 	if !maps.Equal(got, want) {
 		t.Errorf("got %v, want %v", got, want)
 	}
@@ -269,6 +289,8 @@ func TestThree(t *testing.T) {
 func TestProbe(t *testing.T) {
 	root, base := module(t, map[string]string{
 		"p/p.go": `package p
+
+import "os"
 
 func Caught(a int) bool {
 	return a == 1
@@ -330,6 +352,12 @@ func SubSkips(a int) bool {
 	return a == 1
 }
 
+func Exits(a, b int) {
+	if a == 1 && b != 1 {
+		os.Exit(0)
+	}
+}
+
 func Post(n int) {
 	for i := 0; i != n; i++ {
 		return
@@ -373,6 +401,10 @@ func TestSkips(t *testing.T) {
 	}
 }
 
+func TestExits(t *testing.T) { Exits(2, 1) }
+
+func TestExitsToo(t *testing.T) { Exits(1, 1) }
+
 func TestSubSkips(t *testing.T) {
 	t.Run("part", func(t *testing.T) {
 		if !SubSkips(1) {
@@ -412,7 +444,7 @@ func TestForever(t *testing.T) {
 		"red/red_test.go": "package red\n\nimport \"testing\"\n\nfunc TestF(t *testing.T) { G(1) }\n",
 	})
 
-	rep, err := probe(options{root: root, base: base, budget: 4 * time.Minute, max: 20, workers: []string{"A=1", "A=2"}}, os.Stderr)
+	rep, err := probe(options{root: root, base: base, budget: 4 * time.Minute, max: 30, workers: []string{"A=1", "A=2"}}, os.Stderr)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -431,8 +463,9 @@ func TestForever(t *testing.T) {
 		"ElseIf":    {survived, noTest},
 		"Right":     {caught, caught, noTest},
 		"Case":      {survived, noTest},
-		"Skips":     {broke}, // its only test skips then, which is not a pass
-		"SubSkips":  {broke}, // passes, but the part that looked at it did not run
+		"Skips":     {broke},                            // its only test skips then, which is not a pass
+		"SubSkips":  {broke},                            // passes, but the part that looked at it did not run
+		"Exits":     {caught, survived, caught, noTest}, // ending early with a 0 is not passing
 		"Post":      {survived},
 	}
 	for fn, w := range want {
@@ -444,13 +477,13 @@ func TestForever(t *testing.T) {
 		t.Errorf("results for %v", got)
 	}
 	text := rep.markdown()
-	if want := "**18 small mistakes were possible there. 18 were tried in "; !strings.Contains(text, want) {
+	if want := "**22 small mistakes were possible there. 22 were tried in "; !strings.Contains(text, want) {
 		t.Errorf("the report does not say %q", want)
 	}
-	if want := "- `p/p.go:8` in `Survived`: `a > 1` with `<=` for `>` (ran 1 of the 1 tests that reach it: TestSurvived)\n"; !strings.Contains(text, want) {
+	if want := "- `p/p.go:10` in `Survived`: `a > 1` with `<=` for `>` (ran 1 of the 1 tests that reach it: TestSurvived)\n"; !strings.Contains(text, want) {
 		t.Errorf("the report does not list the survivor:\n%s", want)
 	}
-	if want := "::warning file=p/p.go,line=8,title="; strings.Count(rep.annotations(), "::warning") != 4 || !strings.Contains(rep.annotations(), want) {
+	if want := "::warning file=p/p.go,line=10,title="; strings.Count(rep.annotations(), "::warning") != 5 || !strings.Contains(rep.annotations(), want) {
 		t.Errorf("annotations:\n%s", rep.annotations())
 	}
 	if t.Failed() {
@@ -462,7 +495,7 @@ func TestForever(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := "2 were tried in "; !strings.Contains(rep.markdown(), want) || !strings.Contains(rep.markdown(), "and 16 were not** (16 over the limit of 2, 0 out of time)") {
+	if want := "2 were tried in "; !strings.Contains(rep.markdown(), want) || !strings.Contains(rep.markdown(), "and 20 were not** (20 over the limit of 2, 0 out of time)") {
 		t.Errorf("the report of a capped run:\n%s", rep.markdown())
 	}
 }

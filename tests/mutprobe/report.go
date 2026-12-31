@@ -50,6 +50,7 @@ func (r *report) markdown() string {
 		{noTest, "No test of the package was seen to reach these"},
 		{timedOut, "The tests did not finish with these (a loop that never ends, or a slow machine)"},
 		{baselineRed, "Not answered: the tests are not green to begin with"},
+		{flaky, "Not answered: a test failed once and not the next time"},
 		{broke, "Not answered: the run broke"},
 	} {
 		if r.count(s.v) == 0 {

@@ -44,12 +44,13 @@ const (
 	timedOut    verdict = "timed out"
 	noTest      verdict = "no covering test"
 	baselineRed verdict = "baseline not green"
+	flaky       verdict = "not repeatable"
 	broke       verdict = "run broke"
 	notTried    verdict = "not tried"
 )
 
 // verdicts is every answer, in the order of the report.
-var verdicts = []verdict{caught, survived, noCompile, timedOut, noTest, baselineRed, broke}
+var verdicts = []verdict{caught, survived, noCompile, timedOut, noTest, baselineRed, flaky, broke}
 
 // The most a mutation's tests may take when nothing is wrong, and how long a
 // batch of tests may take while it is found out what they reach.
@@ -432,8 +433,13 @@ func (p *prober) build(k *pkg, marks string) {
 func (p *prober) run(env string, k *pkg, bin string, tests []string, limit time.Duration) (output string, err error) {
 	ctx, cancel := context.WithTimeout(p.ctx, limit+10*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, bin, "-test.v=test2json", "-test.run", "^("+strings.Join(tests, "|")+")$",
-		"-test.timeout", limit.String())
+	// As `go test` does, a process that ends in the middle with a 0 is a panic.
+	args := []string{"-test.v=test2json", "-test.paniconexit0", "-test.run", "^(" + strings.Join(tests, "|") + ")$",
+		"-test.timeout", limit.String()}
+	if bin != k.marked {
+		args = append(args, "-test.failfast") // one failure says it all
+	}
+	cmd := exec.CommandContext(ctx, bin, args...)
 	cmd.Dir = filepath.Join(p.root, k.dir)
 	if env != "" {
 		cmd.Env = append(cmd.Environ(), env)
@@ -517,7 +523,7 @@ func (p *prober) attribute(k *pkg, touched []string, until time.Time) {
 			return
 		}
 		out, err := p.run(env, k, k.marked, chunks[i], min(left, chunkMax))
-		if judge(out, err) != survived {
+		if judge(out, err, chunks[i]) != survived {
 			p.clean(env)
 		}
 		mu.Lock()
@@ -586,7 +592,7 @@ func (p *prober) baseline(env string, k *pkg, tests []string) *green {
 	g.once.Do(func() {
 		start := time.Now()
 		out, err := p.run(env, k, k.plain, tests, 2*subsetMax)
-		g.ok, g.took, g.skips = judge(out, err) == survived, time.Since(start), skipped(out)
+		g.ok, g.took, g.skips = judge(out, err, tests) == survived, time.Since(start), skipped(out)
 		if !g.ok {
 			p.clean(env)
 		}
@@ -595,13 +601,19 @@ func (p *prober) baseline(env string, k *pkg, tests []string) *green {
 }
 
 // judge is what a run of tests over a mutation says. Only a test that failed, or
-// a panic, is caught: a run that ended badly for another reason is not.
-func judge(output string, err error) verdict {
+// a panic, is caught: a run that ended badly for another reason is not. And only a
+// run in which each of the tests came to an end survived.
+func judge(output string, err error, tests []string) verdict {
+	result := map[string]bool{}
+	for _, m := range ended.FindAllStringSubmatch(output, -1) {
+		result[m[2]] = true
+	}
+	silent := slices.ContainsFunc(tests, func(t string) bool { return !result[t] })
 	var exit *exec.ExitError
 	switch {
 	case strings.Contains(output, "panic: test timed out after"), errors.Is(err, context.DeadlineExceeded):
 		return timedOut
-	case err == nil && strings.Contains(output, "\x16--- PASS: "):
+	case err == nil && !silent && strings.Contains(output, "\x16--- PASS: "):
 		return survived
 	case err == nil:
 		return broke
@@ -666,17 +678,20 @@ func (p *prober) try(env string, k *pkg, m mutant) (r result) {
 		return r
 	}
 	out, err = p.run(env, k, bin, tests, 3*g.took+10*time.Second)
-	r.verdict = judge(out, err)
+	r.verdict = judge(out, err, tests)
 	switch r.verdict {
 	case caught:
 		// A mutation before this one may have left something behind that fails
-		// these tests, so they must still pass here and now without it.
+		// these tests, so they must still pass here and now without it. And they
+		// must fail again with it: a test may have cleared that away as it
+		// failed, or may fail now and then by itself.
 		again, err := p.run(env, k, k.plain, tests, 3*g.took+10*time.Second)
-		green := judge(again, err) == survived
-		if !green {
+		if judge(again, err, tests) != survived {
 			r.verdict, r.detail = baselineRed, "the same tests failed right after it with nothing mutated"
+		} else if again, err = p.run(env, k, bin, tests, 3*g.took+10*time.Second); judge(again, err, tests) != caught {
+			r.verdict, r.detail = flaky, "a test failed with it once, and none did the next time"
 		}
-		if !green || died(out) {
+		if r.verdict != caught || died(out) || died(again) {
 			p.clean(env)
 		}
 	case timedOut:
