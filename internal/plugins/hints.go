@@ -109,6 +109,13 @@ type Hints struct {
 	// ChiefJudges, on a message, is whether its owner lets the chief judge for
 	// its plugin (chief_judges.go): the preface then says so.
 	ChiefJudges bool
+	// Conversations, on a message whose plugin says what it replies to and who wrote it,
+	// is what is open in its channel (conversations.go): its block replaces the hint's and
+	// the candidates'.
+	Conversations *ConversationHint
+	// Straight is the messages that went straight to a session and that the chief is told
+	// of in this turn.
+	Straight []StraightRoute
 }
 
 // AuthorHeader begins the author block's preface.

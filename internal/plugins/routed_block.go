@@ -32,6 +32,8 @@ const (
 	RoutedByRule    = "muster, because it matches a routing rule your owner approved for this session"
 	RoutedByRedraft = "muster, because the plugin refused the reply you wrote to it"
 	RoutedByPR      = "muster, because this session created or pushed the pull request the message is about"
+	// RoutedByConversation: RouteViaConversation's.
+	RoutedByConversation = "muster, because it continues a conversation this session is in"
 	// RoutedBySession is who routed a request one of the owner's own mirrored
 	// sessions sent (internal/api session_route_tools.go): that session.
 	RoutedBySession = "another of your owner's own sessions"
@@ -41,12 +43,13 @@ const (
 type RoutedVia string
 
 const (
-	RoutedViaChief   RoutedVia = "chief"
-	RoutedViaOwner   RoutedVia = "owner"
-	RoutedViaThread  RoutedVia = "thread"
-	RoutedViaRule    RoutedVia = "rule"
-	RoutedViaRedraft RoutedVia = "redraft"
-	RoutedViaPR      RoutedVia = "pr"
+	RoutedViaChief        RoutedVia = "chief"
+	RoutedViaOwner        RoutedVia = "owner"
+	RoutedViaThread       RoutedVia = "thread"
+	RoutedViaRule         RoutedVia = "rule"
+	RoutedViaRedraft      RoutedVia = "redraft"
+	RoutedViaPR           RoutedVia = "pr"
+	RoutedViaConversation RoutedVia = "conversation"
 	// RoutedViaSession: a request another of the owner's sessions sent.
 	RoutedViaSession RoutedVia = "session"
 )
@@ -120,7 +123,7 @@ func ParseRoutedBlock(text string) (RoutedBlock, bool) {
 			by  string
 			via RoutedVia
 		}{{RoutedByChief, RoutedViaChief}, {RoutedByOwner, RoutedViaOwner}, {RoutedByThread, RoutedViaThread},
-			{RoutedByRule, RoutedViaRule}, {RoutedByRedraft, RoutedViaRedraft}, {RoutedByPR, RoutedViaPR}} {
+			{RoutedByRule, RoutedViaRule}, {RoutedByRedraft, RoutedViaRedraft}, {RoutedByPR, RoutedViaPR}, {RoutedByConversation, RoutedViaConversation}} {
 			if strings.HasPrefix(rest, v.by+": route_id ") {
 				out.Via = v.via
 				rest = strings.TrimPrefix(rest, v.by+": ")
@@ -203,7 +206,9 @@ func RoutedPasteSHA256(queued string) string {
 func RoutedReadSHA256(read string) string { return routedDigest(foldCR(read)) }
 
 // foldCR folds CRLF and lone CR to LF, as mirror.SanitizePaste pastes it.
-func foldCR(s string) string { return strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n") }
+func foldCR(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n")
+}
 
 // routedDigest is SHA-256, lower-case hex, of s with trailing white space
 // trimmed (a transcript may keep or drop the paste's final newline).

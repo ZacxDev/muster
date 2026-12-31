@@ -550,7 +550,8 @@ func (s *Server) retryablePluginMessages(ctx context.Context, owner int64) ([]pl
 // closed — settled by muster (settleClosedPRReview), else to the session that
 // authored the pull request it reviews (routeByPR), else — when that session's window is gone
 // and the gate allows it — to that session RESUMED (startMailResume, which
-// falls back to the chief itself), else by the first approved routing rule
+// falls back to the chief itself), else to the session whose conversation it
+// certainly continues (routeByConversation), else by the first approved routing rule
 // that matches it (applyRoutingRules: routing_rules.go says why it comes
 // last), or else to the owner's chief. A route is
 // made detached from the request, as the chief's delivery is: a client that
@@ -573,6 +574,7 @@ func (s *Server) dispatchPluginMessage(r *http.Request, p plugins.Plugin, m plug
 		{chiefusage.HandlerClosedPR, s.settleClosedPRReview},
 		{chiefusage.HandlerPRRoute, s.routeByPR},
 		{chiefusage.HandlerMailResume, s.startMailResume},
+		{chiefusage.HandlerConversation, s.routeByConversation},
 	} {
 		if path.take(ctx, p, m) {
 			s.recordHandling(ctx, p, m, path.handler, 0, 0)

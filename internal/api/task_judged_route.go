@@ -469,6 +469,7 @@ type routeCall struct {
 	MessageID int64  `json:"message_id"`
 	Subject   string `json:"subject"`
 	Why       string `json:"why"`
+	TakeBack  bool   `json:"take_back"`
 }
 
 // routeCallItem is the one task of chief's owner, or the one plugin message
@@ -516,6 +517,10 @@ func (s *Server) stepUpRouteCard(ctx context.Context, args string, card *attenti
 		if body := strings.TrimSpace(m.Body); body != "" {
 			card.Preview += "\n\n" + fence.Sanitize(fence.Cut(body, unroutedPreviewRunes))
 		}
+		if in.TakeBack {
+			card.Title, card.About = "Give this message to your chief instead of its session?", "Message"
+			return
+		}
 		about = "Message"
 	default:
 		return
@@ -544,9 +549,10 @@ func cleanJudgedWhy(raw string) string {
 // candidates is what the chief's turn for task event or message m lists: the
 // best few of the sessions it may judge between (judge), in rankFor's order —
 // for a message, only those that share something that says anything with it, so
-// that an ordinary notice lists nothing. The zero value when m is not the
-// chief's to judge.
-func (s *Server) candidates(ctx context.Context, chief agents.Agent, m plugins.Message, hinted []plugins.SessionHint) (c plugins.Candidates) {
+// that an ordinary notice lists nothing. in is the sessions in a conversation of
+// the message's channel, by key: they come first, whatever they share. The zero
+// value when m is not the chief's to judge.
+func (s *Server) candidates(ctx context.Context, chief agents.Agent, m plugins.Message, hinted []plugins.SessionHint, in []string) (c plugins.Candidates) {
 	if !routesOn(s.ext) {
 		return c
 	}
@@ -581,8 +587,11 @@ func (s *Server) candidates(ctx context.Context, chief agents.Agent, m plugins.M
 	}
 	fi, now := s.focusIndex(ctx), s.now()
 	c.Exact = j.exact
-	for _, r := range s.rankFor(ctx, it, j.sessions, fi, matched) {
-		if !c.Exact && (len(c.Sessions) == plugins.MaxCandidates || (!it.isTask() && !r.meaningful())) {
+	ranked := s.rankFor(ctx, it, j.sessions, fi, matched)
+	talks := func(r rankedSession) bool { return slices.Contains(in, r.session.SessionKey()) }
+	sort.SliceStable(ranked, func(i, k int) bool { return talks(ranked[i]) && !talks(ranked[k]) })
+	for _, r := range ranked {
+		if !c.Exact && !talks(r) && (len(c.Sessions) == plugins.MaxCandidates || (!it.isTask() && !r.meaningful())) {
 			c.More++
 			continue
 		}

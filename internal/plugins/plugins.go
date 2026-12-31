@@ -52,7 +52,7 @@ const (
 	MaxSubjectRunes  = 200
 	MaxExternalIDLen = 200
 	MaxLabelRunes    = 80
-	maxRequestBytes  = 6*MaxBodyBytes + 2*12*MaxSenderRunes + 12*MaxSubjectRunes + 6*MaxExternalIDLen + requestOverhead
+	maxRequestBytes  = 6*MaxBodyBytes + 2*12*MaxSenderRunes + 12*MaxSubjectRunes + 6*MaxExternalIDLen + requestOverhead + MaxMessageRefs*maxRefBytes
 	requestOverhead  = 1024
 	MaxPerHour       = 60
 	MaxQueued        = 200
@@ -74,7 +74,7 @@ const (
 // that way — so a valid 16 KiB body can arrive as 96 KiB. A 4-byte rune can arrive
 // as a 12-byte surrogate pair, which is the worst per RUNE (sender, sender_name and
 // subject are capped in runes); per BYTE it is the 6× above (body and external_id are capped
-// in bytes). requestOverhead (1 KiB) covers the keys, an escaped received_at and
+// in bytes). An entry of messages is at most maxRefBytes. requestOverhead (1 KiB) covers the keys, an escaped received_at and
 // ordinary indentation. A cap below this refuses a message the per-field caps
 // accept (audit round 1).
 const MaxRequestBytes = maxRequestBytes
@@ -319,6 +319,11 @@ type MessageIn struct {
 	// any other kind.
 	Person *EngagementPerson `json:"person,omitempty"`
 	Event  *EngagementEvent  `json:"event,omitempty"`
+	// Messages is what the plugin knows of each upstream message Body carries, in its
+	// order (migration 0277): what replies to what, and which agent wrote it. With it and
+	// Thread, muster can tell the channel's conversations apart (conversations.go).
+	// Optional: nil is a plugin that does not say, or said it wrongly (MessageRefs).
+	Messages MessageRefs `json:"messages,omitempty"`
 }
 
 // MessageClassStatus is the one MessageIn.Class: a status message, which

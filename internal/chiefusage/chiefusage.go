@@ -219,10 +219,13 @@ type ContextReader interface {
 // Handlers: who handled an inbound plugin message
 // (plugin_message_handling.handler).
 const (
-	HandlerFleetReport      = "fleet_report"
-	HandlerThread           = "thread"
-	HandlerClosedPR         = "closed_pr"
-	HandlerPRRoute          = "pr_route"
+	HandlerFleetReport = "fleet_report"
+	HandlerThread      = "thread"
+	HandlerClosedPR    = "closed_pr"
+	HandlerPRRoute     = "pr_route"
+	// HandlerConversation: it continues a conversation one session is in (internal/api
+	// conversation_routes.go).
+	HandlerConversation     = "conversation"
 	HandlerMailResume       = "mail_resume"
 	HandlerTaskEventMention = "task_event_mention"
 	// The task triage (internal/api task_triage.go): an assignment muster
@@ -240,7 +243,7 @@ const (
 
 // MusterHandlers are the handlers that are muster's own deterministic paths
 // (neither a rule nor the chief).
-var MusterHandlers = []string{HandlerFleetReport, HandlerThread, HandlerClosedPR, HandlerPRRoute, HandlerMailResume, HandlerTaskEventMention,
+var MusterHandlers = []string{HandlerFleetReport, HandlerThread, HandlerClosedPR, HandlerPRRoute, HandlerConversation, HandlerMailResume, HandlerTaskEventMention,
 	HandlerTaskForward, HandlerTaskRoute, HandlerTaskBoard, HandlerTaskClaimed}
 
 // Handling is who handled one inbound plugin message. RuleID is set exactly

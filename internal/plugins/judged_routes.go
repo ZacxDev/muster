@@ -161,7 +161,7 @@ func unjudgedMessage(ctx context.Context, tx pgx.Tx, messageID int64) error {
 const routeJudged = `EXISTS (SELECT 1 FROM ` + routedAudit + ` AND detail->>'judged_why' <> '')`
 
 // DeclineRoute ends the route routeID of a task, or of a message the chief
-// JUDGED to be the session's, still routed, as handed back by its session, with
+// JUDGED to be the session's or that went there by its conversation, still routed, as handed back by its session, with
 // why in the session's words: failed (RouteDeclinedError,
 // RouteMessageDeclinedError), the words kept as its reply, owing the hand-back
 // that puts a task in front of the owner (internal/api boardJudgedRoute) and
@@ -184,12 +184,12 @@ func (s *PGStore) DeclineRoute(ctx context.Context, routeID, why string) (Route,
 		if !cur.IsTask() {
 			judged := false
 			if cur.MessageID > 0 {
-				if err := tx.QueryRow(ctx, `SELECT `+routeJudged+` FROM session_routes r WHERE r.route_id = $1`, routeID).Scan(&judged); err != nil {
+				if err := tx.QueryRow(ctx, `SELECT r.by_conversation OR `+routeJudged+` FROM session_routes r WHERE r.route_id = $1`, routeID).Scan(&judged); err != nil {
 					return err
 				}
 			}
 			if !judged {
-				return invalid("only a task, or a message the chief judged to be this session's, can be handed back")
+				return invalid("only a task, or a message whose block says how, can be handed back")
 			}
 			declined, item, id = RouteMessageDeclinedError, "message_id", cur.MessageID
 		}

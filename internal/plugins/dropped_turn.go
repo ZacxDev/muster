@@ -55,11 +55,11 @@ func (s *PGStore) RecordAskedAbout(ctx context.Context, id, askID int64) error {
 // MessageOfTurn is the message agent agentID may be dealing with now, 0 for none: the one
 // being delivered to it or, for a chief on a machine (onHost), whose delivery is only the
 // paste, the last one delivered within the last half hour. Not a task event, whose turn it
-// then is.
+// then is, and not one that went straight to a session (straightOnly).
 func (s *PGStore) MessageOfTurn(ctx context.Context, agentID int64, onHost bool) (int64, error) {
 	var id int64
-	err := s.pool.QueryRow(ctx, `SELECT CASE WHEN task_id IS NULL THEN id ELSE 0 END FROM plugin_messages
-		WHERE agent_id = $1 AND (status = 'delivering' OR ($2 AND last_attempt_at > now() - interval '30 minutes'))
+	err := s.pool.QueryRow(ctx, `SELECT CASE WHEN task_id IS NULL THEN id ELSE 0 END FROM plugin_messages m
+		WHERE agent_id = $1 AND (status = 'delivering' OR ($2 AND last_attempt_at > now() - interval '30 minutes')) AND NOT `+straightOnly+`
 		ORDER BY last_attempt_at DESC LIMIT 1`, agentID, onHost).Scan(&id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return 0, nil

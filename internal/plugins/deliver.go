@@ -315,7 +315,8 @@ func (d *Deliverer) Deliver(parent context.Context, pluginID, messageID int64, c
 		// message is cut (and says so), never refused at every attempt.
 		limit = d.hostLimit
 	}
-	message := RenderMessageWithin(p, m, d.routing, d.hintsFor(ctx, fresh, m), Retry{Count: retries, HandedBack: back, Now: time.Now()}, d.ToolsFor(ctx, fresh), limit)
+	hints := d.hintsFor(ctx, fresh, m)
+	message := RenderMessageWithin(p, m, d.routing, hints, Retry{Count: retries, HandedBack: back, Now: time.Now()}, d.ToolsFor(ctx, fresh), limit)
 	pc := &agents.PartCollector{}
 	// What started this turn, for the chief's token telemetry (internal/chiefusage):
 	// this message — a task event, or an inbound message of p from its sender.
@@ -364,6 +365,11 @@ func (d *Deliverer) Deliver(parent context.Context, pluginID, messageID int64, c
 		d.log.Printf("plugins: message %d was sent (%s) but could NOT be recorded (settled=%v): %v",
 			messageID, outcome, ok, rerr)
 	}
+	if t, ok := d.store.(straightTeller); ok && len(hints.Straight) > 0 {
+		if err := t.StraightTold(bctx, hints.Straight); err != nil {
+			d.log.Printf("plugins: message %d: record what the chief was told went straight: %v (it is told again)", messageID, err)
+		}
+	}
 	// The row names the message it relays (chat_messages.plugin_message_id,
 	// migration 0096): what the agent page draws its collapsed relay row by.
 	_, _ = d.agents.AddChatMessage(bctx, agents.ChatMessage{AgentID: fresh.ID, SessionID: sess.ID, Role: "user", Content: message, PluginMessageID: messageID})
@@ -393,6 +399,17 @@ func (d *Deliverer) Handed(ctx context.Context, p Plugin, chief agents.Agent, m 
 	}
 	_, err = d.agents.AddChatMessage(ctx, agents.ChatMessage{AgentID: chief.ID, SessionID: sess.ID, Role: "user", PluginMessageID: m.ID,
 		Content: RenderMessage(p, m, d.routing, Hints{}, Retry{Now: time.Now()}, d.ToolsFor(ctx, chief)) + "\n\n" + note})
+	return err
+}
+
+// Note records note, muster's own words about something of p's, in chief's conversation:
+// what its owner reads there. A Claude Code chief's own program never reads it.
+func (d *Deliverer) Note(ctx context.Context, p Plugin, chief agents.Agent, note string) error {
+	sess, err := d.session(ctx, p, chief)
+	if err != nil {
+		return err
+	}
+	_, err = d.agents.AddChatMessage(ctx, agents.ChatMessage{AgentID: chief.ID, SessionID: sess.ID, Role: "user", Content: note})
 	return err
 }
 

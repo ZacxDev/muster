@@ -208,10 +208,11 @@ func routeToolDefFor(request bool) agents.ToolDef {
 			`the session you judge is already on that work, with why.`),
 		"why": strProp("Only with a subject you judged: one plain sentence on why that session is already on this " +
 			"work. Your owner and the session both read it."),
-		"heads_up": map[string]any{"type": "boolean", "description": "Only with message_id. true: hand the message over as a " +
-			"one-way heads-up although it can be answered — for a message that also asks your owner to decide something. The " +
-			"session gets the context, its answer comes back to you and never goes to the sender; raise the decision with " +
-			"your owner as well, and draft the reply once they have decided."},
+		"heads_up": map[string]any{"type": "boolean", "description": "Only with message_id. true: a one-way heads-up although the " +
+			"message can be answered, for one that also asks your owner to decide something. The session's answer comes back to " +
+			"you and never goes to the sender; raise the decision with your owner as well, and draft the reply once they have decided."},
+		"take_back": map[string]any{"type": "boolean", "description": "Only with message_id, of a message muster sent straight to a " +
+			"session: true gives it to you. To send it elsewhere, pass subject and why."},
 	}
 	what := "one of two things — pass exactly one of message_id and task_id: a plugin message delivered to you; or one " +
 		"of your owner's tasks. muster puts the STORED message or task into that session through its send queue, fenced as data. "
@@ -238,8 +239,7 @@ func routeToolDefFor(request bool) agents.ToolDef {
 			"your owner has allowlisted the sender (never from a session you judged), otherwise after your owner approves it — except a message that cannot be replied to (no_reply), " +
 			"or one you pass with heads_up: true: it goes as a one-way heads-up, and its answer comes back to you, never to the sender. A task's answer is added to the " +
 			"task as a comment. " + answer + "If the session does not answer within the deadline, it comes back to you. " +
-			"Refused for a session that cannot take it now (an offline or read-only host, a window that is gone or does not " +
-			"report the session's status, or does not send to that program), saying why. A message goes ONLY, and a task FIRST, to the one live session an exact " +
+			"Refused for a session that cannot take it now, saying why. A message goes ONLY, and a task FIRST, to the one live session an exact " +
 			"identifier names — a pull request or branch it names that the session created or pushed, or (a task) a " +
 			"session muster linked to it as working or creating it, or, naming none of those, the one live session on a " +
 			"repository it names as owner/name or its URL — never one chosen by words; with none or several, " +
@@ -325,7 +325,7 @@ func windowDispatch(h mirror.HostView, id string) int64 {
 
 // routeArgsRefusal is route_to_session's refusal of arguments that are not one of its
 // three shapes.
-const routeArgsRefusal = "arguments are {message_id, subject?, why?, heads_up?}, {task_id, subject?, why?} or {text, subject, owner_asked: true}: exactly one " +
+const routeArgsRefusal = "arguments are {message_id, subject?, why?, heads_up?}, {message_id, take_back: true}, {task_id, subject?, why?} or {text, subject, owner_asked: true}: exactly one " +
 	"of message_id, task_id and text, owner_asked: true only with text, and heads_up only with message_id"
 
 // maxRequestBytes bounds a request route's text: the chief's prompt cap
@@ -464,11 +464,12 @@ func (s *Server) toolRouteToSession(ctx context.Context, chief agents.Agent, arg
 		Subject    string  `json:"subject"`
 		Why        string  `json:"why"`
 		HeadsUp    bool    `json:"heads_up"`
+		TakeBack   bool    `json:"take_back"`
 	}
 	// Exactly one of message_id, task_id and text; owner_asked only (and always)
 	// with text; heads_up only with message_id.
 	if err := json.Unmarshal([]byte(orEmptyJSON(arguments)), &in); err != nil || in.MessageID < 0 || in.TaskID < 0 ||
-		(in.HeadsUp && in.MessageID == 0) {
+		(in.HeadsUp && in.MessageID == 0) || (in.TakeBack && (in.MessageID == 0 || in.HeadsUp || in.Subject != "")) {
 		return routeRefusal(RefusedBadArguments, routeArgsRefusal)
 	}
 	sources := 0
@@ -535,13 +536,24 @@ func (s *Server) toolRouteToSession(ctx context.Context, chief agents.Agent, arg
 		return routeRefusal(RefusedNoReply, "message_id "+strconv.FormatInt(it.msg.ID, 10)+
 			" is a task event: route its task instead, with task_id "+strconv.FormatInt(*it.msg.TaskID, 10))
 	}
+	if in.TakeBack {
+		return s.toolTakeBack(ctx, chief, it.msg)
+	}
 	origin, review := plugins.RouteOrigin{HeadsUp: in.HeadsUp}, false
+	var moving *plugins.Route // the straight route this one takes the place of
 	if !it.isRequest() {
 		// 🔴 ALREADY HANDLED FIRST: a message or task with an open route, or a
 		// message whose reply is on its way, is refused for that before any
 		// target is resolved, so nothing is put in front of the owner for it.
 		if b, ok := s.ext.Routes.(routeBlocker); ok {
-			if err := b.RouteBlocked(ctx, it.msg.ID, it.task.ID); err != nil {
+			err := b.RouteBlocked(ctx, it.msg.ID, it.task.ID)
+			if errors.Is(err, plugins.ErrAlreadyRouted) && !it.isTask() && in.Subject != "" {
+				// One that went straight to a session is the chief's to send elsewhere.
+				if r, ok := s.openStraight(ctx, it.msg.ID); ok && r.TargetKey != sub.Key {
+					moving, err = &r, nil
+				}
+			}
+			if err != nil {
 				if refused := routeHandledRefusal(err, it); refused != "" {
 					return refused
 				}
@@ -569,6 +581,9 @@ func (s *Server) toolRouteToSession(ctx context.Context, chief agents.Agent, arg
 		}
 		if judged {
 			// Checked above: sub is one of the sessions it may go to.
+		} else if moving != nil {
+			return routeRefusal(RefusedAlreadyRouted, "the message went straight to a session, and you may not choose another for it: "+
+				"route_to_session with message_id and take_back: true gives it to you")
 		} else if o, author, ok := s.chiefReviewOrigin(ctx, it); ok && (in.Subject == "" || sub == author) {
 			origin, review, sub = o, true, author
 		} else if sub, refused = s.exactRouteSubject(ctx, chief, it, in.Subject); refused != "" {
@@ -584,9 +599,22 @@ func (s *Server) toolRouteToSession(ctx context.Context, chief agents.Agent, arg
 			return out
 		}
 	}
+	if moving != nil {
+		// Its new session can take it now: judgedRoute checked.
+		if !s.takeBack(ctx, *moving) {
+			return routeHandledRefusal(plugins.ErrAlreadyRouted, it)
+		}
+		// The message is owed to the chief until the new route is made.
+		defer s.kickRouteSweep()
+	}
 	r, t, refused := s.routeItem(ctx, chief.ID, agentOwnerID(chief), it, sub, origin)
 	if refused != "" {
 		return refused
+	}
+	if moving != nil {
+		if _, _, _, err := s.ext.Routes.TakeHandBack(ctx, moving.RouteID); err != nil {
+			s.logger.Printf("routes: %s: clear its hand-back: %v (its message is %s's now)", moving.RouteID, err, r.RouteID)
+		}
 	}
 	if it.isRequest() {
 		return toolJSON(map[string]any{"route_id": r.RouteID, "state": string(r.State), "owner_message_id": it.req.owner.ID,
@@ -920,6 +948,8 @@ func (s *Server) injectRoute(ctx context.Context, r plugins.Route, p plugins.Plu
 	by := routedByChief
 	switch origin.Via {
 	case "":
+	case plugins.RouteViaConversation:
+		by = plugins.RoutedByConversation
 	case plugins.RouteViaThread:
 		by = routedByThread
 	case plugins.RouteViaPR:
@@ -947,6 +977,8 @@ func (s *Server) injectRoute(ctx context.Context, r plugins.Route, p plugins.Plu
 		text = renderRedraftMessage(r, p, item.msg, item.earlier, origin.Refusal, fence.NewNonce())
 	case origin.Judged != "":
 		text = renderJudgedMessage(r, p, item.msg, origin.Judged, fence.NewNonce())
+	case r.ByConversation:
+		text = renderConversationMessage(r, p, item.msg, origin.How, fence.NewNonce())
 	case r.ReviewTakesNoMail():
 		text = renderRoutedMessageNoted(by, r, p, item.msg, s.approvedPluginNote(ctx, p), fence.NewNonce())
 	default:
@@ -1053,6 +1085,18 @@ func renderRedraftMessage(r plugins.Route, p plugins.Plugin, m plugins.Message, 
 // the routedBy constants).
 func renderRoutedMessageBy(by string, r plugins.Route, p plugins.Plugin, m plugins.Message, nonce string) string {
 	return renderRoutedMessageNoted(by, r, p, m, "", nonce)
+}
+
+// renderConversationMessage is renderRoutedMessageBy for a message that went straight to
+// the session by its conversation: why it did, and how to hand it back.
+func renderConversationMessage(r plugins.Route, p plugins.Plugin, m plugins.Message, how plugins.PlacedHow, nonce string) string {
+	why := "It continues a conversation this session has"
+	if how == plugins.PlacedByReply {
+		why = "It replies to a message this session wrote"
+	}
+	return renderRoutedBlock(routedMessageHead(plugins.RoutedByConversation, r, p, m)+why+"; muster read that from who wrote what, not "+
+		"from its words. If it is not about this session's work, hand it back: route_reply with route_id "+r.RouteID+", decline: true and, "+
+		"as body, one plain sentence saying why. "+routedMessageRest(r), routedMessageLines(m), m.Body, nonce)
 }
 
 // renderRoutedMessageNoted is renderRoutedMessageBy with note, plugin p's
@@ -1591,8 +1635,9 @@ func (s *Server) relayRoute(ctx context.Context, r plugins.Route) (plugins.Route
 	if approve {
 		// 🔴 NEVER FROM A SESSION THE CHIEF JUDGED: a wrong guess would send one
 		// session's work to somebody outside, unread. Not known reads as judged.
-		if judged, err := s.messageWasJudged(ctx, r.MessageID); err != nil || judged {
-			approve, pendingWhy = false, "your chief chose the session, so your owner reads its answer first"
+		// And never from one a message's conversation chose: a mark in it can be copied.
+		if waits, why, err := s.answerWaits(ctx, r.MessageID); err != nil || waits {
+			approve, pendingWhy = false, why
 		}
 	}
 	chiefName := "chief"
@@ -2151,6 +2196,9 @@ func (s *Server) deliverRouteHandBack(ctx context.Context, r plugins.Route) {
 			return
 		}
 		reason += "; muster could not hand it back to the session that wrote it (" + why + ")"
+	}
+	if s.returnStraight(ctx, r, taken) {
+		return
 	}
 	s.logger.Printf("routes: %s: handing it back to the chief (%s)", r.RouteID, reason)
 	judged := false
