@@ -41,6 +41,7 @@ func TestOnlyTheViewDoorBindsASubject(t *testing.T) {
 		"internal/api/agents.go (*Server).runUserTurn → runEnteredTurn(nil)",
 		"internal/api/agent_send.go (*Server).startAgentTurn → runEnteredTurn(about)",
 		"internal/api/agent_send.go (*Server).handleAgentSend → startAgentTurn(nil)",
+		"internal/api/agent_wake.go (*Server).deliverOne → runEnteredTurn(nil)",
 		"internal/api/chief_nudge.go (*Server).sendNudgeTurn → startAgentTurn(nil)",
 		"internal/api/ext.go (*Server).UseExtensions → startAgentTurn(nil)",
 		// 🔴 THE ONE NON-NIL SUBJECT: resolved by viewChiefSubject from the hub.

@@ -205,6 +205,10 @@ type Extensions struct {
 	// agentoutcome.DefaultThresholds.
 	AgentWatchdog agentoutcome.Thresholds
 
+	// AgentSleep is how long an agent is idle before it sleeps
+	// (MUSTER_AGENT_SLEEP_AFTER, agent_sleep.go); the zero value is off.
+	AgentSleep AgentSleepAfter
+
 	// PublicURL is MUSTER_PUBLIC_URL, the externally reachable origin. Its host
 	// is one of the origins requireSameOrigin and the WebSockets accept
 	// (wsAllowedOrigins), for proxy setups that rewrite Host. "" accepts only

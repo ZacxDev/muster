@@ -66,7 +66,7 @@ func (f *slotsFixture) fill(t *testing.T) {
 func (f *slotsFixture) openNotices(t *testing.T) []int64 {
 	t.Helper()
 	rows, err := f.pool.Query(authz.System(context.Background()), `SELECT id FROM attention_asks
-		WHERE owner_id = $1 AND kind = 'notice' AND status = 'open' AND question LIKE 'Chief''s slots are full%' ORDER BY id`, f.owner)
+		WHERE owner_id = $1 AND kind = 'notice' AND status = 'open' AND question LIKE 'All your agents are busy%' ORDER BY id`, f.owner)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,6 +80,20 @@ func (f *slotsFixture) openNotices(t *testing.T) []int64 {
 		out = append(out, id)
 	}
 	return out
+}
+
+// raise files the owner's slots card listing every agent that holds a slot now,
+// as a full cap does, whatever the cap: these tests are about the card once it
+// is there. Its id.
+func (f *slotsFixture) raise(t *testing.T) int64 {
+	t.Helper()
+	b := f.srv.chiefBudgetNow(f.asOwner)
+	a, err := f.srv.ext.Attention.Create(f.asOwner, attention.New{Asker: attention.Asker{System: true, Label: chiefSlotsLabel},
+		Question: chiefSlotsQuestion(*b), Notice: true, ChiefSlots: true, ChiefSlotsAgents: recordedSlots(*b), Timeout: chiefSlotsTimeout})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a.ID
 }
 
 // stopFromCard posts a row's Stop as ctx's principal.
@@ -133,19 +147,18 @@ func TestALiveCapRefusalRaisesOneSlotsCard(t *testing.T) {
 		t.Fatalf("control: with the cap just filled (nothing refused) the queue holds slots cards %v", got)
 	}
 	first := f.call(f.chief, agentDispatchTool, map[string]any{"task_id": f.task(t, "refused one").ID})
-	if !strings.Contains(first, chiefDispatchLiveCap[:40]) {
-		t.Fatalf("at the cap a start answered %s; want the live cap's refusal", first)
+	if !startWaitsText(first) {
+		t.Fatalf("at the cap a start answered %s; want it to wait", first)
 	}
 	cards := f.openNotices(t)
 	if len(cards) != 1 {
 		t.Fatalf("after one refusal the queue holds %d open slots cards (%v), want 1", len(cards), cards)
 	}
 	var out struct {
-		Error     string `json:"error"`
-		SlotsCard int64  `json:"slots_card"`
+		SlotsCard int64 `json:"slots_card"`
 	}
-	if err := json.Unmarshal([]byte(first), &out); err != nil || out.SlotsCard != cards[0] || out.Error != chiefDispatchLiveCap {
-		t.Fatalf("the refusal %s does not name card %d with the live cap's sentence", first, cards[0])
+	if err := json.Unmarshal([]byte(first), &out); err != nil || out.SlotsCard != cards[0] {
+		t.Fatalf("the answer %s does not name card %d", first, cards[0])
 	}
 	second := f.call(f.chief, agentDispatchTool, map[string]any{"task_id": f.task(t, "refused two").ID})
 	if again := f.openNotices(t); len(again) != 1 || again[0] != cards[0] {
@@ -189,7 +202,7 @@ func TestTheSlotsCardListsTheOccupants(t *testing.T) {
 		t.Fatal("the owner's slots card draws no rows")
 	}
 	html := chiefSlotsCardHTML(v)
-	if !strings.Contains(html, "Chief&#39;s slots are full: "+capWords(0)+" live") {
+	if !strings.Contains(html, "All your agents are busy: "+capWords(0)+" working") {
 		t.Errorf("the card's headline is not the live count:\n%s", html)
 	}
 	rows := strings.Split(html, "<li ")[1:]
@@ -287,7 +300,7 @@ func TestAStopKeepsTheSlotsCardOpenAndMarksTheRow(t *testing.T) {
 			t.Errorf("row %d (agent %d, running) lost its Stop:\n%s", i, f.started[i].ID, row)
 		}
 	}
-	if !strings.Contains(html, "Chief&#39;s slots: "+capWords(1)+" live") {
+	if !strings.Contains(html, "Your agents: "+capWords(1)+" working") {
 		t.Errorf("the headline is not the live count after the Stop:\n%s", html)
 	}
 	if ns := f.slotsNotes(t); len(ns) != 1 || !strings.Contains(ns[0], "id "+strconv.FormatInt(victim.ID, 10)+") from the slots card") ||
@@ -311,13 +324,8 @@ func TestAStopKeepsTheSlotsCardOpenAndMarksTheRow(t *testing.T) {
 func TestTheSlotsCardClosesWhenTheLastListedAgentStops(t *testing.T) {
 	f := newSlotsFixture(t)
 	pair := []agents.Agent{f.dispatch(t, f.task(t, "pair one")), f.dispatch(t, f.task(t, "pair two"))}
-	var raised struct {
-		SlotsCard int64 `json:"slots_card"`
-	}
-	if err := json.Unmarshal([]byte(f.call(f.chief, chiefSlotsCardTool, map[string]any{})), &raised); err != nil || raised.SlotsCard <= 0 {
-		t.Fatalf("raise the card: %+v %v", raised, err)
-	}
-	id := raised.SlotsCard
+	raised := f.raise(t)
+	id := raised
 	// A start made after the card was raised holds a slot but is not on it.
 	late := f.dispatch(t, f.task(t, "not on the card"))
 	if rec := f.stopFromCard(f.asOwner, id, late.ID, chiefSlotsBackFeed); rec.Code != http.StatusConflict {
@@ -380,13 +388,8 @@ func TestDismissClosesTheSlotsCard(t *testing.T) {
 func TestALaterRefusalRefreshesTheOpenSlotsCard(t *testing.T) {
 	f := newSlotsFixture(t)
 	first := []agents.Agent{f.dispatch(t, f.task(t, "early one")), f.dispatch(t, f.task(t, "early two"))}
-	var raised struct {
-		SlotsCard int64 `json:"slots_card"`
-	}
-	if err := json.Unmarshal([]byte(f.call(f.chief, chiefSlotsCardTool, map[string]any{})), &raised); err != nil || raised.SlotsCard <= 0 {
-		t.Fatalf("raise the card: %+v %v", raised, err)
-	}
-	a, _ := f.srv.ext.Attention.Get(f.asOwner, raised.SlotsCard)
+	raised := f.raise(t)
+	a, _ := f.srv.ext.Attention.Get(f.asOwner, raised)
 	if want := []int64{first[0].ID, first[1].ID}; !slices.Equal(a.ChiefSlotsAgents, want) {
 		t.Fatalf("the raised card lists %v, want %v", a.ChiefSlotsAgents, want)
 	}
@@ -395,14 +398,14 @@ func TestALaterRefusalRefreshesTheOpenSlotsCard(t *testing.T) {
 		later = append(later, f.dispatch(t, f.task(t, "later "+strconv.Itoa(i))))
 	}
 	text := f.call(f.chief, agentDispatchTool, map[string]any{"task_id": f.task(t, "refused").ID})
-	if !strings.Contains(text, `"slots_card":`+strconv.FormatInt(raised.SlotsCard, 10)) {
-		t.Fatalf("the refusal %s does not name the open card %d", text, raised.SlotsCard)
+	if !strings.Contains(text, `"slots_card":`+strconv.FormatInt(raised, 10)) {
+		t.Fatalf("the refusal %s does not name the open card %d", text, raised)
 	}
 	var all []int64
 	for _, ag := range append(first, later...) {
 		all = append(all, ag.ID)
 	}
-	a, _ = f.srv.ext.Attention.Get(f.asOwner, raised.SlotsCard)
+	a, _ = f.srv.ext.Attention.Get(f.asOwner, raised)
 	if !slices.Equal(a.ChiefSlotsAgents, all) {
 		t.Fatalf("after the refusal the card lists %v, want %v", a.ChiefSlotsAgents, all)
 	}
@@ -531,13 +534,8 @@ func TestCompletingAListedAgentsTaskSettlesTheSlotsCard(t *testing.T) {
 	f := newSlotsFixture(t)
 	t1, t2 := f.task(t, "complete one"), f.task(t, "complete two")
 	pair := []agents.Agent{f.dispatch(t, t1), f.dispatch(t, t2)}
-	var raised struct {
-		SlotsCard int64 `json:"slots_card"`
-	}
-	if err := json.Unmarshal([]byte(f.call(f.chief, chiefSlotsCardTool, map[string]any{})), &raised); err != nil || raised.SlotsCard <= 0 {
-		t.Fatalf("raise the card: %+v %v", raised, err)
-	}
-	id := raised.SlotsCard
+	raised := f.raise(t)
+	id := raised
 	notesNow := func(want int) []string {
 		deadline := time.Now().Add(3 * time.Second)
 		for {
@@ -579,39 +577,27 @@ func TestCompletingAListedAgentsTaskSettlesTheSlotsCard(t *testing.T) {
 	}
 }
 
-// TestTheChiefSlotsToolRaisesTheCardAndStopsNothing: chief_slots_card with no
-// live slot raises nothing; with some it raises the card (once: a second call
-// reuses it), and it stops no agent, whatever it is passed.
+// TestTheChiefSlotsToolRaisesTheCardAndStopsNothing: chief_slots_card with
+// every slot working raises the card (once: a second call reuses it), and it
+// stops no agent, whatever it is passed. With room it raises nothing:
+// TestTheSlotsCardIsNotRaisedWithRoom.
 func TestTheChiefSlotsToolRaisesTheCardAndStopsNothing(t *testing.T) {
 	f := newSlotsFixture(t)
-	if text := f.call(f.chief, chiefSlotsCardTool, map[string]any{}); errorText(t, text) != chiefSlotsNoneHeld {
-		t.Fatalf("with no live slot the tool answered %s; want %q", text, chiefSlotsNoneHeld)
-	}
-	near := []agents.Agent{f.dispatch(t, f.task(t, "near one")), f.dispatch(t, f.task(t, "near two"))}
-	var first struct {
+	f.fill(t)
+	type answer struct {
 		SlotsCard int64 `json:"slots_card"`
 		Raised    bool  `json:"raised"`
-		Budget    struct {
-			Live int `json:"live"`
-		} `json:"budget"`
 	}
-	if err := json.Unmarshal([]byte(f.call(f.chief, chiefSlotsCardTool, map[string]any{"agent_id": near[0].ID})), &first); err != nil ||
-		first.SlotsCard <= 0 || !first.Raised || first.Budget.Live != 2 {
-		t.Fatalf("the tool's first answer: %+v %v; want a raised card with live 2", first, err)
-	}
-	a, err := f.srv.ext.Attention.Get(f.asOwner, first.SlotsCard)
-	if err != nil || !a.ChiefSlots || a.Kind != attention.KindNotice || !strings.HasPrefix(a.Question, "Chief's slots are nearly full: 2 of "+strconv.Itoa(plugins.MaxChiefLiveAgents)+" live") {
-		t.Fatalf("the raised card: %+v %v", a, err)
-	}
-	var second struct {
-		SlotsCard int64 `json:"slots_card"`
-		Raised    bool  `json:"raised"`
+	var first, second answer
+	if err := json.Unmarshal([]byte(f.call(f.chief, chiefSlotsCardTool, map[string]any{"agent_id": f.started[0].ID})), &first); err != nil ||
+		first.SlotsCard <= 0 || !first.Raised {
+		t.Fatalf("the tool's first answer: %+v %v; want a raised card", first, err)
 	}
 	if err := json.Unmarshal([]byte(f.call(f.chief, chiefSlotsCardTool, map[string]any{})), &second); err != nil ||
 		second.SlotsCard != first.SlotsCard || second.Raised {
 		t.Fatalf("the tool's second answer: %+v %v; want card %d reused", second, err, first.SlotsCard)
 	}
-	for _, ag := range near {
+	for _, ag := range f.started {
 		f.mustNotStop(t, ag.ID, "chief_slots_card")
 	}
 }

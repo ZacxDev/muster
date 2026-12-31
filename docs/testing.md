@@ -227,6 +227,67 @@ rows with text are drawn inside the visible terminal, not just present in the
 page (#623: a fixture printing only on row 1 of a window taller than the page
 gave a blank image, because the Terminal view holds such a view at its bottom).
 
+## The advisory checks
+
+Two checks report and never refuse: **nothing waits on them**, not the publish
+gate, a release or the [Lander](lander.md). They are new, and a check that is often
+wrong teaches people to look away. What they find is in the run's summary and as
+warnings, and leaves them green. Red means that the check itself could not do its
+work.
+
+One may join the publish gate when its last 50 runs show that nine in ten of its
+findings were worth acting on, and that it was never red for a reason of its own.
+
+### Tests that cannot fail
+
+The mutation probe (`tests/mutprobe`) runs on every ready pull request that changes a
+Go file other than a test. It makes one small mistake at a time in the changed lines
+(`==` for `!=`, a condition turned round, an error dropped, a call removed) and runs
+the tests of the package that reach it.
+
+| answer | what it means |
+|---|---|
+| caught | a test failed or panicked, passed without the mistake, and failed with it again |
+| survived | the tests that reach it all passed: **read this one** |
+| did not compile | the compiler noticed |
+| timed out | the tests did not end |
+| no covering test | no test that was looked at got as far as that condition or statement |
+| baseline not green | the tests also fail without the mistake, so they say nothing |
+| not repeatable | a test failed with the mistake once, and not the next time |
+| run broke | something else went wrong, or a test skipped because of the mistake |
+
+It stops after 9 minutes or 150 mistakes and says how many it did not try, and how
+many of each package's tests it looked at. It does not see tests in other packages,
+and some mistakes make no difference, so a line in the list is a question.
+
+### Changes that make something slower
+
+Ask for this one when a branch may have made something slower:
+
+```sh
+gh workflow run benchmarks.yml --ref <branch>
+```
+
+It runs a few benchmarks (`benches` in `tests/benchcmp/main.go`) at the merge base
+and at the head, in turn on one runner, 20 times each. A package whose program is
+the same on both sides is not run. Something is worse only if the two sets of runs
+hardly mix (fewer than one chance in two hundred) and the middle one moved by at
+least 10% in time, 1% in allocations or 5% in memory. Allocations are counted, not
+timed, so trust those more.
+
+Every run also compares a benchmark with itself, and with a copy that does a quarter
+more work. If it gets that wrong in the time, the runner was too busy and no time
+counts. If it gets it wrong in the allocations, the tool is broken and the job is red.
+
+## Random days
+
+Two tests play random days against a real database: the Lander's
+`TestTheQueueKeepsItsWordOnRandomDays`, and the send queue's
+`TestNothingIsSentTwiceOnRandomDays`, in which muster also stops at any point of a
+send. A day is all in its seed, and the seeds are fixed, so a run is the same every
+time. A failure of the send queue's prints the day and the command that plays it
+again.
+
 ## What green does not prove
 
 - **`nix build` tests only the packages each derivation installs.** That is

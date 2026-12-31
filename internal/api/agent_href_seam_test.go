@@ -324,6 +324,8 @@ var agentHrefCallLedger = map[string]int{
 	// askingAgentHref passes session 0 for an agent's own ask (bare, as
 	// before) and the conversation a chief nudge's ask is about for that one.
 	"AgentSessionHref ← internal/api/attention_push_target.go:Server.askingAgentHref": 1,
+	// Not a link: where Cancel on a waiting start lands, the chief's own page.
+	"AgentPath ← internal/ui/agent_actions.go:agentNoticesBody":                      1,
 	"AgentPath ← internal/api/push_task.go:Server.notifyAgentRunning":                 1,
 	"AgentPath ← internal/api/agent_outcome.go:Server.pushOutcome":                    1,
 	// notify_owner's default tap target for a dispatched agent: its BARE page,

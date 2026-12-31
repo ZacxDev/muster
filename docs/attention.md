@@ -555,15 +555,17 @@ when no window shows the session now.
 
 ### The chief's slots card
 
-When your chief's [live cap](chief.md) refuses a start, muster raises one
-notice of its own, **Chief's slots are full** (or *nearly full*, when the chief
-raised it itself with `chief_slots_card`). It lists the agents that held the
-chief's live slots when it was raised. For each one it shows, **as it is when
-the card is drawn**, its name (a link to its page), its task's number, status
-and title, when it was last active, and **Working now** while a turn of it
-runs. It shows the task's status and the agent's last activity, not its pull
-request. A start still in flight and a window on a host hold a slot too; they
-are shown without a Stop.
+When something waits for one of your chief's slots and every agent holding one
+is [really working](provisioner.md#sleeping-agents), muster raises one notice
+of its own, **All your agents are busy**. You have nothing to do: what waits
+goes ahead by itself. It is never raised while a slot is free, or while an idle
+agent could be put to sleep instead, and you are told **once** for as long as
+the slots stay taken: dismissed, it does not come back until a slot was free
+and all are taken again. It lists what waits, each with **Cancel**, and the agents that held the slots
+when it was raised. For each one it shows, **as it is when the card is drawn**,
+its name (a link to its page), its task's number, status and title, when it was
+last active, and **Working now** while a turn of it runs. A start still in
+flight and a window on a host hold a slot too; they are shown without a Stop.
 
 - **Stop** stops that agent through the agent page's own Stop (your session,
   and only on your own card: a team's card or another person's, even one you
@@ -579,14 +581,13 @@ are shown without a Stop.
   default session.
 - **One at a time.** At most one slots card is open for you
   (`attention_asks.chief_slots`, migration 0237, unique while open). A later
-  live-cap refusal refreshes it, adding the agents it does not list yet, and
-  sends no second notification.
-- **It closes** when you **Dismiss** it, or when none of the agents it lists is
-  still running (it is then on Done as dismissed). Untouched, it expires after
+  live-cap refusal refreshes it, adding the agents it does not list yet.
+- **It closes** by itself once there is room and nothing waits, when you
+  **Dismiss** it, or when none of the agents it lists is still running (it is
+  then on Done as dismissed). Untouched, it expires after
   a day.
-- Its notification is titled by the card (*Chief's slots are full*), and a tap
-  opens the card's own page. The chief only raises the card: its tools stop
-  nothing.
+- **It never sends a notification**, to a phone or a browser: there is nothing
+  for you to do. The chief only raises the card: its tools stop nothing.
 
 ### Stalled / waiting (session state)
 

@@ -795,23 +795,32 @@ on its card, and the refusal of a full lane names which cap is full and when
 it frees. On an officer's task the chief's `task_route_attention` offers a
 dispatch on the officer lane's budget, not its own.
 
-**When the live cap is full, you free a slot from one card.** The chief cannot
-stop an agent (Stop is yours, and `agent_destroy` is refused to it), so a
-start refused for the live cap raises the card **Chief's slots are full** on
-your [Asks](attention.md#the-chiefs-slots-card): every agent holding a slot,
-with its task's number and status, when it was last active and whether a turn
-of it is running now, each with a **Stop**. Stop stops the agent and does not
-delete it: it keeps its chat and its task and can be started again. Nothing
-stops without your tap. The card stays open while you work through it: a
-stopped agent's row reads **Stopped** and the others keep their Stop, and it
-closes when you dismiss it or when none of the agents it lists is running.
-There is one such card at a time (a later refusal adds its new occupants to it,
-with no second notification); the refusal names it to the chief
-(`slots_card`), and the chief can raise it on purpose with `chief_slots_card`
-when its budget is nearly full. Each listed agent that is stopped (from the
-card, its page, by its task completing, from its auto-start ask) or deleted is
-noted to the chief in its default session; and every answer carries the
-budget, so the chief retries when that shows a free slot.
+**You do not manage the slots.** Idle agents
+[go to sleep](provisioner.md#sleeping-agents) and free theirs. When a start
+finds every slot taken, muster puts the longest-idle agent to sleep and the
+start goes ahead. Only when every agent is really working does the start
+**wait**: it is kept, and made by itself as soon as one of them finishes, with
+every check made again. Your say-so is the one you gave: the message you typed
+when you asked for it, for that start only, unless you have signed out
+everywhere since. It never releases a task the chief filed gated: that start
+does not wait, and takes your word again. A start that waited 4 hours since it
+was last asked for is dropped. The chief is told in its chat either way.
+
+What waits is on your chief's page and on the card below, each with **Cancel**.
+Or tell your chief you no longer want it: it takes back a start of its own with
+`chief_slots_card {"withdraw": {"task_id": …}}` (or `request_key`).
+
+While something waits, one card on your
+[Asks](attention.md#the-chiefs-slots-card) says so, once: **All your agents are
+busy**. It asks nothing of you. If you want room now, each agent on it has a
+**Stop**, which keeps its chat and its task. The card goes away by itself. The
+chief cannot stop an agent, and `chief_slots_card` answers it with what is free
+instead of showing you a card.
+
+Starts from the other doors (a mirrored session's `dispatch_request` and
+`dispatch_approve`, a task's **Start an agent**, a succession, an update) make
+room the same way, but do not wait: they say every agent is working, and to try
+again. So does a start in the [officer lane](officers-builtin.md#the-officer-lane-its-own-caps).
 
 A claude-code agent runs on an account from your Claude account pool and has
 no per-agent model; `model` is taken only by `pod/gateway`, and it is

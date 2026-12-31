@@ -59,6 +59,7 @@ var backgroundLoops = map[string]string{
 	"a.srv.RunLander":                noOwner, // the operator (user 1), whose repository it lands on; never a team
 	"a.srv.RunClaimSweep":            rowOwners,
 	"a.srv.RunAgentWatchdog":         rowOwners,
+	"a.srv.RunAgentSleep":            rowOwners, // each agent row's owner (reapPrincipal, attentionPrincipal)
 	"a.ccUsage.Run":                  noOwner,
 	"a.errorLog.Run":                 noOwner, // the error log's writer: error_events is the install's, written as System
 	"a.errorReporter.Run":            noOwner, // opt-in error reports: reads error_events as System, posts to the intake

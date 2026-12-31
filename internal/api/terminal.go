@@ -143,7 +143,8 @@ func (s *Server) handleAgentTerminalPage(w http.ResponseWriter, r *http.Request)
 	switch {
 	case s.ext.Gateway == nil:
 		c.Disabled = "This build has no agent gateway wired, so a message cannot be delivered."
-	case !agentCanBeSent(s.liveStatus(r.Context(), a)):
+	case !a.AwaitsWake() && !agentCanBeSent(s.liveStatus(r.Context(), a)):
+		// (One that sleeps takes the message, and wakes for it.)
 		c.Disabled = AgentNotRunningNotice
 	}
 	v.Composer = &c
@@ -273,6 +274,11 @@ func (s *Server) handleAgentTerminalWS(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// A sleeping agent has nothing to attach to: said while a status can say it.
+	if a.AsleepAt != nil {
+		s.writeJSON(w, http.StatusConflict, map[string]any{"error": AgentAsleepTerminal})
+		return
+	}
 	readOnly := q.Get("mode") != terminalModeInteractive
 	initial, hasInitial := terminalSize(q.Get("cols"), q.Get("rows"))
 
@@ -301,6 +307,13 @@ func (s *Server) handleAgentTerminalWS(w http.ResponseWriter, r *http.Request) {
 	// HERE, not in bridgeTerminal: its stop forgets the stalled note, which
 	// this handler reads to classify the end.
 	defer socketHeartbeat(ctx, s.logger, c)()
+	// 🔴 AN OPEN TERMINAL KEEPS ITS AGENT AWAKE (agent_sleep.go), from before it
+	// attaches.
+	if !s.holdTerminal(ctx, a) {
+		_ = c.Close(websocket.StatusPolicyViolation, AgentAsleepTerminal)
+		return
+	}
+	defer s.keepTerminalHeld(ctx, a)()
 	// 🔴 LIVE KEYS END WITH THE STEP-UP WINDOW (withStepUpLapse): an
 	// interactive attach is ended the moment its sign-in stops being fresh, and
 	// the page attaches again to watch. (Sign out everywhere and a disable end
@@ -327,6 +340,43 @@ func (s *Server) handleAgentTerminalWS(w http.ResponseWriter, r *http.Request) {
 				&firstWriter{w: stdout, first: func() { telemetry.OpenDone(r, telemetry.ReasonOK) }}, resize)
 		})
 	s.logger.Printf("agents: terminal %s detached: %v", a.Name, errOrNone(err))
+}
+
+// AgentAsleepTerminal answers a terminal opened on a sleeping agent.
+const AgentAsleepTerminal = "This agent is asleep, so it has no terminal. It wakes when you message it."
+
+// holdTerminal marks a terminal open on a now; false when a sleeps. A mark that
+// cannot be written lets the terminal open: the sleep's own check asks the pod.
+func (s *Server) holdTerminal(ctx context.Context, a agents.Agent) bool {
+	st := s.sleepStore()
+	if st == nil {
+		return true
+	}
+	ok, err := st.TouchTerminal(s.reapPrincipal(context.WithoutCancel(ctx), a.OwnerID), a.ID)
+	if err != nil {
+		s.logger.Printf("agents: terminal %s: mark it open: %v", a.Name, err)
+		return true
+	}
+	return ok
+}
+
+// keepTerminalHeld marks a's terminal open again and again until stop is
+// called or ctx ends.
+func (s *Server) keepTerminalHeld(ctx context.Context, a agents.Agent) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	safeGo(s.logger, "terminal hold", func() {
+		t := time.NewTicker(agents.TerminalHeld / 4)
+		defer t.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+				s.holdTerminal(ctx, a)
+			}
+		}
+	})
+	return cancel
 }
 
 // EndTerminals ends every live agent terminal, refuses new ones, and waits up

@@ -264,6 +264,31 @@ type Agent struct {
 	// DispatchedBy is the chief agent that started this one (agent_dispatch);
 	// nil for every other start.
 	DispatchedBy *int64 `json:"-"`
+
+	// --- sleep (migration 0274, sleep.go) ---
+	//
+	// AsleepAt is when muster put the agent to sleep (nil: awake, or stopped by
+	// a person); MessageAt and TerminalAt the last message handed to it and the
+	// last heartbeat of an open terminal; WakeWantedAt when something asked for
+	// it to be started again, WakeTriedAt and WakeTries that wake's attempts,
+	// WakeFailedAt when the last one was given up. AwakeToldAt: its chief was
+	// told that only a leftover process keeps it awake; UnkeptToldAt: that files
+	// which cannot be kept do. KeepFails: how many times in a row its container
+	// gave no answer about them, last at KeepTriedAt.
+	AsleepAt     *time.Time `json:"-"`
+	MessageAt    *time.Time `json:"-"`
+	TerminalAt   *time.Time `json:"-"`
+	WakeWantedAt *time.Time `json:"-"`
+	WakeTriedAt  *time.Time `json:"-"`
+	WakeTries    int        `json:"-"`
+	WakeFailedAt *time.Time `json:"-"`
+	AwakeToldAt  *time.Time `json:"-"`
+	UnkeptToldAt *time.Time `json:"-"`
+	KeepFails    int        `json:"-"`
+	KeepTriedAt  *time.Time `json:"-"`
+	// KeptAt: a sleep may have kept its files; its next start, whoever makes it,
+	// puts them back.
+	KeptAt *time.Time `json:"-"`
 }
 
 // ChatMessage is one persisted web-chat message in an agent's transcript.

@@ -142,6 +142,12 @@
           # and the CLI compiles `internal/agentspec` through `internal/api` (see
           # the `.sh` note above).
           || rel == "internal/agentspec/autosave.sh"
+          # 🔴 THREE FILES, NOT A SUFFIX: `internal/podstate/keep.go` embeds them
+          # (what a sleeping agent's files are kept and put back with), and the
+          # CLI compiles `internal/podstate` through `internal/api`.
+          || rel == "internal/podstate/common.pl"
+          || rel == "internal/podstate/keep.pl"
+          || rel == "internal/podstate/restore.pl"
           # 🔴 ONE FILE, NOT A SUFFIX: `cmd/muster/doctor.go` embeds the spoken
           # sample `muster doctor` sends through /transcribe. Without this row
           # `nix build .#muster-cli` dies with `pattern doctor_sample.wav: no

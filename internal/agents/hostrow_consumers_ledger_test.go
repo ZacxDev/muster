@@ -46,6 +46,8 @@ var hostRowConsumers = map[string]string{
 	"internal/agentkickoff/agentkickoff.go:Tick":            "skips: delivers first turns through the gateway and errors stuck rows",
 	"internal/agentstatus/agentstatus.go:Tick":              "skips: polls the provisioner for provisioning rows",
 	"internal/api/agent_watchdog.go:AgentWatchdogPass":      "skips: marks stuck agents and pushes about them",
+	"internal/api/agent_sleep.go:startSleepPass":            "skips: stops idle agents (ProvisionedOnly)",
+	"internal/api/agent_sleep.go:idleHolders":               "skips: the idle agents holding a slot (ProvisionedOnly)",
 	"internal/api/consumer_usage.go:consumerUsageInstances": "skips: reads Claude usage from pods",
 	"internal/api/chief_nudge.go:stallFacts":                "skips: nudges stalled agents",
 	"internal/api/focus.go:Candidates":                      "skips: spends a model describing each agent",

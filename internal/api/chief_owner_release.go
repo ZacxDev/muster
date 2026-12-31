@@ -558,12 +558,22 @@ func (s *Server) ownerTurnFor(ctx context.Context, chief agents.Agent) (agents.C
 // by the owner on a fresh sign-in (chief_say_so.go, the chain): the owner's
 // typed message the chain rests on is the say-so returned.
 func (s *Server) dispatchTurnFor(ctx context.Context, chief agents.Agent) (saySo, string) {
+	// A start that waited for a slot carries the say-so it was asked with
+	// (agent_start_queue.go): no turn of the owner's is in flight any more.
+	if so, carried, why := s.carriedSaySo(ctx, chief); carried {
+		return so, why
+	}
 	return s.ownerSaySo(ctx, chief)
 }
 
 // verifyGateRelease is agent_dispatch's owner_asked check on open gated task n:
 // the release to apply after the start, or the refusal.
 func (s *Server) verifyGateRelease(ctx context.Context, chief agents.Agent, n notes.Note) (*gateRelease, string) {
+	// A start that waited for a slot releases no gate: that takes the owner's
+	// word in the turn it is given (agent_start_queue.go).
+	if startRetryOf(ctx) != nil {
+		return nil, chiefReleaseNoOwnerTurn
+	}
 	gates, why := s.chiefsGate(ctx, n)
 	if why != "" {
 		return nil, why

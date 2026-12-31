@@ -71,7 +71,6 @@ var notOfficerRouted = map[string]string{
 	"connectors.go Server.connectorRequestsWithdraw -> withdrawSettled":   "a withdrawal (resolved), never a new notification",
 	"plugin_pairing.go Server.pairSettled -> withdrawSettled":             "a withdrawal (resolved), never a new notification",
 	"push_order.go Server.goNotifyOrdered -> goNotify":                    "a wrapper: its callers are on this ledger",
-	"chief_slots_card.go Server.raiseChiefSlotsCard -> attentionNotify":   "the owner's slots card, raised by a chief start refused for the live cap or by the chief's chief_slots_card: at most one open card per owner (migration 0237), so one push per card; no officer's push path reaches it",
 	"push_order.go Server.withdrawSettled -> goNotifyOrdered":             "a withdrawal (resolved), and its re-send: never a new notification",
 	"attention.go Server.attentionNotify -> goNotify":                     "a wrapper: its callers are on this ledger",
 	"content_policies.go Server.notifyContentAutoApproved -> goNotify":    "the owner's FYI for a set their own enabled policy approved: reached only from the agent door (an agent's own token, bound to a task an officer handed off and the owner approved starting; an officer's own instance is refused), once per approved set, bounded by the policy's max_sets_per_day; no officer tool reaches it",

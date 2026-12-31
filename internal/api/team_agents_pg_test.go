@@ -217,7 +217,7 @@ func (tw *teamAgentWalk) path(r string) (method, path string) {
 var (
 	teamChatRoutes = []string{"GET /agents/{name}/ws", "POST /agents/{name}/send", "POST /agents/sessions/{sid}/read"}
 	// teamManageRoutes: a manager's only (slice 4.5), run as the team.
-	teamManageRoutes = []string{"POST /agents/{id}/start", "POST /agents/{id}/stop", "DELETE /agents/{id}", "POST /agents/{id}/credentials/rotate"}
+	teamManageRoutes = []string{"POST /agents/{id}/start", "POST /agents/{id}/stop", "POST /agents/{id}/wake", "DELETE /agents/{id}", "POST /agents/{id}/credentials/rotate"}
 	// teamTerminalRoutes: an operator or above with a FRESH sign-in (slice
 	// 4.7). The walk's sessions are fresh, so A and B pass the gate.
 	teamTerminalRoutes = []string{"GET /agents/{name}/terminal/ws"}
