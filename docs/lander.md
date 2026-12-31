@@ -314,15 +314,15 @@ lists for that.
 **The core** (`gate_paths`) needs both reviewers, its tests, **and your yes** on the page,
 for that commit alone. For muster's own repository it is the workflows and their scripts,
 the browser suite's judge and what it counts as a test, the leak scanner, the script that
-decides which Go tests run where, and the Lander's own code. Of one month of muster's
-changes, 7.2% (25 of 346) touched it.
+decides which Go tests run where, the judge of what they answered, and the Lander's own code. Of one month of muster's
+changes, 7.5% (26 of 346) touched it.
 
 **Watched** (`watched_paths`) is everything else CI runs or reads to decide: the other
 check scripts, the `Makefile`, `flake.nix`, lock files, the browser suite's settings and
 helpers. Nobody asks you. Such a change lands by itself, never together with others, and
 both reviewers are told which of its files are checks and that they must block one that is
 weakened, skipped, narrowed or removed without a reason they can confirm. That was
-another 21.1% (73 of 346).
+another 20.8% (72 of 346).
 
 A test (`TestTheGateFilesAreWhatCIRuns`) follows the workflow through every script it runs
 and wants each in one list or the other, so a new check cannot be left out unnoticed. For

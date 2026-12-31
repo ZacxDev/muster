@@ -91,7 +91,7 @@ var DefaultCorePaths = []string{
 var DefaultGatePaths = []string{
 	".github/workflows/", ".github/scripts/",
 	"e2e/verdict*.mjs", "e2e/legs.mjs", "e2e/spec-files.mjs", "e2e/pick-legs*.mjs",
-	"tests/leakscan*", "tests/goshard*",
+	"tests/leakscan*", "tests/goshard*", "tests/verdict*.py",
 	"internal/lander/", "internal/landreview/", "internal/landverdict/", "internal/officership/github_lander*.go", "internal/api/lander*.go",
 	"internal/cmd/server/lander*.go", "cmd/muster/lander*.go", "internal/db/migrations/*_lander.sql",
 	"internal/modulegate/ci_lander_test.go", "internal/modulegate/ci_gate_paths_test.go",

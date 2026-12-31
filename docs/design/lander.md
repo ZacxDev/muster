@@ -163,11 +163,11 @@ Lander's branches, so a runner that never arrives cannot hold a landing.
 
 **Changes to the checks.** CI runs a batch as the batch changes it, so its green says
 little about a change to what decides green. The **core** (`gate_paths`: the workflows and
-their scripts, the browser suite's judge, the leak scanner, the Go test sharder, the
+their scripts, the browser suite's judge, the leak scanner, the Go test sharder and judge, the
 Lander itself) also needs the owner's yes. Everything else CI runs or reads to decide is
 **watched** (`watched_paths`): no question, but it lands alone, and the claim names those
 files to both reviewers, who must block a check that is weakened, skipped, narrowed or
-removed without a reason. On one month of this repository that is 7.2% and another 21.1%
+removed without a reason. On one month of this repository that is 7.5% and another 20.8%
 of changes. The first is short because a question asked too often is not read.
 `TestTheGateFilesAreWhatCIRuns` follows the workflow and wants every such file in one
 list or the other. What counts as a browser test, and that a run needs its database, have

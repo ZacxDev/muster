@@ -409,10 +409,10 @@ func TestAChangeToTheChecksNeedsItsOwner(t *testing.T) {
 // TestTheCoreAndTheWatched: what asks the owner, what only lands alone.
 func TestTheCoreAndTheWatched(t *testing.T) {
 	for f, want := range map[string]string{
-		".github/workflows/ci.yml": "core", ".github/scripts/x.sh": "core", "tests/leakscan_denylist.txt": "core", "tests/goshard.py": "core",
+		".github/workflows/ci.yml": "core", ".github/scripts/x.sh": "core", "tests/leakscan_denylist.txt": "core", "tests/goshard.py": "core", "tests/verdict.py": "core", "tests/verdict_test.py": "core",
 		"e2e/verdict.mjs": "core", "e2e/legs.mjs": "core", "e2e/spec-files.mjs": "core", "internal/lander/gate.go": "core", "internal/landreview/shown.go": "core",
 		"internal/api/lander_page.go": "core", "cmd/muster/lander.go": "core", "internal/db/migrations/0273_lander.sql": "core",
-		"tests/verdict.py": "watched", "tests/chart/x.py": "watched", "Makefile": "watched", "flake.nix": "watched", "e2e/lib/env.ts": "watched", "e2e/legs.json": "watched",
+		"tests/gomtime.py": "watched", "tests/chart/x.py": "watched", "Makefile": "watched", "flake.nix": "watched", "e2e/lib/env.ts": "watched", "e2e/legs.json": "watched",
 		"e2e/package-lock.json": "watched", "scripts/stamp-compose-version.sh": "watched", ".github/deadcode-ledger.txt": "watched",
 		"e2e/tests/cls.spec.ts": "", "internal/api/server.go": "", "internal/api/server_test.go": "", "docs/lander.md": "",
 	} {
@@ -436,14 +436,14 @@ func TestAWatchedChangeLandsAloneAndAsksNobody(t *testing.T) {
 	w := newWorld(t, lander.ModeOn)
 	w.eng.Cfg.GatePaths, w.eng.Cfg.WatchedPaths = lander.DefaultGatePaths, lander.DefaultWatchedPaths
 	w.gh.open(1)
-	w.gh.files[1] = append(w.gh.files[1], officership.File{Path: "tests/verdict.py", Status: "modified", Patch: "+x"})
+	w.gh.files[1] = append(w.gh.files[1], officership.File{Path: "tests/gomtime.py", Status: "modified", Patch: "+x"})
 	w.gh.open(2)
 	w.ask(1)
 	w.ask(2)
 	w.tick()
 	for _, v := range lander.Vendors {
 		c, ok, err := w.pg.ClaimReview(w.ctx, v, w.now)
-		if err != nil || !ok || !slices.Equal(c.Checks, []string{"tests/verdict.py"}) {
+		if err != nil || !ok || !slices.Equal(c.Checks, []string{"tests/gomtime.py"}) {
 			t.Fatalf("%s is handed %+v, %v, %v", v, c, ok, err)
 		}
 		if err := w.pg.FinishReview(w.ctx, c.ID, c.Lease, lander.Answer{Verdict: approve()}, w.now); err != nil {
