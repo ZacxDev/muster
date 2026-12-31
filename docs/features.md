@@ -83,7 +83,7 @@ docker compose logs muster | grep -E 'dictation:|file attachments:|web push:'
 | [Previews](#previews) | an agent's dev server on a host, served to you | **the preview gateway you run**, a wildcard zone, plugin viewers | off | [a guide](guides/previews.md) |
 | [Approval router](#approval-router) | transcript links, router notifications, agent permission cards | **an external permission router you run** | off (standalone) | 3 lines |
 | [Officers](#officers) | standing agents with a job and a queue (HQ or muster's own) | pods: **Kubernetes**; in the Compose stack: [host sessions](officers-builtin.md#officers-in-the-compose-stack-host-sessions) | off | [officers-builtin.md](officers-builtin.md) |
-| [Lander](#lander) | a merge queue that alone changes your main branch, with two independent reviewers | a GitHub App of its own; a machine signed in to Claude and Codex | off | [a guide](lander.md#setting-it-up) |
+| [Lander](#lander) | a merge queue that alone changes your main branch, with two independent reviewers | a GitHub App of its own; a machine signed in to Claude and Codex, or to two Claude subscriptions | off | [a guide](lander.md#setting-it-up) |
 
 ## Core
 
@@ -1307,14 +1307,15 @@ picks one) or by `runtime` in a `MUSTER_OFFICERS` entry:
 ### Lander
 
 A merge queue that is the only thing allowed to change one repository's main
-branch: two reviewers on two vendors who do not know whose change it is, up to
+branch: two reviewers, on two vendors unless you choose two Claudes, who do not know whose change it is, up to
 three changes tested as one tree, main moved to exactly the tested commit, and a
 weekly scoreboard ([lander.md](lander.md)).
 
 - **Needs:** a GitHub App of its own on a public repository, the database,
   [pages](#pages) for the scoreboard, and a Linux machine with the
   [mirror](#mirror), bubblewrap, and Claude Code and Codex signed in with a
-  subscription.
+  subscription (or Claude Code with two:
+  [what you lose](lander.md#two-claudes-instead-of-claude-and-codex)).
 - **Turn it on:** `MUSTER_LANDER`, `MUSTER_LANDER_APP_KEY` and
   `MUSTER_LANDER_REVIEW_KEY` ([configuration.md](configuration.md#muster-server-the-lander)).
   It starts by practising; you start it on Account → Landing changes.
