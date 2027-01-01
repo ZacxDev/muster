@@ -159,6 +159,47 @@ test('a press that begins as its button is moved there is not taken', async ({ p
   expect(await page.evaluate(() => (window as any).sent), 'CONTROL: the same press later is taken').toBe(1);
 });
 
+test('on a page that changes all the time the second press is taken', async ({ page }) => {
+  // Ten changes a second, each of which moves the button, and answers that take
+  // longer than that.
+  await page.addInitScript(() => {
+    const w = window as any, ES = window.EventSource, real = window.fetch;
+    w.sent = w.draws = w.taps = 0;
+    const Wrapped = function (url: string) { return (w.stream = new ES(url)); } as unknown as typeof EventSource;
+    Wrapped.prototype = ES.prototype;
+    window.EventSource = Wrapped;
+    window.fetch = async function (this: unknown, ...a: Parameters<typeof fetch>) {
+      const r = await real.apply(this, a);
+      if (!String(a[0]).endsWith('/lander/live')) return r;
+      await new Promise((ok) => setTimeout(ok, 250));
+      const html = (await r.text()).replace('data-lander-line>', 'data-lander-line>' + 'It moves.<br>'.repeat(1 + (++w.draws % 2)));
+      return new Response(html, { status: r.status });
+    } as typeof fetch;
+    window.addEventListener('submit', (e) => { e.preventDefault(); w.sent++; });
+  });
+  await open(page);
+  const got = await page.evaluate(async () => {
+    const w = window as any, wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+    setInterval(() => w.stream.dispatchEvent(new MessageEvent('lander.changed', { data: '{"id":""}' })), 100);
+    const moved = () => new Promise<void>((r) => new MutationObserver((_, o) => { o.disconnect(); r(); }).observe(document.getElementById('lander-live')!, { childList: true, subtree: true }));
+    const press = () => {
+      const b = document.querySelector('[data-testid="lander-waiting"] li:nth-child(2) [data-lander-do="hold"]')!;
+      for (const t of ['pointerdown', 'pointerup']) b.dispatchEvent(new PointerEvent(t, { bubbles: true, button: 0 }));
+      b.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+    };
+    await moved();
+    await moved();
+    press();
+    const first = w.sent;
+    await wait(700);
+    press();
+    const second = w.sent, then = w.draws;
+    await wait(2500);
+    return { first, second, goesOn: w.draws > then };
+  });
+  expect(got).toEqual({ first: 0, second: 1, goesOn: true });
+});
+
 test('an update in the middle of "Confirm it\'s you" changes nothing of it, and what was pressed is sent', async ({ page }) => {
   await hold(2);
   // The page believes the sign-in is an old one.

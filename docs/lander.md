@@ -529,7 +529,7 @@ are the pull request, the commit, the failed test and the reviewers' words.
 The page follows the Lander by itself, a moment after the server knows, in every tab that
 shows it, and catches up after a lost connection. It waits while you press something,
 while you confirm it's you, and while the details you have open would be gone. A tap on a
-button that moved there only as you touched it is not taken: tap again.
+button that moved there only as you touched it is not taken: tap again, the page stands still for that.
 
 - **Hold** keeps a change from landing. If it is being tested, that test is thrown
   away and the changes with it are tested again without it. In the seconds when it

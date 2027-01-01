@@ -13,6 +13,10 @@ const LanderLiveID = "lander-live"
 // something else a press on it is taken as meant for what was there before.
 const landerSettleMs = 300
 
+// landerStillMs is how long the page then stands still, so that the press that
+// follows finds its button where it is.
+const landerStillMs = 2000
+
 // LanderLiveScript keeps the Lander's page current (internal/api
 // lander_live.go): on event, and whenever its stream is new (liveStreamJS), it
 // reads src (of the page at page), which answers the element LanderLiveID as a full load draws it,
@@ -30,6 +34,8 @@ const landerSettleMs = 300
 //     screen: the first row in sight that did not change its section;
 //   - a press that begins within landerSettleMs of its button appearing,
 //     moving or changing does nothing: it was aimed at what was there before.
+//     🔴 NEVER TWICE FOR ONE REASON: no update is drawn for landerStillMs after
+//     it, so on a page that changes all the time the next press is taken;
 //     The server's own check (lander_page.go, "Something changed before you
 //     pressed that") is for everything else;
 //   - what the page answered a press with (role=alert) stays until the next one.
@@ -39,32 +45,35 @@ func LanderLiveScript(page, src, event, mark string) string {
 ` + pageLeaveJS + `
   var list = document.getElementById(` + strconv.Quote(LanderLiveID) + `);
   if (!list || !window.EventSource) return;
-  var src = ` + strconv.Quote(src) + `, SETTLE = ` + strconv.Itoa(landerSettleMs) + `;
-  var pending = false, seq = 0, down = false, lift = 0, fails = 0, late = null, changed = new WeakMap();
+  var src = ` + strconv.Quote(src) + `, SETTLE = ` + strconv.Itoa(landerSettleMs) + `, STILL = ` + strconv.Itoa(landerStillMs) + `;
+  var pending = false, seq = 0, drawn = 0, down = false, lift = 0, still = false, stillFor = 0, fails = 0, late = null, changed = new WeakMap();
   // The page keeps the place itself (place, below): the browser's own anchoring
   // would correct it a second time.
   document.documentElement.style.overflowAnchor = 'none';
   pageLeave(function () { document.documentElement.style.overflowAnchor = ''; });
 
-  function held() { return down || !!document.querySelector('dialog[open]'); }
+  function held() { return down || still || !!document.querySelector('dialog[open]'); }
   function release() { if (pending && !held()) refresh(); }
   function again() { var mine = seq; pageLater(function () { if (mine === seq) refresh(); }, liveDelay(++fails)); }
   function refresh() {
     if (held()) { pending = true; return; }
     pending = false;
+    // An answer is drawn unless a later one was: one that waited for the last
+    // would never draw while changes come faster than answers.
     var mine = ++seq;
     fetch(src, { credentials: 'same-origin', cache: 'no-store' }).then(function (r) {
-      if (mine !== seq) return;
+      if (mine < drawn) return;
       // Signed out, or no Lander any more: the page says so itself.
       if (r.redirected || r.status === 401 || r.status === 404) {
         if (held()) pending = true; else location.assign(` + strconv.Quote(page) + `);
         return;
       }
-      if (!r.ok) { again(); return; }
+      if (!r.ok) { if (mine === seq) again(); return; }
       fails = 0;
       return r.text().then(function (html) {
-        if (mine !== seq) return;
+        if (mine < drawn) return;
         if (held()) { pending = true; return; }
+        drawn = mine;
         draw(html);
       });
     }).catch(function () { if (mine === seq) again(); });
@@ -140,7 +149,12 @@ func LanderLiveScript(page, src, event, mark string) string {
   pageOn(document, 'click', function (e) {
     var b = late;
     late = null;
-    if (b && e.detail && b.contains(e.target)) { e.preventDefault(); e.stopPropagation(); }
+    if (!b || !e.detail || !b.contains(e.target)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    still = true;
+    clearTimeout(stillFor);
+    stillFor = pageLater(function () { still = false; release(); }, STILL);
   }, true);
   pageOn(document, 'keydown', function (e) { if (list.contains(e.target)) press(); }, true);
   pageOn(document, 'keyup', up, true);
