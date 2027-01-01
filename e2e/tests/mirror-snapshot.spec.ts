@@ -64,7 +64,8 @@ function longTranscript(): string {
 // view waits 400 ms for storage (mirror-snap.js READ_WAIT_MS) and then opens
 // without the snapshot: right for a person, whose socket answers, but on a busy
 // machine a read can take longer, and with the socket held nothing was then
-// ever painted.
+// ever painted. Only for a page whose socket is held: where the socket answers,
+// the shipped wait is part of what is tested.
 async function patient(page: Page): Promise<void> {
   await page.addInitScript(() => {
     let store: any;
@@ -335,7 +336,6 @@ test('a page painted from a snapshot converges to live: messages written since a
 // (CDP), 4× slower CPU, and each socket message of window `win` held 350 ms
 // more — the host relay's leg, which CDP's emulation may not reach.
 async function phone(page: Page, win: string): Promise<void> {
-  await patient(page); // the slower CPU slows the storage read too
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Network.enable');
   await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 350, downloadThroughput: (9e6 / 8) | 0, uploadThroughput: (1.5e6 / 8) | 0 });
@@ -381,7 +381,6 @@ for (const size of [
     await page.setViewportSize({ width: size.width, height: size.height });
     await ready(page);
     await wipe(page);
-    await patient(page);
     await page.addInitScript(clsInit);
     await page.addInitScript(stamps);
     // For the record: the same open with nothing stored (the path main has).
@@ -643,6 +642,7 @@ test('a resume refused before its first batch takes the snapshot off the page an
       ws.onMessage((m) => server.send(m));
     },
   );
+  await patient(page); // the first socket says nothing until it is refused
   const startsBefore = fromStart('@3');
   await page.goto(origin + viewOf('@3'));
   await expect(page.locator('#mv-log'), 'POSITIVE CONTROL: the snapshot was painted').toContainText('REFUSED-SENTINEL');
