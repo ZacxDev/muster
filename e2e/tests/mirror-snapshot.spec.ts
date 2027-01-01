@@ -58,6 +58,28 @@ function longTranscript(): string {
 
 // --- the instruments --------------------------------------------------------
 
+// patient makes the view wait for its snapshot however slow storage is.
+//
+// 🔴 A HELD PAGE HAS NO SECOND SOURCE, so it must not give up on the first. The
+// view waits 400 ms for storage (mirror-snap.js READ_WAIT_MS) and then opens
+// without the snapshot: right for a person, whose socket answers, but on a busy
+// machine a read can take longer, and with the socket held nothing was then
+// ever painted. Only for a page whose socket is held: where the socket answers,
+// the shipped wait is part of what is tested.
+async function patient(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    let store: any;
+    Object.defineProperty(window, 'musterSnap', {
+      configurable: true,
+      get: () => store,
+      set: (s) => {
+        store = s;
+        if (s) s.readWaitMs = 30_000;
+      },
+    });
+  });
+}
+
 // hold routes the socket of window `win` (only that window's: the page's warm
 // sockets for other windows are left alone) through to the server, and keeps
 // what the server sends until release().
@@ -66,6 +88,7 @@ interface Hold {
   sockets: () => number;
 }
 async function hold(page: Page, win: string): Promise<Hold> {
+  await patient(page);
   let held = true;
   const queue: { ws: WebSocketRoute; m: string | Buffer }[] = [];
   let n = 0;
@@ -619,6 +642,7 @@ test('a resume refused before its first batch takes the snapshot off the page an
       ws.onMessage((m) => server.send(m));
     },
   );
+  await patient(page); // the first socket says nothing until it is refused
   const startsBefore = fromStart('@3');
   await page.goto(origin + viewOf('@3'));
   await expect(page.locator('#mv-log'), 'POSITIVE CONTROL: the snapshot was painted').toContainText('REFUSED-SENTINEL');
