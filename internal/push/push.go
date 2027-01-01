@@ -187,6 +187,14 @@ type Pusher interface {
 	Send(ctx context.Context, sub Subscription, payload []byte) SendResult
 }
 
+// StatusPusher is a Pusher that sends the silent signal with a short life. One
+// without it (a test's) is sent the signal as any other push.
+type StatusPusher interface {
+	SendStatus(ctx context.Context, sub Subscription, payload []byte) SendResult
+}
+
+var _ StatusPusher = (*WebpushPusher)(nil)
+
 // WebpushPusher is the production Pusher (webpush-go).
 type WebpushPusher struct {
 	vapid  VAPIDConfig
@@ -228,13 +236,31 @@ var ErrRedirectRefused = errors.New("push: the push service answered with a redi
 // Send encrypts payload for sub and POSTs it. 2xx is success; 404/410 expire;
 // a 3xx is a failed send (ErrRedirectRefused), never followed.
 func (p *WebpushPusher) Send(ctx context.Context, sub Subscription, payload []byte) SendResult {
+	return p.send(ctx, sub, payload, p.ttl, webpush.UrgencyHigh)
+}
+
+// statusTTL is how long, in seconds, a push service keeps a status signal for a
+// phone that is away: the next one says the same, and a pile of them would each
+// start a read when the phone comes back.
+const statusTTL = 60
+
+// SendStatus is Send for the silent signal (Service.SendStatus): kept statusTTL
+// and of normal urgency, so it does not wake a sleeping phone's radio.
+//
+// ⚠ A HINT TO THE PUSH SERVICE. ntfy reads neither header on a UnifiedPush topic
+// (docs/push.md), so there a phone that was away still gets what was sent.
+func (p *WebpushPusher) SendStatus(ctx context.Context, sub Subscription, payload []byte) SendResult {
+	return p.send(ctx, sub, payload, statusTTL, webpush.UrgencyNormal)
+}
+
+func (p *WebpushPusher) send(ctx context.Context, sub Subscription, payload []byte, ttl int, urgency webpush.Urgency) SendResult {
 	resp, err := webpush.SendNotificationWithContext(ctx, payload, sub.toWebpush(), &webpush.Options{
 		HTTPClient:      p.client,
 		Subscriber:      webpushSubscriber(p.vapid.Subject),
 		VAPIDPublicKey:  p.vapid.PublicKey,
 		VAPIDPrivateKey: p.vapid.PrivateKey,
-		TTL:             p.ttl,
-		Urgency:         webpush.UrgencyHigh,
+		TTL:             ttl,
+		Urgency:         urgency,
 		// Pinned: every body is exactly this many bytes (see NativeMaxPlaintext).
 		RecordSize: nativeRecordSize,
 	})

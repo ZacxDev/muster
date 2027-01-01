@@ -40,6 +40,7 @@ bearer-only POST /api/device/actions/attention/asks/{id}/cancel
 bearer-only POST /api/device/actions/connectors/requests/{id}/approve
 bearer-only POST /api/device/actions/connectors/requests/{id}/deny
 bearer-only POST /api/device/challenge
+bearer-only POST /api/device/chief/message
 bearer-only POST /api/device/push/stale-tags
 bearer-only POST /api/error-reports
 bearer-only POST /api/flows/jobs
@@ -143,6 +144,7 @@ cookie POST /account/credentials/openrouter
 cookie POST /account/credentials/openrouter/delete
 cookie POST /account/devices/pair
 cookie POST /account/devices/{id}/remove
+cookie POST /account/devices/{id}/summary
 cookie POST /account/hosts/add
 cookie POST /account/hosts/add/approve
 cookie POST /account/hosts/add/deny

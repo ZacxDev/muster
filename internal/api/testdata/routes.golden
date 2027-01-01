@@ -97,6 +97,7 @@ GET /api/content-sets
 GET /api/device/config
 GET /api/device/decisions/{id}
 GET /api/device/decisions/{id}/media/{sha256}
+GET /api/device/state
 GET /api/device/web
 GET /api/directories
 GET /api/doctor
@@ -325,6 +326,7 @@ POST /account/credentials/openrouter
 POST /account/credentials/openrouter/delete
 POST /account/devices/pair
 POST /account/devices/{id}/remove
+POST /account/devices/{id}/summary
 POST /account/hosts/add
 POST /account/hosts/add/approve
 POST /account/hosts/add/deny
@@ -406,6 +408,7 @@ POST /api/device/actions/attention/asks/{id}/cancel
 POST /api/device/actions/connectors/requests/{id}/approve
 POST /api/device/actions/connectors/requests/{id}/deny
 POST /api/device/challenge
+POST /api/device/chief/message
 POST /api/device/pair
 POST /api/device/push/stale-tags
 POST /api/error-reports

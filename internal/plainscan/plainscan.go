@@ -5,7 +5,9 @@
 // One definition per scan, so a guard in internal/api (rendered pages) and one
 // in internal/cmd/server (the feature catalog's own words) cannot drift into
 // two ideas of what "plain" means. The tests that use them run their own
-// positive and negative controls.
+// positive and negative controls. The server itself uses one: a name muster
+// made that still reads as an address is not sent to a phone (internal/api
+// phonePlace).
 package plainscan
 
 import (

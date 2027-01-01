@@ -753,9 +753,10 @@ as **payload v2**:
   media's sha256 in the draft's order. An app that does not know the field
   ignores it (and is never sent such a card, since it advertised nothing).
 - A phone's `PUT /api/device/push` registration may carry `capabilities`, the
-  names of what its app can show; muster keeps the ones it knows (today only
-  `draft_media`) with the registration, replaces them at every registration,
-  and drops the rest.
+  names of what its app can show or take; muster keeps the ones it knows
+  (`draft_media`, and `status-v1` for
+  [the silent update signal](#the-silent-update-signal)) with the registration,
+  replaces them at every registration, and drops the rest.
 - An ask also carries `actions`, the notification's buttons: an `ask_answer`
   per option and per suggestion (naming its chip by index in `ask`, whose
   text is the answer it sends), an inline-reply
@@ -841,14 +842,107 @@ as **payload v2**:
   subscription, not on its push host.
 - Payload v2's `actions` are sent only for an ask and a connector request (above); a
   browser's buttons are its own ([Notification kinds](#notification-kinds)). There
-  are no `conv` or `state` fields yet: they come with the phases that add the
-  widgets that use them.
+  is no `conv` field yet, and there is no `state`: the phone reads
+  [its summary](#the-phones-summary) instead.
 - ⚠ **ntfy does not check VAPID** on UnifiedPush (`up*`) topics, so anyone who
   learns a phone's endpoint can publish to it. The app's rule of dropping every
   message it cannot decrypt is the **only** check that a message came from
   muster, and it is load-bearing.
 - muster sets no Web Push `Topic` header, and ntfy ignores one anyway, so a
   push that was not delivered is not replaced by a newer one.
+
+### The phone's summary
+
+`GET /api/device/state` is what the Android app's home-screen widget draws. The
+phone reads it with its device credential and no signature
+([what that means for a stolen one](decisions.md#a-paired-phone-reads-a-short-summary-with-its-credential-alone)).
+
+```json
+{"v": 1, "as_of": "2030-01-02T14:32:05Z", "detail": "summary", "partial": false,
+ "counts": {"needs_you": 2, "working": 5, "finished": 3, "quiet": 1},
+ "decisions": [
+   {"id": "ask:2164", "who": "Shop redesign", "line": "Which header should the new page use?",
+    "context": "The new page is ready but for its header.",
+    "since": "2030-01-02T14:20:00Z", "path": "/asks/asks/2164",
+    "answer": {"ask": 2164, "options": ["Compact", "With photo"]}}],
+ "agents": [
+   {"id": "s:9f2c51d07a3e", "name": "Search speed-up", "state": "working",
+    "since": "2030-01-02T13:28:00Z", "path": "/mirror/view?host=…"}],
+ "chief": {"unread": 1, "path": "/agents/chief?session=7"},
+ "links": {"needs_you": "/asks", "working": "/tasks#menu", "finished": "/tasks#menu",
+           "settings": "/account#devices"}}
+```
+
+- **`needs_you` is the number on the Asks badge**, from the same read. A stalled
+  session is one of the badge's items, so it is in `needs_you` and is a `quiet`
+  agent too; it asks nothing, so it is not one of `decisions`.
+- **`null` is unknown, never none.** A count is `null` when its source is off on
+  this server, or failed; `partial` is true only when something failed.
+  `working` and `quiet` need session state
+  ([configuration.md](configuration.md)). `finished` also needs the fleet digest
+  and a GitHub App you may use: it is a stopped session whose latest pull
+  request GitHub says is closed. Without them such a session is `quiet`.
+- **`decisions`**: at most 10. A confirmation comes first, because it lapses in
+  minutes; then what holds a session up; then drafts and tasks to decide; then
+  notices; the newest first in each. `line` is one line of plain text, at most
+  140 characters, with secrets redacted. For a session at a prompt it says only
+  that it waits, never the command. A notice about a scheduled job, or about
+  something on one of your computers, says so in fixed words: its own text names
+  the computer.
+- **`context`**: why it asks, one plain paragraph of at most 280 characters,
+  redacted. It is the asker's own reason, or what the session is working on
+  ("Working on: …"). A longer one ends in "… (cut: open it for the rest)". It is
+  left out when there is none, and when the card's why holds the session's last
+  words, which are a chat's.
+- **`answer`** is there only when `who`, `line`, `context` and the options are
+  everything the ask's card shows
+  ([the rule](decisions.md#a-paired-phone-reads-a-short-summary-with-its-credential-alone)),
+  and only for a phone with a step-up key.
+- **`agents`**: at most 30, working, then quiet, then finished. One that waits
+  on you is in `decisions` instead, and is in none of the three counts. `since`
+  is left out where muster does not know it.
+- **`chief`** is `null` when you have none, or turned it off.
+- **`links`**: the page behind each number, and where this phone's setting is.
+  Each opens as it is, with no redirect. Your agents have no page of their own:
+  `#menu` opens the sidebar on their list.
+- **Numbers only**: with that set for the phone (**Account → Devices**),
+  `detail` is `"numbers"` and `decisions` and `agents` are empty. `links` still
+  come. Pairing the phone again sets it back to names and questions.
+- **Conditional reads**: the `ETag` covers everything but `as_of`, so an
+  unchanged summary answers `If-None-Match` with `304`.
+- **What it costs**: one computation is about 20 database queries, however many
+  sessions there are, and is reused for 10 seconds while nothing changes, for
+  all of your phones. A phone is held to 60 requests a minute on all its routes
+  together.
+
+### The silent update signal
+
+When a phone's summary changes, muster sends it a push of type `status`:
+`{"v": 2, "type": "status"}`, encrypted like every other, and nothing else in
+it. The app reads the summary again and draws no notification, ever.
+
+- **Only to a phone that takes it**: one that registered with the capability
+  `status-v1`, each phone for itself, and only while it is paired. A browser is
+  never sent one.
+- **At most one a phone every 30 seconds**, and the last change is always
+  followed by one: changes inside the 30 seconds are one signal at their end.
+- **Only when that phone's own summary changed.** An event that changes no name,
+  line, state or number sends nothing, and a numbers-only phone is told only of
+  numbers. The time a working session's turn began does not count.
+- **It is sent to be forgotten**: with a life of 60 seconds and normal urgency, so
+  a push service that honours them does not keep a pile for a phone that is
+  away. ⚠ **ntfy reads neither** on a UnifiedPush topic
+  ([design/android.md](design/android.md#what-muster-changes)), so there a phone
+  that comes back gets every signal ntfy kept for it, and the app should read
+  the summary once for all of them.
+- **It is not a notification**: no toggle mutes it, it does not spend the cap
+  your notifications share, and it is not in
+  [what is recorded](#what-is-recorded). It is counted in
+  `muster_push_delivery_total`.
+- **What it can miss**: what was waiting to be signalled when muster restarted,
+  until the next change; and a pull request closed on GitHub, which nothing
+  tells muster at that moment. The app also reads the summary on every other
+  push, when it is opened, and every 15 minutes.
 
 ## Installable app (PWA)
 
