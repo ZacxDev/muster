@@ -1086,9 +1086,12 @@ test.describe('a failed card, phone 412×915 touch', () => {
 
     // Its record: one attempt, no-picker, with the pane the host read.
     const rp = await page.context().newPage();
-    await rp.goto(origin + '/answers?card=' + encodeURIComponent(toolID));
     const tl = rp.locator('[data-testid="answers-card"]');
-    await expect(tl).toHaveAttribute('data-attempts', '1');
+    // The card fails a moment before its attempt is stored, and the page is read once.
+    await expect(async () => {
+      await rp.goto(origin + '/answers?card=' + encodeURIComponent(toolID));
+      await expect(tl).toHaveAttribute('data-attempts', '1', { timeout: 1_000 });
+    }).toPass({ timeout: 15_000 });
     const first = tl.locator('[data-attempt-number="1"]');
     await expect(first).toHaveAttribute('data-reason', 'no-picker');
     await expect(first.locator('[data-attempt-snapshot]')).toContainText('no picker on screen');
