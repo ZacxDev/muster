@@ -285,6 +285,8 @@ type Change struct {
 	// GateShown is the keys of what reviewers said (Said) that its owner was shown
 	// when they were last asked about it.
 	GateShown []string
+	// GateOpen is the keys of all there was then, those that had no room included.
+	GateOpen []string
 	// WatchedFiles are the other checks it changes (Config.WatchedPaths).
 	WatchedFiles []string
 	// UnseenAllowed: its owner looked at what the reviewers cannot be shown,

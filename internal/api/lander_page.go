@@ -97,8 +97,9 @@ func (s *Server) renderLanderPage(w http.ResponseWriter, r *http.Request, code i
 // landerSaid is what the page says after a button that could not do what it
 // says.
 var landerSaid = map[string]string{
-	"late":    "It was too late: that change is being landed at this moment.",
-	"changed": "Something changed before you pressed that. This is how it is now.",
+	"late":     "It was too late: that change is being landed at this moment.",
+	"question": "This question has changed. Read it again.",
+	"changed":  "Something changed before you pressed that. This is how it is now.",
 }
 
 func landerPageHTML(v landerView, said string, now time.Time) string {
@@ -204,7 +205,7 @@ func landerPageHTML(v landerView, said string, now time.Time) string {
 			if d == lander.DecisionAllow && c.Kind == lander.KindUnseen {
 				label = "I looked at it, go on"
 			}
-			bs = append(bs, landerButton(label, d, "id", id(c)))
+			bs = append(bs, landerButton(label, d, "id", id(c), "shown", c.Shown()))
 		}
 		line := c.Reason
 		if c.Kind == lander.KindUnseen {
@@ -467,7 +468,7 @@ func (s *Server) landerPress(w http.ResponseWriter, r *http.Request, allow bool)
 	case landerDoWithdraw:
 		err = st.Withdraw(ctx, id, now)
 	case lander.DecisionAllow, lander.DecisionAgain, lander.DecisionTurnDown, lander.DecisionAllowGate:
-		err = st.Decide(ctx, id, do, now)
+		err = st.Decide(ctx, id, do, r.PostFormValue("shown"), now)
 	case landerDoConfirm:
 		err = st.ConfirmRule(ctx, r.PostFormValue("rule"), now)
 	case landerDoScore:
@@ -483,6 +484,8 @@ func (s *Server) landerPress(w http.ResponseWriter, r *http.Request, allow bool)
 			to += "?said=changed"
 			if errors.Is(err, lander.ErrTooLate) {
 				to = landerPath + "?said=late"
+			} else if errors.Is(err, lander.ErrQuestion) {
+				to = landerPath + "?said=question"
 			}
 		default:
 			http.Error(w, "that could not be recorded; go back and try again", http.StatusInternalServerError)

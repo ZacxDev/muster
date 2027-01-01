@@ -425,6 +425,50 @@ func TestLettingAnythingThroughNeedsAFreshSignIn(t *testing.T) {
 	}
 }
 
+// TestAYesCarriesItsQuestion: the page's button says which question it showed. One
+// from a page that shows another, or from an older page that says none, is refused
+// and told so.
+func TestAYesCarriesItsQuestion(t *testing.T) {
+	f, _, _, _ := newLanderFixture(t)
+	if code, _ := f.landerAPI(t, "POST", "/api/lander/changes", map[string]any{"pr": 7}); code != http.StatusCreated {
+		t.Fatal(code)
+	}
+	if _, err := f.pool.Exec(asUser(1), `UPDATE lander_changes SET state = 'needs_owner', kind = 'gate', reason = 'x', waiting_on = '', gate_files = '{a}', gate_shown = '{4:0,4:1}'`); err != nil {
+		t.Fatal(err)
+	}
+	c, err := f.srv.lander.store.Latest(asUser(1), 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := f.call(t, "GET", "/lander", nil, f.operator()).Body.String()
+	if !strings.Contains(page, `name="shown" value="4:0,4:1"`) {
+		t.Fatal("the button does not say what its question showed")
+	}
+	id := strconv.FormatInt(c.ID, 10)
+	for name, v := range map[string]url.Values{
+		"an older page":    {"do": {"allow_gate"}, "id": {id}},
+		"another question": {"do": {"allow_gate"}, "id": {id}, "shown": {"none"}},
+		"half of it":       {"do": {"allow_gate"}, "id": {id}, "shown": {"4:0"}},
+	} {
+		w := f.landerDo(t, v)
+		if at := w.Header().Get("Location"); w.Code != http.StatusSeeOther || at != "/lander?said=question" {
+			t.Errorf("%s: %d %s", name, w.Code, at)
+		}
+		if c, _ = f.srv.lander.store.Latest(asUser(1), 7); c.State != lander.NeedsOwner || c.GateAllowed {
+			t.Fatalf("%s: it was taken", name)
+		}
+	}
+	if said := f.call(t, "GET", "/lander?said=question", nil, f.operator()).Body.String(); !strings.Contains(said, "This question has changed. Read it again.") {
+		t.Error("the page does not say why")
+	}
+	if w := f.landerDo(t, url.Values{"do": {"allow_gate"}, "id": {id}, "shown": {"4:0,4:1"}}); w.Header().Get("Location") != "/lander" {
+		t.Fatalf("the page as it is: %d %s", w.Code, w.Header().Get("Location"))
+	}
+	if c, _ = f.srv.lander.store.Latest(asUser(1), 7); !c.GateAllowed {
+		t.Fatal("it was not taken")
+	}
+}
+
 // TestAStopWithATokenIsToldAtOnce, not at the next pass.
 func TestAStopWithATokenIsToldAtOnce(t *testing.T) {
 	f, _, _, _ := newLanderFixture(t)

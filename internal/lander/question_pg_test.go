@@ -1,6 +1,7 @@
 package lander_test
 
 import (
+	"errors"
 	"math/rand/v2"
 	"strings"
 	"testing"
@@ -61,7 +62,7 @@ func (w *world) stands(n int) lander.Change {
 
 func (w *world) yes(n int) {
 	w.t.Helper()
-	if err := w.pg.Decide(w.ctx, w.change(n).ID, lander.DecisionAllowGate, w.now); err != nil {
+	if err := w.pg.Decide(w.ctx, w.change(n).ID, lander.DecisionAllowGate, w.change(n).Shown(), w.now); err != nil {
 		w.t.Fatal(err)
 	}
 }
@@ -312,7 +313,7 @@ func TestCheckingItAgainForgetsNothing(t *testing.T) {
 		if c.Kind != lander.KindReview {
 			t.Fatalf("%+v", c)
 		}
-		if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAgain, w.now); err != nil {
+		if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAgain, "", w.now); err != nil {
 			t.Fatal(err)
 		}
 		w.tick()
@@ -339,7 +340,7 @@ func TestCheckingItAgainForgetsNothing(t *testing.T) {
 		if err := w.pg.FinishReview(w.ctx, w.eng.Cfg.Pair(), c.ID, c.Lease, lander.Answer{Cannot: &lander.Cannot{Kind: lander.KindUnseen, Files: []string{"a (it is not text)"}}}, w.now); err != nil {
 			t.Fatal(err)
 		}
-		if err := w.pg.Decide(w.ctx, w.want(1, lander.NeedsOwner).ID, lander.DecisionAllow, w.now); err != nil {
+		if err := w.pg.Decide(w.ctx, w.want(1, lander.NeedsOwner).ID, lander.DecisionAllow, "", w.now); err != nil {
 			t.Fatal(err)
 		}
 		w.tick()
@@ -364,7 +365,7 @@ func TestCheckingItAgainForgetsNothing(t *testing.T) {
 				w.gh.push(1)
 			}
 		}
-		if err := w.pg.Decide(w.ctx, w.want(1, lander.NeedsOwner).ID, lander.DecisionAllow, w.now); err != nil {
+		if err := w.pg.Decide(w.ctx, w.want(1, lander.NeedsOwner).ID, lander.DecisionAllow, "", w.now); err != nil {
 			t.Fatal(err)
 		}
 		w.land()
@@ -468,5 +469,134 @@ func TestALinkHoldsThroughAVersionNobodyJudged(t *testing.T) {
 	w.gh.push(2)
 	w.gh.files[2] = []officership.File{{Path: checkFile, Status: "modified", Patch: prose(rnd, 30)}}
 	w.routinely(2)
+	w.stands(2)
+}
+
+// TestASentenceWithNoRoomIsNotLost: four versions of #1 are sent back, each called
+// sensitive with another sentence, and the fifth's question has room for some. It is
+// closed unanswered, and #2 on another branch has only the fifth's text: everything
+// said is open there, and it lands when all of it was shown and answered.
+func TestASentenceWithNoRoomIsNotLost(t *testing.T) {
+	rnd := rand.New(rand.NewPCG(11, 11))
+	w := newWorld(t, lander.ModeOn)
+	w.eng.Cfg.GatePaths = lander.DefaultGatePaths()
+	w.gate(1, prose(rnd, 30), "")
+	sentences := []string{}
+	for _, c := range []string{"a", "b", "c", "d"} {
+		sentences = append(sentences, strings.Repeat(c, 200))
+		w.ask(1)
+		w.tick()
+		v := block()
+		v.Risk = calls("sensitive", strings.Repeat(c, 200)).Risk
+		w.answers(v, routine())
+		w.tick()
+		w.want(1, lander.Rejected)
+		w.gh.push(1)
+		w.gh.files[1] = []officership.File{{Path: checkFile, Status: "modified", Patch: prose(rnd, 30)}}
+	}
+	fifth := w.gh.files[1][0].Patch
+	shows := func(c lander.Change) (n int) {
+		for _, x := range sentences {
+			if strings.Contains(c.Reason, "“"+x+"”") {
+				n++
+			}
+		}
+		return n
+	}
+	w.routinely(1)
+	if c := w.want(1, lander.NeedsOwner); shows(c) == 0 || shows(c) == 4 || !strings.Contains(c.Reason, "More was said") {
+		t.Fatalf("control: it shows %d of 4: %q", shows(c), c.Reason)
+	}
+	w.closed(1)
+	w.gate(2, tweak(rnd, fifth), "")
+	w.routinely(2)
+	total := 0
+	for range 4 {
+		c := w.change(2)
+		if c.State == lander.Landed {
+			break
+		}
+		w.want(2, lander.NeedsOwner)
+		total += shows(c)
+		if more := strings.Contains(c.Reason, "More was said"); more != (total < 4) {
+			t.Fatalf("%d of 4 were shown, and it says there is more: %v", total, more)
+		}
+		w.yes(2)
+		w.land()
+	}
+	w.want(2, lander.Landed)
+	if total != 4 {
+		t.Fatalf("it landed with %d of 4 shown", total)
+	}
+}
+
+// TestAYesIsToTheQuestionOnThePage: pressed twice on an old page, the second is not
+// taken for the question that came after, nor is one that says no question at all.
+func TestAYesIsToTheQuestionOnThePage(t *testing.T) {
+	w := newWorld(t, lander.ModeOn)
+	w.eng.Cfg.GatePaths = lander.DefaultGatePaths()
+	w.workflow(1, "+x")
+	w.ask(1)
+	w.tick()
+	w.answers(routine(), routine())
+	w.tick()
+	old := w.want(1, lander.NeedsOwner)
+	press := func(shown string) error {
+		return w.pg.Decide(w.ctx, old.ID, lander.DecisionAllowGate, shown, w.now)
+	}
+	if err := press(""); !errors.Is(err, lander.ErrQuestion) {
+		t.Fatalf("a page that does not say what it showed: %v", err)
+	}
+	if err := press(old.Shown()); err != nil {
+		t.Fatal(err)
+	}
+	w.gate(2, "+y", w.gh.prs[1].HeadSHA)
+	w.ask(2)
+	w.tick()
+	w.answers(sensitive(), routine())
+	w.land()
+	c := w.stands(1)
+	for _, shown := range []string{old.Shown(), ""} {
+		if err := press(shown); !errors.Is(err, lander.ErrQuestion) {
+			t.Fatalf("the old page's second press (%q): %v", shown, err)
+		}
+	}
+	w.land()
+	w.stands(1)
+	if err := press(c.Shown()); err != nil {
+		t.Fatal(err)
+	}
+	w.land()
+	w.want(1, lander.Landed)
+}
+
+// TestTheYoungerWaitsAlsoAfterAYes: the yes was to what #2 does besides, and #1, the
+// same work asked for before it, is still being read.
+func TestTheYoungerWaitsAlsoAfterAYes(t *testing.T) {
+	w := newWorld(t, lander.ModeOn)
+	w.eng.Cfg.GatePaths = lander.DefaultGatePaths()
+	w.gate(1, "+x", "")
+	w.workflow(2, "+x")
+	w.gh.prs[2].HeadRef = w.gh.prs[1].HeadRef
+	w.gh.prRun(2, "success")
+	w.ask(1)
+	w.ask(2)
+	w.tick()
+	for _, v := range []string{lander.VendorClaude, lander.VendorCodex} {
+		if _, ok, err := w.pg.ClaimReview(w.ctx, w.eng.Cfg.Pair(), v, w.now); !ok || err != nil { // #1's, and it says nothing yet
+			t.Fatal(ok, err)
+		}
+	}
+	w.answers(routine(), routine())
+	w.land()
+	w.want(2, lander.NeedsOwner)
+	w.yes(2)
+	w.land()
+	if c := w.want(2, lander.Waiting); !strings.Contains(c.WaitingOn, "its reviewers have not finished") {
+		t.Fatalf("waiting on %q", c.WaitingOn)
+	}
+	w.now = w.now.Add(time.Hour)
+	w.answers(sensitive(), routine())
+	w.land()
 	w.stands(2)
 }

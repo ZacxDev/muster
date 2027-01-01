@@ -108,7 +108,7 @@ func TestOneApprovalAndOneBlockSendsItBack(t *testing.T) {
 				t.Fatalf("one more round was reviewed %d times", n)
 			}
 			// The owner lets it through: the tests still decide.
-			if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAllow, w.now); err != nil {
+			if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAllow, "", w.now); err != nil {
 				t.Fatal(err)
 			}
 			w.gh.ci = func([]string, int) string { return "failure" }

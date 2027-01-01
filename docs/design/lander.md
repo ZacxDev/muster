@@ -227,7 +227,9 @@ often is not read. The rule now (all of it in `internal/lander/risk.go`):
    again, or twice at once, until nobody says it. Each sentence is written down with the
    request it was said of (`gate_said`), and is only ever added to: a new review starts the
    verdicts over, and not that. A question names the sentences that stand in it
-   (`gate_shown`), and a yes takes over exactly those (`gate_yes`). Everything else is worked
+   (`gate_shown`) and, to find the work again, all that were open (`gate_open`). The button
+   sends back which it showed, a yes to any other question is refused, and one that is taken
+   takes over exactly those (`gate_yes`). Everything else is worked
    out at the moment it is needed. For the same reason
    `land_status` does not show who called it what.
 4. It is asked when a change is about to take its place, and again in `land`, with the

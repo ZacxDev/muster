@@ -152,14 +152,27 @@ func (p *pass) gateSays(ctx context.Context, c *Change, rs []Review) (bool, erro
 		return false, err
 	}
 	if why, shown := asksOwner(p.Cfg.Pair(), *c, rs, q); why != "" {
-		c.State, c.Kind, c.WaitingOn, c.Reason, c.GateShown = NeedsOwner, KindGate, "", why, shown
+		c.State, c.Kind, c.WaitingOn, c.Reason, c.GateShown, c.GateOpen = NeedsOwner, KindGate, "", why, shown, nil
+		for _, x := range q.Said {
+			c.GateOpen = append(c.GateOpen, x.Key)
+		}
 		return false, nil
 	}
-	if q.Wait && !c.GateAllowed {
+	if q.Wait {
 		c.WaitingOn = "The same work was asked for before this, and its reviewers have not finished. It goes on after them, or when that one is closed."
 		return false, nil
 	}
 	return true, nil
+}
+
+// Shown names the question its owner reads about c, as its button sends it back:
+// Decide takes a yes to that one and to no other. It is never "", which is what a
+// page from before this sends.
+func (c Change) Shown() string {
+	if len(c.GateShown) == 0 {
+		return "none"
+	}
+	return strings.Join(c.GateShown, ",")
 }
 
 // Said is one sentence with which a reviewer called a change sensitive.
@@ -191,7 +204,7 @@ type kin struct {
 	diff    string
 	gate    []string
 	said    []string // what reviewers called it sensitive with
-	shown   []string // the keys of what its owner was asked about with it
+	open    []string // the keys of all that was open when its owner was asked about it, shown or not
 	yes     []string // and of what they said yes to
 	pending bool     // it waits for its reviewers
 	asked   time.Time
@@ -203,7 +216,7 @@ func (k kin) key(n int) string { return fmt.Sprintf("%d:%d", k.id, n) }
 
 // askedFor reports whether its owner was asked about k because of q.
 func (k kin) askedFor(q kin) bool {
-	return slices.ContainsFunc(slices.Concat(k.shown, k.yes), func(s string) bool { return strings.HasPrefix(s, fmt.Sprintf("%d:", q.id)) })
+	return slices.ContainsFunc(slices.Concat(k.open, k.yes), func(s string) bool { return strings.HasPrefix(s, fmt.Sprintf("%d:", q.id)) })
 }
 
 // alikeFor is how long a question is looked for by likeness, and not only by what
@@ -220,7 +233,7 @@ const alikeFor = 30 * 24 * time.Hour
 // THING ENDS IT: its owner's yes to a question it stood in (gate_shown, which a yes
 // copies to gate_yes).
 func standing(ctx context.Context, tx querier, id int64, pair []string) (Question, error) {
-	rows, err := tx.Query(ctx, `SELECT c.id, c.pr, c.state = 'landed', c.state = 'rejected' AND c.kind = 'review', c.tokens, c.diff, c.gate_files, c.gate_said, c.gate_shown, c.gate_yes, c.asked_at,
+	rows, err := tx.Query(ctx, `SELECT c.id, c.pr, c.state = 'landed', c.state = 'rejected' AND c.kind = 'review', c.tokens, c.diff, c.gate_files, c.gate_said, c.gate_open, c.gate_yes, c.asked_at,
 			c.state = 'waiting' AND c.gate_files <> '{}' AND NOT c.gate_allowed AND NOT c.owner_allowed AND NOT `+blockedSQL("c")+`
 				AND (SELECT count(*) FROM lander_reviews v WHERE v.owner_id = c.owner_id AND v.change_id = c.id AND v.state IN ('approve', 'block') AND v.vendor = ANY($1)) < cardinality($1::text[])
 		FROM lander_changes c ORDER BY c.id`, append([]string{}, pair...))
@@ -229,7 +242,7 @@ func standing(ctx context.Context, tx querier, id int64, pair []string) (Questio
 	}
 	all, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (kin, error) {
 		var k kin
-		return k, row.Scan(&k.id, &k.pr, &k.landed, &k.back, &k.tokens, &k.diff, &k.gate, &k.said, &k.shown, &k.yes, &k.asked, &k.pending)
+		return k, row.Scan(&k.id, &k.pr, &k.landed, &k.back, &k.tokens, &k.diff, &k.gate, &k.said, &k.open, &k.yes, &k.asked, &k.pending)
 	})
 	if err != nil {
 		return Question{}, err

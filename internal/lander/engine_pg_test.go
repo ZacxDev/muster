@@ -329,11 +329,11 @@ func TestUnclearTestsGoToTheOwnerInTheEnd(t *testing.T) {
 	if len(w.told.owner) != 1 {
 		t.Fatalf("the owner was told %d times", len(w.told.owner))
 	}
-	if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAllow, w.now); !errors.Is(err, lander.ErrDecision) {
+	if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAllow, "", w.now); !errors.Is(err, lander.ErrDecision) {
 		t.Fatalf("landing it without tests: %v, want refused", err)
 	}
 	w.gh.ci = nil
-	if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAgain, w.now); err != nil {
+	if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAgain, "", w.now); err != nil {
 		t.Fatal(err)
 	}
 	for range 3 {
@@ -974,7 +974,7 @@ func TestABatchGitHubWillNotBuildIsNotTriedForEver(t *testing.T) {
 			t.Fatalf("the owner was told %+v", w.told.owner)
 		}
 		w.gh.errMerge = nil
-		if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAgain, w.now); err != nil {
+		if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAgain, "", w.now); err != nil {
 			t.Fatal(err)
 		}
 		for range 3 {
@@ -1013,7 +1013,7 @@ func TestTheOwnerIsAskedAgainAboutTheSameChange(t *testing.T) {
 		if len(w.told.owner) != i || len(w.told.asker) != i {
 			t.Fatalf("round %d: the owner was told %d times, the asker %d", i, len(w.told.owner), len(w.told.asker))
 		}
-		if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAgain, w.now); err != nil {
+		if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAgain, "", w.now); err != nil {
 			t.Fatal(err)
 		}
 	}

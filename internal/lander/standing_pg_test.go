@@ -107,7 +107,7 @@ func TestAskingAgainKeepsTheOwnersRefusal(t *testing.T) {
 				w.review(lander.VendorCodex, approve(), "")
 				w.tick()
 			}
-			if err := w.pg.Decide(w.ctx, w.want(1, lander.NeedsOwner).ID, lander.DecisionTurnDown, w.now); err != nil {
+			if err := w.pg.Decide(w.ctx, w.want(1, lander.NeedsOwner).ID, lander.DecisionTurnDown, "", w.now); err != nil {
 				t.Fatal(err)
 			}
 			how(w)
@@ -118,7 +118,7 @@ func TestAskingAgainKeepsTheOwnersRefusal(t *testing.T) {
 				t.Fatalf("%+v, main moved %d times", c, w.gh.moves)
 			}
 			// Answering the one does not answer the other.
-			if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAllow, w.now); err != nil {
+			if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAllow, "", w.now); err != nil {
 				t.Fatal(err)
 			}
 			w.passes(4)
@@ -164,7 +164,7 @@ func TestTurningItDownReachesTheSameWorkUnderAnotherNumber(t *testing.T) {
 	c := w.want(1, lander.NeedsOwner)
 	again["the same commits under another number"](w)
 	w.want(2, lander.Waiting)
-	if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionTurnDown, w.now); err != nil {
+	if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionTurnDown, "", w.now); err != nil {
 		t.Fatal(err)
 	}
 	w.passes(3)
@@ -387,10 +387,10 @@ func TestAChangeToTheChecksNeedsItsOwner(t *testing.T) {
 	if c.Kind != lander.KindGate || !c.Core || len(c.GateFiles) != 1 {
 		t.Fatalf("%+v", c)
 	}
-	if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAllow, w.now); !errors.Is(err, lander.ErrDecision) {
+	if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAllow, "", w.now); !errors.Is(err, lander.ErrDecision) {
 		t.Fatalf("it may be landed past the reviewers: %v", err)
 	}
-	if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAllowGate, w.now); err != nil {
+	if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAllowGate, w.change(1).Shown(), w.now); err != nil {
 		t.Fatal(err)
 	}
 	w.tick()
@@ -401,7 +401,7 @@ func TestAChangeToTheChecksNeedsItsOwner(t *testing.T) {
 	w.ask(1)
 	w.passes(4)
 	w.want(1, lander.NeedsOwner) // the yes was for the other commit
-	if err := w.pg.Decide(w.ctx, w.change(1).ID, lander.DecisionAllowGate, w.now); err != nil {
+	if err := w.pg.Decide(w.ctx, w.change(1).ID, lander.DecisionAllowGate, w.change(1).Shown(), w.now); err != nil {
 		t.Fatal(err)
 	}
 	w.passes(3)
@@ -507,7 +507,7 @@ func TestWhatIsLetThroughOnThePageIsTold(t *testing.T) {
 	w.gh.files[4][0].Path = "gate/x"
 	w.ask(4)
 	w.passes(6)
-	if err := w.pg.Decide(w.ctx, w.want(4, lander.NeedsOwner).ID, lander.DecisionAllowGate, w.now); err != nil {
+	if err := w.pg.Decide(w.ctx, w.want(4, lander.NeedsOwner).ID, lander.DecisionAllowGate, w.change(4).Shown(), w.now); err != nil {
 		t.Fatal(err)
 	}
 	last(lander.EventLet, "“Change 4”", "change the checks")
@@ -558,7 +558,7 @@ func TestAChangeNobodyCanReview(t *testing.T) {
 				t.Fatalf("the asker was told %d times", len(w.told.asker))
 			}
 			if x.state == lander.NeedsOwner {
-				if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAllow, w.now); err != nil {
+				if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAllow, "", w.now); err != nil {
 					t.Fatal(err)
 				}
 				w.tick()

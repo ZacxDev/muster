@@ -133,7 +133,7 @@ func TestWhateverIsNotTwiceRoutineAsksTheOwner(t *testing.T) {
 			w := gateWorld(t)
 			w.answers(c.claude, c.codex)
 			got := w.asked(c.say)
-			if err := w.pg.Decide(w.ctx, got.ID, lander.DecisionAllowGate, w.now); err != nil {
+			if err := w.pg.Decide(w.ctx, got.ID, lander.DecisionAllowGate, w.change(1).Shown(), w.now); err != nil {
 				t.Fatal(err)
 			}
 			w.land()
@@ -252,7 +252,7 @@ func TestPushingAgainDoesNotFindMilderReviewers(t *testing.T) {
 			}
 		}
 		// Their yes to one version ends it: the next is judged by itself.
-		if err := w.pg.Decide(w.ctx, w.change(1).ID, lander.DecisionAllowGate, w.now); err != nil {
+		if err := w.pg.Decide(w.ctx, w.change(1).ID, lander.DecisionAllowGate, w.change(1).Shown(), w.now); err != nil {
 			t.Fatal(err)
 		}
 		w.gh.push(1)
@@ -298,7 +298,7 @@ func TestPushingAgainDoesNotFindMilderReviewers(t *testing.T) {
 		if w.says(lander.EventOwner, "changed since") != 1 {
 			t.Fatalf("its owner was told %+v", w.told.owner)
 		}
-		if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAllowGate, w.now); err != nil {
+		if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAllowGate, w.change(1).Shown(), w.now); err != nil {
 			t.Fatal(err)
 		}
 		w.land()
@@ -328,7 +328,7 @@ func TestWhatWasLetPastTheReviewersSaysSo(t *testing.T) {
 		w.tick()
 	}
 	c := w.want(1, lander.NeedsOwner)
-	if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAllow, w.now); err != nil {
+	if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAllow, "", w.now); err != nil {
 		t.Fatal(err)
 	}
 	w.land()

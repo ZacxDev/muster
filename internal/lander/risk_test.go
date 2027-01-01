@@ -480,8 +480,8 @@ func isGuarded(x piece) bool {
 }
 
 var (
-	fieldNames  = []string{"GateRule", "GateAllowed", "GateShown", "GateFiles", "GatePaths", "DefaultGatePaths", "Risk", "risk", "RiskSchema", "RoutineGate"}
-	columnNames = regexp.MustCompile(`\b(gate_(rule|allowed|files|said|shown|yes)|risk|risk_why|allow_gate)\b`)
+	fieldNames  = []string{"GateRule", "GateAllowed", "GateShown", "GateOpen", "GateFiles", "GatePaths", "DefaultGatePaths", "Risk", "risk", "RiskSchema", "RoutineGate"}
+	columnNames = regexp.MustCompile(`\b(gate_(rule|allowed|files|said|shown|open|yes)|risk|risk_why|allow_gate)\b`)
 )
 
 // unguarded is what of the path is neither guarded nor in offPath, each with how it

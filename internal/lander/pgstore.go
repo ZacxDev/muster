@@ -123,7 +123,7 @@ func (s *PG) Lead(ctx context.Context, holder string, now time.Time, ttl time.Du
 // changeCols is what scanChange reads.
 func changeCols() string {
 	return `id, pr, head_sha, title, asked_by, ask_host, ask_session, state, kind, reason, check_name, check_url, waiting_on,
-	` + blockedSQL("lander_changes") + ` AS held, core, gate_files, gate_allowed, gate_rule, gate_shown, watched_files, unseen_allowed, has_tests, files, blocked, round, owner_allowed, unclear, coalesce(batch_id, 0), pos, half_of, merge_sha, reverts_prs, reverts_shas,
+	` + blockedSQL("lander_changes") + ` AS held, core, gate_files, gate_allowed, gate_rule, gate_shown, gate_open, watched_files, unseen_allowed, has_tests, files, blocked, round, owner_allowed, unclear, coalesce(batch_id, 0), pos, half_of, merge_sha, reverts_prs, reverts_shas,
 	told, asked_at, ended_at, diff, wait_since, wait_told`
 }
 
@@ -131,7 +131,7 @@ func scanChange(row pgx.CollectableRow) (Change, error) {
 	var c Change
 	var ended *time.Time
 	err := row.Scan(&c.ID, &c.PR, &c.HeadSHA, &c.Title, &c.AskedBy, &c.AskHost, &c.AskSession, &c.State, &c.Kind, &c.Reason, &c.CheckName, &c.CheckURL,
-		&c.WaitingOn, &c.Held, &c.Core, &c.GateFiles, &c.GateAllowed, &c.GateRule, &c.GateShown, &c.WatchedFiles, &c.UnseenAllowed, &c.HasTests, &c.Files, &c.Blocked, &c.Round, &c.OwnerAllowed, &c.Unclear, &c.BatchID, &c.Pos, &c.Group, &c.MergeSHA,
+		&c.WaitingOn, &c.Held, &c.Core, &c.GateFiles, &c.GateAllowed, &c.GateRule, &c.GateShown, &c.GateOpen, &c.WatchedFiles, &c.UnseenAllowed, &c.HasTests, &c.Files, &c.Blocked, &c.Round, &c.OwnerAllowed, &c.Unclear, &c.BatchID, &c.Pos, &c.Group, &c.MergeSHA,
 		&c.RevertsPRs, &c.RevertsSHAs, &c.Told, &c.AskedAt, &ended, &c.Diff, &c.WaitSince, &c.WaitTold)
 	c.EndedAt = at(ended)
 	return c, err
@@ -187,10 +187,10 @@ func saveChange(ctx context.Context, tx pgx.Tx, from ChangeState, batch int64, c
 			wait_for = CASE WHEN state = $3 AND $16 THEN wait_for ELSE left($8, 500) END,
 			wait_since = CASE WHEN state = $3 AND ($16 OR wait_for = left($8, 500)) THEN wait_since ELSE $15 END,
 			wait_told = CASE WHEN state = $3 AND ($16 OR wait_for = left($8, 500)) THEN wait_told ELSE '' END,
-			gate_shown = coalesce($17::text[], '{}'), blocked = $9, unclear = $10, half_of = $11, merge_sha = $12, ended_at = $13,
+			gate_shown = coalesce($17::text[], '{}'), gate_open = coalesce($18::text[], '{}'), blocked = $9, unclear = $10, half_of = $11, merge_sha = $12, ended_at = $13,
 			told = CASE WHEN state = $3 THEN told ELSE '' END
 		WHERE id = $1 AND state = $2 AND ($14::bigint = 0 OR batch_id = $14)`,
-		c.ID, from, c.State, c.Kind, c.Reason, c.CheckName, c.CheckURL, c.WaitingOn, c.Blocked, c.Unclear, c.Group, c.MergeSHA, orNull(c.EndedAt), batch, now, c.WaitingOn == unreadWords, c.GateShown)
+		c.ID, from, c.State, c.Kind, c.Reason, c.CheckName, c.CheckURL, c.WaitingOn, c.Blocked, c.Unclear, c.Group, c.MergeSHA, orNull(c.EndedAt), batch, now, c.WaitingOn == unreadWords, c.GateShown, c.GateOpen)
 	return err == nil && tag.RowsAffected() == 1, err
 }
 
@@ -654,8 +654,10 @@ func (s *PG) Withdraw(ctx context.Context, id int64, now time.Time) error {
 	})
 }
 
-// Decide is the owner's answer about a change that needs them.
-func (s *PG) Decide(ctx context.Context, id int64, decision string, now time.Time) error {
+// Decide is the owner's answer about a change that needs them. shown is the question
+// a yes to a change of the checks is to (Change.Shown), as the page they pressed it
+// on had it: ErrQuestion when it is another by now, or none was sent.
+func (s *PG) Decide(ctx context.Context, id int64, decision, shown string, now time.Time) error {
 	return s.locked(ctx, func(tx pgx.Tx) error {
 		c, err := one(ctx, tx, id)
 		if err != nil {
@@ -663,6 +665,9 @@ func (s *PG) Decide(ctx context.Context, id int64, decision string, now time.Tim
 		}
 		if c.State != NeedsOwner || !slices.Contains(Decisions(c.Kind), decision) {
 			return ErrDecision
+		}
+		if decision == DecisionAllowGate && shown != c.Shown() {
+			return ErrQuestion
 		}
 		if decision == DecisionTurnDown {
 			if _, err = tx.Exec(ctx, `UPDATE lander_changes SET state = 'rejected', kind = 'owner', reason = 'Its owner turned it down.', ended_at = $2,

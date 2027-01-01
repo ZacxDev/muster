@@ -480,6 +480,8 @@ func (s *Server) landerErr(what string, err error) (int, string) {
 		return http.StatusConflict, "it is too late: that change is being landed at this moment"
 	case errors.Is(err, lander.ErrStale):
 		return http.StatusConflict, "that review is not this run's any more"
+	case errors.Is(err, lander.ErrQuestion):
+		return http.StatusConflict, "this question has changed: read it again"
 	case errors.Is(err, lander.ErrDecision):
 		return http.StatusConflict, "that is not a choice for it now: look at the page again"
 	}

@@ -9,6 +9,8 @@
 --       not this. One is named "<change>:<place in the list, from 0>".
 --   lander_changes.gate_shown  the names of those its owner was shown when they were
 --       last asked about it, of this change and of others with the same work.
+--   lander_changes.gate_open   the names of all that were open then, those that had no
+--       room in the question included: what the same work is found again by.
 --   lander_changes.gate_yes    the names of those they said yes to: what was shown, and
 --       nothing else. That alone ends one.
 --   lander_reviews.risk       what the reviewer called a change to the checks:
@@ -25,7 +27,7 @@
 -- ROLLBACK. An older image needs nothing undone: it reads none of these, and
 -- asks its owner about every change to the checks that is not being tested yet. To
 -- take the file back:
---   ALTER TABLE public.lander_changes DROP COLUMN gate_rule, DROP COLUMN gate_said, DROP COLUMN gate_shown, DROP COLUMN gate_yes;
+--   ALTER TABLE public.lander_changes DROP COLUMN gate_rule, DROP COLUMN gate_said, DROP COLUMN gate_shown, DROP COLUMN gate_open, DROP COLUMN gate_yes;
 --   ALTER TABLE public.lander_reviews DROP COLUMN risk, DROP COLUMN risk_why;
 --   DELETE FROM schema_migrations WHERE version = 278;
 
@@ -36,6 +38,7 @@ ALTER TABLE public.lander_changes ADD COLUMN IF NOT EXISTS gate_rule TEXT
 
 ALTER TABLE public.lander_changes ADD COLUMN IF NOT EXISTS gate_said TEXT[] NOT NULL DEFAULT '{}';
 ALTER TABLE public.lander_changes ADD COLUMN IF NOT EXISTS gate_shown TEXT[] NOT NULL DEFAULT '{}';
+ALTER TABLE public.lander_changes ADD COLUMN IF NOT EXISTS gate_open TEXT[] NOT NULL DEFAULT '{}';
 ALTER TABLE public.lander_changes ADD COLUMN IF NOT EXISTS gate_yes TEXT[] NOT NULL DEFAULT '{}';
 
 ALTER TABLE public.lander_reviews ADD COLUMN IF NOT EXISTS risk TEXT NOT NULL DEFAULT ''
