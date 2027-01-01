@@ -377,7 +377,7 @@ func TestAChangeToTheChecksNeedsItsOwner(t *testing.T) {
 	w.gh.open(1)
 	w.gh.files[1] = []officership.File{{Path: "elsewhere.yml", Previous: ".github/workflows/ci.yml", Status: "renamed"}}
 	w.gh.write(w.gh.branches["main"], ".github/workflows/ci.yml", ciBefore)
-	w.eng.Cfg.GatePaths = lander.DefaultGatePaths
+	w.eng.Cfg.GatePaths = lander.DefaultGatePaths()
 	w.gh.open(2)
 	w.ask(1)
 	w.ask(2)
@@ -422,7 +422,7 @@ func TestTheCoreAndTheWatched(t *testing.T) {
 			return len(officership.SensitiveFiles(pats, []officership.File{{Path: f}})) > 0
 		}
 		got := ""
-		if is(lander.DefaultGatePaths) {
+		if is(lander.DefaultGatePaths()) {
 			got = "core"
 		} else if is(lander.DefaultWatchedPaths) {
 			got = "watched"
@@ -436,14 +436,14 @@ func TestTheCoreAndTheWatched(t *testing.T) {
 // TestAWatchedChangeLandsAloneAndAsksNobody; the reviewers are told.
 func TestAWatchedChangeLandsAloneAndAsksNobody(t *testing.T) {
 	w := newWorld(t, lander.ModeOn)
-	w.eng.Cfg.GatePaths, w.eng.Cfg.WatchedPaths = lander.DefaultGatePaths, lander.DefaultWatchedPaths
+	w.eng.Cfg.GatePaths, w.eng.Cfg.WatchedPaths = lander.DefaultGatePaths(), lander.DefaultWatchedPaths
 	w.gh.open(1)
 	w.gh.files[1] = append(w.gh.files[1], officership.File{Path: "tests/gomtime.py", Status: "modified", Patch: "+x"})
 	w.gh.open(2)
 	w.ask(1)
 	w.ask(2)
 	w.tick()
-	for _, v := range landverdict.Default {
+	for _, v := range landverdict.Default() {
 		c, ok, err := w.pg.ClaimReview(w.ctx, w.eng.Cfg.Pair(), v, w.now)
 		if err != nil || !ok || !slices.Equal(c.Checks, []string{"tests/gomtime.py"}) {
 			t.Fatalf("%s is handed %+v, %v, %v", v, c, ok, err)

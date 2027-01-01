@@ -87,20 +87,23 @@ var DefaultCorePaths = []string{
 // What a browser test IS, e2e/spec-files.mjs says, and that one is here;
 // e2e/legs.json, which only shares them out, is watched.
 //
-// 🔴 A PLAIN LIST OF STRINGS: risk.go reads it from a change's source, and asks the
-// owner about anything else.
-var DefaultGatePaths = []string{
-	".github/workflows/", ".github/scripts/",
-	"e2e/verdict*.mjs", "e2e/legs.mjs", "e2e/spec-files.mjs", "e2e/pick-legs*.mjs",
-	// One changed download address or setting here runs any code in the job
-	// that tests.
-	"e2e/package.json", "e2e/package-lock.json", "e2e/playwright.config.ts",
-	"tests/leakscan*", "tests/goshard*", "tests/verdict*.py",
-	"internal/lander/", "internal/landreview/", "internal/landverdict/", "internal/officership/github_lander*.go", "internal/api/lander*.go",
-	"internal/cmd/server/lander*.go", "cmd/muster/lander*.go", "internal/db/migrations/*_lander*.sql",
-	"internal/modulegate/ci_lander_test.go", "internal/modulegate/ci_gate_paths_test.go",
-	// What reads this list.
-	"internal/officers/sensitive_match.go", "internal/officership/sensitive_files.go",
+// 🔴 A FUNCTION THAT ANSWERS A PLAIN LIST OF STRINGS, AND NOTHING ELSE: made anew each
+// time, so no other code can change it; and risk.go reads it from a change's source,
+// and asks the owner about anything else.
+func DefaultGatePaths() []string {
+	return []string{
+		".github/workflows/", ".github/scripts/",
+		"e2e/verdict*.mjs", "e2e/legs.mjs", "e2e/spec-files.mjs", "e2e/pick-legs*.mjs",
+		// One changed download address or setting here runs any code in the job
+		// that tests.
+		"e2e/package.json", "e2e/package-lock.json", "e2e/playwright.config.ts",
+		"tests/leakscan*", "tests/goshard*", "tests/verdict*.py",
+		"internal/lander/", "internal/landreview/", "internal/landverdict/", "internal/officership/github_lander*.go", "internal/api/lander*.go",
+		"internal/cmd/server/lander*.go", "cmd/muster/lander*.go", "internal/db/migrations/*_lander*.sql",
+		"internal/modulegate/ci_lander_test.go", "internal/modulegate/ci_gate_paths_test.go",
+		// What reads this list.
+		"internal/officers/sensitive_match.go", "internal/officership/sensitive_files.go",
+	}
 }
 
 // DefaultWatchedPaths is everything else ci.yml runs or reads to decide. A
@@ -185,7 +188,7 @@ func ParseConfig(raw string) (Config, error) {
 		}
 	}
 	if len(c.GatePaths) == 0 {
-		c.GatePaths = DefaultGatePaths
+		c.GatePaths = DefaultGatePaths()
 	}
 	if len(c.WatchedPaths) == 0 {
 		c.WatchedPaths = DefaultWatchedPaths
@@ -482,7 +485,7 @@ func (c Config) Pair() []string {
 	if len(c.Reviewers) > 0 {
 		return c.Reviewers
 	}
-	return landverdict.Default
+	return landverdict.Default()
 }
 
 // other reports whether the reviewers are not the two that a server from before

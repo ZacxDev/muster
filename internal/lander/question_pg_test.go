@@ -65,7 +65,7 @@ func (w *world) closed(n int) {
 // questioned is a world where #1 was called sensitive and waits for its owner.
 func questioned(t *testing.T, patch string) *world {
 	w := newWorld(t, lander.ModeOn)
-	w.eng.Cfg.GatePaths = lander.DefaultGatePaths
+	w.eng.Cfg.GatePaths = lander.DefaultGatePaths()
 	w.gate(1, patch, "")
 	w.ask(1)
 	w.tick()
@@ -148,7 +148,7 @@ func TestAQuestionFoundByTheTextGoesOnToo(t *testing.T) {
 func TestAQuestionThatComesLaterStopsWhatIsOnItsWay(t *testing.T) {
 	onItsWay := func(t *testing.T) *world {
 		w := newWorld(t, lander.ModeOn)
-		w.eng.Cfg.GatePaths = lander.DefaultGatePaths
+		w.eng.Cfg.GatePaths = lander.DefaultGatePaths()
 		w.gate(2, "+x", "")
 		w.ask(2)
 		w.tick()
@@ -193,7 +193,7 @@ func TestAQuestionThatComesLaterStopsWhatIsOnItsWay(t *testing.T) {
 func TestTwoAtOnceAreNotTwoThrows(t *testing.T) {
 	both := func(t *testing.T) *world {
 		w := newWorld(t, lander.ModeOn)
-		w.eng.Cfg.GatePaths = lander.DefaultGatePaths
+		w.eng.Cfg.GatePaths = lander.DefaultGatePaths()
 		w.gate(1, "+x", "")
 		w.gate(2, "+x", w.gh.prs[1].HeadSHA)
 		w.ask(1)

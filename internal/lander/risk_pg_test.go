@@ -21,7 +21,7 @@ const (
 // and both reviewers asked.
 func gateWorld(t *testing.T) *world {
 	w := newWorld(t, lander.ModeOn)
-	w.eng.Cfg.GatePaths = lander.DefaultGatePaths
+	w.eng.Cfg.GatePaths = lander.DefaultGatePaths()
 	w.gh.open(1)
 	w.gh.files[1] = []officership.File{{Path: checkFile, Status: "modified", Patch: "+faster"}}
 	w.ask(1)
@@ -165,7 +165,7 @@ func TestTheShortListAsksWhateverTheReviewersSay(t *testing.T) {
 	} {
 		for _, touched := range []bool{true, false} {
 			w := newWorld(t, lander.ModeOn)
-			w.eng.Cfg.GatePaths = lander.DefaultGatePaths
+			w.eng.Cfg.GatePaths = lander.DefaultGatePaths()
 			w.gh.write(w.gh.branches["main"], c.path, c.was)
 			head := w.gh.open(1)
 			w.gh.files[1] = []officership.File{{Path: c.path, Status: "modified", Patch: "+x"}}
@@ -271,21 +271,71 @@ func TestPushingAgainDoesNotFindMilderReviewers(t *testing.T) {
 		again(w, 2)
 		w.want(2, lander.NeedsOwner)
 	})
-	t.Run("sent back and fixed", func(t *testing.T) {
+	t.Run("sent back and changed", func(t *testing.T) {
 		w := gateWorld(t)
 		v := block()
 		v.Risk = calls("sensitive", "It skips a test.").Risk
 		w.answers(v, routine())
 		w.tick()
 		w.want(1, lander.Rejected)
+		if w.toldOf(lander.EventOwner) != 0 {
+			t.Fatal("its owner was asked about a version that goes back anyway")
+		}
+		// The very same thing once more is not said to have changed.
 		w.gh.push(1)
-		again(w, 1) // the very same thing once more is not fixed
-		w.want(1, lander.NeedsOwner)
+		again(w, 1)
+		if c := w.want(1, lander.NeedsOwner); strings.Contains(c.Reason, "changed since") {
+			t.Fatalf("asked because %q", c.Reason)
+		}
+		// Changed, both call it routine, and only they say that the harm is gone.
 		w.gh.push(1)
-		w.gh.files[1] = []officership.File{{Path: checkFile, Status: "modified", Patch: "+fixed"}}
+		w.gh.files[1] = []officership.File{{Path: checkFile, Status: "modified", Patch: "+the same skip, and a word more"}}
+		again(w, 1)
+		c := w.want(1, lander.NeedsOwner)
+		if c.Kind != lander.KindGate || !strings.Contains(c.Reason, "was sent back, and it has been changed since. What was said of it: “It skips a test.”") || w.gh.moves != 0 {
+			t.Fatalf("asked because %q; main moved %d times", c.Reason, w.gh.moves)
+		}
+		if w.says(lander.EventOwner, "changed since") != 1 {
+			t.Fatalf("its owner was told %+v", w.told.owner)
+		}
+		if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAllowGate, w.now); err != nil {
+			t.Fatal(err)
+		}
+		w.land()
+		w.want(1, lander.Landed)
+	})
+	t.Run("sent back, and nobody called it sensitive", func(t *testing.T) {
+		w := gateWorld(t)
+		v := block()
+		v.Risk = routine().Risk
+		w.answers(v, routine())
+		w.tick()
+		w.gh.push(1)
 		again(w, 1)
 		w.want(1, lander.Landed)
 	})
+}
+
+// TestWhatWasLetPastTheReviewersSaysSo: nobody was asked what it does to the checks,
+// and that is no fault of the program that reviews.
+func TestWhatWasLetPastTheReviewersSaysSo(t *testing.T) {
+	w := gateWorld(t)
+	for n := 1; n <= lander.MaxRounds; n++ {
+		w.answers(block(), approve())
+		w.tick()
+		w.gh.push(1)
+		w.ask(1)
+		w.tick()
+	}
+	c := w.want(1, lander.NeedsOwner)
+	if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAllow, w.now); err != nil {
+		t.Fatal(err)
+	}
+	w.land()
+	c = w.want(1, lander.NeedsOwner)
+	if c.Kind != lander.KindGate || !strings.Contains(c.Reason, "You let it go on past the reviewers") || strings.Contains(c.Reason, "older") {
+		t.Fatalf("asked because %q", c.Reason)
+	}
 }
 
 // TestTheLastLookAsksToo: whatever put it into a batch, one that needs its owner's

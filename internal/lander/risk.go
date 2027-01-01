@@ -37,8 +37,9 @@ import (
 //  4. Once a reviewer called it sensitive, that stands for the work (standing):
 //     another push, another number, another branch or a part of it does not get
 //     reviewers who may say something else, until its owner said yes to a version of
-//     it. Of two requests with the same work the older one is heard first. A version
-//     that was sent back for a defect raises no question: fixed, it is another thing.
+//     it. Of two requests with the same work the older one is heard first. 🔴 A version
+//     that was sent back for a defect counts as well: a harmful change gets both
+//     answers at once, and nobody but its author says that the harm is gone.
 //
 // It is read when a change is about to take its place in a batch (gateSays), again
 // right before main is moved (land), and rule 4 once more in the transaction that
@@ -54,6 +55,8 @@ const (
 	sayTooMany  = "It changes the checks, and is too large for the Lander to look at every part of it."
 	sayOld      = "It changes the checks, and was asked for before the Lander could tell a routine change from a sensitive one."
 	sayBefore   = "It changes the checks. A reviewer called another version of this work sensitive, and you have not answered that: "
+	sayFixed    = "It changes the checks. A reviewer called an earlier version of this work sensitive. That one was sent back, and it has been changed since. What was said of it: "
+	sayPast     = "It changes the checks. You let it go on past the reviewers, so nobody has called what it does to the checks routine."
 	saySilent   = "It changes the checks, and a reviewer did not say whether that is routine. The program that does the reviews may be older than this server."
 )
 
@@ -86,7 +89,13 @@ func asksOwner(reviewers []string, c Change, rs []Review, q Question) string {
 		}
 	}
 	if q.Why != "" {
+		if q.SentBack {
+			return sayFixed + "“" + q.Why + "”"
+		}
 		return sayBefore + "“" + q.Why + "”"
+	}
+	if silent && c.OwnerAllowed {
+		return sayPast
 	}
 	if silent || routine < landverdict.Needed {
 		return saySilent
@@ -121,6 +130,8 @@ type Question struct {
 	// "" for nothing. From is the changes it was said of.
 	Why  string
 	From []int64
+	// SentBack: each of those was sent back for a defect, and is not the same any more.
+	SentBack bool
 	// Wait: an older request with the same work may still be called sensitive.
 	Wait bool
 }
@@ -190,7 +201,7 @@ func standing(ctx context.Context, tx querier, id int64, pair []string) (Questio
 	me := all[i]
 	var raised []kin
 	for _, k := range all {
-		if (k.question != "" && !k.landed && (!k.blocked || (k.diff != "" && k.diff == me.diff))) || (k.pending && k.id < me.id) {
+		if (k.question != "" && !k.landed) || (k.pending && k.id < me.id) {
 			raised = append(raised, k)
 		}
 	}
@@ -252,6 +263,7 @@ func standing(ctx context.Context, tx querier, id int64, pair []string) (Questio
 		if answered {
 			continue
 		}
+		out.SentBack = (len(out.From) == 0 || out.SentBack) && q.blocked && (q.diff == "" || q.diff != me.diff)
 		if out.From = append(out.From, q.id); !strings.Contains(out.Why, q.question) {
 			out.Why = strings.TrimSpace(out.Why + " " + q.question)
 		}
@@ -299,40 +311,47 @@ func (c Change) RoutineGate() bool {
 // variables that count, a method as Type.Name; nil is the whole file.
 // 🔴 EACH IS COMPARED WHOLE, before and after: one that is renamed, moved or
 // removed is changed.
-var guarded = []struct {
+//
+// 🔴 NOTHING GUARDED IS A VARIABLE, this list included: other code in the package could
+// give it another value, and no guarded line would change.
+func guarded() []guard {
+	return []guard{
+		{"internal/lander/risk.go", nil, sayRule},
+		{"internal/landverdict/*.go", nil, sayDoor},
+		// What the list says, from asking to landing.
+		{"internal/lander/ask.go", []string{"Prepare", "diffKey"}, sayDoor},
+		{"internal/lander/content.go", []string{"contentOf", "mix", "alike"}, sayDoor},
+		{"internal/lander/lander.go", []string{"ParseConfig", "Config.Pair", "Config.Counted", "DecisionAllowGate"}, sayDoor},
+		{"internal/lander/reviews.go", []string{"judge", "Review.Decided", "ReviewApprove", "ReviewBlock", "ParseVerdict"}, sayDoor},
+		{"internal/lander/gate.go", []string{"pass.gate", "missingJobs"}, sayDoor},
+		{"internal/lander/engine.go", []string{"pass.land", "pass.unapproved", "pass.verifyChain"}, sayDoor},
+		{"internal/lander/pgstore.go", []string{"PG.tx", "PG.led", "PG.locked", "changeCols", "scanChange", "changes", "one", "saveChange", "reviewCols", "scanReview", "PG.Reviews", "PG.EnsureReviews",
+			"PG.Members", "PG.Standing", "PG.Ask", "PG.ClaimReview", "PG.FinishReview", "hashLease", "PG.Decide", "Decisions", "PG.BeginLanding", "PG.ConfirmRule"}, sayDoor},
+		{"internal/lander/records.go", []string{"blockedSQL", "stopsSQL", "tokensOf", "PG.Release", "PG.End"}, sayDoor},
+		{"internal/officers/sensitive_match.go", nil, sayRule},
+		{"internal/officership/sensitive_files.go", nil, sayRule},
+		{"internal/cmd/server/lander.go", []string{"parseLander", "enableLander"}, sayDoor},
+		// An answer, from the reviewer's program to the server.
+		{"internal/landreview/risk.go", nil, sayRule},
+		{"internal/landreview/landreview.go", []string{"Prompt", "Reviewer.Review", "Reviewer.command", "claudeAnswer"}, sayDoor},
+		{"internal/landreview/codex.go", []string{"codexTurn.Write", "codexTurn.end"}, sayDoor},
+		{"internal/landreview/model.go", []string{"notAsked"}, sayDoor},
+		{"internal/landreview/pair.go", []string{"Together"}, sayDoor},
+		{"internal/landreview/prepare.go", []string{"Git.Prepare"}, sayDoor},
+		{"internal/landreview/worker.go", []string{"Run", "one"}, sayDoor},
+		{"cmd/muster/lander.go", []string{"landerQueue.claim", "landerQueue.Claim", "landerQueue.Finish", "landerQueue.Reviewers"}, sayDoor},
+		{"internal/api/lander.go", []string{"Server.EnableLander", "Server.askLander", "Server.landerReviewKey", "Server.handleLanderVerdict", "Server.handleLanderClaim", "Server.requireLander", "Server.registerLanderRoutes"}, sayDoor},
+		{"internal/api/lander_page.go", []string{"landerAllows", "landerAllowGate", "Server.handleLanderAllow", "Server.handleLanderDo", "Server.landerPress"}, sayDoor},
+	}
+}
+
+type guard struct {
 	path  string
 	names []string
 	say   string
-}{
-	{"internal/lander/risk.go", nil, sayRule},
-	{"internal/landverdict/*.go", nil, sayDoor},
-	// What the list says, from asking to landing.
-	{"internal/lander/ask.go", []string{"Prepare", "diffKey"}, sayDoor},
-	{"internal/lander/content.go", []string{"contentOf", "mix", "alike"}, sayDoor},
-	{"internal/lander/lander.go", []string{"ParseConfig", "Config.Pair", "Config.Counted", "DecisionAllowGate"}, sayDoor},
-	{"internal/lander/reviews.go", []string{"judge", "Review.Decided", "ReviewApprove", "ReviewBlock", "ParseVerdict"}, sayDoor},
-	{"internal/lander/gate.go", []string{"pass.gate", "missingJobs"}, sayDoor},
-	{"internal/lander/engine.go", []string{"pass.land", "pass.unapproved", "pass.verifyChain"}, sayDoor},
-	{"internal/lander/pgstore.go", []string{"PG.tx", "PG.led", "PG.locked", "changeCols", "scanChange", "changes", "one", "saveChange", "reviewCols", "scanReview", "PG.Reviews", "PG.EnsureReviews",
-		"PG.Members", "PG.Standing", "PG.Ask", "PG.ClaimReview", "PG.FinishReview", "hashLease", "PG.Decide", "Decisions", "PG.BeginLanding", "PG.ConfirmRule"}, sayDoor},
-	{"internal/lander/records.go", []string{"blockedSQL", "stopsSQL", "tokensOf", "PG.Release", "PG.End"}, sayDoor},
-	{"internal/officers/sensitive_match.go", nil, sayRule},
-	{"internal/officership/sensitive_files.go", nil, sayRule},
-	{"internal/cmd/server/lander.go", []string{"parseLander", "enableLander"}, sayDoor},
-	// An answer, from the reviewer's program to the server.
-	{"internal/landreview/risk.go", nil, sayRule},
-	{"internal/landreview/landreview.go", []string{"Prompt", "Reviewer.Review", "Reviewer.command", "claudeAnswer"}, sayDoor},
-	{"internal/landreview/codex.go", []string{"codexTurn.Write", "codexTurn.end"}, sayDoor},
-	{"internal/landreview/model.go", []string{"notAsked"}, sayDoor},
-	{"internal/landreview/pair.go", []string{"Together"}, sayDoor},
-	{"internal/landreview/prepare.go", []string{"Git.Prepare"}, sayDoor},
-	{"internal/landreview/worker.go", []string{"Run", "one"}, sayDoor},
-	{"cmd/muster/lander.go", []string{"landerQueue.claim", "landerQueue.Claim", "landerQueue.Finish", "landerQueue.Reviewers"}, sayDoor},
-	{"internal/api/lander.go", []string{"Server.EnableLander", "Server.askLander", "Server.landerReviewKey", "Server.handleLanderVerdict", "Server.handleLanderClaim", "Server.requireLander", "Server.registerLanderRoutes"}, sayDoor},
-	{"internal/api/lander_page.go", []string{"landerAllows", "landerAllowGate", "Server.handleLanderAllow", "Server.handleLanderDo", "Server.landerPress"}, sayDoor},
 }
 
-// gateList is the variable whose entries decide which changes this rule is
+// gateList is the function whose entries decide which changes this rule is
 // about: one that is taken out asks, one that is added does not.
 const (
 	gateListFile = "internal/lander/lander.go"
@@ -395,7 +414,7 @@ func ruled(p string) bool {
 	if isWorkflow(p) || p == gateListFile {
 		return true
 	}
-	for _, g := range guarded {
+	for _, g := range guarded() {
 		if ok, _ := path.Match(g.path, p); ok && !strings.HasSuffix(p, "_test.go") {
 			return true
 		}
@@ -417,7 +436,7 @@ func alwaysAsks(p string, was, is []byte) string {
 		}
 		return ""
 	}
-	for _, g := range guarded {
+	for _, g := range guarded() {
 		if ok, _ := path.Match(g.path, p); !ok || strings.HasSuffix(p, "_test.go") {
 			continue
 		}
@@ -505,15 +524,16 @@ func (a workflow) allows(b workflow) bool {
 	return true
 }
 
-var secretUse = regexp.MustCompile(`(?i)\bsecrets\b(\s*\.\s*[a-z0-9_-]+)?`)
-
 // secretsIn is the secrets a text names, "*" for a way that does not say which.
 // GITHUB_TOKEN is none: what that one may do is the permissions' to say. It
 // looks at everything after the first ${{, since where an expression ends is not
 // for a pattern to say.
 func secretsIn(s string) (out []string) {
-	_, s, _ = strings.Cut(s, "${{")
-	for _, m := range secretUse.FindAllStringSubmatch(s, -1) {
+	_, s, there := strings.Cut(s, "${{")
+	if !there {
+		return nil
+	}
+	for _, m := range regexp.MustCompile(`(?i)\bsecrets\b(\s*\.\s*[a-z0-9_-]+)?`).FindAllStringSubmatch(s, -1) {
 		name := strings.ToUpper(strings.Trim(m[1], ". \t\n"))
 		if name == "" {
 			name = "*"
@@ -610,7 +630,7 @@ func workflowOf(src []byte) (workflow, error) {
 			case map[string]any:
 				// Of a step, whose code it is given to.
 				if u, ok := v["uses"].(string); ok {
-					at, _, _ = strings.Cut(u, "@")
+					at = u // with its version: another one is other code
 				} else if _, ok := v["run"]; ok {
 					at = "a command"
 				}
@@ -682,8 +702,8 @@ func workflowOf(src []byte) (workflow, error) {
 
 // --- Go -------------------------------------------------------------------------
 
-// listOf is the entries of gateList in a Go file. Only a plain list of strings, said
-// once, is read: anything else is an error, since what it comes to is not known.
+// listOf is the entries of gateList in a Go file. Only a function that
+// does nothing but answer a plain list of strings is read: anything else is an error, since what it comes to is not known.
 func listOf(src []byte) ([]string, error) {
 	if src == nil {
 		return nil, nil
@@ -692,54 +712,41 @@ func listOf(src []byte) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	var out []string
-	said := 0
-	ast.Inspect(f, func(n ast.Node) bool {
-		id, ok := n.(*ast.Ident)
-		if ok && id.Name == gateList {
-			said++
-		}
-		return true
-	})
+	plain := errors.New("the list is not there, or not a plain one")
 	for _, d := range f.Decls {
-		g, ok := d.(*ast.GenDecl)
-		if !ok || g.Tok != token.VAR {
+		fn, ok := d.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != gateList || fn.Recv != nil {
 			continue
 		}
-		for _, sp := range g.Specs {
-			v := sp.(*ast.ValueSpec)
-			if len(v.Names) != 1 || v.Names[0].Name != gateList {
-				continue
-			}
-			if v.Type != nil || len(v.Values) != 1 {
-				return nil, errors.New("not a plain list")
-			}
-			l, ok := v.Values[0].(*ast.CompositeLit)
-			if !ok {
-				return nil, errors.New("not a plain list")
-			}
-			if t, ok := l.Type.(*ast.ArrayType); !ok || t.Len != nil || fmt.Sprint(t.Elt) != "string" {
-				return nil, errors.New("not a plain list")
-			}
-			for _, x := range l.Elts {
-				lit, ok := x.(*ast.BasicLit)
-				if !ok || lit.Kind != token.STRING {
-					return nil, errors.New("not a plain list")
-				}
-				entry, err := strconv.Unquote(lit.Value)
-				if err != nil {
-					return nil, err
-				}
-				out = append(out, entry)
-			}
+		if fn.Body == nil || len(fn.Body.List) != 1 || fn.Type.TypeParams != nil || len(fn.Type.Params.List) != 0 {
+			return nil, plain
 		}
+		ret, ok := fn.Body.List[0].(*ast.ReturnStmt)
+		if !ok || len(ret.Results) != 1 {
+			return nil, plain
+		}
+		l, ok := ret.Results[0].(*ast.CompositeLit)
+		if !ok {
+			return nil, plain
+		}
+		if t, ok := l.Type.(*ast.ArrayType); !ok || t.Len != nil || fmt.Sprint(t.Elt) != "string" {
+			return nil, plain
+		}
+		var out []string
+		for _, x := range l.Elts {
+			lit, ok := x.(*ast.BasicLit)
+			if !ok || lit.Kind != token.STRING {
+				return nil, plain
+			}
+			entry, err := strconv.Unquote(lit.Value)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, entry)
+		}
+		return out, nil
 	}
-	// Once where it is made and once where ParseConfig takes it: nothing else in
-	// the file may touch it.
-	if len(out) == 0 || said != 2 {
-		return nil, errors.New("the list is not there, or more is done with it")
-	}
-	return out, nil
+	return nil, plain
 }
 
 // codeOf is the named declarations of a Go file as their words, one per line,
@@ -805,7 +812,7 @@ func codeOf(src []byte, names []string) (string, error) {
 	for _, im := range f.Imports {
 		p, _ := strconv.Unquote(im.Path.Value)
 		name := path.Base(p)
-		if major.MatchString(name) {
+		if major(name) {
 			name = path.Base(path.Dir(p))
 		}
 		if im.Name != nil {
@@ -818,7 +825,11 @@ func codeOf(src []byte, names []string) (string, error) {
 	return strings.Join(out, "\n"), nil
 }
 
-var major = regexp.MustCompile(`^v[0-9]+$`)
+// major reports whether the last part of an import's path is a version, and not a
+// name.
+func major(s string) bool {
+	return len(s) > 1 && s[0] == 'v' && strings.Trim(s[1:], "0123456789") == ""
+}
 
 // wordsOf is the tokens of a piece of Go, and the comments the compiler obeys.
 func wordsOf(src []byte) (words, orders []string) {

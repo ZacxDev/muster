@@ -120,12 +120,12 @@ func (s *PG) Lead(ctx context.Context, holder string, now time.Time, ttl time.Du
 	return st, Lead{Holder: holder, Epoch: st.Epoch, Until: now.Add(ttl)}, ok, err
 }
 
-// blocked is blockedSQL of the row being read or written.
-var blocked = blockedSQL("lander_changes")
-
-var changeCols = `id, pr, head_sha, title, asked_by, ask_host, ask_session, state, kind, reason, check_name, check_url, waiting_on,
-	` + blocked + ` AS held, core, gate_files, gate_allowed, gate_rule, gate_from, watched_files, unseen_allowed, has_tests, files, blocked, round, owner_allowed, unclear, coalesce(batch_id, 0), pos, half_of, merge_sha, reverts_prs, reverts_shas,
+// changeCols is what scanChange reads.
+func changeCols() string {
+	return `id, pr, head_sha, title, asked_by, ask_host, ask_session, state, kind, reason, check_name, check_url, waiting_on,
+	` + blockedSQL("lander_changes") + ` AS held, core, gate_files, gate_allowed, gate_rule, gate_from, watched_files, unseen_allowed, has_tests, files, blocked, round, owner_allowed, unclear, coalesce(batch_id, 0), pos, half_of, merge_sha, reverts_prs, reverts_shas,
 	told, asked_at, ended_at, diff, wait_since, wait_told`
+}
 
 func scanChange(row pgx.CollectableRow) (Change, error) {
 	var c Change
@@ -142,7 +142,7 @@ type querier interface {
 }
 
 func changes(ctx context.Context, q querier, where string, args ...any) ([]Change, error) {
-	rows, err := q.Query(ctx, `SELECT `+changeCols+` FROM lander_changes WHERE `+where, args...)
+	rows, err := q.Query(ctx, `SELECT `+changeCols()+` FROM lander_changes WHERE `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -300,7 +300,7 @@ func (s *PG) BeginTesting(ctx context.Context, l Lead, b Batch, members []Change
 		}
 		for i, c := range members {
 			tag, err := tx.Exec(ctx, `UPDATE lander_changes SET state = 'in_batch', batch_id = $2, pos = $3, merge_sha = $4, waiting_on = ''
-				WHERE id = $1 AND state = 'waiting' AND NOT `+blocked, c.ID, b.ID, i+1, c.MergeSHA)
+				WHERE id = $1 AND state = 'waiting' AND NOT `+blockedSQL("lander_changes"), c.ID, b.ID, i+1, c.MergeSHA)
 			if err != nil {
 				return err
 			}
@@ -338,7 +338,7 @@ func (s *PG) BeginLanding(ctx context.Context, l Lead, b Batch, configured Mode)
 			return errNo
 		}
 		var n int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM lander_changes WHERE batch_id = $1 AND state = 'in_batch' AND NOT `+blocked, b.ID).Scan(&n); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM lander_changes WHERE batch_id = $1 AND state = 'in_batch' AND NOT `+blockedSQL("lander_changes"), b.ID).Scan(&n); err != nil {
 			return err
 		}
 		if n == 0 || n != b.Size {
@@ -576,9 +576,9 @@ func (s *PG) Ask(ctx context.Context, c Change) (out Change, created bool, err e
 			c.Reason = fmt.Sprintf("Reviewers found problems in it %d times already, so it is not reviewed again on its own.", n)
 		}
 		if _, err := tx.Exec(ctx, `UPDATE lander_changes SET state = $2, kind = $3, reason = $4, round = $5,
-				waiting_on = CASE WHEN $2 <> 'waiting' THEN '' WHEN `+blocked+` THEN $6 ELSE waiting_on END,
-				wait_for = CASE WHEN $2 = 'waiting' AND `+blocked+` THEN $6 ELSE '' END,
-				wait_told = CASE WHEN $2 = 'waiting' AND `+blocked+` THEN 'held' ELSE '' END WHERE id = $1`, // the answer says so
+				waiting_on = CASE WHEN $2 <> 'waiting' THEN '' WHEN `+blockedSQL("lander_changes")+` THEN $6 ELSE waiting_on END,
+				wait_for = CASE WHEN $2 = 'waiting' AND `+blockedSQL("lander_changes")+` THEN $6 ELSE '' END,
+				wait_told = CASE WHEN $2 = 'waiting' AND `+blockedSQL("lander_changes")+` THEN 'held' ELSE '' END WHERE id = $1`, // the answer says so
 			id, c.State, c.Kind, c.Reason, n+1, heldWords); err != nil {
 			return err
 		}

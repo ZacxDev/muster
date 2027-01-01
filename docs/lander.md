@@ -452,7 +452,8 @@ You are asked when:
   updated;
 - **it is on a short list**, whatever the reviewers say, because a model's word alone should
   not be enough there:
-  - a workflow gets another trigger, one more permission or secret, or an environment; or a
+  - a workflow gets another trigger, one more permission or secret, or an environment; or an
+    action that is given a secret comes in another version; or a
     job that may write gets another condition; or one that may publish (write more than
     issues and pull requests) no longer waits for a job it waited for, also when that job
     is gone;
@@ -468,8 +469,9 @@ whatever its commits and its branch: squashed, rebased, made again by hand, a bl
 or a part of it. A change too short to compare (under some 55 characters) counts when it
 touches the same files of the core. It goes on from each of those to the next, also through
 ones that were closed. Of two requests with the same work the older one is heard first, so the
-younger waits for its reviewers. A version a reviewer sent back for a defect raises no question,
-unless the very same difference is asked for again.
+younger waits for its reviewers. A version that was sent back counts too. You are not asked
+about that one, but about the changed one, once both reviewers approve it and its tests are
+green: with the sentence said of the earlier version, and that it was sent back and changed since.
 
 **Where that ends:** work written anew, so that less than half of the text is the same; and a
 harmful change cut into parts that were never asked for as a whole, each of which both

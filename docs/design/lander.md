@@ -214,10 +214,11 @@ often is not read. The rule now (all of it in `internal/lander/risk.go`):
 2. A short list asks without any model. It is read when the change is asked for, by the
    server that runs, from the files at the merge base and at the commit. A workflow is parsed,
    and what counts is its triggers, what each job may write, which secret goes to which
-   action or command, and what a publishing job waits for. Of the Lander's code, single
+   action, at which version, or command, and what a publishing job waits for. Of the Lander's code, single
    functions count, by their words without comments; an import they use and a line the
    compiler obeys (`//go:`) count as well. The list of core files is compared by its entries,
-   and only a plain list of strings is understood. `TestThePathOfAnAnswerIsGuarded` finds the
+   and only a function that answers a plain list of strings is understood. Nothing guarded is
+   a variable (`TestNothingGuardedIsAVariable`), so code elsewhere cannot give it another value. `TestThePathOfAnAnswerIsGuarded` finds the
    functions an answer goes through by itself, from the fields and columns it is kept in and
    from who calls whom; each it meets is on the list, or is named there with a reason why not.
    It cannot see a function that is only handed over, such as an HTTP handler.
@@ -402,7 +403,7 @@ reviewers' machine as far as its operating system user is.
 | the same agent | run failed tests again until they pass | only the first attempt and the Lander's own re-run count |
 | the same agent | change the workflow so that it always passes | it is core: it lands alone, and both reviewers must approve it and call it routine, or the owner is asked. More power for a workflow asks them whatever the reviewers say. **A weaker check that both models call routine lands** |
 | the diff | say that it is routine, or tell a reviewer to answer so | the question calls that sensitive, and what a change says of itself a claim. It takes both reviewers. The short list asks no model |
-| the same agent | push again, open it under another number or branch, or ask twice at once, until no reviewer says `sensitive` | the same work goes on asking its owner (rule 3 [above](#routine-or-sensitive)). One that is sent back for a defect is judged anew. **Work written anew is not recognised** |
+| the same agent | push again, open it under another number or branch, or ask twice at once, until no reviewer says `sensitive` | the same work goes on asking its owner (rule 3 [above](#routine-or-sensitive)). One that was sent back for a defect counts as well. **Work written anew is not recognised** |
 | the same agent | cut it into parts, each harmless to read | a part of what was called sensitive is recognised. Of parts never asked for as a whole, the reviewers are told that preparing a way past a check is sensitive. **Nothing else stands there** |
 | the same agent | take back a change that made a check stricter | the list compares both ways, and the reviewers are told that it is sensitive |
 | the same agent | let code outside the core write the Lander's tables, or stand in for its sign-in | **the two reviewers, as before**: such a change never asked the owner |
