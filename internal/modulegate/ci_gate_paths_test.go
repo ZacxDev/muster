@@ -124,7 +124,7 @@ func TestTheGateFilesAreWhatCIRuns(t *testing.T) {
 		t.Errorf("control: only %d files CI runs are in the core", core)
 	}
 	// And the lists name nothing that is gone.
-	for _, pat := range slices.Concat(lander.DefaultGatePaths, lander.DefaultWatchedPaths) {
+	for _, pat := range slices.Concat(lander.DefaultGatePaths(), lander.DefaultWatchedPaths) {
 		if strings.HasSuffix(pat, "/") {
 			if _, err := os.Stat(filepath.Join(root, pat)); err != nil {
 				t.Errorf("the Lander's lists name %s, which is not there", pat)
@@ -139,7 +139,7 @@ func TestTheGateFilesAreWhatCIRuns(t *testing.T) {
 var lists = []struct {
 	name  string
 	paths []string
-}{{"core", lander.DefaultGatePaths}, {"watched", lander.DefaultWatchedPaths}}
+}{{"core", lander.DefaultGatePaths()}, {"watched", lander.DefaultWatchedPaths}}
 
 // in is the list f is in, "" for none.
 func in(ls []struct {

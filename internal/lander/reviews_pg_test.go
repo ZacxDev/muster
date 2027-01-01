@@ -68,14 +68,14 @@ func TestAReviewerWithNoVerdictMakesTheChangeWait(t *testing.T) {
 // TestOneApprovalAndOneBlockSendsItBack, whichever vendor blocks; the last time it
 // is the owner's, and a request after that is not reviewed at all.
 func TestOneApprovalAndOneBlockSendsItBack(t *testing.T) {
-	for _, blocker := range landverdict.Default {
+	for _, blocker := range landverdict.Default() {
 		t.Run(blocker, func(t *testing.T) {
 			w := newWorld(t, lander.ModeOn)
 			w.gh.open(1)
 			round := func() {
 				w.ask(1)
 				w.tick()
-				for _, v := range landverdict.Default {
+				for _, v := range landverdict.Default() {
 					verdict := approve()
 					if v == blocker {
 						verdict = block()

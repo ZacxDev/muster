@@ -44,8 +44,9 @@ var landerDecisions = map[string]string{lander.DecisionAllow: "Land it anyway", 
 // landerAllows are the buttons that let something through (POST
 // /lander/allow). 🔴 EVERY OTHER ONE ONLY SLOWS THE LANDER DOWN, so it needs no
 // fresh sign-in; a new button that lets anything go on belongs here.
-var landerAllows = map[string]bool{landerDoStart: true, landerDoRelease: true, landerDoEnd: true, landerDoConfirm: true,
-	lander.DecisionAllow: true, lander.DecisionAgain: true, lander.DecisionAllowGate: true}
+func landerAllows(do string) bool {
+	return slices.Contains([]string{landerDoStart, landerDoRelease, landerDoEnd, landerDoConfirm, lander.DecisionAllow, lander.DecisionAgain, lander.DecisionAllowGate}, do)
+}
 
 // LanderStepUp refuses one of them on a stale sign-in, and LanderStepUpWhy is
 // the confirm dialog's sentence.
@@ -64,7 +65,7 @@ var landerAllowGate = freshGate{route: "POST " + landerPath + "/allow", refusal:
 func landerButton(label, do string, fields ...string) string {
 	var b strings.Builder
 	to, gate := landerPath+"/do", ""
-	if landerAllows[do] {
+	if landerAllows(do) {
 		to, gate = landerPath+"/allow", " data-step-up-form"
 	}
 	b.WriteString(`<form method="POST" action="` + to + `" hx-boost="false"` + gate + `><input type="hidden" name="do" value="` + do + `">`)
@@ -441,7 +442,7 @@ func (s *Server) landerPress(w http.ResponseWriter, r *http.Request, allow bool)
 	ctx, st, now := r.Context(), s.lander.store, s.lander.now()
 	id, _ := strconv.ParseInt(r.PostFormValue("id"), 10, 64)
 	do := r.PostFormValue("do")
-	if landerAllows[do] != allow {
+	if landerAllows(do) != allow {
 		http.Error(w, "that is not one of this page's buttons", http.StatusBadRequest)
 		return
 	}

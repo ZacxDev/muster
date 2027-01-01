@@ -27,7 +27,7 @@ func source(t *testing.T, p string) string {
 // is now, and a change inside it asks. One that is renamed has to be renamed there
 // too.
 func TestEveryGuardedPieceIsThereAndCounts(t *testing.T) {
-	for _, g := range guarded {
+	for _, g := range guarded() {
 		files, err := filepath.Glob(root + g.path)
 		if err != nil || len(files) == 0 {
 			t.Errorf("%s matches nothing", g.path)
@@ -133,27 +133,33 @@ func TestTakingAFileOutOfTheListAsks(t *testing.T) {
 		t.Errorf("one entry more: %q", say)
 	}
 	// Every entry is still there to read, and the list comes to something else.
-	const end = `"internal/officership/sensitive_files.go",
+	const open, end = "	return []string{", `"internal/officership/sensitive_files.go",
+	}
 }
 `
 	if strings.Count(src, end) != 1 {
 		t.Fatal("control: the list does not end so")
 	}
+	at := strings.Index(src, "func DefaultGatePaths() []string {\n"+open)
+	if at < 0 {
+		t.Fatal("control: the list does not begin so")
+	}
+	begin := func(now string) string { return src[:at] + strings.Replace(src[at:], open, now, 1) }
 	for name, now := range map[string]string{
-		"cut":              strings.Replace(src, end, strings.TrimSuffix(end, "\n")+"[:2]\n", 1),
-		"made by a call":   strings.Replace(strings.Replace(src, "DefaultGatePaths = []string{", "DefaultGatePaths = some([]string{", 1), end, strings.TrimSuffix(end, "\n")+")\n", 1),
-		"placed":           strings.Replace(src, end, strings.Replace(end, "}", "0: \"x\",\n}", 1), 1),
-		"emptied later":    src + "\nfunc init() { DefaultGatePaths = nil }\n",
-		"changed in place": src + "\nfunc init() { DefaultGatePaths[0] = \"x\" }\n",
-		"made an array":    strings.Replace(src, "DefaultGatePaths = []string{", "DefaultGatePaths = [...]string{", 1),
-		"another name":     strings.Replace(src, "var DefaultGatePaths = ", "var OldGatePaths = ", 1),
+		"cut":            strings.Replace(src, end, strings.Replace(end, "	}\n}", "	}[:2]\n}", 1), 1),
+		"made by a call": strings.Replace(begin("	return some([]string{"), end, strings.Replace(end, "	}\n}", "	})\n}", 1), 1),
+		"placed":         strings.Replace(src, end, strings.Replace(end, "	}\n}", "	0: \"x\",\n	}\n}", 1), 1),
+		"sometimes":      begin("	if off { return nil }\n" + open),
+		"an array":       begin("	return [...]string{"),
+		"a variable":     src[:at] + strings.Replace(src[at:], "func DefaultGatePaths() []string {\n	return []string{", "var DefaultGatePaths = func() []string {\n	return []string{", 1),
+		"another name":   strings.Replace(src, "func DefaultGatePaths(", "func OldGatePaths(", 1),
 	} {
 		if now == src || alwaysAsks(gateListFile, []byte(src), []byte(now)) == "" {
 			t.Errorf("%s: it asks nobody", name)
 		}
 	}
 	// Nor may the configuration take another.
-	const taken = "c.GatePaths = DefaultGatePaths"
+	const taken = "c.GatePaths = DefaultGatePaths()"
 	if strings.Count(src, taken) != 1 || alwaysAsks(gateListFile, []byte(src), []byte(strings.Replace(src, taken, taken+"[:1]", 1))) == "" {
 		t.Error("a default that takes less of the list asks nobody")
 	}
@@ -263,6 +269,11 @@ func TestWhatOfAWorkflowAsks(t *testing.T) {
 		"no jobs":             {"jobs:\n", "work:\n"},
 	} {
 		check(name, sayUnread, e)
+	}
+	// An action that is given a secret is other code at another version.
+	given := strings.Replace(flow, "uses: actions/checkout@v4", "uses: actions/checkout@v4\n        with: {key: \"${{ secrets.LINT_KEY }}\"}", 1)
+	if got := alwaysAsks(".github/workflows/ci.yml", []byte(given), []byte(strings.Replace(given, "checkout@v4", "checkout@v5", 1))); got != sayWorkflow {
+		t.Errorf("another version of an action that holds a secret: %q", got)
 	}
 	// Taking back a change that left a job with less gives it that again.
 	less := strings.Replace(flow, "{contents: read, packages: write}", "{contents: read}", 1)
@@ -447,11 +458,7 @@ func pieces(t *testing.T) (out []piece) {
 }
 
 func isGuarded(x piece) bool {
-	return slices.ContainsFunc(guarded, func(g struct {
-		path  string
-		names []string
-		say   string
-	}) bool {
+	return slices.ContainsFunc(guarded(), func(g guard) bool {
 		ok, _ := filepath.Match(g.path, x.file)
 		return ok && (g.names == nil || slices.Contains(g.names, x.name))
 	})
@@ -544,7 +551,7 @@ func TestThePathOfAnAnswerIsGuarded(t *testing.T) {
 		}
 	}
 	// It finds each by itself: with any one taken off the list, it is missed.
-	for _, g := range guarded {
+	for _, g := range guarded() {
 		for _, name := range g.names {
 			if besides[name] {
 				continue
@@ -564,3 +571,39 @@ func TestThePathOfAnAnswerIsGuarded(t *testing.T) {
 // put on the list by hand.
 var besides = map[string]bool{"pass.gate": true, "missingJobs": true, "PG.EnsureReviews": true, "ReviewApprove": true, "ReviewBlock": true, "Prompt": true,
 	"Config.Counted": true, "Together": true, "landerQueue.Reviewers": true, "Server.registerLanderRoutes": true, "landerAllowGate": true, "codexTurn.Write": true, "enableLander": true}
+
+// TestNothingGuardedIsAVariable: another file of the package could give one another
+// value, in an init say, and nothing that is guarded would have changed.
+func TestNothingGuardedIsAVariable(t *testing.T) {
+	// What is left of them, and why no value of theirs lets anything by.
+	harmless := map[string]string{
+		"landerAllowGate": "the check is requireFreshSignIn's, whatever is in it: this is the route's name and its words",
+		"ErrUnreadable":   "an error's text",
+	}
+	for _, pat := range pathFiles {
+		files, _ := filepath.Glob(root + pat)
+		for _, f := range files {
+			p := strings.TrimPrefix(f, root)
+			if strings.HasSuffix(p, "_test.go") {
+				continue
+			}
+			parsed, err := parser.ParseFile(token.NewFileSet(), "", source(t, p), 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, d := range parsed.Decls {
+				g, ok := d.(*ast.GenDecl)
+				if !ok || g.Tok != token.VAR {
+					continue
+				}
+				for _, s := range g.Specs {
+					for _, n := range s.(*ast.ValueSpec).Names {
+						if isGuarded(piece{file: p, name: n.Name}) && harmless[n.Name] == "" {
+							t.Errorf("%s: %s is guarded, and any code of its package can change it", p, n.Name)
+						}
+					}
+				}
+			}
+		}
+	}
+}

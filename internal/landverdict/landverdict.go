@@ -26,7 +26,8 @@ const (
 )
 
 // Default is the two a change needs when the configuration names none.
-var Default = []string{Claude, Codex}
+// (A function, so that no other code can change it.)
+func Default() []string { return []string{Claude, Codex} }
 
 // Needed is how many approvals a change needs, from as many reviewers.
 const Needed = 2

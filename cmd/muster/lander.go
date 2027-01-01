@@ -287,7 +287,7 @@ func (q *landerQueue) Reviewers(ctx context.Context) ([]string, error) {
 		return nil, err
 	}
 	if q.old = len(out.Reviewers) == 0; q.old {
-		return landverdict.Default, nil
+		return landverdict.Default(), nil
 	}
 	if err := landverdict.CheckPair(out.Reviewers); err != nil {
 		return nil, wrapf(exitServerError, nil, "the server wants the reviewers %s, which this muster does not know: update it", strings.Join(out.Reviewers, " and "))

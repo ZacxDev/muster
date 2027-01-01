@@ -222,7 +222,7 @@ func randomDay(t *testing.T, seed uint64, steps int) {
 	}
 	tick := func() {
 		_ = w.eng.Tick(w.ctx)
-		for _, v := range landverdict.Default {
+		for _, v := range landverdict.Default() {
 			verdict := approve()
 			if rnd.IntN(8) == 0 {
 				verdict = block()
