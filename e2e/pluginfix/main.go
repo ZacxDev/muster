@@ -8,7 +8,8 @@
 //		DATABASE_URL=…_e2e go run ./e2e/pluginfix lapse <draft-id>
 //		DATABASE_URL=…_e2e go run ./e2e/pluginfix label <agent-id> <display-name>
 //		DATABASE_URL=…_e2e go run ./e2e/pluginfix rmagent <owner-id> <name>
-//		DATABASE_URL=…_e2e go run ./e2e/pluginfix cleanup <owner-id> <name>
+//		DATABASE_URL=…_e2e go run ./e2e/pluginfix cleanup <owner-id> <name> [plugin-name…]
+//		DATABASE_URL=…_e2e go run ./e2e/pluginfix plugins <owner-id>   → prints the names of the owner's plugins
 //		DATABASE_URL=…_e2e go run ./e2e/pluginfix ask <owner-id> <agent-name> <question> [option…]   → prints the ask id
 //		DATABASE_URL=…_e2e go run ./e2e/pluginfix ownercard <owner-id> <agent-name> <question> <option…>   → prints the ask id
 //		DATABASE_URL=…_e2e go run ./e2e/pluginfix prsession <owner-id> <claude-session> <owner/repo> <pr>
@@ -48,8 +49,11 @@
 //	    two-minute lease has lapsed without waiting for it.
 //	  - label: sets an agent's display name — "retired" takes the chief role away
 //	    (the chief IS the agent displayed "chief"), "chief" gives it back.
-//	  - cleanup: removes the chief and the owner's plugins (their messages and
-//	    drafts cascade), so later specs on the shared database see neither.
+//	  - cleanup: removes the named agent and the named plugins (their messages and
+//	    drafts cascade), so later specs on the shared database see neither. 🔴 BY
+//	    NAME, never all of the owner's: that hid what an earlier spec had left
+//	    behind, until the specs were grouped in another way.
+//	  - plugins: what e2e/lib/fixtures.ts asks when a worker ends.
 //	  - ask: an OPEN attention_ask from the named agent — the row its /mcp
 //	    attention_ask call stores (internal/attention), with the options given
 //	    after the question (none: a free-text ask) — for a spec about what
@@ -337,14 +341,30 @@ func run(args []string) error {
 		}
 	case "cleanup":
 		owner, err := num(1)
-		if err != nil || len(args) != 3 {
-			return fmt.Errorf("usage: cleanup <owner-id> <name>")
+		if err != nil || len(args) < 3 {
+			return fmt.Errorf("usage: cleanup <owner-id> <name> [plugin-name…]")
 		}
-		if _, err := conn.Exec(ctx, `DELETE FROM plugins WHERE owner_id = $1`, owner); err != nil {
+		if _, err := conn.Exec(ctx, `DELETE FROM plugins WHERE owner_id = $1 AND name = ANY($2)`, owner, args[3:]); err != nil {
 			return err
 		}
 		if _, err := conn.Exec(ctx, `DELETE FROM agents WHERE owner_id = $1 AND name = $2`, owner, args[2]); err != nil {
 			return err
+		}
+	case "plugins":
+		owner, err := num(1)
+		if err != nil || len(args) != 2 {
+			return fmt.Errorf("usage: plugins <owner-id>")
+		}
+		rows, err := conn.Query(ctx, `SELECT name FROM plugins WHERE owner_id = $1 ORDER BY id`, owner)
+		if err != nil {
+			return err
+		}
+		names, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			return err
+		}
+		for _, n := range names {
+			fmt.Println(n)
 		}
 	case "ask":
 		owner, err := num(1)

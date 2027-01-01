@@ -79,7 +79,11 @@ FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine AS build
 WORKDIR /src
 RUN apk add --no-cache git
 COPY go.mod go.sum ./
-RUN go mod download
+# Again when the module proxy fails (bounded): one 502 of its failed whole CI runs.
+RUN for try in 1 2 3 4; do \
+      go mod download && exit 0; \
+      echo "go mod download failed (try $try of 4)" >&2; sleep $((try * 5)); \
+    done; exit 1
 COPY . .
 # The verified stylesheet, so //go:embed web/static succeeds against the file
 # stage 1 proved rather than the one that happened to be in the context.

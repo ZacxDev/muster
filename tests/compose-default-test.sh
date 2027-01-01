@@ -3,7 +3,7 @@
 # that deploy/docker-compose.yml defaults to a release that can run it
 # (x-muster-min-version), and to the newest one after a grace period.
 #
-#   tests/compose-default-test.sh        (CI: release-dry-run)
+#   tests/compose-default-test.sh        (CI: compose)
 #
 # Every case asserts the exit code AND the line that says why. Tags get fixed,
 # DIFFERENT dates (a check that read the wrong tag's date is caught), and the
