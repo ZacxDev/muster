@@ -57,8 +57,9 @@ const (
 	MaxStraightRun = 6
 	// maxThreadDeliveries bounds how much of a channel is read.
 	maxThreadDeliveries = 500
-	// maxRefBytes is the worst-case escaped size of one entry of MessageIn.Messages.
-	maxRefBytes = 2*6*MaxThreadLen + 3*16 + 160 // with via_code, which is not kept
+	// MaxMessageRefsBytes bounds MessageIn.Messages as it arrives, in bytes of JSON: 200
+	// entries of some 240 bytes. A list over it breaks a rule as any other does.
+	MaxMessageRefsBytes = 48 << 10
 )
 
 // MessageRef is what a plugin says of one upstream message a delivery carries. Only
@@ -84,7 +85,7 @@ type MessageRefs []MessageRef
 // UnmarshalJSON never fails.
 func (l *MessageRefs) UnmarshalJSON(b []byte) error {
 	var refs []MessageRef
-	if *l = nil; json.Unmarshal(b, &refs) == nil && validateRefs(refs) == nil {
+	if *l = nil; len(b) <= MaxMessageRefsBytes && json.Unmarshal(b, &refs) == nil && validateRefs(refs) == nil {
 		*l = refs
 	}
 	return nil

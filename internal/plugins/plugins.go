@@ -52,7 +52,7 @@ const (
 	MaxSubjectRunes  = 200
 	MaxExternalIDLen = 200
 	MaxLabelRunes    = 80
-	maxRequestBytes  = 6*MaxBodyBytes + 2*12*MaxSenderRunes + 12*MaxSubjectRunes + 6*MaxExternalIDLen + requestOverhead + MaxMessageRefs*maxRefBytes
+	maxRequestBytes  = 6*MaxBodyBytes + 2*12*MaxSenderRunes + 12*MaxSubjectRunes + 6*MaxExternalIDLen + requestOverhead + MaxMessageRefsBytes
 	requestOverhead  = 1024
 	MaxPerHour       = 60
 	MaxQueued        = 200
@@ -74,7 +74,7 @@ const (
 // that way — so a valid 16 KiB body can arrive as 96 KiB. A 4-byte rune can arrive
 // as a 12-byte surrogate pair, which is the worst per RUNE (sender, sender_name and
 // subject are capped in runes); per BYTE it is the 6× above (body and external_id are capped
-// in bytes). An entry of messages is at most maxRefBytes. requestOverhead (1 KiB) covers the keys, an escaped received_at and
+// in bytes). messages is bounded as it arrives (MaxMessageRefsBytes). requestOverhead (1 KiB) covers the keys, an escaped received_at and
 // ordinary indentation. A cap below this refuses a message the per-field caps
 // accept (audit round 1).
 const MaxRequestBytes = maxRequestBytes
