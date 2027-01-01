@@ -163,10 +163,18 @@ test.describe('desktop', () => {
     // ── hop 1: ALPHA → BRAVO, from the foot of a scrolled list ──
     await page.locator('#sidebar-open').click();
     await expect(rowOf(page, BRAVO)).toBeVisible();
-    const top = await box.evaluate((b) => { b.scrollTop = b.scrollHeight; return b.scrollTop; });
-    expect(top, 'CONTROL: the list scrolls').toBeGreaterThan(100);
+    // The offset to keep is the one AT THE TAP, read as the row is clicked. Read
+    // before it, it can be another: a click that finds the drawer still sliding
+    // in is tried again by Playwright, which then scrolls the list to put the
+    // row at its foot.
+    await box.evaluate((b) => {
+      b.scrollTop = b.scrollHeight;
+      document.addEventListener('click', () => { (window as unknown as { __tapTop: number }).__tapTop = b.scrollTop; }, { capture: true, once: true });
+    });
     await rowOf(page, BRAVO).click();
     await arrived(page, w, BRAVO);
+    const top = await page.evaluate(() => (window as unknown as { __tapTop: number }).__tapTop);
+    expect(top, 'CONTROL: the list was scrolled when its row was tapped').toBeGreaterThan(100);
 
     // The view swapped in is live: a line its host reads after the swap
     // streams onto it.

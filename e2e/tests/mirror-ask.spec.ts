@@ -1088,9 +1088,11 @@ test.describe('a failed card, phone 412×915 touch', () => {
     const rp = await page.context().newPage();
     const tl = rp.locator('[data-testid="answers-card"]');
     // The card fails a moment before its attempt is stored, and the page is read once.
+    // One that is never stored still fails here, with what the server said of it.
     await expect(async () => {
       await rp.goto(origin + '/answers?card=' + encodeURIComponent(toolID));
-      await expect(tl).toHaveAttribute('data-attempts', '1', { timeout: 1_000 });
+      const said = (server?.log() ?? '').split('\n').filter((l) => l.includes('answer attempts:')).join('\n');
+      await expect(tl, `the first attempt is recorded (server log: ${said || 'no failed write'})`).toHaveAttribute('data-attempts', '1', { timeout: 1_000 });
     }).toPass({ timeout: 15_000 });
     const first = tl.locator('[data-attempt-number="1"]');
     await expect(first).toHaveAttribute('data-reason', 'no-picker');

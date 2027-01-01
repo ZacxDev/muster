@@ -740,7 +740,11 @@ test.describe('a dispatched agent', () => {
 // the event it is too old for. Every other #chat-log refetch is answered 204,
 // htmx's "nothing new": one more redraw would correct the card by itself.
 test.describe('a live card drawn from before an event the page has heard', () => {
-  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, storageState: { cookies: [], origins: [] } });
+  // No service worker. These tests hold answers with page.route, set just as the
+  // page's first worker takes control of it; set within milliseconds of that,
+  // the route can miss every GET the page makes from then on. They then go
+  // straight to the server, and the card is drawn with nothing held.
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, storageState: { cookies: [], origins: [] }, serviceWorkers: 'block' });
 
   // hears counts the page's events of one kind (an agent's by its name).
   async function hears(page: Page, kind: string, agent = '') {

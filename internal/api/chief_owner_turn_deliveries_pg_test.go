@@ -520,8 +520,12 @@ func TestAHandBackDuringTheOwnersTurnIsDeliveredAfterIt(t *testing.T) {
 	if _, err := f.pool.Exec(authzSystem(), `UPDATE session_routes SET created_at = now() - interval '25 hours', timeout_at = now() - interval '1 second' WHERE route_id = $1`, id); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := f.srv.RouteTimeoutPass(context.Background()); err != nil || n != 1 {
+	// A pass takes every route that is due, another test's too: this one is checked by its id.
+	if n, err := f.srv.RouteTimeoutPass(context.Background()); err != nil || n < 1 {
 		t.Fatalf("the sweep timed out %d route(s): %v", n, err)
+	}
+	if r := f.routeState(t, id); r.State != plugins.RouteTimedOut {
+		t.Fatalf("after the sweep the route is %s; want timed_out", r.State)
 	}
 	time.Sleep(200 * time.Millisecond)
 	holder, err := st.KickoffClaimHolder(f.asOwner, f.chief.ID)
