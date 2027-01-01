@@ -61,7 +61,7 @@ type navOfficerReads interface {
 // waiting for the officer to claim it.
 var queuedStatuses = []string{officers.StatusOpen}
 
-// navOfficers is the Officers tab's roster for the request's viewer: none
+// navOfficers is the Officers section's roster for the request's viewer: none
 // when the server keeps no officers (ui.Features.Officers, officersOn) or has
 // no officer runtime, or the request has no viewer.
 func (s *Server) navOfficers(ctx context.Context) []ui.NavOfficer {
@@ -79,16 +79,19 @@ func (s *Server) navOfficersRead(ctx context.Context) ([]ui.NavOfficer, bool) {
 	return s.navOfficerRosterRead(ctx, s.officerStore)
 }
 
-// navOfficersVisible is whether ctx's viewer can see any officer the roster
-// would list (navOfficerEntries): ui.Features.OfficerRows, which draws the
-// sidebar's Officers tab. 🔴 IN MEMORY, NO READ — it runs for every document
+// navOfficersVisible is how many officers the roster would list for ctx's
+// viewer (navOfficerEntries): ui.Features.OfficerRows and OfficerCount, which
+// draw the sidebar's Officers section. 🔴 IN MEMORY, NO READ — it runs for every document
 // with a sidebar (shellFeatures), in front of its first byte, so it must cost
 // nothing a page did not already pay; and it is the SAME entries the roster is
-// built from (navOfficerRosterRead calls navOfficerEntries), so the tab is
-// drawn exactly when the roster has a row for it
-// (TestTheOfficersTabIsDrawnExactlyWhenTheRosterHasRows).
-func (s *Server) navOfficersVisible(ctx context.Context) bool {
-	return s.officersOn() && len(s.navOfficerEntries(ctx)) > 0
+// built from (navOfficerRosterRead calls navOfficerEntries), so the section
+// is drawn exactly when the roster has a row for it, with room for that many
+// (TestTheOfficersSectionIsDrawnExactlyWhenTheRosterHasRows).
+func (s *Server) navOfficersVisible(ctx context.Context) int {
+	if !s.officersOn() {
+		return 0
+	}
+	return len(s.navOfficerEntries(ctx))
 }
 
 // navOfficerEntries is the roster's officers for ctx's viewer, before its

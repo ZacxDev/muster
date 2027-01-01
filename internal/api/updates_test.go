@@ -44,6 +44,9 @@ type fixedLatest string
 
 func (f fixedLatest) Latest() string { return string(f) }
 
+// CheckedAt is a check that has just run.
+func (f fixedLatest) CheckedAt() time.Time { return time.Now() }
+
 // updateHost is a host that can start an update agent: spawnable, current
 // readiness, Claude found and logged in.
 func updateHost(name, build string) mirror.HostView {
@@ -107,8 +110,8 @@ func readyMirror() *spawnMirror {
 }
 
 // TestTheVersionAndAnUpdateReachEverySidebarAndTheActionAnAdmins: a member's
-// page and an admin's both carry the version and "Update available" in
-// More; only the admin's carries "Update with an agent". With no update
+// page and an admin's both carry the version and how far behind it is
+// in More; only the admin's carries "Update with an agent". With no update
 // check wired, the version is still there and nothing says a newer one is
 // out.
 func TestTheVersionAndAnUpdateReachEverySidebarAndTheActionAnAdmins(t *testing.T) {
@@ -123,7 +126,7 @@ func TestTheVersionAndAnUpdateReachEverySidebarAndTheActionAnAdmins(t *testing.T
 			t.Fatalf("%s: GET %s: %d", who.name, accountPath, w.Code)
 		}
 		body := w.Body.String()
-		if !strings.Contains(body, `data-nav-version="0.413.0"`) || !strings.Contains(body, "Update available: 0.414.0") {
+		if !strings.Contains(body, `data-nav-version="0.413.0"`) || !strings.Contains(body, ">1 version behind</p>") {
 			t.Errorf("%s: the sidebar lacks the version or the update line", who.name)
 		}
 		if got := strings.Contains(body, `id="sidebar-version-action"`); got != who.action {
@@ -357,5 +360,45 @@ func TestOlderMirrorsAreTheConnectedOnesBehindTheServer(t *testing.T) {
 	s.buildVersion = "dev"
 	if n := len(s.olderMirrors(ctx)); n != 0 {
 		t.Errorf("a dev server counts %d older mirrors, want 0", n)
+	}
+}
+
+// datedLatest is an update check that found one release at a time.
+type datedLatest struct {
+	latest string
+	at     time.Time
+}
+
+func (d datedLatest) Latest() string       { return d.latest }
+func (d datedLatest) CheckedAt() time.Time { return d.at }
+
+// TestUpToDateNeedsACheckThatSaidSo: "Up to date" only when a check answered,
+// lately, with nothing newer: not with the check off, before its first answer,
+// a day after its last, for a build that is no release, or beside a newer one.
+func TestUpToDateNeedsACheckThatSaidSo(t *testing.T) {
+	now := time.Date(2031, 3, 2, 9, 0, 0, 0, time.UTC)
+	for _, c := range []struct {
+		name, version string
+		check         UpdateSource
+		want          bool
+	}{
+		{"the newest", "0.413.0", datedLatest{"0.413.0", now.Add(-23 * time.Hour)}, true},
+		{"check off", "0.413.0", nil, false},
+		{"no answer yet", "0.413.0", datedLatest{}, false},
+		{"a day-old answer", "0.413.0", datedLatest{"0.413.0", now.Add(-24 * time.Hour)}, false},
+		{"dev build", "dev", datedLatest{"0.413.0", now}, false},
+		{"a newer one", "0.413.0", datedLatest{"0.414.0", now}, false},
+	} {
+		s, _, _ := updateServer(t, "", usageping.DeployCompose, nil)
+		s.now = func() time.Time { return now }
+		s.buildVersion = c.version
+		if c.check != nil {
+			s.UseUpdates(c.check)
+		}
+		var f ui.Features
+		s.updateFeatures(context.Background(), &f)
+		if f.UpToDate != c.want {
+			t.Errorf("%s: UpToDate = %v, want %v", c.name, f.UpToDate, c.want)
+		}
 	}
 }

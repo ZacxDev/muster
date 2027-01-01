@@ -23,15 +23,16 @@ import (
 // pill for it opens. The page's own session is marked.
 //
 // Then each team's group (navTeamGroups), and below everything the Superseded
-// and Idle groups. 🔴 NO OFFICER IS IN THIS LIST: the officers have a tab of
-// their own (nav_tabs.go, nav_officers.go), and every instance of an officer
+// and Idle groups. 🔴 NO OFFICER IS IN THIS LIST: the officers have a section
+// of their own above it (nav_officers.go), and every instance of an officer
 // with a row there — one waiting on the operator included — is drawn through
-// that row, never here (navOfficerRowStandsIn). This list is the sidebar's
-// Agents tab; with no other tab to draw it is the sidebar's list alone.
+// that row, never here (navOfficerRowStandsIn). The section and this list are
+// the sidebar's Agents tab (nav_tabs.go); with no other tab to draw they are
+// the sidebar's middle alone.
 //
-// The pages (Tasks, Connectors, Install, Account, Admin) are in ONE collapsed
-// "More" disclosure at the bottom of the sidebar (navMore). Asks left it for a
-// tab of its own (nav_tabs.go), whose count is on the tab.
+// The pages (Tasks, Connectors, Officers, Install, Account, Admin) are in ONE
+// collapsed "More" disclosure at the bottom of the sidebar (navMore). Asks and
+// Pages left it for tabs of their own (nav_tabs.go).
 //
 // 🔴 THE SIDEBAR IS WHERE THE RETIRED AGENTS LIST PAGE'S LIST FEATURES WENT
 // (operator decision: the sidebar and the session switcher's bar are how a
@@ -149,14 +150,14 @@ func navAgentsTrigger(overlay, drawn bool) string {
 // navAgentsSlot is the sidebar's list region: its head (navAgentsHead) and the
 // element the partial fills. It scrolls inside itself, so thirty agents never
 // push More off the panel. built is the page's own build of the lists
-// (Features.NavFirst through navBuild), nil when there is none; keys are the
-// tabs the sidebar draws (NavTabKeys): with more than one it is the Agents
-// tab's panel, whose tab names it (the head is then for a screen reader only,
-// still the name its <ul>s are labelled by). 🔴 THE LIST'S REQUEST CARRIES
-// keys (NavTabsParam, hx-vals), so the partial builds for the tabs THIS
-// sidebar drew, never for the tabs the server would draw now (navDrawnTabs).
-func navAgentsSlot(overlay bool, feat Features, built *navLists, keys []string) g.Node {
-	tabbed := len(keys) > 1
+// (Features.NavFirst through navBuild), nil when there is none; d is what the
+// sidebar draws: with more than one tab it is in the Agents tab's panel, whose
+// tab names it (the head is then for a screen reader only, still the name its
+// <ul>s are labelled by). 🔴 THE LIST'S REQUEST CARRIES d (NavTabsParam,
+// hx-vals), so the partial builds for what THIS sidebar drew, never for what
+// the server would draw now (NavDrawnTabs).
+func navAgentsSlot(overlay bool, feat Features, built *navLists, d NavDrawn) g.Node {
+	tabbed := len(d.Tabs) > 1
 	first := feat.NavFirst
 	// The list's first rows: the page's own build (Features.NavFirst), or the
 	// pending line the partial replaces.
@@ -174,7 +175,7 @@ func navAgentsSlot(overlay bool, feat Features, built *navLists, keys []string) 
 		Div(
 			ID(NavAgentsListID),
 			hx("hx-get", NavAgentsPath),
-			hx("hx-vals", navTabsVals(keys)),
+			hx("hx-vals", navTabsVals(d)),
 			hx("hx-trigger", navAgentsTrigger(overlay, first != nil && first.Complete)),
 			g.If(first != nil, g.Attr("data-nav-agents-first", "")),
 			hx("hx-swap", "innerHTML"),
@@ -243,27 +244,32 @@ func NavAgentsList(list []AgentCardView, mirrors []MirrorCardView, currentURL st
 // NavAgentsWithOfficers is the Agents tab's rows (navBuild's agents): the
 // entries in navOrder, the page's own session (currentURL, see navCurrent)
 // marked, every instance of an officer in officers left out (its officer's
-// row in the Officers tab stands in for it).
+// row in the Officers section stands in for it).
 func NavAgentsWithOfficers(list []AgentCardView, mirrors []MirrorCardView, officers []NavOfficer, currentURL string, now time.Time) g.Node {
 	return navBuild(list, mirrors, officers, currentURL, now).agents
 }
 
 // navLists is ONE build of the sidebar's lists from one set of entries: the
-// Agents tab's rows, the Officers tab's rows, and each tab's count — so the
-// two lists and the two counts can never be drawn from different entries.
+// agent list's rows, the Officers section's rows, and what waits in each — so
+// the lists and the counts can never be drawn from different entries.
 type navLists struct {
 	agents, officers g.Node
-	// agentsWaiting is how many rows of the Agents tab wait on the operator
+	// officerCount is how many officers have a row.
+	officerCount int
+	// agentsWaiting is how many rows of the agent list wait on the operator
 	// (listEntry.waiting, the one waiting predicate); officersWaiting the
 	// sum of the officer rows' "needs you" markers (navOfficerNeedsCount).
-	// The tabs' counts (nav_tabs.go).
 	agentsWaiting, officersWaiting int
 }
+
+// waiting is the Agents tab's count: what waits in its list and in its
+// Officers section.
+func (b navLists) waiting() int { return b.agentsWaiting + b.officersWaiting }
 
 // navBuild is the sidebar's lists over the entries (navLists): the Agents
 // tab's rows in navOrder — the chief and every own session waiting on the
 // operator first (the top rows, NavTopRowsID), then the rest, each team's
-// group, Superseded and Idle — and the Officers tab's rows (navOfficersGroup),
+// group, Superseded and Idle — and the Officers section's (navOfficersGroup),
 // each officer's instances handed to its row.
 func navBuild(list []AgentCardView, mirrors []MirrorCardView, officers []NavOfficer, currentURL string, now time.Time) navLists {
 	es := navOrder(list, mirrors)
@@ -272,6 +278,7 @@ func navBuild(list []AgentCardView, mirrors []MirrorCardView, officers []NavOffi
 		return navLists{
 			agents:          P(g.Attr("data-nav-agents-empty", ""), Class("px-3 py-2 text-xs text-muted"), g.Text("No agents yet")),
 			officers:        offs,
+			officerCount:    len(officers),
 			officersWaiting: ow,
 		}
 	}
@@ -286,11 +293,11 @@ func navBuild(list []AgentCardView, mirrors []MirrorCardView, officers []NavOffi
 	waiting := 0
 	for i, e := range es {
 		// AN OFFICER'S INSTANCE IS DRAWN THROUGH ITS OFFICER'S ROW in the
-		// Officers tab — never in this list, a team's group, Idle or
+		// Officers section — never in this list, a team's group, Idle or
 		// Superseded — WAITING OR NOT (nav_officers.go's header: the waiting
 		// instance's old place in the top rows was replaced with the tabs).
 		// Only an instance whose officer HAS a row is moved: with no Officers
-		// tab, nothing changes.
+		// section, nothing changes.
 		if k := e.officer(); k != "" && drawn[k] && navOfficerRowStandsIn(e) {
 			instances = append(instances, navOfficerInstance{e: e, it: items[i]})
 			continue
@@ -335,6 +342,7 @@ func navBuild(list []AgentCardView, mirrors []MirrorCardView, officers []NavOffi
 			navIdleGroup(idle),
 		},
 		officers:        offs,
+		officerCount:    len(officers),
 		agentsWaiting:   waiting,
 		officersWaiting: ow,
 	}
@@ -355,7 +363,7 @@ func navTopRow(e listEntry) bool { return e.chief() || e.waiting() }
 // navRestRowsClass is the rest of the list's classes: under the top rows the
 // two lists read as one (their gap, gap-0.5); alone it is main's list. (The
 // Officers group's rule it carried between them went with the group, to the
-// Officers tab.)
+// Officers section.)
 func navRestRowsClass(afterTop bool) string {
 	if afterTop {
 		return "mt-0.5 flex flex-col gap-0.5"
@@ -613,24 +621,22 @@ func RenderNavAgents(w io.Writer, list []AgentCardView, mirrors []MirrorCardView
 }
 
 // RenderNavAgentsWithOfficers writes GET NavAgentsPath's answer for a
-// sidebar that drew the tabs drawn (its request's NavTabsParam, navDrawnTabs):
-// the Agents tab's rows (navBuild), and — with more than one tab — the parts
-// of the OTHER tabs this one build owns, out of band (navListsOOB): the
-// Officers tab's rows and the Agents and Officers counts. One request, one set
-// of entries, every part of it.
+// sidebar that drew d (its request's NavTabsParam, NavDrawnTabs): the agent
+// list's rows (navBuild), and the other parts this one build owns, out of band
+// (navListsOOB): the Agents tab's count, and the Officers section's rows and
+// head. One request, one set of entries, every part of it.
 //
-// 🔴 THE DRAWN SET DECIDES, NOT THE ROSTER NOW. The roster can change after
+// 🔴 WHAT WAS DRAWN DECIDES, NOT THE ROSTER NOW. The roster can change after
 // the page was drawn (an officer declared or removed). Building for the
 // server's current set then broke the page either way: officers that appeared
-// were taken out of the Agents list into an Officers tab the page does not
-// have (their instances vanished from both), and officers that went left the
-// drawn Officers tab stale. So with no Officers tab drawn, officers is ignored
-// and every instance is an ordinary Agents row; with one drawn, it is filled
-// with the roster as it is now — "No officers" when it has emptied
-// (TestThePartialBuildsForTheTabsTheSidebarDrew).
-func RenderNavAgentsWithOfficers(w io.Writer, list []AgentCardView, mirrors []MirrorCardView, officers []NavOfficer, drawn []string, currentURL string, now time.Time) error {
-	b := navBuild(list, mirrors, navDrawnOfficers(drawn, officers), currentURL, now)
-	return g.Group{b.agents, navListsOOB(b, drawn)}.Render(w)
+// were taken out of the agent list into a place the page does not have (their
+// instances vanished from both), and officers that went left stale rows. So
+// with no Officers section drawn, officers is ignored and every instance is an
+// ordinary Agents row; with one drawn, it is filled with the roster as it is
+// now (TestThePartialBuildsForTheTabsTheSidebarDrew).
+func RenderNavAgentsWithOfficers(w io.Writer, list []AgentCardView, mirrors []MirrorCardView, officers []NavOfficer, d NavDrawn, currentURL string, now time.Time) error {
+	b := navBuild(list, mirrors, d.drawnOfficers(officers), currentURL, now)
+	return g.Group{b.agents, navListsOOB(b, d)}.Render(w)
 }
 
 // navAgentRow is one row: a link htmx's boost leaves alone (hx-boost="false",
@@ -860,7 +866,7 @@ const navMoreID = "sidebar-more"
 // 🔴 NO COUNT ON ITS HEADER ANY MORE. The Asks count rode here while the Asks
 // link was inside More, so it showed while More was shut; Asks is now a tab of
 // the sidebar (nav_tabs.go), and its count is on that tab
-// (TestMoreHoldsThePagesAndNoCount). More holds pages only.
+// (TestMoreHoldsThePagesAndNoCount).
 //
 // 🔴 A PLAIN <details>, SHUT ON EVERY LOAD (operator decision): no stored
 // open state, no script. Each page draws it shut; opened, it stays open only

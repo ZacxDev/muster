@@ -26,7 +26,7 @@ their addresses: `/api/attention/summary` and the paired phone's
 `/api/device/actions/attention/…`.
 
 **The sidebar's Asks tab.** The sidebar has an **Asks** tab beside **Agents**
-and **Officers** (only with the queue on). It lists what waits on you, one
+and **Pages** (only with the queue on). It lists what waits on you, one
 row each: who asks, the question on one line and how long ago. A tap opens
 the ask where this page links it (an ask's own page; a waiting session's
 session), and **All asks** at its foot opens this page. It lists exactly what

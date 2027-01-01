@@ -294,6 +294,7 @@ GET /ui/mirror/session-pages
 GET /ui/nav/agents
 GET /ui/nav/asks
 GET /ui/nav/frame
+GET /ui/nav/pages
 GET /ui/nav/waiting
 GET /ui/notifications
 GET /ui/palette/find

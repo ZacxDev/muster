@@ -1823,7 +1823,13 @@ Which session made a page:
 
 ## The Pages screen
 
-**Pages** is in the sidebar (under More). `/pages` lists your pages, newest
+The sidebar's **Pages** tab (there only with pages on) lists the 20 pages that
+changed last, each opening [your own view](#the-owners-view) of it, with how
+long ago it changed and whether it is **Live** or has links **waiting** for
+your approval. The tab's list is read only once you open the tab, and again
+every minute while it is shown. **All pages** at its foot opens this screen.
+
+`/pages` lists your pages, newest
 activity first. Each row is the page's title, its number (**#12**, small and
 muted: what an agent's tools call its `page_id`, and what the search box
 takes), who made it and how long ago it last

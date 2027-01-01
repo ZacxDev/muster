@@ -17,9 +17,9 @@ import (
 // live instance read — the rows show names, recency and attention, never a
 // pod's status, so no request waits on the apiserver). The row of the page the
 // request came from is marked: htmx names that page in HX-Current-URL. The
-// Officers tab's roster (navOfficers, nav_officers.go) is in memory plus at
-// most six batched reads, never one per officer, and its rows and the tabs'
-// counts ride on this answer out of band (internal/ui nav_tabs.go).
+// Officers section's roster (navOfficers, nav_officers.go) is in memory plus at
+// most six batched reads, never one per officer, and its rows and the Agents
+// tab's count ride on this answer out of band (internal/ui nav_tabs.go).
 //
 // No agent store: the empty list, not an error — the sidebar is on every
 // page, and a deployment without agents has nothing to list. A failed read is
@@ -41,14 +41,14 @@ func (s *Server) handleNavAgents(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	officers, _ := s.navListExtras(r.Context(), cards, mirrors)
-	// Built for the tabs the requesting sidebar DREW (ui.NavTabsParam, sent
-	// by its list), never for the tabs the server would draw now: the roster
+	// Built for what the requesting sidebar DREW (ui.NavTabsParam, sent by
+	// its list), never for what the server would draw now: the roster
 	// may have changed since the page was drawn (ui's
 	// RenderNavAgentsWithOfficers says what each direction broke). A request
-	// that names none takes the server's own set (ui.NavTabKeys).
+	// that names nothing takes the server's own set (ui.NavTabKeys).
 	drawn, ok := ui.NavDrawnTabs(r.URL.Query().Get(ui.NavTabsParam))
 	if !ok {
-		drawn = ui.NavTabKeys(s.ext.Attention != nil, len(officers) > 0)
+		drawn = ui.NavDrawn{Tabs: ui.NavTabKeys(s.ext.Attention != nil, s.pagesOn()), Officers: len(officers) > 0}
 	}
 	if err := ui.RenderNavAgentsWithOfficers(w, cards, mirrors, officers, drawn, r.Header.Get("HX-Current-URL"), s.now()); err != nil {
 		s.logger.Printf("nav agents: render: %v", err)
@@ -61,7 +61,7 @@ func (s *Server) handleNavAgents(w http.ResponseWriter, r *http.Request) {
 // (navFeatures): the preview marks gated (gatePreviewMarks, in place on
 // mirrors), the Stalled marks (markStalled, in place on cards and mirrors:
 // one read of the open episodes, none with session state off), and the
-// Officers tab's roster (nav_officers.go: in memory, plus at most eight
+// Officers section's roster (nav_officers.go: in memory, plus at most eight
 // batched reads — six store queries, the drafts read and the asks read;
 // none when the server keeps no officers).
 //

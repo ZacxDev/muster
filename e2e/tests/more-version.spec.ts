@@ -13,10 +13,11 @@ import { openMore } from '../lib/nav';
 //   2. opened, More's LAST block is the running version in plain words —
 //      "muster <the build /health reports>" — shown, inside the sidebar, below
 //      the account links;
-//   3. no "Update available" line and no "Update with an agent" action;
+//   3. nothing about being behind or up to date (no check has answered), and
+//      no "Update with an agent" action;
 //   4. nothing in More scrolls the sidebar sideways.
 //
-// The release link, "Update available", its dot and the admin-only action are
+// The release link, "7 versions behind", its dot and the admin-only action are
 // drawn from a release-numbered build and an update check's answer, which
 // this suite's builds (e2e-a, …) are not: internal/ui nav_version_test.go and
 // internal/api updates_test.go pin those.
@@ -40,6 +41,7 @@ async function expectTheFoot(page: Page): Promise<void> {
   });
   expect(order, 'the version comes after the account links').toBe(true);
   await expect(page.locator('#sidebar-version-update'), 'no update line').toHaveCount(0);
+  await expect(page.locator('#sidebar-version-current'), 'not said to be up to date: no check ran').toHaveCount(0);
   await expect(page.locator('#sidebar-version-action'), 'no update action').toHaveCount(0);
   await foot.scrollIntoViewIfNeeded();
   await expect(foot).toBeInViewport();
