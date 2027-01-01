@@ -40,6 +40,7 @@ import (
 //	POST /api/lander/reviews/claim          a review run takes the next review
 //	POST /api/lander/reviews/{id}/verdict   and answers it
 //	GET  /lander, POST /lander/do           the owner's page (lander_page.go)
+//	GET  /lander/live                       what of it follows the Lander (lander_live.go)
 //	POST /lander/allow                      its buttons that let something through
 //
 // 🔴 IT BELONGS TO THE OPERATOR (user 1), whose repository it lands on; anyone
@@ -84,6 +85,7 @@ type landerRuntime struct {
 	now    func() time.Time
 	// kick asks RunLander for a pass now, for news that is not to wait.
 	kick chan struct{}
+	news landerNews
 }
 
 // kickNow asks for a pass now, so that its owner is told at once.
@@ -123,6 +125,7 @@ func (s *Server) EnableLander(cfg LanderConfig, store *lander.PG) error {
 	rt.engine = &lander.Engine{Cfg: cfg.Config, GH: gh, Store: store, Tell: landerVoice{s}, Holder: landerHolder(), Now: func() time.Time { return rt.now() },
 		Logf: s.logger.Printf, Publish: s.publishScoreboard}
 	s.lander = rt
+	store.Wrote = s.landerWrote
 	return nil
 }
 
@@ -495,6 +498,7 @@ func (s *Server) registerLanderRoutes(mux Mux) {
 	mux.HandleFunc("POST /api/lander/reviews/claim", h(s.handleLanderClaim))
 	mux.HandleFunc("POST /api/lander/reviews/{id}/verdict", h(s.handleLanderVerdict))
 	mux.HandleFunc("GET "+landerPath, s.requireSession(s.handleLanderPage))
+	mux.HandleFunc("GET "+landerLivePath, s.requireSession(s.handleLanderLive))
 	mux.HandleFunc("POST "+landerPath+"/do", s.requireOperatorWrite(s.handleLanderDo))
 	mux.HandleFunc(landerAllowGate.route, s.requireOperatorWrite(s.requireFreshSignIn(s.handleLanderAllow, landerAllowGate)))
 }

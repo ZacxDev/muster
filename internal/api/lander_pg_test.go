@@ -535,8 +535,8 @@ func TestTheLandersPageIsPlain(t *testing.T) {
 		"8":  {"Yes, it may change the checks", "Turn it down"},
 		"9":  {"Part of it cannot be shown", "I looked at it, go on", "they judge the rest", "Turn it down"},
 		"10": {"Check it again", "You held “Title 5”.", "You turned “An old one” down. This one changes mostly the same files", "from all 2, as it is now", `name="records" value="71,72"`},
-		"6":  {"Landed 3 hours ago."},
-		"7":  {"A test failed. (3 hours ago)"},
+		"6":  {">3 h ago</time>."},
+		"7":  {"A test failed. (<time ", ">3 h ago</time>)"},
 	} {
 		_, row, ok := strings.Cut(top, `data-lander-change="`+id+`"`)
 		if !ok {

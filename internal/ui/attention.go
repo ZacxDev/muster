@@ -131,7 +131,6 @@ func AttentionLiveScript(listID, src, event, mark string) string {
   var list = document.getElementById(` + strconv.Quote(listID) + `);
   if (!list || !window.EventSource) return;
   var src = ` + strconv.Quote(src) + `;
-  var mark = ` + strconv.Quote(mark) + `;
   var pending = false;
   function refresh() {
     // The Asks page's other parts (its tabs' counts) follow the same event.
@@ -159,11 +158,26 @@ func AttentionLiveScript(listID, src, event, mark string) string {
   // DictateIdleEvent); refresh asks busy() again, so a box the recording
   // filled still holds it.
   list.addEventListener(` + strconv.Quote(DictateIdleEvent) + `, function () { if (pending) setTimeout(refresh, 0); });
+` + liveStreamJS(event, mark) + `  pageEvery(refresh, 60000);
+})();
+</script>`
+}
+
+// liveStreamJS is a page script's own /events stream, for a document without
+// htmx's (AttentionLiveScript, LanderLiveScript): it calls the script's
+// refresh() on event, and to catch up once each stream has subscribed (see
+// AttentionLiveScript). The script has pageLeaveJS before it.
+//
+// 🔴 A STREAM THE BROWSER GAVE UP ON IS OPENED AGAIN. An EventSource retries a
+// lost connection by itself, but is closed for good by an answer that is no
+// stream: the 502 of a proxy in front of a server that restarts.
+func liveStreamJS(event, mark string) string {
+	return `` + liveRetryJS + `  var mark = ` + strconv.Quote(mark) + `;
   // The stream, reconnected by the page's wake (restore.go, live.go): a
   // closed one at once, an open one silent past its heartbeat bound too.
   // Every stream catches up on its hello (see the Go doc): what changed
   // before it subscribed was not heard.
-  var es = null, lastAt = 0, beat = false, gone = false;
+  var es = null, lastAt = 0, beat = false, gone = false, tries = 0, retry = null;
   // The catch-ups, throttled: at most one per CATCH_MS, the first at once
   // and a later one at the end of the window — never dropped — so a stream
   // that keeps reconnecting cannot fetch the list every few seconds.
@@ -182,14 +196,19 @@ func AttentionLiveScript(listID, src, event, mark string) string {
     if (!fresh) catchUp();
   }
   function open() {
+    if (retry) { clearTimeout(retry); retry = null; }
     if (es) { try { es.close(); } catch (e) {} }
     if (helloWait) { clearTimeout(helloWait); helloWait = null; }
     try { es = pageClose(new EventSource('/events')); } catch (e) { es = null; return; }
     lastAt = Date.now(); beat = false;
     var hear = function () { lastAt = Date.now(); };
     es.addEventListener('open', hear);
+    es.addEventListener('error', function () {
+      if (this !== es || gone || es.readyState !== 2 || retry) return;
+      retry = setTimeout(function () { retry = null; if (!gone && liveCanRetry()) open(); }, liveDelay(++tries));
+    });
     es.addEventListener(` + strconv.Quote(StreamHelloEvent) + `, function (ev) {
-      hear();
+      hear(); tries = 0;
       var m = '';
       try { m = JSON.parse(ev.data).mark || ''; } catch (e) {}
       heard(mark !== '' && m === mark);
@@ -216,15 +235,14 @@ func AttentionLiveScript(listID, src, event, mark string) string {
   ` + restoreJoinJS("part") + `
   pageLeave(function () {
     left = true; gone = true;
+    if (retry) { clearTimeout(retry); retry = null; }
     if (helloWait) { clearTimeout(helloWait); helloWait = null; }
     if (catchHeld) { clearTimeout(catchHeld); catchHeld = null; }
     if (es) { try { es.close(); } catch (e) {} es = null; }
     var a = window.` + RestoreParticipantsVar + ` || [], k = a.indexOf(part);
     if (k >= 0) a.splice(k, 1);
   });
-  pageEvery(refresh, 60000);
-})();
-</script>`
+`
 }
 
 // A SESSION PAGE'S ASKS BADGE (internal/api attention_asker.go): an agent's

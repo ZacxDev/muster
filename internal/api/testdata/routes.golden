@@ -177,6 +177,7 @@ GET /flows
 GET /health
 GET /invite
 GET /lander
+GET /lander/live
 GET /login
 GET /login/app/status
 GET /managed-sessions

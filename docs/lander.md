@@ -476,6 +476,11 @@ Account → **Landing changes**, or `/lander`: what is being tested, what waits 
 for what, what needs you, what landed, what was sent back and why. Behind each ⓘ
 are the pull request, the commit, the failed test and the reviewers' words.
 
+The page follows the Lander by itself, a moment after the server knows, in every tab that
+shows it, and catches up after a lost connection. It waits while you press something,
+while you confirm it's you, and while the details you have open would be gone. A tap on a
+button that moved there only as you touched it is not taken: tap again.
+
 - **Hold** keeps a change from landing. If it is being tested, that test is thrown
   away and the changes with it are tested again without it. In the seconds when it
   is already landing, it says it was too late. A `/hold` comment on the pull

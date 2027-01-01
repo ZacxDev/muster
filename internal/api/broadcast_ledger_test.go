@@ -51,6 +51,9 @@ func TestEveryBroadcastCallSiteIsClassified(t *testing.T) {
 		// (officer_operator_chat.go): to that PERSON (the turn's uid, whose chat
 		// it is — a team officer's chat included), whose open Chat tabs re-read.
 		"(*Server).officerChatTurnMoved → broadcastTo(uid)",
+		// The Lander's page shows something else (lander_live.go): the Lander is
+		// the operator's alone, and so is its page.
+		"(*Server).landerLook → broadcastTo(authz.OperatorUserID)",
 		// The machine message door stored its turn's reply (machine_agents.go):
 		// chat.reply to the agent's owner, whose open chats refetch on it — the
 		// door's principal is a machine token's, not the chats' viewer.
