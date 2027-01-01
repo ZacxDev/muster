@@ -14,18 +14,25 @@ import (
 
 // THE LANDER'S PAGE FOLLOWS THE LANDER. When something may have been written, the
 // page is drawn here as its owner would load it now, and EventLanderChanged is
-// sent when that is not what it was. So a pass that changed nothing says nothing.
-// An open page then reads GET /lander/live (ui.LanderLiveScript).
+// sent when that is not what this server drew the last time. So a pass that changed
+// nothing says nothing. An open page then reads GET /lander/live
+// (ui.LanderLiveScript).
 //
 // Something may have been written after every request to one of the Lander's doors
 // that is no read (landerDoors), after a session asked (landerToolCall), and while
 // and after each pass (landerFollowPass).
 //
-// 🔴 IT ONLY WATCHES. Nothing here is between an answer, a yes or a write and the
-// Lander's tables, so nothing here can change, hold up or fail one
-// (internal/lander risk.go guards that path; keep this off it).
+// 🔴 AN EVENT MAY NEVER COME, and an open page does not rely on one: it also reads
+// itself again every minute. None is sent when the page was changed and changed back
+// between two looks here, though somebody loaded it in between; that is likelier with
+// several servers, where one looks at what another wrote only at its next pass. None
+// is sent after a look that failed until something is written again, and one is
+// dropped for a page that is too far behind (internal/sse).
 //
-// Another replica's writes are seen within a minute: every replica begins a pass.
+// 🔴 landerDoors IS ON THE PATH OF AN ANSWER: the owner's yes and the reviewers'
+// answers go through its handler, so a change to it asks its owner (internal/lander
+// risk.go, guarded). Nothing else here is between a write and the tables. A look
+// that hangs or fails holds up no request and no pass.
 
 // EventLanderChanged: the Lander's page shows something else now. It names
 // nothing.
@@ -41,7 +48,8 @@ const landerLookLimit = 15 * time.Second
 const landerLookEvery = time.Second
 
 // landerDoors is where the Lander's routes are registered: after each request that
-// may write, the page is looked at again.
+// may write, the page is looked at again. 🔴 It hands every request to its door as it
+// is, and does nothing before the door has answered.
 type landerDoors struct {
 	Mux
 	s *Server

@@ -200,6 +200,153 @@ test('on a page that changes all the time the second press is taken', async ({ p
   expect(got).toEqual({ first: 0, second: 1, goesOn: true });
 });
 
+// rewritten has the page read `html` with each pair replaced, and no event of the
+// server's, until told: then it hears one.
+async function rewritten(page: Page, pairs: () => [RegExp, string][]): Promise<() => Promise<void>> {
+  await page.addInitScript(() => {
+    const ES = window.EventSource, w = window as any;
+    const Wrapped = function (url: string) { return (w.stream = new ES(url)); } as unknown as typeof EventSource;
+    Wrapped.prototype = ES.prototype;
+    window.EventSource = Wrapped;
+    w.sent = [];
+    window.addEventListener('submit', (e) => { e.preventDefault(); w.sent.push(String(new URLSearchParams(new FormData(e.target as HTMLFormElement) as any))); });
+  });
+  await page.route(origin + '/lander/live', async (route) => {
+    const r = await route.fetch();
+    let body = await r.text();
+    for (const [a, b] of pairs()) {
+      expect(body, 'CONTROL: it is there to be replaced').toMatch(a);
+      body = body.replace(a, b);
+    }
+    await route.fulfill({ response: r, body });
+  });
+  return () => page.evaluate(() => void (window as any).stream.dispatchEvent(new MessageEvent('lander.changed', { data: '{"id":""}' })));
+}
+
+test('a key pressed as what its button sends changes is not taken; any other is', async ({ page }) => {
+  await hold(2);
+  let pairs: [RegExp, string][] = [];
+  const told = await rewritten(page, () => pairs);
+  await open(page);
+  const go = row(page, 2).getByRole('button', { name: 'Let this version go on' });
+  const sent = () => page.evaluate(() => (window as any).sent as string[]);
+  await go.focus();
+  await page.keyboard.press('Enter');
+  await page.keyboard.press('Space');
+  expect(await sent(), 'CONTROL: keys press it').toHaveLength(2);
+
+  // Each press below is made in the page, at the moment the update is drawn.
+  const atDraw = () => page.evaluate(() => {
+    const w = window as any;
+    w.sent = [];
+    w.drawn = new Promise<void>((done) => new MutationObserver((_, o) => {
+      o.disconnect();
+      const b = document.activeElement!;
+      b.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      b.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 }));
+      b.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', bubbles: true }));
+      done();
+    }).observe(document.getElementById('lander-live')!, { childList: true, subtree: true, attributes: true, characterData: true }));
+  });
+  // It only moved: what is above grew.
+  pairs = [[/data-lander-line>/, 'data-lander-line>It grew.<br>']];
+  await atDraw();
+  await told();
+  await page.evaluate(() => (window as any).drawn);
+  expect(await sent(), 'moved, but the focus went with it').toHaveLength(1);
+  await page.waitForTimeout(100);
+  // Another hold came to what it lets go.
+  pairs.push([/name="records" value="(\d+)"/, 'name="records" value="$1,99999"']);
+  await atDraw();
+  await told();
+  await page.evaluate(() => (window as any).drawn);
+  expect(await sent(), 'it sends another hold than was there').toEqual([]);
+  await expect(go).toBeFocused();
+  await page.waitForTimeout(400);
+  await page.keyboard.press('Enter');
+  const after = await sent();
+  expect(after, 'the next one is taken').toHaveLength(1);
+  expect(after[0]).toContain('%2C99999');
+});
+
+test('a press as new findings or another reason come under its button is not taken', async ({ page }) => {
+  let pairs: [RegExp, string][] = [];
+  const told = await rewritten(page, () => pairs);
+  await open(page);
+  const pressAtDraw = async (pr: number, more: [RegExp, string]) => {
+    pairs = [...pairs, more];
+    const button = await row(page, pr).getByRole('button', { name: 'Hold' }).elementHandle();
+    await button!.evaluate((b) => {
+      const w = window as any, was = b.getBoundingClientRect();
+      w.sent = [];
+      w.press = () => {
+        b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, buttons: 1 }));
+        b.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }));
+        b.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+      };
+      w.drawn = new Promise<number>((done) => new MutationObserver((_, o) => {
+        o.disconnect();
+        w.press();
+        done(Math.abs(b.getBoundingClientRect().top - was.top));
+      }).observe(document.getElementById('lander-live')!, { childList: true, subtree: true, attributes: true, characterData: true }));
+    });
+    await told();
+    expect(await page.evaluate(() => (window as any).drawn), 'CONTROL: it did not move').toBe(0);
+    const now = await page.evaluate(() => (window as any).sent.length);
+    await page.waitForTimeout(2200); // the page stands still, then follows again
+    await page.evaluate(() => (window as any).press());
+    return [now, await page.evaluate(() => (window as any).sent.length)];
+  };
+  const inRow = (pr: number, was: string) => new RegExp(`(Change number ${pr}<[^]*?)${was}`);
+  expect(await pressAtDraw(2, [inRow(2, 'Review round 1'), '$1Review round 2']), 'in the details').toEqual([0, 1]);
+  expect(await pressAtDraw(3, [inRow(3, 'Two reviewers are reading it'), '$1One reviewer is reading it']), 'the reason').toEqual([0, 1]);
+  // CONTROL: of another row, it is none of this button's business.
+  expect(await pressAtDraw(4, [inRow(5, 'Review round 1'), '$1Review round 2']), 'another row').toEqual([1, 2]);
+});
+
+test('a page that is wrong and never told corrects itself, but not under a finger', async ({ page }) => {
+  let streams = 0;
+  await page.clock.install();
+  await page.addInitScript(() => {
+    const on = EventSource.prototype.addEventListener;
+    EventSource.prototype.addEventListener = function (this: EventSource, name: string, ...rest: any[]) {
+      // Nor the heartbeat: after the clock's jump a stream that had one is replaced.
+      if (name !== 'lander.changed' && name !== 'muster.ping') (on as any).call(this, name, ...rest);
+    } as any;
+  });
+  page.on('request', (r) => { if (r.url().endsWith('/events') && new URL(r.headers()['referer']).pathname === '/lander') streams++; });
+  await open(page);
+  const wrong = () => expect(row(page, 1).locator('[data-lander-holds]')).toHaveCount(0);
+  await hold(1);
+  await page.waitForTimeout(700);
+  await wrong(); // CONTROL: it was not told
+  const button = (await row(page, 2).getByRole('button', { name: 'Hold' }).boundingBox())!;
+  await page.mouse.move(button.x + 10, button.y + 10);
+  await page.mouse.down();
+  await page.clock.fastForward(61_000);
+  await page.waitForTimeout(700);
+  await wrong();
+  await page.mouse.move(5, button.y);
+  await page.mouse.up();
+  await expect(row(page, 1).locator('[data-lander-holds]')).toHaveCount(1, { timeout: 5000 });
+  await hold(3);
+  await page.clock.fastForward(61_000);
+  await expect(row(page, 3).locator('[data-lander-holds]')).toHaveCount(1, { timeout: 5000 });
+  expect(streams, 'not by a new stream, which reads the page as well').toBe(1);
+  expect(await same(page)).toBe(true);
+});
+
+test('a finger whose going up is never heard does not stop the page', async ({ page }) => {
+  await open(page);
+  await page.mouse.move(200, 300);
+  await row(page, 2).evaluate((el) => el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, buttons: 1 })));
+  await hold(1);
+  await page.waitForTimeout(700);
+  await expect(row(page, 1).locator('[data-lander-holds]'), 'CONTROL: it waits for the finger').toHaveCount(0);
+  await page.mouse.move(210, 310);
+  await expect(row(page, 1).locator('[data-lander-holds]')).toHaveCount(1, { timeout: 5000 });
+});
+
 test('an update in the middle of "Confirm it\'s you" changes nothing of it, and what was pressed is sent', async ({ page }) => {
   await hold(2);
   // The page believes the sign-in is an old one.

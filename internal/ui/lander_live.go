@@ -10,17 +10,25 @@ import (
 const LanderLiveID = "lander-live"
 
 // landerSettleMs is how long after a button appeared, moved or came to mean
-// something else a press on it is taken as meant for what was there before.
+// something else, or what is said beside it did, a press on it is taken as meant
+// for what was there before.
 const landerSettleMs = 300
 
 // landerStillMs is how long the page then stands still, so that the press that
 // follows finds its button where it is.
 const landerStillMs = 2000
 
+// landerAgainMs is how often the page reads itself with no event.
+const landerAgainMs = 60000
+
 // LanderLiveScript keeps the Lander's page current (internal/api
-// lander_live.go): on event, and whenever its stream is new (liveStreamJS), it
-// reads src (of the page at page), which answers the element LanderLiveID as a full load draws it,
-// and morphs that into the one on the page.
+// lander_live.go): on event, whenever its stream is new (liveStreamJS), and every
+// landerAgainMs, it reads src (of the page at page), which answers the element
+// LanderLiveID as a full load draws it, and morphs that into the one on the page.
+//
+// 🔴 THE EVENT IS ONLY WHAT MAKES IT QUICK. One may never come (lander_live.go says
+// when), and nothing else would tell the page that it is wrong: reading itself again
+// is what bounds how long it can be.
 //
 // 🔴 AN UPDATE NEVER GETS IN THE READER'S WAY. It waits while a finger or a key
 // is down on the page, while a dialog is open ("Confirm it's you" sends the very
@@ -32,11 +40,13 @@ const landerStillMs = 2000
 //   - an open sheet, an opened <details>, the focus, what was typed and the
 //     scroll stay as they were. What is being read stays where it is on the
 //     screen: the first row in sight that did not change its section;
-//   - a press that begins within landerSettleMs of its button appearing,
-//     moving or changing does nothing: it was aimed at what was there before.
+//   - a press that begins within landerSettleMs of its button appearing or
+//     moving, or of a change of what it sends or of anything its row says, the ⓘ's
+//     details included, does nothing: it was aimed at what was there before. For a
+//     key only the last two count: the focus goes where its button goes.
 //     🔴 NEVER TWICE FOR ONE REASON: no update is drawn for landerStillMs after
-//     it, so on a page that changes all the time the next press is taken;
-//     The server's own check (lander_page.go, "Something changed before you
+//     it, so on a page that changes all the time the next press is taken. The
+//     server's own check (lander_page.go, "Something changed before you
 //     pressed that") is for everything else;
 //   - what the page answered a press with (role=alert) stays until the next one.
 func LanderLiveScript(page, src, event, mark string) string {
@@ -45,8 +55,11 @@ func LanderLiveScript(page, src, event, mark string) string {
 ` + pageLeaveJS + `
   var list = document.getElementById(` + strconv.Quote(LanderLiveID) + `);
   if (!list || !window.EventSource) return;
-  var src = ` + strconv.Quote(src) + `, SETTLE = ` + strconv.Itoa(landerSettleMs) + `, STILL = ` + strconv.Itoa(landerStillMs) + `;
-  var pending = false, seq = 0, drawn = 0, down = false, lift = 0, still = false, stillFor = 0, fails = 0, late = null, changed = new WeakMap();
+  var src = ` + strconv.Quote(src) + `, SETTLE = ` + strconv.Itoa(landerSettleMs) + `, STILL = ` + strconv.Itoa(landerStillMs) + `, AGAIN = ` + strconv.Itoa(landerAgainMs) + `;
+  var pending = false, seq = 0, drawn = 0, down = false, finger = false, lift = 0, still = false, stillFor = 0, fails = 0;
+  // When each button last moved or appeared, and last meant something else; the
+  // press that came too soon after that, and the key that is down on a button.
+  var moved = new WeakMap(), meant = new WeakMap(), late = null, key = null;
   // The page keeps the place itself (place, below): the browser's own anchoring
   // would correct it a second time.
   document.documentElement.style.overflowAnchor = 'none';
@@ -79,11 +92,15 @@ func LanderLiveScript(page, src, event, mark string) string {
     }).catch(function () { if (mine === seq) again(); });
   }
 
-  // means is everything a button sends, so that a change of it is seen.
+  // means is everything a button sends and everything its row says, but for how
+  // long ago it was.
   function means(b) {
-    var f = b.form, out = b.textContent;
-    if (f) { out += f.getAttribute('action'); f.querySelectorAll('input').forEach(function (i) { out += '|' + i.value; }); }
-    return out;
+    var f = b.form;
+    if (!f) return b.textContent;
+    var c = (b.closest('li') || b.closest('section') || f).cloneNode(true), out = f.getAttribute('action');
+    c.querySelectorAll('time').forEach(function (t) { t.remove(); });
+    f.querySelectorAll('input').forEach(function (i) { out += '|' + i.value; });
+    return out + '|' + c.textContent;
   }
   function buttons() {
     return Array.prototype.map.call(list.querySelectorAll('button'), function (b) { return { el: b, at: b.getBoundingClientRect(), says: means(b) }; });
@@ -132,37 +149,55 @@ func LanderLiveScript(page, src, event, mark string) string {
     var now = Date.now();
     buttons().forEach(function (b) {
       var o = was.get(b.el);
-      if (!o || o.says !== b.says || Math.abs(o.at.top - b.at.top) > 4 || Math.abs(o.at.left - b.at.left) > 4) changed.set(b.el, now);
+      if (!o || o.says !== b.says) meant.set(b.el, now);
+      if (!o || Math.abs(o.at.top - b.at.top) > 4 || Math.abs(o.at.left - b.at.left) > 4) moved.set(b.el, now);
     });
   }
 
-  pageOn(document, 'pointerdown', function (e) {
-    var b = e.target.closest && e.target.closest('button');
-    if (e.button === 0) press();
-    late = b && list.contains(b) && Date.now() - (changed.get(b) || 0) < SETTLE ? b : null;
-  }, true);
+  function soon(when, b, at) { return at - (when.get(b) || 0) < SETTLE; }
+  function button(e) { var b = e.target.closest && e.target.closest('button'); return b && list.contains(b) ? b : null; }
   // The click follows the finger's going up: held until it was sent.
-  function press() { down = true; clearTimeout(lift); }
-  function up() { clearTimeout(lift); lift = pageLater(function () { down = false; release(); }, 50); }
+  function press() { down = true; clearTimeout(lift); lift = 0; }
+  function up() {
+    if (lift) return;
+    lift = pageLater(function () { lift = 0; down = finger = false; release(); }, 50);
+  }
+  pageOn(document, 'pointerdown', function (e) {
+    var b = button(e), now = Date.now();
+    if (e.button === 0 && list.contains(e.target)) { press(); finger = true; }
+    late = b && (soon(moved, b, now) || soon(meant, b, now)) ? b : null;
+  }, true);
   pageOn(document, 'pointerup', up, true);
   pageOn(document, 'pointercancel', up, true);
-  pageOn(document, 'click', function (e) {
-    var b = late;
+  // 🔴 A FINGER THAT WENT UP UNHEARD (let go over a scrollbar, a menu, another
+  // window) would hold the page for good: a pointer that moves with nothing pressed
+  // says so.
+  pageOn(document, 'pointermove', function (e) { if (finger && !e.buttons) up(); }, true);
+  pageOn(document, 'keydown', function (e) {
+    if (!list.contains(e.target)) return;
     late = null;
-    if (!b || !e.detail || !b.contains(e.target)) return;
+    press();
+    if (!e.repeat) key = { b: button(e), at: Date.now() };
+  }, true);
+  pageOn(document, 'keyup', up, true);
+  // A key or a finger that went up elsewhere.
+  pageOn(window, 'blur', up);
+  pageOn(document, 'click', function (e) {
+    var b = button(e), not = b && late === b;
+    // No finger: a key that went down on it, or a program that reads the page out.
+    if (b && !e.detail) not = soon(meant, b, key && key.b === b ? key.at : Date.now());
+    late = key = null;
+    if (!not) return;
     e.preventDefault();
     e.stopPropagation();
     still = true;
     clearTimeout(stillFor);
     stillFor = pageLater(function () { still = false; release(); }, STILL);
   }, true);
-  pageOn(document, 'keydown', function (e) { if (list.contains(e.target)) press(); }, true);
-  pageOn(document, 'keyup', up, true);
-  // A key or a finger that went up elsewhere.
-  pageOn(window, 'blur', up);
   // A dialog or a sheet that closed (neither event bubbles).
   pageOn(document, 'close', release, true);
   pageOn(document, 'toggle', function (e) { if (e.newState === 'closed') release(); }, true);
-` + liveStreamJS(event, mark) + `})();
+` + liveStreamJS(event, mark) + `  pageEvery(refresh, AGAIN);
+})();
 </script>`
 }

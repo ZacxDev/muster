@@ -544,9 +544,11 @@ for what, what needs you, what landed, what was sent back and why. Behind each â
 are the pull request, the commit, the failed test and the reviewers' words.
 
 The page follows the Lander by itself, a moment after the server knows, in every tab that
-shows it, and catches up after a lost connection. It waits while you press something,
-while you confirm it's you, and while the details you have open would be gone. A tap on a
-button that moved there only as you touched it is not taken: tap again, the page stands still for that.
+shows it, and catches up after a lost connection. It also reads itself again every minute,
+in case it was not told. It waits while you press something, while you confirm it's you,
+and while the details you have open would be gone. A press on a button that moved there,
+or whose change says something new, only as you pressed it is not taken: press again, the
+page stands still for that.
 
 - **Hold** keeps a change from landing. If it is being tested, that test is thrown
   away and the changes with it are tested again without it. In the seconds when it
