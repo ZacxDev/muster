@@ -924,7 +924,7 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 		chosen, err := s.ownersChosenTarget(ctx, owner, in.TaskID)
 		if err != nil {
 			s.logger.Printf("task routing: answers for task %d: %v", in.TaskID, err)
-			return refuse("your owner's answers could not be read; try again later")
+			return refuse(retryLater(ctx, "your owner's answers could not be read; try again later"))
 		}
 		if chosen.releasedOnly {
 			return refuse(agentDispatchOwnerReleasedOnly)
@@ -1057,7 +1057,7 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 	if !onTask {
 		if object, err = plugins.NewDispatchObject(); err != nil {
 			s.logger.Printf("task routing: mint a dispatch object: %v", err)
-			return refuse("the start could not be reserved")
+			return refuse(retryLater(ctx, "the start could not be reserved"))
 		}
 	}
 	var (
@@ -1174,10 +1174,10 @@ func (s *Server) toolAgentDispatch(ctx context.Context, a agents.Agent, in agent
 		msg, _ := officerLaneCapRefusal(err, res.Budget)
 		return msg
 	case reservationBusy(err):
-		return refuse(agentDispatchBusy)
+		return refuse(retryLater(ctx, agentDispatchBusy))
 	default:
 		s.logger.Printf("task routing: reserve a start (%s): %v", object, err)
-		return refuse("the start could not be reserved")
+		return refuse(retryLater(ctx, "the start could not be reserved"))
 	}
 	if res.Replayed {
 		return s.replayAnswer(ctx, in, res)

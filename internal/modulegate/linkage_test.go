@@ -208,6 +208,9 @@ var notLinkedLedger = map[string]string{
 	// tests and the boot banner's two-tier readback are the parts this gate cannot
 	// be.
 
+	"internal/podstate/podstatetest": "imported by tests only: it fails the ones that run " +
+		"internal/podstate's scripts where there is no perl. Same reason as internal/dbtest.",
+
 	"internal/provision/provisiontest": "the driver contract suite, run by driver " +
 		"implementations from their own _test.go files. Same reason as internal/dbtest.",
 }

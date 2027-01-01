@@ -19,6 +19,7 @@ import (
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/podstate"
 	"github.com/ZacxDev/muster/internal/provision"
+	"github.com/ZacxDev/muster/internal/repeatlog"
 )
 
 // ---------------------------------------------------------------------------
@@ -370,6 +371,10 @@ func (s *Server) beginFalling(ctx context.Context, a agents.Agent) *fallingAgent
 	if why == "" {
 		return f
 	}
+	line := fmt.Sprintf("agent-sleep: agent %d (%s) stays awake: %s", a.ID, a.Name, podstate.OneLine(why))
+	if ok, n := s.sleepStays.Allow(strconv.FormatInt(a.ID, 10), line, s.now()); ok {
+		s.logger.Print(line + repeatlog.Note(n))
+	}
 	s.sleepAsked.wait(a.ID, s.now().Add(agentSleepAskAgain))
 	s.letGo(f)
 	if len(left) > 0 {
@@ -698,6 +703,7 @@ func (s *Server) finishInterruptedSleep(ctx context.Context, st agents.SleepStor
 			s.logger.Printf("agent-sleep: agent %d (%s): take an interrupted mark back: %v", a.ID, a.Name, err)
 			return
 		}
+		s.logger.Printf("agent-sleep: agent %d (%s) is awake: its interrupted sleep was called off", a.ID, a.Name)
 	}
 	s.agentChangedFor(a.OwnerID, a.Name)
 	s.nudgeWake()
@@ -954,13 +960,16 @@ type askAgain struct {
 	at map[int64]time.Time
 }
 
+// wait puts agent id off until then, never sooner than it is already.
 func (l *askAgain) wait(id int64, until time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.at == nil {
 		l.at = map[int64]time.Time{}
 	}
-	l.at[id] = until
+	if until.After(l.at[id]) {
+		l.at[id] = until
+	}
 }
 
 func (l *askAgain) waits(id int64, now time.Time) bool {

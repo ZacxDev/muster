@@ -283,10 +283,17 @@ func TestAFullLiveCapKeepsTheAutostartWaiting(t *testing.T) {
 	if _, err := a.pool.Exec(sys, `UPDATE agents SET status='stopped' WHERE id=$1`, first.ID); err != nil {
 		t.Fatal(err)
 	}
-	for range 2 {
-		a.srv.AgentWakePass(sys)
-		a.srv.WaitForWakeDeliveries()
+	pass := func() { a.srv.AgentWakePass(sys); a.srv.WaitForWakeDeliveries() }
+	// A reservation that fails just then neither ends it nor skips it.
+	d := &flakyDispatch{PGStore: a.plugins, err: errors.New("the database did not answer")}
+	a.srv.ext.ChiefDispatch = d
+	pass()
+	if s, asks := a.skips(t, id), a.asksOn(t, id); len(s) != 0 || len(asks) != 0 {
+		t.Fatalf("a start that waits on was skipped (%q) or asked about (%+v)", s, asks)
 	}
+	d.err = nil
+	pass()
+	pass()
 	if on := a.agentsOn(t, id); len(on) != 1 {
 		t.Fatalf("after a slot was freed the task has %d agents, want 1", len(on))
 	}

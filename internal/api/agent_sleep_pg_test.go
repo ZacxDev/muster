@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
@@ -234,6 +235,10 @@ type sleepPod struct {
 	status map[int64]string // "" idle; "?" cannot be asked
 	turns  map[int64][]string
 	err    error
+	// onTurn runs once a turn is accepted, and its error ends it; acts: after it
+	// called a tool.
+	onTurn func(agents.Agent) error
+	acts   bool
 }
 
 func (g *sleepPod) CLIActivity(_ context.Context, a agents.Agent) (agents.CLIActivity, error) {
@@ -266,7 +271,16 @@ func (g *sleepPod) Chat(_ context.Context, a agents.Agent, _, message string, _ 
 	return g.take(a, message)
 }
 
-func (g *sleepPod) ChatWithTools(_ context.Context, a agents.Agent, _, _, message string, _ []agents.ToolDef, _ agents.ToolDispatch, _ agents.StreamEmit) (string, error) {
+func (g *sleepPod) ChatWithTools(ctx context.Context, a agents.Agent, _, _, message string, _ []agents.ToolDef, _ agents.ToolDispatch, emit agents.StreamEmit) (string, error) {
+	if g.onTurn != nil {
+		agents.MarkTurnAccepted(ctx, agents.TurnAcceptance{})
+		if g.acts {
+			emit(agents.StreamEvent{Kind: "tool_call", ToolID: "c1", ToolName: "Bash"})
+		}
+		if err := g.onTurn(a); err != nil {
+			return "", err
+		}
+	}
 	return g.take(a, message)
 }
 
@@ -292,6 +306,7 @@ type sleepFixture struct {
 	store *agents.PGStore
 	sys   context.Context
 	n     int
+	log   agentsLog // what the server logged
 }
 
 func newSleepFixture(t *testing.T) *sleepFixture {
@@ -304,7 +319,51 @@ func newSleepFixture(t *testing.T) *sleepFixture {
 	f.store = agents.NewPG(f.pool)
 	f.srv.ext.Users = users.NewPG(f.pool)
 	f.prov.up[f.chief.Name] = true
+	f.srv.logger = log.New(&f.log, "", 0)
 	return f
+}
+
+// agentsLog is what the server logged, for a test to print.
+type agentsLog struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *agentsLog) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+// about is what was logged of agent a.
+func (l *agentsLog) about(a agents.Agent) string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	var out []string
+	for _, line := range strings.Split(l.b.String(), "\n") {
+		if strings.Contains(line, a.Name) {
+			out = append(out, line)
+		}
+	}
+	return "\nmuster logged of it:\n  " + strings.Join(out, "\n  ")
+}
+
+// sleeps puts a to sleep, or ends the test saying why it did not.
+func (f *sleepFixture) sleeps(t *testing.T, a agents.Agent) {
+	t.Helper()
+	if !f.srv.putToSleep(f.sys, a, "test") {
+		now := f.get(t, a.ID)
+		t.Fatalf("agent %d did not go to sleep: %s, marked %v, waking %v%s", a.ID, now.Status, now.AsleepAt != nil, now.Waking(),
+			f.log.about(a))
+	}
+}
+
+// staysUp asks a to sleep, and ends the test if it does.
+func (f *sleepFixture) staysUp(t *testing.T, a agents.Agent) {
+	t.Helper()
+	if slept := f.srv.putToSleep(f.sys, a, "test"); slept {
+		t.Fatalf("agent %d went to sleep%s", a.ID, f.log.about(a))
+	}
 }
 
 // agent makes a running claude-code agent, up, last alive idle ago, on task
@@ -500,7 +559,7 @@ func TestABusyOrUnreadableAgentStaysAwake(t *testing.T) {
 			c.busy(a)
 		}
 		f.srv.AgentSleepPass(f.sys)
-		f.srv.putToSleep(f.sys, f.get(t, a.ID), "a slot was needed")
+		f.staysUp(t, f.get(t, a.ID))
 		if got := f.get(t, a.ID); got.AsleepAt != nil || got.Status != agents.StatusRunning || f.prov.count(&f.prov.stops, a.ID) != 0 {
 			t.Errorf("%s: it was put to sleep (status %s)", c.name, got.Status)
 		}
@@ -648,9 +707,7 @@ func TestTwoReplicasActOnce(t *testing.T) {
 		t.Fatalf("%d of two replicas began one sleep, want 1", won)
 	}
 	f.exec(t, `UPDATE agents SET asleep_at=NULL, kickoff_claim_expires_at=NULL WHERE id=$1`, a.ID)
-	if !f.srv.putToSleep(f.sys, a, "test") {
-		t.Fatal("the agent did not go to sleep")
-	}
+	f.sleeps(t, a)
 	if rec := f.say(t, a, "hello"); rec.Code != http.StatusNoContent {
 		t.Fatalf("send: %d %s", rec.Code, rec.Body)
 	}
@@ -695,7 +752,7 @@ func (f *sleepFixture) lastReply(t *testing.T, a agents.Agent) string {
 func TestAMessageTheRuntimeRefusedWaits(t *testing.T) {
 	f := newSleepFixture(t)
 	a := f.agent(t, 3*time.Hour, nil, "")
-	f.srv.putToSleep(f.sys, a, "test")
+	f.sleeps(t, a)
 	f.pod.err = &agents.RuntimeError{Status: http.StatusServiceUnavailable, Type: "not_ready"}
 	f.say(t, a, "hello")
 	f.say(t, a, "again")
@@ -715,7 +772,7 @@ func TestAMessageTheRuntimeRefusedWaits(t *testing.T) {
 func TestAPersonsStopIsNotUndoneByAWake(t *testing.T) {
 	f := newSleepFixture(t)
 	a := f.agent(t, 3*time.Hour, nil, "")
-	f.srv.putToSleep(f.sys, a, "test")
+	f.sleeps(t, a)
 	f.pod.err = &agents.RuntimeError{Status: http.StatusServiceUnavailable, Type: "not_ready"}
 	f.say(t, a, "hello")
 	f.wake()
@@ -739,7 +796,7 @@ func TestAPersonsStopIsNotUndoneByAWake(t *testing.T) {
 func TestAMessageDoesNotWaitForAFailedAgent(t *testing.T) {
 	f := newSleepFixture(t)
 	a := f.agent(t, 3*time.Hour, nil, "")
-	f.srv.putToSleep(f.sys, a, "test")
+	f.sleeps(t, a)
 	f.pod.err = &agents.RuntimeError{Status: http.StatusServiceUnavailable, Type: "not_ready"}
 	f.say(t, a, "hello")
 	f.wake()
@@ -759,7 +816,7 @@ func TestAMessageDoesNotWaitForAFailedAgent(t *testing.T) {
 func TestAWakeThatKeepsFailingIsGivenUp(t *testing.T) {
 	f := newSleepFixture(t)
 	a := f.agent(t, 3*time.Hour, nil, "")
-	f.srv.putToSleep(f.sys, a, "test")
+	f.sleeps(t, a)
 	f.prov.startErr = errors.New("no image")
 	f.say(t, a, "hello")
 	for range 3 * wakeMaxTries {
@@ -932,9 +989,7 @@ func TestACarriedSaySoIsCheckedAgain(t *testing.T) {
 func TestAWakeWaitsWhileEverySlotWorks(t *testing.T) {
 	f := newSleepFixture(t)
 	a := f.slot(t, 3*time.Hour)
-	if !f.srv.putToSleep(f.sys, a, "test") {
-		t.Fatal("not asleep")
-	}
+	f.sleeps(t, a)
 	held := f.fill(t)
 	f.say(t, a, "wake-up")
 	f.wake()
@@ -1054,7 +1109,7 @@ func TestAForwardWakesASleepingAgent(t *testing.T) {
 	f := newSleepFixture(t)
 	n := f.task(t, "forwarded")
 	a := f.agent(t, 3*time.Hour, &n, "")
-	f.srv.putToSleep(f.sys, a, "test")
+	f.sleeps(t, a)
 	if out := f.call(f.chief, agentDispatchTool, map[string]any{"task_id": n.ID}); !strings.Contains(out, chiefDispatchHasAgent) {
 		t.Errorf("a second start on a task whose agent sleeps answered %s", out)
 	}
@@ -1077,7 +1132,7 @@ func TestAnAnswerWakesASleepingAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f.srv.putToSleep(f.sys, a, "test")
+	f.sleeps(t, a)
 	if _, err := f.srv.ext.Attention.Answer(f.asOwner, ask.ID, "the first"); err != nil {
 		t.Fatal(err)
 	}
@@ -1116,7 +1171,7 @@ func TestTheWakeButton(t *testing.T) {
 		t.Errorf("an agent a person stopped can be asked to wake: %v %v", ok, err)
 	}
 	a := f.agent(t, 3*time.Hour, nil, "")
-	f.srv.putToSleep(f.sys, a, "test")
+	f.sleeps(t, a)
 	if code := press(f.as(f.newMember(t)), a); code != http.StatusNotFound || f.get(t, a.ID).Waking() {
 		t.Errorf("another person's Wake: HTTP %d, want 404 and nothing woken", code)
 	}
@@ -1141,39 +1196,47 @@ func TestASleepingAgentHasNoTerminalToOpen(t *testing.T) {
 	if !f.srv.holdTerminal(f.asOwner, a) || f.get(t, a.ID).TerminalAt == nil {
 		t.Fatal("a terminal opened on an awake agent is not marked")
 	}
-	if f.srv.putToSleep(f.sys, f.get(t, a.ID), "test") {
-		t.Fatal("an agent with an open terminal was put to sleep")
-	}
+	f.staysUp(t, f.get(t, a.ID))
 	f.exec(t, `UPDATE agents SET terminal_at=now()-interval '1 hour' WHERE id=$1`, a.ID)
-	if !f.srv.putToSleep(f.sys, f.get(t, a.ID), "test") {
-		t.Fatal("a terminal closed an hour ago keeps its agent awake")
-	}
+	f.sleeps(t, f.get(t, a.ID))
 	if f.srv.holdTerminal(f.asOwner, a) {
 		t.Error("a terminal may be opened on a sleeping agent")
 	}
 }
 
 // TestAnInterruptedSleepThatIsCalledOffIsNotBegunAgainAtOnce: the pass that
-// settles it reads the idle agents at the same time, and which comes first is
-// chance. The passes after it read it settled for sure: it is asked again a
-// minute later, as every agent that stayed awake.
+// settles it reads the idle agents too, and which comes first is chance. Asked
+// again a minute later, as every agent that stayed awake.
 func TestAnInterruptedSleepThatIsCalledOffIsNotBegunAgainAtOnce(t *testing.T) {
 	f := newSleepFixture(t)
 	a := f.agent(t, 3*time.Hour, nil, "")
 	f.prov.stopErr = errors.New("no answer")
-	if f.srv.putToSleep(f.sys, a, "test") {
-		t.Fatal("control: it sleeps though its Stop failed")
-	}
+	f.staysUp(t, a)
 	f.prov.stopErr = nil
-	for range 3 {
+	for range 3 { // the second reads it settled for sure
 		f.srv.AgentSleepPass(f.sys)
 	}
 	if got := f.get(t, a.ID); got.AsleepAt != nil || got.Status != agents.StatusRunning {
-		t.Fatalf("it is %s, asleep %v; want it awake for a minute", got.Status, got.Asleep())
+		t.Fatalf("it is %s, asleep %v; want it awake for a minute%s", got.Status, got.Asleep(), f.log.about(a))
 	}
-	f.srv.sleepAsked.wait(a.ID, time.Now().Add(-time.Second))
+	f.srv.sleepAsked = askAgain{} // as a minute later
 	f.srv.AgentSleepPass(f.sys)
 	if !f.get(t, a.ID).Asleep() {
-		t.Error("a minute later it does not sleep")
+		t.Errorf("a minute later it does not sleep%s", f.log.about(a))
+	}
+}
+
+// TestAShorterWaitDoesNotReplaceALongerOne: files that could not be kept put an
+// agent off for longer than a sleep that was called off.
+func TestAShorterWaitDoesNotReplaceALongerOne(t *testing.T) {
+	var l askAgain
+	now := time.Now()
+	l.wait(1, now.Add(agentSleepKeepAgain))
+	l.wait(1, now.Add(agentSleepAskAgain))
+	if !l.waits(1, now.Add(2*agentSleepAskAgain)) {
+		t.Error("the shorter wait replaced the longer one")
+	}
+	if l.waits(1, now.Add(agentSleepKeepAgain)) {
+		t.Error("it waits past the longer one")
 	}
 }

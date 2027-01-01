@@ -133,6 +133,9 @@ func (s *Server) autostartPluginTask(ctx context.Context, p plugins.Plugin, n no
 			return false
 		}
 	}
+	if r := startRetryOf(ctx); r != nil && r.later {
+		return false // not skipped: it waits on
+	}
 	if why != "" {
 		s.autostartSkipped(ctx, store, p, n, why, req)
 		return false
@@ -241,10 +244,10 @@ func (s *Server) autostartStart(ctx context.Context, store autostartStore, p plu
 	case errors.Is(err, plugins.ErrChiefDailyCap), isOfficerLaneCap(err):
 		return agents.Agent{}, nil, autostartBudget
 	case reservationBusy(err):
-		return agents.Agent{}, nil, autostartBusy
+		return agents.Agent{}, nil, retryLater(ctx, autostartBusy)
 	default:
 		s.logger.Printf("auto-start: task %d: reserve a start: %v", n.ID, err)
-		return agents.Agent{}, nil, autostartReadError
+		return agents.Agent{}, nil, retryLater(ctx, autostartReadError)
 	}
 	if res.Prior {
 		return agents.Agent{}, nil, autostartPrior
