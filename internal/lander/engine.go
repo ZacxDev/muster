@@ -378,7 +378,7 @@ func (p *pass) progress(ctx context.Context, b Batch) error {
 	if p.mode == ModeShadow {
 		return p.wouldLand(ctx, b, members)
 	}
-	return p.land(ctx, b, members, g)
+	return p.land(ctx, b, g)
 }
 
 // rerun runs a finished, not green batch's failed jobs again, once: GitHub's
@@ -488,9 +488,16 @@ func (p *pass) wouldLand(ctx context.Context, b Batch, members []Change) error {
 
 // land moves main to exactly the commit that was tested. 🔴 THE LAST DOOR: what
 // must be true of whatever lands is looked at here once more, whoever called it.
-func (p *pass) land(ctx context.Context, b Batch, members []Change, g gate) error {
+func (p *pass) land(ctx context.Context, b Batch, g gate) error {
 	if g.state != gateGreen || g.run.SHA != b.HeadSHA {
 		return errors.New("its tests are not green on the commit that would land")
+	}
+	members, err := p.Store.Members(ctx, b) // as they are now
+	if err != nil {
+		return err
+	}
+	if len(members) == 0 || len(members) != b.Size {
+		return p.drop(ctx, b, "a change left it", nil)
 	}
 	if why, err := p.unapproved(ctx, members); err != nil {
 		return err
@@ -613,7 +620,14 @@ func (p *pass) unapproved(ctx context.Context, members []Change) (string, error)
 		if !c.OwnerAllowed && judge(p.Cfg.Pair(), c, rs) != reviewsApproved {
 			return "a change in it lacks the approval of a reviewer that is needed now", nil
 		}
-		if asksOwner(p.Cfg.Pair(), c, rs) != "" {
+		if len(c.GateFiles) == 0 || c.GateAllowed {
+			continue
+		}
+		q, err := p.Store.Standing(ctx, c, p.Cfg.Pair())
+		if err != nil {
+			return "", err
+		}
+		if asksOwner(p.Cfg.Pair(), c, rs, q) != "" {
 			return "a change in it needs its owner's yes", nil
 		}
 	}
@@ -820,9 +834,8 @@ func (p *pass) consider(ctx context.Context, c *Change, l officership.Look) (boo
 		c.WaitingOn = tests
 		return false, nil
 	}
-	if why := asksOwner(p.Cfg.Pair(), *c, rs); why != "" {
-		c.State, c.Kind, c.WaitingOn, c.Reason = NeedsOwner, KindGate, "", why
-		return false, nil
+	if ok, err := p.gateSays(ctx, c, rs); !ok || err != nil {
+		return false, err
 	}
 	c.WaitingOn = "It is ready, and waits for its turn."
 	return true, nil

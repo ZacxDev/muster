@@ -15,7 +15,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	"go.yaml.in/yaml/v3"
 
 	"github.com/ZacxDev/muster/internal/landverdict"
@@ -32,12 +34,15 @@ import (
 //  3. Else it asks unless EACH of the two reviewers that are configured now, of
 //     this commit, called it routine. 🔴 No answer, one nobody can read and one of
 //     anybody else are not "routine".
-//  4. Asked once, it stays asked for that work: another push, or the same work
-//     under another number, does not get reviewers who may say something else
-//     (askedBefore), until its owner said yes to a version of it.
+//  4. Once a reviewer called it sensitive, that stands for the work (standing):
+//     another push, another number, another branch or a part of it does not get
+//     reviewers who may say something else, until its owner said yes to a version of
+//     it. Of two requests with the same work the older one is heard first. A version
+//     that was sent back for a defect raises no question: fixed, it is another thing.
 //
-// It is read when a change is about to take its place in a batch (consider) and
-// again right before main is moved (land). Both approvals and the tests are
+// It is read when a change is about to take its place in a batch (gateSays), again
+// right before main is moved (land), and rule 4 once more in the transaction that
+// begins that (BeginLanding). Both approvals and the tests are
 // needed whatever it says.
 
 // What the owner reads when the list asks.
@@ -48,13 +53,13 @@ const (
 	sayUnread   = "It changes the checks in a way the Lander cannot read for itself."
 	sayTooMany  = "It changes the checks, and is too large for the Lander to look at every part of it."
 	sayOld      = "It changes the checks, and was asked for before the Lander could tell a routine change from a sensitive one."
-	sayBefore   = "It changes the checks. A reviewer called an earlier version of it sensitive, and you have not answered that."
+	sayBefore   = "It changes the checks. A reviewer called another version of this work sensitive, and you have not answered that: "
 	saySilent   = "It changes the checks, and a reviewer did not say whether that is routine. The program that does the reviews may be older than this server."
 )
 
 // asksOwner is why change c needs its owner's yes to what it does to the checks,
 // "" when it does not.
-func asksOwner(reviewers []string, c Change, rs []Review) string {
+func asksOwner(reviewers []string, c Change, rs []Review, q Question) string {
 	if len(c.GateFiles) == 0 || c.GateAllowed {
 		return ""
 	}
@@ -80,19 +85,209 @@ func asksOwner(reviewers []string, c Change, rs []Review) string {
 			silent = true
 		}
 	}
+	if q.Why != "" {
+		return sayBefore + "“" + q.Why + "”"
+	}
 	if silent || routine < landverdict.Needed {
 		return saySilent
 	}
 	return ""
 }
 
-// askedBefore is rule 4 about the lander_changes row $1: a reviewer's "sensitive"
-// brought an earlier request with the same work to its owner, who said nothing. A
-// version that was sent back for a defect is not one: fixed, it is another thing.
-const askedBefore = `SELECT EXISTS (SELECT 1 FROM lander_changes c JOIN lander_changes o ON o.owner_id = c.owner_id AND o.id < c.id AND (o.pr = c.pr OR o.tokens && c.tokens)
-	WHERE c.id = $1 AND o.kind = 'gate' AND o.state IN ('moved', 'gone') AND NOT o.gate_allowed
-		AND NOT EXISTS (SELECT 1 FROM lander_changes y WHERE y.owner_id = o.owner_id AND y.pr = o.pr AND y.id > o.id AND y.gate_allowed)
-		AND EXISTS (SELECT 1 FROM lander_reviews r WHERE r.owner_id = o.owner_id AND r.change_id = o.id AND r.risk = 'sensitive'))`
+// gateSays moves change c on, its approvals and tests being there, as far as this
+// rule goes: to its owner, to waiting, or (true) to its turn.
+func (p *pass) gateSays(ctx context.Context, c *Change, rs []Review) (bool, error) {
+	if len(c.GateFiles) == 0 || c.GateAllowed {
+		return true, nil
+	}
+	q, err := p.Store.Standing(ctx, *c, p.Cfg.Pair())
+	if err != nil {
+		return false, err
+	}
+	if why := asksOwner(p.Cfg.Pair(), *c, rs, q); why != "" {
+		c.State, c.Kind, c.WaitingOn, c.Reason, c.GateFrom = NeedsOwner, KindGate, "", why, q.From
+		return false, nil
+	}
+	if q.Wait {
+		c.WaitingOn = "The same work was asked for before this, and its reviewers have not finished. It goes on after them, or when that one is closed."
+		return false, nil
+	}
+	return true, nil
+}
+
+// Question is rule 4 about one change.
+type Question struct {
+	// Why is what a reviewer said of the same work and its owner has not answered,
+	// "" for nothing. From is the changes it was said of.
+	Why  string
+	From []int64
+	// Wait: an older request with the same work may still be called sensitive.
+	Wait bool
+}
+
+// kin is a request as rule 4 sees it.
+type kin struct {
+	id       int64
+	pr       int
+	landed   bool
+	tokens   []string
+	diff     string
+	gate     []string
+	from     []int64 // the questions it was put to its owner for
+	yes      bool
+	yesAt    time.Time // when what its owner said yes to was put to them
+	question string    // a reviewer's sentence, "" for none
+	at       time.Time
+	blocked  bool // a reviewer blocked it
+	pending  bool // it waits for its reviewers
+	content  []byte
+}
+
+// alikeFor is how long a question is looked for by likeness, and not only by what
+// the work is known by. Some unrelated changes are alike by chance
+// (content.go), and a question may stay unanswered for ever.
+const alikeFor = 30 * 24 * time.Hour
+
+// standing is rule 4 about the lander_changes row id, whose reviewers are to be
+// waited for by name. 🔴 IT KEEPS NOTHING: it is worked out from what there is at
+// the moment it is asked, so a question raised later counts as well.
+//
+// A question is about the work: every request that shares a pull request, a commit,
+// a whole diff or a branch with it, and so on from there; one that is mostly the
+// same text; and from every request that was put to the owner because of it, the
+// same again. Only the owner's yes to one of those ends it, and only when it was
+// put to them after the question came up.
+func standing(ctx context.Context, tx querier, id int64, pair []string) (Question, error) {
+	rows, err := tx.Query(ctx, `SELECT c.id, c.pr, c.state = 'landed', c.tokens, c.diff, c.gate_files, c.gate_from, c.gate_allowed, c.gate_asked_at,
+			coalesce(r.why, ''), r.at, coalesce(r.blocked, false),
+			c.state = 'waiting' AND c.gate_files <> '{}' AND NOT c.gate_allowed AND NOT c.owner_allowed AND coalesce(r.decided, 0) < cardinality($1::text[]) AND NOT `+blockedSQL("c")+`
+		FROM lander_changes c LEFT JOIN LATERAL (SELECT string_agg(DISTINCT v.risk_why, ' ') FILTER (WHERE v.risk = 'sensitive') AS why, max(v.done_at) FILTER (WHERE v.risk = 'sensitive') AS at,
+				bool_or(v.state = 'block') AS blocked, count(*) FILTER (WHERE v.state IN ('approve', 'block') AND v.vendor = ANY($1)) AS decided
+			FROM lander_reviews v WHERE v.owner_id = c.owner_id AND v.change_id = c.id) r ON true
+		ORDER BY c.id`, append([]string{}, pair...))
+	if err != nil {
+		return Question{}, err
+	}
+	all, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (kin, error) {
+		var k kin
+		var yesAt, at *time.Time
+		err := row.Scan(&k.id, &k.pr, &k.landed, &k.tokens, &k.diff, &k.gate, &k.from, &k.yes, &yesAt, &k.question, &at, &k.blocked, &k.pending)
+		if yesAt != nil {
+			k.yesAt = *yesAt
+		}
+		if at != nil {
+			k.at = *at
+		}
+		return k, err
+	})
+	if err != nil {
+		return Question{}, err
+	}
+	i := slices.IndexFunc(all, func(k kin) bool { return k.id == id })
+	if i < 0 {
+		return Question{}, ErrNotFound
+	}
+	me := all[i]
+	var raised []kin
+	for _, k := range all {
+		if (k.question != "" && !k.landed && (!k.blocked || (k.diff != "" && k.diff == me.diff))) || (k.pending && k.id < me.id) {
+			raised = append(raised, k)
+		}
+	}
+	if len(raised) == 0 {
+		return Question{}, nil
+	}
+	ids := []int64{me.id}
+	for _, k := range all {
+		if len(k.gate) > 0 && !k.landed {
+			ids = append(ids, k.id)
+		}
+	}
+	var out Question
+	prints := map[int64][]byte{}
+	rows, err = tx.Query(ctx, `SELECT id, content, asked_at FROM lander_changes WHERE id = ANY($1)`, ids)
+	if err != nil {
+		return Question{}, err
+	}
+	var asked time.Time
+	defer rows.Close()
+	for rows.Next() {
+		var k int64
+		var b []byte
+		var t time.Time
+		if err := rows.Scan(&k, &b, &t); err != nil {
+			return Question{}, err
+		}
+		if prints[k] = b; k == me.id {
+			asked = t
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return Question{}, err
+	}
+	me.content = prints[me.id]
+	for _, q := range raised {
+		q.content = prints[q.id]
+		work := workOf(all, q)
+		in := slices.ContainsFunc(work, func(k kin) bool { return k.id == me.id })
+		if !in && (q.at.IsZero() || asked.Sub(q.at) < alikeFor) {
+			for _, k := range work {
+				if !k.landed && (k.id == q.id || slices.Contains(k.from, q.id)) {
+					k.content = prints[k.id]
+					in = in || sameText(me, k, q.id)
+				}
+			}
+		}
+		if !in {
+			continue
+		}
+		if q.question == "" {
+			out.Wait = true
+			continue
+		}
+		answered := slices.ContainsFunc(work, func(k kin) bool {
+			// A yes to another version is none to the very one that was called so.
+			return k.yes && !k.yesAt.Before(q.at) && (me.diff == "" || me.diff != q.diff || k.diff == me.diff)
+		})
+		if answered {
+			continue
+		}
+		if out.From = append(out.From, q.id); !strings.Contains(out.Why, q.question) {
+			out.Why = strings.TrimSpace(out.Why + " " + q.question)
+		}
+	}
+	return out, nil
+}
+
+// workOf is the requests known to be the work of q, or put to the owner because of
+// it. What landed is part of it, and leads no further: a branch may be used again.
+func workOf(all []kin, q kin) []kin {
+	out := []kin{q}
+	in := map[int64]bool{q.id: true}
+	for i := 0; i < len(out); i++ {
+		for _, k := range all {
+			if in[k.id] {
+				continue
+			}
+			same := !out[i].landed && (k.pr == out[i].pr || slices.ContainsFunc(k.tokens, func(t string) bool { return slices.Contains(out[i].tokens, t) }))
+			if same || slices.Contains(k.from, q.id) {
+				in[k.id] = true
+				out = append(out, k)
+			}
+		}
+	}
+	return out
+}
+
+// sameText reports whether me is mostly the text of k, which question q is about.
+// Where the one or what was called so is too short to say, it is when both change
+// the same of the checks.
+func sameText(me, k kin, q int64) bool {
+	if len(me.content) == 0 || (len(k.content) == 0 && k.id == q) {
+		return slices.Equal(me.gate, k.gate)
+	}
+	return alike(me.content, k.content)
+}
 
 // RoutineGate reports whether c changed the checks and went on without its
 // owner's yes, which takes both reviewers' "routine".
@@ -111,16 +306,29 @@ var guarded = []struct {
 }{
 	{"internal/lander/risk.go", nil, sayRule},
 	{"internal/landverdict/*.go", nil, sayDoor},
+	// What the list says, from asking to landing.
+	{"internal/lander/ask.go", []string{"Prepare", "diffKey"}, sayDoor},
+	{"internal/lander/content.go", []string{"contentOf", "mix", "alike"}, sayDoor},
+	{"internal/lander/lander.go", []string{"ParseConfig", "Config.Pair", "Config.Counted", "DecisionAllowGate"}, sayDoor},
 	{"internal/lander/reviews.go", []string{"judge", "Review.Decided", "ReviewApprove", "ReviewBlock", "ParseVerdict"}, sayDoor},
-	{"internal/lander/lander.go", []string{"Config.Pair"}, sayDoor},
 	{"internal/lander/gate.go", []string{"pass.gate", "missingJobs"}, sayDoor},
-	{"internal/lander/engine.go", []string{"pass.land", "pass.unapproved"}, sayDoor},
-	{"internal/lander/pgstore.go", []string{"PG.ClaimReview", "PG.FinishReview", "PG.Decide", "Decisions", "PG.BeginLanding", "PG.ConfirmRule"}, sayDoor},
-	{"internal/lander/records.go", []string{"blockedSQL", "stopsSQL", "PG.Release", "PG.End"}, sayDoor},
-	{"internal/landreview/landreview.go", []string{"Prompt", "Reviewer.Review", "claudeAnswer"}, sayDoor},
+	{"internal/lander/engine.go", []string{"pass.land", "pass.unapproved", "pass.verifyChain"}, sayDoor},
+	{"internal/lander/pgstore.go", []string{"PG.tx", "PG.led", "PG.locked", "changeCols", "scanChange", "changes", "one", "saveChange", "reviewCols", "scanReview", "PG.Reviews", "PG.EnsureReviews",
+		"PG.Members", "PG.Standing", "PG.Ask", "PG.ClaimReview", "PG.FinishReview", "hashLease", "PG.Decide", "Decisions", "PG.BeginLanding", "PG.ConfirmRule"}, sayDoor},
+	{"internal/lander/records.go", []string{"blockedSQL", "stopsSQL", "tokensOf", "PG.Release", "PG.End"}, sayDoor},
+	{"internal/officers/sensitive_match.go", nil, sayRule},
+	{"internal/officership/sensitive_files.go", nil, sayRule},
+	{"internal/cmd/server/lander.go", []string{"parseLander", "enableLander"}, sayDoor},
+	// An answer, from the reviewer's program to the server.
 	{"internal/landreview/risk.go", nil, sayRule},
+	{"internal/landreview/landreview.go", []string{"Prompt", "Reviewer.Review", "Reviewer.command", "claudeAnswer"}, sayDoor},
+	{"internal/landreview/codex.go", []string{"codexTurn.Write", "codexTurn.end"}, sayDoor},
+	{"internal/landreview/model.go", []string{"notAsked"}, sayDoor},
 	{"internal/landreview/pair.go", []string{"Together"}, sayDoor},
-	{"internal/api/lander.go", []string{"Server.landerReviewKey", "Server.handleLanderVerdict", "Server.handleLanderClaim", "Server.requireLander", "Server.registerLanderRoutes"}, sayDoor},
+	{"internal/landreview/prepare.go", []string{"Git.Prepare"}, sayDoor},
+	{"internal/landreview/worker.go", []string{"Run", "one"}, sayDoor},
+	{"cmd/muster/lander.go", []string{"landerQueue.claim", "landerQueue.Claim", "landerQueue.Finish", "landerQueue.Reviewers"}, sayDoor},
+	{"internal/api/lander.go", []string{"Server.EnableLander", "Server.askLander", "Server.landerReviewKey", "Server.handleLanderVerdict", "Server.handleLanderClaim", "Server.requireLander", "Server.registerLanderRoutes"}, sayDoor},
 	{"internal/api/lander_page.go", []string{"landerAllows", "landerAllowGate", "Server.handleLanderAllow", "Server.handleLanderDo", "Server.landerPress"}, sayDoor},
 }
 
@@ -223,14 +431,13 @@ func alwaysAsks(p string, was, is []byte) string {
 		}
 	}
 	if p == gateListFile {
-		a, err := codeOf(was, []string{gateList})
-		b, err2 := codeOf(is, []string{gateList})
+		a, err := listOf(was)
+		b, err2 := listOf(is)
 		if err != nil || err2 != nil {
 			return sayUnread
 		}
-		now := strings.Split(b, "\n")
-		for _, l := range strings.Split(a, "\n") {
-			if !slices.Contains(now, l) {
+		for _, entry := range a {
+			if !slices.Contains(b, entry) {
 				return sayRule
 			}
 		}
@@ -252,11 +459,13 @@ type workflow struct {
 type power struct {
 	// usual: it names no permissions, so it has the repository's own default.
 	usual bool
-	// writes: it names one to write. Then the condition it runs under and the jobs
-	// it waits for are what keeps it from publishing.
+	// writes: it names one to write. Then the condition it runs under counts.
 	writes bool
-	cond   string
-	needs  []string
+	// publishes: and one to more than issues and pull requests. Then the jobs it
+	// waits for count too: they are what keeps something untested in.
+	publishes bool
+	cond      string
+	needs     []string
 }
 
 // allows reports whether b may do nothing that a may not.
@@ -283,11 +492,12 @@ func (a workflow) allows(b workflow) bool {
 		if !now.writes || !there {
 			continue // a new one that writes is a new grant
 		}
-		if was.cond != now.cond || (len(was.needs) > 0 && len(now.needs) == 0) {
+		if was.cond != now.cond {
 			return false
 		}
+		// 🔴 ONE THAT IS GONE COUNTS: what it waits for instead may be weaker.
 		for _, n := range was.needs {
-			if _, still := b.jobs[n]; still && !slices.Contains(now.needs, n) {
+			if now.publishes && !slices.Contains(now.needs, n) {
 				return false
 			}
 		}
@@ -451,6 +661,7 @@ func workflowOf(src []byte) (workflow, error) {
 		for _, c := range can {
 			if said {
 				w.grants[name+" may write "+c] = true
+				x.publishes = x.publishes || (c != "issues" && c != "pull-requests")
 			}
 		}
 		if c, ok := job["if"]; ok {
@@ -470,6 +681,66 @@ func workflowOf(src []byte) (workflow, error) {
 }
 
 // --- Go -------------------------------------------------------------------------
+
+// listOf is the entries of gateList in a Go file. Only a plain list of strings, said
+// once, is read: anything else is an error, since what it comes to is not known.
+func listOf(src []byte) ([]string, error) {
+	if src == nil {
+		return nil, nil
+	}
+	f, err := parser.ParseFile(token.NewFileSet(), "x.go", src, parser.SkipObjectResolution)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	said := 0
+	ast.Inspect(f, func(n ast.Node) bool {
+		id, ok := n.(*ast.Ident)
+		if ok && id.Name == gateList {
+			said++
+		}
+		return true
+	})
+	for _, d := range f.Decls {
+		g, ok := d.(*ast.GenDecl)
+		if !ok || g.Tok != token.VAR {
+			continue
+		}
+		for _, sp := range g.Specs {
+			v := sp.(*ast.ValueSpec)
+			if len(v.Names) != 1 || v.Names[0].Name != gateList {
+				continue
+			}
+			if v.Type != nil || len(v.Values) != 1 {
+				return nil, errors.New("not a plain list")
+			}
+			l, ok := v.Values[0].(*ast.CompositeLit)
+			if !ok {
+				return nil, errors.New("not a plain list")
+			}
+			if t, ok := l.Type.(*ast.ArrayType); !ok || t.Len != nil || fmt.Sprint(t.Elt) != "string" {
+				return nil, errors.New("not a plain list")
+			}
+			for _, x := range l.Elts {
+				lit, ok := x.(*ast.BasicLit)
+				if !ok || lit.Kind != token.STRING {
+					return nil, errors.New("not a plain list")
+				}
+				entry, err := strconv.Unquote(lit.Value)
+				if err != nil {
+					return nil, err
+				}
+				out = append(out, entry)
+			}
+		}
+	}
+	// Once where it is made and once where ParseConfig takes it: nothing else in
+	// the file may touch it.
+	if len(out) == 0 || said != 2 {
+		return nil, errors.New("the list is not there, or more is done with it")
+	}
+	return out, nil
+}
 
 // codeOf is the named declarations of a Go file as their words, one per line,
 // with the imports they use; names nil is the whole file. Comments are left out,

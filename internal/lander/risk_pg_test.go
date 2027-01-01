@@ -247,7 +247,7 @@ func TestPushingAgainDoesNotFindMilderReviewers(t *testing.T) {
 		for range 2 {
 			w.gh.push(1)
 			again(w, 1)
-			if c := w.want(1, lander.NeedsOwner); !strings.Contains(c.Reason, "an earlier version of it sensitive") {
+			if c := w.want(1, lander.NeedsOwner); !strings.Contains(c.Reason, "another version of this work sensitive") {
 				t.Fatalf("asked because %q", c.Reason)
 			}
 		}
@@ -279,6 +279,10 @@ func TestPushingAgainDoesNotFindMilderReviewers(t *testing.T) {
 		w.tick()
 		w.want(1, lander.Rejected)
 		w.gh.push(1)
+		again(w, 1) // the very same thing once more is not fixed
+		w.want(1, lander.NeedsOwner)
+		w.gh.push(1)
+		w.gh.files[1] = []officership.File{{Path: checkFile, Status: "modified", Patch: "+fixed"}}
 		again(w, 1)
 		w.want(1, lander.Landed)
 	})

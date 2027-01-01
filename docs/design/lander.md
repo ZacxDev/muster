@@ -196,6 +196,11 @@ files of their own, out of two lists that nearly every new test extends.
 
 ### Routine or sensitive
 
+**Two things here are looser than they were, and both are the owner's own decision**, made
+knowing what they give up: a change to the core that both reviewers call routine lands without
+them, because only what is really sensitive or high risk should reach them; and a blocked review goes
+back to the session up to four times before they are asked.
+
 Every change to the core used to ask the owner. Most were harmless, and a question asked too
 often is not read. The rule now (all of it in `internal/lander/risk.go`):
 
@@ -209,14 +214,23 @@ often is not read. The rule now (all of it in `internal/lander/risk.go`):
 2. A short list asks without any model. It is read when the change is asked for, by the
    server that runs, from the files at the merge base and at the commit. A workflow is parsed,
    and what counts is its triggers, what each job may write, which secret goes to which
-   action or command, and what a writing job waits for. Of the Lander's code, single
+   action or command, and what a publishing job waits for. Of the Lander's code, single
    functions count, by their words without comments; an import they use and a line the
-   compiler obeys (`//go:`) count as well. `TestEveryGuardedPieceIsThereAndCounts` fails when one is renamed.
-3. Once a reviewer's `sensitive` brought a change to its owner, the same work asks until they
-   answer. Otherwise a session could push until nobody says it. For the same reason
+   compiler obeys (`//go:`) count as well. The list of core files is compared by its entries,
+   and only a plain list of strings is understood. `TestThePathOfAnAnswerIsGuarded` finds the
+   functions an answer goes through by itself, from the fields and columns it is kept in and
+   from who calls whom; each it meets is on the list, or is named there with a reason why not.
+   It cannot see a function that is only handed over, such as an HTTP handler.
+3. A reviewer's `sensitive` stands for the [work](../lander.md#when-you-are-asked) until the
+   owner says yes to a version of it. Otherwise a session could ask again, or twice at once,
+   until nobody says it. Nothing is kept about that but the answers themselves, which request
+   a question brought to its owner (`gate_from`) and when what they said yes to was put to them
+   (`gate_asked_at`: a yes answers nothing that came up later). For the same reason
    `land_status` does not show who called it what.
 4. It is asked when a change is about to take its place, and again in `land`, with the
-   approvals and the green run, right before main is moved.
+   approvals and the green run, right before main is moved; rule 3 once more in the
+   transaction that begins the landing, which a reviewer's answer waits for or comes before.
+   `consider` is not on the list: whatever it lets by, `land` reads again by itself.
 
 On the last 60 changes to the core the list fires for 8: two that made the Lander and its
 setting of reviewers, two that added workflows, and four that gave a job a permission or a secret.
@@ -388,7 +402,10 @@ reviewers' machine as far as its operating system user is.
 | the same agent | run failed tests again until they pass | only the first attempt and the Lander's own re-run count |
 | the same agent | change the workflow so that it always passes | it is core: it lands alone, and both reviewers must approve it and call it routine, or the owner is asked. More power for a workflow asks them whatever the reviewers say. **A weaker check that both models call routine lands** |
 | the diff | say that it is routine, or tell a reviewer to answer so | the question calls that sensitive, and what a change says of itself a claim. It takes both reviewers. The short list asks no model |
-| the same agent | push again until no reviewer says `sensitive` | the same work goes on asking its owner (rule 3 [above](#routine-or-sensitive)). One that is sent back for a defect is judged anew |
+| the same agent | push again, open it under another number or branch, or ask twice at once, until no reviewer says `sensitive` | the same work goes on asking its owner (rule 3 [above](#routine-or-sensitive)). One that is sent back for a defect is judged anew. **Work written anew is not recognised** |
+| the same agent | cut it into parts, each harmless to read | a part of what was called sensitive is recognised. Of parts never asked for as a whole, the reviewers are told that preparing a way past a check is sensitive. **Nothing else stands there** |
+| the same agent | take back a change that made a check stricter | the list compares both ways, and the reviewers are told that it is sensitive |
+| the same agent | let code outside the core write the Lander's tables, or stand in for its sign-in | **the two reviewers, as before**: such a change never asked the owner |
 | the same agent | take the rule itself away, a piece at a time | the rule, the list, the question and the functions that carry them out are on the list, and the server that judges the change is the one from before it |
 | the same agent | weaken another check (a watched file) | it lands alone, and both reviewers are told that the file is a check. **They are models**, and nothing else stands there |
 | the same agent | push and ask again, or open the same work anew, to shed a hold or a refusal; delete the `/hold` comment | they are records that reach the work, not the number ([above](#what-the-owner-said)). A comment once seen is a hold of its own, and its owner is told that it is gone |

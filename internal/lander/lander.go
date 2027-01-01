@@ -86,6 +86,9 @@ var DefaultCorePaths = []string{
 //
 // What a browser test IS, e2e/spec-files.mjs says, and that one is here;
 // e2e/legs.json, which only shares them out, is watched.
+//
+// 🔴 A PLAIN LIST OF STRINGS: risk.go reads it from a change's source, and asks the
+// owner about anything else.
 var DefaultGatePaths = []string{
 	".github/workflows/", ".github/scripts/",
 	"e2e/verdict*.mjs", "e2e/legs.mjs", "e2e/spec-files.mjs", "e2e/pick-legs*.mjs",
@@ -96,6 +99,8 @@ var DefaultGatePaths = []string{
 	"internal/lander/", "internal/landreview/", "internal/landverdict/", "internal/officership/github_lander*.go", "internal/api/lander*.go",
 	"internal/cmd/server/lander*.go", "cmd/muster/lander*.go", "internal/db/migrations/*_lander*.sql",
 	"internal/modulegate/ci_lander_test.go", "internal/modulegate/ci_gate_paths_test.go",
+	// What reads this list.
+	"internal/officers/sensitive_match.go", "internal/officership/sensitive_files.go",
 }
 
 // DefaultWatchedPaths is everything else ci.yml runs or reads to decide. A
@@ -274,6 +279,8 @@ type Change struct {
 	// GateRule is what the list in risk.go says of it, "" for nothing; nil: it was
 	// never asked.
 	GateRule *string
+	// GateFrom is the requests whose unanswered question brought it to its owner.
+	GateFrom []int64
 	// WatchedFiles are the other checks it changes (Config.WatchedPaths).
 	WatchedFiles []string
 	// UnseenAllowed: its owner looked at what the reviewers cannot be shown,

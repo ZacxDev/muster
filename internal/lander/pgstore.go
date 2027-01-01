@@ -134,14 +134,14 @@ func (s *PG) Lead(ctx context.Context, holder string, now time.Time, ttl time.Du
 var blocked = blockedSQL("lander_changes")
 
 var changeCols = `id, pr, head_sha, title, asked_by, ask_host, ask_session, state, kind, reason, check_name, check_url, waiting_on,
-	` + blocked + ` AS held, core, gate_files, gate_allowed, gate_rule, watched_files, unseen_allowed, has_tests, files, blocked, round, owner_allowed, unclear, coalesce(batch_id, 0), pos, half_of, merge_sha, reverts_prs, reverts_shas,
+	` + blocked + ` AS held, core, gate_files, gate_allowed, gate_rule, gate_from, watched_files, unseen_allowed, has_tests, files, blocked, round, owner_allowed, unclear, coalesce(batch_id, 0), pos, half_of, merge_sha, reverts_prs, reverts_shas,
 	told, asked_at, ended_at, diff, wait_since, wait_told`
 
 func scanChange(row pgx.CollectableRow) (Change, error) {
 	var c Change
 	var ended *time.Time
 	err := row.Scan(&c.ID, &c.PR, &c.HeadSHA, &c.Title, &c.AskedBy, &c.AskHost, &c.AskSession, &c.State, &c.Kind, &c.Reason, &c.CheckName, &c.CheckURL,
-		&c.WaitingOn, &c.Held, &c.Core, &c.GateFiles, &c.GateAllowed, &c.GateRule, &c.WatchedFiles, &c.UnseenAllowed, &c.HasTests, &c.Files, &c.Blocked, &c.Round, &c.OwnerAllowed, &c.Unclear, &c.BatchID, &c.Pos, &c.Group, &c.MergeSHA,
+		&c.WaitingOn, &c.Held, &c.Core, &c.GateFiles, &c.GateAllowed, &c.GateRule, &c.GateFrom, &c.WatchedFiles, &c.UnseenAllowed, &c.HasTests, &c.Files, &c.Blocked, &c.Round, &c.OwnerAllowed, &c.Unclear, &c.BatchID, &c.Pos, &c.Group, &c.MergeSHA,
 		&c.RevertsPRs, &c.RevertsSHAs, &c.Told, &c.AskedAt, &ended, &c.Diff, &c.WaitSince, &c.WaitTold)
 	c.EndedAt = at(ended)
 	return c, err
@@ -197,10 +197,10 @@ func saveChange(ctx context.Context, tx pgx.Tx, from ChangeState, batch int64, c
 			wait_for = CASE WHEN state = $3 AND $16 THEN wait_for ELSE left($8, 500) END,
 			wait_since = CASE WHEN state = $3 AND ($16 OR wait_for = left($8, 500)) THEN wait_since ELSE $15 END,
 			wait_told = CASE WHEN state = $3 AND ($16 OR wait_for = left($8, 500)) THEN wait_told ELSE '' END,
-			blocked = $9, unclear = $10, half_of = $11, merge_sha = $12, ended_at = $13,
+			gate_from = coalesce($17::bigint[], '{}'), blocked = $9, unclear = $10, half_of = $11, merge_sha = $12, ended_at = $13,
 			told = CASE WHEN state = $3 THEN told ELSE '' END
 		WHERE id = $1 AND state = $2 AND ($14::bigint = 0 OR batch_id = $14)`,
-		c.ID, from, c.State, c.Kind, c.Reason, c.CheckName, c.CheckURL, c.WaitingOn, c.Blocked, c.Unclear, c.Group, c.MergeSHA, orNull(c.EndedAt), batch, now, c.WaitingOn == unreadWords)
+		c.ID, from, c.State, c.Kind, c.Reason, c.CheckName, c.CheckURL, c.WaitingOn, c.Blocked, c.Unclear, c.Group, c.MergeSHA, orNull(c.EndedAt), batch, now, c.WaitingOn == unreadWords, c.GateFrom)
 	return err == nil && tag.RowsAffected() == 1, err
 }
 
@@ -331,6 +331,11 @@ func (s *PG) Members(ctx context.Context, b Batch) ([]Change, error) {
 	return changes(ctx, s.pool, `batch_id = $1 AND state = 'in_batch' ORDER BY pos`, b.ID)
 }
 
+// Standing implements Store.
+func (s *PG) Standing(ctx context.Context, c Change, reviewers []string) (Question, error) {
+	return standing(ctx, s.pool, c.ID, reviewers)
+}
+
 // BeginLanding implements Store. 🔴 A HOLD OR A STOP WINS OR IS TOO LATE: both
 // take the same row's lock.
 func (s *PG) BeginLanding(ctx context.Context, l Lead, b Batch, configured Mode) (bool, error) {
@@ -348,6 +353,18 @@ func (s *PG) BeginLanding(ctx context.Context, l Lead, b Batch, configured Mode)
 		}
 		if n == 0 || n != b.Size {
 			return errNo
+		}
+		// A reviewer's answer takes the lock too: it came before this, or is too late.
+		in, err := changes(ctx, tx, `batch_id = $1 AND state = 'in_batch' AND gate_files <> '{}' AND NOT gate_allowed`, b.ID)
+		if err != nil {
+			return err
+		}
+		for _, c := range in {
+			if q, err := standing(ctx, tx, c.ID, nil); err != nil {
+				return err
+			} else if q.Why != "" {
+				return errNo
+			}
 		}
 		tag, err := tx.Exec(ctx, `UPDATE lander_batches SET state = 'landing', recount = false, move_sent_at = coalesce(move_sent_at, clock_timestamp())
 			WHERE id = $1 AND state = 'testing' AND mode = 'on'`, b.ID)
@@ -560,17 +577,6 @@ func (s *PG) Ask(ctx context.Context, c Change) (out Change, created bool, err e
 		if err := comments(ctx, tx, c.PR, c.Title, c.Comments, c.AskedAt); err != nil {
 			return err
 		}
-		if c.GateRule != nil && *c.GateRule == "" {
-			var asked bool
-			if err := tx.QueryRow(ctx, askedBefore, id).Scan(&asked); err != nil {
-				return err
-			}
-			if asked {
-				if _, err := tx.Exec(ctx, `UPDATE lander_changes SET gate_rule = $2 WHERE id = $1`, id, sayBefore); err != nil {
-					return err
-				}
-			}
-		}
 		n, err := rounds(ctx, tx, c.PR)
 		if err != nil {
 			return err
@@ -701,7 +707,7 @@ func (s *PG) Decide(ctx context.Context, id int64, decision string, now time.Tim
 			}
 		}
 		_, err = tx.Exec(ctx, `UPDATE lander_changes SET state = 'waiting', kind = '', reason = '', blocked = false, unclear = 0, told = '',
-			owner_allowed = owner_allowed OR ($2 = 'allow' AND NOT $3), unseen_allowed = unseen_allowed OR $3, gate_allowed = gate_allowed OR $2 = 'allow_gate', owner_decision = $2, waiting_on = 'You decided. The Lander has not looked at it yet.' WHERE id = $1`, id, decision, unseen)
+			owner_allowed = owner_allowed OR ($2 = 'allow' AND NOT $3), unseen_allowed = unseen_allowed OR $3, gate_allowed = gate_allowed OR $2 = 'allow_gate', gate_asked_at = CASE WHEN $2 = 'allow_gate' THEN wait_since ELSE gate_asked_at END, owner_decision = $2, waiting_on = 'You decided. The Lander has not looked at it yet.' WHERE id = $1`, id, decision, unseen)
 		return err
 	})
 }

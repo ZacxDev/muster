@@ -453,12 +453,27 @@ You are asked when:
 - **it is on a short list**, whatever the reviewers say, because a model's word alone should
   not be enough there:
   - a workflow gets another trigger, one more permission or secret, or an environment; or a
-    job that may write gets another condition, or no longer waits for a job it waited for;
-  - the functions that take the reviewers' answers and your yes, and the last look before
-    main is moved;
+    job that may write gets another condition; or one that may publish (write more than
+    issues and pull requests) no longer waits for a job it waited for, also when that job
+    is gone;
+  - the functions an answer of the reviewers, your yes and this list's own result go through,
+    from asking to landing;
   - this rule and the question the reviewers are asked; or a file is taken out of the core;
-- a reviewer called an earlier version of the same work sensitive, you were asked, and you did
-  not answer. Pushing again does not find milder reviewers.
+- a reviewer called **another version of the same work** sensitive, and you have not answered.
+
+That last one stands for the work, not for one request, until you say yes to a version of it.
+The same work is another push to the pull request; another pull request that shares a commit,
+the whole difference or the branch name; and, for 30 days, one with mostly the same text,
+whatever its commits and its branch: squashed, rebased, made again by hand, a blank line more,
+or a part of it. A change too short to compare (under some 55 characters) counts when it
+touches the same files of the core. It goes on from each of those to the next, also through
+ones that were closed. Of two requests with the same work the older one is heard first, so the
+younger waits for its reviewers. A version a reviewer sent back for a defect raises no question,
+unless the very same difference is asked for again.
+
+**Where that ends:** work written anew, so that less than half of the text is the same; and a
+harmful change cut into parts that were never asked for as a whole, each of which both
+reviewers call routine. They are told to call sensitive what only prepares a way past a check.
 
 The Lander reads the short list from the files themselves, before and after the change, not
 from the lines of a diff. Comments do not count. If it cannot make sense of such a file, you
