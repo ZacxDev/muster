@@ -215,7 +215,9 @@ const NoReplySentence = "This message cannot be replied to: do not draft a reply
 //
 // A message whose channel's conversations muster knows (hints.Conversations) carries those
 // in place of the candidates, the hint and the preface's routing sentence, whose rule the
-// block states. hints.Straight comes last, on any turn.
+// block states. Sessions the message itself names keep their own list, unless the message came
+// back from a session: only the conversations say so, and they list those sessions too.
+// hints.Straight comes last, on any turn.
 func RenderMessage(p Plugin, m Message, routing bool, hints Hints, retry Retry, tools ChiefTools) string {
 	return renderItem(p, m, routing, hints, retry, tools) + renderStraight(hints.Straight, fence.NewNonce(), tools)
 }
@@ -228,7 +230,7 @@ func renderItem(p Plugin, m Message, routing bool, hints Hints, retry Retry, too
 		return renderTaskEvent(p, m, fence.NewNonce(), retry) +
 			renderHintsFor(hints, fence.NewNonce(), hintMode{routing: routing, task: true})
 	}
-	if hints.Conversations != nil && routing && !hints.Candidates.Exact {
+	if c := hints.Conversations; c != nil && routing && (!hints.Candidates.Exact || c.Returned != nil) {
 		return renderMessage(p, m, fence.NewNonce(), false, hints.ChiefJudges, retry, tools) +
 			renderConversations(*hints.Conversations, hints.Candidates, fence.NewNonce(), tools) +
 			renderAuthor(hints.Author, fence.NewNonce(), tools)
