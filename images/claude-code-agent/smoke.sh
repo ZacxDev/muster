@@ -5,7 +5,7 @@
 #
 # 🔴 IT NEEDS A VOLUME AT /data, as an agent's pod has one, and refuses to run
 # without it (step 0). The `legacy` shape (a volume an image up to 0.49.0 left a
-# root-owned /data/workspace on) is in .github/workflows/ci.yml's ccd-image job.
+# root-owned /data/workspace on) is in .github/workflows/ci.yml's compose job.
 #
 # It asserts, INSIDE the built image:
 #   0. on that volume, an agent's FIRST start with a repository (the old step 11,

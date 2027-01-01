@@ -2,7 +2,7 @@
 # deploy/install.sh's error_reports(): the offer to send this server's error
 # log to an intake (docs/errors.md), OFF unless the answer is yes:
 #
-#   tests/install-error-reports-test.sh        (CI: release-dry-run)
+#   tests/install-error-reports-test.sh        (CI: compose)
 #
 #   * no answer and no terminal: nothing is written to .env (off);
 #   * MUSTER_ERROR_REPORTS=no: nothing is written, and it says so;

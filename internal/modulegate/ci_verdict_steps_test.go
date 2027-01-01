@@ -64,7 +64,7 @@ var wantVerdictPipes = map[string][]string{
 // pinned exactly below (wantTestExitChecks), because deleting them leaves a
 // process that died over a clean stream green.
 var wantTestExitChecks = []string{
-	`[ "$(wc -l < "$RUNNER_TEMP/go-test.rcs")" = "$MUSTER_TEST_PROCS" ] || { echo "missing exit statuses" >&2; exit 1; }`,
+	`[ "$(wc -l < "$RUNNER_TEMP/go-test.rcs")" = "$MUSTER_TEST_RUNS" ] || { echo "missing exit statuses" >&2; exit 1; }`,
 	`while read -r rc; do [ "$rc" = 0 ] || exit "$rc"; done < "$RUNNER_TEMP/go-test.rcs"`,
 }
 

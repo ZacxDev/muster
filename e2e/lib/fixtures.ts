@@ -1,8 +1,9 @@
 // The suite's shared test object: signed in, phone-sized, with a machine API
 // helper. Every spec imports `test` and `expect` from here.
 import { test as base, expect, APIRequestContext, Page, request as pwRequest } from '@playwright/test';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
-import { authState, baseURL, hookToken, stateDir } from './env';
+import { authState, baseURL, dsn, hookToken, repoRoot, stateDir } from './env';
 import { expectSignInBudget } from './server';
 
 export { expect };
@@ -32,7 +33,7 @@ export class Api {
   }
 }
 
-export const test = base.extend<{ api: Api; requireServer: void; signInBudget: void }, { signInBudgetAtWorkerEnd: void }>({
+export const test = base.extend<{ api: Api; requireServer: void; signInBudget: void }, { signInBudgetAtWorkerEnd: void; pluginsLeftBehind: void }>({
   storageState: authState,
   baseURL,
   api: async ({}, use) => {
@@ -68,6 +69,22 @@ export const test = base.extend<{ api: Api; requireServer: void; signInBudget: v
     async ({}, use) => {
       await use();
       expectSignInBudget();
+    },
+    { auto: true, scope: 'worker' },
+  ],
+  // 🔴 A SPEC REMOVES THE PLUGINS IT MADE, and a leg that ends with one fails here
+  // and names it. The specs of a leg share one database and its first user, so
+  // what one leaves is on the pages of every later one, and which spec is later
+  // changes with e2e/legs.json: a plugin nobody removed broke plugins.spec.ts only
+  // once the legs were dealt anew. Asked when the worker ends, after every
+  // afterAll, so it fails whatever the order. (Each spec's plugin has its own
+  // name, which starts with the spec's.)
+  pluginsLeftBehind: [
+    async ({}, use, info) => {
+      await use();
+      if (info.project.name !== 'chromium' || !dsn) return;
+      const left = execFileSync('go', ['run', './e2e/pluginfix', 'plugins', '1'], { cwd: repoRoot, env: { ...process.env, DATABASE_URL: dsn } }).toString().trim();
+      expect(left, 'plugins a spec left behind: remove them in its afterAll (pluginfix rmplugin)').toBe('');
     },
     { auto: true, scope: 'worker' },
   ],

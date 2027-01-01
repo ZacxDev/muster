@@ -5,7 +5,7 @@ import path from 'node:path';
 import { request as pwRequest, APIRequestContext } from '@playwright/test';
 import { test, expect } from '../lib/fixtures';
 import { signIn } from '../lib/signin';
-import { binDir, knockPushPort, knockPushSinkPort, repoRoot, stateDir, versionA } from '../lib/env';
+import { binDir, dsn, knockPushPort, knockPushSinkPort, repoRoot, stateDir, versionA } from '../lib/env';
 import { serverBinary, startServer, Running } from '../lib/server';
 
 // THE KNOCK PUSH SPEC (docs/design/meetings.md, "The knock push spec"; core PR
@@ -164,8 +164,12 @@ test.beforeAll(async () => {
   bearer = await pwRequest.newContext({ baseURL: origin });
 });
 
+const name = `e2e-knock-${Date.now()}`;
+
 test.afterAll(async () => {
   try {
+    // The database outlives this spec: no later one may see its plugin, revoked or not.
+    execFileSync('go', ['run', './e2e/pluginfix', 'rmplugin', '1', name], { cwd: repoRoot, env: { ...process.env, DATABASE_URL: dsn } });
     // The phone unpairs, pass or fail: the shared database keeps no phone of this spec's.
     if (deviceToken && bearer) await bearer.delete('/api/device', { headers: { Authorization: 'Bearer ' + deviceToken } });
     await bearer?.dispose();
@@ -200,7 +204,6 @@ test('a knock reaches the paired phone as muster\'s text, is capped per ref, and
   expect(await nthToPhone(0)).toEqual({ v: 2, type: 'test' });
 
   // --- The plugin: an app token minted on /plugins.
-  const name = `e2e-knock-${Date.now()}`;
   const minted = await session.post(origin + '/plugins', {
     headers: { Origin: origin },
     form: { name, label: 'Example meetings', data_scope: 'example', capability: 'app', origin: appOrigin, entry_url: appEntry, app_label: tabLabel, app_icon: 'video' },

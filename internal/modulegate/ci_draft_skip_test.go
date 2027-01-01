@@ -32,8 +32,8 @@ import (
 const draftSkip = "!(" + draftExpr + ")"
 
 var wantDraftSkipped = []string{
-	"ccd-image",
 	"chart-kind",
+	"compose",
 	"docshots",
 	"e2e-leg",
 	"image-pr",
@@ -42,7 +42,7 @@ var wantDraftSkipped = []string{
 }
 
 var wantDraftSkipIf = map[string]string{
-	"ccd-image":       "${{ !cancelled() && needs.main-verdict.outputs.retest != 'false' && " + draftSkip + " }}",
+	"compose":         "${{ !cancelled() && needs.main-verdict.outputs.retest != 'false' && " + draftSkip + " }}",
 	"chart-kind":      "${{ !cancelled() && needs.main-verdict.outputs.retest != 'false' && " + draftSkip + " }}",
 	"docshots":        "${{ !cancelled() && needs.main-verdict.outputs.retest != 'false' && " + draftSkip + " }}",
 	"e2e-leg":         "${{ !cancelled() && needs.main-verdict.outputs.retest != 'false' && " + draftSkip + " }}",

@@ -11,7 +11,7 @@ package agentprovision
 //	  -v "$PWD/realcli.test:/usr/local/bin/realcli.test:ro" claude-code-agent:ci \
 //	  realcli.test -test.run '^TestRealCLI' -test.v
 //
-// (.github/workflows/ci.yml's ccd-image job runs exactly this.) It needs no
+// (.github/workflows/ci.yml's compose job runs exactly this.) It needs no
 // real credential and must never be given one: SessionStart, project hooks and
 // MCP servers all run before any request to the provider, so the CLI gets a
 // deliberately INVALID token, as the image's smoke test does.

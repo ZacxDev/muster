@@ -135,6 +135,8 @@ test.beforeAll(async ({ browser }) => {
 
 test.afterAll(async () => {
   try {
+    // The database outlives this spec: no later one may see its plugins.
+    for (const key of ['phone', 'desktop']) fix('rmplugin', '1', `rules-${key}-${stamp}`);
     if (chiefMade) fix('rmagent', '1', chiefName);
   } finally {
     await rig.stop();

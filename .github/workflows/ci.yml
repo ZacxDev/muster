@@ -24,9 +24,12 @@ name: ci
 # check-runs on the head commit. Trade-off: a branch pushed WITHOUT an open PR
 # gets no CI — run the `make` targets locally (see above).
 #
+# A PUSH TO MAIN runs the whole suite UNLESS the Lander's run of the same commit
+# passed all of it, when the test jobs are skipped (the `main-verdict` job;
+# fail-closed), and then publishes the images.
+#
 # A `v<MAJOR>.<MINOR>.<PATCH>` TAG push runs the whole suite too — UNLESS the
-# same commit's main run concluded success, when the test jobs are skipped
-# (the `main-verdict` job; fail-closed) — and then publishes the muster and claude-code-agent images under that release version
+# same commit's main run concluded success (the same job) — and then publishes the muster and claude-code-agent images under that release version
 # (the `image-*` jobs at the end). A downstream release tool may version its own releases outside
 # this repository and push the matching vX.Y.Z tag here on each of them, so a
 # tag usually lands on a commit `main` already built: every
@@ -136,22 +139,33 @@ env:
 
 jobs:
   # Local: python3 .github/scripts/tag_gate.py decide --repo ZacxDev/muster \
-  #          --workflow ci.yml --sha <sha> --ref-type tag     (needs `gh` auth)
+  #          --workflow ci.yml --sha <sha> --ref refs/heads/main     (needs `gh` auth)
   #
-  # 🔴 ON A vX.Y.Z TAG, THE TEST JOBS RUN ONLY IF THE SAME COMMIT'S MAIN RUN DID
-  # NOT SUCCEED. 110 of 110 tag runs (2026-10-30 → 11-13) landed on a commit
-  # whose main run had concluded success; re-testing it cost 72 runner-hours
-  # and turned 10 of them red on flakes, each holding a release back (the
-  # downstream release tool takes only a sha whose CI runs ALL succeeded).
-  # Operator decision, PR #655. Every test job below `needs` this one and runs
-  # unless it answered retest=false; the image and release jobs always run.
-  # FAIL-CLOSED: a lookup error, no completed main run, or one that did not
-  # succeed answers retest=true (.github/scripts/tag_gate.py; its tests are
-  # tests/tag_gate_test.py). Skipped on every non-tag run, where its skip is
-  # what lets the suite start at once.
+  # 🔴 THE TEST JOBS RUN ONLY IF THIS VERY COMMIT HAS NOT PASSED THEM YET. Two
+  # runs ask:
+  #   - A vX.Y.Z TAG, about the same commit's run on main. 110 of 110 tag runs
+  #     (2026-10-30 → 11-13) landed on a commit whose main run had concluded
+  #     success; re-testing it cost 72 runner-hours and turned 10 of them red on
+  #     flakes, each holding a release back (the downstream release tool takes
+  #     only a sha whose CI runs ALL succeeded). Operator decision, PR #655.
+  #   - A PUSH TO MAIN, about the Lander's run of the same commit: the Lander
+  #     moves main to exactly the commit its `lander-batch/…` run tested
+  #     (docs/lander.md), so main's own run tested the same bytes again, 35 min
+  #     on 13 runners after every change.
+  # Every test job below `needs` this one and runs unless it answered
+  # retest=false; the image and release jobs, publish-gate and main-red always
+  # run. FAIL-CLOSED: a lookup error, no such run, or one in which anything did
+  # not succeed answers retest=true (.github/scripts/tag_gate.py says what
+  # exactly it believes, and why such a run cannot be faked; its tests are
+  # tests/tag_gate_test.py). To have main's tests run anyway, re-run ALL jobs of
+  # main's run. Skipped on a pull request and a batch, where its skip is what
+  # lets the suite start at once. It only reads: no permission here writes.
+  #
+  # ⚠ A MAIN RUN THAT SKIPS THE TESTS SAVES NO CACHE EITHER, and a cache is saved
+  # on main alone, so pull requests mostly run cold, as a batch does on purpose.
   main-verdict:
-    name: tag on a commit main already passed? (tags only)
-    if: ${{ github.event_name == 'push' && github.ref_type == 'tag' }}
+    name: tested already? (main and tags only)
+    if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag') }}
     runs-on: ubuntu-latest
     permissions:
       actions: read
@@ -160,11 +174,11 @@ jobs:
       retest: ${{ steps.decide.outputs.retest }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      - name: decide from main's run for this commit
+      - name: decide from an earlier run of this very commit
         id: decide
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: python3 .github/scripts/tag_gate.py decide --repo "$GITHUB_REPOSITORY" --workflow ci.yml --sha "$GITHUB_SHA" --ref-type "$GITHUB_REF_TYPE" >> "$GITHUB_OUTPUT"
+        run: python3 .github/scripts/tag_gate.py decide --repo "$GITHUB_REPOSITORY" --workflow ci.yml --sha "$GITHUB_SHA" --ref "$GITHUB_REF" --attempt "$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
 
   # Local: make build && make vet
   #
@@ -183,7 +197,7 @@ jobs:
   # started ~25 jobs against the plan's ~20 concurrent-job limit, so jobs queued
   # (worst job queue p50 9m37s / p90 39m36s, n=20). The three short ones measure
   # 34s, 43s and 18s against build's 194s; folding them here cuts three queued
-  # jobs and still keeps this job (~5 min) well under the 15-27 min critical
+  # jobs and still keeps this job (~5 min, ~9 with the Nix outputs) well under the critical
   # path (e2e legs, test shards, release dry run). Each gate keeps its own
   # verdict: a failing step still fails the job, and the independent gates carry
   # `if: !cancelled()` so one failure does not hide the others' results.
@@ -216,8 +230,20 @@ jobs:
           cache-dependency-path: go.sum
           cache: ${{ !startsWith(github.ref, 'refs/heads/lander-batch/') }}
 
+      - name: download the Go modules (again when the proxy fails)
+        run: .github/scripts/retry.sh go mod download
+
       - run: go build ./...
       - run: go vet ./...
+
+      # `go run tool@version` downloads the tool's own modules: fetched first,
+      # so that a failed download is tried again and the gates run once.
+      - name: fetch deadcode and govulncheck (again when the proxy fails)
+        run: |
+          export GOBIN="$RUNNER_TEMP/gotools"
+          tool="$(sed -n 's/^DEADCODE ?= go run //p' Makefile)"; test -n "$tool"
+          .github/scripts/retry.sh go install "$tool"
+          .github/scripts/retry.sh go install golang.org/x/vuln/cmd/govulncheck@v1.9.0
 
       # 🔴 DEADCODE EXITS 0 WHATEVER IT FINDS, so this step's verdict is the
       # ledger comparison (.github/scripts/deadgate.py), not the scan: a dead
@@ -234,7 +260,7 @@ jobs:
       # leaves it green while the artefact is some other program. This step
       # interrogates `go build`'s output. `nix build .#muster-cli` runs the
       # identical script as its installCheckPhase; this is the spelling that does
-      # not need nix, so it gates every PR rather than only the `nix` job.
+      # not need nix, so it gates every PR rather than only the Nix steps below.
       - name: verb ledger (the built CLI exposes exactly its specified verbs)
         run: make verb-ledger
 
@@ -351,6 +377,61 @@ jobs:
           MUSTER_LEAKSCAN_KEY: ${{ secrets.MUSTER_LEAKSCAN_KEY }}
         run: python3 -u tests/leakscan.py
 
+      # Local: nix build .#muster .#muster-cli .#muster-mirror .#muster-migrate .#checks.x86_64-linux.getexe --no-link -L
+      #
+      # 🔴 THE NIX STEPS EXIST BECAUSE THE FLAKE WAS BROKEN FOR ITS ENTIRE LIFE AND
+      # NOTHING NOTICED. Measured at 1bbef4d, the commit before this job: `nix build
+      # .#muster-migrate` failed in the module-fetch derivation — `internal/api`
+      # imports the root-level `web` package and `onlyGo` carried only `cmd/` and
+      # `internal/`. That is the flake's only package, its `default`, its `app` and
+      # its only `check`, all red, on main, with a full green tick. Every other job
+      # here builds with `go build` against a real checkout, which has every file, so
+      # the entire class was invisible. It also meant `goVendorHash` had never been
+      # compared against anything.
+      #
+      # 🔴 `nix build` ON NAMED ATTRIBUTES, NOT `nix flake check`. Measured on this
+      # flake: `nix flake check` printed "checking derivation
+      # checks.x86_64-linux.muster-cli … derivation evaluated to …" and then "running
+      # 0 flake checks / all checks passed!" — it EVALUATED both derivations and
+      # built neither, because nix skips what is already in the store. A green `flake
+      # check` is therefore not evidence that a check ran, which is the same
+      # reassuring zero this file's other jobs are written to avoid. `nix build`
+      # names what it must produce.
+      #
+      # ⚠ THE `nix flake check` STEP IS KEPT ANYWAY, SECOND, FOR WHAT IT *DOES*
+      # ANSWER: that every output attribute EVALUATES. A typo in an `apps` entry or a
+      # reference to a dropped package is an evaluation error no `nix build` of two
+      # named attributes would reach.
+      #
+      # ⚠ IN THIS JOB, to free a runner for the sharded suites: it
+      # was a job of its own, `nix outputs`, ~5 min. The job's name is a check
+      # main's protection requires, so it does not name them.
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+        if: ${{ !cancelled() }}
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      # The one download of these builds that Nix does not retry by itself.
+      - name: fetch the Go modules of the Nix builds (again when the proxy fails)
+        if: ${{ !cancelled() }}
+        run: .github/scripts/retry.sh nix build --no-link .#muster.goModules .#muster-migrate.goModules
+
+      # 🔴 BOTH PACKAGES, NAMED. `muster`'s own installCheckPhase runs the
+      # verb ledger against the binary it just installed, and the host role
+      # under both its names, so this step is also the artefact-level verb
+      # check — see tests/verb-ledger.sh. `muster-cli` and `muster-mirror` are
+      # aliases of the same derivation: named too, so a broken alias fails
+      # here, and built once. `checks.getexe` runs `lib.getExe` of each name:
+      # muster-mirror's must be the host role (downstream ExecStart lines).
+      - name: build every package output
+        if: ${{ !cancelled() }}
+        run: nix build --no-link --print-out-paths -L .#muster .#muster-cli .#muster-mirror .#muster-migrate .#checks.x86_64-linux.getexe
+
+      - name: every flake output evaluates
+        if: ${{ !cancelled() }}
+        run: nix flake check -L
+
   # Local: make test-db && make test (the whole suite in one run; the shards
   # below are a CI-only split of exactly that set).
   #
@@ -359,8 +440,11 @@ jobs:
   # min job on main (runs 43473563533, 43478905382) — 2,678 serial top-level
   # tests sharing one database — while every other package together summed
   # 1,113-1,405 s across the runner's cores. `-p` cannot split a package, so:
-  # shard 0 runs every package except internal/api, and shards 1.. run
-  # internal/api's tests round-robin by name (tests/goshard.py). The partition
+  # shards 1.. run internal/api's tests and then a few other packages, and shard
+  # 0 runs the rest of the packages (tests/goshard.py), all dealt by measured
+  # time (tests/goshard-costs.json, which can only move a test or a package,
+  # never drop one). Shard 0 was all the other packages until they took 21-32 min
+  # on the Lander's batches, which have no cache. The partition
   # is total by construction because every shard is handed the runner's own
   # `strategy.job-index` / `strategy.job-total` — NOT matrix values, so editing
   # the matrix list cannot leave an index unrun or run one twice. Adding a
@@ -375,7 +459,7 @@ jobs:
       fail-fast: false
       matrix:
         # ⚠ COSMETIC: only the COUNT matters (see above).
-        shard: [0, 1, 2]
+        shard: [0, 1, 2, 3]
 
     # 🔴 A `services:` CONTAINER, NOT A `docker run` FROM INSIDE THE SUITE. It
     # gives the external-DSN path for free on a hosted runner: no Docker-daemon
@@ -419,6 +503,9 @@ jobs:
       # server would collide). internal/api's tests are serial within a process
       # and the runner has 4 vCPU; shard 0 stays one process.
       MUSTER_TEST_PROCS: ${{ strategy.job-index == 0 && 1 || 3 }}
+      # How many `go test` runs the shard makes, one exit status each: shard 0
+      # its packages; the others those processes, and then their own packages.
+      MUSTER_TEST_RUNS: ${{ strategy.job-index == 0 && 1 || 4 }}
       # 🔴 A PER-RUN VALUE, READ ONLY BY THE TESTS WHOSE RESULT GO'S TEST CACHE
       # MUST NEVER REPLAY: each runs `go list ./...` (or similar) in a subprocess,
       # whose reads the cache cannot see. Go keys a cached result on every
@@ -509,6 +596,9 @@ jobs:
             ${{ steps.gocache.outputs.prefix }}-${{ hashFiles('go.sum') }}-
             ${{ steps.gocache.outputs.prefix }}-
 
+      - name: download the Go modules (again when the proxy fails)
+        run: .github/scripts/retry.sh go mod download
+
       - name: start this shard's extra Postgres servers (one per extra process)
         if: ${{ strategy.job-index != 0 }}
         run: |
@@ -540,13 +630,14 @@ jobs:
       # package, unreadable input). Milliseconds, and no database. So is the
       # shard planner: its partition (every test in exactly one shard) and its
       # refusals, on synthetic lists. Both in EVERY shard, before either is used.
-      - name: verdict.py can refuse, goshard.py partitions totally, tag_gate.py fails closed, main_red.py lets only the newest finished run decide
+      - name: verdict.py can refuse, goshard.py partitions totally, tag_gate.py fails closed, main_red.py lets only the newest finished run decide, retry.sh is bounded
         run: |
           python3 tests/verdict_test.py
           python3 tests/goshard_test.py
           python3 tests/tag_gate_test.py
           python3 tests/main_red_test.py
           python3 tests/gomtime_test.py
+          python3 tests/ci_downloads_test.py
 
       # The repository-level checks below run once, in shard 0.
       # INSTALL.md's shell blocks against faked docker/curl/tailscale/ssh.
@@ -646,11 +737,12 @@ jobs:
       #
       # ⚠ THE OUTPUT FILES ARE WORD-SPLIT BY `$(cat …)` BELOW; goshard.py refuses
       # any token with whitespace or a glob character, so that is safe.
-      - name: plan this shard (every package but internal/api, or a share of internal/api's tests)
+      - name: plan this shard (packages, and in shards 1.. a share of internal/api's tests)
         run: >-
           python3 tests/goshard.py
           --shard ${{ strategy.job-index }} --of ${{ strategy.job-total }}
           --split ./internal/api
+          --costs tests/goshard-costs.json
           --require TestEveryRouteIsClassifiedForIsolation
           --require TestNoRouteLetsOneUserReachAnothersData
           --require TestAnotherUsersWritesNeverReachYourEventStream
@@ -736,6 +828,16 @@ jobs:
             rc=0; wait "$pid" || rc=$?
             echo "$rc" >> "$RUNNER_TEMP/go-test.rcs"
           done
+          # Then the packages beside internal/api's tests (shards 1..), on the
+          # first server: after the processes, so that they slow no timed test.
+          # (Were the two counts not one apart, a plan would be missing here or
+          # one status too many below: red, never packages left out.)
+          if [ "$MUSTER_TEST_RUNS" -gt 1 ]; then
+            rc=0
+            go test -race -cover -timeout 30m -json $(cat "$RUNNER_TEMP/go-test-args.$MUSTER_TEST_RUNS") \
+              > "$RUNNER_TEMP/go-test.$MUSTER_TEST_RUNS.json" 2> "$RUNNER_TEMP/go-test.$MUSTER_TEST_RUNS.err" || rc=$?
+            echo "$rc" >> "$RUNNER_TEMP/go-test.rcs"
+          fi
           cat "$RUNNER_TEMP"/go-test.*.err >&2
           echo "go test exit status per process: $(tr '\n' ' ' < "$RUNNER_TEMP/go-test.rcs")"
 
@@ -747,7 +849,7 @@ jobs:
         run: |
           set -o pipefail
           cat "$RUNNER_TEMP"/go-test.*.json | tee "$RUNNER_TEMP/go-test.json" | python3 -u tests/verdict.py --echo summary $(cat "$RUNNER_TEMP"/verdict-args.*)
-          [ "$(wc -l < "$RUNNER_TEMP/go-test.rcs")" = "$MUSTER_TEST_PROCS" ] || { echo "missing exit statuses" >&2; exit 1; }
+          [ "$(wc -l < "$RUNNER_TEMP/go-test.rcs")" = "$MUSTER_TEST_RUNS" ] || { echo "missing exit statuses" >&2; exit 1; }
           while read -r rc; do [ "$rc" = 0 ] || exit "$rc"; done < "$RUNNER_TEMP/go-test.rcs"
 
       # PER-TEST TIMINGS: the `-json` stream above, tee'd (the SAME union of the
@@ -937,57 +1039,6 @@ jobs:
         if: ${{ !cancelled() && strategy.job-index == 0 }}
         run: node --test examples/finance-demo/extract.test.mjs examples/finance-demo/image.test.mjs examples/finance-demo/tools.test.mjs
 
-  # Local: nix build .#muster .#muster-cli .#muster-mirror .#muster-migrate .#checks.x86_64-linux.getexe --no-link -L
-  #
-  # 🔴 THIS JOB EXISTS BECAUSE THE FLAKE WAS BROKEN FOR ITS ENTIRE LIFE AND
-  # NOTHING NOTICED. Measured at 1bbef4d, the commit before this job: `nix build
-  # .#muster-migrate` failed in the module-fetch derivation — `internal/api`
-  # imports the root-level `web` package and `onlyGo` carried only `cmd/` and
-  # `internal/`. That is the flake's only package, its `default`, its `app` and
-  # its only `check`, all red, on main, with a full green tick. Every other job
-  # here builds with `go build` against a real checkout, which has every file, so
-  # the entire class was invisible. It also meant `goVendorHash` had never been
-  # compared against anything.
-  #
-  # 🔴 `nix build` ON NAMED ATTRIBUTES, NOT `nix flake check`. Measured on this
-  # flake: `nix flake check` printed "checking derivation
-  # checks.x86_64-linux.muster-cli … derivation evaluated to …" and then "running
-  # 0 flake checks / all checks passed!" — it EVALUATED both derivations and
-  # built neither, because nix skips what is already in the store. A green `flake
-  # check` is therefore not evidence that a check ran, which is the same
-  # reassuring zero this file's other jobs are written to avoid. `nix build`
-  # names what it must produce.
-  #
-  # ⚠ THE `nix flake check` STEP IS KEPT ANYWAY, SECOND, FOR WHAT IT *DOES*
-  # ANSWER: that every output attribute EVALUATES. A typo in an `apps` entry or a
-  # reference to a dropped package is an evaluation error no `nix build` of two
-  # named attributes would reach.
-  nix:
-    name: nix outputs
-    needs: main-verdict
-    if: ${{ !cancelled() && needs.main-verdict.outputs.retest != 'false' }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-
-      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
-        with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
-
-      # 🔴 BOTH PACKAGES, NAMED. `muster`'s own installCheckPhase runs the
-      # verb ledger against the binary it just installed, and the host role
-      # under both its names, so this step is also the artefact-level verb
-      # check — see tests/verb-ledger.sh. `muster-cli` and `muster-mirror` are
-      # aliases of the same derivation: named too, so a broken alias fails
-      # here, and built once. `checks.getexe` runs `lib.getExe` of each name:
-      # muster-mirror's must be the host role (downstream ExecStart lines).
-      - name: build every package output
-        run: nix build --no-link --print-out-paths -L .#muster .#muster-cli .#muster-mirror .#muster-migrate .#checks.x86_64-linux.getexe
-
-      - name: every flake output evaluates
-        run: nix flake check -L
-
   # Local: go test -tags tmuxit -race -run '^TestTmux' ./cmd/ccd/
   #        go test -tags tmuxit -race -run '^TestTmux' ./internal/mirror/ ./internal/mirrorhost/ ./internal/cmd/host/
   #
@@ -1029,6 +1080,9 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: go.sum
           cache: ${{ !startsWith(github.ref, 'refs/heads/lander-batch/') }}
+
+      - name: download the Go modules (again when the proxy fails)
+        run: .github/scripts/retry.sh go mod download
 
       - name: install tmux, and fail if it is not there
         run: |
@@ -1134,92 +1188,6 @@ jobs:
           set -o pipefail
           PATH="$TMUX34_BIN:$PATH" go test -tags tmuxit -race -count=1 -run '^TestTmux' -json ./internal/mirror/ ./internal/mirrorhost/ ./internal/cmd/host/ | python3 -u tests/verdict.py --echo all --require TestTmuxKeyPasteMatchesTheVersion --require TestTmuxAnswerAskTypesThroughAReadOnlyViewer --require TestTmuxCancelAskSendsOneEscape
 
-  # Local: docker build -f images/claude-code-agent/Dockerfile -t claude-code-agent . \
-  #          && docker run --rm --tmpfs /data:rw,exec,mode=2777,uid=0,gid=1000 -e CC_SMOKE_VOLUME=fresh claude-code-agent cc-smoke
-  #
-  # The claude-code-agent image builds, runs as uid 1000 with the pinned CLI, and
-  # its TUI reaches the prompt with the seeded config — proven by a SessionStart
-  # hook arriving at ccd through `ccd hook` — under ccd's supervisor, which
-  # restarts it in-pod after a typed `/exit`. It is given NO credential (the smoke
-  # supplies a deliberately invalid token) and sends no turn.
-  #
-  # ⚠ NOT ON A DRAFT PULL REQUEST (see "DRAFT PULL REQUESTS SKIP THE
-  # INTEGRATION JOBS" above `e2e-leg`).
-  ccd-image:
-    name: claude-code-agent image smoke
-    needs: main-verdict
-    if: ${{ !cancelled() && needs.main-verdict.outputs.retest != 'false' && !(github.event_name == 'pull_request' && github.event.pull_request.draft) }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-
-      - name: docker build
-        run: docker build -f images/claude-code-agent/Dockerfile -t claude-code-agent:ci .
-
-      # A FRESH volume at /data, shaped as local-path + fsGroup 1000 makes one
-      # (root:1000, 2777). A tmpfs, not a named volume: docker copies the image's
-      # own uid-1000 /data into an empty named volume, which hides the shape.
-      # A deploy-key pool's two uids on this image: the key holder's ssh runs
-      # as 1001, and the session (1000) clones and fetches the holder's
-      # mirror with production's flags (pinned; see the script). Root only to
-      # switch uids.
-      - name: cc-deploykey-smoke (holder uid 1001, session uid 1000)
-        run: docker run --rm --user 0 claude-code-agent:ci cc-deploykey-smoke
-
-      - name: cc-smoke (fresh volume)
-        run: docker run --rm --tmpfs /data:rw,exec,mode=2777,uid=0,gid=1000 -e CC_SMOKE_VOLUME=fresh claude-code-agent:ci cc-smoke
-
-      # A volume an image up to 0.49.0 already started on: its runtime-created
-      # /data/workspace is root-owned 0755. `:nocopy` keeps docker from filling
-      # the volume from the image.
-      - name: cc-smoke (legacy volume, root-owned /data/workspace)
-        run: |
-          docker volume create cc-smoke-legacy
-          docker run --rm --user 0 -v cc-smoke-legacy:/data:nocopy claude-code-agent:ci \
-            sh -euc 'chown 0:1000 /data && chmod 2777 /data && install -d -o 0 -g 1000 -m 2755 /data/workspace'
-          docker run --rm -v cc-smoke-legacy:/data:nocopy -e CC_SMOKE_VOLUME=legacy claude-code-agent:ci cc-smoke
-          # The no-repository agent on that volume, which now holds the real
-          # CLI's transcript from the run above: put the root-owned, empty
-          # /data/workspace back, and the first start must replace it AND
-          # resume that transcript.
-          docker run --rm --user 0 -v cc-smoke-legacy:/data:nocopy claude-code-agent:ci \
-            sh -euc 'rm -rf /data/workspace && install -d -o 0 -g 1000 -m 2755 /data/workspace'
-          docker run --rm -v cc-smoke-legacy:/data:nocopy -e CC_SMOKE_VOLUME=legacy-resume claude-code-agent:ci cc-smoke
-
-      # The image as deploy/docker-compose.yml's own `chief` service (`ccd
-      # compose`), with a stand-in for muster writing spec.json: the real ccd
-      # and CLI started, restarted, wiped and refused through specs muster
-      # never writes. Runs on the runner, not in the image: it drives
-      # `docker compose`.
-      - name: compose-smoke (ccd compose, real ccd and CLI)
-        run: images/claude-code-agent/compose-smoke.sh claude-code-agent:ci
-
-      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
-        with:
-          go-version-file: go.mod
-          cache-dependency-path: go.sum
-          cache: ${{ !startsWith(github.ref, 'refs/heads/lander-batch/') }}
-
-      # The machine job API's isolation, with the REAL CLI and ccd in this
-      # image: a commit whose .claude/settings.json defines a SessionStart hook
-      # (and auto-approves its .mcp.json server) runs neither in its job's
-      # worktree, while the same commit with no overlay runs both (the
-      # control). And the job's anonymous fetch of a public pull request from
-      # github.com bypasses the credentialed-proxy routing ccd writes for a
-      # granted agent (a plain fetch under the same routing reaches the proxy:
-      # the control). internal/agentprovision/realcli_test.go; it is behind the
-      # `realcli` build tag because it needs this image (and the network). A
-      # COUNT, not an exit code: each test must report PASS.
-      - name: real CLI - a job's commit runs none of its own hooks or MCP servers, and its fetch is anonymous
-        run: |
-          set -o pipefail
-          CGO_ENABLED=0 go test -c -tags realcli -o /tmp/realcli.test ./internal/agentprovision
-          docker run --rm --tmpfs /data:rw,exec,mode=2777,uid=0,gid=1000 \
-            -v /tmp/realcli.test:/usr/local/bin/realcli.test:ro claude-code-agent:ci \
-            realcli.test -test.run '^TestRealCLI' -test.v | tee /tmp/realcli.log
-          test "$(grep -c '^--- PASS: TestRealCLIRunsNoHookOrMCPServerFromAJobsCommit' /tmp/realcli.log)" = 1
-          test "$(grep -c '^--- PASS: TestRealCLIPullRequestFetchBypassesTheProxyRouting' /tmp/realcli.log)" = 1
-
   # Local: make e2e (after `npm ci && npx playwright install chromium` in e2e/,
   # with MUSTER_E2E_DATABASE_URL naming a database ending in _e2e). On NixOS set
   # PLAYWRIGHT_BROWSERS_PATH=$(nix build --print-out-paths
@@ -1245,7 +1213,7 @@ jobs:
   #
   # 🔴 NOT ON A DRAFT PULL REQUEST (operator decision, 2026-11-16). 166 of the
   # 184 CI runs of the last 50 merged PRs ran while the PR was a draft, and the
-  # four legs were half of each run's job-minutes and its longest path. A
+  # legs were half of each run's job-minutes and its longest path. A
   # draft's runs skip the legs; marking it ready starts a full run that has
   # them (the `ready_for_review` trigger), and every push to `main` or a tag
   # runs them as before. The `e2e` job below is the required check and is never
@@ -1256,7 +1224,7 @@ jobs:
   # runs at once, so every job queued for a slot (measurements: PR #778). The
   # jobs below that build images, clusters or the whole compose stack are
   # skipped on a draft as the legs are: `release-dry-run`, `chart-kind`,
-  # `ccd-image`, `docshots` and `image-pr`. A draft keeps the fast feedback:
+  # `compose`, `docshots` and `image-pr`. A draft keeps the fast feedback:
   # build + vet (which also carries the leak, vuln and stylesheet gates),
   # the Go suite, nix, the real-tmux suites, and the chart's lint and ledgers. Marking the
   # PR ready runs all of them (`ready_for_review`), and so does every push to
@@ -1286,11 +1254,11 @@ jobs:
         # from the JSON because that takes a job of its own ahead of the legs:
         # one more runner slot and one more serial hop on every run.
         #
-        # ⚠ FOUR LEGS (was two): at two, each leg was 29-31 min on main
-        # (runs 43473563533, 43478905382) and the e2e path was the run's
-        # longest. Measured sum of every spec: ~3,330 s, so four legs carry
-        # ~830 s each plus ~2 min of global-setup per leg. See e2e/legs.mjs.
-        leg: [1, 2, 3, 4]
+        # ⚠ SIX LEGS (was four): at four, each leg was 22-29 min and the
+        # longest was the run's longest path or near it. Measured sum of every
+        # spec: ~5,330 s, so six legs carry ~890 s each plus ~3 min
+        # of global-setup per leg. See e2e/legs.mjs.
+        leg: [1, 2, 3, 4, 5, 6]
     services:
       postgres:
         image: mirror.gcr.io/library/postgres:16-alpine  # Docker Hub's official image through Google's mirror, same manifest digest; Docker Hub refused runners' pulls, then ECR Public ("Data limit exceeded")
@@ -1320,6 +1288,9 @@ jobs:
           cache-dependency-path: go.sum
           cache: ${{ !startsWith(github.ref, 'refs/heads/lander-batch/') }}
 
+      - name: download the Go modules (again when the proxy fails)
+        run: .github/scripts/retry.sh go mod download
+
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
@@ -1332,6 +1303,10 @@ jobs:
       - name: install the harness
         working-directory: e2e
         run: npm ci --no-audit --no-fund
+
+      # The sign-in server the specs start themselves (docker compose up).
+      - name: pull GoTrue and its Postgres (again when the registry fails)
+        run: .github/scripts/retry.sh docker compose -f e2e/gotrue/compose.yml pull --quiet
 
       - name: install chromium
         working-directory: e2e
@@ -1402,7 +1377,7 @@ jobs:
   e2e:
     name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'e2e (draft PR, not run)' || 'e2e (playwright, chromium)' }}
     needs: [main-verdict, e2e-leg]
-    # Skipped with the legs on a tag whose main run vouched for it (main-verdict).
+    # Skipped with the legs when an earlier run of this commit vouched for it (main-verdict).
     if: ${{ !cancelled() && needs.main-verdict.outputs.retest != 'false' }}
     runs-on: ubuntu-latest
     env:
@@ -1504,6 +1479,9 @@ jobs:
           cache-dependency-path: go.sum
           cache: ${{ !startsWith(github.ref, 'refs/heads/lander-batch/') }}
 
+      - name: download the Go modules (again when the proxy fails)
+        run: .github/scripts/retry.sh go mod download
+
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 24
@@ -1513,6 +1491,10 @@ jobs:
       - name: install the harness
         working-directory: e2e
         run: npm ci --no-audit --no-fund
+
+      # The sign-in server the specs start themselves (docker compose up).
+      - name: pull GoTrue and its Postgres (again when the registry fails)
+        run: .github/scripts/retry.sh docker compose -f e2e/gotrue/compose.yml pull --quiet
 
       - name: install chromium
         working-directory: e2e
@@ -1540,7 +1522,9 @@ jobs:
   #   tests/install-error-reports-test.sh
   #   tests/compose-check.sh                          (make compose-check)
   #   tests/release-publish-test.sh && tests/stt-cohere-source-test.sh
-  #   make image IMAGE=muster-local VERSION=0.0.0 && tests/compose-up.sh muster-local 0.0.0
+  #   make image IMAGE=muster-local VERSION=0.0.0
+  #   docker build -f images/claude-code-agent/Dockerfile -t claude-code-agent-local:0.0.0 .
+  #   tests/compose-up.sh muster-local 0.0.0
   #   tests/compose-default-image.sh                  (the published default, as a clone runs it)
   #   python3 images/stt-cohere/test_app.py           (needs fastapi, httpx,
   #                                                    python-multipart, numpy, ffmpeg,
@@ -1552,22 +1536,18 @@ jobs:
   # 🔴 THE SAME SCRIPT THE `release` JOB RUNS, WITH A PLACEHOLDER VERSION. It
   # builds every asset, refuses an asset set that differs from the contract by
   # one file, verifies checksums.txt and runs each native binary's version flag.
-  # The compose stack is then brought up for real from the image this run
-  # builds, and must answer /readyz, the sign-in page and a password sign-in.
+  # The compose stack is brought up for real in the `compose` job below, and must
+  # answer /readyz, the sign-in page and a password sign-in.
   #
   # ⚠ NOT ON A DRAFT PULL REQUEST (see above `e2e-leg`): "every pull request"
   # above means every run of one that is ready for review.
   release-dry-run:
-    name: release dry run (assets + compose + stt-cohere and stt-nemotron contracts)
+    name: release dry run (assets, packages, install.sh)
     needs: main-verdict
     if: ${{ !cancelled() && needs.main-verdict.outputs.retest != 'false' && !(github.event_name == 'pull_request' && github.event.pull_request.draft) }}
     runs-on: ubuntu-latest
     steps:
-      # Full history and tags: the compose default is checked against the
-      # newest release tag below this commit.
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          fetch-depth: 0
 
       - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
         with:
@@ -1575,8 +1555,14 @@ jobs:
           cache-dependency-path: go.sum
           cache: ${{ !startsWith(github.ref, 'refs/heads/lander-batch/') }}
 
+      - name: download the Go modules (again when the proxy fails)
+        run: .github/scripts/retry.sh go mod download
+
       - name: build the release assets (placeholder version 0.0.0)
         run: BINARY_SUMS=/tmp/binaries.sha256 scripts/release-build.sh 0.0.0
+
+      - name: pull the images the packages are installed in and the stack runs on (again when the registry fails)
+        run: .github/scripts/pull-images.sh Dockerfile debian:bookworm-slim fedora:42 postgres:16-alpine
 
       # 🔴 THE NEW FORMATS ARE INSTALLED, NOT ONLY BUILT. release-build.sh
       # already checks each one's shape (the zip's members and PE header, the
@@ -1600,6 +1586,51 @@ jobs:
           DIST=/tmp/dist-again scripts/release-build.sh 0.0.0 > /dev/null
           diff dist/checksums.txt /tmp/dist-again/checksums.txt
           echo "ok   a second build of this commit is byte-identical ($(wc -l < dist/checksums.txt) assets)"
+
+      # The image install.sh runs, as the `compose` job builds it.
+      - name: build this commit's muster image
+        run: make image IMAGE=muster-local VERSION=0.0.0
+
+      # THE ONE-LINER, as a person runs it: `curl -fsSL <release>/install.sh |
+      # sh`, from the 0.0.0 assets built above (served on loopback, so the
+      # release's own checksums.txt verifies every download) and this run's
+      # image. As a FRESH user with a real systemd user manager (linger): a
+      # container has no user manager, so the user service — the step under
+      # test — could not run in one. It must exit 0 (the doctor passed), the
+      # mirror service must be active and this machine connected; run again it
+      # must change nothing (same password, same token) and keep a hand-added
+      # settings line; and it must refuse, changing nothing, a second install
+      # under the same project name and a ~/muster it did not make.
+      - name: install.sh end to end (a fresh user), twice, and its refusals
+        run: tests/install-sh.sh dist muster-local
+
+  # THE COMPOSE STACK, brought up for real from the images this run builds, and
+  # the agent image's own smoke runs. It was the second half of `release-dry-run`
+  # until that one job took 22-28 min; nothing here reads the
+  # release's assets. Locally: the lines above from tests/compose-default-test.sh
+  # on, but for the packages and install.sh.
+  #
+  # ⚠ NOT ON A DRAFT PULL REQUEST (see above `e2e-leg`).
+  compose:
+    name: compose stack + claude-code-agent image (up, upgrade, smoke, stt-cohere and stt-nemotron contracts)
+    needs: main-verdict
+    if: ${{ !cancelled() && needs.main-verdict.outputs.retest != 'false' && !(github.event_name == 'pull_request' && github.event.pull_request.draft) }}
+    runs-on: ubuntu-latest
+    steps:
+      # Full history and tags: the compose default is checked against the
+      # newest release tag below this commit.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+          cache: ${{ !startsWith(github.ref, 'refs/heads/lander-batch/') }}
+
+      - name: download the Go modules (again when the proxy fails)
+        run: .github/scripts/retry.sh go mod download
 
       # 🔴 A CLONE RUNS THE NEWEST RELEASE, IT CAN RUN THIS FILE, AND IT EXISTS.
       # With no .env, deploy/docker-compose.yml runs the version written in it:
@@ -1659,6 +1690,12 @@ jobs:
           cache: ${{ !startsWith(github.ref, 'refs/heads/lander-batch/') && 'npm' || '' }}
           cache-dependency-path: e2e/package-lock.json
 
+      - name: build this run's images
+        run: |
+          .github/scripts/pull-images.sh Dockerfile images/claude-code-agent/Dockerfile deploy/docker-compose.yml tests/compose-chief.override.yml
+          make image IMAGE=muster-local VERSION=0.0.0
+          docker build -f images/claude-code-agent/Dockerfile -t claude-code-agent-local:0.0.0 .
+
       # The zero-config stack first (NO .env: the secrets muster generates at
       # boot, validate-before-write, the database on no network, the localhost
       # cookie in Chromium and WebKit, a muster-mirror on http://localhost
@@ -1677,8 +1714,6 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq espeak-ng tmux >/dev/null
           (cd e2e && npm ci --no-audit --no-fund && npx playwright install --with-deps chromium webkit)
           python3 tests/fake-llm/fake_llm_test.py
-          make image IMAGE=muster-local VERSION=0.0.0
-          docker build -f images/claude-code-agent/Dockerfile -t claude-code-agent-local:0.0.0 .
           go build -o /tmp/muster-mirror ./cmd/muster-mirror
           COMPOSE_UP_MIRROR=/tmp/muster-mirror COMPOSE_UP_BROWSERS=1 tests/compose-up.sh muster-local 0.0.0
 
@@ -1718,22 +1753,86 @@ jobs:
           tests/compose-default-image.sh | tee /tmp/default-image.log
           test "$(grep -cE '^(ok   compose-default-image: |SKIP compose-default-image: the bootstrap)' /tmp/default-image.log)" = 1
 
-      # THE ONE-LINER, as a person runs it: `curl -fsSL <release>/install.sh |
-      # sh`, from the 0.0.0 assets built above (served on loopback, so the
-      # release's own checksums.txt verifies every download) and this run's
-      # image. As a FRESH user with a real systemd user manager (linger): a
-      # container has no user manager, so the user service — the step under
-      # test — could not run in one. It must exit 0 (the doctor passed), the
-      # mirror service must be active and this machine connected; run again it
-      # must change nothing (same password, same token) and keep a hand-added
-      # settings line; and it must refuse, changing nothing, a second install
-      # under the same project name and a ~/muster it did not make.
-      - name: install.sh end to end (a fresh user), twice, and its refusals
-        run: tests/install-sh.sh dist muster-local
+      # Local: docker build -f images/claude-code-agent/Dockerfile -t claude-code-agent . \
+      #          && docker run --rm --tmpfs /data:rw,exec,mode=2777,uid=0,gid=1000 -e CC_SMOKE_VOLUME=fresh claude-code-agent cc-smoke
+      #
+      # The claude-code-agent image builds, runs as uid 1000 with the pinned CLI, and
+      # its TUI reaches the prompt with the seeded config — proven by a SessionStart
+      # hook arriving at ccd through `ccd hook` — under ccd's supervisor, which
+      # restarts it in-pod after a typed `/exit`. It is given NO credential (the smoke
+      # supplies a deliberately invalid token) and sends no turn.
+      #
+      # ⚠ IN THIS JOB because it builds the very image; it was a job
+      # of its own, `claude-code-agent image smoke`, that built it again.
+      # `!cancelled()` on each: what fails above or beside one hides no other.
+
+      # A FRESH volume at /data, shaped as local-path + fsGroup 1000 makes one
+      # (root:1000, 2777). A tmpfs, not a named volume: docker copies the image's
+      # own uid-1000 /data into an empty named volume, which hides the shape.
+      # A deploy-key pool's two uids on this image: the key holder's ssh runs
+      # as 1001, and the session (1000) clones and fetches the holder's
+      # mirror with production's flags (pinned; see the script). Root only to
+      # switch uids.
+      - name: cc-deploykey-smoke (holder uid 1001, session uid 1000)
+        if: ${{ !cancelled() }}
+        run: docker run --rm --user 0 claude-code-agent-local:0.0.0 cc-deploykey-smoke
+
+      - name: cc-smoke (fresh volume)
+        if: ${{ !cancelled() }}
+        run: docker run --rm --tmpfs /data:rw,exec,mode=2777,uid=0,gid=1000 -e CC_SMOKE_VOLUME=fresh claude-code-agent-local:0.0.0 cc-smoke
+
+      # A volume an image up to 0.49.0 already started on: its runtime-created
+      # /data/workspace is root-owned 0755. `:nocopy` keeps docker from filling
+      # the volume from the image.
+      - name: cc-smoke (legacy volume, root-owned /data/workspace)
+        if: ${{ !cancelled() }}
+        run: |
+          docker volume create cc-smoke-legacy
+          docker run --rm --user 0 -v cc-smoke-legacy:/data:nocopy claude-code-agent-local:0.0.0 \
+            sh -euc 'chown 0:1000 /data && chmod 2777 /data && install -d -o 0 -g 1000 -m 2755 /data/workspace'
+          docker run --rm -v cc-smoke-legacy:/data:nocopy -e CC_SMOKE_VOLUME=legacy claude-code-agent-local:0.0.0 cc-smoke
+          # The no-repository agent on that volume, which now holds the real
+          # CLI's transcript from the run above: put the root-owned, empty
+          # /data/workspace back, and the first start must replace it AND
+          # resume that transcript.
+          docker run --rm --user 0 -v cc-smoke-legacy:/data:nocopy claude-code-agent-local:0.0.0 \
+            sh -euc 'rm -rf /data/workspace && install -d -o 0 -g 1000 -m 2755 /data/workspace'
+          docker run --rm -v cc-smoke-legacy:/data:nocopy -e CC_SMOKE_VOLUME=legacy-resume claude-code-agent-local:0.0.0 cc-smoke
+
+      # The image as deploy/docker-compose.yml's own `chief` service (`ccd
+      # compose`), with a stand-in for muster writing spec.json: the real ccd
+      # and CLI started, restarted, wiped and refused through specs muster
+      # never writes. Runs on the runner, not in the image: it drives
+      # `docker compose`.
+      - name: compose-smoke (ccd compose, real ccd and CLI)
+        if: ${{ !cancelled() }}
+        run: images/claude-code-agent/compose-smoke.sh claude-code-agent-local:0.0.0
+
+      # The machine job API's isolation, with the REAL CLI and ccd in this
+      # image: a commit whose .claude/settings.json defines a SessionStart hook
+      # (and auto-approves its .mcp.json server) runs neither in its job's
+      # worktree, while the same commit with no overlay runs both (the
+      # control). And the job's anonymous fetch of a public pull request from
+      # github.com bypasses the credentialed-proxy routing ccd writes for a
+      # granted agent (a plain fetch under the same routing reaches the proxy:
+      # the control). internal/agentprovision/realcli_test.go; it is behind the
+      # `realcli` build tag because it needs this image (and the network). A
+      # COUNT, not an exit code: each test must report PASS.
+      - name: real CLI - a job's commit runs none of its own hooks or MCP servers, and its fetch is anonymous
+        if: ${{ !cancelled() }}
+        run: |
+          set -o pipefail
+          CGO_ENABLED=0 go test -c -tags realcli -o /tmp/realcli.test ./internal/agentprovision
+          docker run --rm --tmpfs /data:rw,exec,mode=2777,uid=0,gid=1000 \
+            -v /tmp/realcli.test:/usr/local/bin/realcli.test:ro claude-code-agent-local:0.0.0 \
+            realcli.test -test.run '^TestRealCLI' -test.v | tee /tmp/realcli.log
+          test "$(grep -c '^--- PASS: TestRealCLIRunsNoHookOrMCPServerFromAJobsCommit' /tmp/realcli.log)" = 1
+          test "$(grep -c '^--- PASS: TestRealCLIPullRequestFetchBypassesTheProxyRouting' /tmp/realcli.log)" = 1
 
       # setup-python, not the runner's system python: that one is
       # "externally managed" (PEP 668) and refuses `pip install`.
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        if: ${{ !cancelled() }}
         with:
           python-version: '3.12'
 
@@ -1748,6 +1847,7 @@ jobs:
       # httpx is the test client only (the image does not ship it), so it gets
       # its own exact pin.
       - name: stt-cohere speaks muster's transcription contract (model stubbed)
+        if: ${{ !cancelled() }}
         env:
           STT_TEST_REQUIRE_FFMPEG: "1"
         run: |
@@ -1768,6 +1868,7 @@ jobs:
       # the stt-cohere step above); pip refuses extras in a constraint, so they
       # are stripped first.
       - name: stt-nemotron speaks its streaming protocol (model stubbed)
+        if: ${{ !cancelled() }}
         run: |
           sed -E 's/\[[^]]*\]==/==/' images/stt-nemotron/requirements.txt > "$RUNNER_TEMP/stt-nemotron-constraints.txt"
           python -m pip install --quiet -c "$RUNNER_TEMP/stt-nemotron-constraints.txt" httpx fastapi starlette uvicorn websockets numpy
@@ -1805,6 +1906,9 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: go.sum
           cache: ${{ !startsWith(github.ref, 'refs/heads/lander-batch/') }}
+
+      - name: download the Go modules (again when the proxy fails)
+        run: .github/scripts/retry.sh go mod download
 
       - name: install helm and kubeconform (pinned by checksum)
         run: |
@@ -1921,6 +2025,9 @@ jobs:
           cache-dependency-path: go.sum
           cache: ${{ !startsWith(github.ref, 'refs/heads/lander-batch/') }}
 
+      - name: download the Go modules (again when the proxy fails)
+        run: .github/scripts/retry.sh go mod download
+
       - name: the muster CLI and espeak-ng (services leg)
         run: |
           set -euo pipefail
@@ -1941,7 +2048,9 @@ jobs:
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
 
       - name: build this commit's muster image
-        run: make image IMAGE=muster-local VERSION=ci
+        run: |
+          .github/scripts/pull-images.sh Dockerfile
+          make image IMAGE=muster-local VERSION=ci
 
       # 🔴 ONE JOB FOR ALL THREE LEGS (2026-12-16): they were a 3-way matrix and
       # a full run started ~25 jobs against the plan's ~20 concurrent-job limit.
@@ -2007,8 +2116,8 @@ jobs:
   # They used to run on PRs too, pushing nothing — but `needs: publish-gate` made
   # them wait for the whole suite and then add ~6 min (image-muster) to every
   # PR's wall time, to build what other jobs had already built: the single-arch
-  # `make image` is release-dry-run's, and the claude-code-agent build + its
-  # cc-smoke and compose-smoke runs are ccd-image's, on the same commit. What a
+  # `make image` is the `compose` job's, and the claude-code-agent build + its
+  # cc-smoke and compose-smoke runs are its too, on the same commit. What a
   # PR alone checked here — the multi-arch build and the read-only probe of the
   # tag each image WOULD get — is `image-pr`, in parallel with the suite.
   #
@@ -2033,7 +2142,7 @@ jobs:
   # images/claude-code-agent/Dockerfile . Pushing is CI's.
   publish-gate:
     name: publish gate (every test job green)
-    needs: [main-verdict, build, test, nix, tmux, ccd-image, e2e, release-dry-run, chart, chart-kind]
+    needs: [main-verdict, build, test, tmux, e2e, release-dry-run, compose, chart, chart-kind]
     # 🔴 `!cancelled()`, AND THE VERDICT IS THE STEP BELOW, NOT `success()`: a
     # test job SKIPPED because main-verdict answered retest=false must not skip
     # this gate (and every publish behind it). tag_gate.py gate passes a job
@@ -2043,7 +2152,7 @@ jobs:
     # 🔴 AND EVERY JOB BELOW IT NEEDS AN EXPLICIT `!cancelled() && needs.<x>.result
     # == 'success'` CONDITION. A job `if:` without a status function is an implicit
     # `success()`, and that checks every ANCESTOR, not only the direct needs
-    # (actions/runner#491): main-verdict is skipped on every non-tag run and the
+    # (actions/runner#491): main-verdict is skipped on a pull request and a batch and the
     # test jobs on a vouched tag, so an implicit success() would skip the images
     # and the release while this gate passed. Pinned by
     # TestCIPublishJobsCheckTheirNeedsExplicitly (internal/modulegate).
@@ -2069,8 +2178,8 @@ jobs:
   # 4c3d54f was red with nobody notified. The verdict is every job publish-gate
   # needs plus docshots (the release tool refuses a sha whose docshots went red),
   # pinned by TestCIMainRedNeedsWhatPublishGateNeeds and read by
-  # .github/scripts/main_red.py: any failure, or any skip other than
-  # main-verdict's (an undecided skip, as tag_gate.py gate treats it), is red; a
+  # .github/scripts/main_red.py: any failure, or any skip that
+  # main-verdict did not decide (as tag_gate.py gate treats it), is red; a
   # cancellation decides nothing; the newest FINISHED main run decides — a run
   # whose newer main run has already finished with a verdict does nothing, so a
   # late older run never flaps the issue (it reads the run list: actions: read).
@@ -2083,7 +2192,7 @@ jobs:
   # The ONLY job that can write issues, and it can do nothing else.
   main-red:
     name: main red? (open or close the main-red issue)
-    needs: [main-verdict, build, test, nix, tmux, ccd-image, e2e, release-dry-run, chart, chart-kind, docshots]
+    needs: [main-verdict, build, test, tmux, e2e, release-dry-run, compose, chart, chart-kind, docshots]
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     permissions:
@@ -2199,6 +2308,7 @@ jobs:
 
       - name: docker build (make image)
         run: |
+          .github/scripts/pull-images.sh Dockerfile
           make image IMAGE=muster VERSION='${{ steps.tag.outputs.version }}' \
             DOCKER_BUILD_FLAGS="--label org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY --label org.opencontainers.image.revision=$GITHUB_SHA"
 
@@ -2286,14 +2396,15 @@ jobs:
       # before reusing a tag) and the source label.
       - name: docker build
         run: |
+          .github/scripts/pull-images.sh images/claude-code-agent/Dockerfile
           docker build \
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA" \
             -f images/claude-code-agent/Dockerfile -t 'claude-code-agent:${{ steps.tag.outputs.short }}' .
 
-      # 🔴 THE IMAGE THIS JOB PUSHES IS SMOKED, NOT ONLY THE `ccd-image` JOB'S.
+      # 🔴 THE IMAGE THIS JOB PUSHES IS SMOKED, NOT ONLY THE `compose` JOB'S.
       # This is a fresh build on floating base images, so it is not byte-for-byte
-      # the image `ccd-image` tested. The same four runs as that job, all
+      # the image `compose` tested. The same four runs as that job, all
       # BEFORE the push and the release retag below: the three cc-smoke runs (a
       # fresh volume, a legacy root-owned /data/workspace, and the resume of
       # that legacy volume's transcript) here, and compose-smoke next.
@@ -2312,7 +2423,7 @@ jobs:
 
       # The compose mode (`ccd compose`) on the bits this job publishes: the
       # X.Y.Z tag exists for the compose install, so its image is compose-smoked
-      # too, not only `ccd-image`'s. A failure here stops the job before `push`
+      # too, not only `compose`'s. A failure here stops the job before `push`
       # and `tag the release version`, so no tag names an unsmoked image.
       - name: compose-smoke the image it will push (ccd compose, real ccd and CLI)
         env:
@@ -2359,7 +2470,7 @@ jobs:
   # PyTorch base plus transformers — about 9 GB unpacked — so building it on
   # every run would cost minutes and most of a hosted runner's disk for a file
   # that changes rarely. Its CODE is gated on every run instead: the
-  # `release-dry-run` job runs images/stt-cohere/test_app.py against app.py
+  # `compose` job runs images/stt-cohere/test_app.py against app.py
   # with the model stubbed. linux/amd64 only (the base has no arm64 build).
   # Never overwritten: a version already published from THIS commit is kept
   # (a re-run is a no-op), one from any other commit fails the job.
@@ -2511,7 +2622,7 @@ jobs:
   # PyTorch base plus NeMo — about 9 GB unpacked — so building it on
   # every run would cost minutes and most of a hosted runner's disk for a file
   # that changes rarely. Its CODE is gated on every run instead: the
-  # `release-dry-run` job runs images/stt-nemotron/test_app.py against app.py
+  # `compose` job runs images/stt-nemotron/test_app.py against app.py
   # with the model stubbed. linux/amd64 only (the base has no arm64 build).
   # Never overwritten: a version already published from THIS commit is kept
   # (a re-run is a no-op), one from any other commit fails the job.
@@ -2729,6 +2840,9 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: go.sum
           cache: ${{ !startsWith(github.ref, 'refs/heads/lander-batch/') }}
+
+      - name: download the Go modules (again when the proxy fails)
+        run: .github/scripts/retry.sh go mod download
 
       - name: build the release assets
         run: BINARY_SUMS="$RUNNER_TEMP/binaries.sha256" scripts/release-build.sh "$GITHUB_REF_NAME"

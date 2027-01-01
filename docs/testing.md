@@ -300,7 +300,7 @@ again.
   states the full list. **The CI `test` job is the only fully green suite.**
 - 🔴 **A green `nix flake check` is not evidence that a check ran.** Nix skips
   anything already in the store, and can print "running 0 flake checks / all
-  checks passed!". It answers "does every output evaluate". So CI's `nix` job runs
+  checks passed!". It answers "does every output evaluate". So CI runs
   `nix build` on the named outputs, and keeps `flake check` as a separate step.
 - **The live-environment controls are not in CI.** `make test-liveenv` needs a
   real coding-agent session and a reachable agent runtime. It is the only thing

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # deploy/install.sh's linger(), against a fake loginctl (no systemd, no sudo):
 #
-#   tests/install-linger-test.sh        (CI: release-dry-run)
+#   tests/install-linger-test.sh        (CI: compose)
 #
 #   * MUSTER_LINGER=no changes NOTHING: no `loginctl enable-linger` at all,
 #     not even the unprivileged one polkit may allow (#707 round 2), and it

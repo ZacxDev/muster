@@ -35,7 +35,11 @@ COPY images/claude-code-agent/hq-absent /hq-absent
 FROM golang:1.26.12-alpine AS build
 WORKDIR /src
 COPY go.mod go.sum ./
-RUN go mod download
+# Again when the module proxy fails (bounded): one 502 of its failed whole CI runs.
+RUN for try in 1 2 3 4; do \
+      go mod download && exit 0; \
+      echo "go mod download failed (try $try of 4)" >&2; sleep $((try * 5)); \
+    done; exit 1
 COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /ccd ./cmd/ccd
 
