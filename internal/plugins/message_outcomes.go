@@ -20,8 +20,8 @@ type MessageOutcomes struct {
 	// Straight: it went to the session whose conversation it continues, and stayed there.
 	Straight int64
 	// Placed: a rule of its owner's, or another of muster's own paths, dealt with it: a reply
-	// on a thread a session started, a review of a pull request (one a newer review
-	// replaced included: the newer one went on).
+	// on a thread a session started, a review of a pull request (one that a review of
+	// a newer head replaced included, when nobody else dealt with it: the newer one carries it).
 	Placed int64
 	// Chief: the chief routed it, drafted a reply, filed it or asked about it.
 	Chief int64
@@ -74,7 +74,6 @@ func countOutcomes(ctx context.Context, tx pgx.Tx, owner int64, since time.Time,
 			 WHERE user_id = $1 AND at >= $2 AND (action IN ('`+ActionDropTold+`', '`+ActionAskedAbout+`', '`+ActionGatedTask+`')
 			    OR (action = '`+ActionTurnActed+`' AND detail->>'tool' = '`+gatedTaskTool+`' AND detail->>'sure' = 'true'))),
 		routes AS (SELECT r.plugin_message_id AS id, r.route_id, r.id AS seq, r.draft_id, r.state = 'fallback' AS owner_decides,
-			starts_with(r.error, '`+PRRouteSuperseded+`') AS replaced,
 			(r.state IN ('routed', 'answered', 'owner_answered') OR (r.state = 'relayed' AND NOT r.heads_up)) AS stands,
 			(r.by_conversation OR EXISTS (SELECT 1 FROM session_routes e
 				WHERE e.plugin_message_id = r.plugin_message_id AND e.id < r.id AND e.by_conversation AND e.redraft AND e.target_key = r.target_key)) AS straight,
@@ -87,7 +86,7 @@ func countOutcomes(ctx context.Context, tx pgx.Tx, owner int64, since time.Time,
 		standing AS (SELECT DISTINCT ON (r.id) r.id, r.straight, r.later FROM routes r LEFT JOIN drafted d ON d.id = r.id
 			WHERE r.stands OR (r.owner_decides AND (d.own IS NULL OR d.own < r.draft_id)) ORDER BY r.id, r.seq DESC),
 		had AS (SELECT m.status, m.settle_reason, m.delivered_at, coalesce(h.handler, 'chief') NOT IN ('chief', 'conversation') AS muster_path,
-			coalesce(m.settle_reason = $3, false) AS dropped, m.id IN (SELECT id FROM routes WHERE replaced) AS replaced,
+			coalesce(m.settle_reason = $3, false) AS dropped, `+supersededByNewerHead+` AS replaced,
 			coalesce(st.straight, false) AS straight,
 			coalesce(NOT st.straight AND NOT st.later, false) AS first_route,
 			coalesce(NOT st.straight AND st.later, false) AS later_route,
@@ -104,8 +103,9 @@ func countOutcomes(ctx context.Context, tx pgx.Tx, owner int64, since time.Time,
 			WHEN status IN ('queued', 'delivering') THEN 'waiting'
 			WHEN straight THEN 'straight'
 			WHEN later_route THEN 'chief'
-			WHEN muster_path AND (first_route OR replaced OR (NOT dropped AND starts_with(settle_reason, '`+SettledByMuster+`'))) THEN 'placed'
+			WHEN muster_path AND (first_route OR (NOT dropped AND starts_with(settle_reason, '`+SettledByMuster+`'))) THEN 'placed'
 			WHEN first_route OR acted THEN 'chief'
+			WHEN muster_path AND replaced THEN 'placed'
 			WHEN dropped OR owner_asked THEN 'unhandled'
 			WHEN settle_reason IS NOT NULL THEN 'settled'
 			WHEN delivered_at > now() - make_interval(secs => $4) THEN 'waiting'

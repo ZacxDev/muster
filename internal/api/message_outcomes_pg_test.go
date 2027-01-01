@@ -82,13 +82,6 @@ func TestAMessageCountsForWhoeverEndedUpWithIt(t *testing.T) {
 			f.sql(t, `UPDATE session_routes SET state = 'timed_out', by_conversation = false, finished_at = now() WHERE plugin_message_id = $1`, id)
 			f.sql(t, `UPDATE plugin_messages SET settle_reason = '`+plugins.SettledByMuster+`a review of a pull request' WHERE id = $1`, id)
 		}, "placed"},
-		"a review a newer one replaced": {func(t *testing.T, f *judgeFixture) {
-			id, _ := straight(t, f)
-			f.sql(t, `UPDATE plugin_message_handling SET handler = 'pr_route' WHERE plugin_message_id = $1`, id)
-			f.sql(t, `UPDATE session_routes SET state = 'failed', by_conversation = false, finished_at = now(),
-				error = '`+plugins.PRRouteSuperseded+`, a newer head commit (route rt_1)' WHERE plugin_message_id = $1`, id)
-			f.sql(t, `UPDATE plugin_messages SET delivered_at = now() - interval '2 hours' WHERE id = $1`, id)
-		}, "placed"},
 		"a thread's route that failed, then the chief's reply": {func(t *testing.T, f *judgeFixture) {
 			id, _ := straight(t, f)
 			f.sql(t, `UPDATE plugin_message_handling SET handler = 'thread' WHERE plugin_message_id = $1`, id)
@@ -177,6 +170,40 @@ func TestAMessageCountsForWhoeverEndedUpWithIt(t *testing.T) {
 			f.outcomes(t, want)
 			c.do(t, f)
 			want = maps.Clone(want)
+			want[c.want] = "1"
+			f.outcomes(t, want)
+		})
+	}
+}
+
+// TestAReplacedReviewCountsForTheNewerOne: a review that one of a newer head replaced is the
+// newer one's to answer for. One replaced on arrival alone is not handled, and what the chief
+// did about either is the chief's.
+func TestAReplacedReviewCountsForTheNewerOne(t *testing.T) {
+	for name, c := range map[string]struct {
+		why          func(route string) string
+		chiefReplied bool
+		want         string
+	}{
+		"by a newer head":                        {plugins.SupersededByNewerHeadError, false, "placed"},
+		"on arrival":                             {plugins.SupersededRouteError, false, "unhandled"},
+		"by a newer head, the chief replied":     {plugins.SupersededByNewerHeadError, true, "chief"},
+		"on arrival, and then the chief replied": {plugins.SupersededRouteError, true, "chief"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newMessageJudgeFixture(t, true)
+			f.say(t, "Here is the plan.", f.settle, ours("o1", routeSID, ""))
+			id, _ := f.sayStraight(t, routeSID, "Round one.", theirs("m1", conTheirs, "o1"))
+			_, newer := f.sayStraight(t, routeSID, "Round two.", theirs("m2", conTheirs, "o1"))
+			f.sql(t, `UPDATE plugin_message_handling SET handler = 'pr_route' WHERE plugin_message_id = $1`, id)
+			f.sql(t, `UPDATE session_routes SET state = 'failed', by_conversation = false, finished_at = now(),
+				error = '`+c.why(newer.RouteID)+`' WHERE plugin_message_id = $1`, id)
+			f.sql(t, `UPDATE plugin_messages SET delivered_at = now() - interval '2 hours' WHERE id = $1`, id)
+			if c.chiefReplied {
+				f.sql(t, `INSERT INTO plugin_reply_drafts (owner_id, message_id, agent_id, agent_name, body, expires_at)
+					SELECT owner_id, id, `+strconv.FormatInt(f.chief.ID, 10)+`, 'chief', 'Thanks.', now() + interval '1 day' FROM plugin_messages WHERE id = $1`, id)
+			}
+			want := map[string]string{"straight": "1", "placed": "0", "chief": "0", "settled": "1", "unhandled": "0", "waiting": "0"}
 			want[c.want] = "1"
 			f.outcomes(t, want)
 		})
