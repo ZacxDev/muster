@@ -383,6 +383,7 @@ func stepUpToolSummary(name, args, what, held, route string) (title, preview, wh
 		Status       string      `json:"status"`
 		Force        bool        `json:"force"`
 		Decline      bool        `json:"decline"`
+		NoAnswer     bool        `json:"no_answer"`
 	}
 	_ = json.Unmarshal([]byte(orEmptyJSON(args)), &in)
 	approve := in.Decision == "approve"
@@ -415,6 +416,9 @@ func stepUpToolSummary(name, args, what, held, route string) (title, preview, wh
 	case routeReplyToolName:
 		if in.Decline {
 			return "Hand this back?", in.Body, route
+		}
+		if in.NoAnswer {
+			return "Leave this message without an answer?", in.Body, route
 		}
 		return "Send this answer to a routed message?", in.Body, route
 	case attentionAnswerTool:

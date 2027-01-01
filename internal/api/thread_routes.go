@@ -127,7 +127,12 @@ func (s *Server) routeByMuster(ctx context.Context, p plugins.Plugin, m plugins.
 // route's refusal (a routeRefusal JSON, or a toolErr one), or a routeRefusal
 // with no code when there is no chief to own the route.
 func (s *Server) routeByMusterWhy(ctx context.Context, p plugins.Plugin, m plugins.Message, origin plugins.RouteOrigin, target, what string) (bool, string) {
-	chief, err := s.chiefAgent(ctx)
+	straight := origin.Via == plugins.RouteViaConversation
+	resolve := s.chiefAgent
+	if straight {
+		resolve = s.turnChief // its hand-back is an ordinary delivery, which a chief on a machine takes too
+	}
+	chief, err := resolve(ctx)
 	if err != nil {
 		return false, routeRefusal("", "there is no chief to own the route: "+err.Error())
 	}
@@ -152,7 +157,12 @@ func (s *Server) routeByMusterWhy(ctx context.Context, p plugins.Plugin, m plugi
 	if err != nil {
 		cur = m
 	}
-	if err := s.pluginDeliverer.Handed(ctx, p, chief, cur, note); err != nil {
+	hand := func() error { return s.pluginDeliverer.Handed(ctx, p, chief, cur, note) }
+	if straight {
+		// One line: the chief gets the message whole if it comes back.
+		hand = func() error { return s.pluginDeliverer.Note(ctx, p, chief, note) }
+	}
+	if err := hand(); err != nil {
 		s.logger.Printf("routes: message %d: record it in the chief's conversation: %v", m.ID, err)
 	}
 	if refused != "" {

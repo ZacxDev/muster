@@ -212,13 +212,28 @@ const NoReplySentence = "This message cannot be replied to: do not draft a reply
 // when the chief may judge the task's session itself, by the sessions it may
 // choose between (renderCandidates).
 // It carries no author block.
+//
+// A message whose channel's conversations muster knows (hints.Conversations) carries those
+// in place of the candidates, the hint and the preface's routing sentence, whose rule the
+// block states. Sessions the message itself names keep their own list, unless the message came
+// back from a session: only the conversations say so, and they list those sessions too.
+// hints.Straight comes last, on any turn.
 func RenderMessage(p Plugin, m Message, routing bool, hints Hints, retry Retry, tools ChiefTools) string {
+	return renderItem(p, m, routing, hints, retry, tools) + renderStraight(hints.Straight, fence.NewNonce(), tools)
+}
+
+func renderItem(p Plugin, m Message, routing bool, hints Hints, retry Retry, tools ChiefTools) string {
 	if IsTaskEvent(m) {
 		if routing && tools.Has("route_to_session") && len(hints.Candidates.Sessions) > 0 {
 			return renderTaskEvent(p, m, fence.NewNonce(), retry) + renderCandidates(hints.Candidates, false, fence.NewNonce(), tools)
 		}
 		return renderTaskEvent(p, m, fence.NewNonce(), retry) +
 			renderHintsFor(hints, fence.NewNonce(), hintMode{routing: routing, task: true})
+	}
+	if c := hints.Conversations; c != nil && routing && (!hints.Candidates.Exact || c.Returned != nil) {
+		return renderMessage(p, m, fence.NewNonce(), false, hints.ChiefJudges, retry, tools) +
+			renderConversations(*hints.Conversations, hints.Candidates, fence.NewNonce(), tools) +
+			renderAuthor(hints.Author, fence.NewNonce(), tools)
 	}
 	head := renderMessage(p, m, fence.NewNonce(), routing, hints.ChiefJudges, retry, tools)
 	if hints.ChiefJudges && routing && tools.Has("route_to_session") && len(hints.Candidates.Sessions) > 0 {

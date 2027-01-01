@@ -428,6 +428,17 @@ func TestHandingATaskBackNeedsNoCardWhateverTheTaskIs(t *testing.T) {
 	if got := r.s.routeReplySpared(r.ctx, c, args(spareMsg, true), true); got != routeSparedBySwitch {
 		t.Errorf("handing a plugin message back: %v, want no card", got)
 	}
+	// A message said to need no answer sends nothing. A task has no such ending.
+	none := func(rt plugins.Route) string {
+		return `{"route_id":"` + rt.RouteID + `","body":"thanks","no_answer":true}`
+	}
+	*r.rows = nil
+	if got := r.s.routeReplySpared(r.ctx, c, none(spareMsg), true); got != routeSparedBySwitch || len(*r.rows) != 1 || (*r.rows)[0].detail["destination"] != "no_answer" {
+		t.Errorf("a message that needs no answer: %v, audited %+v; want no card", got, *r.rows)
+	}
+	if got := r.s.routeReplySpared(r.ctx, c, none(spareRef), true); got != routeCarded {
+		t.Errorf("no_answer on a reference task: %v, want its card", got)
+	}
 	c.asker.MirrorSession = spareOther
 	if got := r.s.routeReplySpared(r.ctx, c, args(spareRef, true), true); got != routeCarded {
 		t.Errorf("another session handing it back: %v, want its card", got)

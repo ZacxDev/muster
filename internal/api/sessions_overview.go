@@ -239,7 +239,7 @@ func liveOf(sessions []liveSession) focus.Live {
 // message's session is the chief's to judge, it also carries the sessions to
 // judge between (candidates), which the turn then shows in the hint's place.
 func (s *Server) pluginSessionHints(ctx context.Context, chief agents.Agent, m plugins.Message) plugins.Hints {
-	h := plugins.Hints{Window: focus.HistoryWindow}
+	h := plugins.Hints{Window: focus.HistoryWindow, Straight: s.straightUntold(ctx)}
 	text, bound := m.Subject+"\n"+m.Body, map[int64]bool(nil)
 	if plugins.IsTaskEvent(m) {
 		text, bound = s.taskEventHintText(ctx, m)
@@ -300,10 +300,11 @@ func (s *Server) addCandidates(ctx context.Context, chief agents.Agent, m plugin
 		s.logger.Printf("plugins: message %d: may its session be judged: %v", m.ID, err)
 	}
 	h.ChiefJudges = on
+	in := s.addConversations(ctx, m, h)
 	if !on && !plugins.IsTaskEvent(m) {
 		return
 	}
-	h.Candidates = s.candidates(ctx, chief, m, h.Sessions)
+	h.Candidates = s.candidates(ctx, chief, m, h.Sessions, in)
 }
 
 // mergeHints is the lists' sessions in order — each list in its own order, a
@@ -515,10 +516,10 @@ func (s *Server) taskEventHintText(ctx context.Context, m plugins.Message) (stri
 }
 
 // pluginHints is the deliverer's HintFunc for ext: nil without a focus store,
-// without pull-request routing's store and without task events a session could
-// take.
+// without pull-request routing's store, without task events a session could
+// take and without messages one could.
 func (s *Server) pluginHints(ext Extensions) plugins.HintFunc {
-	if ext.Focus == nil && ext.PRSessions == nil && !(taskRoutingOn(ext) && routesOn(ext)) {
+	if ext.Focus == nil && ext.PRSessions == nil && !(taskRoutingOn(ext) && routesOn(ext)) && !messageRoutingOn(ext) {
 		return nil
 	}
 	return s.pluginSessionHints

@@ -105,6 +105,8 @@ type RouteStore interface {
 	MessageRoutes(ctx context.Context, messageID int64) ([]JudgedRoute, error)
 	ChiefTaskEvent(ctx context.Context, chiefID, ownerID, taskID int64) (int64, error)
 	DeclineRoute(ctx context.Context, routeID, why string) (Route, error)
+	// FinishWithoutAnswer ends a message's route whose session says it needs no answer.
+	FinishWithoutAnswer(ctx context.Context, routeID, why string) (Route, error)
 	// WaitingSessionRoutes counts the principal's session routes still
 	// waiting for an answer (routed, before their deadline) that mirrored
 	// session (host, session) SENT (sent true), or that were routed TO it
@@ -278,6 +280,11 @@ type Route struct {
 	// session id. "" on every other route.
 	FromHost    string
 	FromSession string
+	// ByConversation marks a route muster made itself because the message continues a
+	// conversation the session is in (migration 0277; RouteViaConversation). Its answer
+	// always waits for the owner, and one that ends without an answer gives the chief the
+	// whole message, which it has not read (ReturnStraight).
+	ByConversation bool
 	// PasteSHA256 is the SHA-256 of the block muster pasted into the target
 	// session (RoutedPasteSHA256; migration 0155), set with SendQueueID; ""
 	// for a route that pasted nothing or was made before 0155. A mirrored
@@ -454,6 +461,8 @@ type RouteOrigin struct {
 	// pull request (internal/api's chiefReviewOrigin). It is the same review
 	// route, but its message is already the chief's.
 	ByChief bool
+	// How is a RouteViaConversation route's PlacedHow.
+	How PlacedHow
 	// Judged is the chief's reason for the session it JUDGED a task or a
 	// message to belong to (judged_routes.go), "" for every other route.
 	// taskEvent is the event a task's was made on, set by CreateTaskRouteFrom.
@@ -470,12 +479,16 @@ const RouteViaRedraft = "redraft"
 // (rules.go; internal/api routing_rules.go).
 const RouteViaRule = "rule"
 
+// RouteViaConversation is RouteOrigin.Via for a route muster makes because the message
+// certainly continues a conversation Session is in; How says by what (conversations.go).
+const RouteViaConversation = "conversation"
+
 // ByMuster reports whether muster itself made the route (RouteViaThread,
-// RouteViaPR, RouteViaRule): the route takes a QUEUED message, handing it to
+// RouteViaPR, RouteViaRule, RouteViaConversation): the route takes a QUEUED message, handing it to
 // the chief in its own transaction (CreateRouteFrom), and a route that cannot
 // be injected owes the chief its hand-back.
 func (o RouteOrigin) ByMuster() bool {
-	return !o.ByChief && (o.Via == RouteViaThread || o.Via == RouteViaPR || o.Via == RouteViaRule)
+	return !o.ByChief && (o.Via == RouteViaThread || o.Via == RouteViaPR || o.Via == RouteViaRule || o.Via == RouteViaConversation)
 }
 
 // String is the origin as the audit row's routed_via spells it:
@@ -491,6 +504,8 @@ func (o RouteOrigin) String() string {
 		return o.Via + " " + o.PR + " authored by " + o.Session
 	case RouteViaRule:
 		return o.Via + " #" + strconv.FormatInt(o.Rule, 10) + " to " + o.Session
+	case RouteViaConversation:
+		return o.Via + " with " + o.Session + " (by " + string(o.How) + ")"
 	case RouteViaRedraft:
 		return o.Via + " of " + o.Redraft + " to " + o.Session
 	}
@@ -525,13 +540,13 @@ const routeCols = `id, route_id, owner_id, coalesce(plugin_message_id, 0), coale
 	coalesce(request_text, ''), coalesce(request_message_id, 0), coalesce(chief_session_id, 0), agent_id, target_kind, target_key, target_label, send_queue_id,
 	state, created_at, timeout_at, answered_at, finished_at, coalesce(reply_body, ''), draft_id, error, owner_replied_at,
 	coalesce(pr_head_sha, ''), one_way, heads_up, redraft, coalesce(batch_id, ''), coalesce(target_host, ''), coalesce(paste_sha256, ''),
-	answered_unconfirmed, coalesce(call_invite_id, 0), coalesce(from_host, ''), coalesce(from_session, '')`
+	answered_unconfirmed, coalesce(call_invite_id, 0), coalesce(from_host, ''), coalesce(from_session, ''), by_conversation`
 
 // routeDest is routeCols' scan destinations in r, its state into st.
 func routeDest(r *Route, st *string) []any {
 	return []any{&r.ID, &r.RouteID, &r.OwnerID, &r.MessageID, &r.TaskID, &r.RequestText, &r.RequestMessageID, &r.ChiefSessionID, &r.AgentID, &r.TargetKind, &r.TargetKey, &r.TargetLabel,
 		&r.SendQueueID, st, &r.CreatedAt, &r.TimeoutAt, &r.AnsweredAt, &r.FinishedAt, &r.ReplyBody, &r.DraftID, &r.Error, &r.OwnerRepliedAt,
-		&r.PRHeadSHA, &r.OneWay, &r.HeadsUp, &r.Redraft, &r.BatchID, &r.TargetHost, &r.PasteSHA256, &r.AnsweredUnconfirmed, &r.CallInviteID, &r.FromHost, &r.FromSession}
+		&r.PRHeadSHA, &r.OneWay, &r.HeadsUp, &r.Redraft, &r.BatchID, &r.TargetHost, &r.PasteSHA256, &r.AnsweredUnconfirmed, &r.CallInviteID, &r.FromHost, &r.FromSession, &r.ByConversation}
 }
 
 func scanRoute(row pgx.Row) (Route, error) {
@@ -726,11 +741,11 @@ func insertRouteTx(ctx context.Context, tx pgx.Tx, chiefID, ownerID int64, col, 
 	}
 	r, err := scanRoute(tx.QueryRow(ctx, `INSERT INTO session_routes (owner_id, route_id, `+col+`, agent_id,
 			target_kind, target_key, target_label, timeout_at, pr_head_sha, request_text, chief_session_id, one_way, batch_id, target_host, heads_up,
-			call_invite_id)
+			call_invite_id, by_conversation)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8), nullif($9, ''), $10, $11, $12, nullif($13, ''), nullif($14, ''), $15,
-			nullif($16::bigint, 0)) RETURNING `+routeCols,
+			nullif($16::bigint, 0), $17) RETURNING `+routeCols,
 		ownerID, NewRouteID(), id, chiefID, target.Kind, target.Key, cutRunes(target.Label, 200), timeout.Seconds(), round, text, sess, oneWay, batch, target.Host, headsUp,
-		invite))
+		invite, origin.Via == RouteViaConversation))
 	var pg *pgconn.PgError
 	if errors.As(err, &pg) && pg.Code == "23505" && (pg.ConstraintName == "session_routes_one_open" ||
 		pg.ConstraintName == "session_routes_one_open_task" || pg.ConstraintName == "session_routes_one_open_request") {
@@ -752,6 +767,9 @@ func insertRouteTx(ctx context.Context, tx pgx.Tx, chiefID, ownerID int64, col, 
 	}
 	if r.PRHeadSHA != "" {
 		detail["pr_head_sha"] = r.PRHeadSHA
+	}
+	if r.ByConversation {
+		detail["judged_why"] = StraightJudgedWhy
 	}
 	if origin.Judged != "" {
 		detail["judged_why"] = origin.Judged

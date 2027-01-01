@@ -39,7 +39,9 @@ handled it:
 - one of muster's own paths, with no chief turn: `fleet_report`, `thread`
   (a reply on a thread a session started), `closed_pr` (a review of a merged
   or closed pull request), `pr_route` (a review routed to the session that
-  wrote the pull request), `mail_resume`, `task_event_mention`, or the
+  wrote the pull request), `conversation` (a message that
+  [continues a conversation](plugins.md#which-conversation-a-message-belongs-to) one
+  session is in), `mail_resume`, `task_event_mention`, or the
   [task triage](plugins.md#an-assigned-task-muster-places-itself) of an
   assigned task: `task_forward`, `task_route`, `task_board` or `task_claimed`
   (left alone: the task is [claimed](tasks.md#claims));

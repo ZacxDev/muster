@@ -204,8 +204,9 @@ to a routed request became a phone confirmation.
   this very session on this very host (`SentToMirrorSessionOn`); its answer is
   internal — a request or one-way route, answered to the chief's chat
   (`AnswersToChief`), a task route whose task is not a reference (a task
-  synced from a tracker queues its comment upstream), or a task handed back
-  (`decline`: it reaches only the owner's card, whatever the task is); and the caller is not a
+  synced from a tracker queues its comment upstream), a task handed back
+  (`decline`: it reaches only the owner's card, whatever the task is), or a message
+  said to need no answer (`no_answer`: it is settled, and nothing is sent); and the caller is not a
   session mirrored to another muster. On a covered machine of any kind.
 - **What is never skipped.** A reply to an outside sender's plugin message
   (where it goes is still the allowlist's rule), a comment on a reference
@@ -588,3 +589,29 @@ is asked only whether now is the time. What was chosen, and why:
 - **An unread stop is still pushed.** Where no classifier can say whether the
   session asked something, it is announced as for any session: quiet is only for
   a stop that was read and asked nothing.
+
+## A message goes to its conversation, not to the words in it
+
+A chief that reads a chat channel had to guess from words which session a message was
+for, and guessed wrong or not at all. What a message replies to, and which agent wrote
+it, say it better, and cost no model call. So a message whose
+[conversation](plugins.md#which-conversation-a-message-belongs-to) is certain goes straight
+to that session, and only the rest costs a chief turn.
+
+- **Certain is narrow on purpose.** One part of a delivery that points elsewhere, one other
+  session that wrote in between, one edit: each leaves all of it to the chief. A wrong
+  direct route is silent; a chief turn is only a cost.
+- **A mark never decides alone.** It is text in a message, and anybody can copy text. It
+  groups what one verified sender writes in one channel. It cannot name another account's
+  session, and it does not make a reply go out unread: every such answer waits for the owner.
+- **Somebody looks now and then.** Six messages of a conversation in a row may pass the chief
+  and the owner; the next is the chief's. A session acts on what it reads, and an approved
+  answer is the only thing anybody else sees of it.
+- **A session may say that nothing is needed.** "Thanks" otherwise waits four hours, costs a
+  chief turn and ends a conversation that is going well.
+- **Straight comes before the owner's routing rules.** A rule says where a sender's messages
+  go in general; a reply says where this one goes.
+- **The chief is told, not asked.** One line in its next turn. A turn for each would cost
+  what the route saved.
+- **A straight message that comes back is delivered as new.** The chief never read it, so a
+  note naming its number would tell it nothing.

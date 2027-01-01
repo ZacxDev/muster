@@ -93,6 +93,7 @@ func TestEveryChatWriterIsClassified(t *testing.T) {
 		// Plugin messages: delivered as a turn, or handed to the chief without one.
 		`internal/plugins/deliver.go (*Deliverer).Deliver → AddChatMessage(role "user", TypedBy -)`: chatPluginMessage,
 		`internal/plugins/deliver.go (*Deliverer).Handed → AddChatMessage(role "user", TypedBy -)`:  chatPluginMessage,
+		`internal/plugins/deliver.go (*Deliverer).Note → AddChatMessage(role "user", TypedBy -)`:    chatAgentSent,
 		// Task events.
 		`internal/api/task_routing.go (*Server).forwardToTaskAgent → AddChatMessage(role "user", TypedBy -)`: chatTaskEvent,
 		`internal/api/pr_closed.go (*Server).settleClosedPRMessage → AddChatMessage(role "user", TypedBy -)`: chatTaskEvent,

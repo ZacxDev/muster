@@ -825,13 +825,13 @@ func (s *PGStore) submit(ctx context.Context, pluginID int64, in MessageIn, task
 		}
 		m, err = scanMessage(tx.QueryRow(ctx, `
 			INSERT INTO plugin_messages (plugin_id, external_id, sender, subject, body, received_at, no_reply, sender_verified, task_id,
-			                             routed_to, status, delivered_at, thread, human_conversation, kind, venue, routed_done_at, sender_name, message_class)
+			                             routed_to, status, delivered_at, thread, human_conversation, kind, venue, routed_done_at, sender_name, message_class, refs)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::text,
 			        CASE WHEN $10::text IS NULL THEN 'queued' ELSE 'delivered' END,
 			        CASE WHEN $10::text IS NULL THEN NULL ELSE now() END, nullif($11, ''), $12, nullif($13, ''), nullif($14, ''),
-			        CASE WHEN $10::text = 'officer' THEN now() END, nullif(btrim($15), ''), nullif($16, '')) RETURNING `+messageCols,
+			        CASE WHEN $10::text = 'officer' THEN now() END, nullif(btrim($15), ''), nullif($16, ''), $17::jsonb) RETURNING `+messageCols,
 			pluginID, in.ExternalID, in.Sender, in.Subject, in.Body, in.ReceivedAt, in.NoReply, in.SenderVerified, taskID, routed, in.Thread,
-			in.HumanConversation, officerKind(officer, in.Kind), in.Venue, in.SenderName, in.Class))
+			in.HumanConversation, officerKind(officer, in.Kind), in.Venue, in.SenderName, in.Class, refsColumn(in.Messages)))
 		if err != nil {
 			return err
 		}

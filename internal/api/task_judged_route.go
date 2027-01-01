@@ -469,6 +469,7 @@ type routeCall struct {
 	MessageID int64  `json:"message_id"`
 	Subject   string `json:"subject"`
 	Why       string `json:"why"`
+	TakeBack  bool   `json:"take_back"`
 }
 
 // routeCallItem is the one task of chief's owner, or the one plugin message
@@ -516,6 +517,10 @@ func (s *Server) stepUpRouteCard(ctx context.Context, args string, card *attenti
 		if body := strings.TrimSpace(m.Body); body != "" {
 			card.Preview += "\n\n" + fence.Sanitize(fence.Cut(body, unroutedPreviewRunes))
 		}
+		if in.TakeBack {
+			card.Title, card.About = "Give this message to your chief instead of its session?", "Message"
+			return
+		}
 		about = "Message"
 	default:
 		return
@@ -544,9 +549,10 @@ func cleanJudgedWhy(raw string) string {
 // candidates is what the chief's turn for task event or message m lists: the
 // best few of the sessions it may judge between (judge), in rankFor's order —
 // for a message, only those that share something that says anything with it, so
-// that an ordinary notice lists nothing. The zero value when m is not the
-// chief's to judge.
-func (s *Server) candidates(ctx context.Context, chief agents.Agent, m plugins.Message, hinted []plugins.SessionHint) (c plugins.Candidates) {
+// that an ordinary notice lists nothing. in is the sessions in a conversation of
+// the message's channel, by key: they come first, whatever they share. The zero
+// value when m is not the chief's to judge.
+func (s *Server) candidates(ctx context.Context, chief agents.Agent, m plugins.Message, hinted []plugins.SessionHint, in []string) (c plugins.Candidates) {
 	if !routesOn(s.ext) {
 		return c
 	}
@@ -581,8 +587,11 @@ func (s *Server) candidates(ctx context.Context, chief agents.Agent, m plugins.M
 	}
 	fi, now := s.focusIndex(ctx), s.now()
 	c.Exact = j.exact
-	for _, r := range s.rankFor(ctx, it, j.sessions, fi, matched) {
-		if !c.Exact && (len(c.Sessions) == plugins.MaxCandidates || (!it.isTask() && !r.meaningful())) {
+	ranked := s.rankFor(ctx, it, j.sessions, fi, matched)
+	talks := func(r rankedSession) bool { return slices.Contains(in, r.session.SessionKey()) }
+	sort.SliceStable(ranked, func(i, k int) bool { return talks(ranked[i]) && !talks(ranked[k]) })
+	for _, r := range ranked {
+		if !c.Exact && !talks(r) && (len(c.Sessions) == plugins.MaxCandidates || (!it.isTask() && !r.meaningful())) {
 			c.More++
 			continue
 		}
@@ -663,6 +672,46 @@ func (s *Server) judgedRouteOf(ctx context.Context, r plugins.Route) (plugins.Ju
 func (s *Server) messageWasJudged(ctx context.Context, messageID int64) (bool, error) {
 	routes, err := s.ext.Routes.MessageRoutes(ctx, messageID)
 	return slices.ContainsFunc(routes, plugins.JudgedRoute.Judged), err
+}
+
+// routeEnding is what route_reply does with its body, both doors': an answer, or with one of
+// the two marks a hand-back or the word that no answer is needed. Both marks are refused.
+func (s *Server) routeEnding(decline, noAnswer bool) func(context.Context, plugins.Route, string) (map[string]any, int) {
+	switch {
+	case decline && noAnswer:
+		return func(context.Context, plugins.Route, string) (map[string]any, int) {
+			return map[string]any{"error": "pass decline or no_answer, not both"}, http.StatusBadRequest
+		}
+	case decline:
+		return s.declineRoute
+	case noAnswer:
+		return s.noAnswerRoute
+	}
+	return s.answerRoute
+}
+
+// noAnswerRoute is route_reply's no_answer: the message is settled with the session's reason,
+// and nothing is sent.
+func (s *Server) noAnswerRoute(ctx context.Context, r plugins.Route, why string) (map[string]any, int) {
+	got, err := s.ext.Routes.FinishWithoutAnswer(ctx, r.RouteID, why)
+	switch {
+	case err == nil:
+	case errors.Is(err, plugins.ErrInvalid):
+		return map[string]any{"error": strings.TrimPrefix(err.Error(), plugins.ErrInvalid.Error()+": ")}, http.StatusBadRequest
+	case errors.Is(err, plugins.ErrRouteNotFound):
+		return map[string]any{"error": "no such route"}, http.StatusNotFound
+	case errors.Is(err, plugins.ErrRouteClosed):
+		return map[string]any{"error": "the route is no longer waiting for an answer (" + string(got.State) + ")", "state": string(got.State)}, http.StatusConflict
+	default:
+		s.logger.Printf("routes: %s: no answer needed: %v", r.RouteID, err)
+		return map[string]any{"error": "that could not be recorded; try again"}, http.StatusInternalServerError
+	}
+	s.logger.Printf("routes: %s: its session says message %d needs no answer", r.RouteID, r.MessageID)
+	if r.State == plugins.RouteRouted {
+		s.noteToChief(ctx, got, "its session says it needs no answer, so nothing is sent and the message is settled.")
+	}
+	return map[string]any{"route_id": r.RouteID, "message_id": r.MessageID, "no_answer": true,
+		"next": "Nothing is sent, and the message is settled. Do nothing more with it."}, http.StatusOK
 }
 
 // declineRoute is route_reply's decline, both doors': route r's session hands

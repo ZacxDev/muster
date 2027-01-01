@@ -43,6 +43,8 @@ func newRouteCmd(a *app) *cobra.Command {
 type routeReplyBody struct {
 	Body    string `json:"body"`
 	Decline bool   `json:"decline,omitempty"`
+	// NoAnswer: the message needs none; Body is why.
+	NoAnswer bool `json:"no_answer,omitempty"`
 }
 
 func newRouteReplyCmd(a *app) *cobra.Command {
@@ -61,7 +63,10 @@ it. The same answer again is a no-op; a different second answer is refused.
 --decline hands back a task that is not this session's work: the text is why, and
 your owner gets the task with it. Nothing is added to the task. It also hands back
 a message whose block says the chief judged it to be this session's: that goes back
-to the chief, and nothing reaches the sender.`,
+to the chief, and nothing reaches the sender.
+
+--no-answer says a message needs no answer (thanks, an acknowledgement): the text is
+why, the message is settled with it, and nothing is sent.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			id := strings.TrimSpace(args[0])
@@ -94,6 +99,7 @@ to the chief, and nothing reaches the sender.`,
 	}
 	cmd.Flags().StringVar(&b.Body, "body", "", "the answer, exactly as it should be sent")
 	cmd.Flags().BoolVar(&b.Decline, "decline", false, "hand back a task or a judged message that is not this session's work, saying why")
+	cmd.Flags().BoolVar(&b.NoAnswer, "no-answer", false, "say that a message needs no answer, and why: nothing is sent")
 	cmd.Flags().StringVar(&bodyFile, "body-file", "", "read the answer from a file, or - for stdin")
 	return cmd
 }

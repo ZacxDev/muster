@@ -102,7 +102,9 @@ func (s *PGStore) itemRoutes(ctx context.Context, col string, id int64) ([]Judge
 		var t JudgedRoute
 		var st string
 		err := row.Scan(append(routeDest(&t.Route, &st), &t.Why, &t.EventID)...)
-		t.State = RouteState(st)
+		if t.State = RouteState(st); t.ByConversation {
+			t.Why = "" // StraightJudgedWhy
+		}
 		return t, err
 	})
 }
@@ -157,11 +159,58 @@ func unjudgedMessage(ctx context.Context, tx pgx.Tx, messageID int64) error {
 	return nil
 }
 
+// StraightJudgedWhy is the judged_why a straight route's audit row carries (Route.ByConversation).
+// 🔴 FOR A SERVER FROM BEFORE 0277, WHICH KNOWS NO SUCH ROUTE: after a rollback it takes the
+// session for a judged one, and so holds its answer for the owner, an allowlisted sender's too,
+// and lets the session hand the message back. This server never reads it as a judgement.
+const StraightJudgedWhy = "muster: the message continues a conversation this session has"
+
 // routeJudged is whether the chief judged the session of session_routes row r.
-const routeJudged = `EXISTS (SELECT 1 FROM ` + routedAudit + ` AND detail->>'judged_why' <> '')`
+const routeJudged = `NOT r.by_conversation AND EXISTS (SELECT 1 FROM ` + routedAudit + ` AND detail->>'judged_why' <> '')`
+
+// NoAnswerSettle, after SettledByMuster, opens the settle reason of a message its session says needs no answer.
+const NoAnswerSettle = "the session it was with says it needs no answer: "
+
+// FinishWithoutAnswer ends the route routeID of a message whose session says it needs no
+// answer ("thanks"), still routed, with why in the session's words: the message is settled
+// with that reason, nothing is sent and nobody is handed anything. The route ends relayed,
+// so the conversation stays that session's. The same words again change nothing; any other
+// ended route is ErrRouteClosed. Not for a route whose answer goes to the chief, nor a
+// review.
+func (s *PGStore) FinishWithoutAnswer(ctx context.Context, routeID, why string) (Route, error) {
+	why, err := ScreenDraft(why, nil)
+	if err != nil {
+		return Route{}, err
+	}
+	var r Route
+	err = s.inTx(ctx, func(tx pgx.Tx) error {
+		cur, err := lockRouteMessageFirst(ctx, tx, routeID)
+		if err != nil {
+			return err
+		}
+		r = cur
+		switch {
+		case cur.MessageID == 0 || cur.AnswersToChief() || cur.IsPRReview():
+			return invalid("only a message whose sender could be answered can need no answer")
+		case cur.State == RouteRelayed && cur.DraftID == nil && strings.TrimSpace(cur.ReplyBody) == strings.TrimSpace(why):
+			return nil
+		case cur.State != RouteRouted:
+			return ErrRouteClosed
+		}
+		if r, err = scanRoute(tx.QueryRow(ctx, `UPDATE session_routes SET state = 'relayed', finished_at = now(), answered_at = now(),
+			reply_body = $2 WHERE route_id = $1 RETURNING `+routeCols, routeID, why)); err != nil {
+			return err
+		}
+		if err := audit(ctx, tx, "session_route.no_answer", RouteObject(routeID), map[string]any{"message_id": cur.MessageID, "bytes": len(why)}); err != nil {
+			return err
+		}
+		return settleByMusterTx(ctx, tx, cur.MessageID, SettledByMuster+NoAnswerSettle+why, map[string]any{"route_id": routeID})
+	})
+	return r, err
+}
 
 // DeclineRoute ends the route routeID of a task, or of a message the chief
-// JUDGED to be the session's, still routed, as handed back by its session, with
+// JUDGED to be the session's or that went there by its conversation, still routed, as handed back by its session, with
 // why in the session's words: failed (RouteDeclinedError,
 // RouteMessageDeclinedError), the words kept as its reply, owing the hand-back
 // that puts a task in front of the owner (internal/api boardJudgedRoute) and
@@ -184,12 +233,12 @@ func (s *PGStore) DeclineRoute(ctx context.Context, routeID, why string) (Route,
 		if !cur.IsTask() {
 			judged := false
 			if cur.MessageID > 0 {
-				if err := tx.QueryRow(ctx, `SELECT `+routeJudged+` FROM session_routes r WHERE r.route_id = $1`, routeID).Scan(&judged); err != nil {
+				if err := tx.QueryRow(ctx, `SELECT r.by_conversation OR (`+routeJudged+`) FROM session_routes r WHERE r.route_id = $1`, routeID).Scan(&judged); err != nil {
 					return err
 				}
 			}
 			if !judged {
-				return invalid("only a task, or a message the chief judged to be this session's, can be handed back")
+				return invalid("only a task, or a message whose block says how, can be handed back")
 			}
 			declined, item, id = RouteMessageDeclinedError, "message_id", cur.MessageID
 		}

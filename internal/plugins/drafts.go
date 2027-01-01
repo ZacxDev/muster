@@ -334,7 +334,13 @@ type Claim struct {
 	ApprovedAt        time.Time `json:"approved_at"`
 	// Kind is "reply" (a reply draft) or "outbound" (outbound.go). Only an
 	// outbound claim carries the fields below (Claim.MarshalJSON).
-	Kind       string `json:"kind"`
+	Kind string `json:"kind"`
+	// ReplyTo is, for a reply, the upstream id of the message it answers, when the plugin
+	// said what its delivery carries (ReplyToRef); "" otherwise.
+	ReplyTo string `json:"reply_to,omitempty"`
+	// AgentCode is, for a reply, the mark of the session or agent that wrote it
+	// (SessionCode, AgentMarks): the plugin sends it, and cannot know it.
+	AgentCode  string `json:"agent_code,omitempty"`
 	BodySHA256 string `json:"body_sha256,omitempty"`
 	OutboundFields
 	Media []ClaimMedia `json:"media"`
@@ -512,12 +518,41 @@ const (
 func (c Claim) MarshalJSON() ([]byte, error) {
 	out := map[string]any{"draft_id": c.DraftID, "message_external_id": c.MessageExternalID, "body": c.Body,
 		"approved_at": c.ApprovedAt, "kind": c.Kind}
+	putReply(out, c.ReplyTo, c.AgentCode)
 	if c.Kind == DraftKindOutbound {
 		out["body_sha256"], out["media"] = c.BodySHA256, c.Media
 		c.OutboundFields.put(out)
 	}
 	return json.Marshal(out)
 }
+
+// putReply writes a reply draft's reply_to and agent_code into a listing's wire form.
+func putReply(out map[string]any, replyTo, agentCode string) {
+	if replyTo != "" {
+		out["reply_to"] = replyTo
+	}
+	if agentCode != "" {
+		out["agent_code"] = agentCode
+	}
+}
+
+// writerCode is the mark of who wrote reply draft d: the session its route went to
+// (target, "" for none), else the agent that drafted it, whose mark is mark. "" for an
+// outbound one, whose officer is no party of a conversation.
+func writerCode(d Draft, target, mark string) string {
+	switch {
+	case d.IsOutbound():
+		return ""
+	case target != "":
+		return SessionCode(target)
+	}
+	return mark
+}
+
+// draftWriter selects the session reply draft d's route went to, and the mark of the agent
+// that filed it.
+const draftWriter = `coalesce((SELECT r.target_key FROM session_routes r WHERE r.route_id = d.route_id AND r.target_kind = 'mirror'), ''),
+	coalesce((SELECT g.message_mark FROM agents g WHERE g.id = d.agent_id), '')`
 
 // DraftResult is what a plugin reports after trying to send a claimed draft.
 //
@@ -1604,9 +1639,11 @@ const maxClaimTries = 5
 func (s *PGStore) claimOne(ctx context.Context, pluginID int64) (c Claim, found, retry bool, err error) {
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
 		var ext string
+		var refs []MessageRef
+		var target, mark string
 		var lr listingRead
 		d, err := scanDraftWith(tx.QueryRow(ctx, `
-			SELECT `+prefixed("d", draftCols)+`, coalesce(m.external_id, '')`+contentEntrySelect+`
+			SELECT `+prefixed("d", draftCols)+`, coalesce(m.external_id, ''), m.refs, `+draftWriter+contentEntrySelect+`
 			  FROM plugin_reply_drafts d
 			  LEFT JOIN plugin_messages m ON m.id = d.message_id AND m.owner_id = d.owner_id`+contentEntryJoin+`
 			 WHERE coalesce(m.plugin_id, d.plugin_id) = $1 AND d.status = 'approved' AND d.claimed_at IS NULL
@@ -1614,7 +1651,7 @@ func (s *PGStore) claimOne(ctx context.Context, pluginID int64) (c Claim, found,
 			   AND (d.not_before IS NULL OR d.not_before <= now())
 			 ORDER BY d.approved_at, d.id
 			 LIMIT 1
-			   FOR UPDATE OF d SKIP LOCKED`, pluginID), append([]any{&ext}, lr.dest()...)...)
+			   FOR UPDATE OF d SKIP LOCKED`, pluginID), append([]any{&ext, &refs, &target, &mark}, lr.dest()...)...)
 		d = withContentEntry(d, lr.ceID, lr.ceKey)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -1688,7 +1725,8 @@ func (s *PGStore) claimOne(ctx context.Context, pluginID int64) (c Claim, found,
 			d.ID, LeaseDuration.Seconds()); err != nil {
 			return err
 		}
-		c = Claim{DraftID: d.ID, MessageExternalID: ext, Body: d.Body, ApprovedAt: d.ApprovedAt.UTC(), Kind: DraftKindReply}
+		c = Claim{DraftID: d.ID, MessageExternalID: ext, Body: d.Body, ApprovedAt: d.ApprovedAt.UTC(), Kind: DraftKindReply,
+			ReplyTo: ReplyToRef(refs), AgentCode: writerCode(d, target, mark)}
 		if d.IsOutbound() {
 			c.Kind, c.BodySHA256, c.OutboundFields, c.Media = DraftKindOutbound, *d.ApprovedBodySHA256, outboundFieldsOf(d), claimMediaOf(d)
 			c.OutboundFields.Origin, c.OutboundFields.Approval = lr.origin(), lr.claimApproval()
@@ -2098,6 +2136,9 @@ type AwaitingCheck struct {
 	MessageExternalID string    `json:"message_external_id"`
 	Body              string    `json:"body"`
 	CreatedAt         time.Time `json:"created_at"`
+	// ReplyTo and AgentCode are Claim's.
+	ReplyTo   string `json:"reply_to,omitempty"`
+	AgentCode string `json:"agent_code,omitempty"`
 	// Kind is DraftKindReply or DraftKindOutbound; only an outbound entry
 	// carries the fields below (AwaitingCheck.MarshalJSON).
 	Kind string `json:"kind"`
@@ -2110,6 +2151,7 @@ type AwaitingCheck struct {
 func (a AwaitingCheck) MarshalJSON() ([]byte, error) {
 	out := map[string]any{"draft_id": a.DraftID, "message_external_id": a.MessageExternalID, "body": a.Body,
 		"created_at": a.CreatedAt, "kind": a.Kind}
+	putReply(out, a.ReplyTo, a.AgentCode)
 	if a.Kind == DraftKindOutbound {
 		out["media"] = a.Media
 		a.OutboundFields.put(out)
@@ -2131,7 +2173,7 @@ func (s *PGStore) DraftsAwaitingCheck(ctx context.Context, pluginID int64, limit
 	if err := s.sweep(ctx); err != nil {
 		return nil, err
 	}
-	rows, err := s.pool.Query(ctx, `SELECT `+prefixed("d", draftCols)+`, coalesce(m.external_id, '')`+contentEntrySelect+`
+	rows, err := s.pool.Query(ctx, `SELECT `+prefixed("d", draftCols)+`, coalesce(m.external_id, ''), m.refs, `+draftWriter+contentEntrySelect+`
 		  FROM plugin_reply_drafts d
 		  LEFT JOIN plugin_messages m ON m.id = d.message_id AND m.owner_id = d.owner_id`+contentEntryJoin+`
 		 WHERE coalesce(m.plugin_id, d.plugin_id) = $1 AND d.status = 'pending' AND d.check_state = 'awaiting' AND d.expires_at > now()
@@ -2140,11 +2182,13 @@ func (s *PGStore) DraftsAwaitingCheck(ctx context.Context, pluginID int64, limit
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(r pgx.CollectableRow) (AwaitingCheck, error) {
-		var ext string
+		var ext, target, mark string
+		var refs []MessageRef
 		var lr listingRead
-		d, err := scanDraftWith(r, append([]any{&ext}, lr.dest()...)...)
+		d, err := scanDraftWith(r, append([]any{&ext, &refs, &target, &mark}, lr.dest()...)...)
 		d = withContentEntry(d, lr.ceID, lr.ceKey)
-		a := AwaitingCheck{DraftID: d.ID, MessageExternalID: ext, Body: d.Body, CreatedAt: d.CreatedAt.UTC(), Kind: DraftKindReply}
+		a := AwaitingCheck{DraftID: d.ID, MessageExternalID: ext, Body: d.Body, CreatedAt: d.CreatedAt.UTC(), Kind: DraftKindReply,
+			ReplyTo: ReplyToRef(refs), AgentCode: writerCode(d, target, mark)}
 		if d.IsOutbound() {
 			a.Kind, a.OutboundFields, a.Media = DraftKindOutbound, outboundFieldsOf(d), checkMediaOf(d)
 			// nothing is approved before its check (DecideDraft refuses it;
