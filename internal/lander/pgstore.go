@@ -134,14 +134,14 @@ func (s *PG) Lead(ctx context.Context, holder string, now time.Time, ttl time.Du
 var blocked = blockedSQL("lander_changes")
 
 var changeCols = `id, pr, head_sha, title, asked_by, ask_host, ask_session, state, kind, reason, check_name, check_url, waiting_on,
-	` + blocked + ` AS held, core, gate_files, gate_allowed, watched_files, unseen_allowed, has_tests, files, blocked, round, owner_allowed, unclear, coalesce(batch_id, 0), pos, half_of, merge_sha, reverts_prs, reverts_shas,
+	` + blocked + ` AS held, core, gate_files, gate_allowed, gate_rule, watched_files, unseen_allowed, has_tests, files, blocked, round, owner_allowed, unclear, coalesce(batch_id, 0), pos, half_of, merge_sha, reverts_prs, reverts_shas,
 	told, asked_at, ended_at, diff, wait_since, wait_told`
 
 func scanChange(row pgx.CollectableRow) (Change, error) {
 	var c Change
 	var ended *time.Time
 	err := row.Scan(&c.ID, &c.PR, &c.HeadSHA, &c.Title, &c.AskedBy, &c.AskHost, &c.AskSession, &c.State, &c.Kind, &c.Reason, &c.CheckName, &c.CheckURL,
-		&c.WaitingOn, &c.Held, &c.Core, &c.GateFiles, &c.GateAllowed, &c.WatchedFiles, &c.UnseenAllowed, &c.HasTests, &c.Files, &c.Blocked, &c.Round, &c.OwnerAllowed, &c.Unclear, &c.BatchID, &c.Pos, &c.Group, &c.MergeSHA,
+		&c.WaitingOn, &c.Held, &c.Core, &c.GateFiles, &c.GateAllowed, &c.GateRule, &c.WatchedFiles, &c.UnseenAllowed, &c.HasTests, &c.Files, &c.Blocked, &c.Round, &c.OwnerAllowed, &c.Unclear, &c.BatchID, &c.Pos, &c.Group, &c.MergeSHA,
 		&c.RevertsPRs, &c.RevertsSHAs, &c.Told, &c.AskedAt, &ended, &c.Diff, &c.WaitSince, &c.WaitTold)
 	c.EndedAt = at(ended)
 	return c, err
@@ -382,19 +382,23 @@ func (s *PG) EndBatch(ctx context.Context, l Lead, b Batch, members []Change, ma
 	})
 }
 
-const reviewCols = `id, change_id, vendor, head_sha, state, attempts, retry_at, lease_until, summary, findings, error, trouble, queued_at, done_at`
+const reviewCols = `id, change_id, vendor, head_sha, state, attempts, retry_at, lease_until, summary, findings, error, trouble, queued_at, done_at, risk, risk_why`
 
 func scanReview(row pgx.CollectableRow) (Review, error) {
 	var r Review
 	var retry, lease, done *time.Time
 	var findings []byte
-	err := row.Scan(&r.ID, &r.ChangeID, &r.Vendor, &r.HeadSHA, &r.State, &r.Attempts, &retry, &lease, &r.Verdict.Summary, &findings, &r.Error, &r.Trouble, &r.QueuedAt, &done)
+	var risk landverdict.Risk
+	err := row.Scan(&r.ID, &r.ChangeID, &r.Vendor, &r.HeadSHA, &r.State, &r.Attempts, &retry, &lease, &r.Verdict.Summary, &findings, &r.Error, &r.Trouble, &r.QueuedAt, &done, &risk.Answer, &risk.Why)
 	if err != nil {
 		return r, err
 	}
 	r.RetryAt, r.LeaseUntil, r.DoneAt = at(retry), at(lease), at(done)
 	if r.Decided() {
 		r.Verdict.Verdict = string(r.State)
+		if risk.Answer != "" {
+			r.Verdict.Risk = &risk
+		}
 	}
 	return r, json.Unmarshal(findings, &r.Verdict.Findings)
 }
@@ -544,10 +548,10 @@ func (s *PG) Ask(ctx context.Context, c Change) (out Change, created bool, err e
 		}
 		var id int64
 		if err := tx.QueryRow(ctx, `INSERT INTO lander_changes (pr, head_sha, title, asked_by, ask_host, ask_session, state, kind, reason, waiting_on, core,
-				has_tests, files, reverts_prs, reverts_shas, asked_at, gate_files, tokens, paths, watched_files, diff, content, wait_since)
-			VALUES ($1, $2, $3, $4, $5, $6, 'waiting', '', '', $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $13) RETURNING id`,
+				has_tests, files, reverts_prs, reverts_shas, asked_at, gate_files, tokens, paths, watched_files, diff, content, wait_since, gate_rule)
+			VALUES ($1, $2, $3, $4, $5, $6, 'waiting', '', '', $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $13, $20) RETURNING id`,
 			c.PR, c.HeadSHA, c.Title, c.AskedBy, c.AskHost, c.AskSession, c.WaitingOn, c.Core, c.HasTests, c.Files,
-			c.RevertsPRs, c.RevertsSHAs, c.AskedAt, c.GateFiles, c.Tokens, c.Paths, c.WatchedFiles, c.Diff, c.Content).Scan(&id); err != nil {
+			c.RevertsPRs, c.RevertsSHAs, c.AskedAt, c.GateFiles, c.Tokens, c.Paths, c.WatchedFiles, c.Diff, c.Content, c.GateRule).Scan(&id); err != nil {
 			return err
 		}
 		if err := reach(ctx, tx, id, nil, c.AskedAt); err != nil {
@@ -556,13 +560,24 @@ func (s *PG) Ask(ctx context.Context, c Change) (out Change, created bool, err e
 		if err := comments(ctx, tx, c.PR, c.Title, c.Comments, c.AskedAt); err != nil {
 			return err
 		}
+		if c.GateRule != nil && *c.GateRule == "" {
+			var asked bool
+			if err := tx.QueryRow(ctx, askedBefore, id).Scan(&asked); err != nil {
+				return err
+			}
+			if asked {
+				if _, err := tx.Exec(ctx, `UPDATE lander_changes SET gate_rule = $2 WHERE id = $1`, id, sayBefore); err != nil {
+					return err
+				}
+			}
+		}
 		n, err := rounds(ctx, tx, c.PR)
 		if err != nil {
 			return err
 		}
 		if n >= MaxRounds {
 			c.State, c.Kind, c.WaitingOn = NeedsOwner, KindReview, ""
-			c.Reason = "Reviewers found problems in it twice already, so it is not reviewed again on its own."
+			c.Reason = fmt.Sprintf("Reviewers found problems in it %d times already, so it is not reviewed again on its own.", n)
 		}
 		if _, err := tx.Exec(ctx, `UPDATE lander_changes SET state = $2, kind = $3, reason = $4, round = $5,
 				waiting_on = CASE WHEN $2 <> 'waiting' THEN '' WHEN `+blocked+` THEN $6 ELSE waiting_on END,
@@ -681,7 +696,7 @@ func (s *PG) Decide(ctx context.Context, id int64, decision string, now time.Tim
 			// A new review from the start: the old verdicts are gone, and so is
 			// any run still going (its lease no longer matches).
 			if _, err := tx.Exec(ctx, `UPDATE lander_reviews SET state = 'queued', attempts = 0, retry_at = NULL, lease_sha256 = '', lease_until = NULL,
-				summary = '', findings = '[]', error = '', trouble = '', queued_at = $2, done_at = NULL WHERE change_id = $1`, id, now); err != nil {
+				summary = '', findings = '[]', risk = '', risk_why = '', error = '', trouble = '', queued_at = $2, done_at = NULL WHERE change_id = $1`, id, now); err != nil {
 				return err
 			}
 		}
@@ -838,7 +853,8 @@ func (s *PG) ClaimReview(ctx context.Context, reviewers []string, vendor string,
 				ORDER BY v.queued_at, v.id LIMIT 1)
 			RETURNING r.id, r.head_sha,
 				(SELECT c.unseen_allowed FROM lander_changes c WHERE c.owner_id = r.owner_id AND c.id = r.change_id),
-				(SELECT c.gate_files || c.watched_files FROM lander_changes c WHERE c.owner_id = r.owner_id AND c.id = r.change_id)`, vendor, hashLease(c.Lease), now.Add(ReviewLease), now).Scan(&c.ID, &c.HeadSHA, &c.OwnerSaw, &c.Checks)
+				(SELECT c.gate_files || c.watched_files FROM lander_changes c WHERE c.owner_id = r.owner_id AND c.id = r.change_id),
+				(SELECT c.gate_files <> '{}' FROM lander_changes c WHERE c.owner_id = r.owner_id AND c.id = r.change_id)`, vendor, hashLease(c.Lease), now.Add(ReviewLease), now).Scan(&c.ID, &c.HeadSHA, &c.OwnerSaw, &c.Checks, &c.Risk)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -860,8 +876,9 @@ func (s *PG) FinishReview(ctx context.Context, reviewers []string, id int64, lea
 		var attempts int
 		var change int64
 		var vendor string
-		err := tx.QueryRow(ctx, `SELECT v.attempts, v.change_id, v.vendor FROM lander_reviews v JOIN lander_changes c ON c.id = v.change_id AND c.owner_id = v.owner_id
-			WHERE v.id = $1 AND v.state = 'running' AND v.lease_sha256 = $2 AND c.state = 'waiting' AND v.vendor = ANY($3)`, id, hashLease(lease), reviewers).Scan(&attempts, &change, &vendor)
+		var asked bool // whether it is routine
+		err := tx.QueryRow(ctx, `SELECT v.attempts, v.change_id, v.vendor, c.gate_files <> '{}' FROM lander_reviews v JOIN lander_changes c ON c.id = v.change_id AND c.owner_id = v.owner_id
+			WHERE v.id = $1 AND v.state = 'running' AND v.lease_sha256 = $2 AND c.state = 'waiting' AND v.vendor = ANY($3)`, id, hashLease(lease), reviewers).Scan(&attempts, &change, &vendor, &asked)
 		if errors.Is(err, pgx.ErrNoRows) {
 			if a.Cannot != nil { // the other reviewer's run said so first
 				var kind string
@@ -925,8 +942,13 @@ func (s *PG) FinishReview(ctx context.Context, reviewers []string, id int64, lea
 		if err := signInWorks(ctx, tx, vendor); err != nil {
 			return err
 		}
-		_, err = tx.Exec(ctx, `UPDATE lander_reviews SET state = $2, summary = $3, findings = $4, error = '', trouble = '', lease_sha256 = '', lease_until = NULL, done_at = $5
-			WHERE id = $1`, id, v.Verdict, v.Summary, b, now)
+		risk := landverdict.Risk{}
+		if asked && v.Risk != nil {
+			risk = *v.Risk
+		}
+		_, err = tx.Exec(ctx, `UPDATE lander_reviews SET state = $2, summary = $3, findings = $4, error = '', trouble = '', lease_sha256 = '', lease_until = NULL, done_at = $5,
+				risk = $6, risk_why = $7
+			WHERE id = $1`, id, v.Verdict, v.Summary, b, now, risk.Answer, risk.Why)
 		return err
 	})
 }

@@ -65,8 +65,8 @@ func TestAReviewerWithNoVerdictMakesTheChangeWait(t *testing.T) {
 	w.want(1, lander.InBatch)
 }
 
-// TestOneApprovalAndOneBlockSendsItBack, whichever vendor blocks; the second
-// time it is the owner's, and a third request is not reviewed at all.
+// TestOneApprovalAndOneBlockSendsItBack, whichever vendor blocks; the last time it
+// is the owner's, and a request after that is not reviewed at all.
 func TestOneApprovalAndOneBlockSendsItBack(t *testing.T) {
 	for _, blocker := range landverdict.Default {
 		t.Run(blocker, func(t *testing.T) {
@@ -90,19 +90,22 @@ func TestOneApprovalAndOneBlockSendsItBack(t *testing.T) {
 			if c := w.want(1, lander.Rejected); c.Kind != lander.KindReview || c.Round != 1 {
 				t.Fatalf("%+v", c)
 			}
-			w.gh.push(1)
-			round()
+			for n := 2; n <= lander.MaxRounds; n++ {
+				w.want(1, lander.Rejected)
+				w.gh.push(1)
+				round()
+			}
 			c := w.want(1, lander.NeedsOwner)
 			if len(w.told.owner) != 1 || w.told.owner[0].Kind != lander.EventOwner {
 				t.Fatalf("the owner was told %+v", w.told.owner)
 			}
-			// Pushing again does not buy a third review.
+			// Pushing again does not buy another review.
 			w.gh.push(1)
 			w.ask(1)
 			w.tick()
 			c = w.want(1, lander.NeedsOwner)
 			if n := w.review(lander.VendorClaude, approve(), ""); n != 0 {
-				t.Fatalf("a third round was reviewed %d times", n)
+				t.Fatalf("one more round was reviewed %d times", n)
 			}
 			// The owner lets it through: the tests still decide.
 			if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAllow, w.now); err != nil {

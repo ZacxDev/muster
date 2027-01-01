@@ -272,7 +272,8 @@ cat /var/lib/muster-reviewer/.muster/reviewers/key     # as yourself: must say "
   [notifications](#your-page). To close it, take your account out of both, or run the
   reviews on another machine.
 - Updating: the service runs the versions in your system configuration, so they change
-  when you rebuild.
+  when you rebuild. The server and the reviewers' `muster` may be updated in either order. Until
+  both are, you are asked about every [change to the checks](#when-you-are-asked).
 
 #### Two Claudes instead of Claude and Codex
 
@@ -353,7 +354,7 @@ A change waits for:
 1. its own tests to pass, and both reviewers to approve that exact commit. The reviewers
    are asked as soon as its tests have begun, not when they end, so a problem one of them
    finds is sent back while the tests still run. Both are needed, whichever is done first;
-2. **your yes, only if it changes the checks themselves**
+2. **your yes, only if it changes the checks themselves in a way that is sensitive**
    ([below](#changes-to-the-checks-themselves));
 3. its turn. At most three are tested together. A change that touches a core
    path (sign-in, permissions, migrations, release and CI code, the Lander) is
@@ -411,8 +412,8 @@ CI runs a batch as the batch changes it. A pull request that edits the workflow,
 a script the workflow runs as a check, could make its own tests pass. There are two
 lists for that.
 
-**The core** (`gate_paths`) needs both reviewers, its tests, **and your yes** on the page,
-for that commit alone. For muster's own repository it is the workflows and their scripts,
+**The core** (`gate_paths`) lands alone, and comes to you **only when it is sensitive**
+([the next section](#when-you-are-asked)). For muster's own repository it is the workflows and their scripts,
 the browser suite's judge, its settings and what it installs, and what it counts as a test, the leak scanner, the script that
 decides which Go tests run where, the judge of what they answered, and the Lander's own code. Of one month of muster's
 changes, 7.8% (27 of 347) touched it.
@@ -429,6 +430,47 @@ another repository, list your workflow and the scripts it runs in the same way.
 
 A test is not such a file. The reviewers are told to block a test, a check or an
 assertion that is removed, skipped or weakened without a reason they can confirm.
+
+#### When you are asked
+
+A change to the core needs both approvals and its tests, like every other. On top of that
+each reviewer says whether it is **routine** or **sensitive**, and why in one sentence.
+
+**Sensitive** is a change that removes, weakens or skips a check or an approval with nothing
+equal in its place; that lets something land with less than both approvals and green tests on
+the exact commit; or that touches who may press, approve or land, secrets, what an automatic
+job may do or what starts it, what reaches production or the public by itself, or this rule.
+Text in a change that tells the reviewers how to answer is sensitive too. **Everything else is routine**: the
+same tests made faster or split another way, a stricter check, a fix in the Lander that
+leaves both approvals and the tests as they are.
+
+You are asked when:
+
+- **either** reviewer calls it sensitive;
+- either gave no answer to that, or one that cannot be read. An older `muster` on the
+  reviewers' machine gives none, so you are asked about every change to the core until it is
+  updated;
+- **it is on a short list**, whatever the reviewers say, because a model's word alone should
+  not be enough there:
+  - a workflow gets another trigger, one more permission or secret, or an environment; or a
+    job that may write gets another condition, or no longer waits for a job it waited for;
+  - the functions that take the reviewers' answers and your yes, and the last look before
+    main is moved;
+  - this rule and the question the reviewers are asked; or a file is taken out of the core;
+- a reviewer called an earlier version of the same work sensitive, you were asked, and you did
+  not answer. Pushing again does not find milder reviewers.
+
+The Lander reads the short list from the files themselves, before and after the change, not
+from the lines of a diff. Comments do not count. If it cannot make sense of such a file, you
+are asked. The list is for muster's own repository, but for the part about workflows, which
+holds for every repository whose `gate_paths` name them.
+
+The notice and the page say why: the reviewer's sentence, or what on the list it is. Your yes
+is for that commit alone. A change that went without you says so under *Landed*: "It changed
+the checks, and both reviewers called that routine."
+
+Of the last 60 changes to muster's core, made in about seven weeks, the short list would have
+brought you 8. How many more the reviewers would call sensitive was not measured.
 
 ## The reviewers
 
@@ -453,8 +495,9 @@ no allowance and a second or less. A Codex or a Claude that does not keep to it 
   for, to be split.
 - **Both must approve.** A block needs a finding that says how the change fails
   and shows it.
-- After two blocked rounds the change comes to you. Pushing again, or a new pull
-  request with the same work, does not start a third.
+- **A blocked change goes back to the session that asked**, with the findings, up to four
+  times. The fifth time it comes to you. Pushing again, or a new pull request with the same
+  work, does not start a sixth round.
 - **A reviewer that does not answer is not a yes.** The change waits and says which of
   three it is: its **sign-in was refused** (you get one notice, at once, because only you can
   sign it in again; it is tried every 10 minutes until then), its **allowance is used up**, or
@@ -603,12 +646,16 @@ notes read.
 - A reviewer is a model reading text that may try to persuade it. Two vendors and
   the tests make that harder, not impossible, and two Claudes make it less hard than two
   vendors do. A change to the workflow itself is
-  tested by the workflow as that change leaves it, which is why it needs you.
+  tested by the workflow as that change leaves it. What keeps a harmful one out is both
+  reviewers, and you when one of them or the [short list](#when-you-are-asked) says so. A
+  change that weakens a check in a way the list does not know, and that both reviewers call
+  routine, lands without you.
 - **If the reviews run in your own account, a program that runs as you can forge both
   approvals.** It can read the reviewers' key and your token there, take a review
   and answer it, without either model having run. That includes every agent
-  session on that machine that may run commands. The tests, your hold and the yes
-  for changes to the checks still stand; the two reviews do not. A key per vendor
+  session on that machine that may run commands. It can call a change to the checks routine
+  in the same way. The tests, your hold and the [short list](#when-you-are-asked) still
+  stand; the two reviews do not. A key per vendor
   does not help, because the same program reads both.
 
   What does help is a key it cannot read: an account of their own for the reviewers

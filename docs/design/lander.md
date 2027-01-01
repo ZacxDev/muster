@@ -94,8 +94,8 @@ history was not tried either. What it does not show counts as a hold.
   +------- waiting -------------------->+
   |            |        closed          +--> gone
   |            |        checks red      +--> rejected (checks)
-  |            |        blocked, 1st    +--> rejected (review)
-  |            |        blocked, 2nd    +--> needs_owner --allow / review again--> waiting
+  |            |        blocked, 1-4    +--> rejected (review)
+  |            |        blocked, 5th    +--> needs_owner --allow / review again--> waiting
   |            |                                         \--turn down--> rejected (owner)
   |            v   both approve this commit, its own checks are green, not held
   |         in batch ---- batch lands ------> landed   (practice: would_land)
@@ -104,8 +104,8 @@ history was not tried either. What it does not show counts as a hold.
   +------------+          red with others, main moved, held, unclear
 ```
 
-Two more ways to `needs_owner`: the change touches a file that defines the gate and
-its owner has not said yes to that commit (`gate`), or something in it cannot be
+Two more ways to `needs_owner`: the change touches a file that defines the gate, in a way that
+is not [routine](#routine-or-sensitive), and its owner has not said yes to that commit (`gate`), or something in it cannot be
 shown to a reviewer (`unseen`). One more to `rejected`: it is too large to be
 reviewed (`size`).
 
@@ -185,14 +185,55 @@ Lander's branches, so a runner that never arrives cannot hold a landing.
 **Changes to the checks.** CI runs a batch as the batch changes it, so its green says
 little about a change to what decides green. The **core** (`gate_paths`: the workflows and
 their scripts, the browser suite's judge, the leak scanner, the Go test sharder and judge, the
-Lander itself) also needs the owner's yes. Everything else CI runs or reads to decide is
+Lander itself) also needs the owner's yes, unless it is [routine](#routine-or-sensitive). Everything else CI runs or reads to decide is
 **watched** (`watched_paths`): no question, but it lands alone, and the claim names those
 files to both reviewers, who must block a check that is weakened, skipped, narrowed or
 removed without a reason. On one month of this repository that is 7.8% and another 20.5%
-of changes. The first is short because a question asked too often is not read.
+of changes.
 `TestTheGateFilesAreWhatCIRuns` follows the workflow and wants every such file in one
 list or the other. What counts as a browser test, and that a run needs its database, have
 files of their own, out of two lists that nearly every new test extends.
+
+### Routine or sensitive
+
+Every change to the core used to ask the owner. Most were harmless, and a question asked too
+often is not read. The rule now (all of it in `internal/lander/risk.go`):
+
+1. The claim of such a change asks each reviewer for one more answer, `routine` or
+   `sensitive` with a sentence. The verdict and this answer do not touch each other: an
+   answer that cannot be read is dropped and the verdict stands. Nothing but two times
+   `routine`, from the two reviewers configured now, about this commit, lets it go on
+   unasked. So an older run, which does not know the question, is heard, and the owner is
+   asked. A newer run with an older server is not asked and sends no answer, which that
+   server would refuse.
+2. A short list asks without any model. It is read when the change is asked for, by the
+   server that runs, from the files at the merge base and at the commit. A workflow is parsed,
+   and what counts is its triggers, what each job may write, which secret goes to which
+   action or command, and what a writing job waits for. Of the Lander's code, single
+   functions count, by their words without comments; an import they use and a line the
+   compiler obeys (`//go:`) count as well. `TestEveryGuardedPieceIsThereAndCounts` fails when one is renamed.
+3. Once a reviewer's `sensitive` brought a change to its owner, the same work asks until they
+   answer. Otherwise a session could push until nobody says it. For the same reason
+   `land_status` does not show who called it what.
+4. It is asked when a change is about to take its place, and again in `land`, with the
+   approvals and the green run, right before main is moved.
+
+On the last 60 changes to the core the list fires for 8: two that made the Lander and its
+setting of reviewers, two that added workflows, and four that gave a job a permission or a secret.
+
+A blocked review used to reach the owner the second time. Now it is the fifth
+(`MaxRounds`). That is also the bound on spending: at most ten reviews for one piece of work,
+counted by the work and not by its number.
+
+### What else asks the owner
+
+| what | why it stays |
+|---|---|
+| a file the reviewers cannot be shown (`unseen`) | nobody else has seen it |
+| tests with no clear answer three times, five errors in a row, a merge that is not what was asked for (`unclear`) | trying again did not help, and a wrong merge may be somebody's doing. Rare |
+| a hold or a refusal that reaches a change, a look-alike too | it is the owner's own word. A look-alike can be a false alarm |
+| the rule on main is missing, weaker or edited; a commit past the Lander; tests run again by someone else | the only sign of somebody going around it |
+| a reviewer's sign-in was refused | only the owner can mend it |
 
 A pull request's own run must be green before it takes a place in a batch: the
 result exists anyway, and a red member costs every other member a bisection.
@@ -318,7 +359,7 @@ wait and lets nothing through. A refused sign-in is one notice, until a run of
 that reviewer ends in another way.
 
 Both must approve the exact commit. A block sends the change back with its
-findings; the second block for the same work asks the owner.
+findings, up to four times; the fifth block for the same work asks the owner.
 
 **What a verdict must be.** `approve` with no blocking finding, or `block`
 with at least one that names a file, says how it fails, and gives a
@@ -345,7 +386,10 @@ reviewers' machine as far as its operating system user is.
 | the same agent | leave a cache with a passing test result for a batch to find | a batch restores no cache, and nobody can guess its branch's name |
 | the same agent | take the App away, or its rights, and then change main | the owner is told after an hour that the Lander cannot see, and of what happened when it can |
 | the same agent | run failed tests again until they pass | only the first attempt and the Lander's own re-run count |
-| the same agent | change the workflow so that it always passes | it is core: it needs the owner's yes besides both reviews, and lands alone |
+| the same agent | change the workflow so that it always passes | it is core: it lands alone, and both reviewers must approve it and call it routine, or the owner is asked. More power for a workflow asks them whatever the reviewers say. **A weaker check that both models call routine lands** |
+| the diff | say that it is routine, or tell a reviewer to answer so | the question calls that sensitive, and what a change says of itself a claim. It takes both reviewers. The short list asks no model |
+| the same agent | push again until no reviewer says `sensitive` | the same work goes on asking its owner (rule 3 [above](#routine-or-sensitive)). One that is sent back for a defect is judged anew |
+| the same agent | take the rule itself away, a piece at a time | the rule, the list, the question and the functions that carry them out are on the list, and the server that judges the change is the one from before it |
 | the same agent | weaken another check (a watched file) | it lands alone, and both reviewers are told that the file is a check. **They are models**, and nothing else stands there |
 | the same agent | push and ask again, or open the same work anew, to shed a hold or a refusal; delete the `/hold` comment | they are records that reach the work, not the number ([above](#what-the-owner-said)). A comment once seen is a hold of its own, and its owner is told that it is gone |
 | the same agent | press the buttons in the owner's signed-in browser | what lets something through needs a fresh sign-in (`landerAllowGate`). 🔴 That does **not** prove a person was there: a password manager can be set to answer the passkey prompt by itself. The safeguard is the notice: whatever is let through is told to the owner at once and by name, as a stop or a change to the rule is |
@@ -365,8 +409,9 @@ key and the claim's one-time secret. Both are within reach of every program that
 runs as the user of the reviewers' machine, agent sessions included, and so are
 the two vendors' logins. Such a program can approve in the name of both vendors
 with no model run at all, and nothing the server sees differs. What still stands
-then: CI on the exact commit, the owner's hold and stop, the owner's yes for the
-files that define the gate, and the notices.
+then: CI on the exact commit, the owner's hold and stop, the short list of
+[what always asks them](#routine-or-sensitive), and the notices. It can also call a change to
+the gate routine, in both names.
 
 - **The reviews are meant to run in an account of their own** that agents cannot read
   ([lander.md](../lander.md#5-the-reviewers)): its own home, its own two sign-ins, the key

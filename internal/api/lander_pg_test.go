@@ -284,6 +284,56 @@ func TestTheReviewersAreAskedByName(t *testing.T) {
 	}
 }
 
+// TestTheReviewersAreAskedAboutAChangeToTheChecks over the API: an older run, which
+// answers without, is heard all the same, and its silence is kept as that. The
+// session that asked does not read which reviewer called it what.
+func TestTheReviewersAreAskedAboutAChangeToTheChecks(t *testing.T) {
+	f, _, _, _ := newLanderFixture(t)
+	rt, sys := f.srv.lander, f.srv.landerPrincipal(context.Background())
+	if code, _ := f.landerAPI(t, "POST", "/api/lander/changes", map[string]any{"pr": 7}); code != http.StatusCreated {
+		t.Fatal(code)
+	}
+	if _, err := f.pool.Exec(asUser(1), `UPDATE lander_changes SET gate_files = '{tests/goshard.py}', gate_rule = ''`); err != nil {
+		t.Fatal(err)
+	}
+	c, err := rt.store.Latest(sys, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, lead, ok, err := rt.store.Lead(sys, "test", time.Now(), time.Minute)
+	if err != nil || !ok {
+		t.Fatal(ok, err)
+	}
+	if err := rt.store.EnsureReviews(sys, lead, c, rt.cfg.Pair(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	for vendor, risk := range map[string]string{"claude": `,"risk":{"answer":"sensitive","why":"It skips a test."}`, "codex": ""} {
+		_, out := f.landerAPI(t, "POST", "/api/lander/reviews/claim", map[string]any{"key": landerTestKey, "vendor": vendor})
+		r, _ := out["review"].(map[string]any)
+		if r == nil || r["risk"] != true {
+			t.Fatalf("%s is handed %v", vendor, out)
+		}
+		if code, out := f.landerAPI(t, "POST", "/api/lander/reviews/"+strconv.Itoa(int(r["id"].(float64)))+"/verdict",
+			map[string]any{"key": landerTestKey, "lease": r["lease"], "verdict": `{"verdict":"approve","summary":"ok","findings":[]` + risk + `}`}); code != 200 || out["recorded"] != true {
+			t.Fatalf("%s: %d %v", vendor, code, out)
+		}
+	}
+	rs, err := rt.store.Reviews(sys, []int64{c.ID})
+	if err != nil || len(rs) != 2 || rs[0].Verdict.Risk == nil || rs[0].Verdict.Risk.Why != "It skips a test." || rs[1].Verdict.Risk != nil {
+		t.Fatalf("kept as %+v, %v", rs, err)
+	}
+	_, got, err := f.srv.landerLatest(sys, 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := json.Marshal(got); strings.Contains(string(b), "sensitive") || strings.Contains(string(b), "skips a test") {
+		t.Fatalf("a session reads %s", b)
+	}
+	if sheet := landerDetails(c, got); !strings.Contains(sheet, "Calls the change to the checks sensitive: It skips a test.") {
+		t.Fatalf("its owner reads %s", sheet)
+	}
+}
+
 // landerDo presses one of the page's buttons as the operator.
 func (f *attnFixture) landerDo(t *testing.T, v url.Values) *httptest.ResponseRecorder {
 	t.Helper()
@@ -497,7 +547,7 @@ func TestTheLandersPageIsPlain(t *testing.T) {
 			mk(4, lander.NeedsOwner, func(c *lander.Change) { c.Kind, c.Reason = lander.KindUnclear, "Its tests gave no clear answer." }),
 			mk(5, lander.Waiting, func(c *lander.Change) { c.Held, c.WaitingOn = true, "You put it on hold." }),
 			mk(8, lander.NeedsOwner, func(c *lander.Change) {
-				c.Kind, c.Reason, c.GateFiles = lander.KindGate, "It changes the checks that every change has to pass, so it needs your yes as well.", []string{"internal/gate.yml"}
+				c.Kind, c.Reason, c.GateFiles = lander.KindGate, "A reviewer called it sensitive: “It lets a failed & skipped test through.”", []string{"internal/gate.yml"}
 			}),
 			mk(9, lander.NeedsOwner, func(c *lander.Change) {
 				c.Kind, c.Reason = lander.KindUnseen, "The reviewers cannot be shown all of it: internal/tool (it is not text)"
@@ -505,9 +555,10 @@ func TestTheLandersPageIsPlain(t *testing.T) {
 			mk(10, lander.NeedsOwner, func(c *lander.Change) {
 				c.Kind, c.Reason, c.Held = lander.KindUnclear, "Its tests gave no clear answer.", true
 			})},
-		recent: []lander.Change{mk(6, lander.Landed, nil), mk(7, lander.Rejected, func(c *lander.Change) {
-			c.Reason, c.CheckName, c.CheckURL = "A test failed.", "test (postgres, shard 3)", "https://example.test/job"
-		})}}
+		recent: []lander.Change{mk(6, lander.Landed, nil), mk(11, lander.Landed, func(c *lander.Change) { c.GateFiles = []string{"internal/gate.yml"} }),
+			mk(12, lander.Landed, func(c *lander.Change) { c.GateFiles, c.GateAllowed = []string{"internal/gate.yml"}, true }), mk(7, lander.Rejected, func(c *lander.Change) {
+				c.Reason, c.CheckName, c.CheckURL = "A test failed.", "test (postgres, shard 3)", "https://example.test/job"
+			})}}
 	for _, c := range append(append([]lander.Change{}, v.live...), v.recent...) {
 		v.Queue = append(v.Queue, landerChangeOf(c, []lander.Review{{ChangeID: c.ID, Vendor: "codex", State: lander.ReviewBlock,
 			Verdict: lander.Verdict{Verdict: "block", Summary: "<script>alert(1)</script>", Findings: []lander.Finding{{File: "internal/x.go", Line: 3, Blocking: true, Scenario: "s", Evidence: "e"}}}}}, held))
@@ -532,11 +583,13 @@ func TestTheLandersPageIsPlain(t *testing.T) {
 		"3":  {"Land it anyway", "Check it again", "Turn it down"},
 		"4":  {"Check it again", "Turn it down"},
 		"5":  {"You held “Title 5”.", "Let this version go on", `name="id" value="5"`, "Take it out"},
-		"8":  {"Yes, it may change the checks", "Turn it down"},
+		"8":  {"A reviewer called it sensitive: “It lets a failed &amp; skipped test through.”", "Yes, it may change the checks", "Turn it down"},
+		"11": {">3 h ago</time>. It changed the checks, and both reviewers called that routine."},
 		"9":  {"Part of it cannot be shown", "I looked at it, go on", "they judge the rest", "Turn it down"},
 		"10": {"Check it again", "You held “Title 5”.", "You turned “An old one” down. This one changes mostly the same files", "from all 2, as it is now", `name="records" value="71,72"`},
 		"6":  {">3 h ago</time>."},
 		"7":  {"A test failed. (<time ", ">3 h ago</time>)"},
+		"12": {">3 h ago</time>."},
 	} {
 		_, row, ok := strings.Cut(top, `data-lander-change="`+id+`"`)
 		if !ok {
@@ -547,6 +600,9 @@ func TestTheLandersPageIsPlain(t *testing.T) {
 			if !strings.Contains(row, w) {
 				t.Errorf("change %s does not say %q", id, w)
 			}
+		}
+		if id != "11" && strings.Contains(row, "called that routine") {
+			t.Errorf("change %s is said to be routine", id)
 		}
 		if slices.Contains([]string{"4", "8", "10"}, id) && strings.Contains(row, "Land it anyway") {
 			t.Errorf("change %s may be landed anyway", id)
