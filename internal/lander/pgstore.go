@@ -22,26 +22,16 @@ import (
 // engine; the methods after it are the owner's, the askers' and the
 // reviewers'. 🔴 EVERY METHOD RUNS UNDER THE CALLER'S PRINCIPAL: row-level
 // security confines it to that owner's rows.
-type PG struct {
-	pool *pgxpool.Pool
-	// Wrote, when set, is called after every transaction that was committed,
-	// whoever made it and whether or not it changed anything. Set it before the
-	// store is used; it must not block.
-	Wrote func()
-}
+type PG struct{ pool *pgxpool.Pool }
 
 // NewPG returns a store on pool.
 func NewPG(pool *pgxpool.Pool) *PG { return &PG{pool: pool} }
 
 var _ Store = (*PG)(nil)
 
-// tx runs f in one transaction. Every write of the store's goes through it.
+// tx runs f in one transaction.
 func (s *PG) tx(ctx context.Context, f func(tx pgx.Tx) error) error {
-	err := pgx.BeginFunc(ctx, s.pool, f)
-	if err == nil && s.Wrote != nil {
-		s.Wrote()
-	}
-	return err
+	return pgx.BeginFunc(ctx, s.pool, f)
 }
 
 // led runs f in one transaction that holds the state row and only while l

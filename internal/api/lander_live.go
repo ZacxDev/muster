@@ -5,20 +5,27 @@ import (
 	"crypto/sha256"
 	"net/http"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/authz"
 )
 
-// THE LANDER'S PAGE FOLLOWS THE LANDER. After everything its store commits,
-// whoever wrote it, the page is drawn here as its owner would load it now, and
-// EventLanderChanged is sent when that is not what it was. So a pass that
-// changed nothing says nothing, and nothing that writes has to remember to say
-// something. An open page then reads GET /lander/live (ui.LanderLiveScript).
+// THE LANDER'S PAGE FOLLOWS THE LANDER. When something may have been written, the
+// page is drawn here as its owner would load it now, and EventLanderChanged is
+// sent when that is not what it was. So a pass that changed nothing says nothing.
+// An open page then reads GET /lander/live (ui.LanderLiveScript).
 //
-// Another replica's writes are not seen as they are made, but within a minute:
-// every replica asks for the lead each pass, and that is a commit too.
+// Something may have been written after every request to one of the Lander's doors
+// that is no read (landerDoors), after a session asked (landerToolCall), and while
+// and after each pass (landerFollowPass).
+//
+// 🔴 IT ONLY WATCHES. Nothing here is between an answer, a yes or a write and the
+// Lander's tables, so nothing here can change, hold up or fail one
+// (internal/lander risk.go guards that path; keep this off it).
+//
+// Another replica's writes are seen within a minute: every replica begins a pass.
 
 // EventLanderChanged: the Lander's page shows something else now. It names
 // nothing.
@@ -29,6 +36,51 @@ const landerLivePath = landerPath + "/live"
 // landerLookLimit bounds one look at what the page shows.
 const landerLookLimit = 15 * time.Second
 
+// landerLookEvery is how often the page is looked at while a pass runs, which asks
+// GitHub in between and may take minutes.
+const landerLookEvery = time.Second
+
+// landerDoors is where the Lander's routes are registered: after each request that
+// may write, the page is looked at again.
+type landerDoors struct {
+	Mux
+	s *Server
+}
+
+func (d landerDoors) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Request)) {
+	if strings.HasPrefix(pattern, "GET ") {
+		d.Mux.HandleFunc(pattern, h)
+		return
+	}
+	d.Mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+		defer d.s.landerWrote()
+		h(w, r)
+	})
+}
+
+// landerFollowPass looks at the page while a pass runs, and once more when it has
+// ended: call what it returns then.
+func (s *Server) landerFollowPass() (ended func()) {
+	quit, done := make(chan struct{}), make(chan struct{})
+	safeGoThen(s.logger, "lander news during a pass", func() {
+		t := time.NewTicker(landerLookEvery)
+		defer t.Stop()
+		for {
+			select {
+			case <-quit:
+				return
+			case <-t.C:
+				s.landerWrote()
+			}
+		}
+	}, func() { close(done) })
+	return func() {
+		close(quit)
+		<-done
+		s.landerWrote()
+	}
+}
+
 // landerNews is what the page last showed, and the one look under way.
 type landerNews struct {
 	mu             sync.Mutex
@@ -37,9 +89,11 @@ type landerNews struct {
 	last [sha256.Size]byte
 }
 
-// landerWrote is lander.PG.Wrote: it looks at the page again, one look at a
-// time.
+// landerWrote looks at the page again, one look at a time. It does not wait for it.
 func (s *Server) landerWrote() {
+	if !s.landerOn() {
+		return
+	}
 	n := &s.lander.news
 	n.mu.Lock()
 	defer n.mu.Unlock()

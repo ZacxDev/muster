@@ -125,7 +125,6 @@ func (s *Server) EnableLander(cfg LanderConfig, store *lander.PG) error {
 	rt.engine = &lander.Engine{Cfg: cfg.Config, GH: gh, Store: store, Tell: landerVoice{s}, Holder: landerHolder(), Now: func() time.Time { return rt.now() },
 		Logf: s.logger.Printf, Publish: s.publishScoreboard}
 	s.lander = rt
-	store.Wrote = s.landerWrote
 	return nil
 }
 
@@ -165,6 +164,7 @@ func (s *Server) RunLander(ctx context.Context, interval time.Duration) {
 func (s *Server) landerPass(ctx context.Context) {
 	pctx, cancel := context.WithTimeout(s.landerPrincipal(ctx), landerPassLimit)
 	defer cancel()
+	defer s.landerFollowPass()() // open pages see what it writes
 	if err := s.lander.engine.Tick(pctx); err != nil && ctx.Err() == nil {
 		s.logger.Printf("lander: this pass stopped: %v", err)
 	}
@@ -502,7 +502,6 @@ func (s *Server) registerLanderRoutes(mux Mux) {
 	mux.HandleFunc("POST /api/lander/reviews/claim", h(s.handleLanderClaim))
 	mux.HandleFunc("POST /api/lander/reviews/{id}/verdict", h(s.handleLanderVerdict))
 	mux.HandleFunc("GET "+landerPath, s.requireSession(s.handleLanderPage))
-	mux.HandleFunc("GET "+landerLivePath, s.requireSession(s.handleLanderLive))
 	mux.HandleFunc("POST "+landerPath+"/do", s.requireOperatorWrite(s.handleLanderDo))
 	mux.HandleFunc(landerAllowGate.route, s.requireOperatorWrite(s.requireFreshSignIn(s.handleLanderAllow, landerAllowGate)))
 }

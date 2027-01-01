@@ -74,6 +74,7 @@ func (l *landerStreams) known(t *testing.T) lander.Lead {
 	if err != nil || !ok {
 		t.Fatal(ok, err)
 	}
+	l.f.srv.landerWrote()
 	l.told(t)
 	return lead
 }
@@ -101,6 +102,7 @@ func TestEveryWriterOfTheLandersTellsItsOwnerOnce(t *testing.T) {
 	if err := st.EnsureReviews(asUser(1), lead, c, f.srv.lander.cfg.Pair(), time.Now()); err != nil {
 		t.Fatal(err)
 	}
+	f.srv.landerWrote() // as a pass does
 	once("the reviewers were asked")
 	_, out := f.landerAPI(t, "POST", "/api/lander/reviews/claim", map[string]any{"key": landerTestKey, "vendor": "claude"})
 	r, _ := out["review"].(map[string]any)
@@ -171,15 +173,10 @@ func TestAPassThatChangedNothingTellsNobody(t *testing.T) {
 	if code, out := l.f.landerAPI(t, "POST", "/api/lander/changes", map[string]any{"pr": 7}); code != http.StatusCreated {
 		t.Fatal(code, out)
 	}
-	wrote := 0
-	look := rt.store.Wrote
-	rt.store.Wrote = func() { wrote++; look() }
-	pass := func() {
-		t.Helper()
-		if err := rt.engine.Tick(sys); err != nil {
-			t.Fatal(err)
-		}
-	}
+	looks := 0
+	rt.now = func() time.Time { looks++; return time.Now() }
+	rt.engine.Now = time.Now // rt.now is the looks' alone
+	pass := func() { l.f.srv.landerPass(context.Background()) }
 	pass()
 	pass()
 	if l.told(t) == 0 {
@@ -190,10 +187,10 @@ func TestAPassThatChangedNothingTellsNobody(t *testing.T) {
 		t.Fatalf("FIXTURE: it waits on %q, %v", c.WaitingOn, err)
 	}
 	for i := range 3 {
-		wrote = 0
+		looks = 0
 		pass()
-		if n := l.told(t); n != 0 || wrote == 0 {
-			t.Errorf("quiet pass %d: %d commits, its owner was told %d times", i, wrote, n)
+		if n := l.told(t); n != 0 || looks == 0 {
+			t.Errorf("quiet pass %d: looked %d times, its owner was told %d times", i, looks, n)
 		}
 	}
 	gh.pr.Draft = true
@@ -263,14 +260,16 @@ func TestEveryButtonOfThePageIsItself(t *testing.T) {
 	}
 }
 
-// TestEveryWriteOfTheLandersStoreIsSeen: outside PG.tx nothing in
-// internal/lander writes, or an open page would not hear of it.
-func TestEveryWriteOfTheLandersStoreIsSeen(t *testing.T) {
-	files, err := filepath.Glob("../lander/*.go")
-	if err != nil || len(files) == 0 {
-		t.Fatal(files, err)
+// TestEveryWriterIsFollowed: in this package the Lander's store is used only by its
+// two files of doors and by askLander, whose callers are a door and a session's
+// tool. Another writer has to look at the page as well (landerWrote).
+func TestEveryWriterIsFollowed(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
 	}
-	begins := 0
+	writes := regexp.MustCompile(`s\.lander\.store\b|\brt := s\.lander\b`)
+	in, asks := map[string]int{}, map[string]int{}
 	for _, p := range files {
 		if strings.HasSuffix(p, "_test.go") {
 			continue
@@ -279,14 +278,59 @@ func TestEveryWriteOfTheLandersStoreIsSeen(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		begins += strings.Count(string(src), "pgx.BeginFunc(ctx, s.pool")
-		for _, m := range regexp.MustCompile("pool\\.(Exec|Begin|BeginTx|SendBatch|CopyFrom|Acquire)\\(|pool\\.Query(Row)?\\(ctx, `\\s*(INSERT|UPDATE|DELETE|WITH)").FindAllString(string(src), -1) {
-			t.Errorf("%s: %s is outside PG.tx", p, m)
+		if n := len(writes.FindAll(src, -1)); n > 0 {
+			in[p] = n
+		}
+		if n := strings.Count(string(src), "s.askLander("); n > 0 {
+			asks[p] = n
 		}
 	}
-	if begins != 1 {
-		t.Errorf("%d transactions are begun on the pool, want tx's alone", begins)
+	if len(in) != 2 || in["lander.go"] == 0 || in["lander_page.go"] == 0 {
+		t.Errorf("the Lander's store is used in %v", in)
 	}
+	if len(asks) != 2 || asks["lander.go"] != 1 || asks["lander_tools.go"] != 1 {
+		t.Errorf("a change is asked for in %v", asks)
+	}
+}
+
+// landerSlowGitHub answers about main only when it is let.
+type landerSlowGitHub struct {
+	landerQuietGitHub
+	asked, answer chan struct{}
+}
+
+func (g landerSlowGitHub) BranchSHA(ctx context.Context, b string) (string, error) {
+	close(g.asked)
+	<-g.answer
+	return g.landerQuietGitHub.BranchSHA(ctx, b)
+}
+
+// TestAPassIsFollowedWhileItRuns: what it wrote is told while it still waits for
+// GitHub.
+func TestAPassIsFollowedWhileItRuns(t *testing.T) {
+	l, gh := newLanderStreams(t)
+	rt, sys := l.f.srv.lander, l.f.srv.landerPrincipal(context.Background())
+	l.known(t)
+	slow := landerSlowGitHub{landerQuietGitHub{landerGitHub: gh}, make(chan struct{}), make(chan struct{})}
+	rt.engine.GH = slow
+	rt.engine.Holder = "test" // who leads here
+	ended := make(chan struct{})
+	go func() { defer close(ended); l.f.srv.landerPass(context.Background()) }()
+	<-slow.asked
+	if err := rt.store.SetMode(sys, lander.ModeOff, rt.cfg.Mode, "in a test", time.Now()); err != nil { // as the pass would write
+		t.Fatal(err)
+	}
+	select {
+	case ev := <-l.owner:
+		if ev.Name != EventLanderChanged {
+			t.Errorf("told %q", ev.Name)
+		}
+	case <-time.After(20 * time.Second):
+		t.Error("nothing is told before the pass has ended")
+	}
+	close(slow.answer)
+	<-ended
+	l.told(t)
 }
 
 // TestWhyItsOwnerIsAskedReachesAnOpenPage: what a reviewer called a change to the
@@ -312,12 +356,7 @@ func TestWhyItsOwnerIsAskedReachesAnOpenPage(t *testing.T) {
 			t.Errorf("%s: a reviewer's words are markup", what)
 		}
 	}
-	pass := func() {
-		t.Helper()
-		if err := rt.engine.Tick(sys); err != nil {
-			t.Fatal(err)
-		}
-	}
+	pass := func() { f.srv.landerPass(context.Background()) }
 	sql := func(q string) {
 		t.Helper()
 		if _, err := f.pool.Exec(asUser(1), q); err != nil {
@@ -365,6 +404,7 @@ func TestWhyItsOwnerIsAskedReachesAnOpenPage(t *testing.T) {
 	if saved, err := rt.store.SaveChange(sys, lead, lander.NeedsOwner, c, time.Now()); err != nil || !saved {
 		t.Fatal(saved, err)
 	}
+	f.srv.landerWrote()
 	shows("it went on as routine", "It changed the checks, and both reviewers called that routine.")
 
 	// The last round: the count is in what its owner reads.
@@ -390,14 +430,20 @@ func TestNoPassWaitsForThePage(t *testing.T) {
 	f, rt, sys := l.f, l.f.srv.lander, l.f.srv.landerPrincipal(context.Background())
 	rt.engine.GH = landerQuietGitHub{landerGitHub: gh}
 	rt.engine.Now = time.Now // the page alone reads rt.now below
+	store := rt.store
 	change := func(what string, m lander.Mode) {
 		t.Helper()
-		if err := rt.engine.Tick(sys); err != nil {
-			t.Errorf("%s: the pass failed: %v", what, err)
+		if _, err := f.pool.Exec(asUser(1), `UPDATE lander_state SET main_sha = ''`); err != nil {
+			t.Fatal(err)
 		}
-		if err := rt.engine.Store.(*lander.PG).SetMode(sys, m, rt.cfg.Mode, "in a test", time.Now()); err != nil {
+		f.srv.landerPass(context.Background())
+		if st, err := store.State(sys); err != nil || st.MainSHA == "" {
+			t.Errorf("%s: the pass did not do its work: %v", what, err)
+		}
+		if err := store.SetMode(sys, m, rt.cfg.Mode, "in a test", time.Now()); err != nil {
 			t.Errorf("%s: a write failed: %v", what, err)
 		}
+		f.srv.landerWrote()
 	}
 	change("as it is", lander.ModeOff)
 	if l.told(t) == 0 {
@@ -429,7 +475,6 @@ func TestNoPassWaitsForThePage(t *testing.T) {
 		t.Error("after a panic nothing is told any more")
 	}
 
-	good := rt.store
 	closed, err := pgxpool.NewWithConfig(context.Background(), f.pool.Config())
 	if err != nil {
 		t.Fatal(err)
@@ -440,7 +485,7 @@ func TestNoPassWaitsForThePage(t *testing.T) {
 	if n := l.told(t); n != 0 {
 		t.Errorf("FIXTURE: told %d times", n)
 	}
-	rt.store = good
+	rt.store = store
 	change("after it could not read", lander.ModeShadow)
 	if l.told(t) == 0 {
 		t.Error("after a failed read nothing is told any more")
