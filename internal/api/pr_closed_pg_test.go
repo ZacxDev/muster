@@ -328,8 +328,12 @@ func TestAnUndeliveredReviewOfAnOpenOrUnknownPullRequestStillGoesBack(t *testing
 			gh.later(openPRTTL + time.Minute)
 			before := gh.asked()
 			expire(t, r.RouteID)
-			if n, err := f.srv.RouteTimeoutPass(context.Background()); err != nil || n != 1 {
-				t.Fatalf("past the deadline: %d timed out (%v), want 1", n, err)
+			// A pass takes every route that is due, another test's too: this one is checked by its id.
+			if n, err := f.srv.RouteTimeoutPass(context.Background()); err != nil || n < 1 {
+				t.Fatalf("past the deadline: %d timed out (%v), want at least 1", n, err)
+			}
+			if got := f.routeState(t, r.RouteID); got.State != plugins.RouteTimedOut {
+				t.Fatalf("after the sweep the route is %s; want timed_out", got.State)
 			}
 			if !f.handedBack(t) {
 				t.Fatalf("an undelivered review of an %s pull request was not handed back: %q", tc.name, f.chiefDefaultSessionText(t))
