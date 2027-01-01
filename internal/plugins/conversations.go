@@ -50,8 +50,9 @@ const (
 	// ConversationWindow is how long after its session last had it a conversation still
 	// goes there by itself.
 	ConversationWindow = 7 * 24 * time.Hour
-	// MaxStraightRun is how many messages of one conversation in a row go straight to its
-	// session with neither the owner nor the chief taking part. 🔴 A SESSION ACTS ON WHAT IT
+	// MaxStraightRun is how many messages of one sender in a row go straight to a session
+	// with neither the owner nor the chief taking part. Whatever mark each carries: a sender
+	// writes their own marks. 🔴 A SESSION ACTS ON WHAT IT
 	// READS, with what its owner lets it do, and nobody else reads a straight message: the
 	// next one goes to the chief, so that somebody looks.
 	MaxStraightRun = 6
@@ -446,31 +447,39 @@ func (x threadIndex) holder(k conversationKey, now time.Time) (party string, fou
 	return last.party, true
 }
 
-// straightRun is how many deliveries of conversation k in a row, up to this one, went
-// straight to a session and stayed with it, since its owner last decided a reply in it or the
-// chief last had one of them.
-func (x threadIndex) straightRun(k conversationKey) int {
-	n := 0
+// straightRun is how many deliveries of the (proven) sender in a row, before this one, went
+// straight to session party and stayed with it, since its owner last decided a reply of that
+// session's to them or the chief last had one of them. What went straight to another session
+// is that one's.
+func (x threadIndex) straightRun(sender, party string) int {
 	var decided time.Time
 	for _, a := range x.acts {
-		if a.DecidedAt != nil && a.DecidedAt.After(decided) && slices.Contains(x.keys[a.MessageID], k) {
+		if a.DecidedAt == nil || a.Party != party || !a.DecidedAt.After(decided) {
+			continue
+		}
+		if slices.ContainsFunc(x.before, func(d ThreadDelivery) bool { return d.ID == a.MessageID && d.Verified && d.Sender == sender }) {
 			decided = *a.DecidedAt
 		}
 	}
+	n := 0
 	for _, d := range slices.Backward(x.before) {
-		if !slices.Contains(x.keys[d.ID], k) {
+		if d.Sender != sender || !d.Verified || len(x.keys[d.ID]) == 0 {
 			continue
 		}
-		straight, ended := false, false
+		to := ""
 		for _, a := range x.acts { // oldest first
 			if a.MessageID == d.ID && a.Route {
-				straight, ended = straight || a.ByConversation, a.Ended
+				if to = ""; a.ByConversation && !a.Ended {
+					to = a.Party
+				}
 			}
 		}
-		if !straight || ended || !d.At.After(decided) {
+		if to == "" || !d.At.After(decided) {
 			break
 		}
-		n++
+		if to == party {
+			n++
+		}
 	}
 	return n
 }
@@ -595,9 +604,6 @@ func (x threadIndex) place(this ThreadDelivery, ours map[string]string, now time
 	parties := map[string]bool{}
 	how = PlacedByReply
 	for _, g := range groups {
-		if x.straightRun(g.key) >= MaxStraightRun {
-			return "", "", UnplacedUnwatched
-		}
 		// Its newest message decides. One that replies to none of ours is of the
 		// conversation the newest reply before it, and what came before, agree on.
 		replied, last := "", false
@@ -643,6 +649,8 @@ func (x threadIndex) place(this ThreadDelivery, ours map[string]string, now time
 	}
 	for party := range parties {
 		switch {
+		case partySession(party) && x.straightRun(this.Sender, party) >= MaxStraightRun:
+			return "", "", UnplacedUnwatched
 		case partySession(party):
 			return party, how, ""
 		case party != PartyChief:

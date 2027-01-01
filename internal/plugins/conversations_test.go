@@ -2,6 +2,7 @@ package plugins
 
 import (
 	"encoding/json"
+	"fmt"
 	"strconv"
 	"strings"
 	"testing"
@@ -206,7 +207,8 @@ func TestPlaceByConversation(t *testing.T) {
 
 // TestSomebodyLooksAtAConversationNowAndThen: six messages in a row go straight; the next is
 // the chief's, unless the owner decided a reply or the chief had one of them meanwhile. The
-// count is each conversation's own.
+// count is of one sender and one session (REGRESSION: red before, when each mark had a count
+// of its own, and a sender who writes another mark each time was never looked at).
 func TestSomebodyLooksAtAConversationNowAndThen(t *testing.T) {
 	run := func(n int, change func(*ConversationThread)) Placement {
 		th := ConversationThread{This: conDelivery(99, 0, theirMsg("last", theirs1, ""))}
@@ -241,9 +243,20 @@ func TestSomebodyLooksAtAConversationNowAndThen(t *testing.T) {
 		{"the third came back to the chief", 7, func(th *ConversationThread) {
 			th.Acts[2].Ended, th.Acts[2].Took = true, false
 		}, true},
-		{"another conversation's six", 6, func(th *ConversationThread) {
+		{"another mark each time, all replies to one message", 6, func(th *ConversationThread) {
+			th.Earlier[0].Refs = append([]MessageRef{ourMsg("o1", conX, "")}, th.Earlier[0].Refs...)
+			for i := range th.Earlier {
+				r := &th.Earlier[i].Refs[len(th.Earlier[i].Refs)-1]
+				r.AgentCode, r.ReplyTo = fmt.Sprintf("%016x", 0xa10+i), "o1"
+			}
 			th.This.Refs = []MessageRef{theirMsg("last", "", "o1")}
+		}, false},
+		{"another sender's six", 6, func(th *ConversationThread) {
 			th.Earlier[0].Refs = append(th.Earlier[0].Refs, ourMsg("o1", conX, ""))
+			for i := range th.Earlier {
+				th.Earlier[i].Sender = "Somebody Else <else@example.test>"
+			}
+			th.This.Refs = []MessageRef{theirMsg("last", "", "o1")}
 		}, true},
 	} {
 		p := run(c.n, c.change)
