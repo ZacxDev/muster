@@ -156,10 +156,11 @@ func TestAFailedAsksReadIsNotAnEmptyQueue(t *testing.T) {
 // builds for the tabs the requesting sidebar drew (ui.NavTabsParam), not for
 // the tabs the server would draw now. This server serves the queue and keeps
 // no officers, so its own set is Agents and Asks: a request naming only
-// Agents (a sidebar drawn with one list) gets no out-of-band part; one naming
-// Agents, Officers and Asks (drawn while an officer was visible) gets the
-// Officers list — saying none is left — and both counts; and one naming
-// nothing takes the server's own set (the Agents count only).
+// Agents (a sidebar drawn with one list) gets no out-of-band part; one with an
+// Officers section (drawn while an officer was visible) gets its list — saying
+// none is left — its head and the Agents count; an old document's, with an
+// Officers TAB, that list and both tabs' counts; and one naming nothing takes
+// the server's own set (the Agents count only).
 func TestTheListPartialBuildsForTheTabsItsRequestNames(t *testing.T) {
 	s := New(nil, AuthConfig{UIPassword: testUIPassword, HookToken: testHookToken}, log.New(io.Discard, "", 0))
 	s.UseExtensions(Extensions{Agents: mirrorAgents{}, Attention: emptyAttention{}})
@@ -181,6 +182,7 @@ func TestTheListPartialBuildsForTheTabsItsRequestNames(t *testing.T) {
 	}{
 		{"?" + ui.NavTabsParam + "=agents", nil},
 		{"?" + ui.NavTabsParam + "=agents,officers,asks", []string{"sidebar-tab-count-agents", ui.NavOfficersListID, "sidebar-tab-count-officers"}},
+		{"?" + ui.NavTabsParam + "=agents,asks,officers-section", []string{"sidebar-tab-count-agents", ui.NavOfficersListID, "sidebar-officers-count", "sidebar-officers-need"}},
 		{"", []string{"sidebar-tab-count-agents"}},
 	} {
 		if got := oob(c.query); !slices.Equal(got, c.want) {

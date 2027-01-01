@@ -169,7 +169,7 @@ func TestTheRelativeScriptRedrawsATimeToCome(t *testing.T) {
 	}
 }
 
-// TestTheOfficersBadgeSumsTheRows (round 1's 🟡2): the Officers tab's count
+// TestTheOfficersBadgeSumsTheRows (round 1's 🟡2): the Officers head's count
 // is the sum of the rows' "needs you" markers — 3 + 1 (an instance waiting)
 // + 0 — never the number of officers marked.
 func TestTheOfficersBadgeSumsTheRows(t *testing.T) {

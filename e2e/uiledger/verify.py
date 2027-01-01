@@ -99,10 +99,10 @@ VIEWS = [
     ('mirror-view', '/mirror/view', 'Rendered session view', 'P + fake host'),
     ('mirror-terminal', '/mirror/terminal', 'Mirror terminal', 'P + fake host'),
     ('sb-dt-agents', '(shell)', 'Sidebar rail, Agents tab', 'P, desktop'),
-    ('sb-dt-officers', '(shell)', 'Sidebar rail, Officers tab', 'P, desktop'),
+    ('sb-dt-pages', '(shell)', 'Sidebar rail, Pages tab', 'P, desktop'),
     ('sb-dt-asks', '(shell)', 'Sidebar rail, Asks tab', 'P, desktop'),
     ('sb-mobile-drawer-open', '(shell)', 'Mobile drawer open (Agents)', 'P, mobile'),
-    ('sb-mobile-drawer-officers', '(shell)', 'Mobile drawer, Officers tab', 'P, mobile'),
+    ('sb-mobile-drawer-pages', '(shell)', 'Mobile drawer, Pages tab', 'P, mobile'),
     ('sb-mobile-drawer-asks', '(shell)', 'Mobile drawer, Asks tab', 'P, mobile'),
     ('sb-mobile-drawer-closed', '(shell)', 'Mobile drawer closed', 'P, mobile'),
 ]

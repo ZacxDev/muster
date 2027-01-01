@@ -2,9 +2,16 @@
 
 Which muster a server runs is shown at the foot of the sidebar's **More**, for
 everyone signed in: "muster 0.413.0", linking to that release's notes. When a
-newer release is out, More says **Update available** with a link to what's
-new, and a dot on **More** shows it while More is shut. An admin also gets
-**Update with an agent**.
+newer release is out, More says how far behind this server is (**7 versions
+behind**) with a link to what's new, and a dot on **More** shows it while More
+is shut. From 10 versions behind, the line and the dot turn into a warning,
+with a warning icon. The count is read from the two version numbers; when they
+do not give one (only a patch differs, say), More says **Update available**.
+An admin also gets **Update with an agent**.
+
+**Up to date** is shown only when a check succeeded in the last day and found
+nothing newer. With the check off, or before its first answer, More shows the
+version alone.
 
 ## The update check
 

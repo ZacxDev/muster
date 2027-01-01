@@ -258,3 +258,31 @@ func TestNotesURLNamesTheReleasesTag(t *testing.T) {
 		t.Errorf("NotesURL(dev) = %q; want empty", got)
 	}
 }
+
+// TestBehindCountsOnlyWhatTheNumbersSay: the count is the difference of N in
+// 0.N.0; anything the two numbers do not settle is no count, never a guess.
+func TestBehindCountsOnlyWhatTheNumbersSay(t *testing.T) {
+	for _, c := range []struct {
+		have, latest string
+		n            int
+		ok           bool
+	}{
+		{"0.413.0", "0.414.0", 1, true},
+		{"0.413.0", "v0.420.0", 7, true},
+		{"0.413.2", "0.414.0", 1, true},
+		{"0.9.0", "0.10.0", 1, true},
+		{"0.413.0", "0.413.0", 0, false}, // the same
+		{"0.414.0", "0.413.0", 0, false}, // older
+		{"0.413.0", "0.413.1", 0, false}, // only a patch differs
+		{"0.413.0", "0.415.3", 0, false}, // patches between, uncounted
+		{"0.413.0", "1.0.0", 0, false},   // another major
+		{"1.2.0", "1.4.0", 0, false},     // the rule is 0.N.0's
+		{"dev", "0.414.0", 0, false},
+		{"0.414.0-rc.1", "0.415.0", 0, false},
+		{"0.413.0", "", 0, false},
+	} {
+		if n, ok := Behind(c.have, c.latest); n != c.n || ok != c.ok {
+			t.Errorf("Behind(%q, %q) = %d, %v; want %d, %v", c.have, c.latest, n, ok, c.n, c.ok)
+		}
+	}
+}

@@ -248,14 +248,14 @@ func TestNoOfficerStoreNoRoster(t *testing.T) {
 	}
 }
 
-// TestTheOfficersTabIsDrawnExactlyWhenTheRosterHasRows: for every viewer the
-// in-memory check that draws the sidebar's Officers tab (navOfficersVisible,
-// ui.Features.OfficerRows) says yes exactly when the roster the tab lists has
-// a row — over viewers who see their own officers (1), only a team's (a
+// TestTheOfficersSectionIsDrawnExactlyWhenTheRosterHasRows: for every viewer the
+// in-memory check that draws the sidebar's Officers section (navOfficersVisible,
+// ui.Features.OfficerRows and OfficerCount) counts exactly the rows of the
+// roster the section lists — over viewers who see their own officers (1), only a team's (a
 // member of navTeam who owns none), only another user's own (77), and none at
 // all (42). With the officer store off it is no for everyone, as the roster
 // is empty then too (TestNoOfficerStoreNoRoster).
-func TestTheOfficersTabIsDrawnExactlyWhenTheRosterHasRows(t *testing.T) {
+func TestTheOfficersSectionIsDrawnExactlyWhenTheRosterHasRows(t *testing.T) {
 	s := navRosterServer(t, 2)
 	s.officerStore = &builtin.Store{} // officersOn: never read by either side here
 	viewer := func(uid int64, team bool) context.Context {
@@ -281,12 +281,12 @@ func TestTheOfficersTabIsDrawnExactlyWhenTheRosterHasRows(t *testing.T) {
 	} {
 		rows := len(s.navOfficerRoster(c.ctx, &navCountingReads{}))
 		got := s.navOfficersVisible(c.ctx)
-		if got != c.want || got != (rows > 0) {
-			t.Errorf("%s: the tab is drawn = %v, the roster has %d rows (want drawn = %v)", c.name, got, rows, c.want)
+		if got > 0 != c.want || got != rows {
+			t.Errorf("%s: the section counts %d, the roster has %d rows (want drawn = %v)", c.name, got, rows, c.want)
 		}
 	}
 	s.officerStore = nil
-	if s.navOfficersVisible(viewer(1, false)) {
-		t.Error("the Officers tab is drawn with the officer store off")
+	if s.navOfficersVisible(viewer(1, false)) != 0 {
+		t.Error("the Officers section is drawn with the officer store off")
 	}
 }

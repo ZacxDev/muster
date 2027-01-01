@@ -12,7 +12,7 @@ import (
 
 // ---------------------------------------------------------------------------
 // AN OFFICER'S STATE, ONE RULE FOR EVERY SURFACE: the sidebar's row and its
-// Officers tab badge (nav_officers.go), the Officers list (officers_pages.go)
+// Officers section (nav_officers.go), the Officers list (officers_pages.go)
 // and an officer's own page all say paused, trial run, stuck and "N need
 // you" through officerStateOf, over the same reads — so no two of them can
 // disagree about one officer.
