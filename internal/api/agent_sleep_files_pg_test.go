@@ -893,8 +893,17 @@ func TestTheFirstOfTwoChatsDoesNotLeaveTheOthersFiles(t *testing.T) {
 	f.sayIn(t, a, one, "one")
 	f.sayIn(t, a, two, "two")
 	f.exec(t, `UPDATE agent_wake_queue SET claimed_at=now()+interval '1 day' WHERE session_id=$1`, two.ID) // not yet
+	// Not f.wake: it waits on the group its passes add to, and the first turn
+	// above runs passes of its own meanwhile.
+	busy := func(k *keyedWork) int {
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		return len(k.busy)
+	}
 	for range 5 {
-		f.wake()
+		f.exec(t, `UPDATE agent_wake_queue SET claimed_at=claimed_at-interval '10 minutes' WHERE owner_id=$1 AND state='waiting'`, f.owner)
+		f.srv.AgentWakePass(f.sys)
+		eventuallyAPI(t, "the pass and its deliveries to end", func() bool { return busy(&f.srv.wakeWork) == 0 && delivering() == 0 })
 	}
 	if got := f.pod.sent(a.ID); len(got) != 2 || turns.Load() != 3 || r.read("tmp/f") != "mine" {
 		t.Errorf("answered %q in %d turns, and the file is %q%s", got, turns.Load(), r.read("tmp/f"), f.log.about(a))
