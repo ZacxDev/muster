@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process';
 import type { Browser, BrowserContext, Page } from '@playwright/test';
 import { test, expect } from '../lib/fixtures';
 import { signIn } from '../lib/signin';
+import { openSidebarTab } from '../lib/nav';
 import { dsn, pageMenuConnectPort, pageMenuPort, repoRoot, versionA } from '../lib/env';
 import { startServer, Running } from '../lib/server';
 
@@ -135,7 +136,7 @@ for (const s of sizes) {
     try {
       await tap(page, s);
       await shown(page);
-      await nav(page).locator('#sidebar summary').filter({ hasText: 'More' }).click();
+      await openSidebarTab(nav(page), 'pages');
       await Promise.all([page.waitForURL(origin + '/pages'), nav(page).locator('#sidebar-pages').click()]);
       await expect(page.locator('[data-testid="pages-page"]')).toBeVisible();
 

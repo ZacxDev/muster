@@ -540,6 +540,11 @@ type Server struct {
 	// appPushLimit is the owner's own budget for the `app` event
 	// (appOwnerBurst, push_routes.go): knocks never spend pushLimit.
 	appPushLimit ownerRateLimit
+	// phoneSummaries keeps each owner's last computed phone summary
+	// (phone_summary.go); phoneSignals says when their phones are told that it
+	// changed (phone_signal.go).
+	phoneSummaries phoneSummaries
+	phoneSignals   phoneSignals
 	// notifySenders is the per-SENDER cap on the notifications an agent or a
 	// session sends its owner itself — notify_owner and page_update's push
 	// (notify_owner.go), each its own bucket per sender.
@@ -1154,6 +1159,8 @@ func (s *Server) registerAll(mux Mux) {
 	mux.HandleFunc("GET "+ui.NavFramePath, s.requireSession(s.handleNavFrame))
 	// The sidebar's Asks tab (nav_asks.go): read once the tab is shown.
 	mux.HandleFunc("GET "+ui.NavAsksPath, s.requireSession(s.handleNavAsks))
+	// Its Pages tab (nav_pages.go): the same.
+	mux.HandleFunc("GET "+ui.NavPagesTabPath, s.requireSession(s.handleNavPages))
 	// A session view's Preview button (plugin_chip.go), which its slot polls.
 	mux.HandleFunc("GET "+ui.PreviewButtonPath, s.requireSession(s.handlePreviewButton))
 	// Its panel's Pages tab: the window's session's pages.
@@ -1382,15 +1389,16 @@ func (s *Server) shellFeatures(ctx context.Context) ui.Features {
 	// ONE predicate for "an admin" (authz.IsAdmin): the Admin link adds the
 	// admin pages' store to it; setup details (Features.Setup) take it alone.
 	setup := authz.IsAdmin(ctx)
+	officers := s.navOfficersVisible(ctx)
 	// Connectors and Push also read the feature registry: it can
 	// only take a control away (featureOff), never draw one over nothing.
 	f := ui.Features{Connectors: s.ext.Connectors != nil && !s.featureOff(features.Connectors),
 		Admin: setup && s.adminPagesServed(), Setup: setup, Push: s.pushServed() && !s.featureOff(features.Push),
 		Attention: s.ext.Attention != nil, Pages: s.pagesOn(), Officers: s.officersOn(),
-		// The sidebar's Officers tab (internal/ui nav_tabs.go): drawn only
-		// when the viewer can see an officer — in memory, no read.
-		OfficerRows: s.navOfficersVisible(ctx),
-		SnapUser:    p.UserID, SnapBuild: s.version(), Brand: s.uiBrand(ctx), FleetDigest: s.ext.FleetDigest,
+		// The sidebar's Officers section (internal/ui nav_officers.go): drawn
+		// only when the viewer can see an officer — in memory, no read.
+		OfficerRows: officers > 0, OfficerCount: officers,
+		SnapUser: p.UserID, SnapBuild: s.version(), Brand: s.uiBrand(ctx), FleetDigest: s.ext.FleetDigest,
 		// The Work report link (fleet_report_read.go): its history is focus's.
 		FleetReport: s.ext.Focus != nil,
 		// The app tabs (plugin_app.go): read only while plugins are on and
@@ -1946,6 +1954,13 @@ func (s *Server) publish(ev sse.Event) {
 	}
 	if s.bus != nil {
 		s.bus.Broadcast(ev)
+	}
+	// 🔴 AND THE ONE PLACE A PHONE'S SUMMARY LEARNS IT IS OLD (phone_signal.go):
+	// what redraws an open page's Asks list, agents or unread mark is what can
+	// change the summary, so a new writer that tells the pages tells the phones.
+	switch ev.Name {
+	case EventAttentionChanged, EventAgentChanged, EventChatReply:
+		s.phoneChanged(ev.OwnerID)
 	}
 	s.mirrorToRouter(ev.OwnerID, ev.Name, ev.Data)
 }

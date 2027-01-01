@@ -448,6 +448,62 @@ func TestAnAnswerThatCouldNotBeSentIsPutBeforeTheChief(t *testing.T) {
 	}
 }
 
+// TestAReturnedMessageThatNamesSeveralSessionsSaysWhyItCameBack (REGRESSION: red before, when
+// the list of the sessions it names took the place of all that): the message names a
+// repository three open sessions are on. The chief's turn still says that it was with one of
+// them, and what came of it, and offers the sessions it names.
+func TestAReturnedMessageThatNamesSeveralSessionsSaysWhyItCameBack(t *testing.T) {
+	const why, answer, reason = "the channel is closed to you", "The paint is dry since Monday.", "This is about another room."
+	for name, c := range map[string]struct {
+		end  func(t *testing.T, f *judgeFixture, id int64)
+		want []string
+	}{
+		"its answer could not be sent": {func(t *testing.T, f *judgeFixture, id int64) {
+			for _, text := range []string{"First.", "Second.", answer} {
+				r := f.messageRoutes(t, id)[0]
+				f.pasteSent(t, r)
+				if out, isErr := f.reply(t, routeSID, map[string]any{"route_id": r.RouteID, "body": text}); isErr {
+					t.Fatalf("route_reply: %s", out)
+				}
+				f.refuse(t, id, why)
+			}
+		}, []string{"| the plugin said: " + why, "| the answer it did not send, which your user had approved: " + answer, "\n| mirror:" + routeSID}},
+		"its session handed it back": {func(t *testing.T, f *judgeFixture, id int64) {
+			r := f.messageRoutes(t, id)[0]
+			f.pasteSent(t, r)
+			if out, isErr := f.reply(t, routeSID, map[string]any{"route_id": r.RouteID, "body": reason, "decline": true}); isErr {
+				t.Fatalf("route_reply: %s", out)
+			}
+			f.sweep(t)
+			f.srv.WaitForPluginDeliveries()
+		}, []string{"| it came back with: " + reason}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newMessageJudgeFixture(t, true)
+			f.mirror.set(func(m *routeMirror) {
+				m.otherSession, m.thirdSession = triSID2, msgSpare
+				m.origins = map[string]string{"@4": triRepo, "@5": triRepo, "@6": triRepo}
+			})
+			f.say(t, "Here is the plan.", f.settle, ours("o1", routeSID, ""))
+			id, _ := f.sayStraight(t, routeSID, "Any news on "+triRepo+"?", theirs("m1", conTheirs, "o1"))
+			c.end(t, f, id)
+			if n := f.turnsAbout(id); n != 1 {
+				t.Fatalf("%d chief turn(s) about it, want one; routes %+v", n, f.messageRoutes(t, id))
+			}
+			turn := f.lastTurn()
+			for _, want := range append(c.want, "Any news on "+triRepo+"?", "This message was with mirror:"+routeSID+", and it came back: ",
+				"not in one: mirror:"+triSID2, "not in one: mirror:"+msgSpare) {
+				if !strings.Contains(turn, want) {
+					t.Errorf("the turn lacks %q", want)
+				}
+			}
+			if t.Failed() {
+				t.Log(turn)
+			}
+		})
+	}
+}
+
 // TestAMessageThatNeedsNoAnswerIsEndedByItsSession (REGRESSION: red before, when "thanks"
 // timed out, cost a chief turn and ended the conversation): the session says so and why, the
 // message is settled with that, nothing is sent, and the session keeps the conversation. It

@@ -16,8 +16,9 @@ import (
 //
 //   - the sidebar draws its More section from it (sidebarIn, navPageLink),
 //     (byte for byte the hand-written links it replaced, proven once by
-//     goldens in the change that made it) — and the Asks tab's "All asks"
-//     link from its Asks entry (navAsksPage, nav_tabs.go);
+//     goldens in the change that made it) — and the Asks and Pages tabs'
+//     "All asks" and "All pages" links from those entries (navAllLink,
+//     nav_tabs.go);
 //   - the command palette searches it (paletteBox, palettePagesTemplate): its
 //     label, its route's words and its own words. The two read the same set
 //     in the same order (TestThePaletteSearchesExactlyTheSidebarsPages).
@@ -32,15 +33,16 @@ type navPageKind int
 const (
 	// navTab is a musterTabs tab (sidebarTab: the shell's router owns it).
 	navTab navPageKind = iota
-	// navLink is a standalone page's link (Pages, Officers).
+	// navLink is a standalone page's link (Officers, the Work report).
 	navLink
 	// navApp is one of the owner's app tabs (app_page.go).
 	navApp
 	// navPref is an account link, in the prefs block after the install button.
 	navPref
-	// navAsks is the Asks page: NOT in More — its link is the Asks tab's
-	// "All asks" (nav_tabs.go navAllAsks), drawn from this same entry.
-	navAsks
+	// navTabFoot is a page with a sidebar tab of its own (Asks, Pages): NOT in
+	// More — its link is at that tab's foot, "All asks" or "All pages"
+	// (nav_tabs.go navAllLink), drawn from this same entry.
+	navTabFoot
 )
 
 // navPage is one page of the app in the nav.
@@ -72,10 +74,11 @@ func navPages(feat Features) []navPage {
 	// whose "All asks" link is this entry and whose count is on the tab. The
 	// palette still finds the page by this entry, as before.
 	if feat.Attention {
-		out = append(out, navPage{Entry: NavAttention, ID: "sidebar-attention", Href: "/asks", Label: "Asks", Icon: "🔔", Words: "attention questions answers drafts", Kind: navAsks})
+		out = append(out, navPage{Entry: NavAttention, ID: "sidebar-attention", Href: "/asks", Label: "Asks", Icon: "🔔", Words: "attention questions answers drafts", Kind: navTabFoot})
 	}
+	// Pages: as Asks, a tab of the sidebar, whose "All pages" is this entry.
 	if feat.Pages {
-		out = append(out, navPage{Entry: NavPages, ID: "sidebar-pages", Href: PagesPath, Label: "Pages", Icon: "📄", Words: "docs documents shared links", Kind: navLink})
+		out = append(out, navPage{Entry: NavPages, ID: "sidebar-pages", Href: PagesPath, Label: "Pages", Icon: "📄", Words: "docs documents shared links", Kind: navTabFoot})
 	}
 	if feat.Officers {
 		out = append(out, navPage{Entry: NavOfficers, ID: "sidebar-officers", Href: OfficersPath, Label: "Officers", Icon: "🎖️", Words: "schedules", Kind: navLink})

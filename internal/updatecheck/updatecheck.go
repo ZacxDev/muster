@@ -113,6 +113,24 @@ func Newer(current, latest string) bool {
 	return ok && l.Compare(c) > 0
 }
 
+// Behind is how many releases current is behind latest, and whether the two
+// numbers say. Releases are 0.N.0 with N rising by one, so it is the
+// difference of their N. ok is false when that would be a guess: either is
+// not a release number (a "dev" build), latest is not newer, either is past
+// major 0, or latest is a patch release (how many patches came between is not
+// in the numbers).
+func Behind(current, latest string) (n int, ok bool) {
+	if !Newer(current, latest) {
+		return 0, false
+	}
+	c, _ := Parse(current)
+	l, _ := Parse(latest)
+	if c.Major != 0 || l.Major != 0 || l.Patch != 0 {
+		return 0, false
+	}
+	return l.Minor - c.Minor, true
+}
+
 // tagPathRE is the path GitHub's latest-release redirect points at.
 var tagPathRE = regexp.MustCompile(`^/[^/]+/[^/]+/releases/tag/([^/]+)$`)
 

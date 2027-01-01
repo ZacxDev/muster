@@ -134,6 +134,65 @@ func TestAnOlderServerHoldsAStraightRoutesAnswer(t *testing.T) {
 	}
 }
 
+// TestAReplyLetOutUnreadIsNobodysDecision (REGRESSION: red before, when every approval counted
+// as the owner's): an allowlisted sender's answer is approved by the server itself, so it does
+// not restart the count of messages that went past everybody. The owner's own approval does.
+func TestAReplyLetOutUnreadIsNobodysDecision(t *testing.T) {
+	w := newDraftWorld(t)
+	ctx := session(2)
+	say := func(ext string) Message {
+		t.Helper()
+		in := msg(ext)
+		in.Thread, in.Messages = "room-1", MessageRefs{{ExternalID: ext}}
+		m, _, err := w.s.Submit(plugin(2), w.p.ID, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	for name, unread := range map[string]bool{"let out unread": true, "approved by the owner": false} {
+		ext := strings.ReplaceAll(name, " ", "-")
+		m := say(ext)
+		if ok, err := w.s.BeginDelivery(ctx, m.ID, w.chief.ID); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+		if ok, err := w.s.RecordDelivery(ctx, m.ID, w.chief.ID, StatusDelivered); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+		r, err := w.s.CreateRouteFrom(ctx, w.chief.ID, 2, m.ID, target, time.Hour, RouteOrigin{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := w.s.AnswerRoute(ctx, r.RouteID, "Noon."); err != nil {
+			t.Fatal(err)
+		}
+		_, d, err := w.s.RelayRoute(ctx, r.RouteID, w.chief.Name, unread)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !unread {
+			w.approve(t, d)
+		}
+		th, err := w.s.ConversationThread(ctx, say(ext+"-next"), time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, a := range th.Acts {
+			if a.MessageID != m.ID || a.Route {
+				continue
+			}
+			found = true
+			if decided := a.DecidedAt != nil; decided == unread {
+				t.Errorf("%s: the owner decided it: %v", name, decided)
+			}
+		}
+		if !found {
+			t.Errorf("CONTROL: %s: the reply is not among %+v", name, th.Acts)
+		}
+	}
+}
+
 // TestAReplysCheckAndClaimNameWhatItAnswersAndWhoWroteIt: both listings of a reply carry the
 // newest message of theirs in the delivery and the writer's mark, so that a plugin can check
 // the very text it will send.

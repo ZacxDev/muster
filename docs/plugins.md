@@ -4936,7 +4936,7 @@ wrote it and what it replies to do. A plugin that knows that says so with each d
 | `agent_code` | the mark of the agent that wrote it, or `null` |
 | `via_code` | the mark of the one it was sent through, or `null`. Read by nothing, and not kept |
 
-At most 200 entries. Unlike any other field, a list that breaks a rule is **not** refused: the
+At most 200 entries and 48 KiB of JSON. Unlike any other field, a list that breaks a rule is **not** refused: the
 whole list is ignored, and the message is served as one that came without it. It counts only
 together with `thread`, the channel. It is stored with the message and never changes. A plugin
 that sends none is served as before.
@@ -5014,7 +5014,9 @@ says so with `route_reply {route_id, body, no_answer: true}`, `body` being why i
 [settled](#a-message-the-chief-does-not-act-on) with that reason, nothing is sent, and no chief
 turn is spent. The conversation stays that session's. It works for any routed message whose
 sender could be answered, whoever routed it, and not for a task, a request, a one-way heads-up
-or a pull-request review. Your chief's chat has a line of it.
+or a pull-request review. The block of a message that went
+[straight](#which-conversation-a-message-belongs-to) says how; for any other, the tool's own
+description does. Your chief's chat has a line of it.
 
 ### A reply on a thread a session started
 

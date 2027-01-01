@@ -614,6 +614,11 @@ var (
 		// person, read as that owner after the hub's nudge named them, through
 		// authz.ViaAttention.
 		"internal/api.(*Server).attentionPrincipal",
+		// The silent signal to an owner's paired phones (phone_signal.go): the
+		// summary computed as each of those phones reads it, its owner on the
+		// device door (ViaDevice, which carries their teams). The owner is the
+		// person whose change it is, whose own live phones were just listed.
+		"internal/api.(*Server).phonePrincipal",
 		// A session share link's own checks (internal/api session_share.go):
 		// every live link of an owner checked against their hosts on the
 		// hub's change nudge, as the link door's principal — the owner as a

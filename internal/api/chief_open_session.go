@@ -47,7 +47,9 @@ func (s *Server) markSessionViewed(ctx context.Context, sid int64) {
 	}
 	if err != nil {
 		s.logger.Printf("agents: mark session %d viewed: %v", sid, err)
+		return
 	}
+	s.phoneChanged(requestOwner(ctx)) // no event says a chat was read
 }
 
 // chiefOpenSession is the chat the chief a opens on when nothing names one:

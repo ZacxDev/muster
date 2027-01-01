@@ -100,6 +100,9 @@ type fleetSubject struct {
 	// inFlight: a message is queued to it (read only where it decides a
 	// group).
 	inFlight bool
+	// statusSince is when a mirrored window's host says its present status
+	// began (mirror.AgentState.Since); zero for unknown and for an agent.
+	statusSince time.Time
 	// activeAt is its last activity, what active_within_hours reads (zero:
 	// unknown): a mirrored window's, or an agent's later of its start and its
 	// focus's last write. fleet_list pages in its order (chief_paging.go).
@@ -114,6 +117,26 @@ type fleetReadResult struct {
 	subjects []fleetSubject
 	// stateOn: the open episodes were read, so every state is known.
 	stateOn bool
+	// prsAsked: pull requests' states were asked of GitHub for this owner, so a
+	// stall can be told from a finished session (fleet.GroupOf); prsErr is why
+	// that could not be settled here (the stored pull requests, or the queued
+	// messages), nil for none. A state GitHub did not give is neither: the
+	// session is then not Done, by the group rule.
+	prsAsked bool
+	prsErr   error
+}
+
+// fleetReadOpts is what one read of the fleet costs beyond the sessions.
+type fleetReadOpts struct {
+	// states: the owner's own sessions only, each with its open stop and fleet
+	// state. Off, the rows are fleet_list's as they were before the digest.
+	states bool
+	// prs: their pull requests, GitHub's state for each, and whether a message
+	// is queued where that decides Done.
+	prs bool
+	// deciding: of those, only what decides a group — the latest pull request
+	// of each STALLED session — within the shorter phonePRReadsDeadline.
+	deciding bool
 }
 
 // errFleetAgents: the agent list could not be read.
@@ -122,8 +145,15 @@ type errFleetAgents struct{ err error }
 func (e errFleetAgents) Error() string { return "could not list agents: " + e.err.Error() }
 
 // readFleet is the fleet as ctx's principal sees it, filtered by f (fleet_list's
-// active_within_hours; the zero filter keeps every session).
+// active_within_hours; the zero filter keeps every session), with states and
+// pull requests when the digest is on.
 func (s *Server) readFleet(ctx context.Context, f fleetListFilter) (fleetReadResult, error) {
+	return s.readFleetWith(ctx, f, fleetReadOpts{states: s.ext.FleetDigest, prs: s.ext.FleetDigest})
+}
+
+// readFleetWith is THE read: readFleet's, and the phone's summary's
+// (phone_summary.go), which asks for less of it.
+func (s *Server) readFleetWith(ctx context.Context, f fleetListFilter, o fleetReadOpts) (fleetReadResult, error) {
 	owner := requestOwner(ctx)
 	fi, now := s.focusIndex(ctx), s.now()
 	var out fleetReadResult
@@ -141,7 +171,7 @@ func (s *Server) readFleet(ctx context.Context, f fleetListFilter) (fleetReadRes
 		// agents (team sharing), which are the team's chief's to orchestrate.
 		// With the digest off (MUSTER_FLEET_DIGEST unset) fleet_list is
 		// exactly as it was before it, every listed agent included.
-		if s.ext.FleetDigest {
+		if o.states {
 			list = ownedBy(list, owner)
 		}
 		for _, a := range list {
@@ -187,16 +217,23 @@ func (s *Server) readFleet(ctx context.Context, f fleetListFilter) (fleetReadRes
 		if !tasks.SetAt.IsZero() {
 			r.TaskSetAt = tasks.SetAt.UTC().Format(time.RFC3339)
 		}
-		out.subjects = append(out.subjects, fleetSubject{kind: chiefnudge.KindMirror, key: e.SessionKey(), view: e, row: r,
-			waitingNow: st.Status == mirror.StatusWaiting, activeAt: e.ActiveAt()})
+		sess := fleetSubject{kind: chiefnudge.KindMirror, key: e.SessionKey(), view: e, row: r,
+			waitingNow: st.Status == mirror.StatusWaiting, activeAt: e.ActiveAt()}
+		if st.Since > 0 {
+			sess.statusSince = time.UnixMilli(st.Since)
+		}
+		out.subjects = append(out.subjects, sess)
 	}
 	// 🔴 OFF (MUSTER_FLEET_DIGEST unset), THE ROWS ARE fleet_list's AS THEY
 	// WERE: no episode read, no pull-request read, no GitHub call.
-	if !s.ext.FleetDigest {
+	if !o.states {
 		return out, nil
 	}
 	out.stateOn = s.attachFleetEpisodes(ctx, out.subjects)
-	s.attachFleetPRs(ctx, out.subjects)
+	if !o.prs {
+		return out, nil
+	}
+	out.prsAsked, out.prsErr = s.attachFleetPRs(ctx, out.subjects, o.deciding)
 	// The repository rule again, now with each mirrored session's pull
 	// requests: where they land outweighs the checkout its window sits in.
 	for i := range out.subjects {
@@ -204,7 +241,9 @@ func (s *Server) readFleet(ctx context.Context, f fleetListFilter) (fleetReadRes
 			sub.row.Repository = focus.RepoOf(sub.view.GitHubRepo, sub.view.Repo, sub.prRepos)
 		}
 	}
-	s.attachFleetInFlight(ctx, out.subjects)
+	if err := s.attachFleetInFlight(ctx, out.subjects); err != nil && out.prsErr == nil {
+		out.prsErr = err
+	}
 	return out, nil
 }
 
@@ -215,7 +254,7 @@ func (s *Server) attachFleetEpisodes(ctx context.Context, subs []fleetSubject) b
 	if s.ext.Episodes == nil {
 		return false
 	}
-	open, err := s.ext.Episodes.OpenEpisodes(ctx)
+	open, err := s.openEpisodes(ctx)
 	if err != nil {
 		s.logger.Printf("fleet: open episodes: %v", err)
 		return false
@@ -308,26 +347,34 @@ func (s *Server) sessionPRRepos(ctx context.Context, keys []string) map[string][
 // fleetPRReadsDeadline: the latest pull request of a stalled session first,
 // as it decides the session's group, then every other latest, then the rest.
 // A state not read is unknown.
-func (s *Server) attachFleetPRs(ctx context.Context, subs []fleetSubject) {
+//
+// deciding reads the stalled sessions' alone, and asks GitHub about the latest
+// pull request of each, a closed one's answer kept closedPRTTL: what a reader
+// that asks often needs, and no more. asked is whether this owner's states are
+// asked of GitHub at all; err, that the stored pull requests could not be read.
+func (s *Server) attachFleetPRs(ctx context.Context, subs []fleetSubject, deciding bool) (asked bool, err error) {
 	lister, ok := s.ext.PRSessions.(sessionPRLister)
 	if !ok {
-		return
+		return false, nil
+	}
+	reads := func(sub fleetSubject) bool {
+		return sub.kind == chiefnudge.KindMirror && (!deciding || sub.state == fleet.StateStalled)
 	}
 	var keys []string
 	for _, sub := range subs {
-		if sub.kind == chiefnudge.KindMirror {
+		if reads(sub) {
 			keys = append(keys, sub.key)
 		}
 	}
 	if len(keys) == 0 {
-		return
+		return s.fleetPRReader(ctx) != nil, nil
 	}
 	// One read for both: the repository rule's newest RepoRecentPRs, of
 	// which the row shows (and GitHub is asked about) fleetPRsPerSession.
 	by, err := lister.LatestSessionPRs(ctx, keys, max(fleetPRsPerSession, focus.RepoRecentPRs))
 	if err != nil {
 		s.logger.Printf("fleet: session pull requests: %v", err)
-		return
+		return s.fleetPRReader(ctx) != nil, err
 	}
 	type at struct{ sub, pr int }
 	var first, latest, rest []at
@@ -335,7 +382,7 @@ func (s *Server) attachFleetPRs(ctx context.Context, subs []fleetSubject) {
 	// each listed session's list (an empty one for none), no query of its own.
 	read := map[string][]string{}
 	for i := range subs {
-		if subs[i].kind != chiefnudge.KindMirror {
+		if !reads(subs[i]) {
 			continue
 		}
 		subs[i].prsRead = true
@@ -352,6 +399,7 @@ func (s *Server) attachFleetPRs(ctx context.Context, subs []fleetSubject) {
 			switch {
 			case j == 0 && subs[i].state == fleet.StateStalled:
 				first = append(first, at{i, j})
+			case deciding: // an older one decides nothing
 			case j == 0:
 				latest = append(latest, at{i, j})
 			default:
@@ -369,13 +417,17 @@ func (s *Server) attachFleetPRs(ctx context.Context, subs []fleetSubject) {
 	// state stays unknown.
 	reader := s.fleetPRReader(ctx)
 	if reader == nil {
-		return
+		return false, nil
 	}
-	rctx, cancel := context.WithTimeout(withPRReadBudget(ctx, fleetPRReadsPerCall), fleetPRReadsDeadline)
+	deadline, budget, openTTL, closedTTL := fleetPRReadsDeadline, int32(fleetPRReadsPerCall), fleetPRTTL, fleetPRTTL
+	if deciding {
+		deadline, budget, openTTL, closedTTL = phonePRReadsDeadline, phonePRReadsPerCall, openPRTTL, closedPRTTL
+	}
+	rctx, cancel := context.WithTimeout(withPRReadBudget(ctx, budget), deadline)
 	defer cancel()
 	for _, a := range append(append(first, latest...), rest...) {
 		p := &subs[a.sub].prs[a.pr]
-		st, known, err := s.fleetPRs.read(rctx, reader, prroute.Ref{Repo: p.Repo, PR: p.Number}, s.now(), fleetPRReadTimeout, fleetPRTTL, fleetPRTTL)
+		st, known, err := s.fleetPRs.read(rctx, reader, prroute.Ref{Repo: p.Repo, PR: p.Number}, s.now(), fleetPRReadTimeout, openTTL, closedTTL)
 		if !known {
 			if err != nil && err != errPRReadBudget && rctx.Err() == nil {
 				s.logger.Printf("fleet: read %s#%d: %v; its state is unknown", p.Repo, p.Number, err)
@@ -388,6 +440,7 @@ func (s *Server) attachFleetPRs(ctx context.Context, subs []fleetSubject) {
 		}
 		p.ClosedAt = st.ClosedAt
 	}
+	return true, nil
 }
 
 // fleetPRReader is the GitHub read of pull-request states for ctx's owner:
@@ -420,8 +473,17 @@ func fleetPRState(state string, merged bool) string {
 // attachFleetInFlight reads, for each stalled mirrored session whose latest
 // pull request is merged or closed — the case where it decides Done or not —
 // whether a message is queued to its window (send_queue, queued or sending).
-// A failed read counts as in flight: a session is never Done on a guess.
-func (s *Server) attachFleetInFlight(ctx context.Context, subs []fleetSubject) {
+// A failed read counts as in flight: a session is never Done on a guess; the
+// first is returned too. ONE read for them all where the store has it
+// (openTargetsReader), else one per window.
+func (s *Server) attachFleetInFlight(ctx context.Context, subs []fleetSubject) error {
+	var (
+		open     map[sendqueue.Target]bool
+		openRead bool
+		openErr  error
+		first    error
+	)
+	bulk, _ := s.ext.SendQueue.(openTargetsReader)
 	for i := range subs {
 		sub := &subs[i]
 		if sub.kind != chiefnudge.KindMirror || sub.state != fleet.StateStalled || len(sub.prs) == 0 ||
@@ -431,10 +493,26 @@ func (s *Server) attachFleetInFlight(ctx context.Context, subs []fleetSubject) {
 		if s.ext.SendQueue == nil {
 			continue
 		}
-		items, err := s.ext.SendQueue.List(ctx, sendqueue.Target{Host: sub.view.Host, Session: sub.view.Session, Window: sub.view.Window})
+		target := sendqueue.Target{Host: sub.view.Host, Session: sub.view.Session, Window: sub.view.Window}
+		if bulk != nil {
+			if !openRead {
+				open, openErr = bulk.OpenTargets(ctx)
+				openRead = true
+				if openErr != nil {
+					s.logger.Printf("fleet: queued sends: %v; every finished session counted in flight", openErr)
+					first = openErr
+				}
+			}
+			sub.inFlight = openErr != nil || open[target]
+			continue
+		}
+		items, err := s.ext.SendQueue.List(ctx, target)
 		if err != nil {
 			s.logger.Printf("fleet: queued sends of %s: %v; counted in flight", sub.row.ID, err)
 			sub.inFlight = true
+			if first == nil {
+				first = err
+			}
 			continue
 		}
 		for _, it := range items {
@@ -444,7 +522,16 @@ func (s *Server) attachFleetInFlight(ctx context.Context, subs []fleetSubject) {
 			}
 		}
 	}
+	return first
 }
+
+// openTargetsReader is the send queue's one read of every window with a
+// message open (sendqueue.PGStore.OpenTargets).
+type openTargetsReader interface {
+	OpenTargets(ctx context.Context) (map[sendqueue.Target]bool, error)
+}
+
+var _ openTargetsReader = (*sendqueue.PGStore)(nil)
 
 // chiefOpenCards is the chief's own open ask_owner cards (attention asks
 // with OwnerCard, asked by chief), oldest first: the digest's Needs you asks.

@@ -385,7 +385,8 @@ The web service worker still offers no buttons.
 - **Why signed.** The operator's rule for the phone is one rule: every action
   that changes server state is signed by the step-up key, refusals included
   ([design/android.md](design/android.md#which-actions-are-gated)). A stolen
-  device credential alone can read nothing more and do nothing at all.
+  device credential alone changes nothing on the server; what it can read is
+  [below](#a-paired-phone-reads-a-short-summary-with-its-credential-alone).
 - **Why a challenge.** It is single use, lives two minutes, is bound to the
   action, the ask and the sha256 of the exact answer, and is spent before the
   signature is judged — so a replay, a retry after a refusal, or a signature
@@ -421,6 +422,66 @@ one tap"). One tap, then the phone's step-up prompt, decides it.
 - **A person's requests only.** A team agent's request goes to the team's
   managers without buttons: a manager decides it as the team, on the team's
   page, and a phone acts only as its own owner.
+
+## A paired phone reads a short summary with its credential alone
+
+A home-screen widget must draw without anyone unlocking a key, so the phone
+reads `GET /api/device/state` with its device credential and no signature
+(owner decision).
+
+- 🔴 **What a stolen device credential can read now**, until the phone is
+  removed: how many things wait on you and how many sessions are working,
+  finished or quiet; each session's and agent's **name** and state (at most 30);
+  **the first line of each question** put to you, cut to 140 characters, who
+  asks, **the reason they gave** (at most 280 characters), and the options of a
+  short one; the title of a task that waits for
+  you, and who a draft replies to (at most 10 of all these together); and
+  whether you have a chief and how many of its replies are unread. The links
+  open muster's own pages, and a mirrored session's names its computer and tmux
+  window. As before, it can also read an officer's draft while that draft's
+  card is open, and register an address of its own for this phone's
+  notifications, which carry a question's text.
+- **What it still cannot read:** any chat or transcript, what a session said
+  last before it asked, the command a session
+  waits to run, a reply draft's or a message's text (beyond that open card), a
+  task's body, pages, files or settings. No other route takes the credential.
+- **What it still cannot do:** change anything about your work. Every action is
+  signed by the phone's step-up key, the message to the chief included. The
+  credential alone can only replace or remove its own push registration and
+  unpair itself.
+- **Names and questions, or numbers only, per phone.** The default shows names.
+  **Account → Devices** switches one phone to the counts alone, and only that
+  signed-in page switches it, in either direction: the credential cannot turn
+  the names back on.
+- 🔴 **An answer is offered only when the phone has everything the ask's card
+  shows:** your own open question, one option to pick, with the whole question,
+  the whole reason and every option on the phone. "Proceed?" is another question
+  under "I will drop the customers table next." So a file, a reference, an
+  officer's account or recommendation, the session's last words, or a reason too
+  long to send whole each mean it is opened first. One list in the code says
+  what the card draws and what the phone gets of it, and a test fails when the
+  card gains a part the list does not have. The answer itself is still signed.
+- **The update signal is silent.** A `status` push carries no content, so the
+  push service learns only that something changed
+  ([push.md](push.md#the-silent-update-signal)).
+
+## A paired phone sends a message to the chief with a signed action
+
+`POST /api/device/chief/message` is you typing to your chief, from the phone.
+
+- **Same rule as the asks:** the step-up key signs a challenge bound to the
+  exact text, single use, two minutes. A signature for other words sends
+  nothing.
+- 🔴 **It counts as your own typed message on a fresh sign-in**, so the chief may
+  start an agent on it, as on a line you type in the browser soon after
+  signing in. The browser proves that with a session and a recent sign-in; the
+  phone proves it by unlocking its step-up key for these very words: a
+  fingerprint or face, or the phone's PIN where the operator allows PIN keys
+  (`MUSTER_ANDROID_ALLOW_PIN_KEYS`, off by default).
+  As in the browser, a message that had to wait for a sleeping chief to wake is
+  delivered without that: the chief then asks before it starts an agent.
+- **It answers none of the chief's questions**, as no line typed to the chief
+  does. Each has its own signed answer.
 
 ## The message box must not fail silently, or deliver twice
 

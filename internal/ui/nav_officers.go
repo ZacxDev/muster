@@ -10,17 +10,26 @@ import (
 	. "maragu.dev/gomponents/html"
 )
 
-// THE SIDEBAR'S OFFICERS TAB (operator decisions, officers in the sidebar):
+// THE SIDEBAR'S OFFICERS SECTION (operator decisions, officers in the sidebar):
 //
-//   - 🔴 WHERE IT IS DRAWN: its own tab, Officers, beside Agents and Asks
-//     (nav_tabs.go). This REPLACES the placement decision this file
-//     documented before — an Officers group drawn inside the agent list,
-//     directly below its top rows (the chief and every session waiting on the
-//     operator) and above the rest of the list, which had itself replaced "below
-//     the list and the team groups". The officers are standing staff the
-//     operator checks on: a tab of their own puts them one tap away on a phone,
-//     never under a long list. The tab is drawn only when the viewer can see
-//     an officer (Features.OfficerRows); with none it is not there at all.
+//   - 🔴 WHERE IT IS DRAWN: at the top of the Agents tab, above the agent list
+//     (navOfficersSection). This REPLACES the Officers tab, whose place in the
+//     bar the Pages tab took: officers and agents are both who works for the
+//     operator, and pages had no quick way in. It is drawn only when the viewer
+//     can see an officer (Features.OfficerRows); with none it is not there at
+//     all.
+//   - ITS HEAD is one 44px row: "Officers", their number, what of theirs needs
+//     the viewer, and a link to the Officers page. It opens and shuts the
+//     rows; open by default, the choice kept per browser (navOfficersOpenKey).
+//     Shut, the head still says what needs the viewer, and the Agents tab's
+//     count holds it either way.
+//   - 🔴 IT NEVER TAKES THE PANEL FROM THE AGENTS: its rows scroll in a box of
+//     their own beside the agent list's (never one inside the other), three
+//     and a half rows high at most (five and a half in a tall window, a quarter
+//     of a short one: navOfficersBoxClass), and the whole section at most half
+//     of the panel (when More is open the panel is short).
+//   - WHAT NEEDS THE VIEWER COMES FIRST in that box (navOfficersGroup): the
+//     head must never say "2 need you" over rows that do not show them.
 //   - ONE ROW PER DECLARED OFFICER the viewer can see — their own and their
 //     teams' — awake or asleep. A team's officer is labelled with its team's
 //     name. The roster is internal/api's (navOfficers): cheap in-memory and
@@ -36,21 +45,21 @@ import (
 //     AND ONLY THERE — ONE THAT WAITS ON THE OPERATOR INCLUDED. The earlier
 //     placement lifted a waiting instance into the Agents list's waiting rows
 //     and marked its officer's row "↑ waiting" (or "↓ waiting" for a team's,
-//     drawn below in its team's group). With the officers in a tab of their own
-//     the arrows point at nothing, so that decision is replaced too: the
-//     Agents tab draws no officer instance at all (navOfficerRowStandsIn), the
-//     officer's row is marked waiting (navOfficerWaiting), and the Officers
-//     tab's count says how many officers wait (nav_tabs.go). The tab thus
+//     drawn below in its team's group). With the officers in a place of their own
+//     the arrows point at nothing, so that decision is replaced too: the agent
+//     list draws no officer instance at all (navOfficerRowStandsIn), the
+//     officer's row is marked waiting (navOfficerWaiting), and the section's
+//     head says how much waits. The section thus
 //     always holds exactly one row per officer, and a waiting session is never
 //     drawn twice nor nowhere. Officers are never in Idle or Superseded, and
 //     the chief is never treated as an officer.
 //   - 🔴 A TEAM'S OFFICER FOLLOWS THE SAME RULE, ON PURPOSE. Its instance —
-//     waiting or not — is not in its team's group in the Agents tab; its row
+//     waiting or not — is not in its team's group in the agent list; its row
 //     here (labelled with the team) is marked waiting and counted in the
-//     Officers tab's count, as an own officer's is. One rule for every officer
-//     means the operator looks for an officer in one place whoever owns it,
-//     and the Agents tab's count never counts an officer's wait the Officers
-//     tab also counts (TestATeamOfficersWaitingInstanceIsMarkedInOfficers).
+//     head, as an own officer's is. One rule for every officer means the
+//     operator looks for an officer in one place whoever owns it, and the
+//     Agents tab's count never counts one wait twice
+//     (TestATeamOfficersWaitingInstanceIsMarkedInOfficers).
 //   - Which agent is an officer's instance is internal/api's ONE binding rule
 //     (AgentCardView.Officer), never a name matched here.
 //
@@ -58,11 +67,133 @@ import (
 // as mirrored sessions), so whether one runs is not known from the list: its
 // row says neither running nor asleep (NavOfficer.OnHost) and opens its page.
 
-// NavOfficersGroupID is the Officers tab's rows (navOfficersGroup): the
-// element its <ul> is, inside the tab's list (NavOfficersListID).
+// NavOfficersGroupID is the officers' rows (navOfficersGroup): the element
+// their <ul> is, inside the section's list (NavOfficersListID).
 const NavOfficersGroupID = "sidebar-officers-group"
 
-// NavOfficer is one declared officer's row in the sidebar's Officers tab,
+// NavOfficersListID is the section's list: filled from the page's build or,
+// out of band, by the Agents list's partial (navListsOOB). An old document's
+// Officers tab has it under the same id.
+const NavOfficersListID = "sidebar-officers-list"
+
+// NavOfficersPanelID is the scroll box around that list, which the head opens
+// and shuts. Not "sidebar-officers": that is the Officers link's id
+// (nav_pages.go).
+const NavOfficersPanelID = "sidebar-officers-panel"
+
+// The section, its toggle, its number and its "N need you".
+const (
+	navOfficersSectionID = "sidebar-officers-section"
+	navOfficersToggleID  = "sidebar-officers-toggle"
+	navOfficersCountID   = "sidebar-officers-count"
+	navOfficersNeedID    = "sidebar-officers-need"
+)
+
+// navOfficersOpenKey is where the viewer's open/shut choice is kept: "0" shut,
+// anything else open.
+const navOfficersOpenKey = "muster.nav.officers.open"
+
+// navOfficersSection is the Officers section: its head, and its rows from the
+// page's build (built) or, until the Agents list's next answer brings them,
+// their height kept (navOfficersPending). count is how many officers there are
+// when there is no build to count.
+//
+// A roster that empties while the page is open hides the section (has-[…]: the
+// partial's "No officers" line is in it), as a page drawn then has none.
+func navOfficersSection(built *navLists, count int) g.Node {
+	body, need := navOfficersPending(count), 0
+	if built != nil && built.officers != nil {
+		body, count, need = built.officers, built.officerCount, built.officersWaiting
+	}
+	return g.Group{
+		Div(
+			ID(navOfficersSectionID),
+			Class("flex max-h-[50%] shrink-0 flex-col overflow-hidden border-b border-line px-2 has-[[data-nav-officers-empty]]:hidden"),
+			Div(
+				Class("flex h-11 shrink-0 items-center"),
+				Button(
+					Type("button"),
+					ID(navOfficersToggleID),
+					g.Attr("aria-expanded", "true"),
+					g.Attr("aria-controls", NavOfficersPanelID),
+					Class("press group/off flex h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-3 text-left text-xs font-medium uppercase tracking-wide text-muted transition hover:bg-s2 hover:text-fg"),
+					g.Raw(`<svg class="h-3.5 w-3.5 shrink-0 transition-transform group-aria-expanded/off:rotate-90" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 5l5 5-5 5"/></svg>`),
+					Span(g.Text("Officers")),
+					navOfficersCount(count, false),
+					navOfficersNeed(need, false),
+				),
+				A(
+					ID("sidebar-officers-all"),
+					Href(OfficersPath),
+					hx("hx-boost", "false"),
+					g.Attr("aria-label", "All officers"),
+					Class("press inline-flex h-11 min-w-[44px] shrink-0 items-center justify-center rounded-lg px-2 text-xs font-medium text-fg2 transition hover:bg-s2 hover:text-fg"),
+					g.Text("All"),
+				),
+			),
+			Div(
+				ID(NavOfficersPanelID),
+				Class(navOfficersBoxClass),
+				Div(ID(NavOfficersListID), body),
+			),
+		),
+		Script(g.Raw(navOfficersOpenJS)),
+	}
+}
+
+// navOfficersBoxClass is the rows' scroll box. Its height ends in the middle of
+// a row (44px rows, 2px apart, under 4px), so that more of them below shows.
+const navOfficersBoxClass = "max-h-[min(25dvh,10.25rem)] min-h-0 overflow-y-auto overscroll-contain pb-1 [@media(min-height:900px)]:max-h-[16rem]"
+
+// navOfficersOpenJS shuts the section when this browser left it shut — run as
+// it is parsed, so it is never painted open first — and keeps each choice.
+// Storage that throws leaves it open, and it still opens and shuts.
+var navOfficersOpenJS = `(function () {
+  var b = document.getElementById('` + navOfficersToggleID + `'), p = document.getElementById('` + NavOfficersPanelID + `');
+  if (!b || !p) return;
+  function set(open) { b.setAttribute('aria-expanded', open ? 'true' : 'false'); p.hidden = !open; }
+  try { if (localStorage.getItem('` + navOfficersOpenKey + `') === '0') set(false); } catch (e) {}
+  b.addEventListener('click', function () {
+    set(p.hidden);
+    try { localStorage.setItem('` + navOfficersOpenKey + `', p.hidden ? '0' : '1'); } catch (e) {}
+  });
+})();`
+
+// navOfficersPendingMax is the most rows navOfficersPending keeps room for:
+// past the box's own height (navOfficersBoxClass) on any screen.
+const navOfficersPendingMax = 16
+
+// navOfficersPending is the list before its rows arrive: as many empty 44px
+// rows as there are officers, spaced as the rows are, so their arrival moves
+// nothing below the section.
+func navOfficersPending(n int) g.Node {
+	n = max(1, min(n, navOfficersPendingMax))
+	rows := make([]g.Node, n)
+	for i := range rows {
+		rows[i] = Div(Class("flex h-11 items-center px-3 text-xs text-muted"), g.If(i == 0, g.Text("Loading…")))
+	}
+	return Div(g.Attr("data-nav-officers-pending", ""), Class("flex flex-col gap-0.5 pt-1"), g.Group(rows))
+}
+
+// navOfficersCount is the head's number of officers.
+func navOfficersCount(n int, oob bool) g.Node {
+	return Span(ID(navOfficersCountID), g.If(oob, hx("hx-swap-oob", "outerHTML")), Class("tabular-nums"), g.Text(strconv.Itoa(n)))
+}
+
+// navOfficersNeed is the head's "3 need you" (NeedsYouWords, the rows' own
+// phrase), the sum of the rows' markers; hidden at zero.
+func navOfficersNeed(n int, oob bool) g.Node {
+	return Span(
+		ID(navOfficersNeedID),
+		g.If(oob, hx("hx-swap-oob", "outerHTML")),
+		g.Attr("data-count", strconv.Itoa(n)),
+		g.If(n <= 0, g.Attr("hidden", "")),
+		Class("ml-auto shrink-0 rounded-full bg-accent px-1.5 text-[11px] font-semibold normal-case tracking-normal text-on-accent"),
+		g.Text(NeedsYouWords(n)),
+	)
+}
+
+// NavOfficer is one declared officer's row in the sidebar's Officers section,
 // composed by internal/api's navOfficers.
 type NavOfficer struct {
 	// Key is the officer's registry key (officers.Officer.Key): what an
@@ -148,7 +279,7 @@ func navOfficerKeys(officers []NavOfficer) map[string]bool {
 }
 
 // navOfficerRowStandsIn reports whether entry e has no session row of its own
-// in the Agents tab because its officer's row in the Officers tab stands in
+// in the agent list because its officer's row in the Officers section stands in
 // for it: it is an officer's instance (AgentCardView.Officer) and not the
 // chief — WAITING OR NOT (the header: the earlier "a waiting instance is
 // lifted into the waiting rows" was replaced with the tabs). 🔴 ONE PREDICATE
@@ -226,11 +357,12 @@ func navOfficerArea(o NavOfficer, name string) string {
 	return area
 }
 
-// navOfficersGroup is the Officers tab's rows: one per officer
+// navOfficersGroup is the Officers section's rows: one per officer, those that
+// need the operator first, else in navOfficerOrder
 // (navOfficerRow), its instances (as the list met them) by officer, and how
 // much needs the operator — the sum of the rows' "needs you" markers
-// (navOfficerNeedsCount: the tab's count). Nothing when there is no
-// officer. No heading: the tab names it.
+// (navOfficerNeedsCount: the head's count). Nothing when there is no
+// officer. No heading: the section's head names it.
 func navOfficersGroup(officers []NavOfficer, instances []navOfficerInstance) (g.Node, int) {
 	if len(officers) == 0 {
 		return nil, 0
@@ -240,19 +372,23 @@ func navOfficersGroup(officers []NavOfficer, instances []navOfficerInstance) (g.
 		k := in.e.officer()
 		byKey[k] = append(byKey[k], in)
 	}
-	var rows []g.Node
+	var need, rest []g.Node
 	waiting := 0
 	for _, o := range navOfficerOrder(officers) {
 		row, w := navOfficerRow(o, byKey[o.Key])
-		rows = append(rows, row)
-		waiting += navOfficerNeedsCount(o, w)
+		if n := navOfficerNeedsCount(o, w); n > 0 {
+			need, waiting = append(need, row), waiting+n
+			continue
+		}
+		rest = append(rest, row)
 	}
 	return Ul(
 		ID(NavOfficersGroupID),
 		g.Attr("data-nav-officers", ""),
 		g.Attr("aria-label", "Officers"),
 		Class("flex flex-col gap-0.5 pt-1"),
-		g.Group(rows),
+		g.Group(need),
+		g.Group(rest),
 	), waiting
 }
 
@@ -383,7 +519,7 @@ func navOfficerRow(o NavOfficer, instances []navOfficerInstance) (row g.Node, wa
 	), waiting
 }
 
-// navOfficerNeedsCount is what a row adds to the Officers tab's badge: its
+// navOfficerNeedsCount is what a row adds to the section head's count: its
 // "N need you" (NavOfficer.NeedsYou, internal/api's one count), or 1 when
 // only an instance of it waits on the operator — exactly what its marker
 // (navOfficerWaiting) says, so the badge is the sum of the rows' markers.
@@ -402,7 +538,7 @@ func navOfficerNeedsCount(o NavOfficer, waiting bool) int {
 // when one of its instances waits on the operator, nothing when neither.
 // ONE PHRASE (NeedsYouWords): never "waiting". 🔴 NO ARROW: the "↑ waiting"
 // / "↓ waiting" it replaced pointed at the instance's own row above or below
-// the old Officers group, and with the officers in a tab of their own there
+// the old Officers group, and with the officers in a section of their own there
 // is nothing above or below to point at — the row itself is the way to the
 // instance (TestAWaitingOfficerInstanceMarksItsRowOnly).
 func navOfficerWaiting(waiting bool, needsYou int) g.Node {

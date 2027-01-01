@@ -226,9 +226,10 @@ and `muster server mirror token ls` lists them).
   status as before.
 - **Where they are listed.** The **sidebar**'s **Agents** tab lists every entry
   like channels in a chat app: your chief first (if you turned one on), then
-  every entry waiting on you, then the rest. Beside it, the **Officers** and
-  **Asks** tabs (each only when it has something to show) list your officers
-  and what waits on you; each tab carries a count of what waits, the sidebar
+  every entry waiting on you, then the rest. Your officers, when you
+  have any, are a section above them. Beside it, the **Asks** and **Pages**
+  tabs (each only when its feature is on) list what waits on you and your
+  newest pages; **Agents** and **Asks** carry a count of what waits, the sidebar
   remembers the last tab you chose in this browser, and on a phone a sideways
   swipe on the list moves to the next or previous tab (on the last tab, the
   same swipe closes the menu, as it does anywhere else in it). The **session switcher**, the bar under the message box

@@ -179,9 +179,12 @@ func renderConversations(h ConversationHint, c Candidates, nonce string, tools C
 		lines = append(lines, conversationLine(v, h.Now, names))
 		shown["mirror:"+v.Party] = true
 	}
-	others := 0
+	others, most := 0, maxConversationOthers
+	if c.Exact { // the message itself names these
+		most = MaxCandidates
+	}
 	for _, s := range c.Sessions {
-		if shown[s.ID] || others == maxConversationOthers {
+		if shown[s.ID] || others == most {
 			continue
 		}
 		others++

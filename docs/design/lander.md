@@ -154,7 +154,9 @@ batches, and the good ones land.
 A run that says neither yes nor no (cancelled, never started, still going
 after four hours, a required job missing or skipped) is **unclear**: the batch
 is dropped and rebuilt. The third time, its changes go to the owner instead of
-looping.
+looping. "Never started" is said only of a run that was never seen: GitHub's
+list of runs leaves one out now and then for a moment, and a run seen before
+is waited for.
 
 Changes that touch a **core path** (sign-in, permissions, migrations, release
 and CI code, the Lander itself; configurable) land alone.

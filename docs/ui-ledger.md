@@ -122,6 +122,11 @@ reason is in Gaps. `d:`/`m:` split a cell where the two viewports differ.
 | `sb-mobile-drawer-asks` Mobile drawer, Asks tab | `(shell)` | P, mobile | captured | n/a | n/a | n/a | n/a | n/a | n/a |
 | `sb-mobile-drawer-closed` Mobile drawer closed | `(shell)` | P, mobile | captured | n/a | n/a | n/a | n/a | n/a | n/a |
 
+Since that run the sidebar's Officers tab became a section of its Agents tab,
+and a Pages tab took its place: the spec now captures `sb-dt-pages` and
+`sb-mobile-drawer-pages` instead of the two Officers rows above, and no run has
+captured them yet.
+
 ### Notes on captured states
 
 - `agents-home`: `/agents` lands on the session opened last, so each capture

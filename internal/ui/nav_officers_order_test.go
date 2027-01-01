@@ -10,13 +10,14 @@ import (
 
 // THE AGENTS TAB'S SECTIONS (nav_agents.go): the top rows (the chief, then
 // every own session waiting on the operator), then the rest of the list, the
-// team groups and Idle — and, 🔴 since the officers moved to a tab of their own
+// team groups and Idle — and, 🔴 since the officers moved out of the list
 // (nav_officers.go's header), NO Officers group among them and no officer
 // instance in any of them.
 //
 // This file pinned the Officers GROUP's place between the top rows and the
 // rest of the list (a decision that replaced "below the list"); that decision
-// was replaced in turn by the Officers tab, and the tests below now pin the
+// was replaced in turn by the Officers tab, now a section above the list
+// (nav_officers_section_test.go), and the tests below now pin the
 // replacement rather than being deleted with it.
 //
 // Asserted on structure — ids and data attributes, never words — so a reword
@@ -107,7 +108,7 @@ func TestTheAgentsTabHasNoOfficersGroupAndNoInstance(t *testing.T) {
 		}
 	}
 	// CONTROL: with no roster the same instance IS a session row — so its
-	// absence above is the Officers tab taking it, not the fixture missing it.
+	// absence above is the Officers section taking it, not the fixture missing it.
 	_, plain := navSections(ccParse(t, renderString(t, NavAgentsWithOfficers(list, nil, nil, "", navNow))))
 	if !slices.Contains(plain["top"], "nav-agent-53") {
 		t.Errorf("CONTROL: with no officers the waiting instance is not a top row: %v", plain)

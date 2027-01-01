@@ -31,6 +31,7 @@ var identifyReads = map[string]string{
 	"Agents.List":                  "the owner's running agents, for the hint and a task's workers",
 	"Agents.LastMessageByAgentIDs": "WHEN each last wrote (a time, never the text), for the hint",
 	"Provisioner.Instances":        "whether each is running",
+	"ChiefPrefs.Choice":            "whether the owner turned their chief off (one stored setting), to know the chief among their agents",
 	"Plugins.Plugin":               "the plugin a reviewed pull request's mail came through",
 	"Users.Account":                "whose person a session's host is",
 	"PRSessions.SessionPRs":        "which session made a pull request of a repository",

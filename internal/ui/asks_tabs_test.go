@@ -21,10 +21,10 @@ func TestTheSidebarCallsTheQueueAsks(t *testing.T) {
 			entry = &p
 		}
 	}
-	if entry == nil || entry.Href != "/asks" || entry.Label != "Asks" || entry.Kind != navAsks {
-		t.Fatalf("the Asks nav entry: %+v; want /asks labelled Asks, kind navAsks", entry)
+	if entry == nil || entry.Href != "/asks" || entry.Label != "Asks" || entry.Kind != navTabFoot {
+		t.Fatalf("the Asks nav entry: %+v; want /asks labelled Asks, kind navTabFoot", entry)
 	}
-	link := renderString(t, navAllAsks(feat, "", ""))
+	link := renderString(t, navAllLink(feat, NavAttention, "All asks", "", ""))
 	m := regexp.MustCompile(`<a id="sidebar-attention" href="([^"]*)"[^>]*>.*?<span>([^<]*)</span>`).FindStringSubmatch(link)
 	if m == nil || m[1] != "/asks" || m[2] != "All asks" {
 		t.Fatalf("the Asks tab's link: %q; want href /asks labelled All asks", m)

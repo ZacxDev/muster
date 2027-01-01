@@ -1152,3 +1152,28 @@ func TestASleepingAgentHasNoTerminalToOpen(t *testing.T) {
 		t.Error("a terminal may be opened on a sleeping agent")
 	}
 }
+
+// TestAnInterruptedSleepThatIsCalledOffIsNotBegunAgainAtOnce: the pass that
+// settles it reads the idle agents at the same time, and which comes first is
+// chance. The passes after it read it settled for sure: it is asked again a
+// minute later, as every agent that stayed awake.
+func TestAnInterruptedSleepThatIsCalledOffIsNotBegunAgainAtOnce(t *testing.T) {
+	f := newSleepFixture(t)
+	a := f.agent(t, 3*time.Hour, nil, "")
+	f.prov.stopErr = errors.New("no answer")
+	if f.srv.putToSleep(f.sys, a, "test") {
+		t.Fatal("control: it sleeps though its Stop failed")
+	}
+	f.prov.stopErr = nil
+	for range 3 {
+		f.srv.AgentSleepPass(f.sys)
+	}
+	if got := f.get(t, a.ID); got.AsleepAt != nil || got.Status != agents.StatusRunning {
+		t.Fatalf("it is %s, asleep %v; want it awake for a minute", got.Status, got.Asleep())
+	}
+	f.srv.sleepAsked.wait(a.ID, time.Now().Add(-time.Second))
+	f.srv.AgentSleepPass(f.sys)
+	if !f.get(t, a.ID).Asleep() {
+		t.Error("a minute later it does not sleep")
+	}
+}

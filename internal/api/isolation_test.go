@@ -260,10 +260,15 @@ var isolationClasses = map[string]routeClass{
 	// device tier is the device credential's alone.
 	"POST /account/devices/pair":        classList,
 	"POST /account/devices/{id}/remove": classParam,
+	// What one phone's summary may say (phone_summary.go).
+	"POST /account/devices/{id}/summary": classParam,
 	"GET /account/devices/live":         classList, // the caller's paired phones (A's is canary-named) and, out of band, push devices
 	"POST /api/device/pair":             classPublic,
 	"DELETE /api/device":                classDevice,
 	"GET /api/device/config":            classDevice,
+	// The phone's summary (phone_summary.go), read under the device owner's
+	// principal: TestThePhoneReadsItsOwnersSummaryAndNoOneElses.
+	"GET /api/device/state":  classDevice,
 	"PUT /api/device/push":              classDevice,
 	"DELETE /api/device/push":           classDevice,
 	// The stale-notification sweep's device door (push_sweep.go): the tags
@@ -278,6 +283,9 @@ var isolationClasses = map[string]routeClass{
 	// under the device owner's principal (row-level security), and nothing
 	// is done without a challenge THIS device asked for and signed.
 	"POST /api/device/challenge":                          classDevice,
+	// The signed message to the chief (device_chief_message.go): it names no
+	// id; the chief is the device owner's.
+	"POST /api/device/chief/message": classDevice,
 	"POST /api/device/actions/attention/asks/{id}/answer": classDevice,
 	"POST /api/device/actions/attention/asks/{id}/cancel": classDevice,
 	// A connector request's signed Approve and Deny
@@ -373,6 +381,9 @@ var isolationClasses = map[string]routeClass{
 	// The sidebar's Asks tab: the caller's own open asks, the Asks page's
 	// read and visibility (asksCounted, nav_asks.go), naming no object.
 	"GET /ui/nav/asks": classList,
+	// Its Pages tab: the Pages list's own read (nav_pages.go), naming no
+	// object; owner isolation is TestTheSidebarsPagesAreTheViewersOwn's.
+	"GET /ui/nav/pages": classList,
 	// The palette's server search (palette.go): a session route naming no
 	// object — its live set is the caller's own entries; owner isolation is
 	// pinned by TestThePaletteServerSearchIsOwnerScoped and focus's
@@ -2445,6 +2456,10 @@ func (w *isoWorld) fill(pattern string, o isoObjs, actor isoUser) (method, path,
 		// refusal is about whose team, not a missing field.
 		return method, path, url.Values{"on": {"1"}}.Encode()
 	}
+	if strings.HasPrefix(path, "/account/devices/") && strings.HasSuffix(path, "/summary") {
+		// A valid choice, so a refusal is about whose phone.
+		return method, path, url.Values{"detail": {"numbers"}}.Encode()
+	}
 	winner := actor.task.ID
 	if actor.uid == w.a.uid {
 		winner = w.aTask2.ID
@@ -2632,6 +2647,8 @@ func sortedRoutes() []string {
 		switch {
 		case strings.HasSuffix(r, "/delete"): // a POST that deletes (a plain HTML form cannot DELETE)
 			return 2
+		case r == "POST /account/devices/{id}/remove": // after what the phone's page sets on it
+			return 1
 		case !strings.HasPrefix(r, "DELETE "):
 			return 0
 		case strings.Contains(r, "{cid}"), strings.Contains(r, "{tag}"), strings.Contains(r, "grants"), strings.Contains(r, "approvals"):
@@ -3078,8 +3095,8 @@ func TestNoRouteLetsOneUserReachAnothersData(t *testing.T) {
 			}
 		}
 	}
-	if devAdmitted != 3 {
-		t.Errorf("CONTROL: B's device credential was admitted on %d routes; want exactly its config read, its sweep and its own unpair", devAdmitted)
+	if devAdmitted != 4 {
+		t.Errorf("CONTROL: B's device credential was admitted on %d routes; want exactly its config read, its summary, its sweep and its own unpair", devAdmitted)
 	}
 	if len(bResults) < 5*len(isolationClasses) {
 		t.Fatalf("the walk drove %d requests for %d routes", len(bResults), len(isolationClasses))

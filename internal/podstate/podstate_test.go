@@ -113,6 +113,7 @@ func TestPendingTimer(t *testing.T) {
 		"a recurring task, its week":  {lines: []string{daily(ago(8*24*h), "a1")}},
 		"a one-shot to come":          {lines: []string{use(ago(h), "CronCreate", `{"cron":"0 13 * * *","recurring":false}`)}, want: true},
 		"a one-shot that fired":       {lines: []string{use(ago(5*h), "CronCreate", `{"cron":"0 8 * * *","recurring":false}`)}},
+		"a one-shot never due":        {lines: []string{use(ago(h), "CronCreate", `{"cron":"0 0 31 2 *","recurring":false}`)}},
 		"a one-shot nobody can parse": {lines: []string{use(ago(h), "CronCreate", `{"cron":"soon","recurring":false}`)}, want: true},
 		"a task that was deleted":     {lines: []string{daily(ago(3*h), "a1"), drop(ago(h), "a1")}},
 		"a one-shot that was deleted": {lines: []string{use(ago(3*h), "CronCreate", `{"cron":"0 13 * * *","recurring":false}`),

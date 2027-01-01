@@ -57,8 +57,9 @@ const (
 	MaxStraightRun = 6
 	// maxThreadDeliveries bounds how much of a channel is read.
 	maxThreadDeliveries = 500
-	// maxRefBytes is the worst-case escaped size of one entry of MessageIn.Messages.
-	maxRefBytes = 2*6*MaxThreadLen + 3*16 + 160 // with via_code, which is not kept
+	// MaxMessageRefsBytes bounds MessageIn.Messages as it arrives, in bytes of JSON: 200
+	// entries of some 240 bytes. A list over it breaks a rule as any other does.
+	MaxMessageRefsBytes = 48 << 10
 )
 
 // MessageRef is what a plugin says of one upstream message a delivery carries. Only
@@ -84,7 +85,7 @@ type MessageRefs []MessageRef
 // UnmarshalJSON never fails.
 func (l *MessageRefs) UnmarshalJSON(b []byte) error {
 	var refs []MessageRef
-	if *l = nil; json.Unmarshal(b, &refs) == nil && validateRefs(refs) == nil {
+	if *l = nil; len(b) <= MaxMessageRefsBytes && json.Unmarshal(b, &refs) == nil && validateRefs(refs) == nil {
 		*l = refs
 	}
 	return nil
@@ -194,7 +195,9 @@ type ThreadAct struct {
 	At, End time.Time
 	// SentRef is the upstream id of the reply that was sent, "" for none.
 	SentRef string
-	// DecidedAt is when the owner approved or refused the reply; nil for neither.
+	// DecidedAt is when the owner approved or refused the reply; nil for neither. A reply let
+	// out unread (an allowlisted sender's) is approved in the transaction that stores it, so
+	// at the very time it was created: nobody decided that one.
 	DecidedAt *time.Time
 
 	// The rest is a route's own. Route: it is one. Ended: it is over, and its session has
@@ -272,7 +275,7 @@ func (s *PGStore) ConversationThread(ctx context.Context, m Message, now time.Ti
 		UNION ALL
 		SELECT d.message_id, coalesce(r.target_key, '`+PartyChief+`'), true, d.created_at, coalesce(d.finished_at, d.created_at),
 		       CASE WHEN d.status = 'sent' THEN d.external_ref ELSE '' END,
-		       CASE WHEN d.approved_at IS NOT NULL THEN d.approved_at WHEN d.status = 'rejected' AND d.check_state IS DISTINCT FROM 'refused' THEN d.decided_at END,
+		       CASE WHEN d.approved_at > d.created_at THEN d.approved_at WHEN d.status = 'rejected' AND d.check_state IS DISTINCT FROM 'refused' THEN d.decided_at END,
 		       false, false, false, '', '', '', false
 		  FROM plugin_reply_drafts d JOIN plugin_messages m ON m.id = d.message_id
 		  LEFT JOIN session_routes r ON r.route_id = d.route_id

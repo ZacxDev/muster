@@ -566,13 +566,13 @@ const PV: View[] = [
 
 // --- the sidebar (shell) -------------------------------------------------------
 
-interface SbView { slug: string; vp: Vp; tab?: 'agents' | 'officers' | 'asks'; drawer?: boolean; hover?: string; extras: boolean }
+interface SbView { slug: string; vp: Vp; tab?: 'agents' | 'asks' | 'pages'; drawer?: boolean; hover?: string; extras: boolean }
 const SB: SbView[] = [
   { slug: 'sb-dt-agents', vp: 'desktop', tab: 'agents', hover: '#sidebar a[data-nav-agent]', extras: true },
-  { slug: 'sb-dt-officers', vp: 'desktop', tab: 'officers', extras: true },
+  { slug: 'sb-dt-pages', vp: 'desktop', tab: 'pages', extras: true },
   { slug: 'sb-dt-asks', vp: 'desktop', tab: 'asks', extras: true },
   { slug: 'sb-mobile-drawer-open', vp: 'mobile', drawer: true, extras: true },
-  { slug: 'sb-mobile-drawer-officers', vp: 'mobile', drawer: true, tab: 'officers', extras: false },
+  { slug: 'sb-mobile-drawer-pages', vp: 'mobile', drawer: true, tab: 'pages', extras: false },
   { slug: 'sb-mobile-drawer-asks', vp: 'mobile', drawer: true, tab: 'asks', extras: false },
   { slug: 'sb-mobile-drawer-closed', vp: 'mobile', extras: false },
 ];
