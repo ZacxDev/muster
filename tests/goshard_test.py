@@ -18,7 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import goshard  # noqa: E402
-from goshard import Refused, plan  # noqa: E402
+from goshard import Refused, deal, plan  # noqa: E402
 
 SPLIT = "example.test/m/internal/api"
 PKGS = ["example.test/m", "example.test/m/internal/db", SPLIT, "example.test/m/cmd/x"]
@@ -104,8 +104,51 @@ class Partition(unittest.TestCase):
 
     def test_shard_zero_is_every_package_but_the_split(self):
         args, vargs = plan(0, 4, PKGS, SPLIT, [], REQ)
-        self.assertEqual(args, ["example.test/m", "example.test/m/internal/db", "example.test/m/cmd/x"])
+        self.assertEqual(args, ["example.test/m", "example.test/m/cmd/x", "example.test/m/internal/db"])
         self.assertEqual(vargs, [])
+
+
+COSTS = {"packages": {"example.test/m/internal/db": 500, "example.test/m/gone": 900},
+         "tests": {"TestZ": 100, "TestB": 60, "TestC": 50, "TestGone": 900}}
+
+
+class ByCost(unittest.TestCase):
+    """The plan CI runs: several package shards, and measured costs."""
+
+    def test_deal_by_literal_cost(self):
+        # Z=100 to the first, B=60 to the second, C=50 to the third, then M
+        # (default 1) to the third, and so on to the least loaded.
+        self.assertEqual(deal(["TestZ", "TestB", "TestC", "TestM", "TestA"], 3, COSTS["tests"], 1),
+                         [["TestZ"], ["TestB"], ["TestC", "TestA", "TestM"]])
+        # Equal costs are round-robin over the sorted names.
+        self.assertEqual(deal(["d", "b", "a", "c", "e"], 2, {}, 0.1), [["a", "c", "e"], ["b", "d"]])
+
+    def test_packages_by_literal_cost(self):
+        # internal/db (500) alone; the two unmeasured ones together.
+        self.assertEqual(plan(0, 4, PKGS, SPLIT, [], [], rest=2, costs=COSTS)[0], ["example.test/m/internal/db"])
+        self.assertEqual(plan(1, 4, PKGS, SPLIT, [], [], rest=2, costs=COSTS)[0], ["example.test/m", "example.test/m/cmd/x"])
+
+    def test_everything_runs_exactly_once_whatever_the_costs_say(self):
+        for costs in (None, {}, COSTS, {"tests": {n: 7 for n in TESTS}, "packages": {p: 0 for p in PKGS}}):
+            for of, rest, procs in ((3, 1, 3), (4, 2, 3), (4, 2, 1), (5, 3, 2)):
+                with self.subTest(costs=costs, of=of, rest=rest, procs=procs):
+                    pkgs: list[str] = []
+                    tests: list[str] = []
+                    required: list[str] = []
+                    for k in range(rest):
+                        args, vargs = plan(k, of, PKGS, SPLIT, [], REQ, 1, 1, rest, costs)
+                        pkgs += args
+                        self.assertEqual(vargs, [])
+                    for k in range(rest, of):
+                        for p in range(1, procs + 1):
+                            args, vargs = plan(k, of, [], SPLIT, NAMES, REQ, procs, p, rest, costs)
+                            got = ran(args, TESTS)
+                            tests += got
+                            required += vargs[1::2]
+                            self.assertTrue(set(vargs[1::2]) <= set(got))
+                    self.assertEqual(sorted(pkgs), sorted(p for p in PKGS if p != SPLIT))
+                    self.assertEqual(sorted(tests), TESTS)
+                    self.assertEqual(sorted(required), sorted(REQ))
 
 
 class Refusals(unittest.TestCase):
@@ -137,6 +180,15 @@ class Refusals(unittest.TestCase):
 
     def test_shard_zero_is_one_process(self):
         self.refuses("shard 0 runs as one process", 0, 3, PKGS, SPLIT, [], [], 3, 2)
+
+    def test_every_package_shard_is_one_process(self):
+        self.refuses("shard 1 runs as one process", 1, 4, PKGS, SPLIT, [], [], 3, 2, 2)
+
+    def test_no_shard_left_for_the_split(self):
+        self.refuses("need at least 3 shards", 0, 2, PKGS, SPLIT, [], [], 1, 1, 2)
+
+    def test_more_package_shards_than_packages(self):
+        self.refuses("shard 3 has no packages", 3, 5, PKGS, SPLIT, [], [], 1, 1, 4)
 
     def test_unsafe_token(self):
         self.refuses("would word-split or glob", 0, 2, ["example.test/m dir", SPLIT], SPLIT, [], [])

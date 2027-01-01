@@ -73,6 +73,18 @@ class Verdict(unittest.TestCase):
     def test_any_other_skip_is_an_undecided_skip_and_red(self):
         self.assertEqual(verdict(needs(build="success", docshots="skipped", main_verdict="skipped")), "red")
 
+    def test_skips_behind_the_landers_green_run_are_green(self):
+        def state(result, outputs, **jobs):
+            n = json.loads(needs(**jobs))
+            n["main-verdict"] = {"result": result, "outputs": outputs}
+            return verdict(json.dumps(n))
+        self.assertEqual(state("success", {"retest": "false"}, build="skipped", docshots="skipped"), "green")
+        for result, outputs in (("success", {"retest": "true"}), ("success", {}), ("success", None),
+                                ("skipped", {"retest": "false"}), ("failure", {"retest": "false"})):
+            with self.subTest(result=result, outputs=outputs):
+                self.assertEqual(state(result, outputs, build="skipped", docshots="skipped"), "red")
+        self.assertEqual(state("success", {"retest": "false"}, build="skipped", docshots="failure"), "red")
+
     def test_a_cancelled_job_decides_nothing_even_beside_a_failure(self):
         self.assertEqual(verdict(needs(build="cancelled", test="failure")), "none")
 

@@ -17,11 +17,10 @@
 // asserts them, so a spec added without a measured number unbalances the legs
 // silently; re-measure and re-split when the legs' times drift apart.
 //
-// ⚠ FOUR LEGS. This said "two, not three" while `test (postgres)` was the run's
-// longest job, so a third leg bought nothing. By 2026-11-13 the suite had grown
-// to ~3,330 s of specs, each of two legs took 29-31 min, and the Go suite is now
-// sharded too (tests/goshard.py), so the legs were the run's longest path. Each
-// leg still costs a runner slot (and ~2 min of global-setup) on an account whose
+// ⚠ SIX LEGS. Two, while `test (postgres)` was the run's longest job; then four,
+// at ~3,330 s of specs; six since the specs had grown to ~5,330 s and each of
+// four legs took 22-29 min (runs 53168316620, 53173815712). Each
+// leg still costs a runner slot (and ~3 min of global-setup) on an account whose
 // concurrency cap other repositories also fill: add one only when the legs are
 // again the run's longest path.
 //

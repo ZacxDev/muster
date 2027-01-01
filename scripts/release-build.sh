@@ -196,7 +196,8 @@ if [ -n "${NFPM:-}" ]; then
   [ -x "$NFPM" ] || die "NFPM=$NFPM is not an executable" 2
 else
   echo "build: nfpm $NFPM_VERSION"
-  GOBIN="$WORK/tools" go install "github.com/goreleaser/nfpm/v2/cmd/nfpm@$NFPM_VERSION" ||
+  # A download: again when the module proxy fails.
+  GOBIN="$WORK/tools" "$ROOT/.github/scripts/retry.sh" go install "github.com/goreleaser/nfpm/v2/cmd/nfpm@$NFPM_VERSION" ||
     die "could not build nfpm $NFPM_VERSION" 2
   NFPM="$WORK/tools/nfpm"
 fi

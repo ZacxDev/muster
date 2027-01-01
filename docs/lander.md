@@ -65,6 +65,13 @@ if: ${{ !startsWith(github.ref, 'refs/heads/lander-batch/') }}
 this made no difference one can measure: the one cold run of the largest group of Go tests
 took 19.5 minutes, warm ones 8.5 to 27.
 
+**Main need not be tested a second time.** The push to main is the very commit the batch's run
+tested. In muster's own workflow a first job looks that run up, and the test jobs are skipped
+when it was this commit's, on a `lander-batch/` branch, and every job in it succeeded; anything
+missing, unreadable or not green, and they all run
+([`tag_gate.py`](../.github/scripts/tag_gate.py)). Let only main's run do this, never a batch's:
+the Lander takes a required job that was skipped for one that did not pass.
+
 ### 2. The GitHub App
 
 Create an App for the Lander alone (GitHub → Settings → Developer settings →

@@ -14,9 +14,9 @@ closes it (that's its closing condition)."
 THE VERDICT is the jobs ci.yml's `main-red` job needs — publish-gate's, plus
 docshots (pinned by TestCIMainRedNeedsWhatPublishGateNeeds):
   none    any was CANCELLED (a cancelled run decides nothing), or NEEDS is unreadable
-  red     any FAILED, or any was SKIPPED other than main-verdict (skipped on every
-          non-tag run): on a push to main every other job runs, so its skip is
-          one nobody decided, which tag_gate.py gate refuses too
+  red     any FAILED, or any was SKIPPED although main-verdict did not answer
+          retest=false (the Lander's run of this very commit passed them all):
+          a skip nobody decided, which tag_gate.py gate refuses too
   green   otherwise
 
 The issue is assigned to --assignee (the repository owner): GitHub notifies an
@@ -83,13 +83,15 @@ def verdict(needs_json: str) -> str:
     try:
         needs = json.loads(needs_json)
         results = {k: v["result"] for k, v in needs.items()}
+        v = needs.get("main-verdict", {})
+        tested = v.get("result") == "success" and (v.get("outputs") or {}).get("retest") == "false"
     except (ValueError, TypeError, KeyError, AttributeError):
         return "none"
     if not results:
         return "none"
     if "cancelled" in results.values():
         return "none"
-    if any(r == "failure" or (r == "skipped" and k not in SKIP_OK) for k, r in results.items()):
+    if any(r == "failure" or (r == "skipped" and k not in SKIP_OK and not tested) for k, r in results.items()):
         return "red"
     return "green"
 

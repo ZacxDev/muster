@@ -185,6 +185,10 @@ checks in `tests/`, the leak gate,
 `govulncheck` (no reachable known vulnerability), the stylesheet check, the real-tmux suites, the Nix outputs and the Helm chart. Its
 comments give each job's command, for reading a red one.
 
+The Lander moves `main` to exactly the commit its own run tested, so the run on
+`main` skips the tests when that run passed every one of them, and only
+publishes. Anything else on `main`, or a run it cannot read, is tested in full.
+
 Two more checks only report, and nothing waits on them: one looks for tests that
 cannot fail, the other, when you start it, for changes that make something slower
 ([docs/testing.md](docs/testing.md#the-advisory-checks)). Read what they list.
