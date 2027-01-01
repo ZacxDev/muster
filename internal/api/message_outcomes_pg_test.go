@@ -1,10 +1,15 @@
 package api
 
 import (
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/ZacxDev/muster/internal/chiefusage"
+	"github.com/ZacxDev/muster/internal/plugins"
 )
 
 // TestTheUsagePageSaysWhatCameOfEachMessage counts one of each.
@@ -14,20 +19,92 @@ func TestTheUsagePageSaysWhatCameOfEachMessage(t *testing.T) {
 	f.sayStraight(t, routeSID, "Good.", theirs("m1", "", "o1"))
 	ruled, _ := f.sayStraight(t, routeSID, "By a rule.", theirs("m9", "", "o1"))
 	f.sql(t, `UPDATE plugin_message_handling SET handler = 'thread' WHERE plugin_message_id = $1`, ruled)
+	f.sql(t, `UPDATE session_routes SET by_conversation = false WHERE plugin_message_id = $1`, ruled)
 	f.say(t, "How is it going?", func(_ string, id int64) { f.judgeMessage(id, triSID2, "It is on that.") }, theirs("m2", conTheirs, ""))
 	dropped, _ := f.say(t, "Hello?", nil, theirs("m3", conOther, ""))
 	f.dropLater(t, 2)
 	f.dropLater(t, 2)
 	f.want(t, "dropped twice", dropped, 2, 1)
 	f.say(t, "Hello again?", nil, theirs("m4", conOther, ""))
+	f.outcomes(t, map[string]string{"straight": "1", "placed": "1", "chief": "1", "settled": "1", "unhandled": "1", "waiting": "1"})
+}
+
+// outcomes checks the usage page's counts.
+func (f *judgeFixture) outcomes(t *testing.T, want map[string]string) {
+	t.Helper()
 	r := httptest.NewRequest(http.MethodGet, usagePath, nil)
 	w := httptest.NewRecorder()
 	f.srv.handleUsagePage(w, r.WithContext(f.signedIn()))
 	page := w.Body.String()
-	for key, n := range map[string]string{"straight": "1", "placed": "1", "chief": "1", "settled": "1", "unhandled": "1", "waiting": "1"} {
+	for key, n := range want {
 		if want := `data-outcome="` + key + `" data-count="` + n + `"`; !strings.Contains(page, want) {
 			at := strings.Index(page, `data-outcome="`+key)
 			t.Errorf("the page lacks %s: %.80s", want, page[max(at, 0):])
 		}
+	}
+}
+
+// TestAMessageCountsForWhoeverEndedUpWithIt: who had it first does not decide, and a
+// question muster asks by itself is nobody's work.
+func TestAMessageCountsForWhoeverEndedUpWithIt(t *testing.T) {
+	straight := func(t *testing.T, f *judgeFixture) (int64, plugins.JudgedRoute) {
+		return f.sayStraight(t, routeSID, "The second chapter reads well.", theirs("m1", conTheirs, "o1"))
+	}
+	for name, c := range map[string]struct {
+		do   func(t *testing.T, f *judgeFixture)
+		want string
+	}{
+		"a review whose session gave no answer": {func(t *testing.T, f *judgeFixture) {
+			id, _ := straight(t, f)
+			f.sql(t, `UPDATE plugin_message_handling SET handler = 'pr_route' WHERE plugin_message_id = $1`, id)
+			f.sql(t, `UPDATE session_routes SET state = 'timed_out', by_conversation = false, finished_at = now() WHERE plugin_message_id = $1`, id)
+			f.sql(t, `UPDATE plugin_messages SET settle_reason = '`+plugins.SettledByMuster+`a review of a pull request' WHERE id = $1`, id)
+		}, "placed"},
+		"a thread's route that failed, then the chief's reply": {func(t *testing.T, f *judgeFixture) {
+			id, _ := straight(t, f)
+			f.sql(t, `UPDATE plugin_message_handling SET handler = 'thread' WHERE plugin_message_id = $1`, id)
+			f.sql(t, `UPDATE session_routes SET state = 'failed', by_conversation = false, finished_at = now() WHERE plugin_message_id = $1`, id)
+			f.sql(t, `INSERT INTO plugin_reply_drafts (owner_id, message_id, agent_id, agent_name, body, expires_at)
+				SELECT owner_id, id, `+strconv.FormatInt(f.chief.ID, 10)+`, 'chief', 'Thanks.', now() + interval '1 day' FROM plugin_messages WHERE id = $1`, id)
+		}, "chief"},
+		"a task the chief filed in the message's turn": {func(t *testing.T, f *judgeFixture) {
+			id, _ := f.say(t, "The spare key is gone.", func(_ string, id int64) {
+				ctx := withTurnRecord(f.asOwner, turnRecord{serial: 7, trigger: chiefusage.Trigger{Kind: chiefusage.TriggerPlugin, MessageID: id}})
+				if out := f.srv.dispatchAgentTool(ctx, f.chief, gatedTaskToolName, `{"title":"Find the spare key","body":"b","gate_reason":"r"}`); isToolErr(out) {
+					t.Error(out)
+				}
+			}, theirs("m2", conOther, ""))
+			f.sql(t, `UPDATE plugin_messages SET delivered_at = now() - interval '2 hours' WHERE id = $1`, id)
+		}, "chief"},
+		"a straight message the chief moved": {func(t *testing.T, f *judgeFixture) {
+			id, _ := straight(t, f)
+			if out := f.judgeMessage(id, triSID2, "It writes that chapter."); toolRefused(out) {
+				t.Fatal(out)
+			}
+		}, "chief"},
+		"a straight message that needs no answer": {func(t *testing.T, f *judgeFixture) {
+			_, r := straight(t, f)
+			f.pasteSent(t, r)
+			if out, isErr := f.reply(t, routeSID, map[string]any{"route_id": r.RouteID, "body": "Only thanks.", "no_answer": true}); isErr {
+				t.Fatal(out)
+			}
+		}, "straight"},
+		"one the chief ignored, so muster asked the owner": {func(t *testing.T, f *judgeFixture) {
+			id, _ := f.say(t, "Is the hall free?", nil, theirs("m2", conOther, ""))
+			if err := f.srv.raiseUnroutedAsk(f.asOwner, f.messageRow(t, id)); err != nil {
+				t.Fatal(err)
+			}
+		}, "unhandled"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newMessageJudgeFixture(t, true)
+			f.say(t, "Here is the plan.", f.settle, ours("o1", routeSID, ""))
+			want := map[string]string{"straight": "0", "placed": "0", "chief": "0", "settled": "1", "unhandled": "0", "waiting": "0"}
+			f.outcomes(t, want)
+			c.do(t, f)
+			want = maps.Clone(want)
+			want[c.want] = "1"
+			f.outcomes(t, want)
+		})
 	}
 }

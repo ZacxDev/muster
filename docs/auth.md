@@ -1802,7 +1802,8 @@ held is anything else the session does after reading the message. It reads an ou
 with whatever its owner lets it do on that machine, and nobody has read them first. The fence
 and its preface tell it to treat them as data; nothing enforces that. What bounds it: only a
 sender the plugin verified, only a session already in that conversation, and at most six
-messages of one sender in a row (`plugins.MaxStraightRun`) before one goes to the chief.
+messages of one sender in a row to one session (`plugins.MaxStraightRun`) before one goes to
+the chief.
 
 ### Pull-request review mail
 
