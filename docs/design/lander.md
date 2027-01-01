@@ -197,6 +197,32 @@ files of their own, out of two lists that nearly every new test extends.
 A pull request's own run must be green before it takes a place in a batch: the
 result exists anyway, and a red member costs every other member a bisection.
 
+The reviewers are asked while that run is still going. Neither answer stands in for the
+other: `consider` calls a change ready only with the run green and both approvals, and a
+review that blocks sends it back without waiting for the run. The price is a review now and
+then of a change whose tests then fail, and that a block found so counts as a round. They
+are not asked before the run exists (GitHub starts none for a change that conflicts).
+
+### Why a pull request's own run never stands in for the batch's
+
+When a change is alone in its batch and main has not moved, its own run may have tested the
+very tree the batch has. Using that result would save a whole run. It is not done, because
+it cannot be known, and the result is worth less:
+
+- **GitHub does not say which tree a pull request's run tested.** It checks out a merge
+  GitHub made of the head and main as it was then. The run and its jobs name only the head
+  (`head_sha`); the pull requests listed with a run, and a pull request's
+  `merge_commit_sha`, are as they are now, not as they were for the run. That leaves times
+  and the run's own log. Times are a guess, and the log is written on the machine that runs
+  the change's code.
+- **Its green can be somebody else's.** A pull request's run restores caches, Go's test
+  results among them, and one who can push a branch can leave one in that pull request's
+  reach with a commit that is gone by the time it is asked for. A batch restores none for
+  that reason.
+
+Both might be closed in the workflow: a run that restores no cache, and a statement of the
+commit it tested signed by GitHub for a job that runs none of the change's code.
+
 ## No change stalls the others
 
 - A change that cannot be built into a batch is charged with that and left out, and the
