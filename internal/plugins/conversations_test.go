@@ -3,6 +3,7 @@ package plugins
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -243,6 +244,11 @@ func TestSomebodyLooksAtAConversationNowAndThen(t *testing.T) {
 		{"the third came back to the chief", 7, func(th *ConversationThread) {
 			th.Acts[2].Ended, th.Acts[2].Took = true, false
 		}, true},
+		{"the third's answer was refused, and it is back with its session", 6, func(th *ConversationThread) {
+			th.Acts[2].Ended = true
+			again := routed(3, conX, true, 3.9)
+			th.Acts = slices.Insert(th.Acts, 3, again)
+		}, false},
 		{"another mark each time, all replies to one message", 6, func(th *ConversationThread) {
 			th.Earlier[0].Refs = append([]MessageRef{ourMsg("o1", conX, "")}, th.Earlier[0].Refs...)
 			for i := range th.Earlier {

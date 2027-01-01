@@ -40,8 +40,11 @@ const outcomeGrace = time.Hour
 // 🔴 THE HANDLER SAYS WHO HAD IT FIRST, not who has it now: the chief may move a straight
 // message, or get one whose route failed. So the route that stands decides before it does:
 // one by conversation is straight's, the message's first is its handler's, a later one the
-// chief's. What counts as the chief's act is messageHandled's (dropped.go), less what muster
-// does by itself: an ask of its own is a question to the owner, not the chief's work.
+// chief's, unless it only hands the message back to the same session to write its refused
+// answer again (redraft). What counts as the chief's act is messageHandled's (dropped.go),
+// less what muster does by itself: an ask of its own is a question to the owner, not the
+// chief's work, and an answer a session wrote on a route the chief did not make is not its
+// either. Whoever acts after the owner was told of a dropped message dealt with it.
 func (s *PGStore) MessageOutcomes(ctx context.Context, since time.Time) (MessageOutcomes, error) {
 	var o MessageOutcomes
 	p, ok := authz.From(ctx)
@@ -53,30 +56,34 @@ func (s *PGStore) MessageOutcomes(ctx context.Context, since time.Time) (Message
 			SELECT action, object, detail->>'message_id' AS cited FROM audit_log
 			 WHERE user_id = $1 AND at >= $2 AND (action IN ('`+ActionDropTold+`', '`+ActionAskedAbout+`', '`+ActionGatedTask+`')
 			    OR (action = '`+ActionTurnActed+`' AND detail->>'tool' = '`+gatedTaskTool+`' AND detail->>'sure' = 'true'))),
-		standing AS (SELECT r.plugin_message_id AS id, r.by_conversation AS straight,
-			EXISTS (SELECT 1 FROM session_routes e WHERE e.plugin_message_id = r.plugin_message_id AND e.id < r.id) AS later
-			FROM session_routes r WHERE r.plugin_message_id IS NOT NULL
-			 AND (r.state IN ('routed', 'answered', 'owner_answered') OR (r.state = 'relayed' AND NOT r.heads_up))),
+		routes AS (SELECT r.plugin_message_id AS id, r.route_id,
+			(r.state IN ('routed', 'answered', 'owner_answered') OR (r.state = 'relayed' AND NOT r.heads_up)) AS stands,
+			(r.by_conversation OR EXISTS (SELECT 1 FROM session_routes e
+				WHERE e.plugin_message_id = r.plugin_message_id AND e.id < r.id AND e.by_conversation AND e.redraft AND e.target_key = r.target_key)) AS straight,
+			EXISTS (SELECT 1 FROM session_routes e WHERE e.plugin_message_id = r.plugin_message_id AND e.id < r.id
+				AND NOT (e.redraft AND e.target_key = r.target_key)) AS later
+			FROM session_routes r WHERE r.plugin_message_id IS NOT NULL),
 		had AS (SELECT m.status, m.settle_reason, m.delivered_at, coalesce(h.handler, 'chief') NOT IN ('chief', 'conversation') AS muster_path,
-			(m.settle_reason = $3 OR 'plugin_message:' || m.id IN (SELECT object FROM trail WHERE action = '`+ActionDropTold+`')) AS dropped,
-			EXISTS (SELECT 1 FROM standing r WHERE r.id = m.id AND r.straight) AS straight,
-			EXISTS (SELECT 1 FROM standing r WHERE r.id = m.id AND NOT r.straight AND NOT r.later) AS first_route,
-			EXISTS (SELECT 1 FROM standing r WHERE r.id = m.id AND NOT r.straight AND r.later) AS later_route,
-			(EXISTS (SELECT 1 FROM plugin_reply_drafts d WHERE d.message_id = m.id)
+			coalesce(m.settle_reason = $3, false) AS dropped,
+			EXISTS (SELECT 1 FROM routes r WHERE r.id = m.id AND r.stands AND r.straight) AS straight,
+			EXISTS (SELECT 1 FROM routes r WHERE r.id = m.id AND r.stands AND NOT r.straight AND NOT r.later) AS first_route,
+			EXISTS (SELECT 1 FROM routes r WHERE r.id = m.id AND r.stands AND NOT r.straight AND r.later) AS later_route,
+			(EXISTS (SELECT 1 FROM plugin_reply_drafts d LEFT JOIN routes r ON r.route_id = d.route_id WHERE d.message_id = m.id
+				AND (r.id IS NULL OR r.later OR (NOT r.straight AND coalesce(h.handler, 'chief') = 'chief')))
 			 OR EXISTS (SELECT 1 FROM attention_asks q WHERE q.plugin_message_id = m.id AND NOT q.system_asker)
 			 OR 'plugin_message:' || m.id IN (SELECT object FROM trail WHERE action IN ('`+ActionAskedAbout+`', '`+ActionTurnActed+`'))
 			 OR m.id::text IN (SELECT cited FROM trail WHERE action = '`+ActionGatedTask+`' AND cited IS NOT NULL)) AS acted,
-			EXISTS (SELECT 1 FROM attention_asks q WHERE q.plugin_message_id = m.id AND q.system_asker) AS owner_asked
+			(EXISTS (SELECT 1 FROM attention_asks q WHERE q.plugin_message_id = m.id AND q.system_asker)
+			 OR 'plugin_message:' || m.id IN (SELECT object FROM trail WHERE action = '`+ActionDropTold+`')) AS owner_asked
 			FROM plugin_messages m LEFT JOIN plugin_message_handling h ON h.owner_id = m.owner_id AND h.plugin_message_id = m.id
 			WHERE m.owner_id = $1 AND m.created_at >= $2 AND m.task_id IS NULL AND m.routed_to IS NULL),
 		placed AS (SELECT CASE
-			WHEN dropped THEN 'unhandled'
 			WHEN status IN ('queued', 'delivering') THEN 'waiting'
 			WHEN straight THEN 'straight'
 			WHEN later_route THEN 'chief'
-			WHEN muster_path AND (first_route OR starts_with(settle_reason, '`+SettledByMuster+`')) THEN 'placed'
+			WHEN muster_path AND (first_route OR (NOT dropped AND starts_with(settle_reason, '`+SettledByMuster+`'))) THEN 'placed'
 			WHEN first_route OR acted THEN 'chief'
-			WHEN owner_asked THEN 'unhandled'
+			WHEN dropped OR owner_asked THEN 'unhandled'
 			WHEN settle_reason IS NOT NULL THEN 'settled'
 			WHEN delivered_at > now() - make_interval(secs => $4) THEN 'waiting'
 			ELSE 'unhandled' END AS o FROM had)

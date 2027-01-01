@@ -50,6 +50,10 @@ func TestAMessageCountsForWhoeverEndedUpWithIt(t *testing.T) {
 	straight := func(t *testing.T, f *judgeFixture) (int64, plugins.JudgedRoute) {
 		return f.sayStraight(t, routeSID, "The second chapter reads well.", theirs("m1", conTheirs, "o1"))
 	}
+	chiefDrafts := func(t *testing.T, f *judgeFixture, id int64) {
+		f.sql(t, `INSERT INTO plugin_reply_drafts (owner_id, message_id, agent_id, agent_name, body, expires_at)
+			SELECT owner_id, id, `+strconv.FormatInt(f.chief.ID, 10)+`, 'chief', 'Thanks.', now() + interval '1 day' FROM plugin_messages WHERE id = $1`, id)
+	}
 	for name, c := range map[string]struct {
 		do   func(t *testing.T, f *judgeFixture)
 		want string
@@ -64,9 +68,43 @@ func TestAMessageCountsForWhoeverEndedUpWithIt(t *testing.T) {
 			id, _ := straight(t, f)
 			f.sql(t, `UPDATE plugin_message_handling SET handler = 'thread' WHERE plugin_message_id = $1`, id)
 			f.sql(t, `UPDATE session_routes SET state = 'failed', by_conversation = false, finished_at = now() WHERE plugin_message_id = $1`, id)
-			f.sql(t, `INSERT INTO plugin_reply_drafts (owner_id, message_id, agent_id, agent_name, body, expires_at)
-				SELECT owner_id, id, `+strconv.FormatInt(f.chief.ID, 10)+`, 'chief', 'Thanks.', now() + interval '1 day' FROM plugin_messages WHERE id = $1`, id)
+			chiefDrafts(t, f, id)
 		}, "chief"},
+		"a dropped message the owner then had the chief answer": {func(t *testing.T, f *judgeFixture) {
+			id, _ := f.say(t, "Is the hall free?", nil, theirs("m2", conOther, ""))
+			f.dropLater(t, 2)
+			f.dropLater(t, 2)
+			f.want(t, "dropped twice", id, 2, 1)
+			f.outcomes(t, map[string]string{"unhandled": "1", "chief": "0"})
+			chiefDrafts(t, f, id)
+		}, "chief"},
+		"a thread's answer the plugin refused, back with its session": {func(t *testing.T, f *judgeFixture) {
+			id, r := straight(t, f)
+			f.pasteSent(t, r)
+			if out, isErr := f.reply(t, routeSID, map[string]any{"route_id": r.RouteID, "body": "On Monday."}); isErr {
+				t.Fatal(out)
+			}
+			f.refuse(t, id, "too long")
+			if rs := f.messageRoutes(t, id); len(rs) != 2 || rs[0].TargetKey != routeSID || rs[0].State != plugins.RouteRouted {
+				t.Fatalf("CONTROL: not back with its session: %+v", rs)
+			}
+			f.outcomes(t, map[string]string{"straight": "1", "chief": "0"})
+			f.sql(t, `UPDATE plugin_message_handling SET handler = 'thread' WHERE plugin_message_id = $1`, id)
+			f.sql(t, `UPDATE session_routes SET by_conversation = false WHERE plugin_message_id = $1`, id)
+		}, "placed"},
+		"a session's answer that could not be sent, and nobody did more": {func(t *testing.T, f *judgeFixture) {
+			id, r := straight(t, f)
+			f.pasteSent(t, r)
+			if out, isErr := f.reply(t, routeSID, map[string]any{"route_id": r.RouteID, "body": "On Monday."}); isErr {
+				t.Fatal(out)
+			}
+			f.mirror.set(func(m *routeMirror) { m.claudeSession = msgSpare })
+			f.refuse(t, id, "the channel is closed")
+			if n := f.turnsAbout(id); n != 1 {
+				t.Fatalf("CONTROL: %d chief turn(s) about it, want one", n)
+			}
+			f.sql(t, `UPDATE plugin_messages SET delivered_at = now() - interval '2 hours' WHERE id = $1`, id)
+		}, "unhandled"},
 		"a task the chief filed in the message's turn": {func(t *testing.T, f *judgeFixture) {
 			id, _ := f.say(t, "The spare key is gone.", func(_ string, id int64) {
 				ctx := withTurnRecord(f.asOwner, turnRecord{serial: 7, trigger: chiefusage.Trigger{Kind: chiefusage.TriggerPlugin, MessageID: id}})

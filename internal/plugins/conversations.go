@@ -466,12 +466,18 @@ func (x threadIndex) straightRun(sender, party string) int {
 		if d.Sender != sender || !d.Verified || len(x.keys[d.ID]) == 0 {
 			continue
 		}
-		to := ""
+		to, straight := "", ""
 		for _, a := range x.acts { // oldest first
-			if a.MessageID == d.ID && a.Route {
-				if to = ""; a.ByConversation && !a.Ended {
-					to = a.Party
-				}
+			if a.MessageID != d.ID || !a.Route {
+				continue
+			}
+			if a.ByConversation {
+				straight = a.Party
+			}
+			// Back with the same session, to write a refused answer again, is no
+			// conversation's route, and nobody looked.
+			if to = ""; a.Party == straight && !a.Ended {
+				to = a.Party
 			}
 		}
 		if to == "" || !d.At.After(decided) {
