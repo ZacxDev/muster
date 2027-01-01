@@ -197,10 +197,11 @@ func (s *PGStore) BeginSleep(ctx context.Context, seen Agent, owner string, quie
 }
 
 func (s *PGStore) AbortSleep(ctx context.Context, id int64) (wanted bool, err error) {
-	err = s.pool.QueryRow(ctx, `UPDATE agents SET asleep_at=NULL, kept_off=true WHERE id=$1 AND status <> 'stopped'
+	err = s.pool.QueryRow(ctx, `UPDATE agents SET asleep_at=NULL, kept_off=true
+		WHERE id=$1 AND asleep_at IS NOT NULL AND status <> 'stopped'
 		RETURNING wake_wanted_at IS NOT NULL`, id).Scan(&wanted)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil // stopped, or gone
+		return false, nil // stopped, gone, or a person's Stop took the mark
 	}
 	return wanted, err
 }
@@ -240,9 +241,11 @@ func (s *PGStore) one(ctx context.Context, sql string, args ...any) (bool, error
 }
 
 func (s *PGStore) MarkStopped(ctx context.Context, id int64) error {
-	// Still running, its sleep is called off, as by AbortSleep: this Stop may fail.
+	// Marked and still running, its sleep is called off, as by AbortSleep: this Stop
+	// may fail. 🔴 NOT ONE THAT IS WAKING OR WAS MOVED (asleep_at NULL): its files
+	// are not back yet, so nothing it did since made the archive old (kept_stale).
 	_, err := s.pool.Exec(ctx, `UPDATE agents SET asleep_at=NULL, wake_wanted_at=NULL, wake_tried_at=NULL, wake_tries=0, kept_at=now(),
-		kept_off=kept_off OR status <> 'stopped'
+		kept_off=CASE WHEN asleep_at IS NOT NULL AND status <> 'stopped' THEN true WHEN restore_at IS NOT NULL THEN kept_stale ELSE kept_off END
 		WHERE id=$1 AND (asleep_at IS NOT NULL OR wake_wanted_at IS NOT NULL)`, id)
 	return err
 }
@@ -299,7 +302,9 @@ func (s *PGStore) BeginRestore(ctx context.Context, id int64) (Restore, bool, er
 	var r Restore
 	var keptOn *time.Time
 	var started, trying float64
-	err := s.pool.QueryRow(ctx, `UPDATE agents SET restore_since=COALESCE(restore_since, now()) WHERE id=$1 AND restore_at IS NOT NULL
+	// Whether the archive is old was read as this start was made. Until its files
+	// are back nothing makes it older: a start after this one reads the same.
+	err := s.pool.QueryRow(ctx, `UPDATE agents SET restore_since=COALESCE(restore_since, now()), kept_off=kept_stale WHERE id=$1 AND restore_at IS NOT NULL
 		RETURNING kept_name, kept_on, kept_stale, restore_at, restore_seen, extract(epoch FROM now()-restore_at)::float8, extract(epoch FROM now()-restore_since)::float8`, id).Scan(&r.Name, &keptOn, &r.Stale, &r.At, &r.Seen, &started, &trying)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Restore{}, false, nil

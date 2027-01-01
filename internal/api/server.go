@@ -624,8 +624,8 @@ type Server struct {
 	// wakeDeliveries is the agents this process is handing waiting messages to.
 	wakeNudge      chan struct{}
 	wakeDeliveries agentSet
-	// wokenTurns is the agents whose turn is a message that waited (keepOverMove).
-	wokenTurns agentSet
+	// wokenTurns counts the turns that are a message that waited (keepOverMove).
+	wokenTurns turnCount
 	// wakeWork and sleepWork bound what the two sweeps run at once; sleepAsked
 	// is when an agent that stayed awake may be asked again (agent_sleep.go).
 	wakeWork, sleepWork keyedWork

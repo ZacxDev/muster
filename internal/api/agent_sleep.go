@@ -371,7 +371,7 @@ func (s *Server) beginFalling(ctx context.Context, a agents.Agent) *fallingAgent
 	if why == "" {
 		return f
 	}
-	line := fmt.Sprintf("agent-sleep: agent %d (%s) stays awake: %s", a.ID, a.Name, why)
+	line := fmt.Sprintf("agent-sleep: agent %d (%s) stays awake: %s", a.ID, a.Name, podstate.OneLine(why))
 	if ok, n := s.sleepStays.Allow(strconv.FormatInt(a.ID, 10), line, s.now()); ok {
 		s.logger.Print(line + repeatlog.Note(n))
 	}

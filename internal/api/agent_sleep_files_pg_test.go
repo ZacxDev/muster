@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -751,5 +752,163 @@ func TestAMessageThatWakesASignedOutAgentGoesToItsNewAccount(t *testing.T) {
 				t.Errorf("in container %d the file is %q", r.n, got)
 			}
 		})
+	}
+}
+
+// TestAStopBeforeTheFilesAreBackDoesNotMakeThemOld: a person stops an agent whose
+// files are not back yet, with its terminal open or right after a turn, and
+// starts it. The archive is still the newest there is of them.
+func TestAStopBeforeTheFilesAreBackDoesNotMakeThemOld(t *testing.T) {
+	stopAndStart := func(t *testing.T, f *sleepFixture, a agents.Agent, r *realPod) {
+		t.Helper()
+		if !f.get(t, a.ID).Waking() {
+			t.Fatal("control: its files are not due")
+		}
+		f.stop(t, a)
+		r.deaf = false
+		if err := f.srv.runLifecycleStep(f.asOwner, a.ID, lifecycleStart); err != nil {
+			t.Fatal(err)
+		}
+		f.wake()
+		if got := r.read("tmp/f"); got != "mine" || f.chatHas(t, a, "went on working") != 0 {
+			t.Errorf("the file is %q, and the chat says %d times that it is old%s", got, f.chatHas(t, a, "went on working"), f.log.about(a))
+		}
+	}
+	terminal := func(t *testing.T, f *sleepFixture, a agents.Agent) {
+		t.Helper()
+		if ok, err := f.store.TouchTerminal(f.asOwner, a.ID); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+	}
+	t.Run("it was moved to another account", func(t *testing.T) {
+		f := newSleepFixture(t)
+		a, r := f.realAgent(t)
+		r.file("tmp/f", "mine", time.Hour)
+		kept, err := r.keep()
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.exec(t, `UPDATE agents SET message_at=now(), activity_at=now() WHERE id=$1`, a.ID) // the turn that failed
+		if err := f.store.MarkMoved(f.asOwner, a.ID, kept.Name); err != nil {
+			t.Fatal(err)
+		}
+		r.stop()
+		r.start()
+		stopAndStart(t, f, a, r)
+	})
+	t.Run("it was waking", func(t *testing.T) {
+		f := newSleepFixture(t)
+		a, r := f.realAgent(t)
+		r.file("tmp/f", "mine", time.Hour)
+		f.sleeps(t, a)
+		r.deaf = true
+		f.say(t, a, "hello")
+		f.wake()
+		f.wake()
+		terminal(t, f, a)
+		stopAndStart(t, f, a, r)
+	})
+	for name, passes := range map[string]int{"it was started after a sleep that was called off": 1, "the same, before its first try": 0} {
+		t.Run(name, func(t *testing.T) {
+			f := newSleepFixture(t)
+			a, r := f.realAgent(t)
+			r.file("tmp/f", "mine", time.Hour)
+			f.prov.stopErr = errors.New("no answer")
+			f.staysUp(t, a)
+			f.prov.stopErr = nil
+			f.srv.AgentSleepPass(f.sys)
+			f.stop(t, a)
+			r.deaf = true
+			if err := f.srv.runLifecycleStep(f.asOwner, a.ID, lifecycleStart); err != nil {
+				t.Fatal(err)
+			}
+			for range passes {
+				f.wake()
+			}
+			terminal(t, f, a)
+			stopAndStart(t, f, a, r)
+		})
+	}
+	t.Run("a sleep that is let go late meets the start after a Stop", func(t *testing.T) {
+		f := newSleepFixture(t)
+		a, r := f.realAgent(t)
+		r.file("tmp/f", "mine", time.Hour)
+		f.sleeps(t, a)
+		r.deaf = true
+		f.say(t, a, "hello")
+		f.wake()
+		f.wake()
+		if _, err := f.store.AbortSleep(f.asOwner, a.ID); err != nil {
+			t.Fatal(err)
+		}
+		terminal(t, f, a)
+		stopAndStart(t, f, a, r)
+	})
+}
+
+// TestTheFirstOfTwoChatsDoesNotLeaveTheOthersFiles: two chats of a woken agent
+// are delivered to; the first's turn is over when the second's fails on the
+// account and the agent is moved.
+func TestTheFirstOfTwoChatsDoesNotLeaveTheOthersFiles(t *testing.T) {
+	f := newSleepFixture(t)
+	a, r := f.realAgent(t)
+	r.file("tmp/f", "mine", time.Hour)
+	one, err := f.store.CreateSession(f.asOwner, a.ID, a.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	two, err := f.store.CreateSession(f.asOwner, a.ID, a.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.sleeps(t, a)
+	fo := &movedFailover{}
+	f.srv.ext.AccountFailover = fo
+	delivering := func() int {
+		f.srv.wakeDeliveries.mu.Lock()
+		defer f.srv.wakeDeliveries.mu.Unlock()
+		return len(f.srv.wakeDeliveries.m)
+	}
+	var turns atomic.Int32
+	f.pod.onTurn = func(a agents.Agent) error {
+		switch turns.Add(1) {
+		case 1: // the other chat's begins during this one, and has its turn after it
+			f.exec(t, `UPDATE agent_wake_queue SET claimed_at=NULL WHERE session_id=$1`, two.ID)
+			eventuallyAPI(t, "the second chat's turn", func() bool {
+				f.srv.AgentWakePass(f.sys)
+				return f.srv.sessionTurns.inFlight(two.SessionKey)
+			})
+		case 2:
+			eventuallyAPI(t, "the first chat's turn to end", func() bool { return delivering() == 1 })
+			fo.res = ccfailover.Result{Moved: true, From: a.CCAccount, To: "other"}
+			if err := f.srv.failoverPrepare(f.sys, a); err != nil {
+				t.Error(err)
+			}
+			r.stop()
+			r.start()
+			return &agents.RuntimeError{Status: http.StatusBadGateway, Type: "auth_failed"}
+		}
+		return nil
+	}
+	f.sayIn(t, a, one, "one")
+	f.sayIn(t, a, two, "two")
+	f.exec(t, `UPDATE agent_wake_queue SET claimed_at=now()+interval '1 day' WHERE session_id=$1`, two.ID) // not yet
+	for range 5 {
+		f.wake()
+	}
+	if got := f.pod.sent(a.ID); len(got) != 2 || turns.Load() != 3 || r.read("tmp/f") != "mine" {
+		t.Errorf("answered %q in %d turns, and the file is %q%s", got, turns.Load(), r.read("tmp/f"), f.log.about(a))
+	}
+}
+
+// TestWhyAnAgentStaysAwakeIsOneLine: the reason can hold what a container said,
+// which starts no line of its own in muster's log.
+func TestWhyAnAgentStaysAwakeIsOneLine(t *testing.T) {
+	f := newSleepFixture(t)
+	a := f.agent(t, time.Hour, nil, "outcome='done'")
+	f.prov.in(a.ID, func(p *podFake) { p.unreadable = errors.New("no\nagent-sleep: " + a.Name + " forged") })
+	f.staysUp(t, a)
+	if got := f.log.about(a); !strings.Contains(got, "stays awake: ") || strings.Contains(got, "\n  agent-sleep: "+a.Name+" forged") {
+		t.Errorf("it is not one line:%s", got)
 	}
 }

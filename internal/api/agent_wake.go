@@ -622,6 +622,36 @@ func (s *Server) waitingMessage(ctx context.Context, w agents.Waiting) (agents.C
 	return msg, err
 }
 
+// turnCount is how many turns of each agent are under way: its chats are
+// delivered to side by side, and one that ends is not the last.
+type turnCount struct {
+	mu sync.Mutex
+	n  map[int64]int
+}
+
+// begin counts one more for agent id, until the function it returns is called.
+func (c *turnCount) begin(id int64) (end func()) {
+	c.add(id, 1)
+	return func() { c.add(id, -1) }
+}
+
+func (c *turnCount) add(id int64, d int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.n == nil {
+		c.n = map[int64]int{}
+	}
+	if c.n[id] += d; c.n[id] == 0 {
+		delete(c.n, id)
+	}
+}
+
+func (c *turnCount) any(id int64) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.n[id] > 0
+}
+
 // agentSet is the chats whose waiting messages this process is delivering.
 type agentSet struct {
 	mu sync.Mutex
@@ -641,12 +671,6 @@ func (l *agentSet) enter(id int64) bool {
 	l.m[id] = true
 	l.wg.Add(1)
 	return true
-}
-
-func (l *agentSet) has(id int64) bool {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.m[id]
 }
 
 func (l *agentSet) leave(id int64) {
@@ -797,9 +821,7 @@ func (s *Server) deliverOne(ctx context.Context, st agents.SleepStore, a agents.
 		agents.MarkTurnAccepted(outer, acc)
 	})
 	defer s.countSessionTurn(a, sess.SessionKey)()
-	if s.wokenTurns.enter(a.ID) {
-		defer s.wokenTurns.leave(a.ID)
-	}
+	defer s.wokenTurns.begin(a.ID)()
 	// notTyped: a message that waited is no turn its owner is typing now, so it
 	// marks none (markOwnerTurn). Who typed it stands on its row.
 	parts, err := s.runEnteredTurn(turnCtx, a, sess, s.teamTurnHeader(turnCtx, a, msg.TypedBy)+msg.Content, notTyped, nil, nil)
@@ -878,7 +900,7 @@ func (s *Server) goesToNewAccount(ctx context.Context, a agents.Agent, err error
 func (s *Server) keepOverMove(ctx context.Context, a agents.Agent) {
 	pod, ok := s.ext.Provisioner.(sleepPods)
 	st := s.sleepStore()
-	if !ok || st == nil || !s.wokenTurns.has(a.ID) {
+	if !ok || st == nil || !s.wokenTurns.any(a.ID) {
 		return
 	}
 	octx := s.attentionPrincipal(context.WithoutCancel(ctx), a.OwnerID)
