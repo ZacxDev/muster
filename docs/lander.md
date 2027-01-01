@@ -341,13 +341,14 @@ A session is told once it is idle. If it has asked again by then, or you have de
 waited for, the line is out of date and is not sent. What is sent names the commit the
 request was for.
 
-In order, a change waits for:
+A change waits for:
 
-1. its own tests to pass;
-2. both reviewers to approve that exact commit;
-3. **your yes, only if it changes the checks themselves**
+1. its own tests to pass, and both reviewers to approve that exact commit. The reviewers
+   are asked as soon as its tests have begun, not when they end, so a problem one of them
+   finds is sent back while the tests still run. Both are needed, whichever is done first;
+2. **your yes, only if it changes the checks themselves**
    ([below](#changes-to-the-checks-themselves));
-4. its turn. At most three are tested together. A change that touches a core
+3. its turn. At most three are tested together. A change that touches a core
    path (sign-in, permissions, migrations, release and CI code, the Lander) is
    tested alone.
 
@@ -461,6 +462,10 @@ no allowance and a second or less. A Codex or a Claude that does not keep to it 
   is not set up on that machine yet; anything else when nothing was reviewed because of a
   problem. If it is stopped in the middle, it gives the
   review back, and the next run does it.
+- **Some reviews are of changes whose own tests then fail**, since the two go on side by
+  side. Each uses some of the two subscriptions' allowance. Nobody is asked about a change
+  whose tests have failed already, have not begun, or ended without an answer, nor about a
+  held one or a draft. To spend less, ask for a change once its tests are green.
 - **It costs nothing extra** by itself: it refuses a Codex sign-in that uses an API
   key, and passes no API key to either. If your plan is set to keep going past its
   allowance for money, that is a setting of your plan: switch it off there.
@@ -606,4 +611,5 @@ notes read.
 - **A large change costs memory.** GitHub's answer about one is read whole, up to 8 MiB a
   page; what is kept to recognise it by is never more than 32 KiB.
 - Each change costs one full CI run for its batch, besides the pull request's own
-  and main's.
+  and main's. The batch is tested also when the pull request's own run was green on the
+  very same files: [why](design/lander.md#why-a-pull-requests-own-run-never-stands-in-for-the-batchs).

@@ -757,23 +757,26 @@ func (p *pass) consider(ctx context.Context, c *Change, l officership.Look) (boo
 	if err != nil {
 		return false, err
 	}
+	tests := "" // what it waits for of its own tests, "" when they are green
 	switch g.state {
 	case gateRed:
 		c.State, c.Kind, c.EndedAt, c.WaitingOn = Rejected, KindChecks, now, ""
 		c.Reason, c.CheckName, c.CheckURL = "Its own tests failed.", g.failed[0].Name, g.failed[0].URL
 		return false, nil
 	case gateUnclear:
-		c.WaitingOn = "Its own tests have not given a full answer. Running them again may help."
-		return false, nil
+		tests = "Its own tests have not given a full answer. Running them again may help."
 	case gatePending:
-		c.WaitingOn = "Its own tests have not finished yet."
-		return false, nil
+		tests = "Its own tests have not finished yet."
 	}
-	// The reviewers are asked only now, so none is spent on a change its own
-	// tests would turn back.
 	if !c.OwnerAllowed {
-		if err := p.Store.EnsureReviews(ctx, p.l, *c, p.Cfg.Pair(), now); err != nil {
-			return false, err
+		// 🔴 ASKED BESIDE ITS OWN TESTS, NOT INSTEAD OF THEM: whatever the
+		// reviewers say, it is not ready before those are green (below). Nobody
+		// is asked before the tests have begun (GitHub begins none for a change
+		// that conflicts), or when they ended without an answer.
+		if g.state == gateGreen || (g.state == gatePending && g.run.ID != 0) {
+			if err := p.Store.EnsureReviews(ctx, p.l, *c, p.Cfg.Pair(), now); err != nil {
+				return false, err
+			}
 		}
 		rs, err := p.Store.Reviews(ctx, []int64{c.ID})
 		if err != nil {
@@ -790,9 +793,16 @@ func (p *pass) consider(ctx context.Context, c *Change, l officership.Look) (boo
 			c.State, c.EndedAt, c.Reason = Rejected, now, "A reviewer found a problem."
 			return false, nil
 		case reviewsPending:
-			c.WaitingOn = waitingWords(rs)
+			c.WaitingOn = tests
+			if len(rs) > 0 {
+				c.WaitingOn = strings.TrimSpace(tests + " " + waitingWords(rs))
+			}
 			return false, p.silentReviewer(ctx, rs, now)
 		}
+	}
+	if g.state != gateGreen {
+		c.WaitingOn = tests
+		return false, nil
 	}
 	if len(c.GateFiles) > 0 && !c.GateAllowed {
 		c.State, c.Kind, c.WaitingOn = NeedsOwner, KindGate, ""
