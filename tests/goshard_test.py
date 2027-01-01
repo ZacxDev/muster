@@ -102,10 +102,10 @@ class Partition(unittest.TestCase):
         self.assertEqual(got, [["ExampleE", "TestM"], ["FuzzF", "TestZ"], ["TestA"],
                                ["TestAB"], ["TestB"], ["TestC"]])
 
-    def test_shard_zero_is_every_package_but_the_split(self):
-        args, vargs = plan(0, 4, PKGS, SPLIT, [], REQ)
-        self.assertEqual(args, ["example.test/m", "example.test/m/cmd/x", "example.test/m/internal/db"])
-        self.assertEqual(vargs, [])
+    def test_packages_are_every_one_but_the_split(self):
+        got = [plan(0, 2, PKGS, SPLIT, [], REQ), plan(1, 2, PKGS, SPLIT, [], REQ, 3, 4)]
+        self.assertEqual(sorted(got[0][0] + got[1][0]), ["example.test/m", "example.test/m/cmd/x", "example.test/m/internal/db"])
+        self.assertEqual([v for _, v in got], [[], []])
 
 
 COSTS = {"packages": {"example.test/m/internal/db": 500, "example.test/m/gone": 900},
@@ -113,7 +113,7 @@ COSTS = {"packages": {"example.test/m/internal/db": 500, "example.test/m/gone": 
 
 
 class ByCost(unittest.TestCase):
-    """The plan CI runs: several package shards, and measured costs."""
+    """The plan CI runs, with measured costs."""
 
     def test_deal_by_literal_cost(self):
         # Z=100 to the first, B=60 to the second, C=50 to the third, then M
@@ -124,29 +124,38 @@ class ByCost(unittest.TestCase):
         self.assertEqual(deal(["d", "b", "a", "c", "e"], 2, {}, 0.1), [["a", "c", "e"], ["b", "d"]])
 
     def test_packages_by_literal_cost(self):
-        # internal/db (500) alone; the two unmeasured ones together.
-        self.assertEqual(plan(0, 4, PKGS, SPLIT, [], [], rest=2, costs=COSTS)[0], ["example.test/m/internal/db"])
-        self.assertEqual(plan(1, 4, PKGS, SPLIT, [], [], rest=2, costs=COSTS)[0], ["example.test/m", "example.test/m/cmd/x"])
+        # Shard 1 gets the cheapest first (ties by name); internal/db (500) goes
+        # to shard 0, and the last one (2) to shard 1, which has less... unless
+        # internal/api's tests and their build (100 + 750) make shard 1 the fuller.
+        def packages(costs):
+            return [plan(0, 2, PKGS, SPLIT, [], [], costs=costs)[0], plan(1, 2, PKGS, SPLIT, [], [], 3, 4, costs)[0]]
+        self.assertEqual(packages({**COSTS, "split_total": 100}),
+                         [["example.test/m/internal/db", "example.test/m/cmd/x"], ["example.test/m"]])
+        big = {"packages": {"example.test/m/internal/db": 5000}, "split_total": 100}
+        self.assertEqual(packages(big), [["example.test/m/internal/db"], ["example.test/m/cmd/x", "example.test/m"]])
 
     def test_everything_runs_exactly_once_whatever_the_costs_say(self):
-        for costs in (None, {}, COSTS, {"tests": {n: 7 for n in TESTS}, "packages": {p: 0 for p in PKGS}}):
-            for of, rest, procs in ((3, 1, 3), (4, 2, 3), (4, 2, 1), (5, 3, 2)):
-                with self.subTest(costs=costs, of=of, rest=rest, procs=procs):
-                    pkgs: list[str] = []
+        more = PKGS + [f"example.test/m/p{i}" for i in range(9)]
+        for costs in (None, {}, COSTS, {**COSTS, "split_total": 10**6},
+                      {"tests": {n: 7 for n in TESTS}, "packages": {p: 0 for p in PKGS}, "split_total": 1}):
+            for of, procs in ((2, 3), (3, 3), (4, 2), (4, 1), (5, 2)):
+                with self.subTest(costs=costs, of=of, procs=procs):
+                    pkgs, vargs = plan(0, of, more, SPLIT, [], REQ, costs=costs)
+                    self.assertEqual(vargs, [])
                     tests: list[str] = []
                     required: list[str] = []
-                    for k in range(rest):
-                        args, vargs = plan(k, of, PKGS, SPLIT, [], REQ, 1, 1, rest, costs)
-                        pkgs += args
+                    for k in range(1, of):
+                        own, vargs = plan(k, of, more, SPLIT, NAMES, REQ, procs, procs + 1, costs)
+                        self.assertTrue(own and own[0] != "-run")
                         self.assertEqual(vargs, [])
-                    for k in range(rest, of):
+                        pkgs = pkgs + own
                         for p in range(1, procs + 1):
-                            args, vargs = plan(k, of, [], SPLIT, NAMES, REQ, procs, p, rest, costs)
+                            args, vargs = plan(k, of, more, SPLIT, NAMES, REQ, procs, p, costs)
                             got = ran(args, TESTS)
                             tests += got
                             required += vargs[1::2]
                             self.assertTrue(set(vargs[1::2]) <= set(got))
-                    self.assertEqual(sorted(pkgs), sorted(p for p in PKGS if p != SPLIT))
+                    self.assertEqual(sorted(pkgs), sorted(p for p in more if p != SPLIT))
                     self.assertEqual(sorted(tests), TESTS)
                     self.assertEqual(sorted(required), sorted(REQ))
 
@@ -176,22 +185,17 @@ class Refusals(unittest.TestCase):
         self.refuses("got no tests", len(TESTS) + 1, len(TESTS) + 2, [], SPLIT, NAMES, [])
 
     def test_process_out_of_range(self):
-        self.refuses("process 4 is not in 1..3", 1, 3, [], SPLIT, NAMES, [], 3, 4)
+        self.refuses("process 5 is not in 1..4", 1, 3, [], SPLIT, NAMES, [], 3, 5)
 
     def test_shard_zero_is_one_process(self):
-        self.refuses("shard 0 runs as one process", 0, 3, PKGS, SPLIT, [], [], 3, 2)
+        self.refuses("shard 0 runs as one process", 0, 3, PKGS, SPLIT, [], [], 3, 1)
+        self.refuses("shard 0 runs as one process", 0, 3, PKGS, SPLIT, [], [], 1, 2)
 
-    def test_every_package_shard_is_one_process(self):
-        self.refuses("shard 1 runs as one process", 1, 4, PKGS, SPLIT, [], [], 3, 2, 2)
-
-    def test_no_shard_left_for_the_split(self):
-        self.refuses("need at least 3 shards", 0, 2, PKGS, SPLIT, [], [], 1, 1, 2)
-
-    def test_more_package_shards_than_packages(self):
-        self.refuses("shard 3 has no packages", 3, 5, PKGS, SPLIT, [], [], 1, 1, 4)
+    def test_more_shards_than_packages(self):
+        self.refuses("shard 0 has no packages", 0, 4, PKGS, SPLIT, [], [])
 
     def test_unsafe_token(self):
-        self.refuses("would word-split or glob", 0, 2, ["example.test/m dir", SPLIT], SPLIT, [], [])
+        self.refuses("would word-split or glob", 0, 2, ["example.test/m dir", "example.test/m dir2", SPLIT], SPLIT, [], [])
 
 
 if __name__ == "__main__":
