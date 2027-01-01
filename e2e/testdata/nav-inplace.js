@@ -19,7 +19,7 @@
   // ---- The router --------------------------------------------------------
   var ROW = "data-nav-inplace", CAN = "data-nav-inplace-page", STASH = "nav-body-attrs";
   var LIST = "sidebar-agents-list", BOX = 'sidebar-agents';
-  var OLIST = "sidebar-officers-list", OBOX = "sidebar-officers-panel";
+  var OLIST = "sidebar-officers-list", OBOX = "sidebar-officers-panel", OBTN = "sidebar-officers-toggle";
   var ON = ["bg-s2","text-fg","ring-1","ring-inset","ring-line"], OFF = ["text-fg2","hover:bg-s2","hover:text-fg"];
   var pending = null;
   function byId(id) { return document.getElementById(id); }
@@ -76,6 +76,7 @@
     p.keep = {
       top: box ? box.scrollTop : 0,
       otop: obox ? obox.scrollTop : 0,
+      oshut: !!obox && obox.hidden,
       rows: l && !l.querySelector('[data-nav-agents-pending]') ? l.innerHTML : null,
       orows: o && !o.querySelector('[data-nav-officers-pending]') ? o.innerHTML : null
     };
@@ -111,6 +112,10 @@
     }
     var box = byId(BOX), obox = byId(OBOX);
     if (box) box.scrollTop = k.top;
+    // Shut stays shut in this very frame: the section's own script, in the
+    // swapped page, runs only once htmx settles it.
+    var btn = byId(OBTN);
+    if (obox && btn && k.oshut) { obox.hidden = true; btn.setAttribute('aria-expanded', 'false'); }
     if (obox) obox.scrollTop = k.otop;
   }
 

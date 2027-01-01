@@ -65,9 +65,15 @@ officer would run now — the same answer as `GET /api/officers/runtime-options`
 No machine listed means none is mirrored: run `muster-mirror` with
 `-interactive -agent-spawn` on a machine you own.
 
-**In the sidebar**, the **Officers** tab (beside **Agents** and **Asks**; there
-only when you can see an officer) lists every officer you can see — yours and
-your teams' (each labelled with its team) — one row each, awake or asleep. A
+**In the sidebar**, the **Officers** section at the top of the **Agents** tab
+(there only when you can see an officer) lists every officer you can see —
+yours and your teams' (each labelled with its team) — one row each, awake or
+asleep. Its head says how many there are and how much of theirs needs you, and
+**All** beside it opens the Officers page. A tap on the head shuts or opens the
+rows (this browser remembers which); shut, the head still says what needs you.
+Officers that need you come
+first, and many officers scroll inside the section, so the agents under it stay
+in view. A
 row says
 whether the officer is running or asleep (or **Paused**, **Trial run**, or
 [stuck](#stuck)) and how many items are queued for
@@ -78,10 +84,10 @@ when it has no budget, and no figure when the spend could not be read), and
 (opening the page clears it; each person's own). An officer's routine work
 pushes you nothing: this count is how you notice it. It
 opens the running instance's chat, else the officer's page. An officer's
-instances are never rows of the **Agents** tab, even one that waits on you:
+instances are never rows of the agent list, even one that waits on you:
 its officer's row says **needs you** instead (**N need you** when its
-drafts, asks or refusals wait on you), and the **Officers** tab's count
-says how many officers wait. A team officer is the same. A host officer's row
+drafts, asks or refusals wait on you), and the **Agents** tab's count
+includes them. A team officer is the same. A host officer's row
 says neither running nor asleep (its instances are mirrored windows) and opens
 its page.
 
