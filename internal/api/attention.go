@@ -409,6 +409,9 @@ type attentionItem struct {
 	// ask, an unrouted message, a chief nudge. It names no session; a chief
 	// nudge's is found through its decision (nudgeSessionPathIn).
 	systemAsk bool
+	// fromLander: a notice of the Lander's (noticeItem), which has its own
+	// title (noticeTitleSuffix). Not serialised.
+	fromLander bool
 	// ask is the ask this item was made from (askItem), nil for any other
 	// item: its notification asks askAnswersByTap of it (push_kinds.go).
 	ask *attention.Ask
@@ -1410,7 +1413,7 @@ func attentionPushTitle(it attentionItem) string {
 	case attentionKindNotice:
 		// A notice asks nothing: it names the session (its stable name when
 		// it has one, else where to look: sessionKeyWhere).
-		return itemWho(it) + noticePushTitleSuffix
+		return itemWho(it) + noticeTitleSuffix(it)
 	case attentionKindQuestion:
 		return itemWho(it) + heldPushTitleSuffix
 	}
@@ -1460,7 +1463,7 @@ func attentionCodenameTitle(it attentionItem) (title, keep string) {
 	case attentionKindSession:
 		return codenameLed(sessionPushTitle, it.at)
 	case attentionKindNotice:
-		return codenameTitle(it.human, noticePushTitleSuffix, it.at)
+		return codenameTitle(it.human, noticeTitleSuffix(it), it.at)
 	case attentionKindQuestion:
 		return codenameTitle(it.human, heldPushTitleSuffix, it.at)
 	}
@@ -1478,6 +1481,19 @@ func itemWho(it attentionItem) string {
 
 // noticePushTitleSuffix follows a notice's place in its notification title.
 const noticePushTitleSuffix = " may be waiting on you"
+
+// landerNoticeTitleSuffix is that of the Lander's notices: most of them report
+// and ask nothing, and one that needs its owner says so in its text.
+const landerNoticeTitleSuffix = " has news for you"
+
+// noticeTitleSuffix is what follows notice it's name, in its notification's
+// title and as its page's heading.
+func noticeTitleSuffix(it attentionItem) string {
+	if it.fromLander {
+		return landerNoticeTitleSuffix
+	}
+	return noticePushTitleSuffix
+}
 
 // attentionPushBody is an item's notification body.
 //

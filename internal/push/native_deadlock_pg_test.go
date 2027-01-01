@@ -59,13 +59,24 @@ func TestClaimNativeNeverDeadlocksARevocation(t *testing.T) {
 		}
 		return false
 	}
-	deadline := time.Now().Add(6 * time.Second)
+	// Six seconds, and on a busy machine longer: until both sides ran often
+	// enough for the controls below, for a minute at most.
+	const enough = 50
+	start := time.Now()
+	running := func() bool {
+		if deadlocks.Load() != 0 {
+			return false
+		}
+		ran := time.Since(start)
+		return ran < 6*time.Second ||
+			(ran < time.Minute && (claims.Load() < enough || revocations.Load() < enough))
+	}
 	var wg sync.WaitGroup
 	for w := 0; w < 3; w++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for i := 0; time.Now().Before(deadline) && deadlocks.Load() == 0; i++ {
+			for i := 0; running(); i++ {
 				var id int64
 				if err := pool.QueryRow(sys(ctx), `INSERT INTO devices (owner_id, token_sha256, paired_signin_at)
 					VALUES ($1, sha256(convert_to($2, 'UTF8')), now() + interval '1 hour') RETURNING id`,
@@ -91,7 +102,7 @@ func TestClaimNativeNeverDeadlocksARevocation(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		for i := 0; time.Now().Before(deadline) && deadlocks.Load() == 0; i++ {
+		for i := 0; running(); i++ {
 			var err error
 			switch i % 4 {
 			case 0:
@@ -115,7 +126,7 @@ func TestClaimNativeNeverDeadlocksARevocation(t *testing.T) {
 	if n := deadlocks.Load(); n != 0 {
 		t.Fatalf("%d deadlock(s) between ClaimNative and a revocation; first: %v", n, first.Load())
 	}
-	if claims.Load() < 50 || revocations.Load() < 50 {
+	if claims.Load() < enough || revocations.Load() < enough {
 		t.Fatalf("CONTROL: only %d claims and %d revocations ran", claims.Load(), revocations.Load())
 	}
 	t.Logf("%d claims, %d revocations, 0 deadlocks", claims.Load(), revocations.Load())

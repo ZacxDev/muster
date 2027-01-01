@@ -162,7 +162,7 @@ func noticeItem(a attention.Ask, ds map[int64]chiefnudge.Decision, hosts []mirro
 		return chiefSlotsItem(a)
 	}
 	key := attentionAskKey(a.ID)
-	it := attentionItem{Key: key, Kind: attentionKindNotice, Source: shownAskLabel(a), OfficerID: officerAskID(a), Text: a.Question, Since: a.CreatedAt,
+	it := attentionItem{Key: key, Kind: attentionKindNotice, fromLander: a.Asker.System && a.Asker.Label == landerNoticeLabel, Source: shownAskLabel(a), OfficerID: officerAskID(a), Text: a.Question, Since: a.CreatedAt,
 		Link: attentionPath + "#" + key, AskID: a.ID, systemAsk: true, owner: a.Owner, toChief: a.ToChief,
 		Why: a.Why, Context: a.Context, refs: a.Refs}
 	if it.Source == "" {
