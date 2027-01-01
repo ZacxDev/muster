@@ -58,6 +58,9 @@ type SleepStore interface {
 	// MarkKept: agent id's files outside its volume are in archive name on it
 	// ("" when it had none), and its next start puts them back.
 	MarkKept(ctx context.Context, id int64, name string) error
+	// MarkMoved: agent id, awake, is about to get a new container, and its files
+	// are in archive name: they are put back there before a message reaches it.
+	MarkMoved(ctx context.Context, id int64, name string) error
 	// NoteMessage is the message fence: it stamps a message in chat session of
 	// agent id now and reports true, or — the agent sleeps, is going to sleep,
 	// is being woken, or that chat has an older message still waiting — changes
@@ -194,10 +197,11 @@ func (s *PGStore) BeginSleep(ctx context.Context, seen Agent, owner string, quie
 }
 
 func (s *PGStore) AbortSleep(ctx context.Context, id int64) (wanted bool, err error) {
-	err = s.pool.QueryRow(ctx, `UPDATE agents SET asleep_at=NULL, kept_off=true WHERE id=$1 AND status <> 'stopped'
+	err = s.pool.QueryRow(ctx, `UPDATE agents SET asleep_at=NULL, kept_off=true
+		WHERE id=$1 AND asleep_at IS NOT NULL AND status <> 'stopped'
 		RETURNING wake_wanted_at IS NOT NULL`, id).Scan(&wanted)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return false, nil // stopped, or gone
+		return false, nil // stopped, gone, or a person's Stop took the mark
 	}
 	return wanted, err
 }
@@ -237,13 +241,24 @@ func (s *PGStore) one(ctx context.Context, sql string, args ...any) (bool, error
 }
 
 func (s *PGStore) MarkStopped(ctx context.Context, id int64) error {
-	_, err := s.pool.Exec(ctx, `UPDATE agents SET asleep_at=NULL, wake_wanted_at=NULL, wake_tried_at=NULL, wake_tries=0, kept_at=now()
+	// Marked and still running, its sleep is called off, as by AbortSleep: this Stop
+	// may fail. 🔴 NOT ONE THAT IS WAKING OR WAS MOVED (asleep_at NULL): its files
+	// are not back yet, so nothing it did since made the archive old (kept_stale).
+	_, err := s.pool.Exec(ctx, `UPDATE agents SET asleep_at=NULL, wake_wanted_at=NULL, wake_tried_at=NULL, wake_tries=0, kept_at=now(),
+		kept_off=CASE WHEN asleep_at IS NOT NULL AND status <> 'stopped' THEN true WHEN restore_at IS NOT NULL THEN kept_stale ELSE kept_off END
 		WHERE id=$1 AND (asleep_at IS NOT NULL OR wake_wanted_at IS NOT NULL)`, id)
 	return err
 }
 
 func (s *PGStore) MarkKept(ctx context.Context, id int64, name string) error {
 	_, err := s.pool.Exec(ctx, `UPDATE agents SET kept_at=now(), kept_on=now(), kept_off=false, kept_name=$2 WHERE id=$1`, id, name)
+	return err
+}
+
+func (s *PGStore) MarkMoved(ctx context.Context, id int64, name string) error {
+	_, err := s.pool.Exec(ctx, `UPDATE agents SET kept_at=now(), kept_on=now(), kept_off=false, kept_stale=false, kept_name=$2,
+		restore_at=now(), restore_since=NULL, wake_wanted_at=now(), wake_tried_at=now(), wake_tries=0
+		WHERE id=$1 AND restore_at IS NULL AND status IN ('provisioning', 'running')`, id, name)
 	return err
 }
 
@@ -287,7 +302,9 @@ func (s *PGStore) BeginRestore(ctx context.Context, id int64) (Restore, bool, er
 	var r Restore
 	var keptOn *time.Time
 	var started, trying float64
-	err := s.pool.QueryRow(ctx, `UPDATE agents SET restore_since=COALESCE(restore_since, now()) WHERE id=$1 AND restore_at IS NOT NULL
+	// Whether the archive is old was read as this start was made. Until its files
+	// are back nothing makes it older: a start after this one reads the same.
+	err := s.pool.QueryRow(ctx, `UPDATE agents SET restore_since=COALESCE(restore_since, now()), kept_off=kept_stale WHERE id=$1 AND restore_at IS NOT NULL
 		RETURNING kept_name, kept_on, kept_stale, restore_at, restore_seen, extract(epoch FROM now()-restore_at)::float8, extract(epoch FROM now()-restore_since)::float8`, id).Scan(&r.Name, &keptOn, &r.Stale, &r.At, &r.Seen, &started, &trying)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Restore{}, false, nil
@@ -352,7 +369,8 @@ func (s *PGStore) WaitingWakes(ctx context.Context) ([]Waiting, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT id, owner_id, kind, COALESCE(agent_id, 0), COALESCE(message_id, 0), COALESCE(sender_id, 0), COALESCE(session_id, 0), payload, dedupe,
 		       state='sending', created_at, claimed_at, asked_at, tries, first_try
-		  FROM agent_wake_queue WHERE state IN ('waiting', 'sending') ORDER BY id`)
+		  FROM agent_wake_queue WHERE state IN ('waiting', 'sending')
+		 ORDER BY COALESCE(message_id, 0), id`)
 	if err != nil {
 		return nil, err
 	}

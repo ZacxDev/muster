@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/ZacxDev/muster/internal/podstate/podstatetest"
 )
 
 const testHome = "/home/node"
@@ -20,6 +22,7 @@ const testHome = "/home/node"
 // world is a container's root and the volume beside it.
 func world(t *testing.T) (root, vol string) {
 	t.Helper()
+	podstatetest.NeedPerl(t)
 	root = t.TempDir()
 	return root, filepath.Join(t.TempDir(), "kept")
 }
@@ -575,7 +578,7 @@ func TestAnArchiveIsNotPutBackIntoItsOwnContainer(t *testing.T) {
 	must(t, os.Remove(filepath.Join(root, "tmp/deleted")))
 	// Asked for by name, this container is the one that ended, or is about to:
 	// no answer that would end the wake.
-	if got, err := ReadRestored(run(t, putBack(t, root, vol))); err == nil || !strings.Contains(err.Error(), "ending") {
+	if got, err := ReadRestored(run(t, putBack(t, root, vol))); !errors.Is(err, ErrOwnContainer) {
 		t.Errorf("%+v, %v; want that this container is ending", got, err)
 	}
 	delete(keptAs, vol)
@@ -650,6 +653,7 @@ func TestAFileIsNeverHalfThere(t *testing.T) {
 // TestACommandEndsItself: before muster stops waiting for it, so nothing writes
 // in the container after that.
 func TestACommandEndsItself(t *testing.T) {
+	podstatetest.NeedPerl(t)
 	for _, tc := range []struct {
 		cmd    []string
 		within time.Duration

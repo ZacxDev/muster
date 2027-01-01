@@ -783,6 +783,9 @@ minutes later when its files could not be kept. A container that gives no answer
 about its files three times in a row is taken to refuse: its chief is told, and
 it is asked again 6 hours later, or once it worked.
 
+Why an agent stays awake is in muster's log, once per reason:
+`agent-sleep: agent <id> (<name>) stays awake: <reason>`.
+
 **What a Stop keeps, and what it loses.** Stop scales the agent's Deployment to
 zero and deletes nothing. Its volume, mounted at `/data`, stays:
 
@@ -866,6 +869,12 @@ valid, or the agent does not accept muster's sign-in) is not sent again either,
 and one it cannot take yet is tried for 2 hours, with pauses that grow to 3 minutes; the chat says so, and the next
 message goes ahead. A wake takes a slot, making room as a start does; while
 every slot is working it waits, and goes ahead by itself.
+
+If the Claude account it slept on was signed out or is at its limit by then, the
+agent is moved to another account, as at any other time, which gives it a new
+container. The message that woke it is sent again there, its files are carried
+along, and neither counts as a failure of the agent. A turn that had already
+called a tool is not repeated.
 
 After five starts that fail, each a longer pause after the last (1, 2, 4 and 8
 minutes), the agent stays asleep, the chat says the message did not arrive, and

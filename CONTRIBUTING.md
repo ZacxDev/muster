@@ -14,7 +14,9 @@ Thanks for helping. Bug reports, fixes, docs and features are all welcome.
 
 You need Go (the version in `go.mod`), Docker and, to mirror a session, tmux;
 `nix develop` gives you Go and the Docker client (see [The gates](#the-gates));
-the Docker daemon and tmux are the host's own.
+the Docker daemon and tmux are the host's own. The tests also need git, GNU tar
+and **perl**: those of a sleeping agent's files run the scripts its container
+runs, and fail without it.
 [docs/development.md](docs/development.md) runs muster from source against a
 throwaway database (`make test-db`, then `make run`) and mirrors your own tmux
 sessions into it. `make help` lists every target.
@@ -347,3 +349,15 @@ template: what the change does, what you ran, and what you could not run.
 branch is behind `main`, merge `main` into it and push, so CI runs on the
 combination, before asking for a merge — a reviewer who approved another PR before yours existed proved nothing
 about the combination.
+
+**Nobody merges by hand here.** Changes reach `main` only through muster's own
+merge queue, the Lander ([docs/lander.md](docs/lander.md)), and GitHub refuses
+every other push to `main`. When a pull request's own checks are green, a
+maintainer asks for it to be landed. Two independent reviewers read it, it is
+tested on top of the newest `main` together with what else is waiting, and it
+lands by itself or comes back with the reason. The Lander does not take a pull
+request from a fork: a maintainer brings your commits into a branch here first,
+and they stay yours.
+
+Keep a change small: one that is too large for the reviewers to read
+([the limits](docs/lander.md#the-reviewers)) is sent back to be split.

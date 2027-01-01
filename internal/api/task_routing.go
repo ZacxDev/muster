@@ -715,7 +715,7 @@ func (s *Server) ownerAnswer(ctx context.Context, owner, taskID int64, text stri
 	asks, err := s.ext.Attention.AnswersForTask(ctx, taskID)
 	if err != nil {
 		s.logger.Printf("task routing: answers for task %d: %v", taskID, err)
-		return attention.Ask{}, "your owner's answers could not be read; try again later or dispatch without instructions"
+		return attention.Ask{}, retryLater(ctx, "your owner's answers could not be read; try again later or dispatch without instructions")
 	}
 	want := sameWords(text)
 	for _, a := range asks {

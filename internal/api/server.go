@@ -629,10 +629,14 @@ type Server struct {
 	// wakeDeliveries is the agents this process is handing waiting messages to.
 	wakeNudge      chan struct{}
 	wakeDeliveries agentSet
+	// wokenTurns counts the turns that are a message that waited (keepOverMove).
+	wokenTurns turnCount
 	// wakeWork and sleepWork bound what the two sweeps run at once; sleepAsked
 	// is when an agent that stayed awake may be asked again (agent_sleep.go).
 	wakeWork, sleepWork keyedWork
 	sleepAsked          askAgain
+	// sleepStays logs why an agent stays awake, once per reason.
+	sleepStays repeatlog.Limiter
 	// roomBeing is the room being made, by owner (makeRoom); roomGroup is all
 	// of that work.
 	roomMu    sync.Mutex

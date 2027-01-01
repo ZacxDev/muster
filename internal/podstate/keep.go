@@ -155,15 +155,20 @@ func KeepCommand(p Place, maxBytes, maxFiles int64) []string {
 	return bounded(KeepTimeout, keepScript, args...)
 }
 
-// plain is what a container said, fit for a log line and a chat: one line, no
-// control characters, not long.
-func plain(s string) string {
-	s = strings.Map(func(c rune) rune {
+// OneLine is what a container said, fit for a log line: no line break and no other
+// control character.
+func OneLine(s string) string {
+	return strings.Map(func(c rune) rune {
 		if !unicode.IsPrint(c) || c == unicode.ReplacementChar {
 			return '?'
 		}
 		return c
 	}, strings.ToValidUTF8(s, "?"))
+}
+
+// plain is OneLine, fit for a chat too: not long.
+func plain(s string) string {
+	s = OneLine(s)
 	if rs := []rune(s); len(rs) > 120 {
 		s = string(rs[:120]) + "…"
 	}
@@ -271,8 +276,15 @@ func RecordedCommand(p Place) []string {
 	return bounded(RestoreTimeout, restoreScript, p.Root, p.Proc, p.Dir, KeptSuffix, "recorded", "", "0", "")
 }
 
+// ErrOwnContainer: the archive asked for was made by the very container that was
+// asked. It is ending, or it never ended and its files are live.
+var ErrOwnContainer = errors.New("podstate: this container made the archive")
+
 // ReadRestored reads RestoreCommand's answer.
 func ReadRestored(out string) (r Restored, err error) {
+	if out == "this container is ending\n" {
+		return Restored{}, ErrOwnContainer
+	}
 	f := strings.Split(strings.TrimRight(out, "\n"), "\t")
 	bad := func() (Restored, error) {
 		return Restored{}, fmt.Errorf("podstate: putting the files back: %q", plain(out))

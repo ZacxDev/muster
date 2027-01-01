@@ -10,12 +10,14 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ZacxDev/muster/internal/agentgateway"
 	"github.com/ZacxDev/muster/internal/agentoutcome"
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/ccpool"
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/podstate"
 )
@@ -65,6 +67,9 @@ const (
 	// restoreStartSlack is how much older than the row's start its container may
 	// be: a person's Start writes the row once the container is up.
 	restoreStartSlack = agentSleepClaimTTL
+	// restoreEndsWithin is how long after a start the container before it may
+	// still be the one that answers.
+	restoreEndsWithin = time.Minute
 	// wakeSendWithin and wakeMaxSends bound a message the agent keeps refusing
 	// for now; wakeSendAgain is the pause after each try, longer each time up
 	// to wakeSendPause.
@@ -362,6 +367,11 @@ func (s *Server) filesBack(ctx context.Context, st agents.SleepStore, a agents.A
 		what.Age = podstate.Never
 	}
 	r, err := pod.RestoreOutside(ctx, a, what)
+	if errors.Is(err, podstate.ErrOwnContainer) && due.Started > restoreEndsWithin {
+		// No command reaches a pod that is ending (internal/provision/k8s), so this
+		// one never ended: a Start came right after the Stop. Its files are live.
+		return &due.At, true
+	}
 	if err != nil {
 		s.logger.Printf("agent-wake: agent %d (%s): put its files back: %v", a.ID, a.Name, err)
 		return nil, false
@@ -612,6 +622,36 @@ func (s *Server) waitingMessage(ctx context.Context, w agents.Waiting) (agents.C
 	return msg, err
 }
 
+// turnCount is how many turns of each agent are under way: its chats are
+// delivered to side by side, and one that ends is not the last.
+type turnCount struct {
+	mu sync.Mutex
+	n  map[int64]int
+}
+
+// begin counts one more for agent id, until the function it returns is called.
+func (c *turnCount) begin(id int64) (end func()) {
+	c.add(id, 1)
+	return func() { c.add(id, -1) }
+}
+
+func (c *turnCount) add(id int64, d int) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.n == nil {
+		c.n = map[int64]int{}
+	}
+	if c.n[id] += d; c.n[id] == 0 {
+		delete(c.n, id)
+	}
+}
+
+func (c *turnCount) any(id int64) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.n[id] > 0
+}
+
 // agentSet is the chats whose waiting messages this process is delivering.
 type agentSet struct {
 	mu sync.Mutex
@@ -702,13 +742,21 @@ func (s *Server) deliverWaiting(ctx context.Context, id int64, list []agents.Wai
 			continue
 		}
 		safeGoThen(s.logger, "agent wake delivery", func() {
-			for _, w := range ws {
-				if !s.deliverOne(octx, st, a, w) {
+			for i, w := range ws {
+				if !s.deliverOne(octx, st, a, w) || i+1 < len(ws) && s.waitsAgain(octx, a.ID) {
 					return
 				}
 			}
 		}, func() { s.wakeDeliveries.leave(sid) })
 	}
+}
+
+// waitsAgain reports whether agent id is being woken again since its chat's last
+// message: it was moved to a new container (keepOverMove). An agent that cannot
+// be read is asked at the next pass.
+func (s *Server) waitsAgain(ctx context.Context, id int64) bool {
+	a, err := s.ext.Agents.Get(ctx, id)
+	return err != nil || a.AwaitsWake()
 }
 
 // sendRefusedForGood reports whether err, a send that provably reached no one,
@@ -773,6 +821,7 @@ func (s *Server) deliverOne(ctx context.Context, st agents.SleepStore, a agents.
 		agents.MarkTurnAccepted(outer, acc)
 	})
 	defer s.countSessionTurn(a, sess.SessionKey)()
+	defer s.wokenTurns.begin(a.ID)()
 	// notTyped: a message that waited is no turn its owner is typing now, so it
 	// marks none (markOwnerTurn). Who typed it stands on its row.
 	parts, err := s.runEnteredTurn(turnCtx, a, sess, s.teamTurnHeader(turnCtx, a, msg.TypedBy)+msg.Content, notTyped, nil, nil)
@@ -785,6 +834,16 @@ func (s *Server) deliverOne(ctx context.Context, st agents.SleepStore, a agents.
 		return true
 	case agentgateway.Unsent(err) != "" || errors.Is(err, ErrAgentBeingReplaced):
 		return giveBack()
+	case s.goesToNewAccount(turnCtx, a, err):
+		s.logger.Printf("agent-wake: agent %d (%s): message %d goes to its new Claude account: %v", a.ID, a.Name, w.MessageID, err)
+		giveBack()
+		// Taken by the old container, it was settled as delivered: it waits anew.
+		w.Payload = nil
+		if _, err := st.EnqueueWake(ctx, w); err != nil {
+			s.logger.Printf("agent-wake: agent %d: queue message %d again: %v", a.ID, w.MessageID, err)
+			break
+		}
+		return false
 	}
 	if err != nil {
 		s.logger.Printf("agent-wake: agent %d (%s): the turn of a message that waited failed: %v", a.ID, a.Name, err)
@@ -799,16 +858,67 @@ func (s *Server) deliverOne(ctx context.Context, st agents.SleepStore, a agents.
 
 type storedInputKey struct{}
 
+// waitedInput is the turn of a message that waited: its chat row, and whether
+// the turn has called a tool.
+type waitedInput struct {
+	msg   agents.ChatMessage
+	acted atomic.Bool
+}
+
 // withStoredInput marks ctx's turn as the turn of msg, whose chat row is
 // already stored: runEnteredTurn stores no second one.
 func withStoredInput(ctx context.Context, msg agents.ChatMessage) context.Context {
-	return context.WithValue(ctx, storedInputKey{}, msg)
+	return context.WithValue(ctx, storedInputKey{}, &waitedInput{msg: msg})
+}
+
+func waitedInputOf(ctx context.Context) *waitedInput {
+	in, _ := ctx.Value(storedInputKey{}).(*waitedInput)
+	return in
+}
+
+// goesToNewAccount reports whether err, the end of a's turn in ctx, is only its
+// Claude account's (signed out, or at its limit), and a was moved to another one
+// for it: a message that waited is then sent again there, and the turn is no
+// failure of the agent's. Not one that already called a tool.
+//
+// 🔴 AN AGENT ASLEEP FOR WEEKS OFTEN WAKES ON AN ACCOUNT THAT ENDED MEANWHILE, and
+// nobody is at its chat to send the message twice.
+func (s *Server) goesToNewAccount(ctx context.Context, a agents.Agent, err error) bool {
+	in := waitedInputOf(ctx)
+	var rt *agents.RuntimeError
+	if in == nil || in.acted.Load() || s.ext.AccountFailover == nil || !errors.As(err, &rt) ||
+		ccpool.AccountFailure(rt.Type, rt.UsageLimit, rt.Status) == "" {
+		return false
+	}
+	r, ok := s.ext.AccountFailover.Rebinding(a.ID)
+	return ok && r.Moved && r.From == a.CCAccount && r.To != "" && r.To != a.CCAccount
+}
+
+// keepOverMove carries the files of a, which a message has just woken, over the
+// new container an account's failure gives it: it runs before that one is made.
+// What cannot be kept is lost with the container, as at any other move.
+func (s *Server) keepOverMove(ctx context.Context, a agents.Agent) {
+	pod, ok := s.ext.Provisioner.(sleepPods)
+	st := s.sleepStore()
+	if !ok || st == nil || !s.wokenTurns.any(a.ID) {
+		return
+	}
+	octx := s.attentionPrincipal(context.WithoutCancel(ctx), a.OwnerID)
+	kept, err := pod.KeepOutside(octx, a)
+	if err == nil && kept.Name != "" {
+		err = st.MarkMoved(octx, a.ID, kept.Name)
+	}
+	if err != nil {
+		s.logger.Printf("agent-wake: agent %d (%s): its files are not carried to its new account's container: %v", a.ID, a.Name, err)
+	}
 }
 
 // storedInput is ctx's turn's stored row, if it has one.
 func storedInput(ctx context.Context) (agents.ChatMessage, bool) {
-	m, ok := ctx.Value(storedInputKey{}).(agents.ChatMessage)
-	return m, ok
+	if in := waitedInputOf(ctx); in != nil {
+		return in.msg, true
+	}
+	return agents.ChatMessage{}, false
 }
 
 // waitingPayload decodes a waiting start's payload.

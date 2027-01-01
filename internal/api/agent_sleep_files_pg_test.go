@@ -4,15 +4,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/agentoutcome"
 	"github.com/ZacxDev/muster/internal/agents"
+	"github.com/ZacxDev/muster/internal/ccfailover"
 	"github.com/ZacxDev/muster/internal/podstate"
+	"github.com/ZacxDev/muster/internal/podstate/podstatetest"
 )
 
 // THE SEAM BETWEEN A WAKE AND THE REAL SCRIPTS (internal/podstate): an agent
@@ -29,7 +34,9 @@ type realPod struct {
 	// deaf: the container does not answer, and nothing runs in it. lost: what
 	// runs in it does its work, and its answer is lost.
 	deaf, lost bool
-	restores   int
+	// stays: neither a stop nor a start touches the container.
+	stays    bool
+	restores int
 	// before is the container before this one; the next `ending` restores still
 	// find it.
 	before podstate.Place
@@ -38,6 +45,7 @@ type realPod struct {
 
 func newRealPod(t *testing.T) *realPod {
 	t.Helper()
+	podstatetest.NeedPerl(t)
 	r := &realPod{t: t, base: t.TempDir()}
 	r.start()
 	return r
@@ -45,6 +53,9 @@ func newRealPod(t *testing.T) *realPod {
 
 // start makes a new container: its own first process, on one node.
 func (r *realPod) start() {
+	if r.stays {
+		return
+	}
 	r.n++
 	r.before = r.place
 	root := filepath.Join(r.base, fmt.Sprintf("root%d", r.n))
@@ -62,6 +73,9 @@ func (r *realPod) start() {
 }
 
 func (r *realPod) stop() {
+	if r.stays {
+		return
+	}
 	if err := os.RemoveAll(r.place.Root); err != nil {
 		r.t.Error(err)
 	}
@@ -167,9 +181,7 @@ func TestAWakeThatWentOnWithoutItsFilesMixesNothing(t *testing.T) {
 	a, r := f.realAgent(t)
 	r.file("tmp/r/f", "first", 24*time.Hour)
 	r.file("tmp/r/.git/only-first", "x", 24*time.Hour)
-	if !f.srv.putToSleep(f.sys, a, "test") {
-		t.Fatal("not asleep")
-	}
+	f.sleeps(t, a)
 	r.deaf = true
 	f.say(t, a, "one")
 	f.wake()
@@ -183,9 +195,7 @@ func TestAWakeThatWentOnWithoutItsFilesMixesNothing(t *testing.T) {
 	r.deaf = false
 	time.Sleep(1100 * time.Millisecond) // an archive is named by its second
 	r.file("tmp/r/f", "second", 48*time.Hour)
-	if !f.srv.putToSleep(f.sys, f.idleAgain(t, a), "test") {
-		t.Fatal("not asleep again")
-	}
+	f.sleeps(t, f.idleAgain(t, a))
 	f.say(t, a, "two")
 	f.wake()
 	f.wake()
@@ -210,9 +220,7 @@ func (f *sleepFixture) goesOnWithout(t *testing.T, a agents.Agent, r *realPod) {
 	t.Helper()
 	r.file("tmp/r/f", "first", 24*time.Hour)
 	r.file("tmp/r/.git/only-first", "x", 24*time.Hour)
-	if !f.srv.putToSleep(f.sys, a, "test") {
-		t.Fatal("not asleep")
-	}
+	f.sleeps(t, a)
 	r.deaf = true
 	f.say(t, a, "one")
 	f.wake()
@@ -237,9 +245,7 @@ func TestAWakeOfARunningAgentPutsNothingBack(t *testing.T) {
 	r.file("tmp/r/f", "live", 48*time.Hour)
 	f.prov.in(a.ID, func(p *podFake) { p.left = []podstate.Proc{{PID: 9, Comm: "make"}} })
 	f.srv.sleepMarked = func(a agents.Agent) { f.say(t, a, "two") }
-	if f.srv.putToSleep(f.sys, f.idleAgain(t, a), "test") {
-		t.Fatal("control: it sleeps")
-	}
+	f.staysUp(t, f.idleAgain(t, a))
 	f.srv.sleepMarked = nil
 	asked := r.restores
 	if got := f.get(t, a.ID); got.Status != agents.StatusRunning || !got.Waking() {
@@ -266,9 +272,7 @@ func TestARestoreCutOffBetweenTwoArchivesMixesNothing(t *testing.T) {
 	a, r := f.realAgent(t)
 	f.goesOnWithout(t, a, r)
 	r.file("tmp/r/f", "second", 48*time.Hour)
-	if !f.srv.putToSleep(f.sys, f.idleAgain(t, a), "test") {
-		t.Fatal("not asleep again")
-	}
+	f.sleeps(t, f.idleAgain(t, a))
 	tar, err := exec.LookPath("tar")
 	if err != nil {
 		t.Fatal(err)
@@ -313,14 +317,14 @@ func TestTheNameOfAnArchiveIsForgottenOnceItIsBack(t *testing.T) {
 		return n
 	}
 	f.prov.stopErr = errors.New("no answer")
-	f.srv.putToSleep(f.sys, a, "test")
+	f.staysUp(t, a)
 	f.prov.stopErr = nil
 	f.srv.AgentSleepPass(f.sys)
 	f.exec(t, `UPDATE agents SET wake_wanted_at=now() WHERE id=$1`, a.ID)
 	f.wake()
 	f.wake()
 	if got := f.get(t, a.ID); got.AwaitsWake() || got.Status != agents.StatusRunning || name() == "" {
-		t.Fatalf("called off: %s, waking %v, archive %q; want it running and the name kept", got.Status, got.Waking(), name())
+		t.Fatalf("called off: %s, waking %v, archive %q; want it running and the name kept%s", got.Status, got.Waking(), name(), f.log.about(a))
 	}
 	f.stop(t, a)
 	if err := f.srv.runLifecycleStep(f.asOwner, a.ID, lifecycleStart); err != nil {
@@ -339,7 +343,7 @@ func TestAnEndingContainerDoesNotEndTheWake(t *testing.T) {
 	f := newSleepFixture(t)
 	a, r := f.realAgent(t)
 	r.file("tmp/f", "mine", time.Hour)
-	f.srv.putToSleep(f.sys, a, "test")
+	f.sleeps(t, a)
 	f.prov.onStart = func(int64) { r.ending = 1 }
 	f.say(t, a, "hello")
 	f.wake()
@@ -364,7 +368,7 @@ func TestAnArchiveOlderThanTheAgentsWorkGoesApart(t *testing.T) {
 			a, r := f.realAgent(t)
 			r.file("tmp/f", "days old", time.Hour)
 			f.prov.stopErr = errors.New("no answer")
-			f.srv.putToSleep(f.sys, a, "test")
+			f.staysUp(t, a)
 			f.prov.stopErr = nil
 			if how == "a message that waited" {
 				f.say(t, a, "hello")
@@ -398,13 +402,59 @@ func TestAnArchiveOlderThanTheAgentsWorkGoesApart(t *testing.T) {
 	}
 }
 
+// TestAContainerThatNeverEndedKeepsItsFiles: a Start came right after the Stop,
+// and the container lived through both. A minute later its files are taken for
+// live, the message goes, and the chat says nothing of files.
+func TestAContainerThatNeverEndedKeepsItsFiles(t *testing.T) {
+	f := newSleepFixture(t)
+	a, r := f.realAgent(t)
+	r.file("tmp/f", "live", time.Hour)
+	r.stays = true
+	f.sleeps(t, a)
+	f.say(t, a, "hello")
+	f.wake()
+	f.wake()
+	if len(f.pod.sent(a.ID)) != 0 {
+		t.Fatal("the message went while the container may still be ending")
+	}
+	f.exec(t, `UPDATE agents SET restore_at=restore_at-interval '61 seconds' WHERE id=$1`, a.ID)
+	f.wake()
+	f.wake()
+	if got := f.pod.sent(a.ID); len(got) != 1 || r.read("tmp/f") != "live" || f.chatHas(t, a, "outside its workspace") != 0 {
+		t.Errorf("sent %q, the file is %q, and the chat speaks of files %d times", got, r.read("tmp/f"), f.chatHas(t, a, "outside its workspace"))
+	}
+}
+
+// TestAPersonsStopThatFailsCallsTheSleepOff: it met a sleep whose files were
+// kept, and failed; the agent worked on. The copy is old at the next start.
+func TestAPersonsStopThatFailsCallsTheSleepOff(t *testing.T) {
+	f := newSleepFixture(t)
+	a, r := f.realAgent(t)
+	r.file("tmp/f", "old", time.Hour)
+	f.prov.stopErr = errors.New("no answer")
+	f.staysUp(t, a)
+	if err := f.srv.runLifecycleStep(f.asOwner, a.ID, lifecycleStop); err == nil {
+		t.Fatal("control: the person's Stop worked")
+	}
+	f.prov.stopErr = nil
+	f.exec(t, `UPDATE agents SET activity_at=now()+interval '1 hour' WHERE id=$1`, a.ID)
+	f.stop(t, a)
+	if err := f.srv.runLifecycleStep(f.asOwner, a.ID, lifecycleStart); err != nil {
+		t.Fatal(err)
+	}
+	f.wake()
+	if r.read("tmp/f") != "(none)" || f.chatHas(t, a, "went on working") != 1 {
+		t.Errorf("the file is %q, and the chat says %d times that the copy is old", r.read("tmp/f"), f.chatHas(t, a, "went on working"))
+	}
+}
+
 // TestAWakeEndsOnlyItsOwnStart: the agent was started again while the files of
 // the start before were seen to. That one's end is not the new one's.
 func TestAWakeEndsOnlyItsOwnStart(t *testing.T) {
 	f := newSleepFixture(t)
 	a, r := f.realAgent(t)
 	r.file("tmp/f", "mine", time.Hour)
-	f.srv.putToSleep(f.sys, a, "test")
+	f.sleeps(t, a)
 	f.say(t, a, "hello")
 	f.wake()
 	due, is, err := f.store.BeginRestore(f.sys, a.ID)
@@ -426,7 +476,7 @@ func TestAReplacedContainerGetsTheFilesToo(t *testing.T) {
 	f := newSleepFixture(t)
 	a, r := f.realAgent(t)
 	r.file("tmp/f", "mine", time.Hour)
-	f.srv.putToSleep(f.sys, a, "test")
+	f.sleeps(t, a)
 	f.prov.in(a.ID, func(p *podFake) { p.onRecord = func() { p.onRecord = nil; r.start() } })
 	f.say(t, a, "hello")
 	for range 4 {
@@ -443,7 +493,7 @@ func TestAFileNotPutBackIntoAnOlderContainerIsWordedSo(t *testing.T) {
 	f := newSleepFixture(t)
 	a, r := f.realAgent(t)
 	r.file("tmp/f", "mine", time.Hour)
-	f.srv.putToSleep(f.sys, a, "test")
+	f.sleeps(t, a)
 	f.prov.onStart = func(int64) { r.write(r.place.Proc+"/uptime", "900000.00 1\n") }
 	f.say(t, a, "hello")
 	f.wake()
@@ -461,7 +511,7 @@ func TestTheRestoreWindowIsCountedFromItsFirstTry(t *testing.T) {
 	f := newSleepFixture(t)
 	a, r := f.realAgent(t)
 	r.file("tmp/f", "mine", time.Hour)
-	f.srv.putToSleep(f.sys, a, "test")
+	f.sleeps(t, a)
 	r.deaf = true
 	f.say(t, a, "hello")
 	f.wake()
@@ -494,7 +544,7 @@ func TestTheRestoreWindowIsCountedFromItsFirstTry(t *testing.T) {
 		t.Fatalf("sent %q with the file %q; want the message once and the file back", got, r.read("tmp/f"))
 	}
 	// Another start begins its own count.
-	f.srv.putToSleep(f.sys, f.idleAgain(t, a), "test")
+	f.sleeps(t, f.idleAgain(t, a))
 	r.deaf = true
 	f.say(t, a, "again")
 	f.wake()
@@ -508,6 +558,7 @@ func TestTheRestoreWindowIsCountedFromItsFirstTry(t *testing.T) {
 // for a wake that found the agent running, nor for a start after a Stop that cut
 // the last wake short.
 func TestEachWakeHasItsOwnTimeForTheRestore(t *testing.T) {
+	podstatetest.NeedPerl(t)
 	hourAgo := func(f *sleepFixture, a agents.Agent) {
 		f.exec(t, `UPDATE agents SET restore_since=restore_since-interval '1 hour' WHERE id=$1`, a.ID)
 	}
@@ -527,7 +578,7 @@ func TestEachWakeHasItsOwnTimeForTheRestore(t *testing.T) {
 
 	b, r := f.realAgent(t)
 	r.file("tmp/f", "mine", time.Hour)
-	f.srv.putToSleep(f.sys, b, "test")
+	f.sleeps(t, b)
 	r.deaf = true
 	f.say(t, b, "hello")
 	f.wake()
@@ -555,9 +606,7 @@ func TestASleepCalledOffAfterItsFilesWereKeptRevertsNothing(t *testing.T) {
 			r.file("tmp/f", "before", time.Hour)
 			f.prov.stopErr = errors.New("no answer")
 			r.lost = how == "the answer was lost"
-			if f.srv.putToSleep(f.sys, a, "test") {
-				t.Fatal("control: it is asleep")
-			}
+			f.staysUp(t, a)
 			f.prov.stopErr, r.lost = nil, false
 			if l, _ := filepath.Glob(r.place.Dir + "/*.tar"); len(l) != 1 {
 				t.Fatalf("control: the archives are %v, want one", l)
@@ -585,7 +634,7 @@ func TestARestoresAnswerThatWasLostIsSaid(t *testing.T) {
 	f := newSleepFixture(t)
 	a, r := f.realAgent(t)
 	r.file("tmp/f", "the agent's", time.Hour)
-	f.srv.putToSleep(f.sys, a, "test")
+	f.sleeps(t, a)
 	f.say(t, a, "hello")
 	f.prov.onStart = func(int64) { r.file("tmp/f", "the container's", 0); r.lost = true }
 	f.wake()
@@ -636,5 +685,239 @@ func TestSilenceAboutItsFilesIsARefusal(t *testing.T) {
 	f.srv.AgentSleepPass(f.sys)
 	if got := f.get(t, a.ID); !got.Asleep() || got.KeepFails != 0 {
 		t.Errorf("once it answers: asleep %v, %d fails counted", got.Asleep(), got.KeepFails)
+	}
+}
+
+// movedFailover is the account failover once it moved the agent.
+type movedFailover struct {
+	AccountFailover
+	res ccfailover.Result
+}
+
+func (m *movedFailover) Rebinding(int64) (ccfailover.Result, bool) { return m.res, m.res.Moved }
+
+// TestAMessageThatWakesASignedOutAgentGoesToItsNewAccount: the account the agent
+// slept on was signed out meanwhile. Its first turn fails for that alone, it is
+// moved to another account and gets a new container: the files go along, the
+// message is answered there, in its order, and nothing is called a failure.
+func TestAMessageThatWakesASignedOutAgentGoesToItsNewAccount(t *testing.T) {
+	signedOut := &agents.RuntimeError{Status: http.StatusBadGateway, Type: "auth_failed", Message: "signed out"}
+	for name, tc := range map[string]struct {
+		moved, acts bool
+		sent        string
+	}{
+		"moved":                       {moved: true, sent: "one,two"},
+		"no other account":            {sent: "two"},
+		"it had called a tool before": {moved: true, acts: true, sent: "two"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newSleepFixture(t)
+			a, r := f.realAgent(t)
+			f.exec(t, `UPDATE agents SET outcome='done' WHERE id=$1`, a.ID)
+			r.file("tmp/f", "mine", time.Hour)
+			f.sleeps(t, a)
+			fo := &movedFailover{}
+			f.srv.ext.AccountFailover, f.srv.ext.Outcomes = fo, agentoutcome.NewPG(f.pool)
+			f.pod.acts = tc.acts
+			f.pod.onTurn = func(a agents.Agent) error {
+				f.pod.onTurn = func(agents.Agent) error {
+					if got := r.read("tmp/f"); got != "mine" {
+						t.Errorf("a message reached container %d before its files: %q", r.n, got)
+					}
+					return nil
+				}
+				if tc.moved { // the gateway's, before the turn returns
+					fo.res = ccfailover.Result{Moved: true, From: a.CCAccount, To: "other"}
+					if err := f.srv.failoverPrepare(f.sys, a); err != nil {
+						t.Error(err)
+					}
+					r.stop()
+					r.start()
+				}
+				return signedOut
+			}
+			f.say(t, a, "one")
+			f.say(t, a, "two")
+			for range 8 {
+				f.wake()
+				f.exec(t, `UPDATE agents SET wake_tried_at=now()-interval '2 minutes' WHERE id=$1 AND status='error'`, a.ID)
+			}
+			if got := strings.Join(f.pod.sent(a.ID), ","); got != tc.sent {
+				t.Errorf("answered %q, want %q", got, tc.sent)
+			}
+			if failed := strings.Contains(f.log.about(a), "failed: a turn failed"); failed != (tc.sent == "two") {
+				t.Errorf("it is called failed: %v%s", failed, f.log.about(a))
+			}
+			if got := r.read("tmp/f"); got != "mine" {
+				t.Errorf("in container %d the file is %q", r.n, got)
+			}
+		})
+	}
+}
+
+// TestAStopBeforeTheFilesAreBackDoesNotMakeThemOld: a person stops an agent whose
+// files are not back yet, with its terminal open or right after a turn, and
+// starts it. The archive is still the newest there is of them.
+func TestAStopBeforeTheFilesAreBackDoesNotMakeThemOld(t *testing.T) {
+	stopAndStart := func(t *testing.T, f *sleepFixture, a agents.Agent, r *realPod) {
+		t.Helper()
+		if !f.get(t, a.ID).Waking() {
+			t.Fatal("control: its files are not due")
+		}
+		f.stop(t, a)
+		r.deaf = false
+		if err := f.srv.runLifecycleStep(f.asOwner, a.ID, lifecycleStart); err != nil {
+			t.Fatal(err)
+		}
+		f.wake()
+		if got := r.read("tmp/f"); got != "mine" || f.chatHas(t, a, "went on working") != 0 {
+			t.Errorf("the file is %q, and the chat says %d times that it is old%s", got, f.chatHas(t, a, "went on working"), f.log.about(a))
+		}
+	}
+	terminal := func(t *testing.T, f *sleepFixture, a agents.Agent) {
+		t.Helper()
+		if ok, err := f.store.TouchTerminal(f.asOwner, a.ID); err != nil || !ok {
+			t.Fatal(ok, err)
+		}
+	}
+	t.Run("it was moved to another account", func(t *testing.T) {
+		f := newSleepFixture(t)
+		a, r := f.realAgent(t)
+		r.file("tmp/f", "mine", time.Hour)
+		kept, err := r.keep()
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.exec(t, `UPDATE agents SET message_at=now(), activity_at=now() WHERE id=$1`, a.ID) // the turn that failed
+		if err := f.store.MarkMoved(f.asOwner, a.ID, kept.Name); err != nil {
+			t.Fatal(err)
+		}
+		r.stop()
+		r.start()
+		stopAndStart(t, f, a, r)
+	})
+	t.Run("it was waking", func(t *testing.T) {
+		f := newSleepFixture(t)
+		a, r := f.realAgent(t)
+		r.file("tmp/f", "mine", time.Hour)
+		f.sleeps(t, a)
+		r.deaf = true
+		f.say(t, a, "hello")
+		f.wake()
+		f.wake()
+		terminal(t, f, a)
+		stopAndStart(t, f, a, r)
+	})
+	for name, passes := range map[string]int{"it was started after a sleep that was called off": 1, "the same, before its first try": 0} {
+		t.Run(name, func(t *testing.T) {
+			f := newSleepFixture(t)
+			a, r := f.realAgent(t)
+			r.file("tmp/f", "mine", time.Hour)
+			f.prov.stopErr = errors.New("no answer")
+			f.staysUp(t, a)
+			f.prov.stopErr = nil
+			f.srv.AgentSleepPass(f.sys)
+			f.stop(t, a)
+			r.deaf = true
+			if err := f.srv.runLifecycleStep(f.asOwner, a.ID, lifecycleStart); err != nil {
+				t.Fatal(err)
+			}
+			for range passes {
+				f.wake()
+			}
+			terminal(t, f, a)
+			stopAndStart(t, f, a, r)
+		})
+	}
+	t.Run("a sleep that is let go late meets the start after a Stop", func(t *testing.T) {
+		f := newSleepFixture(t)
+		a, r := f.realAgent(t)
+		r.file("tmp/f", "mine", time.Hour)
+		f.sleeps(t, a)
+		r.deaf = true
+		f.say(t, a, "hello")
+		f.wake()
+		f.wake()
+		if _, err := f.store.AbortSleep(f.asOwner, a.ID); err != nil {
+			t.Fatal(err)
+		}
+		terminal(t, f, a)
+		stopAndStart(t, f, a, r)
+	})
+}
+
+// TestTheFirstOfTwoChatsDoesNotLeaveTheOthersFiles: two chats of a woken agent
+// are delivered to; the first's turn is over when the second's fails on the
+// account and the agent is moved.
+func TestTheFirstOfTwoChatsDoesNotLeaveTheOthersFiles(t *testing.T) {
+	f := newSleepFixture(t)
+	a, r := f.realAgent(t)
+	r.file("tmp/f", "mine", time.Hour)
+	one, err := f.store.CreateSession(f.asOwner, a.ID, a.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	two, err := f.store.CreateSession(f.asOwner, a.ID, a.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.sleeps(t, a)
+	fo := &movedFailover{}
+	f.srv.ext.AccountFailover = fo
+	delivering := func() int {
+		f.srv.wakeDeliveries.mu.Lock()
+		defer f.srv.wakeDeliveries.mu.Unlock()
+		return len(f.srv.wakeDeliveries.m)
+	}
+	var turns atomic.Int32
+	f.pod.onTurn = func(a agents.Agent) error {
+		switch turns.Add(1) {
+		case 1: // the other chat's begins during this one, and has its turn after it
+			f.exec(t, `UPDATE agent_wake_queue SET claimed_at=NULL WHERE session_id=$1`, two.ID)
+			eventuallyAPI(t, "the second chat's turn", func() bool {
+				f.srv.AgentWakePass(f.sys)
+				return f.srv.sessionTurns.inFlight(two.SessionKey)
+			})
+		case 2:
+			eventuallyAPI(t, "the first chat's turn to end", func() bool { return delivering() == 1 })
+			fo.res = ccfailover.Result{Moved: true, From: a.CCAccount, To: "other"}
+			if err := f.srv.failoverPrepare(f.sys, a); err != nil {
+				t.Error(err)
+			}
+			r.stop()
+			r.start()
+			return &agents.RuntimeError{Status: http.StatusBadGateway, Type: "auth_failed"}
+		}
+		return nil
+	}
+	f.sayIn(t, a, one, "one")
+	f.sayIn(t, a, two, "two")
+	f.exec(t, `UPDATE agent_wake_queue SET claimed_at=now()+interval '1 day' WHERE session_id=$1`, two.ID) // not yet
+	// Not f.wake: it waits on the group its passes add to, and the first turn
+	// above runs passes of its own meanwhile.
+	busy := func(k *keyedWork) int {
+		k.mu.Lock()
+		defer k.mu.Unlock()
+		return len(k.busy)
+	}
+	for range 5 {
+		f.exec(t, `UPDATE agent_wake_queue SET claimed_at=claimed_at-interval '10 minutes' WHERE owner_id=$1 AND state='waiting'`, f.owner)
+		f.srv.AgentWakePass(f.sys)
+		eventuallyAPI(t, "the pass and its deliveries to end", func() bool { return busy(&f.srv.wakeWork) == 0 && delivering() == 0 })
+	}
+	if got := f.pod.sent(a.ID); len(got) != 2 || turns.Load() != 3 || r.read("tmp/f") != "mine" {
+		t.Errorf("answered %q in %d turns, and the file is %q%s", got, turns.Load(), r.read("tmp/f"), f.log.about(a))
+	}
+}
+
+// TestWhyAnAgentStaysAwakeIsOneLine: the reason can hold what a container said,
+// which starts no line of its own in muster's log.
+func TestWhyAnAgentStaysAwakeIsOneLine(t *testing.T) {
+	f := newSleepFixture(t)
+	a := f.agent(t, time.Hour, nil, "outcome='done'")
+	f.prov.in(a.ID, func(p *podFake) { p.unreadable = errors.New("no\nagent-sleep: " + a.Name + " forged") })
+	f.staysUp(t, a)
+	if got := f.log.about(a); !strings.Contains(got, "stays awake: ") || strings.Contains(got, "\n  agent-sleep: "+a.Name+" forged") {
+		t.Errorf("it is not one line:%s", got)
 	}
 }

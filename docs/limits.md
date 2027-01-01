@@ -47,10 +47,13 @@ mirror being a shell on its host are under [Deployment](#deployment) and
   memory: the mirror tunnel, the approval-relay ledger, and the send-nonce table.
   A second replica would split all three. The kickoff, status and memo loops use
   per-row claims and are safe either way.
-- **No Kubernetes manifests ship here.** That includes the RBAC muster's
-  ServiceAccount needs for the `kubernetes` driver. Without it, every dispatch
-  fails with a 403 from the API server, which looks like a driver bug rather than
-  a missing Role.
+- **Kubernetes manifests ship only as the Helm chart**
+  ([kubernetes.md](kubernetes.md)). With agents on, it also creates the RBAC
+  muster's ServiceAccount needs for the `kubernetes` driver. If you deploy
+  without the chart, or set `agents.rbac.create: false`, you must create that
+  RBAC yourself ([provisioner.md](provisioner.md#kubernetes-rbac)): without it,
+  every dispatch fails with a 403 from the API server, which looks like a driver
+  bug rather than a missing Role.
 
 ## Pages
 
