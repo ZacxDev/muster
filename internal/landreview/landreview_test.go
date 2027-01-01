@@ -368,6 +368,8 @@ type queue struct {
 	stopped  int
 	cannots  []landverdict.Cannot
 	head     string
+	risk     bool // it changes the checks
+	answers  []landverdict.Verdict
 }
 
 func (q *queue) Claim(_ context.Context, vendor string) (landverdict.Claim, bool, error) {
@@ -375,7 +377,7 @@ func (q *queue) Claim(_ context.Context, vendor string) (landverdict.Claim, bool
 		return landverdict.Claim{}, false, nil
 	}
 	q.due[vendor]--
-	return landverdict.Claim{ID: int64(q.due[vendor] + 1), Lease: "l", Vendor: vendor, Repo: "acme/widgets", Base: "main", HeadSHA: q.head}, true, nil
+	return landverdict.Claim{ID: int64(q.due[vendor] + 1), Lease: "l", Vendor: vendor, Repo: "acme/widgets", Base: "main", HeadSHA: q.head, Risk: q.risk}, true, nil
 }
 
 func (q *queue) Finish(_ context.Context, c landverdict.Claim, a landverdict.Answer) error {
@@ -395,6 +397,7 @@ func (q *queue) Finish(_ context.Context, c landverdict.Claim, a landverdict.Ans
 		q.whys, q.troubles = append(q.whys, a.Why), append(q.troubles, a.Trouble)
 		return nil
 	}
+	q.answers = append(q.answers, *v)
 	q.verdicts = append(q.verdicts, c.Vendor+" "+v.Verdict)
 	return nil
 }

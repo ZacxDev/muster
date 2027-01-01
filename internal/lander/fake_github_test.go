@@ -37,7 +37,9 @@ type fakeGitHub struct {
 	// broken makes every call about a head, and about any commit holding it,
 	// fail in the ways named: "pr", "merge", "files", "tree", "branch", "runs",
 	// "move".
-	broken   map[string]string
+	broken map[string]string
+	// texts is what files hold (write).
+	texts    map[string]string
 	conflict map[string]bool // heads that do not merge
 	runs     []*fakeRun
 	rules    []officership.Ruleset
@@ -51,7 +53,7 @@ type fakeGitHub struct {
 	// everything passes.
 	ci func(heads []string, attempt int) string
 	// The failures a test asks for.
-	errPR, errRuns, errRules, errMove, errMerge, errRef error
+	errPR, errRuns, errRules, errMove, errMerge, errRef, errCompare error
 	// onMerge runs before a merge, tamper changes the commit it made, and
 	// smuggled are files a merge changes that its pull request does not.
 	onMerge  func(branch string)
@@ -83,7 +85,7 @@ func newGitHub(t *testing.T) *fakeGitHub {
 	g := &fakeGitHub{t: t, commits: map[string]officership.CommitDetail{}, branches: map[string]string{}, prs: map[int]*officership.PR{},
 		files: map[int][]officership.File{}, comments: map[int][]officership.Comment{}, conflict: map[string]bool{},
 		deleted: map[int][]string{}, edited: map[int][]string{}, trees: map[string]map[string]string{"": {"README.md": "r", "internal/auth/door.go": "d", "a.go": "a"}},
-		moved: map[string]string{}, patches: map[string]map[string]string{}, broken: map[string]string{}}
+		moved: map[string]string{}, patches: map[string]map[string]string{}, broken: map[string]string{}, texts: map[string]string{}}
 	g.branches["main"] = g.commit("first")
 	g.rules = []officership.Ruleset{goodRule()}
 	return g
@@ -308,6 +310,23 @@ func (g *fakeGitHub) rename(from, to string) {
 	g.setMain(sha)
 }
 
+// FileAt is a file that write put there, at that commit or one before it.
+func (g *fakeGitHub) FileAt(_ context.Context, path, ref string) ([]byte, error) {
+	for {
+		if b, ok := g.texts[ref+" "+path]; ok {
+			return []byte(b), nil
+		}
+		c := g.commits[ref]
+		if len(c.Parents) == 0 {
+			return nil, errors.New("404")
+		}
+		ref = c.Parents[0]
+	}
+}
+
+// write is what file path holds from commit sha on.
+func (g *fakeGitHub) write(sha, path, text string) { g.texts[sha+" "+path] = text }
+
 func (g *fakeGitHub) PRComments(_ context.Context, n int) ([]officership.Comment, error) {
 	return g.comments[n], nil
 }
@@ -322,6 +341,17 @@ func (g *fakeGitHub) PRCommits(_ context.Context, n int) ([]officership.CommitDe
 }
 
 func (g *fakeGitHub) Compare(_ context.Context, base, head string) (officership.Compare, error) {
+	if base == "main" { // a pull request's commit, and where it left main
+		for n, pr := range g.prs {
+			if pr.HeadSHA == head {
+				from := head
+				for !g.contains(g.branches["main"], from) {
+					from = g.commits[from].Parents[0]
+				}
+				return officership.Compare{Files: g.files[n], MergeBase: from}, g.errCompare
+			}
+		}
+	}
 	var out officership.Compare
 	was, is := g.trees[base], g.trees[head]
 	for f, now := range is {

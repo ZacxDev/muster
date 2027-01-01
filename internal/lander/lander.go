@@ -52,8 +52,9 @@ const (
 	// MaxBatch is the most changes tested together.
 	MaxBatch = 3
 	// MaxRounds is how many blocked reviews of one pull request it takes to
-	// ask the owner.
-	MaxRounds = 2
+	// ask the owner. The ones before go back to whoever asked. 🔴 It is also what
+	// ends the spending: after it the work is not reviewed again without them.
+	MaxRounds = 5
 	// MaxUnclear is how many tests that said neither yes nor no it takes to
 	// ask the owner.
 	MaxUnclear = 3
@@ -81,8 +82,7 @@ var DefaultCorePaths = []string{
 // DefaultGatePaths is the CORE for muster's own repository: what decides that a
 // run is green, and the Lander itself. A batch's CI runs these as the batch
 // changes them, so a change to one could make its own verdict: it needs the
-// owner's yes. Kept short on purpose (about 7 in 100 changes), so that the
-// question is one the owner still reads.
+// owner's yes, unless it is a routine one (risk.go).
 //
 // What a browser test IS, e2e/spec-files.mjs says, and that one is here;
 // e2e/legs.json, which only shares them out, is watched.
@@ -123,8 +123,8 @@ type Config struct {
 	RequiredJobs []string `json:"required_jobs"`
 	// CorePaths land alone (default DefaultCorePaths).
 	CorePaths []string `json:"core_paths"`
-	// GatePaths are the core: a change to one also needs its owner's yes, and
-	// lands alone (default DefaultGatePaths).
+	// GatePaths are the core: a change to one also needs its owner's yes unless it
+	// is routine (risk.go), and lands alone (default DefaultGatePaths).
 	GatePaths []string `json:"gate_paths"`
 	// WatchedPaths are the other checks: a change to one lands alone, and the
 	// reviewers are told of it (default DefaultWatchedPaths).
@@ -228,7 +228,8 @@ const (
 	KindConflict = "conflict"
 	KindOwner    = "owner"
 	KindUnclear  = "unclear"
-	// KindGate: it changes the checks themselves, so it needs the owner's yes.
+	// KindGate: it changes the checks themselves, and not in a routine way
+	// (risk.go), so it needs the owner's yes.
 	KindGate = "gate"
 	// KindUnseen and KindSize: no reviewer can judge it (landverdict.Cannot).
 	KindUnseen = landverdict.Unseen
@@ -270,6 +271,9 @@ type Change struct {
 	// commit alone.
 	GateFiles   []string
 	GateAllowed bool
+	// GateRule is what the list in risk.go says of it, "" for nothing; nil: it was
+	// never asked.
+	GateRule *string
 	// WatchedFiles are the other checks it changes (Config.WatchedPaths).
 	WatchedFiles []string
 	// UnseenAllowed: its owner looked at what the reviewers cannot be shown,

@@ -96,8 +96,8 @@ func TestAskingAgainKeepsTheOwnersRefusal(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t, lander.ModeOn)
 			w.openWithDiff()
-			for i := 1; i <= 2; i++ {
-				if i == 2 {
+			for i := 1; i <= lander.MaxRounds; i++ {
+				if i > 1 {
 					w.gh.push(1)
 					w.gh.files[1][0].Patch = "@@ -0,0 +1 @@\n+package x"
 				}
@@ -113,7 +113,7 @@ func TestAskingAgainKeepsTheOwnersRefusal(t *testing.T) {
 			how(w)
 			n := w.latestAsked()
 			w.passes(5)
-			c := w.want(n, lander.NeedsOwner) // for the two blocks; and it is held
+			c := w.want(n, lander.NeedsOwner) // for the blocks; and it is held
 			if !c.Held || w.gh.moves != 0 {
 				t.Fatalf("%+v, main moved %d times", c, w.gh.moves)
 			}
@@ -376,6 +376,7 @@ func TestAChangeToTheChecksNeedsItsOwner(t *testing.T) {
 	w := newWorld(t, lander.ModeOn)
 	w.gh.open(1)
 	w.gh.files[1] = []officership.File{{Path: "elsewhere.yml", Previous: ".github/workflows/ci.yml", Status: "renamed"}}
+	w.gh.write(w.gh.branches["main"], ".github/workflows/ci.yml", ciBefore)
 	w.eng.Cfg.GatePaths = lander.DefaultGatePaths
 	w.gh.open(2)
 	w.ask(1)

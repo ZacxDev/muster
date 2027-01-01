@@ -133,7 +133,7 @@ func TestAChangeBeingTestedIsJudgedByTheSettingAsItIsNow(t *testing.T) {
 func TestTheOwnersWordOutlivesTheSetting(t *testing.T) {
 	w := newWorld(t, lander.ModeOn)
 	w.gh.open(1)
-	for range 2 {
+	for range lander.MaxRounds {
 		w.ask(1)
 		w.tick()
 		w.review(lander.VendorClaude, block(), "")

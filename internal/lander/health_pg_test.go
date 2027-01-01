@@ -150,6 +150,12 @@ func (b blind) CancelRun(ctx context.Context, id int64) error {
 	}
 	return b.fakeGitHub.CancelRun(ctx, id)
 }
+func (b blind) FileAt(ctx context.Context, path, ref string) ([]byte, error) {
+	if err := b.no("FileAt"); err != nil {
+		return nil, err
+	}
+	return b.fakeGitHub.FileAt(ctx, path, ref)
+}
 func (b blind) Rulesets(ctx context.Context) ([]officership.Ruleset, error) {
 	if err := b.no("Rulesets"); err != nil {
 		return nil, err

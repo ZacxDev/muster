@@ -249,6 +249,9 @@ func landerPageHTML(v landerView, said string, now time.Time) string {
 		if c.State == lander.WouldLand {
 			line = "Would have landed " + landerAgo(c.EndedAt, now) + ". This was practice."
 		}
+		if c.RoutineGate() {
+			line += " It changed the checks, and both reviewers called that routine."
+		}
 		row(c, line)
 	})
 	list("Sent back", "lander-rejected", "", pick(v.recent, lander.Rejected), func(c lander.Change) {
@@ -405,6 +408,9 @@ func landerDetails(c lander.Change, j landerChange) string {
 		}
 		if r.Summary != "" {
 			b.WriteString("\n" + r.Summary)
+		}
+		if r.risk != nil {
+			b.WriteString("\nCalls the change to the checks " + r.risk.Answer + ": " + r.risk.Why)
 		}
 		for _, f := range r.Findings {
 			kind := "note"

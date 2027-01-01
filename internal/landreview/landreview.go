@@ -64,6 +64,8 @@ type Reviewer struct {
 	// ReadOnly are more paths the program needs to run (an install outside
 	// the system's directories).
 	ReadOnly []string
+	// Risk: it is also asked whether the change is routine (landverdict.Claim).
+	Risk bool
 }
 
 // Ready is why the reviewer cannot run here, nil when it can.
@@ -133,7 +135,7 @@ func (r Reviewer) Review(ctx context.Context, work string) (landverdict.Verdict,
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Env = []string{} // bubblewrap clears it too; nothing of ours is even offered
 	cmd.ExtraFiles = box.files
-	cmd.Stdin = strings.NewReader(Prompt)
+	cmd.Stdin = strings.NewReader(r.prompt())
 	var stdout bytes.Buffer
 	var turn codexTurn
 	stderr := &ending{max: 64 << 10}
@@ -241,7 +243,7 @@ func (r Reviewer) command() []string {
 		return append(a, "-")
 	}
 	a := []string{prog, "-p", "--restricted", "--safe-mode", "--strict-mcp-config", "--disable-slash-commands", "--no-chrome", "--no-session-persistence",
-		"--permission-mode", "dontAsk", "--permission-prompts", "none", "--tools", "Read,Grep,Glob", "--output-format", "json", "--json-schema", landverdict.Schema}
+		"--permission-mode", "dontAsk", "--permission-prompts", "none", "--tools", "Read,Grep,Glob", "--output-format", "json", "--json-schema", schemaFor(r.Risk)}
 	if r.Model != "" {
 		a = append(a, "--model", r.Model)
 	}
