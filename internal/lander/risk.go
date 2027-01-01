@@ -36,8 +36,8 @@ import (
 //     anybody else are not "routine".
 //  4. Once a reviewer called it sensitive, that stands for the work (standing):
 //     another push, another number, another branch or a part of it does not get
-//     reviewers who may say something else, until its owner said yes to a version of
-//     it. Of two requests with the same work the older one is heard first. 🔴 A version
+//     reviewers who may say something else, until its owner said yes to a question
+//     that showed them the sentence. Of two requests with the same work the older one is heard first. 🔴 A version
 //     that was sent back for a defect counts as well: a harmful change gets both
 //     answers at once, and nobody but its author says that the harm is gone.
 //
@@ -54,104 +54,156 @@ const (
 	sayUnread   = "It changes the checks in a way the Lander cannot read for itself."
 	sayTooMany  = "It changes the checks, and is too large for the Lander to look at every part of it."
 	sayOld      = "It changes the checks, and was asked for before the Lander could tell a routine change from a sensitive one."
-	sayBefore   = "It changes the checks. A reviewer called another version of this work sensitive, and you have not answered that: "
-	sayFixed    = "It changes the checks. A reviewer called an earlier version of this work sensitive. That one was sent back, and it has been changed since. What was said of it: "
+	sayChecks   = "It changes the checks."
+	sayOwn      = "A reviewer called it sensitive: "
+	sayBefore   = "A reviewer called another version of this work sensitive, and you have not answered that: "
+	sayFixed    = "A reviewer called an earlier version of this work sensitive. That one was sent back, and it has been changed since. What was said of it: "
+	sayMore     = "More was said, which you are asked about after this."
 	sayPast     = "It changes the checks. You let it go on past the reviewers, so nobody has called what it does to the checks routine."
 	saySilent   = "It changes the checks, and a reviewer did not say whether that is routine. The program that does the reviews may be older than this server."
 )
 
+// maxReason is the longest reason a change keeps (saveChange), in characters.
+const maxReason = 1000
+
 // asksOwner is why change c needs its owner's yes to what it does to the checks,
-// "" when it does not.
-func asksOwner(reviewers []string, c Change, rs []Review, q Question) string {
-	if len(c.GateFiles) == 0 || c.GateAllowed {
-		return ""
+// "" when it does not: everything there is, in one text. shown is the keys of what
+// reviewers said that stands in it in full. 🔴 THEIR YES IS TO THAT AND NO MORE: what
+// has no room is asked about next.
+func asksOwner(reviewers []string, c Change, rs []Review, q Question) (why string, shown []string) {
+	if len(c.GateFiles) == 0 {
+		return "", nil
 	}
-	if c.GateRule == nil {
-		return sayOld
-	}
-	if *c.GateRule != "" {
-		return *c.GateRule
-	}
-	routine, silent := 0, false
-	for _, v := range reviewers {
-		i := slices.IndexFunc(rs, func(r Review) bool {
-			return r.ChangeID == c.ID && r.HeadSHA == c.HeadSHA && r.Vendor == v && r.Decided()
-		})
+	var first, last []string
+	said := slices.Clone(q.Said)
+	if !c.GateAllowed {
 		switch {
-		case i < 0 || rs[i].Verdict.Risk == nil:
-			silent = true
-		case rs[i].Verdict.Risk.Answer == landverdict.Routine:
-			routine++
-		case rs[i].Verdict.Risk.Answer == landverdict.Sensitive:
-			return "A reviewer called it sensitive: “" + rs[i].Verdict.Risk.Why + "”"
-		default:
-			silent = true
+		case c.GateRule == nil:
+			first = []string{sayOld}
+		case *c.GateRule != "":
+			first = []string{*c.GateRule}
+		}
+		routine := 0
+		for _, v := range reviewers {
+			for _, r := range rs {
+				if r.ChangeID != c.ID || r.HeadSHA != c.HeadSHA || r.Vendor != v || !r.Decided() || r.Verdict.Risk == nil {
+					continue
+				}
+				switch risk := r.Verdict.Risk; risk.Answer {
+				case landverdict.Routine:
+					routine++
+				case landverdict.Sensitive:
+					routine++ // it is an answer; what it says is among said, or is put there
+					if !slices.ContainsFunc(said, func(s Said) bool { return s.Own && s.Why == risk.Why }) {
+						said = append(said, Said{Why: risk.Why, Own: true})
+					}
+				}
+			}
+		}
+		if routine < landverdict.Needed || routine != len(reviewers) {
+			last = []string{saySilent}
+			if c.OwnerAllowed {
+				last = []string{sayPast}
+			}
 		}
 	}
-	if q.Why != "" {
-		if q.SentBack {
-			return sayFixed + "“" + q.Why + "”"
+	if len(first)+len(last)+len(said) == 0 {
+		return "", nil
+	}
+	if len(first)+len(last) == 0 && !said[0].Own {
+		first = []string{sayChecks}
+	}
+	in := map[string]bool{} // the sentences that stand in it
+	more := false
+	for _, x := range said {
+		if !in[x.Why] {
+			part := sayBefore
+			if x.Own {
+				part = sayOwn
+			} else if x.Back {
+				part = sayFixed
+			}
+			part += "“" + x.Why + "”"
+			if len([]rune(strings.Join(slices.Concat(first, []string{part}, last, []string{sayMore}), " "))) > maxReason {
+				more = true
+				continue
+			}
+			in[x.Why] = true
+			first = append(first, part)
 		}
-		return sayBefore + "“" + q.Why + "”"
+		if x.Key != "" {
+			shown = append(shown, x.Key)
+		}
 	}
-	if silent && c.OwnerAllowed {
-		return sayPast
+	if more {
+		last = append(last, sayMore)
 	}
-	if silent || routine < landverdict.Needed {
-		return saySilent
-	}
-	return ""
+	return strings.Join(append(first, last...), " "), shown
 }
 
 // gateSays moves change c on, its approvals and tests being there, as far as this
 // rule goes: to its owner, to waiting, or (true) to its turn.
 func (p *pass) gateSays(ctx context.Context, c *Change, rs []Review) (bool, error) {
-	if len(c.GateFiles) == 0 || c.GateAllowed {
+	if len(c.GateFiles) == 0 {
 		return true, nil
 	}
 	q, err := p.Store.Standing(ctx, *c, p.Cfg.Pair())
 	if err != nil {
 		return false, err
 	}
-	if why := asksOwner(p.Cfg.Pair(), *c, rs, q); why != "" {
-		c.State, c.Kind, c.WaitingOn, c.Reason, c.GateFrom = NeedsOwner, KindGate, "", why, q.From
+	if why, shown := asksOwner(p.Cfg.Pair(), *c, rs, q); why != "" {
+		c.State, c.Kind, c.WaitingOn, c.Reason, c.GateShown = NeedsOwner, KindGate, "", why, shown
 		return false, nil
 	}
-	if q.Wait {
+	if q.Wait && !c.GateAllowed {
 		c.WaitingOn = "The same work was asked for before this, and its reviewers have not finished. It goes on after them, or when that one is closed."
 		return false, nil
 	}
 	return true, nil
 }
 
+// Said is one sentence with which a reviewer called a change sensitive.
+type Said struct {
+	// Key names it for good: the request it was said of, and which one it is there.
+	Key string
+	Why string
+	Own bool // it was said of this very request
+	// Back: the one it was said of was sent back, and is not the same any more.
+	Back bool
+}
+
 // Question is rule 4 about one change.
 type Question struct {
-	// Why is what a reviewer said of the same work and its owner has not answered,
-	// "" for nothing. From is the changes it was said of.
-	Why  string
-	From []int64
-	// SentBack: each of those was sent back for a defect, and is not the same any more.
-	SentBack bool
+	// Said is what reviewers said of the work and its owner has not said yes to, of
+	// this request first.
+	Said []Said
 	// Wait: an older request with the same work may still be called sensitive.
 	Wait bool
 }
 
 // kin is a request as rule 4 sees it.
 type kin struct {
-	id       int64
-	pr       int
-	landed   bool
-	tokens   []string
-	diff     string
-	gate     []string
-	from     []int64 // the questions it was put to its owner for
-	yes      bool
-	yesAt    time.Time // when what its owner said yes to was put to them
-	question string    // a reviewer's sentence, "" for none
-	at       time.Time
-	blocked  bool // a reviewer blocked it
-	pending  bool // it waits for its reviewers
-	content  []byte
+	id      int64
+	pr      int
+	landed  bool
+	back    bool // it was sent back by its reviewers
+	tokens  []string
+	diff    string
+	gate    []string
+	said    []string // what reviewers called it sensitive with
+	shown   []string // the keys of what its owner was asked about with it
+	yes     []string // and of what they said yes to
+	pending bool     // it waits for its reviewers
+	asked   time.Time
+	content []byte
+}
+
+// key names the nth sentence said of k.
+func (k kin) key(n int) string { return fmt.Sprintf("%d:%d", k.id, n) }
+
+// askedFor reports whether its owner was asked about k because of q.
+func (k kin) askedFor(q kin) bool {
+	return slices.ContainsFunc(slices.Concat(k.shown, k.yes), func(s string) bool { return strings.HasPrefix(s, fmt.Sprintf("%d:", q.id)) })
 }
 
 // alikeFor is how long a question is looked for by likeness, and not only by what
@@ -160,36 +212,24 @@ type kin struct {
 const alikeFor = 30 * 24 * time.Hour
 
 // standing is rule 4 about the lander_changes row id, whose reviewers are to be
-// waited for by name. 🔴 IT KEEPS NOTHING: it is worked out from what there is at
-// the moment it is asked, so a question raised later counts as well.
+// waited for by name. It is worked out from what there is at the moment it is asked,
+// so what is said later counts as well.
 //
-// A question is about the work: every request that shares a pull request, a commit,
-// a whole diff or a branch with it, and so on from there; one that is mostly the
-// same text; and from every request that was put to the owner because of it, the
-// same again. Only the owner's yes to one of those ends it, and only when it was
-// put to them after the question came up.
+// 🔴 WHAT WAS SAID IS KEPT FOR GOOD (gate_said, which only FinishReview writes and
+// nothing takes away: not a new review, not "land it anyway", not a close), and ONE
+// THING ENDS IT: its owner's yes to a question it stood in (gate_shown, which a yes
+// copies to gate_yes).
 func standing(ctx context.Context, tx querier, id int64, pair []string) (Question, error) {
-	rows, err := tx.Query(ctx, `SELECT c.id, c.pr, c.state = 'landed', c.tokens, c.diff, c.gate_files, c.gate_from, c.gate_allowed, c.gate_asked_at,
-			coalesce(r.why, ''), r.at, coalesce(r.blocked, false),
-			c.state = 'waiting' AND c.gate_files <> '{}' AND NOT c.gate_allowed AND NOT c.owner_allowed AND coalesce(r.decided, 0) < cardinality($1::text[]) AND NOT `+blockedSQL("c")+`
-		FROM lander_changes c LEFT JOIN LATERAL (SELECT string_agg(DISTINCT v.risk_why, ' ') FILTER (WHERE v.risk = 'sensitive') AS why, max(v.done_at) FILTER (WHERE v.risk = 'sensitive') AS at,
-				bool_or(v.state = 'block') AS blocked, count(*) FILTER (WHERE v.state IN ('approve', 'block') AND v.vendor = ANY($1)) AS decided
-			FROM lander_reviews v WHERE v.owner_id = c.owner_id AND v.change_id = c.id) r ON true
-		ORDER BY c.id`, append([]string{}, pair...))
+	rows, err := tx.Query(ctx, `SELECT c.id, c.pr, c.state = 'landed', c.state = 'rejected' AND c.kind = 'review', c.tokens, c.diff, c.gate_files, c.gate_said, c.gate_shown, c.gate_yes, c.asked_at,
+			c.state = 'waiting' AND c.gate_files <> '{}' AND NOT c.gate_allowed AND NOT c.owner_allowed AND NOT `+blockedSQL("c")+`
+				AND (SELECT count(*) FROM lander_reviews v WHERE v.owner_id = c.owner_id AND v.change_id = c.id AND v.state IN ('approve', 'block') AND v.vendor = ANY($1)) < cardinality($1::text[])
+		FROM lander_changes c ORDER BY c.id`, append([]string{}, pair...))
 	if err != nil {
 		return Question{}, err
 	}
 	all, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (kin, error) {
 		var k kin
-		var yesAt, at *time.Time
-		err := row.Scan(&k.id, &k.pr, &k.landed, &k.tokens, &k.diff, &k.gate, &k.from, &k.yes, &yesAt, &k.question, &at, &k.blocked, &k.pending)
-		if yesAt != nil {
-			k.yesAt = *yesAt
-		}
-		if at != nil {
-			k.at = *at
-		}
-		return k, err
+		return k, row.Scan(&k.id, &k.pr, &k.landed, &k.back, &k.tokens, &k.diff, &k.gate, &k.said, &k.shown, &k.yes, &k.asked, &k.pending)
 	})
 	if err != nil {
 		return Question{}, err
@@ -199,106 +239,109 @@ func standing(ctx context.Context, tx querier, id int64, pair []string) (Questio
 		return Question{}, ErrNotFound
 	}
 	me := all[i]
+	// open is the keys of what was said of q and not ended, as far as me goes. A yes
+	// to another version is none to the very one that was called so.
+	open := func(q kin) (out []int) {
+		for n := range q.said {
+			if !slices.ContainsFunc(all, func(k kin) bool {
+				return slices.Contains(k.yes, q.key(n)) && (me.diff == "" || me.diff != q.diff || k.diff == me.diff)
+			}) {
+				out = append(out, n)
+			}
+		}
+		return out
+	}
 	var raised []kin
 	for _, k := range all {
-		if (k.question != "" && !k.landed) || (k.pending && k.id < me.id) {
+		if (!k.landed && len(open(k)) > 0) || (k.pending && k.id < me.id) {
 			raised = append(raised, k)
 		}
 	}
 	if len(raised) == 0 {
 		return Question{}, nil
 	}
-	ids := []int64{me.id}
+	var ids []int64
 	for _, k := range all {
 		if len(k.gate) > 0 && !k.landed {
 			ids = append(ids, k.id)
 		}
 	}
-	var out Question
-	prints := map[int64][]byte{}
-	rows, err = tx.Query(ctx, `SELECT id, content, asked_at FROM lander_changes WHERE id = ANY($1)`, ids)
+	if rows, err = tx.Query(ctx, `SELECT id, content FROM lander_changes WHERE id = ANY($1)`, ids); err != nil {
+		return Question{}, err
+	}
+	type print struct {
+		ID      int64
+		Content []byte
+	}
+	prints, err := pgx.CollectRows(rows, pgx.RowToStructByPos[print])
 	if err != nil {
 		return Question{}, err
 	}
-	var asked time.Time
-	defer rows.Close()
-	for rows.Next() {
-		var k int64
-		var b []byte
-		var t time.Time
-		if err := rows.Scan(&k, &b, &t); err != nil {
-			return Question{}, err
-		}
-		if prints[k] = b; k == me.id {
-			asked = t
-		}
+	for _, p := range prints {
+		all[slices.IndexFunc(all, func(k kin) bool { return k.id == p.ID })].content = p.Content
 	}
-	if err := rows.Err(); err != nil {
-		return Question{}, err
-	}
-	me.content = prints[me.id]
+	var out Question
 	for _, q := range raised {
-		q.content = prints[q.id]
-		work := workOf(all, q)
-		in := slices.ContainsFunc(work, func(k kin) bool { return k.id == me.id })
-		if !in && (q.at.IsZero() || asked.Sub(q.at) < alikeFor) {
-			for _, k := range work {
-				if !k.landed && (k.id == q.id || slices.Contains(k.from, q.id)) {
-					k.content = prints[k.id]
-					in = in || sameText(me, k, q.id)
-				}
-			}
-		}
-		if !in {
+		if !slices.Contains(workOf(all, q.id), me.id) {
 			continue
 		}
-		if q.question == "" {
+		left := open(q)
+		if len(left) == 0 {
 			out.Wait = true
-			continue
 		}
-		answered := slices.ContainsFunc(work, func(k kin) bool {
-			// A yes to another version is none to the very one that was called so.
-			return k.yes && !k.yesAt.Before(q.at) && (me.diff == "" || me.diff != q.diff || k.diff == me.diff)
-		})
-		if answered {
-			continue
-		}
-		out.SentBack = (len(out.From) == 0 || out.SentBack) && q.blocked && (q.diff == "" || q.diff != me.diff)
-		if out.From = append(out.From, q.id); !strings.Contains(out.Why, q.question) {
-			out.Why = strings.TrimSpace(out.Why + " " + q.question)
+		for _, n := range left {
+			x := Said{Key: q.key(n), Why: q.said[n], Own: q.id == me.id, Back: q.back && (q.diff == "" || q.diff != me.diff)}
+			if x.Own {
+				out.Said = slices.Insert(out.Said, 0, x)
+			} else {
+				out.Said = append(out.Said, x)
+			}
 		}
 	}
 	return out, nil
 }
 
-// workOf is the requests known to be the work of q, or put to the owner because of
-// it. What landed is part of it, and leads no further: a branch may be used again.
-func workOf(all []kin, q kin) []kin {
+// workOf is the requests that are the same work as request id:
+//   - what shares a pull request, a commit, a whole diff or a branch with one that is,
+//     and so on from there. What landed is part of it and leads no further, since a
+//     branch may be used again;
+//   - what its owner was asked about because of it;
+//   - what is mostly the text of request id, or of one they were so asked about, for
+//     alikeFor. 🔴 NOT of what is only alike itself: by chance some are, and from like
+//     to like everything would be one work.
+func workOf(all []kin, id int64) []int64 {
+	q := all[slices.IndexFunc(all, func(k kin) bool { return k.id == id })]
 	out := []kin{q}
-	in := map[int64]bool{q.id: true}
+	in := map[int64]bool{id: true}
 	for i := 0; i < len(out); i++ {
+		x := out[i]
+		textual := !x.landed && (x.id == id || x.askedFor(q))
 		for _, k := range all {
 			if in[k.id] {
 				continue
 			}
-			same := !out[i].landed && (k.pr == out[i].pr || slices.ContainsFunc(k.tokens, func(t string) bool { return slices.Contains(out[i].tokens, t) }))
-			if same || slices.Contains(k.from, q.id) {
+			if (!x.landed && (k.pr == x.pr || slices.ContainsFunc(k.tokens, func(t string) bool { return slices.Contains(x.tokens, t) }))) || k.askedFor(q) ||
+				(textual && len(k.gate) > 0 && !k.landed && k.asked.Sub(q.asked).Abs() < alikeFor && sameText(k, x, id)) {
 				in[k.id] = true
 				out = append(out, k)
 			}
 		}
 	}
-	return out
+	ids := []int64{}
+	for _, k := range out {
+		ids = append(ids, k.id)
+	}
+	return ids
 }
 
-// sameText reports whether me is mostly the text of k, which question q is about.
-// Where the one or what was called so is too short to say, it is when both change
+// sameText reports whether k is mostly the text of x, which is request q or was
+// asked about for it. Where k or q itself is too short to say, it is when both change
 // the same of the checks.
-func sameText(me, k kin, q int64) bool {
-	if len(me.content) == 0 || (len(k.content) == 0 && k.id == q) {
-		return slices.Equal(me.gate, k.gate)
+func sameText(k, x kin, q int64) bool {
+	if len(k.content) == 0 || (len(x.content) == 0 && x.id == q) {
+		return slices.Equal(k.gate, x.gate)
 	}
-	return alike(me.content, k.content)
+	return alike(k.content, x.content)
 }
 
 // RoutineGate reports whether c changed the checks and went on without its
@@ -545,6 +588,23 @@ func secretsIn(s string) (out []string) {
 	return out
 }
 
+// secretsOf is secretsIn of every text in v.
+func secretsOf(v any) (out []string) {
+	switch v := v.(type) {
+	case string:
+		return secretsIn(v)
+	case []any:
+		for _, x := range v {
+			out = append(out, secretsOf(x)...)
+		}
+	case map[string]any:
+		for _, x := range v {
+			out = append(out, secretsOf(x)...)
+		}
+	}
+	return out
+}
+
 // tree reads a YAML node into plain values: a string, a list or a map. It
 // refuses what GitHub refuses (a key said twice), what it does not know (a merge
 // key) and what never ends.
@@ -652,8 +712,28 @@ func workflowOf(src []byte) (workflow, error) {
 			return w, errors.New("a job that is none")
 		}
 		gives(name, job)
+		// A secret of the whole job, or of every job, is given to each action in it.
+		var all []string
+		for k, v := range top {
+			if k != "jobs" {
+				all = append(all, secretsOf(v)...)
+			}
+		}
+		for k, v := range job {
+			if k != "steps" {
+				all = append(all, secretsOf(v)...)
+			}
+		}
+		steps, _ := job["steps"].([]any)
+		for _, step := range steps {
+			if st, ok := step.(map[string]any); ok && st["uses"] != nil {
+				for _, s := range all {
+					w.grants[fmt.Sprintf("secret %s in %s for %v", s, name, st["uses"])] = true
+				}
+			}
+		}
 		if s, ok := job["secrets"]; ok {
-			w.grants[fmt.Sprintf("%s hands on %q", name, s)] = true
+			w.grants[fmt.Sprintf("%s hands on %q to %q", name, s, job["uses"])] = true
 		}
 		if e, ok := job["environment"]; ok {
 			w.grants[fmt.Sprintf("%s is in %q", name, e)] = true

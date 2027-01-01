@@ -446,7 +446,8 @@ You are asked when:
 - **it is on a short list**, whatever the reviewers say, because a model's word alone should
   not be enough there:
   - a workflow gets another trigger, one more permission or secret, or an environment; or an
-    action that is given a secret comes in another version; or a
+    action that is given a secret, its own, its job's or every job's, comes in another
+    version; or a
     job that may write gets another condition; or one that may publish (write more than
     issues and pull requests) no longer waits for a job it waited for, also when that job
     is gone;
@@ -455,13 +456,17 @@ You are asked when:
   - this rule and the question the reviewers are asked; or a file is taken out of the core;
 - a reviewer called **another version of the same work** sensitive, and you have not answered.
 
-That last one stands for the work, not for one request, until you say yes to a version of it.
+That last one stands for the work, not for one request, until you say **yes to a question that
+showed you the sentence**. Nothing else ends it: not *Check it again*, not *Land it anyway*,
+not closing the pull request, and not a yes to a question about something else. So a question
+lists every reason there is, and when they do not all fit you are asked about the rest next.
 The same work is another push to the pull request; another pull request that shares a commit,
 the whole difference or the branch name; and, for 30 days, one with mostly the same text,
 whatever its commits and its branch: squashed, rebased, made again by hand, a blank line more,
 or a part of it. A change too short to compare (under some 55 characters) counts when it
 touches the same files of the core. It goes on from each of those to the next, also through
-ones that were closed. Of two requests with the same work the older one is heard first, so the
+ones that were closed or never judged; but by its text a change is compared only with the one
+that was called sensitive, and with those you were asked about because of it. Of two requests with the same work the older one is heard first, so the
 younger waits for its reviewers. A version that was sent back counts too. You are not asked
 about that one, but about the changed one, once both reviewers approve it and its tests are
 green: with the sentence said of the earlier version, and that it was sent back and changed since.

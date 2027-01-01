@@ -223,10 +223,12 @@ often is not read. The rule now (all of it in `internal/lander/risk.go`):
    from who calls whom; each it meets is on the list, or is named there with a reason why not.
    It cannot see a function that is only handed over, such as an HTTP handler.
 3. A reviewer's `sensitive` stands for the [work](../lander.md#when-you-are-asked) until the
-   owner says yes to a version of it. Otherwise a session could ask again, or twice at once,
-   until nobody says it. Nothing is kept about that but the answers themselves, which request
-   a question brought to its owner (`gate_from`) and when what they said yes to was put to them
-   (`gate_asked_at`: a yes answers nothing that came up later). For the same reason
+   owner says yes to a question that showed them its sentence. Otherwise a session could ask
+   again, or twice at once, until nobody says it. Each sentence is written down with the
+   request it was said of (`gate_said`), and is only ever added to: a new review starts the
+   verdicts over, and not that. A question names the sentences that stand in it
+   (`gate_shown`), and a yes takes over exactly those (`gate_yes`). Everything else is worked
+   out at the moment it is needed. For the same reason
    `land_status` does not show who called it what.
 4. It is asked when a change is about to take its place, and again in `land`, with the
    approvals and the green run, right before main is moved; rule 3 once more in the

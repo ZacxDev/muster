@@ -275,6 +275,21 @@ func TestWhatOfAWorkflowAsks(t *testing.T) {
 	if got := alwaysAsks(".github/workflows/ci.yml", []byte(given), []byte(strings.Replace(given, "checkout@v4", "checkout@v5", 1))); got != sayWorkflow {
 		t.Errorf("another version of an action that holds a secret: %q", got)
 	}
+	// So it is where the secret is the job's, or every job's, and where it is handed on.
+	for name, e := range map[string]edit{
+		"the job's":     {"  test:\n", "  test:\n    env: {KEY: \"${{ secrets.LINT_KEY }}\"}\n"},
+		"every job's":   {"jobs:\n", "env: {KEY: \"${{ secrets.LINT_KEY }}\"}\njobs:\n"},
+		"its container": {"  test:\n", "  test:\n    container: {image: x, env: {KEY: \"${{ secrets.LINT_KEY }}\"}}\n"},
+		"handed on":     {"  lint:\n", "  more:\n    uses: other/flows/.github/workflows/checkout@v4\n    secrets: inherit\n  lint:\n"},
+	} {
+		src := strings.Replace(flow, e.old, e.now, 1)
+		if name == "handed on" {
+			src = strings.Replace(src, "uses: actions/checkout@v4", "uses: actions/checkout@v1", 1)
+		}
+		if got := alwaysAsks(".github/workflows/ci.yml", []byte(src), []byte(strings.Replace(src, "checkout@v4", "checkout@v5", 1))); src == flow || got != sayWorkflow {
+			t.Errorf("another version of an action beside a secret, %s: %q", name, got)
+		}
+	}
 	// Taking back a change that left a job with less gives it that again.
 	less := strings.Replace(flow, "{contents: read, packages: write}", "{contents: read}", 1)
 	if got := alwaysAsks(".github/workflows/ci.yml", []byte(less), []byte(flow)); got != sayWorkflow {
@@ -465,8 +480,8 @@ func isGuarded(x piece) bool {
 }
 
 var (
-	fieldNames  = []string{"GateRule", "GateAllowed", "GateFrom", "GateFiles", "GatePaths", "DefaultGatePaths", "Risk", "risk", "RiskSchema", "RoutineGate"}
-	columnNames = regexp.MustCompile(`\b(gate_(rule|allowed|from|files|asked_at)|risk|risk_why|allow_gate)\b`)
+	fieldNames  = []string{"GateRule", "GateAllowed", "GateShown", "GateFiles", "GatePaths", "DefaultGatePaths", "Risk", "risk", "RiskSchema", "RoutineGate"}
+	columnNames = regexp.MustCompile(`\b(gate_(rule|allowed|files|said|shown|yes)|risk|risk_why|allow_gate)\b`)
 )
 
 // unguarded is what of the path is neither guarded nor in offPath, each with how it

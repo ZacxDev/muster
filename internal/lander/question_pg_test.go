@@ -39,6 +39,17 @@ func (w *world) routinely(n int) {
 	w.land()
 }
 
+// workflow opens #n with that change to a file of the checks, and one more
+// permission for a workflow.
+func (w *world) workflow(n int, patch string) {
+	w.t.Helper()
+	const ci = ".github/workflows/ci.yml"
+	w.gh.write(w.gh.branches["main"], ci, ciBefore)
+	w.gate(n, patch, "")
+	w.gh.write(w.gh.prs[n].HeadSHA, ci, strings.Replace(ciBefore, "contents: read", "contents: write", 1))
+	w.gh.files[n] = append(w.gh.files[n], officership.File{Path: ci, Status: "modified", Patch: "+permission"})
+}
+
 func (w *world) stands(n int) lander.Change {
 	w.t.Helper()
 	c := w.want(n, lander.NeedsOwner)
@@ -232,17 +243,29 @@ func TestTwoAtOnceAreNotTwoThrows(t *testing.T) {
 // up, or to something milder, lets the version that was called so go nowhere.
 func TestAYesAnswersWhatWasThere(t *testing.T) {
 	t.Run("before the question", func(t *testing.T) {
-		w := questioned(t, "+x")
-		w.gate(2, "+x", w.gh.prs[1].HeadSHA)
-		w.routinely(2)
+		// #2 needs a yes because of the list; while it is tested, #1, asked for after
+		// it with the same work, is called sensitive.
+		w := newWorld(t, lander.ModeOn)
+		w.eng.Cfg.GatePaths = lander.DefaultGatePaths()
+		w.workflow(2, "+x")
+		w.ask(2)
+		w.tick()
+		w.answers(routine(), routine())
+		w.tick()
+		w.want(2, lander.NeedsOwner)
+		w.yes(2)
+		w.gate(1, "+y", w.gh.prs[2].HeadSHA)
+		w.ask(1)
+		w.tick()
+		w.answers(sensitive(), routine())
+		w.land()
 		w.stands(2)
-		if _, err := w.pool.Exec(w.ctx, `UPDATE lander_reviews SET done_at = $1 WHERE risk = 'sensitive'`, w.now); err != nil {
-			t.Fatal(err)
+		if w.gh.moves != 0 {
+			t.Fatal("it landed on a yes to something else")
 		}
 		w.yes(2)
-		w.gate(3, "+x", "")
-		w.routinely(3)
-		w.stands(3)
+		w.land()
+		w.want(2, lander.Landed)
 	})
 	t.Run("to something milder", func(t *testing.T) {
 		w := questioned(t, "+x")
@@ -261,4 +284,189 @@ func TestAYesAnswersWhatWasThere(t *testing.T) {
 		w.routinely(1)
 		w.want(1, lander.Landed)
 	})
+}
+
+const permission = "It changes what an automatic job on GitHub may do"
+
+// TestCheckingItAgainForgetsNothing: a new review of the same request, whichever
+// button asks for it, starts the verdicts over and not what was called sensitive.
+func TestCheckingItAgainForgetsNothing(t *testing.T) {
+	t.Run("after the last round", func(t *testing.T) {
+		w := newWorld(t, lander.ModeOn)
+		w.eng.Cfg.GatePaths = lander.DefaultGatePaths()
+		w.gate(1, "+x", "")
+		for n := 1; n <= lander.MaxRounds; n++ {
+			w.ask(1)
+			w.tick()
+			v := block()
+			if n == lander.MaxRounds {
+				v.Risk = sensitive().Risk
+			}
+			w.answers(v, routine())
+			w.tick()
+			if n < lander.MaxRounds {
+				w.gh.push(1)
+			}
+		}
+		c := w.want(1, lander.NeedsOwner)
+		if c.Kind != lander.KindReview {
+			t.Fatalf("%+v", c)
+		}
+		if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAgain, w.now); err != nil {
+			t.Fatal(err)
+		}
+		w.tick()
+		w.answers(routine(), routine())
+		w.land()
+		if c = w.want(1, lander.NeedsOwner); c.Kind != lander.KindGate || !strings.Contains(c.Reason, "“"+skips+"”") || w.gh.moves != 0 {
+			t.Fatalf("asked because %q", c.Reason)
+		}
+		w.yes(1)
+		w.land()
+		w.want(1, lander.Landed)
+	})
+	t.Run("past a file they cannot be shown", func(t *testing.T) {
+		w := newWorld(t, lander.ModeOn)
+		w.eng.Cfg.GatePaths = lander.DefaultGatePaths()
+		w.gate(1, "+x", "")
+		w.ask(1)
+		w.tick()
+		w.review(lander.VendorClaude, sensitive(), "")
+		c, ok, err := w.pg.ClaimReview(w.ctx, w.eng.Cfg.Pair(), lander.VendorCodex, w.now)
+		if !ok || err != nil {
+			t.Fatal(ok, err)
+		}
+		if err := w.pg.FinishReview(w.ctx, w.eng.Cfg.Pair(), c.ID, c.Lease, lander.Answer{Cannot: &lander.Cannot{Kind: lander.KindUnseen, Files: []string{"a (it is not text)"}}}, w.now); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.pg.Decide(w.ctx, w.want(1, lander.NeedsOwner).ID, lander.DecisionAllow, w.now); err != nil {
+			t.Fatal(err)
+		}
+		w.tick()
+		w.answers(routine(), routine())
+		w.land()
+		if c := w.want(1, lander.NeedsOwner); c.Kind != lander.KindGate || !strings.Contains(c.Reason, skips) {
+			t.Fatalf("asked because %q", c.Reason)
+		}
+	})
+	t.Run("landed anyway", func(t *testing.T) {
+		w := newWorld(t, lander.ModeOn)
+		w.eng.Cfg.GatePaths = lander.DefaultGatePaths()
+		w.gate(1, "+x", "")
+		for n := 1; n <= lander.MaxRounds; n++ {
+			w.ask(1)
+			w.tick()
+			v := block()
+			v.Risk = sensitive().Risk
+			w.answers(v, routine())
+			w.tick()
+			if n < lander.MaxRounds {
+				w.gh.push(1)
+			}
+		}
+		if err := w.pg.Decide(w.ctx, w.want(1, lander.NeedsOwner).ID, lander.DecisionAllow, w.now); err != nil {
+			t.Fatal(err)
+		}
+		w.land()
+		if c := w.want(1, lander.NeedsOwner); c.Kind != lander.KindGate || strings.Count(c.Reason, skips) != 1 {
+			t.Fatalf("asked because %q", c.Reason) // once, however often it was said
+		}
+		w.yes(1)
+		w.land()
+		w.want(1, lander.Landed)
+	})
+}
+
+// TestAQuestionShowsEverything: what the list says hides nothing a reviewer said, of
+// this version or of one before, and the yes ends what was shown.
+func TestAQuestionShowsEverything(t *testing.T) {
+	w := newWorld(t, lander.ModeOn)
+	w.eng.Cfg.GatePaths = lander.DefaultGatePaths()
+	w.gate(1, "+x", "")
+	w.ask(1)
+	w.tick()
+	v := block()
+	v.Risk = sensitive().Risk
+	w.answers(v, routine())
+	w.tick()
+	w.want(1, lander.Rejected)
+	w.gh.prs[1].State = "closed"
+	head := w.gh.prs[1].HeadRef
+	w.workflow(2, "+y")
+	w.gh.prs[2].HeadRef = head
+	w.gh.prRun(2, "success")
+	w.ask(2)
+	w.tick()
+	w.answers(calls("sensitive", "It hides a failure."), routine())
+	w.land()
+	c := w.want(2, lander.NeedsOwner)
+	for _, must := range []string{permission, "“It hides a failure.”", "was sent back, and it has been changed since. What was said of it: “" + skips + "”"} {
+		if !strings.Contains(c.Reason, must) {
+			t.Errorf("the question does not say %q: %q", must, c.Reason)
+		}
+	}
+	w.yes(2)
+	w.gh.push(2)
+	w.gh.files[2] = []officership.File{{Path: checkFile, Status: "modified", Patch: "+z"}}
+	w.routinely(2)
+	w.want(2, lander.Landed) // all of it was answered
+}
+
+// TestAYesEndsOnlyWhatWasShown: more was said than there is room for, and the rest is
+// asked about next.
+func TestAYesEndsOnlyWhatWasShown(t *testing.T) {
+	w := newWorld(t, lander.ModeOn)
+	w.eng.Cfg.GatePaths = lander.DefaultGatePaths()
+	w.gate(1, "+x", "")
+	long := func(c string) string { return strings.Repeat(c, 390) }
+	for _, c := range []string{"a", "b", "c", "d"} {
+		w.ask(1)
+		w.tick()
+		v := block()
+		v.Risk = calls("sensitive", long(c)).Risk
+		w.answers(v, routine())
+		w.tick()
+		w.gh.push(1)
+		w.gh.files[1] = []officership.File{{Path: checkFile, Status: "modified", Patch: "+x" + c}}
+	}
+	w.routinely(1)
+	seen := map[string]bool{}
+	for range 4 {
+		c := w.change(1)
+		if c.State == lander.Landed {
+			break
+		}
+		if c.State != lander.NeedsOwner || c.Kind != lander.KindGate || w.gh.moves != 0 {
+			t.Fatalf("%s: %q", c.State, c.Reason)
+		}
+		for _, x := range []string{"a", "b", "c", "d"} {
+			if strings.Contains(c.Reason, "“"+long(x)+"”") {
+				seen[x] = true
+			}
+		}
+		if more := strings.Contains(c.Reason, "More was said"); more != (len(seen) < 4) {
+			t.Fatalf("%d of 4 seen, and it says there is more: %v", len(seen), more)
+		}
+		w.yes(1)
+		w.land()
+	}
+	w.want(1, lander.Landed)
+	if len(seen) != 4 {
+		t.Fatalf("it landed with %v shown", seen)
+	}
+}
+
+// TestALinkHoldsThroughAVersionNobodyJudged: #2 is #1's text on another branch, and
+// is pushed again before its reviewers answer; the next version looks like neither.
+func TestALinkHoldsThroughAVersionNobodyJudged(t *testing.T) {
+	rnd := rand.New(rand.NewPCG(5, 5))
+	text := prose(rnd, 30)
+	w := questioned(t, text)
+	w.gate(2, tweak(rnd, text), "")
+	w.ask(2)
+	w.tick()
+	w.gh.push(2)
+	w.gh.files[2] = []officership.File{{Path: checkFile, Status: "modified", Patch: prose(rnd, 30)}}
+	w.routinely(2)
+	w.stands(2)
 }
