@@ -54,6 +54,24 @@ func TestAMessageCountsForWhoeverEndedUpWithIt(t *testing.T) {
 		f.sql(t, `INSERT INTO plugin_reply_drafts (owner_id, message_id, agent_id, agent_name, body, expires_at)
 			SELECT owner_id, id, `+strconv.FormatInt(f.chief.ID, 10)+`, 'chief', 'Thanks.', now() + interval '1 day' FROM plugin_messages WHERE id = $1`, id)
 	}
+	// answers has the session answer, which files a draft its owner decides, and decides it.
+	answers := func(t *testing.T, f *judgeFixture, draft string) int64 {
+		id, r := straight(t, f)
+		f.pasteSent(t, r)
+		if out, isErr := f.reply(t, routeSID, map[string]any{"route_id": r.RouteID, "body": "On Monday."}); isErr {
+			t.Fatal(out)
+		}
+		if rs := f.messageRoutes(t, id); len(rs) != 1 || rs[0].State != plugins.RouteFallback {
+			t.Fatalf("CONTROL: the answer does not wait for the owner: %+v", rs)
+		}
+		sent := ""
+		if draft == "sent" {
+			sent = ", approved_at = now(), claimed_at = now(), lease_until = now(), finished_at = now()"
+		}
+		f.sql(t, `UPDATE plugin_reply_drafts SET status = '`+draft+`', decided_at = now()`+sent+` WHERE message_id = $1`, id)
+		f.sql(t, `UPDATE plugin_messages SET delivered_at = now() - interval '2 hours' WHERE id = $1`, id)
+		return id
+	}
 	for name, c := range map[string]struct {
 		do   func(t *testing.T, f *judgeFixture)
 		want string
@@ -105,6 +123,17 @@ func TestAMessageCountsForWhoeverEndedUpWithIt(t *testing.T) {
 			}
 			f.sql(t, `UPDATE plugin_messages SET delivered_at = now() - interval '2 hours' WHERE id = $1`, id)
 		}, "unhandled"},
+		"a session's answer its owner has not decided": {func(t *testing.T, f *judgeFixture) { answers(t, f, "pending") }, "straight"},
+		"a session's answer that was sent":             {func(t *testing.T, f *judgeFixture) { answers(t, f, "sent") }, "straight"},
+		"a session's answer its owner declined":        {func(t *testing.T, f *judgeFixture) { answers(t, f, "rejected") }, "straight"},
+		"a thread's answer that was sent": {func(t *testing.T, f *judgeFixture) {
+			id := answers(t, f, "sent")
+			f.sql(t, `UPDATE plugin_message_handling SET handler = 'thread' WHERE plugin_message_id = $1`, id)
+			f.sql(t, `UPDATE session_routes SET by_conversation = false WHERE plugin_message_id = $1`, id)
+		}, "placed"},
+		"a session's answer its owner declined, then the chief's reply": {func(t *testing.T, f *judgeFixture) {
+			chiefDrafts(t, f, answers(t, f, "rejected"))
+		}, "chief"},
 		"a task the chief filed in the message's turn": {func(t *testing.T, f *judgeFixture) {
 			id, _ := f.say(t, "The spare key is gone.", func(_ string, id int64) {
 				ctx := withTurnRecord(f.asOwner, turnRecord{serial: 7, trigger: chiefusage.Trigger{Kind: chiefusage.TriggerPlugin, MessageID: id}})
@@ -141,6 +170,40 @@ func TestAMessageCountsForWhoeverEndedUpWithIt(t *testing.T) {
 			f.outcomes(t, want)
 			c.do(t, f)
 			want = maps.Clone(want)
+			want[c.want] = "1"
+			f.outcomes(t, want)
+		})
+	}
+}
+
+// TestAReplacedReviewCountsForTheNewerOne: a review that one of a newer head replaced is the
+// newer one's to answer for. One replaced on arrival alone is not handled, and what the chief
+// did about either is the chief's.
+func TestAReplacedReviewCountsForTheNewerOne(t *testing.T) {
+	for name, c := range map[string]struct {
+		why          func(route string) string
+		chiefReplied bool
+		want         string
+	}{
+		"by a newer head":                        {plugins.SupersededByNewerHeadError, false, "placed"},
+		"on arrival":                             {plugins.SupersededRouteError, false, "unhandled"},
+		"by a newer head, the chief replied":     {plugins.SupersededByNewerHeadError, true, "chief"},
+		"on arrival, and then the chief replied": {plugins.SupersededRouteError, true, "chief"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newMessageJudgeFixture(t, true)
+			f.say(t, "Here is the plan.", f.settle, ours("o1", routeSID, ""))
+			id, _ := f.sayStraight(t, routeSID, "Round one.", theirs("m1", conTheirs, "o1"))
+			_, newer := f.sayStraight(t, routeSID, "Round two.", theirs("m2", conTheirs, "o1"))
+			f.sql(t, `UPDATE plugin_message_handling SET handler = 'pr_route' WHERE plugin_message_id = $1`, id)
+			f.sql(t, `UPDATE session_routes SET state = 'failed', by_conversation = false, finished_at = now(),
+				error = '`+c.why(newer.RouteID)+`' WHERE plugin_message_id = $1`, id)
+			f.sql(t, `UPDATE plugin_messages SET delivered_at = now() - interval '2 hours' WHERE id = $1`, id)
+			if c.chiefReplied {
+				f.sql(t, `INSERT INTO plugin_reply_drafts (owner_id, message_id, agent_id, agent_name, body, expires_at)
+					SELECT owner_id, id, `+strconv.FormatInt(f.chief.ID, 10)+`, 'chief', 'Thanks.', now() + interval '1 day' FROM plugin_messages WHERE id = $1`, id)
+			}
+			want := map[string]string{"straight": "1", "placed": "0", "chief": "0", "settled": "1", "unhandled": "0", "waiting": "0"}
 			want[c.want] = "1"
 			f.outcomes(t, want)
 		})
