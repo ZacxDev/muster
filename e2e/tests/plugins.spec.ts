@@ -39,8 +39,9 @@ import { landedHome } from '../lib/nav';
 // is a fixture row for the same reason; its /mcp calls, the approval, the claim
 // and the result are all the real routes.
 //
-// 🔴 ONLY THIS SPEC'S SERVER HAS PLUGINS ON, and afterAll removes the chief and
-// the plugins it made, so the specs after it on the shared database see neither.
+// 🔴 THE DATABASE IS SHARED WITH THE SPECS BEFORE AND AFTER THIS ONE: afterAll
+// removes the chief and the plugin it made, and on /plugins it looks only at its
+// own plugin's card (ownCard), never at the page's first or only one.
 
 const compose = path.join(e2eRoot, 'gotrue', 'compose.yml');
 const project = `muster-e2e-gotrue-${pluginsGotruePort}`;
@@ -58,6 +59,7 @@ const gotrueURL = `http://127.0.0.1:${pluginsGotruePort}`;
 const adminEmail = `plugins-admin-${Date.now()}@example.com`;
 const adminPW = 'e2e-plugins-password-not-a-real-one';
 const chiefName = 'e2e-plugins-chief-' + Date.now().toString(36);
+const pluginName = 'example-inbox';
 const chiefToken = 'e2e-plugins-chief-token-not-a-real-one-' + Date.now().toString(36);
 // 32 bytes of 0x2b, base64: an obviously-synthetic connector key for a throwaway server.
 const FAKE_KEY = Buffer.alloc(32, 0x2b).toString('base64');
@@ -88,7 +90,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await plugin?.dispose();
   try {
-    fix('cleanup', '1', chiefName);
+    fix('cleanup', '1', chiefName, pluginName);
   } finally {
     await server?.stop();
     execFileSync('docker', ['compose', '-f', compose, 'down', '-v'], { env: composeEnv, stdio: 'inherit' });
@@ -140,6 +142,8 @@ async function mcpCall(name: string, args: Record<string, unknown>): Promise<{ t
   return { text: j.result!.content[0].text, isError: !!j.result!.isError };
 }
 
+// ownCard is this spec's plugin on /plugins, by the name it was minted under.
+const ownCard = (page: Page) => page.locator('[data-plugin-id]').filter({ has: page.getByText(pluginName, { exact: true }) });
 const card = (page: Page, id: number) => page.locator(`#draft-${id}`);
 
 test('a plugin posts, the chief drafts, the owner approves with a passkey on a stale sign-in, the plugin sends it once (real GoTrue, 390px)', async ({ page, context }) => {
@@ -158,16 +162,16 @@ test('a plugin posts, the chief drafts, the owner approves with a passkey on a s
   //    name (officers O-B; it was refused). The one-time token is TEXT on the
   //    page, not a form field's value (a reader of the page lost it).
   await page.goto(browserURL + '/plugins');
-  await page.fill('#plugin-name', 'example-inbox');
+  await page.fill('#plugin-name', pluginName);
   await page.fill('#plugin-label', 'Example inbox');
   await page.getByRole('button', { name: 'Create plugin token' }).click();
   await expect(page.locator('[data-testid="minted-plugin-token"]')).toContainText(/mpl_[A-Za-z0-9_-]{43}/);
   await expect(page.locator('input#minted-plugin-token')).toHaveCount(0);
   const token = (await page.locator('#minted-plugin-token').innerText()).trim();
   expect(token).toMatch(/^mpl_[A-Za-z0-9_-]{43}$/);
-  await expect(page.locator('[data-plugin-id]').filter({ hasText: 'example-inbox' })).toContainText('Notes topic: example-inbox');
+  await expect(ownCard(page)).toContainText('Notes topic: ' + pluginName);
   // Each card says where its messages go, in text.
-  await expect(page.locator('[data-plugin-delivers-to]').first()).toContainText(/Delivers to (your chief|[A-Z])/);
+  await expect(ownCard(page).locator('[data-plugin-delivers-to]')).toContainText(/Delivers to (your chief|[A-Z])/);
   plugin = await pwRequest.newContext({ baseURL: machineURL, extraHTTPHeaders: { Authorization: `Bearer ${token}` } });
 
   // 2. NEGATIVE CONTROL: the shared hook token is not a plugin credential.
@@ -195,8 +199,8 @@ test('a plugin posts, the chief drafts, the owner approves with a passkey on a s
   // The page counts what is waiting for the chief (nothing is delivered yet:
   // this server has no chief and no agent runtime).
   await page.goto(browserURL + '/plugins');
-  await expect(page.locator('[data-plugin-queued]')).toHaveAttribute('data-plugin-queued', '2');
-  await expect(page.locator('[data-plugin-seen]')).toContainText('last seen');
+  await expect(ownCard(page).locator('[data-plugin-queued]')).toHaveAttribute('data-plugin-queued', '2');
+  await expect(ownCard(page).locator('[data-plugin-seen]')).toContainText('last seen');
 
   // 4. The chief (a fixture row, see the header) is on the turn that hands it
   //    both messages: they are being delivered to it, the state it drafts in.
@@ -449,7 +453,7 @@ test('a plugin posts, the chief drafts, the owner approves with a passkey on a s
       'Retry is off: you have no chief agent to deliver these to. An agent becomes your chief when its display name is "chief".');
     await retryCard.locator('[data-retry-button]').tap({ force: true });
     await expect(page, 'a disabled Retry posts nothing').toHaveURL(browserURL + '/plugins');
-    await expect(page.locator('[data-plugin-queued]')).toHaveAttribute('data-plugin-queued', '0');
+    await expect(ownCard(page).locator('[data-plugin-queued]')).toHaveAttribute('data-plugin-queued', '0');
   } finally {
     fix('label', chiefID, 'chief');
   }
@@ -457,13 +461,13 @@ test('a plugin posts, the chief drafts, the owner approves with a passkey on a s
   await expect(retryCard).toContainText('Bo <bo@example.invalid>');
   await expect(retryCard.locator('[data-retry-button]'), 'with a chief: Retry is enabled').toBeEnabled();
   await expect(page.locator('[data-retry-no-chief]')).toHaveCount(0);
-  await expect(page.locator('[data-plugin-queued]')).toHaveAttribute('data-plugin-queued', '0');
+  await expect(ownCard(page).locator('[data-plugin-queued]')).toHaveAttribute('data-plugin-queued', '0');
   await Promise.all([
     page.waitForURL((u) => u.pathname === '/plugins' && u.hash === '#plugin-retryable'),
     retryCard.locator('[data-retry-button]').tap(),
   ]);
   await expect(page.locator(`[data-retry-message-id="${cutID}"]`)).toHaveCount(0);
-  await expect(page.locator('[data-plugin-queued]'), 'requeued for the chief').toHaveAttribute('data-plugin-queued', '1');
+  await expect(ownCard(page).locator('[data-plugin-queued]'), 'requeued for the chief').toHaveAttribute('data-plugin-queued', '1');
   const twice = await page.request.post(browserURL + `/plugins/messages/${cutID}/retry`, { headers: { Origin: browserURL }, maxRedirects: 0 });
   expect(twice.status(), 'a second retry is refused').toBe(409);
 });

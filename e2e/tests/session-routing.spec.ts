@@ -102,6 +102,7 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await plugin?.dispose();
   try {
+    fix('rmplugin', '1', 'route-inbox');
     if (chiefMade) fix('cleanup', '1', chiefName);
   } finally {
     if (mirrorProc && mirrorProc.exitCode === null) {
