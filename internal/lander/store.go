@@ -80,6 +80,10 @@ type Store interface {
 	Reviews(ctx context.Context, changes []int64) ([]Review, error)
 	EnsureReviews(ctx context.Context, l Lead, c Change, reviewers []string, now time.Time) error
 
+	// Standing is what was said of the work of c and its owner has not answered
+	// (risk.go), reviewers being those to wait for.
+	Standing(ctx context.Context, c Change, reviewers []string) (Question, error)
+
 	SetMain(ctx context.Context, l Lead, sha string, now time.Time) error
 	// SetRule records how the rule was found.
 	SetRule(ctx context.Context, l Lead, r RuleSeen) error

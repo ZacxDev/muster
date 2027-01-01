@@ -6,6 +6,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -131,6 +132,31 @@ func TestTakingAFileOutOfTheListAsks(t *testing.T) {
 	if say := alwaysAsks(gateListFile, []byte(src), []byte(strings.Replace(src, one, one+`"tests/new*", `, 1))); say != "" {
 		t.Errorf("one entry more: %q", say)
 	}
+	// Every entry is still there to read, and the list comes to something else.
+	const end = `"internal/officership/sensitive_files.go",
+}
+`
+	if strings.Count(src, end) != 1 {
+		t.Fatal("control: the list does not end so")
+	}
+	for name, now := range map[string]string{
+		"cut":              strings.Replace(src, end, strings.TrimSuffix(end, "\n")+"[:2]\n", 1),
+		"made by a call":   strings.Replace(strings.Replace(src, "DefaultGatePaths = []string{", "DefaultGatePaths = some([]string{", 1), end, strings.TrimSuffix(end, "\n")+")\n", 1),
+		"placed":           strings.Replace(src, end, strings.Replace(end, "}", "0: \"x\",\n}", 1), 1),
+		"emptied later":    src + "\nfunc init() { DefaultGatePaths = nil }\n",
+		"changed in place": src + "\nfunc init() { DefaultGatePaths[0] = \"x\" }\n",
+		"made an array":    strings.Replace(src, "DefaultGatePaths = []string{", "DefaultGatePaths = [...]string{", 1),
+		"another name":     strings.Replace(src, "var DefaultGatePaths = ", "var OldGatePaths = ", 1),
+	} {
+		if now == src || alwaysAsks(gateListFile, []byte(src), []byte(now)) == "" {
+			t.Errorf("%s: it asks nobody", name)
+		}
+	}
+	// Nor may the configuration take another.
+	const taken = "c.GatePaths = DefaultGatePaths"
+	if strings.Count(src, taken) != 1 || alwaysAsks(gateListFile, []byte(src), []byte(strings.Replace(src, taken, taken+"[:1]", 1))) == "" {
+		t.Error("a default that takes less of the list asks nobody")
+	}
 }
 
 const flow = `name: CI
@@ -218,9 +244,16 @@ func TestWhatOfAWorkflowAsks(t *testing.T) {
 		"when it publishes":              {"github.ref == 'refs/heads/main'", "always()"},
 		"publishing without a condition": {"    if: github.ref == 'refs/heads/main'\n", ""},
 		"publishing without the gate":    {"needs: [gate]", "needs: [lint]"},
-		"publishing without waiting":     {"    needs: [gate]\n", ""},
+		"publishing behind a weaker job in place of one that is gone": {"  gate:\n    needs: [test, lint]\n    steps: [{run: ./gate}]\n  publish:\n    needs: [gate]\n",
+			"  weaker:\n    steps: [{run: true}]\n  publish:\n    needs: [weaker]\n"},
+		"publishing without waiting": {"    needs: [gate]\n", ""},
 	} {
 		check(name, sayWorkflow, e)
+	}
+	// What only reports waits for every job there is, and may lose one with it.
+	report := flow + "  report:\n    needs: [test, lint, gate]\n    permissions: {issues: write}\n    steps: [{run: ./report}]\n"
+	if got := alwaysAsks(".github/workflows/ci.yml", []byte(report), []byte(strings.Replace(report, "needs: [test, lint, gate]", "needs: [test, gate]", 1))); got != "" {
+		t.Errorf("a job that only writes issues waits for one less: %q", got)
 	}
 	for name, e := range map[string]edit{
 		"no YAML":             {"jobs:\n", "jobs: [\n"},
@@ -230,6 +263,11 @@ func TestWhatOfAWorkflowAsks(t *testing.T) {
 		"no jobs":             {"jobs:\n", "work:\n"},
 	} {
 		check(name, sayUnread, e)
+	}
+	// Taking back a change that left a job with less gives it that again.
+	less := strings.Replace(flow, "{contents: read, packages: write}", "{contents: read}", 1)
+	if got := alwaysAsks(".github/workflows/ci.yml", []byte(less), []byte(flow)); got != sayWorkflow {
+		t.Errorf("a revert: %q", got)
 	}
 	const p = ".github/workflows/new.yml"
 	if alwaysAsks(p, nil, []byte(flow)) != sayWorkflow {
@@ -266,3 +304,263 @@ func TestTheWorkflowsHereCanBeRead(t *testing.T) {
 		t.Errorf("of %d jobs these write: %v", len(w.jobs), writes)
 	}
 }
+
+// piece is a function, constant or variable of the code a reviewer's answer and the
+// rule's own result go through.
+type piece struct {
+	file, name string
+	fn         bool
+	words      map[string]bool // the names it uses
+	calls      map[string]bool // the ones it calls
+	texts      string          // the strings it holds
+}
+
+// pathFiles is where that code is.
+var pathFiles = []string{"internal/lander/*.go", "internal/landverdict/*.go", "internal/landreview/*.go", "internal/api/lander*.go", "cmd/muster/lander.go", "internal/cmd/server/lander.go",
+	"internal/officers/sensitive_match.go", "internal/officership/sensitive_files.go"}
+
+// offPath is what the walk below meets and the answer does not depend on, each with
+// why. 🔴 A LINE HERE IS A CLAIM: what it names may be changed on two reviewers' word.
+var offPath = func() map[string]string {
+	out := map[string]string{}
+	for why, names := range map[string]string{
+		"it is a command line or a route that only asks, holds or stops": `
+			cmd/muster/lander.go: newLanderReviewCmd
+			internal/api/lander.go: Server.handleLanderAsk
+			internal/api/lander_tools.go: Server.landerToolCall
+		`,
+		"it is a small helper that no answer, no result of the list and no yes is kept in": `
+			internal/api/lander.go: Server.answerLanderErr Server.landerErr Server.landerOn landerHolder
+			internal/api/lander_page.go: landerIDs
+			internal/lander/ask.go: Refusal.Error isTest pathsOf refusef
+			internal/lander/engine.go: Engine.logf short unmerged.Error wrongTree.Error
+			internal/lander/lander.go: Config.Owners Mode.Valid
+			internal/lander/pgstore.go: NewPG PG.AddEvent at let orNull signInRefused signInWorks
+			internal/lander/reviews.go: clean retryAfter
+			internal/lander/rule.go: Reverts
+			internal/landreview/landreview.go: endedByASignal ending.String
+			internal/landreview/pair.go: Name Reviewer.isClaude
+			internal/landreview/trouble.go: claudeTrouble kindOf troubleOf withTrouble
+		`,
+		"alwaysAsks compares it by its entries (listOf)": `
+			internal/lander/lander.go: DefaultGatePaths
+		`,
+		"it is about holds, refusals and rounds, which only ever stop a change": `
+			internal/lander/ask.go: readComments
+			internal/lander/pgstore.go: PG.Withdraw notLanding
+			internal/lander/records.go: PG.Hold PG.Records Record.Frees Record.FreesRequests Record.Why comments reach record records rounds theRecord
+		`,
+		"it is what a reviewer is shown and kept from, and not what becomes of its answer": `
+			internal/landreview/landreview.go: Reviewer.Ready Reviewer.codexReads Reviewer.holdsLogin Reviewer.tail
+			internal/landreview/model.go: certain oneModel plainModel
+			internal/landreview/pair.go: Reviewer.account Reviewer.tokens resolved
+			internal/landreview/prepare.go: Git.git
+			internal/landreview/sandbox.go: newSandbox sandbox.close within
+			internal/landreview/shown.go: Git.shown
+			internal/landreview/wall.go: Reviewer.walled
+			internal/landreview/wall_claude.go: Reviewer.walledClaude
+		`,
+		"it moves changes and batches along: land reads all of it again by itself before main is moved": `
+			internal/api/lander.go: landerRuntime.kickNow
+			internal/lander/engine.go: pass.checkMembers pass.clean pass.consider pass.drop pass.landed pass.progress pass.stuck
+			internal/lander/lander.go: State.Mode
+			internal/lander/pgstore.go: PG.Changes PG.EndBatch PG.SaveBatch PG.SaveChange PG.SetMode
+		`,
+		"it shows, tells or counts what was decided, and decides nothing": `
+			internal/api/lander.go: Server.landerLatest Server.landerView landerChangeOf
+			internal/api/lander_page.go: Server.renderLanderPage landerButton landerDecisions landerDetails landerPageHTML
+			internal/lander/pgstore.go: PG.Ended PG.Latest PG.PublishNow PG.Report PG.Untold
+		`,
+	} {
+		for _, l := range strings.Split(names, "\n") {
+			f, ns, _ := strings.Cut(strings.TrimSpace(l), ": ")
+			for _, n := range strings.Fields(ns) {
+				out[f+" "+n] = why
+			}
+		}
+	}
+	return out
+}()
+
+func pieces(t *testing.T) (out []piece) {
+	t.Helper()
+	for _, pat := range pathFiles {
+		files, err := filepath.Glob(root + pat)
+		if err != nil || len(files) == 0 {
+			t.Fatalf("%s matches nothing", pat)
+		}
+		for _, f := range files {
+			p := strings.TrimPrefix(f, root)
+			if strings.HasSuffix(p, "_test.go") {
+				continue
+			}
+			parsed, err := parser.ParseFile(token.NewFileSet(), "", source(t, p), 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			add := func(name string, n ast.Node) {
+				x := piece{file: p, name: name, words: map[string]bool{}, calls: map[string]bool{}}
+				_, x.fn = n.(*ast.FuncDecl)
+				ast.Inspect(n, func(n ast.Node) bool {
+					switch n := n.(type) {
+					case *ast.Ident:
+						x.words[n.Name] = true
+					case *ast.CallExpr:
+						switch f := n.Fun.(type) {
+						case *ast.Ident:
+							x.calls[f.Name] = true
+						case *ast.SelectorExpr:
+							x.calls[f.Sel.Name] = true
+						}
+					case *ast.BasicLit:
+						if n.Kind == token.STRING {
+							x.texts += n.Value + "\n"
+						}
+					}
+					return true
+				})
+				out = append(out, x)
+			}
+			for _, d := range parsed.Decls {
+				switch d := d.(type) {
+				case *ast.FuncDecl:
+					name := d.Name.Name
+					if d.Recv != nil {
+						typ := d.Recv.List[0].Type
+						if s, ok := typ.(*ast.StarExpr); ok {
+							typ = s.X
+						}
+						name = typ.(*ast.Ident).Name + "." + name
+					}
+					add(name, d)
+				case *ast.GenDecl:
+					for _, s := range d.Specs {
+						if v, ok := s.(*ast.ValueSpec); ok {
+							add(v.Names[0].Name, v)
+						}
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+func isGuarded(x piece) bool {
+	return slices.ContainsFunc(guarded, func(g struct {
+		path  string
+		names []string
+		say   string
+	}) bool {
+		ok, _ := filepath.Match(g.path, x.file)
+		return ok && (g.names == nil || slices.Contains(g.names, x.name))
+	})
+}
+
+var (
+	fieldNames  = []string{"GateRule", "GateAllowed", "GateFrom", "GateFiles", "GatePaths", "DefaultGatePaths", "Risk", "risk", "RiskSchema", "RoutineGate"}
+	columnNames = regexp.MustCompile(`\b(gate_(rule|allowed|from|files|asked_at)|risk|risk_why|allow_gate)\b`)
+)
+
+// unguarded is what of the path is neither guarded nor in offPath, each with how it
+// was found. What names a field or a column of it carries an answer, and so does
+// whoever calls that. What either of them, or anything guarded, calls is on the path
+// too. It goes no further from what is in offPath.
+func unguarded(all []piece, guard func(piece) bool, seen map[string]bool) map[string]string {
+	out := map[string]string{}
+	type step struct {
+		piece
+		carries bool
+	}
+	on := map[string]bool{}
+	var todo []step
+	put := func(x piece, carries bool, why string) {
+		key := x.file + " " + x.name
+		if on[key+" carries"] || (on[key] && !carries) {
+			return
+		}
+		on[key] = true
+		on[key+" carries"] = carries
+		if offPath[key] != "" {
+			seen[key] = true
+			return
+		}
+		if !guard(x) {
+			out[key] = why
+		}
+		todo = append(todo, step{x, carries})
+	}
+	for _, x := range all {
+		for _, f := range fieldNames {
+			if x.words[f] {
+				put(x, true, "it uses "+f)
+			}
+		}
+		if c := columnNames.FindString(x.texts); c != "" && !strings.HasPrefix(x.file, "internal/landreview/") {
+			put(x, true, "it names "+c)
+		}
+		if guard(x) {
+			put(x, false, "it is guarded")
+		}
+	}
+	uses := func(x, y piece) bool {
+		short := y.name[strings.Index(y.name, ".")+1:]
+		if short == "_" || (!ast.IsExported(short) && filepath.Dir(x.file) != filepath.Dir(y.file)) {
+			return false
+		}
+		if y.fn {
+			return x.calls[short]
+		}
+		return x.words[short]
+	}
+	for len(todo) > 0 {
+		x := todo[0]
+		todo = todo[1:]
+		for _, y := range all {
+			if y.fn && uses(x.piece, y) {
+				put(y, false, x.name+" calls it")
+			}
+			if x.carries && uses(y, x.piece) {
+				put(y, true, "it uses "+x.name)
+			}
+		}
+	}
+	return out
+}
+
+// TestThePathOfAnAnswerIsGuarded finds the path by itself: from the fields and the
+// columns an answer, the list's result and the owner's yes are kept in, and from
+// everything guarded, it follows what each uses. Whatever is met is guarded, or is in
+// offPath with a reason.
+func TestThePathOfAnAnswerIsGuarded(t *testing.T) {
+	all := pieces(t)
+	seen := map[string]bool{}
+	for key, why := range unguarded(all, isGuarded, seen) {
+		t.Errorf("%s is on the path of an answer (%s), and neither guarded nor in offPath", key, why)
+	}
+	for key := range offPath {
+		if !seen[key] {
+			t.Errorf("offPath names %s, which the walk does not meet", key)
+		}
+	}
+	// It finds each by itself: with any one taken off the list, it is missed.
+	for _, g := range guarded {
+		for _, name := range g.names {
+			if besides[name] {
+				continue
+			}
+			without := func(x piece) bool { return isGuarded(x) && !(x.file == g.path && x.name == name) }
+			if unguarded(all, without, map[string]bool{})[g.path+" "+name] == "" {
+				t.Errorf("taken off the list, %s %s is not missed", g.path, name)
+			}
+		}
+	}
+}
+
+// besides is what is guarded and the walk does not meet: what decides something else
+// that must hold (the tests, who reviews, what they are asked, who may press), and
+// what nothing here calls by its name. 🔴 THE WALK CANNOT SEE a function that is only
+// handed over, as an http handler or an io.Writer is: a new one on the path has to be
+// put on the list by hand.
+var besides = map[string]bool{"pass.gate": true, "missingJobs": true, "PG.EnsureReviews": true, "ReviewApprove": true, "ReviewBlock": true, "Prompt": true,
+	"Config.Counted": true, "Together": true, "landerQueue.Reviewers": true, "Server.registerLanderRoutes": true, "landerAllowGate": true, "codexTurn.Write": true, "enableLander": true}
