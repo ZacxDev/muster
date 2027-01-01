@@ -42,3 +42,42 @@ func TestConnectAppliesThePoolDefaults(t *testing.T) {
 		t.Errorf("MaxConnIdleTime = %s, want 5m", got)
 	}
 }
+
+// TestConnectTurnsJITOffUnlessTheDSNSetsIt: what the server itself says jit is on a
+// connection from Connect. Postgres's own default is on, so the first case is red without
+// Connect's.
+func TestConnectTurnsJITOffUnlessTheDSNSetsIt(t *testing.T) {
+	dsn := dbtest.DSN(t) // skips, or fails, per MUSTER_TEST_REQUIRE_DB
+	u, err := url.Parse(dsn)
+	if err != nil {
+		t.Fatalf("parse test DSN: %v", err)
+	}
+	q := u.Query()
+	if q.Has("jit") {
+		t.Fatal("test DSN sets jit; this test needs one that does not")
+	}
+	q.Set("jit", "on")
+	u.RawQuery = q.Encode()
+
+	for _, c := range []struct{ name, dsn, want string }{
+		{"the DSN says nothing", dsn, "off"},
+		{"the DSN says on", u.String(), "on"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(db.AsMigratorForTest(context.Background()), time.Minute)
+			defer cancel()
+			pool, err := db.Connect(ctx, c.dsn)
+			if err != nil {
+				t.Fatalf("connect: %v", err)
+			}
+			defer pool.Close()
+			var got string
+			if err := pool.QueryRow(ctx, `SHOW jit`).Scan(&got); err != nil {
+				t.Fatalf("show jit: %v", err)
+			}
+			if got != c.want {
+				t.Errorf("jit = %s, want %s", got, c.want)
+			}
+		})
+	}
+}

@@ -89,6 +89,12 @@ func Connect(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 	if _, set := cfg.ConnConfig.RuntimeParams["application_name"]; !set {
 		cfg.ConnConfig.RuntimeParams["application_name"] = "muster"
 	}
+	// Postgres compiles (JIT) a plan it estimates as costly, and for some of muster's
+	// queries compiling took seconds where running takes milliseconds. Compiling pays
+	// for itself on long scans, and muster's queries are meant to be short.
+	if _, set := cfg.ConnConfig.RuntimeParams["jit"]; !set {
+		cfg.ConnConfig.RuntimeParams["jit"] = "off"
+	}
 	// Row-level security: every acquire acts as AppRole with the context's
 	// principal; every release clears it. See scope.go.
 	cfg.PrepareConn = prepareConn
