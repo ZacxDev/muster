@@ -143,7 +143,7 @@ func TestTheOwnersWordOutlivesTheSetting(t *testing.T) {
 			w.gh.push(1)
 		}
 	}
-	if err := w.pg.Decide(w.ctx, w.want(1, lander.NeedsOwner).ID, lander.DecisionAllow, w.now); err != nil {
+	if err := w.pg.Decide(w.ctx, w.want(1, lander.NeedsOwner).ID, lander.DecisionAllow, "", w.now); err != nil {
 		t.Fatal(err)
 	}
 	w.tick()

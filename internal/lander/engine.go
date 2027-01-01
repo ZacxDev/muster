@@ -620,14 +620,14 @@ func (p *pass) unapproved(ctx context.Context, members []Change) (string, error)
 		if !c.OwnerAllowed && judge(p.Cfg.Pair(), c, rs) != reviewsApproved {
 			return "a change in it lacks the approval of a reviewer that is needed now", nil
 		}
-		if len(c.GateFiles) == 0 || c.GateAllowed {
+		if len(c.GateFiles) == 0 {
 			continue
 		}
 		q, err := p.Store.Standing(ctx, c, p.Cfg.Pair())
 		if err != nil {
 			return "", err
 		}
-		if asksOwner(p.Cfg.Pair(), c, rs, q) != "" {
+		if why, _ := asksOwner(p.Cfg.Pair(), c, rs, q); why != "" {
 			return "a change in it needs its owner's yes", nil
 		}
 	}
