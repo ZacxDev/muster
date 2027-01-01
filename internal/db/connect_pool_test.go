@@ -52,16 +52,20 @@ func TestConnectTurnsJITOffUnlessTheDSNSetsIt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("parse test DSN: %v", err)
 	}
-	q := u.Query()
-	if q.Has("jit") {
-		t.Fatal("test DSN sets jit; this test needs one that does not")
+	if q := u.Query(); q.Has("jit") || q.Has("options") {
+		t.Fatal("test DSN sets jit or options; this test needs one that does not")
 	}
-	q.Set("jit", "on")
-	u.RawQuery = q.Encode()
+	with := func(key, value string) string {
+		q, u := u.Query(), *u
+		q.Set(key, value)
+		u.RawQuery = q.Encode()
+		return u.String()
+	}
 
 	for _, c := range []struct{ name, dsn, want string }{
 		{"the DSN says nothing", dsn, "off"},
-		{"the DSN says on", u.String(), "on"},
+		{"the DSN says on", with("jit", "on"), "on"},
+		{"the DSN says on in options", with("options", "-c jit=on"), "on"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(db.AsMigratorForTest(context.Background()), time.Minute)
@@ -79,5 +83,41 @@ func TestConnectTurnsJITOffUnlessTheDSNSetsIt(t *testing.T) {
 				t.Errorf("jit = %s, want %s", got, c.want)
 			}
 		})
+	}
+}
+
+// TestJITStaysOffWhenAConnectionIsReused: jit is set once per connection, so the release
+// hook's reset and the next acquire's role switch must both leave it. One connection, and
+// its backend's pid, show that the second acquire had the same one.
+func TestJITStaysOffWhenAConnectionIsReused(t *testing.T) {
+	u, err := url.Parse(dbtest.DSN(t)) // skips, or fails, per MUSTER_TEST_REQUIRE_DB
+	if err != nil {
+		t.Fatalf("parse test DSN: %v", err)
+	}
+	q := u.Query()
+	q.Set("pool_max_conns", "1")
+	u.RawQuery = q.Encode()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	pool, err := db.Connect(ctx, u.String())
+	if err != nil {
+		t.Fatalf("connect: %v", err)
+	}
+	defer pool.Close()
+
+	read := func(ctx context.Context) (pid int, role, jit string) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT pg_backend_pid(), current_user::text, current_setting('jit')`).Scan(&pid, &role, &jit); err != nil {
+			t.Fatalf("read the connection: %v", err)
+		}
+		return pid, role, jit
+	}
+	pid1, role1, jit1 := read(db.AsMigratorForTest(ctx)) // the login role
+	pid2, role2, jit2 := read(dbtest.AsOperator(ctx))    // released, then the application role
+	if pid1 != pid2 || role1 == role2 || role2 != db.AppRole {
+		t.Fatalf("backend %d as %s, then %d as %s: want one connection and a role switch to %s", pid1, role1, pid2, role2, db.AppRole)
+	}
+	if jit1 != "off" || jit2 != "off" {
+		t.Errorf("jit = %s, then %s once reused; want off both times", jit1, jit2)
 	}
 }
