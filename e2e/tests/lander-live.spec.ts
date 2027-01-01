@@ -269,6 +269,66 @@ test('a key pressed as what its button sends changes is not taken; any other is'
   expect(after[0]).toContain('%2C99999');
 });
 
+const needs = (page: Page) => page.getByTestId('lander-needs').locator('li');
+const yes = 'Yes, it may change the checks';
+
+test("its owner's yes carries the question that is on the page, and a question that changes as it is pressed is not answered", async ({ page }) => {
+  fix('question', '2', '4:0', 'The first sentence.');
+  await open(page);
+  // Whatever changes in the page, what is read and what each button would send
+  // are looked at together.
+  await page.evaluate((yes) => {
+    const w = window as any, list = document.getElementById('lander-live')!;
+    w.sent = [];
+    window.addEventListener('submit', (e) => { e.preventDefault(); w.sent.push(new FormData(e.target as HTMLFormElement).get('shown')); });
+    const look = () => {
+      const li = list.querySelector('[data-testid="lander-needs"] li')!;
+      const shown = [...li.querySelectorAll<HTMLInputElement>('input[name="shown"]')].map((i) => i.value);
+      return li.querySelector('[data-lander-line]')!.textContent + ' | ' + [...new Set(shown)].join(' and ') + ' | ' + shown.length;
+    };
+    w.press = () => {
+      const b = [...list.querySelectorAll('button')].find((x) => x.textContent === yes)!;
+      b.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0, buttons: 1 }));
+      b.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, button: 0 }));
+      b.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+    };
+    w.seen = [look()];
+    new MutationObserver(() => {
+      const now = look();
+      if (now === w.seen[w.seen.length - 1]) return;
+      w.seen.push(now);
+      w.press();
+    }).observe(list, { childList: true, subtree: true, attributes: true, characterData: true });
+  }, yes);
+  fix('question', '2', '4:0,4:1', 'The first sentence. And a second one.');
+  await hold(1); // the server writes, and looks
+  await expect(needs(page)).toContainText('And a second one.', { timeout: 3000 });
+  expect(await page.evaluate(() => (window as any).seen)).toEqual(['The first sentence. | 4:0 | 2', 'The first sentence. And a second one. | 4:0,4:1 | 2']);
+  expect(await page.evaluate(() => (window as any).sent), 'pressed as it changed').toEqual([]);
+  await page.waitForTimeout(400);
+  await page.evaluate(() => (window as any).press());
+  expect(await page.evaluate(() => (window as any).sent)).toEqual(['4:0,4:1']);
+});
+
+test('a yes to a question that has changed meanwhile is refused, and the page shows the one there is', async ({ page }) => {
+  fix('question', '2', '4:0', 'The first sentence.');
+  await open(page);
+  await page.route(origin + '/lander/live', (route) => route.abort());
+  fix('question', '2', '4:0,4:1', 'The first sentence. And a second one.');
+  await needs(page).getByRole('button', { name: yes }).click();
+  await page.waitForURL(origin + '/lander?said=question');
+  await page.unroute(origin + '/lander/live');
+  await expect(page.getByRole('alert')).toHaveText('This question has changed. Read it again.');
+  await expect(needs(page)).toContainText('And a second one.');
+  await expect(needs(page).locator('input[name="shown"]').first()).toHaveValue('4:0,4:1');
+  // And it follows from there, what it was told still there.
+  fix('question', '2', '4:2', 'Another one altogether.');
+  await hold(1);
+  await expect(needs(page)).toContainText('Another one altogether.', { timeout: 3000 });
+  await expect(needs(page).locator('input[name="shown"]').first()).toHaveValue('4:2');
+  await expect(page.getByRole('alert')).toHaveText('This question has changed. Read it again.');
+});
+
 test('a press as new findings or another reason come under its button is not taken', async ({ page }) => {
   let pairs: [RegExp, string][] = [];
   const told = await rewritten(page, () => pairs);

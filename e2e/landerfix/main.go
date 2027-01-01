@@ -4,6 +4,7 @@
 //
 //	DATABASE_URL=…_e2e go run ./e2e/landerfix seed <n>   # the Lander's rows gone, #1 … #n wait
 //	DATABASE_URL=…_e2e go run ./e2e/landerfix add <pr>   # one more waits
+//	DATABASE_URL=…_e2e go run ./e2e/landerfix question <pr> <keys> <sentences>   # it needs its owner's yes; the keys are 1:0,1:1
 //	DATABASE_URL=…_e2e go run ./e2e/landerfix clear
 //
 // 🔴 IT WRITES PAST THE SERVER, which hears nothing of it: an open page follows
@@ -37,7 +38,7 @@ func run(args []string) error {
 		return err
 	}
 	if len(args) == 0 {
-		return fmt.Errorf("usage: landerfix seed <n> | add <pr> | clear")
+		return fmt.Errorf("usage: landerfix seed <n> | add <pr> | question <pr> <keys> <sentences> | clear")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
@@ -67,6 +68,14 @@ func run(args []string) error {
 			return err
 		}
 		return add(pr)
+	}
+	if args[0] == "question" && len(args) == 4 {
+		tag, err := pool.Exec(as, `UPDATE lander_changes SET state = 'needs_owner', kind = 'gate', waiting_on = '', gate_files = '{a}', gate_shown = string_to_array($2, ','), reason = $3
+			WHERE pr = $1::int AND state IN ('waiting', 'needs_owner')`, args[1], args[2], args[3])
+		if err == nil && tag.RowsAffected() != 1 {
+			err = fmt.Errorf("%d changes, want 1", tag.RowsAffected())
+		}
+		return err
 	}
 	n := 0
 	if args[0] == "seed" && len(args) == 2 {
