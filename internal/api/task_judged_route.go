@@ -591,7 +591,7 @@ func (s *Server) candidates(ctx context.Context, chief agents.Agent, m plugins.M
 	talks := func(r rankedSession) bool { return slices.Contains(in, r.session.SessionKey()) }
 	sort.SliceStable(ranked, func(i, k int) bool { return talks(ranked[i]) && !talks(ranked[k]) })
 	for _, r := range ranked {
-		if !c.Exact && !talks(r) && (len(c.Sessions) == plugins.MaxCandidates || (!it.isTask() && !r.meaningful())) {
+		if !c.Exact && !talks(r) && (len(c.Sessions) >= plugins.MaxCandidates || (!it.isTask() && !r.meaningful())) {
 			c.More++
 			continue
 		}

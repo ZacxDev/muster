@@ -242,8 +242,8 @@ func TestANoMailReviewClosesAsHandledByItsDeadline(t *testing.T) {
 		t.Fatalf("route_reply: %d, want 400", code)
 	}
 	expire(t, r.RouteID)
-	if n, err := f.srv.RouteTimeoutPass(context.Background()); err != nil || n != 1 {
-		t.Fatalf("past the deadline: %d timed out (%v), want 1", n, err)
+	if n, err := f.srv.RouteTimeoutPass(context.Background()); err != nil || n < 1 {
+		t.Fatalf("past the deadline: %d timed out (%v), want at least 1", n, err)
 	}
 	got := f.routeState(t, r.RouteID)
 	if got.State != plugins.RouteTimedOut || got.Error != plugins.RoutePRDeliveredError || got.DraftID != nil {

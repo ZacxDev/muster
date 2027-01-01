@@ -4963,9 +4963,10 @@ session (muster does not split a delivery; a message with no mark stands for its
 
 A message that replies to one of **another conversation** (another agent of theirs, or somebody
 else) is not certain. One that a message of yours already answers within the same delivery is
-dealt with and decides nothing. And after **six messages of one conversation in a row** that
-went straight, with no reply decided by you and none of them with your chief, the next goes to
-your chief, so that somebody looks at it.
+dealt with and decides nothing. And after **six messages of one sender in a row** that went
+straight to one session, with no reply decided by you and none of their messages with your
+chief, the next goes to your chief, so that somebody looks at it. The marks in them make no
+difference.
 
 Such a message goes **straight to that session**, with no chief turn: the route your
 chief would make, with the same checks, the same fenced block marked untrusted, the send
