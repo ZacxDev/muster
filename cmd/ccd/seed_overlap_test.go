@@ -6,12 +6,14 @@ import (
 	"go/parser"
 	"go/token"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -188,8 +190,9 @@ func TestASessionThatTakesTheEntryFromTheFileGetsThisPods(t *testing.T) {
 	for name, older := range olderStates {
 		t.Run(name, func(t *testing.T) {
 			cfg, save := overlapped(t, older)
+			pod := musterStore{overlapURL, overlapToken}
 			save()
-			path, err := writeLaneMCPConfig(cfg, "id", "key", "secret")
+			path, err := writeLaneMCPConfig(cfg, pod, "id", "key", "secret")
 			if err != nil {
 				t.Fatalf("a chat lane: %v", err)
 			}
@@ -197,12 +200,90 @@ func TestASessionThatTakesTheEntryFromTheFileGetsThisPods(t *testing.T) {
 				t.Errorf("a chat lane starts with %s", b)
 			}
 			save()
-			oc, err := opencodeMCPServers(cfg, "key")
+			oc, err := opencodeMCPServers(cfg, pod, "key")
 			if err != nil {
 				t.Fatalf("an opencode session: %v", err)
 			}
 			if h := oc["muster"].(map[string]any)["headers"].(map[string]any); h["X-Muster-Token"] != overlapToken {
 				t.Errorf("an opencode session starts with %v", h)
+			}
+
+			// The lanes that ccd runs: the one being acquired, and each start of it.
+			set, err := newLaneSet(os.Getenv, 1, nil, nil, "claude", cfg, "/data/workspace")
+			if err != nil {
+				t.Fatal(err)
+			}
+			l := testLanes(t, 1)
+			l.configDir, l.store = cfg, set.store
+			lane := filepath.Join(cfg, laneMCPDir, laneID("key")+".mcp.json")
+			has := func(when string) {
+				t.Helper()
+				if b, _ := os.ReadFile(lane); !strings.Contains(string(b), overlapToken) {
+					t.Errorf("%s, a chat lane's file is %s", when, b)
+				}
+			}
+			save()
+			ln, f := l.acquireIn(context.Background(), "key", "", "", laneMode{mcpSession: true, mcpSecret: "secret"})
+			if f != nil {
+				t.Fatalf("a chat lane was refused: %+v", f)
+			}
+			has("acquired")
+			save()
+			ln.sup.argv()
+			has("started again")
+		})
+	}
+}
+
+// 🔴 `ccd opencode-check` REACHES ITS OWN FAKE AND NO REAL MUSTER, also where this process
+// has a pod's environment (a shell in an agent's pod), and also when the entry has to be
+// put back: what is put there is the check's, by the configuration its session runs on.
+func TestTheOpencodeCheckKeepsToItsOwnMuster(t *testing.T) {
+	for _, undone := range []bool{false, true} {
+		t.Run("undone="+strconv.FormatBool(undone), func(t *testing.T) {
+			var reached atomic.Int64
+			real := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached.Add(1) }))
+			defer real.Close()
+			t.Setenv(envConnectURL, real.URL)
+			t.Setenv(envAgentToken, "fixture-token-of-the-real-pod") // the check sets its own: put back after
+			fl := &fakeLauncher{f: newFakeOC()}
+			e, err := newOCCheckEnv("opencode", fl.launch)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer e.close()
+			oc := e.srv.lanes.ocCfg
+			oc.port, oc.readyTimeout, oc.turnTimeout, oc.poll, oc.mcpWait = fl.port, 5*time.Second, 5*time.Second, 20*time.Millisecond, 2*time.Second
+			state := filepath.Join(e.srv.lanes.configDir, ".claude.json")
+			if undone {
+				if err := os.WriteFile(state, []byte(`{}`), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			code, body := e.turn(context.Background(), "hello")
+			fl.mu.Lock()
+			specs := slices.Clone(fl.specs)
+			fl.mu.Unlock()
+			if len(specs) != 1 {
+				t.Fatalf("control: %d opencode servers were started (%d %s)", len(specs), code, body)
+			}
+			// Of its environment only this: the rest is this machine's own.
+			i := slices.IndexFunc(specs[0].Env, func(v string) bool { return strings.HasPrefix(v, "OPENCODE_CONFIG_CONTENT=") })
+			if i < 0 {
+				t.Fatal("control: the session got no configuration")
+			}
+			config := specs[0].Env[i]
+			left, err := os.ReadFile(state)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for what, got := range map[string]string{"the session's configuration": config, "the check's .claude.json": string(left)} {
+				if strings.Contains(got, real.URL) || !strings.Contains(got, e.front.URL+"/mcp") {
+					t.Errorf("%s does not name the check's own muster %s: %s", what, e.front.URL, got)
+				}
+			}
+			if n := reached.Load(); n != 0 {
+				t.Errorf("the real muster was reached %d times", n)
 			}
 		})
 	}
@@ -211,14 +292,14 @@ func TestASessionThatTakesTheEntryFromTheFileGetsThisPods(t *testing.T) {
 // TestTheStateIsWrittenOnlyToPutTheEntryRight: every write may undo a running CLI's own
 // save, so there is none when the entry is there, and none in a pod that has no store.
 func TestTheStateIsWrittenOnlyToPutTheEntryRight(t *testing.T) {
-	check := func(what, cfg string) {
+	check := func(what, cfg string, store musterStore) {
 		t.Helper()
 		path := filepath.Join(cfg, ".claude.json")
 		was, err := os.Stat(path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := registeredState(cfg); err != nil {
+		if _, err := registeredState(cfg, store); err != nil {
 			t.Fatal(err)
 		}
 		if is, err := os.Stat(path); err != nil || !os.SameFile(was, is) {
@@ -226,10 +307,10 @@ func TestTheStateIsWrittenOnlyToPutTheEntryRight(t *testing.T) {
 		}
 	}
 	cfg, save := overlapped(t, olderStates["no entry"])
-	check("the entry is there", cfg)
+	check("the entry is there", cfg, musterStore{overlapURL, overlapToken})
 	save()
-	t.Setenv(envConnectURL, "")
-	check("no store", cfg)
+	check("no store", cfg, musterStore{})
+	check("half a store", cfg, musterStore{url: overlapURL})
 }
 
 // claudeStateReaders is the LEDGER of the functions that name .claude.json.
@@ -240,6 +321,7 @@ var claudeStateReaders = map[string]string{
 	"seed":            "writes it",
 	"checkSeed":       "checks it as it is",
 	"registeredState": "puts the entry right",
+	"newOCCheckEnv":   "writes the check's own, which names its fake; its sessions read it by registeredState, for that fake",
 	"toolsDisabled":   "reads what the CLI's user turned off, not the entry",
 }
 
@@ -250,7 +332,7 @@ func TestTheClaudeStateIsReadInOnePlace(t *testing.T) {
 	}
 	found := map[string]bool{}
 	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") || f == "opencode_check.go" { // a check on a fixture of its own
+		if strings.HasSuffix(f, "_test.go") {
 			continue
 		}
 		tree, err := parser.ParseFile(token.NewFileSet(), f, nil, 0)

@@ -78,9 +78,17 @@ func seedMCP(st map[string]any, connectURL, token string) {
 	st["mcpServers"] = servers
 }
 
-// registeredState is .claude.json with muster's entry as seedMCP writes it for this pod,
-// put back in the file first when it is missing or another one. A pod that is not
-// offered the store reads the file as it is.
+// musterStore is the muster that a pod's sessions are offered: its address and the agent's
+// token. Zero when they are offered none.
+type musterStore struct{ url, token string }
+
+// registeredState is .claude.json with muster's entry as seedMCP writes it for store, put
+// back in the file first when it is missing or another one. With no store the file is read
+// as it is.
+//
+// 🔴 THE CALLER SAYS WHICH MUSTER, FROM WHAT ITS SESSION RUNS ON, AND NEVER THE
+// ENVIRONMENT: `ccd opencode-check` runs its sessions on a fake, also in a pod whose
+// environment names the real one.
 //
 // 🔴 `ccd seed` WRITING THE ENTRY DOES NOT MEAN IT IS THERE. The CLI saves this file by
 // reading all of it and writing it back, also as it exits, and on Kubernetes the pod
@@ -89,16 +97,15 @@ func seedMCP(st map[string]any, connectURL, token string) {
 // on that never gets muster's tools, and each of its turns is refused (toolgate.go). So
 // whoever starts a CLI, or takes the entry from the file, reads it here. That a save
 // lands between this and the CLI's own read is what the toolGate's restart is for.
-func registeredState(configDir string) (map[string]any, error) {
+func registeredState(configDir string, store musterStore) (map[string]any, error) {
 	path := filepath.Join(configDir, ".claude.json")
 	st, err := readJSONObject(path, nil)
-	connectURL, token := os.Getenv(envConnectURL), os.Getenv(envAgentToken)
-	if err != nil || connectURL == "" || token == "" {
+	if err != nil || store.url == "" || store.token == "" {
 		return st, err
 	}
 	servers, _ := st["mcpServers"].(map[string]any)
 	was := servers[mcpServerName]
-	seedMCP(st, connectURL, token)
+	seedMCP(st, store.url, store.token)
 	if reflect.DeepEqual(was, st["mcpServers"].(map[string]any)[mcpServerName]) {
 		return st, nil // not written: that could undo a running CLI's own save
 	}

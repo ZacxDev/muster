@@ -236,8 +236,11 @@ func (s *supervisor) prepareConfig() error {
 	if err := stripSettingsFile(s.configDir, log.Writer()); err != nil {
 		return err
 	}
+	if s.tools == nil {
+		return nil // this CLI is offered no muster
+	}
 	// Not a reason to start no CLI: the toolGate finds out whether it has the tools.
-	if _, err := registeredState(s.configDir); err != nil {
+	if _, err := registeredState(s.configDir, s.tools.store); err != nil {
 		log.Printf("ccd: muster's MCP server could not be checked before the CLI starts: %v", err)
 	}
 	return nil

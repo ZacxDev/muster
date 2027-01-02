@@ -373,7 +373,7 @@ func TestTheMCPConfigNamesTheCLIStart(t *testing.T) {
 	if err := writeJSONAtomic(filepath.Join(cfg, ".claude.json"), st); err != nil {
 		t.Fatal(err)
 	}
-	oc, err := opencodeMCPServers(cfg, "k")
+	oc, err := opencodeMCPServers(cfg, musterStore{"http://muster.invalid:8106", "tok"}, "k")
 	if err != nil {
 		t.Fatal(err)
 	}
