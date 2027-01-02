@@ -9,25 +9,52 @@ import (
 
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/plugins"
 )
 
 // A start card that lapses gives its task back to its owner (start_card_return.go).
 
-// taskStartCard is a task handed to the chief (kind: how), and the card asking to approve an
-// agent on it, filed under key.
-func (f *hostFixture) taskStartCard(t *testing.T, kind, key string) (int64, attention.Ask) {
+// assignedTask is a task handed to the chief (kind: how), and what hands it over again.
+func (f *hostFixture) assignedTask(t *testing.T, kind string) (int64, func()) {
 	t.Helper()
 	tok, _ := f.plugin(t)
 	name := "tracker:start" + strconv.FormatInt(time.Now().UnixNano(), 36)
 	id := f.fileTask(t, tok, name, map[string]any{"create": map[string]any{"title": "Fix the gizmo", "body": "It is broken."}})
-	f.notice(t, tok, name, kind, "upstream says so", false)
+	again := func() { t.Helper(); f.notice(t, tok, name, kind, "upstream says so", false) }
+	again()
+	return id, again
+}
+
+// startCardOn is the card asking to approve an agent on task id, filed under key.
+func (f *hostFixture) startCardOn(t *testing.T, id int64, key string) attention.Ask {
+	t.Helper()
 	f.untypedTurn(t)
 	args := apCall("host/host-bravo/claude", apRealRepo, key)
 	args["task_id"] = id
 	if held := f.callRaw(f.chief, agentDispatchTool, args); !strings.Contains(held, `"blanks":["approve"]`) {
 		t.Fatalf("not an approval card: %s", held)
 	}
-	return id, f.newestCard(t)
+	return f.newestCard(t)
+}
+
+// taskStartCard is an assignedTask and its startCardOn.
+func (f *hostFixture) taskStartCard(t *testing.T, kind, key string) (int64, attention.Ask) {
+	t.Helper()
+	id, _ := f.assignedTask(t, kind)
+	return id, f.startCardOn(t, id, key)
+}
+
+// chiefsTaskCard is the card the chief puts task id in front of its owner on.
+func (f *hostFixture) chiefsTaskCard(t *testing.T, id int64) attention.Ask {
+	t.Helper()
+	if out := f.callRaw(f.chief, taskRouteAttentionTool, map[string]any{"task_id": id, "note": "n"}); toolRefused(out) {
+		t.Fatal(out)
+	}
+	asks := f.asksAbout(t, id)
+	if len(asks) != 1 {
+		t.Fatalf("the task's cards: %+v", asks)
+	}
+	return asks[0]
 }
 
 // sweepOnce is the attention sweep's part in a start card and its task.
@@ -174,5 +201,90 @@ func TestWithTheChiefOffALapsedStartCardIsMustersOwn(t *testing.T) {
 	asks := f.asksAbout(t, id)
 	if len(asks) != 1 || !asks[0].Asker.System || !asks[0].StaysOpen() || pushed() != before {
 		t.Fatalf("%d notifications and the cards %+v", pushed()-before, asks)
+	}
+}
+
+// TestNobodyIsToldATaskComesBackThatDoesNot: whatever keeps the task from coming back, the
+// chief is told to ask again and the owner's late tap promises no card, whether the sweep
+// or that tap finds the request over. The first case is the control: it comes back, and
+// both are told so.
+func TestNobodyIsToldATaskComesBackThatDoesNot(t *testing.T) {
+	exec := func(q string, args ...any) func(*testing.T, *hostFixture, int64) {
+		return func(t *testing.T, f *hostFixture, id int64) {
+			t.Helper()
+			if _, err := f.pool.Exec(f.asOwner, q, append([]any{id}, args...)...); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	for _, c := range []struct {
+		name          string
+		before, since func(t *testing.T, f *hostFixture, id int64)
+		comes         bool
+	}{
+		{"nothing came of it", nil, nil, true},
+		{"the owner dismissed its card before it was assigned again", func(t *testing.T, f *hostFixture, id int64) {
+			card := f.chiefsTaskCard(t, id)
+			if _, err := f.srv.cancelAsk(attention.WithCancelActor(f.owners(), attention.CancelledByOwner), card.ID); err != nil {
+				t.Fatal(err)
+			}
+		}, nil, false},
+		{"the owner answered about it since", nil, func(t *testing.T, f *hostFixture, id int64) {
+			card := f.chiefsTaskCard(t, id)
+			if _, err := f.srv.answerAsk(f.owners(), card.ID, "Leave it for now."); err != nil {
+				t.Fatal(err)
+			}
+			f.srv.WaitForAttentionDeliveries()
+		}, false},
+		{"an agent had it since and is gone", nil, func(t *testing.T, f *hostFixture, id int64) {
+			name := "gone" + strconv.FormatInt(time.Now().UnixNano(), 36)
+			exec(`INSERT INTO agents (owner_id, note_id, name, namespace, hooks_token, status) VALUES ($2, $1, $3, $3, $3, 'stopped')`, f.owner, name)(t, f, id)
+		}, false},
+		{"the chief started an agent on it since", nil, func(t *testing.T, f *hostFixture, id int64) {
+			exec(`INSERT INTO audit_log (user_id, action, object, detail) VALUES ($2, 'task.chief_dispatch_agent', 'note:' || $1::bigint, '{}')`, f.owner)(t, f, id)
+		}, false},
+		{"a machine ran it since and is done", nil, func(t *testing.T, f *hostFixture, id int64) {
+			exec(`INSERT INTO host_dispatches (owner_id, host, runtime, repo, task_id, reservation_id, status, ended_at)
+				VALUES ($2, 'host-bravo', 'claude', $3, $1, $4, 'ended', now())`, f.owner, apRealRepo, time.Now().UnixNano())(t, f, id)
+		}, false},
+		{"a session had it since and is done", nil, func(t *testing.T, f *hostFixture, id int64) {
+			exec(`INSERT INTO session_routes (owner_id, route_id, task_id, target_kind, target_key, timeout_at, state, reply_body, answered_at, finished_at)
+				VALUES ($2, $3, $1, 'mirror', 'tower-1', now(), 'relayed', 'Done.', now(), now())`, f.owner, plugins.NewRouteID())(t, f, id)
+		}, false},
+	} {
+		for _, late := range []bool{false, true} {
+			t.Run(c.name+map[bool]string{false: "/the sweep", true: "/a late tap"}[late], func(t *testing.T) {
+				f := newApprovalFixture(t)
+				id, again := f.assignedTask(t, noticeAssigned)
+				if c.before != nil {
+					c.before(t, f, id)
+					again()
+				}
+				card := f.startCardOn(t, id, "told-1")
+				if c.since != nil {
+					c.since(t, f, id)
+				}
+				f.ageHold(t, "told-1", "24 hours 1 minute")
+				if late {
+					want := "This request expired; ask your chief again."
+					if c.comes {
+						want = "This request expired, so nothing was started. Its task comes back as a new card in a moment."
+					}
+					if _, err := f.srv.answerAsk(f.owners(), card.ID, approveLabel); err == nil || attentionErrText(err, attention.Ask{}) != want {
+						t.Errorf("the owner reads %v, want %q", err, want)
+					}
+				}
+				f.sweepOnce()
+				f.sweepOnce()
+				if asks := f.asksAbout(t, id); (len(asks) == 1) != c.comes || len(asks) > 1 {
+					t.Errorf("the task's cards: %+v, want one: %v", asks, c.comes)
+				}
+				notes := f.lapseNotes(t, card.ID)
+				if len(notes) != 1 || strings.Contains(notes[0], "muster puts its task in front of your owner again; do not ask about it yourself.") != c.comes ||
+					strings.Contains(notes[0], "If your owner still wants it, ask them again, with a new request_key.") == c.comes {
+					t.Errorf("the chief is told %q, want that it comes back: %v", notes, c.comes)
+				}
+			})
+		}
 	}
 }

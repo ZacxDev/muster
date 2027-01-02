@@ -21,11 +21,24 @@ import (
 // startLapsedNote is that card's note.
 const startLapsedNote = "your chief asked to start an agent on this, and that request expired after a day. Nothing was started."
 
-// startTaskReturns reports whether task taskID, whose start card raised by agent chiefID
-// just lapsed, will come back: an assigned task with nobody on it and no card of its own
-// open. ctx acts as the owner.
-func (s *Server) startTaskReturns(ctx context.Context, taskID, chiefID int64) bool {
-	if taskID <= 0 || s.ext.Notes == nil || s.ext.Agents == nil || !taskRoutingOn(s.ext) {
+// startTaskReturns reports whether task taskID comes back now that its start card askID,
+// raised by agent chiefID, has lapsed and is withdrawn: nothing came of the task
+// (plugins.LapsedStartReturns), nobody is on it and no card of its own is open. ctx acts
+// as the owner.
+//
+// 🔴 THE ONE RULE: what the chief and the owner are told (withdrawLapsedCard) and what the
+// sweep does (returnLapsedStarts) both ask here. A chief told not to ask again about a task
+// that never comes back has lost it. A read that fails says no: the chief may then ask.
+func (s *Server) startTaskReturns(ctx context.Context, askID, taskID, chiefID int64) bool {
+	st, ok := s.ext.Plugins.(taskCardStore)
+	if !ok || taskID <= 0 || s.ext.Notes == nil || s.ext.Agents == nil || !taskRoutingOn(s.ext) {
+		return false
+	}
+	returns, err := st.LapsedStartReturns(ctx, askID, taskID)
+	if err != nil {
+		s.logger.Printf("task cards: whether task %d comes back from start card %d: %v", taskID, askID, err)
+	}
+	if err != nil || !returns {
 		return false
 	}
 	n, err := s.ext.Notes.Get(ctx, taskID)
@@ -47,7 +60,7 @@ func (s *Server) returnLapsedStarts(ctx context.Context) {
 	for _, c := range lapsed {
 		octx := s.attentionPrincipal(ctx, c.Owner)
 		a, err := s.ext.Attention.Get(octx, c.AskID)
-		if err != nil || !s.startTaskReturns(octx, c.TaskID, a.Asker.AgentID) {
+		if err != nil || !s.startTaskReturns(octx, c.AskID, c.TaskID, a.Asker.AgentID) {
 			continue
 		}
 		if err := s.returnLapsedStart(octx, c, a.Asker.AgentID); err != nil {

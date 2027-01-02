@@ -93,13 +93,31 @@ func (s *PGStore) LapsedTaskCards(ctx context.Context, limit int) ([]LapsedTaskC
 
 // LapsedTaskStarts is every owner's assigned, unfinished task whose newest card asking
 // to approve a start on it lapsed unanswered (CardHoldTTL) within TaskCardReturnWindow
-// and left it with nothing, newest first, at most limit; AskID is that card. Under the
-// system scope (internal/authz's ledger names it): each task is then put in front of its
-// owner, as that owner.
+// and left it with nothing, newest first, at most limit; AskID is that card. Each task is
+// then put in front of its owner, as that owner.
 //
 // 🔴 READ FROM THE RECORD, NOT DONE AS THE CARD IS WITHDRAWN: a server that stopped
 // between the two, or was down when the card lapsed, still brings the task back.
 func (s *PGStore) LapsedTaskStarts(ctx context.Context, limit int) ([]LapsedTaskCard, error) {
+	return s.lapsedTaskStarts(ctx, 0, 0, limit)
+}
+
+// LapsedStartReturns is whether the principal's task taskID is one LapsedTaskStarts names,
+// by its card askID: what the chief and the owner are told as that card is withdrawn.
+//
+// 🔴 THE SAME QUERY, so nobody is told a task comes back that the sweep then leaves.
+func (s *PGStore) LapsedStartReturns(ctx context.Context, askID, taskID int64) (bool, error) {
+	p, ok := authz.From(ctx)
+	if !ok || p.UserID <= 0 || taskID <= 0 {
+		return false, nil
+	}
+	found, err := s.lapsedTaskStarts(ctx, p.UserID, taskID, 1)
+	return err == nil && len(found) == 1 && found[0].AskID == askID, err
+}
+
+// lapsedTaskStarts is LapsedTaskStarts, for task taskID of owner alone when it is not 0.
+// Under the system scope (internal/authz's ledger names it): ids only.
+func (s *PGStore) lapsedTaskStarts(ctx context.Context, owner, taskID int64, limit int) ([]LapsedTaskCard, error) {
 	rows, err := s.pool.Query(authz.System(ctx), `SELECT owner_id, id, task_id FROM (
 		SELECT DISTINCT ON (n.id) c.owner_id, c.id, n.id AS task_id, c.created_at, c.status, c.cancelled_by, h.object, h.at
 		  FROM audit_log h
@@ -107,13 +125,14 @@ func (s *PGStore) LapsedTaskStarts(ctx context.Context, limit int) ([]LapsedTask
 		  JOIN notes n ON n.id::text = h.detail->>'task_id' AND n.owner_id = h.user_id
 		 WHERE h.action = '`+ActionDispatchHeld+`' AND h.detail->>'door' = '`+CardHoldDoor+`' AND h.at > now() - make_interval(secs => $1)
 		   AND n.deleted_at IS NULL AND n.status <> 'complete'
+		   AND ($4::bigint = 0 OR (n.id = $4 AND n.owner_id = $5))
 		 ORDER BY n.id, h.id DESC) a
 		WHERE a.at + make_interval(secs => $3) <= now()
 		  AND (a.status = 'expired' OR (a.status = 'cancelled' AND a.cancelled_by = 'system'))
 		  AND NOT EXISTS (SELECT 1 FROM audit_log r WHERE r.user_id = a.owner_id AND r.action = '`+ActionChiefDispatch+`'
 		        AND r.detail->>'`+DetailHeld+`' = a.object)
 		  AND `+nothingSince+`
-		ORDER BY id DESC LIMIT $2`, TaskCardReturnWindow.Seconds(), limit, CardHoldTTL.Seconds())
+		ORDER BY id DESC LIMIT $2`, TaskCardReturnWindow.Seconds(), limit, CardHoldTTL.Seconds(), taskID, owner)
 	if err != nil {
 		return nil, err
 	}

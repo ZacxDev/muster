@@ -1123,7 +1123,9 @@ When the card was about a task **assigned** to you and you had not answered it, 
 is not lost with it: it comes back, with no second notification, as
 [a card that stays](attention.md#a-tasks-card-stays) until the task is dealt with, and the
 chief's note tells it not to ask again itself. A late tap then reads *"This request
-expired, so nothing was started. Its task comes back as a new card in a moment."*
+expired, so nothing was started. Its task comes back as a new card in a moment."* A task
+that does not come back (you once dismissed its card, say) is not promised: the chief's note
+then says to ask you again, and a late tap reads as above.
 
 **Which clone a host start uses.** When the target host has **several clones**
 of the repository under its roots, muster asks the host for its own list of

@@ -105,7 +105,7 @@ func (s *Server) withdrawLapsedCard(octx context.Context, askID, taskID int64, k
 		s.logger.Printf("agent_dispatch: withdraw card %d, whose hold lapsed: %v", askID, err)
 		return false
 	}
-	returns := s.startTaskReturns(octx, taskID, a.Asker.AgentID)
+	returns := s.startTaskReturns(octx, askID, taskID, a.Asker.AgentID)
 	s.logger.Printf("agent_dispatch: card %d withdrawn: its hold (request_key %q) lapsed at %s", askID, key, at.UTC().Format(time.RFC3339))
 	if s.ext.Agents == nil || a.Asker.AgentID <= 0 {
 		return returns
