@@ -412,6 +412,9 @@ type attentionItem struct {
 	// fromLander: a notice of the Lander's (noticeItem), which has its own
 	// title (noticeTitleSuffix). Not serialised.
 	fromLander bool
+	// report: a notice that only says what was done (landerAboutLet): listed
+	// and pushed, never counted as waiting (asksCounted). Not serialised.
+	report bool
 	// ask is the ask this item was made from (askItem), nil for any other
 	// item: its notification asks askAnswersByTap of it (push_kinds.go).
 	ask *attention.Ask
@@ -2243,7 +2246,7 @@ func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int
 	var feed string
 	var open int
 	// The feed's items (askFeedNow's): read once, for the feed and the count.
-	page, rows, rowsN := s.asksPage(r.Context(), items, rd, now)
+	page, rows, rowsN, waits := s.asksPage(r.Context(), items, rd, now)
 	// A card a decision just closed (?settled=, asks_done.go): drawn settled
 	// in its old spot, never counted, whatever the filter.
 	settled, isSettled := s.settledFeedItem(r, func() []mirror.HostView { return rd.hosts })
@@ -2262,7 +2265,7 @@ func (s *Server) renderAsksPage(w http.ResponseWriter, r *http.Request, code int
 		}
 	} else {
 		// askFeedNow over the page read above.
-		open = asksPendingOf(r.Context(), page, rowsN)
+		open = asksPendingOf(r.Context(), page, waits)
 		if isSettled {
 			page = withSettled(page, settled)
 		}
@@ -2383,7 +2386,7 @@ func (s *Server) handleAttentionItems(w http.ResponseWriter, r *http.Request) {
 	// The filtered page's live list (?type=, ?from=, renderAsksPage): the
 	// same filter.
 	if flt := s.requestAsksFilter(r, func() []mirror.HostView { return rd.hosts }); flt.on() {
-		page, _, _ := s.asksPage(r.Context(), items, rd, now)
+		page, _, _, _ := s.asksPage(r.Context(), items, rd, now)
 		x := s.readAskSources(r.Context(), nil, page)
 		mine := flt.items(x, page)
 		feed, _ := askFeedHTML(mine, "", 0, now)

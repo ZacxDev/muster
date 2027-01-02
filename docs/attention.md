@@ -35,8 +35,13 @@ team's question you only watch is on this page, not in the tab. The tab's list
 is read only once you open the tab.
 
 **One open count.** The heading's *N open*, the count on the sidebar's
-**Asks** tab and the badge on the ☰ menu button are the same number: everything the feed lists that waits on you (a team's
-question you only watch is listed, not counted), its stalled rows, an agent
+**Asks** tab and the badge on the ☰ menu button are the same number: what only
+you can settle and is still open. Three kinds of card are on the feed and **not
+counted**: a team's question you only watch, a **stalled** session judged as
+asking you nothing (it has its mark in the Agents list; a stop
+[nothing judged](#stalled--waiting-session-state) counts as asking you, so it
+stays in the count), and the Lander's notice of something **let through** on its
+page, which only reports. The count includes an agent
 of yours blocked on a permission prompt (listed as a waiting card that opens
 the agent; with session state on, that card replaces its stalled row, so one
 blocked agent is one card and one in the count), and your pending drafts. A plugin's pairing request is its own
@@ -572,6 +577,12 @@ question in four ways:
   `muster nudge next` exits 1 rather than claim nothing is waiting.
 - **Withdrawn when the session moves on**, as a nudge ask was. **Dismiss**
   withdraws it at once. Otherwise it expires after 24 hours.
+- **The Lander's question about a change** (*… needs you before it can land*) is
+  a notice too, because you answer it on the [Lander](lander.md)'s page. It has no
+  deadline and is counted until the change no longer needs you: once you decided,
+  or it landed, ended or was withdrawn, the Lander's next pass closes it, and
+  History says *No longer needed*. A newer question about the same change
+  replaces the one before.
 
 **A noted**A noted message** is the one notice that is never open. When a plugin
 message would become a question — your chief routed it and no session is

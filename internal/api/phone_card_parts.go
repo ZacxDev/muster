@@ -113,6 +113,7 @@ func init() {
 		"officerAsk":      {why: "an ask muster raised for itself or an officer: never answerable here (askAnswersByTap)"},
 		"officerPage":     {why: "an ask muster raised for itself or an officer: never answerable here (askAnswersByTap)"},
 		"fromLander":      {why: phonePartNotAsk},
+		"report":          {why: phonePartNotAsk},
 		"systemAsk":       {why: "an ask muster raised for itself or an officer: never answerable here (askAnswersByTap)"},
 		"watchOnly":       {why: "a team's ask: never answerable here (askAnswersByTap)"},
 		"chiefSlotsCard":  {why: phonePartNotAsk},

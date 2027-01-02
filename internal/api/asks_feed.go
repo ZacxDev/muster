@@ -155,6 +155,10 @@ func taskCardParts(text string) (title, rest string) {
 	return "Task", text
 }
 
+// asksUncountedAttr marks a card the open count leaves out, for the feed's
+// script (ui asks_card.go count).
+const asksUncountedAttr = " data-asks-uncounted"
+
 // askFeedCardHTML is ONE item's card on the Asks page's Open feed (the
 // component: ui/asks_card.go). An ask's or a notice's head is the link to its
 // page (attentionItem.page, askHasPage), its chevron the expand; any other card's head is the
@@ -185,12 +189,12 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 	// data-asks-who: the session's name as the head titles it (attentionTitle,
 	// the one naming rule) — what an accepted answer's "Sent to" toast says.
 	// data-asks-uncounted: a card listed but not waiting on this reader (a
-	// team's ask a viewer watches: waitingOnReader), which the open count
-	// leaves out (asksPendingCount).
+	// team's ask a viewer watches: waitingOnReader; a notice that only
+	// reports), which the open count leaves out (asksPendingCount).
 	whoName, _, _ := attentionTitle(it)
 	uncounted := ""
-	if it.Kind == attentionKindAsk && it.watchOnly != "" {
-		uncounted = " data-asks-uncounted"
+	if it.Kind == attentionKindAsk && it.watchOnly != "" || it.report {
+		uncounted = asksUncountedAttr
 	}
 	b.WriteString(`<li id="` + esc(it.Key) + `" class="` + ui.AsksFeedCardClass + `" data-attention-item data-kind="` + esc(it.Kind) +
 		`" data-asks-card data-asks-who="` + esc(whoName) + `"` + uncounted + ` data-expanded="false" ` + ui.AsksOpenWideAttr + ` tabindex="-1">

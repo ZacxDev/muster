@@ -27,6 +27,12 @@ type told struct {
 	owner []lander.Event
 	asker []lander.Change
 	waits []string
+	needs []int64 // SettleOwner's last
+}
+
+func (x *told) SettleOwner(_ context.Context, needs []int64) error {
+	x.needs = needs
+	return nil
 }
 
 func (x *told) TellWait(_ context.Context, c lander.Change, what string) error {
@@ -329,12 +335,18 @@ func TestUnclearTestsGoToTheOwnerInTheEnd(t *testing.T) {
 	if len(w.told.owner) != 1 {
 		t.Fatalf("the owner was told %d times", len(w.told.owner))
 	}
+	if got := w.told.owner[0].Change(); got != c.ID || !slices.Equal(w.told.needs, []int64{c.ID}) {
+		t.Fatalf("the question is about change %d and %v need the owner, want %d", got, w.told.needs, c.ID)
+	}
 	if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAllow, "", w.now); !errors.Is(err, lander.ErrDecision) {
 		t.Fatalf("landing it without tests: %v, want refused", err)
 	}
 	w.gh.ci = nil
 	if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAgain, "", w.now); err != nil {
 		t.Fatal(err)
+	}
+	if w.tick(); len(w.told.needs) != 0 {
+		t.Fatalf("decided, and %v still need the owner", w.told.needs)
 	}
 	for range 3 {
 		w.tick()

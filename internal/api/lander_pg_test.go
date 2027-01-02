@@ -739,6 +739,64 @@ func TestTheLanderTellsItsOwnerWithANotice(t *testing.T) {
 	}
 }
 
+// TestTheLandersQuestionEndsWithItsChange: the question about a change stays,
+// without a deadline, while the change needs its owner; one asked again is one
+// card; and it closes by itself once the change does not, its notification with
+// it. Another change's question and every other notice stay.
+func TestTheLandersQuestionEndsWithItsChange(t *testing.T) {
+	f, _, _, _ := newLanderFixture(t)
+	f.noNotices(t)
+	sys, v := f.srv.landerPrincipal(context.Background()), landerVoice{f.srv}
+	tell := func(kind, key, text string) {
+		t.Helper()
+		if err := v.TellOwner(sys, lander.Event{Kind: kind, Key: key, Text: text}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open := func() (out []string) {
+		t.Helper()
+		as, err := f.attn.Open(asUser(1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range as {
+			out = append(out, a.Question)
+			if stays := strings.HasPrefix(a.Question, "change"); a.StaysOpen() != stays {
+				t.Errorf("%q has no deadline: %v, want %v", a.Question, a.StaysOpen(), stays)
+			}
+		}
+		slices.Sort(out)
+		return out
+	}
+	want := func(when string, settle []int64, qs ...string) {
+		t.Helper()
+		if err := v.SettleOwner(sys, settle); err != nil {
+			t.Fatal(err)
+		}
+		if got := open(); !slices.Equal(got, qs) {
+			t.Errorf("%s: open %q, want %q", when, got, qs)
+		}
+	}
+	tell(lander.EventOwner, "owner:5:100", "change 5")
+	tell(lander.EventOwner, "owner:55:100", "change 55")
+	tell(lander.EventRule, "rule:1:x", "the rule is off")
+	want("both need the owner", []int64{5, 55}, "change 5", "change 55", "the rule is off")
+	tell(lander.EventOwner, "owner:5:200", "change 5 again")
+	want("one asked again", []int64{5, 55}, "change 5 again", "change 55", "the rule is off")
+	as, _ := f.attn.Open(asUser(1))
+	want("#5 was decided", []int64{55}, "change 55", "the rule is off")
+	for _, a := range as {
+		if a.Question != "change 5 again" {
+			continue
+		}
+		got, err := f.attn.Get(asUser(1), a.ID)
+		if err != nil || got.CancelledBy != "system" || got.Status != "cancelled" {
+			t.Errorf("closed as %s by %q: %v", got.Status, got.CancelledBy, err)
+		}
+	}
+	want("nothing needs the owner", nil, "the rule is off")
+}
+
 // TestTheScoreboardIsOnePageRewritten: private, the same page every time, and
 // made again when its owner deleted it.
 func TestTheScoreboardIsOnePageRewritten(t *testing.T) {

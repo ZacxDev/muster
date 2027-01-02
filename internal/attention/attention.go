@@ -443,7 +443,9 @@ type New struct {
 	Timeout time.Duration
 	// StaysOpen files a card with no deadline (task_cards.go): an assigned task
 	// nobody could place. Timeout is then not read, and the ask counts toward no
-	// cap. Set ONLY by internal/api's task path; Clean requires a TaskID.
+	// cap. Set ONLY by internal/api's task path, and for a notice that muster
+	// closes itself when what it is about is over (the Lander's question); Clean
+	// requires a TaskID, or a notice's SubjectKey.
 	StaysOpen bool
 	// ToChief addresses the ask to the owner's chief: set only by the mirrored
 	// sessions' chief_ask, and it writes an audit row with the ask
@@ -474,7 +476,8 @@ type New struct {
 	// line the chief was answering when it raised the ask (migration 0103), ""
 	// for none. Set ONLY by internal/api (chiefAskSubject), never from an
 	// asker's arguments: WithdrawAbout withdraws by it when the chief files a
-	// proposal about that session.
+	// proposal about that session. On a Lander's notice it is what the notice is
+	// about instead (internal/api landerAbout); WithdrawAbout never reads a notice.
 	SubjectKey string
 	// Context is the officer item the ask is about (migration 0129), nil for
 	// none. Set ONLY by muster's builtin-officer path (internal/api
@@ -660,8 +663,8 @@ func Clean(n New) (New, error) {
 	if n.Closed && (!n.Notice || n.PluginMessageID <= 0 || n.ChiefSlots) {
 		return n, fmt.Errorf("%w: only a notice about a plugin message is filed closed", ErrInvalid)
 	}
-	if n.StaysOpen && (n.TaskID <= 0 || n.Notice || n.ToChief) {
-		return n, fmt.Errorf("%w: only a task's card stays open", ErrInvalid)
+	if n.StaysOpen && (n.ToChief || n.Notice && n.SubjectKey == "" || !n.Notice && n.TaskID <= 0) {
+		return n, fmt.Errorf("%w: only a task's card, or a notice about something, stays open", ErrInvalid)
 	}
 	n.Timeout = EffectiveTimeout(n.Timeout)
 	if n.StaysOpen {

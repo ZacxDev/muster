@@ -19,6 +19,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -444,6 +445,17 @@ type Event struct {
 	Detail  string
 	Tell    bool
 	At      time.Time
+}
+
+// Change is the change an EventOwner is about, 0 for any other event: its key
+// names it (pass.tell).
+func (e Event) Change() int64 {
+	if e.Kind != EventOwner {
+		return 0
+	}
+	id, _, _ := strings.Cut(strings.TrimPrefix(e.Key, EventOwner+":"), ":")
+	n, _ := strconv.ParseInt(id, 10, 64)
+	return n
 }
 
 // State is the Lander's one row.

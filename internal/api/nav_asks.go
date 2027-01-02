@@ -18,7 +18,7 @@ import (
 // long ago — a tap opening it where the Asks page links it.
 //
 // 🔴 IT LISTS THE ONE OPEN SET, NOT A SET OF ITS OWN: the items asksCounted
-// keeps and the stalled rows asksPageRows draws — the same function calls, over
+// and episodesCounted keep of what asksPageRows reads — the same function calls, over
 // the same one read (readAsks), that THE ONE OPEN COUNT counts (asks_count.go).
 // So the tab's badge (that count) and its list cannot disagree, and the rules
 // for what a reader may see — a team's ask they only watch is left out
@@ -54,7 +54,7 @@ func (s *Server) handleNavAsks(w http.ResponseWriter, r *http.Request) {
 }
 
 // navAsks is the Asks tab's rows for ctx's reader: THE ONE OPEN SET
-// (asksCounted's items and asksPageRows' stalled rows), newest first, and the
+// (asksCounted's items and episodesCounted's rows), newest first, and the
 // reads' error, if any (the rows are then of what could be read).
 func (s *Server) navAsks(ctx context.Context) ([]ui.NavAsk, error) {
 	rd := s.readAsks(ctx)
@@ -65,6 +65,7 @@ func (s *Server) navAsks(ctx context.Context) ([]ui.NavAsk, error) {
 	s.withNames(ctx, items)
 	withAskPages(ctx, items)
 	page, eps, eerr := s.asksPageRows(ctx, items, rd)
+	eps = episodesCounted(eps)
 	now := s.now()
 	counted := asksCounted(ctx, page)
 	out := make([]ui.NavAsk, 0, len(counted)+len(eps))

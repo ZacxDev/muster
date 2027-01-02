@@ -347,6 +347,11 @@ func TestNeedsYouIsTheWebBadgeInEveryState(t *testing.T) {
 	check("and a stalled session", "2")
 	p.stop(t, p.uid, p.session(t, p.uid, "Prompted", mirror.StatusWaiting), sessionstate.StateNeedsYou, true)
 	check("and a session at a prompt", "3")
+	quiet := p.stop(t, p.uid, p.session(t, p.uid, "Judged", mirror.StatusIdle), sessionstate.StateStalled, false)
+	if err := p.eps.SetClassification(asUser(p.uid), quiet.ID, quiet.StreakKey, sessionstate.Classification{Label: "neither"}, false); err != nil {
+		t.Fatal(err)
+	}
+	check("and a stalled session judged as asking nothing", "3")
 	blockAgent(p.s, a.ID)
 	check("and its agent at a permission prompt too: the ask is its card", "3")
 	b := p.agent(t, p.uid, "Exporter", agents.StatusRunning)

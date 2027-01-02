@@ -35,6 +35,9 @@ func TestCardsThatStayFillNoCap(t *testing.T) {
 	if err != nil || a.StaysOpen() {
 		t.Fatalf("an ordinary question beside them: %+v (%v)", a, err)
 	}
+	if _, err := s.Create(as, New{Asker: Asker{System: true, Label: "x"}, Question: "News.", Notice: true, StaysOpen: true}); !errors.Is(err, ErrInvalid) {
+		t.Errorf("a notice about nothing stays open: %v", err)
+	}
 	if _, err := s.Create(as, New{Asker: session, Question: "May I?", StaysOpen: true}); !errors.Is(err, ErrInvalid) {
 		t.Fatalf("a question about no task that stays: %v", err)
 	}
