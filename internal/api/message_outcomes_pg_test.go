@@ -110,6 +110,25 @@ func TestAMessageCountsForWhoeverEndedUpWithIt(t *testing.T) {
 			f.sql(t, `UPDATE plugin_message_handling SET handler = 'thread' WHERE plugin_message_id = $1`, id)
 			f.sql(t, `UPDATE session_routes SET by_conversation = false WHERE plugin_message_id = $1`, id)
 		}, "placed"},
+		"a rewritten answer that never came, then the chief sent it there again": {func(t *testing.T, f *judgeFixture) {
+			f.authoredBy(t, f.asOwner, routeSID) // the message names its session, so the chief may
+			id, r := f.sayStraight(t, routeSID, "Is "+triRepo+"#"+strconv.Itoa(triPR)+" still open?", theirs("m1", conTheirs, "o1"))
+			f.pasteSent(t, r)
+			if out, isErr := f.reply(t, routeSID, map[string]any{"route_id": r.RouteID, "body": "On Monday."}); isErr {
+				t.Fatal(out)
+			}
+			f.refuse(t, id, "too long")
+			f.pasteSent(t, f.messageRoutes(t, id)[0])
+			f.sql(t, `UPDATE session_routes SET timeout_at = now() - interval '1 minute' WHERE plugin_message_id = $1 AND state = 'routed'`, id)
+			f.sweep(t)
+			f.srv.WaitForPluginDeliveries()
+			if out := f.call(f.chief, routeToSessionToolName, map[string]any{"message_id": id}); toolRefused(out) {
+				t.Fatal(out)
+			}
+			if rs := f.messageRoutes(t, id); len(rs) != 3 || rs[0].TargetKey != routeSID || rs[0].State != plugins.RouteRouted {
+				t.Fatalf("CONTROL: the chief did not send it there again: %+v", rs)
+			}
+		}, "chief"},
 		"a session's answer that could not be sent, and nobody did more": {func(t *testing.T, f *judgeFixture) {
 			id, r := straight(t, f)
 			f.pasteSent(t, r)

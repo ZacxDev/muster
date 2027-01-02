@@ -4987,11 +4987,12 @@ block replaces the longer list of [sessions to choose from](#when-the-chief-judg
 hands the message to one of them, and **the conversation is that session's from then on**:
 its next message goes there by itself.
 
-**The chief is told** what went straight in its next turn, one line each. It can take one
-back (`route_to_session {message_id, take_back: true}`) while the session has not answered,
-or send it to another session by naming it, where it may choose. Either ends the first
-session's hold on the conversation. You see it in the chief's chat, and in the session,
-whose card says *Continues a conversation this session is in*.
+**The chief is told** what went straight in its next turn, one line each (again, when that turn
+ended unconfirmed). It can take one back (`route_to_session {message_id, take_back: true}`)
+while the session has not answered, or send it to another session by naming it, where it may
+choose. Either ends the first session's hold on the conversation. You see it in the chief's chat, and in the session,
+whose card says *Continues a conversation this session is in*. An answer that lands first
+stands: it is relayed as usual, and the chief is told that nothing was taken back.
 
 **A message is never lost.** When its session is closed, hands it back, does not answer in
 time or cannot be reached, your chief gets the whole message in a turn that says what

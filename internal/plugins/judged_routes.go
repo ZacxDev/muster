@@ -171,6 +171,12 @@ const routeJudged = `NOT r.by_conversation AND EXISTS (SELECT 1 FROM ` + routedA
 // NoAnswerSettle, after SettledByMuster, opens the settle reason of a message its session says needs no answer.
 const NoAnswerSettle = "the session it was with says it needs no answer: "
 
+// MayNeedNoAnswer reports whether r's session may end it as needing no answer
+// (FinishWithoutAnswer): r carries a message whose sender its answer would reach.
+func (r Route) MayNeedNoAnswer() bool {
+	return r.MessageID != 0 && !r.AnswersToChief() && !r.IsPRReview()
+}
+
 // FinishWithoutAnswer ends the route routeID of a message whose session says it needs no
 // answer ("thanks"), still routed, with why in the session's words: the message is settled
 // with that reason, nothing is sent and nobody is handed anything. The route ends relayed,
@@ -190,7 +196,7 @@ func (s *PGStore) FinishWithoutAnswer(ctx context.Context, routeID, why string) 
 		}
 		r = cur
 		switch {
-		case cur.MessageID == 0 || cur.AnswersToChief() || cur.IsPRReview():
+		case !cur.MayNeedNoAnswer():
 			return invalid("only a message whose sender could be answered can need no answer")
 		case cur.State == RouteRelayed && cur.DraftID == nil && strings.TrimSpace(cur.ReplyBody) == strings.TrimSpace(why):
 			return nil

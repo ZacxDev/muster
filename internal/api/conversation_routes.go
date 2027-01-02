@@ -40,6 +40,7 @@ import (
 type conversationStore interface {
 	ConversationThread(ctx context.Context, m plugins.Message, now time.Time) (plugins.ConversationThread, error)
 	ReturnStraight(ctx context.Context, routeID string, taken bool) (bool, error)
+	TakeBackRoute(ctx context.Context, routeID string) (r plugins.Route, took bool, err error)
 	StraightUntold(ctx context.Context) ([]plugins.StraightRoute, error)
 	AgentMarks(ctx context.Context) (map[string]int64, error)
 }
@@ -198,8 +199,8 @@ func (s *Server) answerWaits(ctx context.Context, messageID int64) (waits bool, 
 	return false, "", nil
 }
 
-// openStraight is message messageID's open route, not yet answered, when muster made it by
-// conversation: the one route the chief may take back.
+// openStraight is message messageID's open route when muster made it by conversation: the one
+// route the chief may take back, while its session has not answered (takeBack).
 func (s *Server) openStraight(ctx context.Context, messageID int64) (plugins.Route, bool) {
 	routes, err := s.ext.Routes.MessageRoutes(ctx, messageID)
 	if err != nil {
@@ -207,22 +208,35 @@ func (s *Server) openStraight(ctx context.Context, messageID int64) (plugins.Rou
 	}
 	for _, r := range routes {
 		if routeOpen(r.State) {
-			return r.Route, r.ByConversation && r.State == plugins.RouteRouted
+			return r.Route, r.ByConversation
 		}
 	}
 	return plugins.Route{}, false
 }
 
-// takeBack ends open route r for the chief, owing it the message, and drops a paste that
-// has not gone in. false: the session answered, or the route ended, first.
-func (s *Server) takeBack(ctx context.Context, r plugins.Route) bool {
+// takeBack ends open route r for the chief, owing it the message, and drops a paste that has
+// not gone in. It answers "", or the refusal when it took nothing back: the session answered,
+// or the route ended, first (the store decides, under the route's lock), or the write failed.
+func (s *Server) takeBack(ctx context.Context, r plugins.Route) string {
 	ctx = context.WithoutCancel(ctx)
-	got, err := s.ext.Routes.FailRoute(ctx, r.RouteID, plugins.RouteTakenBackError, plugins.RouteTakenBackError)
+	st, ok := s.conversationStore()
+	if !ok {
+		return toolErr("the message could not be taken back")
+	}
+	got, took, err := st.TakeBackRoute(ctx, r.RouteID)
 	if err != nil {
 		s.logger.Printf("routes: %s: take it back: %v", r.RouteID, err)
+		return toolErr("the message could not be taken back; try again")
 	}
-	if err != nil || got.State != plugins.RouteFailed || got.Error != plugins.RouteTakenBackError {
-		return false
+	if !took {
+		not := "message_id " + strconv.FormatInt(r.MessageID, 10) + " was not taken back: "
+		switch got.State {
+		case plugins.RouteFailed, plugins.RouteTimedOut:
+			return routeRefusal(RefusedAlreadyRouted, not+"its route ended first ("+string(got.State)+")")
+		case plugins.RouteOwnerAnswered:
+			return routeRefusal(RefusedAlreadyRouted, not+"its sender was already answered directly")
+		}
+		return routeRefusal(RefusedAlreadyRouted, not+"its session answered first, and that answer stands")
 	}
 	if r.SendQueueID != nil && s.ext.SendQueue != nil {
 		if _, err := s.ext.SendQueue.Cancel(ctx, *r.SendQueueID, s.sendQueueNow()); err != nil && !errors.Is(err, sendqueue.ErrNotCancellable) &&
@@ -230,7 +244,7 @@ func (s *Server) takeBack(ctx context.Context, r plugins.Route) bool {
 			s.logger.Printf("routes: %s: cancel queued message %d: %v (its route gate refuses it)", r.RouteID, *r.SendQueueID, err)
 		}
 	}
-	return true
+	return ""
 }
 
 // toolTakeBack is route_to_session's take_back: message m, which went straight to a
@@ -241,8 +255,8 @@ func (s *Server) toolTakeBack(ctx context.Context, chief agents.Agent, m plugins
 	if !ok {
 		return routeRefusal(RefusedMessageNotFound, "message_id "+id+" is not with a session that muster sent it straight to")
 	}
-	if !s.takeBack(ctx, r) {
-		return routeRefusal(RefusedAlreadyRouted, "the session answered message_id "+id+" first, so it was not taken back")
+	if refused := s.takeBack(ctx, r); refused != "" {
+		return refused
 	}
 	s.logger.Printf("routes: %s: agent %d took message %d back", r.RouteID, chief.ID, m.ID)
 	s.kickRouteSweep()

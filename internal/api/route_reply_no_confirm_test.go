@@ -398,6 +398,26 @@ func TestOnAHostOfficerMachineTheSwitchSparesOnlyAnInternalReply(t *testing.T) {
 	}
 }
 
+// TestANoAnswerTheToolRefusesIsNoSkippedCard (REGRESSION: red before, when each but the
+// reference task's left an audit row of a skipped card): no_answer on a route that has no such
+// ending, or beside decline, runs to the tool's refusal, with no card and no row.
+func TestANoAnswerTheToolRefusesIsNoSkippedCard(t *testing.T) {
+	r := newSpareRig(t)
+	for name, c := range map[string]struct {
+		rt   plugins.Route
+		more string
+	}{
+		"a one-way route": {spareOneWay, ""}, "a request": {spareReq, ""}, "a task": {spareTask, ""},
+		"a reference task": {spareRef, ""}, "a message, with decline": {spareMsg, `,"decline":true`},
+	} {
+		*r.rows = nil
+		args := `{"route_id":"` + c.rt.RouteID + `","body":"thanks","no_answer":true` + c.more + `}`
+		if got := r.s.routeReplySpared(r.ctx, spareCaller(spareSID), args, true); got != routeSparedRefused || len(*r.rows) != 0 {
+			t.Errorf("%s: %v, audited %+v; want the tool's refusal and no row", name, got, *r.rows)
+		}
+	}
+}
+
 // TestHandingATaskBackNeedsNoCardWhateverTheTaskIs: a decline reaches only the
 // owner's own card, so with the switch on it files no confirmation, on a
 // reference task too, whose ANSWER still does (the control), and its audit row
@@ -435,9 +455,6 @@ func TestHandingATaskBackNeedsNoCardWhateverTheTaskIs(t *testing.T) {
 	*r.rows = nil
 	if got := r.s.routeReplySpared(r.ctx, c, none(spareMsg), true); got != routeSparedBySwitch || len(*r.rows) != 1 || (*r.rows)[0].detail["destination"] != "no_answer" {
 		t.Errorf("a message that needs no answer: %v, audited %+v; want no card", got, *r.rows)
-	}
-	if got := r.s.routeReplySpared(r.ctx, c, none(spareRef), true); got != routeCarded {
-		t.Errorf("no_answer on a reference task: %v, want its card", got)
 	}
 	c.asker.MirrorSession = spareOther
 	if got := r.s.routeReplySpared(r.ctx, c, args(spareRef, true), true); got != routeCarded {
