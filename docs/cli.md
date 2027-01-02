@@ -103,12 +103,14 @@ muster token request --scope task-delivery --wait --save-env ~/.config/muster/de
   `--wait` the command prints the request (`id`, and the `secret` that collects
   it) and exits **13**. `token collect <id>` collects it later, the secret on
   **stdin** (never an argument).
-- **With `--wait`** it polls (every 3 seconds, up to about 20 minutes), then
-  collects the key **once** and prints it on stdout as JSON (`{"token": …}`),
-  never on stderr. With `--save-env PATH` it writes `MUSTER_TOKEN=<key>` to
-  `PATH` (mode 0600; an existing file is narrowed to 0600 first) and prints only
-  where it went. (`--env-file` is the CLI's own config file, so the option has
-  another name.)
+- **The card is open for 10 minutes.** Confirm it in that time, or the request
+  expires and the machine has to ask again.
+- **With `--wait`** it polls (every 3 seconds) until the card is answered or
+  expires, then collects the key **once** and prints it on stdout as JSON
+  (`{"token": …}`), never on stderr. With `--save-env PATH` it writes
+  `MUSTER_TOKEN=<key>` to `PATH` (mode 0600; an existing file is narrowed to
+  0600 first) and prints only where it went. (`--env-file` is the CLI's own
+  config file, so the option has another name.)
 - A refused, expired or already collected request, or too many requests, is
   **exit 5**. The key shows on your access keys page as *Approved on your phone
   (or with your passkey) for &lt;machine&gt;*; revoke it there, or revoke the
