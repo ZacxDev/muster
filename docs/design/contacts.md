@@ -1,12 +1,20 @@
 # Design: contacts — the people you meet, their meetings, and how to reach them
 
-**Status: proposed. Nothing here is built.** The operator's decisions are
-recorded under [decisions](#decisions) and are binding. Everything else is the
-recommended design; what is still open is under
-[open questions for the operator](#open-questions-for-the-operator). Where
-this page says how muster or the meetings plugin works today, it cites
-`file:line` at muster commit `a9ec003df` and muster-meetings commit
-`5e4655b`, and the code is the authority ([decisions.md](../decisions.md)).
+**Status: phases 0, 1a and 1b are built; the rest is proposed.**
+
+| [phase](#phased-plan) | state |
+|---|---|
+| 0, linked server apps | built in muster ([#1001](https://github.com/ZacxDev/muster/pull/1001)); how it works now is [plugins.md](../plugins.md#linked-server-apps) |
+| 1a, the store, the Contacts tab and the contacts API | built: [muster-contacts](https://github.com/ZacxDev/muster-contacts), whose README is the authority on it |
+| 1b, the guest card and the outbox | built, off until configured: [muster-meetings](https://github.com/ZacxDev/muster-meetings), its README's "Contacts (optional)" |
+| 1c (receipts and attendance), 2, 3a, 3b | not built |
+
+The operator's decisions are recorded under [decisions](#decisions) and are
+binding. Everything else is the recommended design; what is still open is
+under [open questions for the operator](#open-questions-for-the-operator).
+"Today" on this page means before any of this was built: it cites `file:line`
+at muster commit `a9ec003df` and muster-meetings commit `5e4655b`, and the
+code is the authority ([decisions.md](../decisions.md)).
 A claim nothing confirmed is marked **UNVERIFIED** and has a
 [phase 0 spike](#phase-0-spikes).
 
@@ -211,7 +219,7 @@ subject. Everything else about server apps stays as it is.
 ### What the admin does
 
 The smallest surface is the command line muster already has for server
-apps (`cmd/muster-server/app_cmd.go`), plus a read-only line on Account →
+apps (`internal/cmd/server/app_cmd.go`), plus a read-only line on Account →
 Apps (decision 8):
 
 ```
@@ -576,8 +584,8 @@ may merge by hand.
   sheet says so: "Meetings keeps its own record of the calls."
 - **A receipt dies with its contact,** so that guest's browser sees the card
   again next time: a deleted contact is not silently re-created.
-- **Delete everything** (Settings, danger): every row for this owner,
-  including the link.
+- **Delete everything** (Settings, danger): every contact of this owner, and
+  every row that hangs from one.
 - **Backups.** If the deployment backs up the volume, a deleted contact
   survives in backups until they expire. The README states the backup
   retention as the outer bound of "deleted".
@@ -626,15 +634,16 @@ serves meetings, and only meetings:
 | route | phase | body → answer | purpose |
 |---|---|---|---|
 | `GET /v1/owners/{owner}` | 1 | → `200 {"accepting": true}` or `404 {"error": "not accepting"}` | may meetings offer the card for this owner? Cached by meetings 60 s |
-| `POST /v1/submissions` | 1 | `{owner, card_id, meeting: {id, title, started_at, ended_at}, participant: {id, identity, typed_name, joined_at, left_at}, name, email}` → `202 {"receipt": "<43 chars>"}` | a guest's card. Key `card:<card_id>` |
-| `POST /v1/receipts/check` | 1 | `{owner, receipt}` → `200 {"known": true, "contact_ref": "…"}` or `200 {"known": false}` | is this guest's own receipt still a contact of this owner? |
-| `POST /v1/attendance` | 1 | `{owner, contact_ref, via, meeting: {…}, participant: {…}}` → `204` | "met at meeting X" for a guest already known (receipt, P2 invite). Key `attend:<meeting>:<participant>` |
+| `POST /v1/submissions` | 1 | `{owner, card_id, meeting: {id, title, started_at, ended_at}, participant: {id, identity, typed_name, joined_at, left_at}, name, email}` → `202`, no body | a guest's card. Key `card:<card_id>` |
+| `POST /v1/receipts/check` | 1c | `{owner, receipt}` → `200 {"known": true, "contact_ref": "…"}` or `200 {"known": false}` | is this guest's own receipt still a contact of this owner? |
+| `POST /v1/attendance` | 1c | `{owner, contact_ref, via, meeting: {…}, participant: {…}}` → `204` | "met at meeting X" for a guest already known (receipt, P2 invite). Key `attend:<meeting>:<participant>` |
 | `POST /v1/invitees` | 2 | `{owner, meeting: {…}, invitees: [{email, name} or {contact_ref}]}` → `200 {"invitees": [{contact_ref, name, email}]}` | invitees become contacts (decision 1), merged by email |
 | `GET /v1/search?owner=&q=` | 2 | → `200 {"contacts": [{contact_ref, name, email}]}`, at most 10 | the Schedule form's invitee picker, proxied for the owner's own meetings session |
 
-`receipt` is 32 random bytes, stored as SHA-256. The submission answers a
-receipt **whatever happened** (merge rule 5): a dropped submission's receipt
-is simply never stored, so a later check answers `known: false`.
+The submission answers the same `202` **whatever happened** (merge rule 5).
+A `receipt` (phase 1c) is 32 random bytes, minted by meetings
+([decision 9](#decisions)) and stored as SHA-256; a dropped submission's
+receipt is simply never stored, so a later check answers `known: false`.
 
 `title` is the meeting's title as the owner set it (or the default
 date-and-time label), at most 80 characters, and is the only meeting field
@@ -706,7 +715,7 @@ holds**:
 
 - **An invite token** (P2): their own invite link says they are the
   invitee.
-- **A receipt** (P1): after a card is sent, the guest page stores the
+- **A receipt** (phase 1c, [decision 9](#decisions)): after a card is sent, the guest page stores the
   receipt in `localStorage` on the meetings origin under a key derived from
   the meeting's owner (`HMAC(MEETINGS_LINK_KEY, owner subject)`, first 16 bytes,
   base64url: the page never learns the subject). The next knock to that owner
@@ -826,7 +835,7 @@ subject): `GET /api/contacts?q=&cursor=`, `GET /api/contacts/{id}`,
 `POST /api/contacts`, `PATCH /api/contacts/{id}`,
 `DELETE /api/contacts/{id}`, `POST /api/contacts/{id}/merge {from}`,
 `GET /api/contacts/{id}/export`, `GET /api/export`, `DELETE /api/all`,
-`POST /api/link/start`, `POST /api/link/confirm {code}`, `DELETE /api/link`.
+`GET /api/settings`, `PUT /api/settings`.
 
 ## Phase 2: scheduled meetings and emailed invites
 
@@ -1162,7 +1171,7 @@ in each batch as the positive control. A row names the test that must fail
 
 | guard | mutation | must turn red |
 |---|---|---|
-| owner scoping (door) | resolve the owner from the request body instead of the link row | "owner scoping" cross-owner `404` |
+| owner scoping (door) | resolve the owner from the request body instead of the session | "owner scoping" cross-owner `404` |
 | owner scoping (store) | drop `owner = ?` from the contact read | "owner scoping", "SQL ledger" |
 | contact_ref scoping | look up `contact_ref` without the owner | "owner scoping" attendance case |
 | merge key | match on the raw address instead of `address_key` | merge rule "case differs" |
