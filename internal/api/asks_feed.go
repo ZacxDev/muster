@@ -834,6 +834,9 @@ func askFeedHTML(items []attentionItem, episodes string, n int, now time.Time) (
 	var b strings.Builder
 	count := n
 	settled := ""
+	// Past taskCardsShown, a task's staying cards fold behind one line after the
+	// questions (task_cards.go): drawn and counted, never in the way.
+	taskCards, folded := 0, ""
 	for _, g := range askGroups {
 		for _, it := range items {
 			if !slices.Contains(g.kinds, it.Kind) {
@@ -846,8 +849,17 @@ func askFeedHTML(items []attentionItem, episodes string, n int, now time.Time) (
 				settled += it.settledHTML
 				continue
 			}
-			b.WriteString(askFeedCardHTML(it, now))
 			count++
+			if it.ask != nil && it.ask.StaysOpen() {
+				if taskCards++; taskCards > taskCardsShown {
+					folded += askFeedCardHTML(it, now)
+					continue
+				}
+			}
+			b.WriteString(askFeedCardHTML(it, now))
+		}
+		if g.key == "questions" && folded != "" {
+			b.WriteString(ui.AsksTaskFoldHTML(taskCards-taskCardsShown, folded))
 		}
 		if g.key == "waiting" && episodes != "" {
 			// Session state's rows (episodeRowsHTML: a labelled <ul>), in the
@@ -868,6 +880,10 @@ func askFeedHTML(items []attentionItem, episodes string, n int, now time.Time) (
 	}
 	return b.String() + marker, count
 }
+
+// taskCardsShown is how many staying task cards the feed draws before it folds the rest,
+// the newest shown: about one screen of a wide window.
+const taskCardsShown = 5
 
 // answerDeliveryPill is where an answer went, in a pill's few words
 // (answerDeliveryText says it in full, in the expanded card).

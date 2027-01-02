@@ -441,6 +441,10 @@ func askStepUpPhoneHTML(size string) string {
 // was filed closed, never asked, so nobody dismissed it.
 const askNotedState = "No action needed"
 
+// askTaskSettledState is the state of a task's card muster closed because the task no
+// longer needed its owner (task_cards.go): nobody dismissed it.
+const askTaskSettledState = "No longer needed"
+
 // askClosedState is a settled ask's state in words: the ask page's heading,
 // its live region's outcome line, the Done card's and a search result's.
 func askClosedState(a attention.Ask) string {
@@ -453,6 +457,9 @@ func askClosedState(a attention.Ask) string {
 	case attention.AnsweredInSession:
 		return "Answered in the session"
 	case attention.Cancelled:
+		if a.StaysOpen() && a.CancelledBy == attention.CancelledBySystem {
+			return askTaskSettledState
+		}
 		return "Dismissed"
 	case attention.Expired:
 		return "Expired"

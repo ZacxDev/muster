@@ -133,7 +133,7 @@ func renderAttentionAnswer(a attention.Ask) string {
 	pre := "muster: your owner answered attention #" + id + ", which you asked" + answeredViaLine(a.AnsweredVia) +
 		". The block below is your question and your owner's " +
 		"answer, relayed by muster: act on the answer now. It is delivered once; you do not need to call attention_wait for it." +
-		proposalDeliveryLine(a)
+		proposalDeliveryLine(a) + lateTaskAnswerLine(a)
 	lines := []string{"question:"}
 	for _, l := range strings.Split(a.Question, "\n") {
 		lines = append(lines, "  "+fence.Sanitize(l))
