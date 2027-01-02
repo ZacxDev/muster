@@ -422,14 +422,33 @@ func (a *app) warnAttribution(requested string, raw []byte) {
 // warnAttribution had for the source header, fixed the same way: mirror the ONE
 // normalisation the server documents, and nothing else, so a real truncation
 // still warns.
+//
+// 🔴 COMPARE THE FIELD THAT HOLDS THE BODY, AND ONLY WHEN ONE DOES. On a task
+// REFERENCE (a task mirrored from a plugin) the comment is not stored here: the
+// server answers 202 {"queued": true, "write": {…, "body": …}} — the body it
+// handed to the upstream is write.body, and there is no top-level body. Reading
+// the absent top-level field as "stored 0 runes" told the caller every such
+// comment was lost, and they posted it again. A response with neither field
+// says nothing about the body, so it warns about nothing.
 func (a *app) warnTruncated(sent string, raw []byte) {
 	var c struct {
-		Body string `json:"body"`
+		Body   *string `json:"body"`
+		Queued bool    `json:"queued"`
+		Write  struct {
+			Body *string `json:"body"`
+		} `json:"write"`
 	}
 	if json.Unmarshal(raw, &c) != nil {
 		return
 	}
-	stored, want := len([]rune(c.Body)), len([]rune(strings.TrimSpace(sent)))
+	body := c.Body
+	if body == nil && c.Queued {
+		body = c.Write.Body
+	}
+	if body == nil {
+		return
+	}
+	stored, want := len([]rune(*body)), len([]rune(strings.TrimSpace(sent)))
 	if stored >= want {
 		return
 	}

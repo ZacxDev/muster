@@ -62,6 +62,10 @@ func TestTheReleaseGatesGreenPathTagsTheNextMinorOnMainsHead(t *testing.T) {
 	if obj := gh.tagObjects["tagobj-v1.5.0"]; obj.Tagger != BotLogin(gh.slug) || obj.TargetSHA != fxMain {
 		t.Fatalf("tag object %+v: want tagger %s on %s", obj, BotLogin(gh.slug), fxMain)
 	}
+	// The tagger's email is the bot's noreply address, spelled literally.
+	if got := strings.Join(gh.taggerEmails, ","); got != "ship-officer[bot]@users.noreply.github.com" {
+		t.Fatalf("tagger email %q, want the bot's noreply address", got)
+	}
 	want := "stage hq_enabled tags ancestor in_flight rate quiet_hours main_ci migrations tag_create"
 	if got := strings.Join(out.Passed, " "); got != want {
 		t.Fatalf("gates passed = %q, want %q", got, want)

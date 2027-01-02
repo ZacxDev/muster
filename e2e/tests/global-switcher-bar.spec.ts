@@ -21,7 +21,7 @@ import { test, expect } from '../lib/fixtures';
 // bar at all (#session-switcher is absent off a session page).
 
 const VISITED = 'docs-sweeper';
-const PAGES = ['/attention', '/officers', '/pages'];
+const PAGES = ['/asks', '/officers', '/pages'];
 
 const bar = (page: Page) => page.locator('#global-switcher #session-switcher');
 const palette = (page: Page) => page.locator('#switcher-search');
@@ -103,7 +103,7 @@ test.describe('desktop', () => {
     expect(listLoads, 'no load of the sidebar list on /officers').toEqual([]);
 
     // A Recent pill is a real load of its session, from the Asks page.
-    await page.goto('/attention');
+    await page.goto('/asks');
     await bar(page).locator(`[data-switcher-list="recent"] a[href^="/agents/${VISITED}"]`).click();
     await page.waitForURL((u) => u.pathname === '/agents/' + VISITED);
     // There, the session page's own bar (above its composer), not the global one.
@@ -136,7 +136,7 @@ test.describe('phone', () => {
 
   test('the bar covers none of the page and its view button opens the dock', async ({ page }) => {
     await visit(page, VISITED);
-    await page.goto('/attention');
+    await page.goto('/asks');
     await expect(bar(page)).toBeVisible();
     // Spanning the phone's width, at its foot.
     const box = (await bar(page).boundingBox())!;
@@ -160,7 +160,7 @@ test.describe('phone', () => {
     }
 
     // The view button is the dock's handle in the touch layout.
-    await page.goto('/attention');
+    await page.goto('/asks');
     await bar(page).locator('#switcher-toggle').tap();
     await expect(page.locator('#switcher-dock'), 'the dock opens').toHaveJSProperty('open', true);
     await expect(page.locator(`#switcher-dock a[href^="/agents/${VISITED}"]`).first(), 'the dock lists the visited agent').toBeVisible();

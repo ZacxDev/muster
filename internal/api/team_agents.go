@@ -106,6 +106,7 @@ var teamAgentRoutes = map[string]teamAgentRule{
 	"POST /agents/{name}/send":                     teamAgentChat,
 	"POST /agents/{id}/start":                      teamAgentManage,
 	"POST /agents/{id}/stop":                       teamAgentManage,
+	"POST /agents/{id}/wake":                       teamAgentManage,
 	"DELETE /agents/{id}":                          teamAgentManage,
 	"POST /agents/{id}/credentials/rotate":         teamAgentManage,
 	"GET /agents/{name}/terminal/ws":               teamAgentTerminal,
@@ -122,11 +123,14 @@ var teamAgentRoutes = map[string]teamAgentRule{
 	"POST /agents/{id}/sessions/{sid}/default":     teamAgentRefused,
 	"POST /agents/{id}/sessions/{sid}/archive":     teamAgentRefused,
 	"POST /agents/{id}/sessions/{sid}/unarchive":   teamAgentRefused,
+	"POST /agents/{id}/sessions/{sid}/rename":      teamAgentRefused,
 
 	// A row's Stop on the chief's slots card (chief_slots_card.go): the card
 	// is its owner's own (card.Owner == the reader) and lists its owner's own
 	// chief's agents, so it is no door to a team's agent: a team manager stops
 	// one from the agent's page (POST /agents/{id}/stop).
+	"POST /asks/chief-slots/{ask}/agents/{id}/stop": teamAgentRefused,
+	// …and its old address (asks_legacy.go).
 	"POST /attention/chief-slots/{ask}/agents/{id}/stop": teamAgentRefused,
 }
 

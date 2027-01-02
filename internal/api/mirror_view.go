@@ -115,8 +115,8 @@ func (s *Server) handleMirrorViewPage(w http.ResponseWriter, r *http.Request) {
 		case !rt.Caps.Send:
 			v.ViewOnly = rt.Kind
 		case why != "":
-			// 🔴 A GATED SEND THAT CANNOT GO (opencode: the host did not opt in,
-			// or the pane is not launcher-bound) is drawn disabled, saying why,
+			// 🔴 A GATED SEND THAT CANNOT GO (the host did not opt in, or it
+			// cannot confirm which session the pane shows) is drawn disabled, saying why,
 			// with no queue; the hub and the host refuse it again.
 			v.ViewOnly, v.ViewOnlyWhy, v.ViewOnlySetting = rt.Kind, why, mirror.SendOffSetting(h, e)
 		default:
@@ -177,6 +177,8 @@ func (s *Server) handleMirrorViewPage(w http.ResponseWriter, r *http.Request) {
 	if s.sessionSharesOn() {
 		v.Share = sessionSharesPageQuery(e)
 	}
+	// "Keep this session going" (managed_sessions_ui.go).
+	v.Managed, v.ManagedHref = s.managedForView(r.WithContext(op.begin("managed")), e)
 	// The composer's chief mode (view_chief.go): a window whose conversation
 	// muster can name, for an owner whose chief is on.
 	v.Chief = e.SessionKey() != "" && s.viewChiefOffered(op.begin("chief"))
@@ -191,8 +193,7 @@ func (s *Server) handleMirrorViewPage(w http.ResponseWriter, r *http.Request) {
 		v.Queue = s.mirrorComposerQueue(op.begin("queue"), h, e, sendQueueEditing(r))
 	}
 	v.Notice, v.NoticeOK = composerNotice(r)
-	// The suggested replies' row (suggest.go): a Claude Code window on an
-	// interactive host, while the server has suggestions wired at all.
+	// The suggested replies' row (suggest.go): a window muster sends to, while the server has suggestions wired at all.
 	ctx = op.begin("suggest")
 	v.Suggest = s.suggestPath(ctx, h, e)
 	v.SuggestPaused = v.Suggest == "" && s.suggestPaused(ctx, h, e)
@@ -409,6 +410,10 @@ func (s *Server) serveMirrorViewStream(w http.ResponseWriter, r *http.Request, h
 		// redrawn when it changed.
 		if m.QueuedList {
 			b.Ops = append(b.Ops, drawn.QueuedOps(m.Queued)...)
+		}
+		// The calls a Codex session is running now (ui/running_calls.go).
+		if m.RunningList {
+			b.Ops = append(b.Ops, drawn.RunningOps(m.Running)...)
 		}
 		// After Ops: Ops is what records the usage TakeContext reports — and
 		// a runtime's own report (opencode's, beside its events) after it.
@@ -857,6 +862,7 @@ func (s *Server) mirrorDeliver(ctx context.Context, w http.ResponseWriter, r *ht
 		// the log line below, never on the page).
 		status, notice, msg := http.StatusBadGateway, noticeFailed, ""
 		var pr *mirror.PasteRefusedError
+		var ni *mirror.GatedNotIdleError
 		// 🔴 A send that MAY have landed offers "Send again" (a new nonce): the
 		// same nonce is never delivered again (claim's nonceUnconfirmed).
 		if errors.Is(err, errUnconfirmedRepeat) || errors.Is(err, mirror.ErrPasteUnconfirmed) {
@@ -879,16 +885,10 @@ func (s *Server) mirrorDeliver(ctx context.Context, w http.ResponseWriter, r *ht
 			var pr *mirror.PasteRefusedError
 			errors.As(err, &pr)
 			status, notice, msg = http.StatusConflict, pasteGuardNotices[pr.Refusal], pr.Why
-		case errors.Is(err, mirror.ErrOpenCodeNotIdle):
-			// The hub's idle gate for opencode: its own words.
-			// Its own words (busy, or waiting on the person) when it is the
-			// hub's *OpenCodeNotIdleError — plain text, never the wrapped
-			// error's; else the notice's.
-			status, notice = http.StatusConflict, noticeOpenCodeNotIdle
-			var ni *mirror.OpenCodeNotIdleError
-			if errors.As(err, &ni) {
-				msg = ni.Error()
-			}
+		case errors.As(err, &ni):
+			// The hub's idle gate for a gated send: its own words (busy, or
+			// waiting on the person), never the wrapped error's.
+			status, notice, msg = http.StatusConflict, pasteGuardNotices[ni.Refusal()], ni.Error()
 		case errors.Is(err, mirror.ErrBadPaste):
 			status, notice = http.StatusBadRequest, noticeBadText
 		case errors.Is(err, mirror.ErrInteractiveRefused):

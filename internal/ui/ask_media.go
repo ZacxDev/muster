@@ -10,7 +10,7 @@ import "html"
 //
 // 🔴 EVERYTHING HERE IS THE ASKER'S, SO UNTRUSTED. Every name, type, size and
 // line is escaped (html.EscapeString) into text or a quoted attribute; a URL is
-// muster's own authorised route (/attention/asks/{id}/attachments/{aid}),
+// muster's own authorised route (/asks/asks/{id}/attachments/{aid}),
 // never one the asker wrote. An image is an <img> whose src is that route, and
 // only for the four raster types the route serves inline (Image). A PDF is
 // drawn on the device by pdf.js (pdf_viewer.go) onto a <canvas>, from bytes it

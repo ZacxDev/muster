@@ -138,7 +138,7 @@ func redactValue(v any) any {
 
 // Open implements Store.
 func (p *PG) Open(ctx context.Context, a Ask) (int64, bool, error) {
-	if !validKind(a.Kind) || (a.Runtime != RuntimeClaudeCode && a.Runtime != RuntimeOpenCode && a.Runtime != RuntimeAgent) {
+	if !validKind(a.Kind) || (a.Runtime != RuntimeClaudeCode && a.Runtime != RuntimeOpenCode && a.Runtime != RuntimeCodex && a.Runtime != RuntimeAgent) {
 		return 0, false, ErrBadAsk
 	}
 	opts, err := redactedOptions(a.Options)

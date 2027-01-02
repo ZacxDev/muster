@@ -273,6 +273,9 @@ func shell(activeTab string, feat Features, extra g.Node, data ShellData) g.Node
 				Meta(Name("apple-mobile-web-app-title"), Content("muster")),
 				TitleEl(g.Text("muster")),
 				docHead(feat.Brand),
+				// The sidebar's in-place router (nav_inplace.go): in the head, so its
+				// popstate listener is bound before htmx's.
+				navInPlaceScript(),
 				Link(Rel("stylesheet"), Href(web.Asset("/static/app.css"))),
 				Script(Src(web.Asset("/static/vendor/htmx.min.js")), Defer()),
 				// idiomorph: morph-style swaps so live list updates patch the DOM
@@ -316,7 +319,7 @@ func shell(activeTab string, feat Features, extra g.Node, data ShellData) g.Node
 					Div(
 						// The global switcher bar's room (switcher_global.go).
 						roomed("lg:pl-72", feat),
-						header(feat.Push, feat.Brand),
+						header(feat.Push, feat.Brand, contentWidth()),
 						pushStatusMessage(),
 						// The skip link's target (skip_link.go).
 						mainTargetBefore(),
@@ -752,14 +755,17 @@ const StickyHeaderClass = "sticky top-0 z-20 border-b border-line bg-bg"
 // push affordances follow the same rule: with no VAPID keys (push false) the
 // Enable button is not drawn, because tapping it would ask for the OS
 // permission and then fail on a 503.
-func header(push bool, brand Brand) g.Node {
+//
+// width is the row's box: the class of the column under it, so their edges
+// line up (contentWidth, or on a full-width page navHeaderFullClass).
+func header(push bool, brand Brand, width string) g.Node {
 	return Header(
 		Class(StickyHeaderClass),
 		Div(
-			// Same contentWidth() as the tab content column below — see the helper.
-			// The two MUST move together: widening only the content leaves the brand
-			// and the content edges misaligned, which reads as a broken layout.
-			Class(contentWidth()+" flex items-center gap-3 py-3"),
+			// The same box as the content column below. The two MUST move together:
+			// widening only the content leaves the brand and the content edges
+			// misaligned, which reads as a broken layout.
+			Class(width+" flex items-center gap-3 py-3"),
 			// Hamburger: opens the slide-out sidebar (top-left). Hidden on desktop
 			// where the sidebar is always visible. Shared with agentDetailHeader so
 			// appScript's initPage binds the same #sidebar-open on every page.
@@ -814,6 +820,11 @@ func overlayOpenButton(s *Switcher, poll bool) g.Node { return navOpenButton(tru
 // soon as the URL of the agent it opened has changed, and under load that is
 // before the new page's DOMContentLoaded.
 const navEarlyTapAttr = "data-nav-early-tap"
+
+// NavMenuHash, on any page with the sidebar, opens it on its Agents list: what
+// a link to "your agents" from outside a page names, since they have no page of
+// their own (GET /agents opens home).
+const NavMenuHash = "#menu"
 
 // navEarlyTapJS is #sidebar-open's inline handler, which runs from the moment
 // the button is parsed: before initPage has bound it (no data-cg-bound), it
@@ -1009,13 +1020,19 @@ func sidebar(activeTab, currentTab string, hasPanels bool, feat Features) g.Node
 // NavAccount, NavAdmin): the tab links then match nothing and that entry is
 // the one marked.
 func sidebarIn(activeTab, currentTab string, hasPanels bool, feat Features, overlay bool) g.Node {
+	return sidebarRoot(activeTab, currentTab, hasPanels, feat, overlay, skipLink())
+}
+
+// sidebarRoot is sidebarIn with what comes first in it: the document's skip
+// link, or nil in the one document with no content to skip to (nav_frame.go).
+func sidebarRoot(activeTab, currentTab string, hasPanels bool, feat Features, overlay bool, first g.Node) g.Node {
 	pages := navPages(feat)
 	return Div(
 		ID("sidebar-root"),
 		g.Attr("data-open", "false"),
 		g.If(overlay, g.Attr("data-overlay", "")),
 		// The document's first focusable thing (skip_link.go).
-		skipLink(),
+		first,
 		// Backdrop: fades in when open, click closes.
 		Div(
 			ID("sidebar-backdrop"),
@@ -1053,10 +1070,10 @@ func sidebarIn(activeTab, currentTab string, hasPanels bool, feat Features, over
 				),
 			),
 			// The panel's flex-1 middle: the sidebar's lists under their tabs —
-			// Agents (nav_agents.go: like a chat app's channels, the chief, then
-			// whoever waits on the operator, then the rest by recency), Officers
-			// and Asks — or the Agents list alone when it is the only one in use
-			// (nav_tabs.go).
+			// Agents (the officers, then nav_agents.go's list: like a chat app's
+			// channels, the chief, then whoever waits on the operator, then the
+			// rest by recency), Asks and Pages — or Agents alone when it is the
+			// only one in use (nav_tabs.go).
 			navMiddle(overlay, feat, activeTab, currentTab),
 			// Section links (inside More, nav_agents.go's navMore): plain <a href>
 			// links, deliberately carrying NO ARIA role at all.
@@ -1102,12 +1119,13 @@ func sidebarIn(activeTab, currentTab string, hasPanels bool, feat Features, over
 			//
 			// 🔴 THE PAGES ARE IN ONE COLLAPSED "More" AT THE BOTTOM (operator
 			// decision), the install button and the account links with them. The
-			// Asks page left it for the Asks tab (nav_tabs.go), its count with it.
+			// Asks and Pages pages left it for the tabs of their name
+			// (nav_tabs.go), the Asks count with them.
 			//
 			// 🔴 THE LINKS ARE THE NAV LIST'S (nav_pages.go), visibleTabs's tabs
 			// first: the palette searches the same list, so a page drawn here
 			// is found there, and one gated off here is found nowhere.
-			navMore(
+			navMore(navMoreUpdateDot(feat),
 				navPageLinks(navPagesOf(pages, navTab), activeTab, currentTab, hasPanels),
 				// The Connectors tab, when its feature is off: not dropped
 				// silently, but a muted entry saying so, linking to its ⓘ sheet on
@@ -1116,8 +1134,9 @@ func sidebarIn(activeTab, currentTab string, hasPanels bool, feat Features, over
 				// rule: how-to-enable details are an admin's), so theirs is
 				// simply not drawn. A hint, not a page: not in the list.
 				g.If(!feat.Connectors && feat.Setup, featureOffNavLink("sidebar-connectors-off", features.Connectors, features.ConnectorsName, "🔌")),
-				// The standalone pages — Pages (page_card.go), Officers
-				// (internal/api officers_pages.go); Asks is the Asks tab's —
+				// The standalone pages — Officers (internal/api
+				// officers_pages.go), the Work report; Asks and Pages are their
+				// tabs' —
 				// then the app tabs (app_page.go): the owner's live app
 				// plugins, after every built-in section link, oldest first.
 				navPageLinks(navPagesOf(pages, navLink, navApp), activeTab, currentTab, hasPanels),
@@ -1131,6 +1150,9 @@ func sidebarIn(activeTab, currentTab string, hasPanels bool, feat Features, over
 					installButton(),
 					navPageLinks(navPagesOf(pages, navPref), activeTab, currentTab, hasPanels),
 				),
+				// The version, for everyone, and a newer release when one is
+				// out (nav_version.go): More's last block.
+				navVersionFoot(feat),
 			),
 		),
 		// The command palette (palette.go): one per document, in the root and
@@ -1793,7 +1815,21 @@ var appScriptSrc = staticJS("app", `
     });
     // Server set the initial active tab; reconcile JS state with the URL.
     showForPath();
+    // After the turn, as an early tap: the list's own triggers hear it.
+    if (location.hash === '`+NavMenuHash+`') setTimeout(openMenuFromHash, 0);
   }
+
+  // openMenuFromHash: a link that names the menu (NavMenuHash) opens it on its
+  // Agents list. The hash is dropped, so Back and a reload open the page alone.
+  function openMenuFromHash() {
+    if (location.hash !== '`+NavMenuHash+`') return;
+    history.replaceState(history.state, '', location.pathname + location.search);
+    var agents = document.getElementById('`+NavTabsID+`-tab-`+NavTabAgents+`');
+    if (agents) agents.click();
+    setOpen(true);
+  }
+  // The same link followed from the page it names loads nothing.
+  if (!window.__cgMenuHash) { window.__cgMenuHash = true; window.addEventListener('hashchange', openMenuFromHash); }
 
   // tabFromPath maps a pathname to its tab, or to '' when this document is NOT
   // one of the tab pages (/operator, or any future non-tab route). The empty
@@ -1820,7 +1856,7 @@ var appScriptSrc = staticJS("app", `
   // page nor the highlight.
   //
   // 🔴 A DOCUMENT WITH NO PANELS ON A PATH NO TAB NAMES IS LEFT AS THE SERVER
-  // PAINTED IT. /attention, /account, /plugins, the mirrored views: each marks
+  // PAINTED IT. /asks, /account, /plugins, the mirrored views: each marks
   // its own entry (or none) on first paint, and there is no panel here to
   // reconcile — so the DEFAULT_TAB fallback above would only move the accent
   // onto Tasks, beside the entry the page really belongs to.

@@ -128,9 +128,9 @@ test('an opencode window opens a read-only rendered view of the session its titl
   await expect(log.locator('[data-bubble="user"]').first()).toContainText('list the opencode fixtures');
   await expect(log).toContainText('Listing them now.');
   await expect(log.locator('[data-tool-row]').first()).toContainText('ls fixtures/');
-  // 🔴 Name and target only: no reasoning, no tool output.
+  // The tool's output is in its row, as in a Claude Code view; reasoning never is.
+  await expect(log).toContainText('TOOL-OUTPUT-FIXTURE');
   await expect(log).not.toContainText('REASONING-NEVER-SHOWN');
-  await expect(log).not.toContainText('TOOL-OUTPUT-FIXTURE');
 
   // 🔴 Read-only on an interactive host that did not opt in to the opencode
   // send (-opencode-send): disabled, saying why, no queue.

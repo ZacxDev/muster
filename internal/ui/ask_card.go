@@ -24,8 +24,6 @@ import (
 //     attention_ask call that raised it (internal/api askCardsForChat), and
 //     under every other call that raised one (a call invite, a task's card, a
 //     proposal, a page share, a held start: internal/api chiefRaisedCards);
-//   - the chief's chat's pinned "Open from earlier chats" group (askPinGroup:
-//     its asks still open that no call there draws);
 //   - a mirrored session's Rendered view, under its attention_ask call
 //     (MirrorTranscript.AskCard, internal/api mirrorAskCard);
 //   - an officer's Chat tab, where the officer asked (officer_chat_asks.go);
@@ -37,7 +35,7 @@ import (
 // with form= (a <form> may not sit inside a paragraph), kept beside it.
 //
 // 🔴 ONE ANSWER PATH. The controls post to THE ask's answer route (internal/api
-// askAnswerPath, POST /attention/asks/{id}/answer): the ask page's and the
+// askAnswerPath, POST /asks/asks/{id}/answer): the ask page's and the
 // Asks queue's own handler, with its session, same-origin, ownership, step-up
 // and once-only checks — the card decides nothing but what it DRAWS. The one
 // exception is the chief's own ask_owner card drawn in the chat it was asked
@@ -120,7 +118,27 @@ type AskCard struct {
 	// Extra is server-composed markup drawn in the card's link row (an
 	// officer's "Show session"); "" for none. Never the asker's text.
 	Extra string
+	// Dictate is the microphone path (TranscribePath) an answerable card's
+	// box carries, "" for none (no speech-to-text service).
+	Dictate string
+	// Sessions are the sessions the title's and body's [[session:<id>]]
+	// markers name, as the server's index of the VIEWER's own sessions holds
+	// them (ask_card_sessions.go); a marker missing here draws "a session".
+	Sessions map[string]SessionCard
+	// Block: the card is a row of its own, NEVER inside a sentence (an
+	// officer's Chat tab: internal/api chatAskCardHTML), so its body is drawn
+	// as ask text — markdown (AskTextHTML), a quote as a quote — in a block,
+	// and Machine is folded under "Details". Unset, the body is plain phrasing
+	// text (the card may sit inside a paragraph) and Machine is not drawn.
+	Block bool
+	// Machine is the ask's machine parts (an item's number and kind, raw
+	// JSON, file paths: internal/api officerAskFace), drawn ONLY on a Block
+	// card, folded under "Details" and verbatim (HiddenFlagHTML). "" for none.
+	Machine string
 }
+
+// AskCardMachineSummary is the words of a Block card's folded machine parts.
+const AskCardMachineSummary = "ⓘ Details"
 
 // The card's states, in words (data-ask-card).
 const (
@@ -130,13 +148,15 @@ const (
 	AskCardCancelled = "cancelled"
 )
 
-// askCardDotClass is each state's dot colour (theme tokens only).
-var askCardDotClass = map[string]string{
-	AskCardOpen:      "bg-st-warning-fg",
-	AskCardAnswered:  "bg-accent",
-	AskCardExpired:   "bg-idle-5",
-	AskCardCancelled: "bg-idle-5",
-}
+// askCardUnreadDot is the card's dot (a theme token): "this still waits on
+// you". 🔴 ONE PREDICATE, askCardUnread: only an OPEN ask draws it. An answered
+// card used to draw it in the accent colour, which read as "not answered yet";
+// an ask answered (by its owner, from a phone or MCP, by its no-answer
+// default), expired or withdrawn draws none — its state is said in words.
+const askCardUnreadDot = "bg-st-warning-fg"
+
+// askCardUnread reports whether a card in status draws the unread dot.
+func askCardUnread(status string) bool { return status == AskCardOpen }
 
 // What a card that closed unanswered says (the officer chat's card's words,
 // generalised: an expired ask was not answered in time; a cancelled one was
@@ -205,28 +225,6 @@ const AskCardInChatAttr = "data-ask-card-in-chat"
 // fresh sign-in (AskCard.StepUpWhy), its value the dialog's sentence.
 const AskCardStepUpAttr = "data-ask-card-step-up-why"
 
-// AskPinHeading is the heading of the chief's chat's pinned group
-// (AgentDetailView.PinnedAsks).
-const AskPinHeading = "Open from earlier chats"
-
-// askPinGroup is the chief's still-open asks no call in this chat draws
-// (AgentDetailView.PinnedAsks), drawn first in the log under AskPinHeading;
-// nothing for none. A card that closes leaves it (askCardJS drops it; the
-// next draw of the log no longer lists it).
-func askPinGroup(cards []AskCard) g.Node {
-	if len(cards) == 0 {
-		return nil
-	}
-	var b strings.Builder
-	for _, c := range cards {
-		b.WriteString(AskCardRow(c, ""))
-	}
-	return Section(g.Attr("data-ask-pin", ""), g.Attr("aria-label", AskPinHeading),
-		Class("flex w-full min-w-0 flex-col gap-2 rounded-xl p-2 ring-1 ring-inset ring-line"),
-		H2(Class("text-xs font-semibold text-fg2"), g.Text(AskPinHeading)),
-		g.Raw(b.String()))
-}
-
 // AskCardStaleWords is what an InChat card says when the ask it answers is no
 // longer open by the time it is tapped: nothing was sent (agentChatScript).
 const AskCardStaleWords = "This question is no longer open, so nothing was sent."
@@ -242,6 +240,23 @@ func askCardFormID(id int64) string { return "akf-" + strconv.FormatInt(id, 10) 
 // redraws it in place by this id (a "replace" of one the page does not have
 // is an append).
 func AskCardRowID(id int64) string { return "ask-card-" + strconv.FormatInt(id, 10) }
+
+// AskInChatHref is chat (a chat's page) opened at ask id's card: its fragment
+// is the card row's id (AskCardRowID), which the chat's first layout
+// (agentChatScript __cgLayoutLog) scrolls to wherever the chat draws that ask
+// — at its call, as the chief's question card, or below the last message —
+// instead of the chat's end.
+func AskInChatHref(chat string, id int64) string { return chat + "#" + AskCardRowID(id) }
+
+// askInChatAnchorJS is the chat's element drawing the ask a location's
+// fragment names (AskInChatHref), null for none: a card row (data-ask-card-row,
+// at its call or at the chat's end) or the chief's question card
+// (data-owner-ask-id). Expects `log` (the chat log) in scope.
+const askInChatAnchorJS = `(function () {
+      var m = /^#ask-card-([1-9][0-9]{0,18})$/.exec(location.hash || '');
+      if (!m) return null;
+      return log.querySelector('[data-ask-card-row="' + m[1] + '"]') || log.querySelector('[data-owner-ask-id="' + m[1] + '"]');
+    })()`
 
 // askCardAnswerable reports whether c draws answer controls.
 func askCardAnswerable(c AskCard) bool { return c.Status == AskCardOpen && c.AnswerPath != "" }
@@ -295,7 +310,7 @@ func AskCardHTML(c AskCard) (inline, form string) {
 // askCardNode is the card itself (see AskCardHTML).
 func askCardNode(c AskCard, formID string) g.Node {
 	status := c.Status
-	if askCardDotClass[status] == "" {
+	if askCardStateWords[status] == "" {
 		status = AskCardOpen
 	}
 	id := strconv.FormatInt(c.ID, 10)
@@ -314,10 +329,10 @@ func askCardNode(c AskCard, formID string) g.Node {
 	// hidden character is its visible U+XXXX mark, never written raw, so what
 	// the owner reads is what was asked. Plain text, not markdown: the card is
 	// phrasing content and may sit inside a sentence.
-	titleHTML := g.Raw(HiddenFlagHTML(title))
+	titleHTML := g.Raw(askCardTextHTML(title, c.Sessions, false))
 	titleNode := g.Node(Span(g.Attr("data-ask-card-title", ""), Class("min-w-0 break-words font-medium text-fg"), titleHTML))
 	if c.Href != "" {
-		label := "Open the ask " + title
+		label := "Open the ask " + askTextPlain(title, c.Sessions)
 		if source != "" {
 			label += ", from " + source
 		}
@@ -335,8 +350,8 @@ func askCardNode(c AskCard, formID string) g.Node {
 		g.Attr("aria-label", "A question for you"),
 		Class("flex w-full min-w-0 flex-col gap-2 rounded-xl bg-bg/60 px-3 py-2 text-sm ring-1 ring-inset ring-line"),
 		Span(Class("flex min-w-0 items-start gap-2"),
-			Span(g.Attr("data-ask-card-dot", status), g.Attr("aria-hidden", "true"), g.Attr("title", askCardStateWords[status]),
-				Class("mt-1.5 inline-block h-2 w-2 shrink-0 rounded-full "+askCardDotClass[status])),
+			g.If(askCardUnread(status), Span(g.Attr("data-ask-card-dot", status), g.Attr("aria-hidden", "true"), g.Attr("title", askCardStateWords[status]),
+				Class("mt-1.5 inline-block h-2 w-2 shrink-0 rounded-full "+askCardUnreadDot))),
 			Span(Class("flex min-w-0 flex-col"),
 				titleNode,
 				Span(append([]g.Node{g.Attr("data-ask-card-meta", ""), Class("min-w-0 break-words text-xs text-muted")}, meta...)...),
@@ -344,7 +359,19 @@ func askCardNode(c AskCard, formID string) g.Node {
 		),
 	}
 	if b := strings.TrimSpace(c.Body); b != "" {
-		parts = append(parts, Span(g.Attr("data-ask-card-body", ""), Class("whitespace-pre-wrap break-words text-fg2"), g.Raw(HiddenFlagHTML(b))))
+		if c.Block {
+			// Ask text (markdown.go's renderer, ask mode): a quote is a quote,
+			// a list a list, and every hidden code point is flagged.
+			// Its session markers are session cards, as in a phrasing body.
+			parts = append(parts, Div(g.Attr("data-ask-card-body", ""), Class("whitespace-pre-wrap break-words text-fg2"), g.Raw(askCardBlockHTML(b, c.Sessions))))
+		} else {
+			parts = append(parts, Span(g.Attr("data-ask-card-body", ""), Class("whitespace-pre-wrap break-words text-fg2"), g.Raw(askCardTextHTML(b, c.Sessions, true))))
+		}
+	}
+	if m := strings.TrimSpace(c.Machine); c.Block && m != "" {
+		parts = append(parts, g.El("details", g.Attr("data-ask-card-machine", ""), Class("min-w-0 text-xs text-fg2"),
+			g.El("summary", Class("cursor-pointer select-none text-muted hover:text-fg"), g.Text(AskCardMachineSummary)),
+			Div(Class("mt-1 whitespace-pre-wrap break-words font-mono text-muted"), g.Raw(HiddenFlagHTML(m)))))
 	}
 	switch {
 	case status == AskCardAnswered:
@@ -390,6 +417,11 @@ func askCardNode(c AskCard, formID string) g.Node {
 // ask, boxes sent with Send), then a box for an answer of the viewer's own and
 // its Send. The answer route reads exactly these fields (internal/api
 // answerFromForm): option, and answer.
+//
+// The box carries the microphone (dictate.go) when c.Dictate is set: ✓ puts
+// the transcript in the box, ↑ puts it there and clicks THIS Send, so a
+// spoken answer takes the typed one's path — askCardJS's post with its
+// step-up, or an InChat card's chat line. Spans: the card is phrasing content.
 func askCardControls(c AskCard, formID string) g.Node {
 	var opts g.Node
 	if len(c.Options) > 0 {
@@ -412,6 +444,8 @@ func askCardControls(c AskCard, formID string) g.Node {
 		}
 	}
 	textID := formID + "-t"
+	sendID := formID + "-send"
+	mic := dictateBoxFor(c.Dictate, textID, formID+"-dictate", sendID, DictateSendIcon, true)
 	placeholder := "Type your answer"
 	if len(c.Options) > 0 {
 		placeholder = "Or type your own answer"
@@ -423,8 +457,10 @@ func askCardControls(c AskCard, formID string) g.Node {
 			Textarea(ID(textID), Name("answer"), Rows("1"), g.Attr("form", formID), g.Attr("data-ask-card-text", ""),
 				g.Attr("placeholder", placeholder), hx("hx-preserve", "true"),
 				Class(AsksNoteClass+" "+AskFormFitClass)),
-			Button(Type("submit"), g.Attr("form", formID), g.Attr("data-ask-card-send", ""), Class(AsksPrimaryButtonBase+" shrink-0"), g.Text("Send")),
+			mic.wave, mic.mic, mic.send,
+			Button(Type("submit"), g.Attr("form", formID), g.Attr("data-ask-card-send", ""), Class(AsksPrimaryButtonBase+" shrink-0"), ID(sendID), g.Text("Send")),
 		),
+		mic.note,
 		Span(g.Attr("data-ask-card-error", ""), g.Attr("role", "alert"), Class("hidden break-words text-xs text-st-error-fg")),
 	)
 }
@@ -440,7 +476,9 @@ func askCardControls(c AskCard, formID string) g.Node {
 //     keeps its controls only when the refusal was not about the ask (a server
 //     error, no connection).
 //   - LIVE: when the queue changes, every open card on the page is re-read
-//     from AskCardsPath, and a card is swapped only when its state moved.
+//     from AskCardsPath, and a card is swapped only when its state moved. The
+//     same when the chat's log was drawn from before such a change
+//     (AskCardsCatchUpEvent, liveCatchUpJS).
 var askCardJS = `(function () {
   if (window.__muAskCard) return;
   window.__muAskCard = true;
@@ -468,20 +506,14 @@ var askCardJS = `(function () {
       var ref = old.getAttribute('data-ask-card-form-ref');
       var f = ref && document.getElementById(ref);
       if (f) f.remove();
-      // A pinned card (the chief's "Open from earlier chats") leaves the pin
-      // once it is no longer open, and the pin with its last card.
-      var pin = old.closest && old.closest('[data-ask-pin]');
-      if (pin && fresh.getAttribute('data-ask-card') !== '` + AskCardOpen + `') {
-        var row = old.closest('[data-ask-card-row]');
-        if (row) row.remove(); else old.remove();
-        if (!pin.querySelector('[data-ask-card-row]')) pin.remove();
-        continue;
-      }
       var copy = fresh.cloneNode(true);
       old.replaceWith(copy);
       var nf = fresh.getAttribute('data-ask-card-form-ref');
       var src = nf && fresh.ownerDocument.getElementById(nf);
       if (src) copy.insertAdjacentElement('afterend', src.cloneNode(true));
+      // Its box's mic is shown by the dictation script (dictate.go), which
+      // also lets go of a recording whose card this replaced.
+      try { copy.dispatchEvent(new Event('` + DictateRevealEvent + `', { bubbles: true })); } catch (e) {}
     }
   }
   function read(ids, force) {
@@ -510,6 +542,7 @@ var askCardJS = `(function () {
   function soon() { if (!timer) timer = setTimeout(refreshOpen, 300); }
   document.addEventListener('sse:attention_queue.changed', soon);
   document.addEventListener('asks:changed', soon);
+  document.addEventListener('` + AskCardsCatchUpEvent + `', soon);
   document.addEventListener('submit', function (e) {
     var f = e.target;
     if (!f || !f.hasAttribute || !f.hasAttribute('data-ask-card-form')) return;

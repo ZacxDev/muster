@@ -192,7 +192,7 @@ func TestNoTopLayerOfTheAnsweredCardsSpellsATmuxAddress(t *testing.T) {
 	s.ext.Attention = whereAnswered{answered: answered}
 	ctx := s.attentionPrincipal(context.Background(), 1)
 	rec := httptest.NewRecorder()
-	s.handleAttentionItems(rec, httptest.NewRequest("GET", "/attention/items?part=answered", nil).WithContext(ctx))
+	s.handleAttentionItems(rec, httptest.NewRequest("GET", "/asks/items?part=answered", nil).WithContext(ctx))
 	feed := rec.Body.String()
 	if n := strings.Count(feed, `<li id="answered-`); n != 3 {
 		t.Fatalf("CONTROL: %d answered cards, want 3:\n%s", n, feed)

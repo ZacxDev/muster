@@ -10,6 +10,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/dbtest"
+	"github.com/ZacxDev/muster/internal/githubapp"
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/prroute"
 )
@@ -152,6 +153,70 @@ func TestAReviewOfAnOnlineSessionsPRIsRoutedToIt(t *testing.T) {
 		if d.ID == m.ID {
 			t.Fatal("a message routed by pull request is due an unrouted ask")
 		}
+	}
+}
+
+// claimingPRStates is GitHub answering "open" while a plugin's draft claim
+// retries the owner's queued messages: the race a review's arrival is in.
+type claimingPRStates struct{ during func() }
+
+func (c claimingPRStates) PullRequestCommits(context.Context, string, int64) ([]string, error) {
+	return nil, nil
+}
+func (c claimingPRStates) PullRequestState(context.Context, string, int64) (githubapp.PRState, error) {
+	c.during()
+	return prOpen, nil
+}
+
+// REGRESSION TEST: a review still being placed is not the retry's to give to
+// the chief. Before, the chief took it, the open session's route was refused,
+// and the owner was asked to resume a session that was open.
+func TestAReviewBeingPlacedIsNotTakenByTheRetryOfQueuedMessages(t *testing.T) {
+	f := newPRFixture(t)
+	f.authored(t, f.asOwner, routeSID, prCreated())
+	f.srv.ext.ClosedPRs = &ClosedPRs{States: claimingPRStates{during: func() {
+		f.srv.retryQueuedForOwner(f.asOwner, f.owner)
+		f.srv.WaitForPluginDeliveries()
+	}}, Store: f.plugins}
+	m := f.review(t, "pr-race-1", prSender, true, reviewBody(fullFields()))
+	if rs := f.routesOf(t, m); len(rs) != 1 || rs[0].TargetKey != routeSID || f.turns.count() != 0 {
+		t.Fatalf("routes %+v, %d chief turns; want one route to the author and no turn", rs, f.turns.count())
+	}
+	// Placed, it is no longer held back from anything.
+	if _, held := f.srv.pluginPlacing.Load(m.ID); held {
+		t.Fatal("the message is still marked as being placed")
+	}
+}
+
+// The chief's own route of a review to the session that wrote the pull
+// request is a REVIEW's: the session is told to act on it, not that it is a
+// heads-up to change nothing for, and the chief is told to ask nothing.
+func TestTheChiefsRouteOfAReviewToItsAuthorIsAReviewRoute(t *testing.T) {
+	f := newPRFixture(t)
+	f.authored(t, f.asOwner, routeSID, prCreated())
+	m, _, err := f.plugins.Submit(f.asOwner, f.agentMail.ID, plugins.MessageIn{ExternalID: "pr-chief-1", Sender: prSender,
+		Subject: "review: Gizmo route", Body: reviewBody(fullFields()), SenderVerified: true, NoReply: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := f.plugins.BeginDelivery(f.asOwner, m.ID, f.chief.ID); err != nil || !ok {
+		t.Fatalf("begin delivery: %v %v", ok, err)
+	}
+	if ok, err := f.plugins.RecordDelivery(f.asOwner, m.ID, f.chief.ID, plugins.StatusDelivered); err != nil || !ok {
+		t.Fatalf("record delivery: %v %v", ok, err)
+	}
+	out := f.srv.AgentToolDispatch(f.asOwner, f.chief)(routeToSessionToolName,
+		`{"message_id":`+strconv.FormatInt(m.ID, 10)+`}`)
+	if !strings.Contains(out, "do not ask your owner to resume the session") {
+		t.Fatalf("route_to_session: %s", out)
+	}
+	rs := f.routesOf(t, m)
+	if len(rs) != 1 || rs[0].PRHeadSHA != prSHA || !rs[0].OneWay {
+		t.Fatalf("routes: %+v; want one review route", rs)
+	}
+	items := f.queued(t)
+	if len(items) != 1 || !strings.Contains(items[0].Body, "fix what is real") || strings.Contains(items[0].Body, "NO REPLY POSSIBLE") {
+		t.Fatalf("queued: %+v", items)
 	}
 }
 
@@ -434,24 +499,33 @@ func TestAMalformedReportIsRefusedAndStoresNothing(t *testing.T) {
 	}
 	dbtest.OwnerExec(t, dbtest.DSN(t), `DELETE FROM session_prs WHERE claude_session = $1`, routeSID)
 	cases := map[string]string{
-		"not json":                    "{",
-		"repo with a space":           with("repo", "acme labs/widget-api"),
-		"repo with three parts":       with("repo", "acme-labs/widget-api/x"),
-		"no repo":                     with("repo", "<drop>"),
-		"pr zero":                     with("pr", 0),
-		"pr negative":                 with("pr", -4817),
-		"pr as a string":              with("pr", "4817"),
-		"pr fractional":               with("pr", 4817.5),
-		"create with no pr":           with("pr", nil),
-		"a push with a pr":            with("kind", "git-push"),
-		"an unknown kind":             with("kind", "git-fetch"),
-		"no kind":                     with("kind", "<drop>"),
-		"head_ref empty":              with("head_ref", ""),
-		"head_ref with a space":       with("head_ref", "feat/gizmo route"),
-		"head_ref with ..":            with("head_ref", "feat/../main"),
-		"no session":                  with("claude_session", "<drop>"),
-		"a session with a slash":      with("claude_session", "../../etc"),
-		"a runtime-qualified session": with("claude_session", "opencode:ses_20000101000000abcdef"),
+		"not json":                     "{",
+		"repo with a space":            with("repo", "acme labs/widget-api"),
+		"repo with three parts":        with("repo", "acme-labs/widget-api/x"),
+		"no repo":                      with("repo", "<drop>"),
+		"pr zero":                      with("pr", 0),
+		"pr negative":                  with("pr", -4817),
+		"pr as a string":               with("pr", "4817"),
+		"pr fractional":                with("pr", 4817.5),
+		"create with no pr":            with("pr", nil),
+		"a push with a pr":             with("kind", "git-push"),
+		"an unknown kind":              with("kind", "git-fetch"),
+		"no kind":                      with("kind", "<drop>"),
+		"head_ref empty":               with("head_ref", ""),
+		"head_ref with a space":        with("head_ref", "feat/gizmo route"),
+		"head_ref with ..":             with("head_ref", "feat/../main"),
+		"no session":                   with("claude_session", "<drop>"),
+		"a session with a slash":       with("claude_session", "../../etc"),
+		"an unknown runtime's session": with("claude_session", "gemini:ses_20000101000000abcdef"),
+		"a runtime with no session":    with("claude_session", "codex:"),
+		"a runtime's path":             with("claude_session", "opencode:../../etc"),
+	}
+	// Control: a session of a runtime muster knows is a session like another.
+	for _, key := range []string{"opencode:ses_20000101000000abcdef", "codex:00000000-0000-7000-8000-00000000c0de"} {
+		if code, _ := f.report(t, "", with("claude_session", key)); code != 201 {
+			t.Errorf("%s: %d, want 201", key, code)
+		}
+		dbtest.OwnerExec(t, dbtest.DSN(t), `DELETE FROM session_prs WHERE claude_session = $1`, key)
 	}
 	for name, body := range cases {
 		if code, _ := f.report(t, "", body); code != 400 {

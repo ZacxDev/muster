@@ -62,7 +62,7 @@ type WindowInfo struct {
 	Command string
 	// Claude is the Claude Code session in the active pane; nil for none.
 	Claude *ClaudePane
-	// Agent is the active pane's agent session of ANOTHER runtime (opencode),
+	// Agent is the active pane's agent session of ANOTHER runtime (opencode, Codex),
 	// for a window whose pane Claude Code did not claim; nil for none, and
 	// always nil when Claude is set (attachAgents).
 	Agent *AgentPane
@@ -74,6 +74,8 @@ type WindowInfo struct {
 	// Dispatch is the host dispatch the window was started for (its
 	// @muster-dispatch, mirror.DispatchOption), 0 for none.
 	Dispatch int64
+	// Started: its agent works in this host's agents directory (markStarted).
+	Started bool
 	// Cwd is the working directory of the window's active pane (its
 	// /proc/<pid>/cwd link, " (deleted)" and all): of its Claude Code process
 	// when it runs one, else of the pane's root process (the shell), "" when it
@@ -455,7 +457,7 @@ func WireWindows(windows []WindowInfo, codenames map[string]string, claude bool,
 	out := make([]mirror.Window, 0, len(windows))
 	for _, w := range windows {
 		m := mirror.Window{Session: w.Session, ID: w.ID, Index: w.Index, Active: w.Active,
-			Activity: w.Activity, Command: w.Command, Claude: claude && w.Claude != nil, Dispatch: w.Dispatch}
+			Activity: w.Activity, Command: w.Command, Claude: claude && w.Claude != nil, Dispatch: w.Dispatch, Started: w.Started}
 		if m.Claude {
 			m.Status, m.StatusSince, m.ClaudeSession, m.Pending = w.Claude.Status, w.Claude.StatusSince, w.Claude.Gen, w.Claude.Pending
 			m.LastMessage = w.Claude.LastMessage
@@ -477,7 +479,11 @@ func WireWindows(windows []WindowInfo, codenames map[string]string, claude bool,
 		} else if claude && w.Agent != nil {
 			m.Runtime, m.AgentSession, m.Status, m.StatusSince, m.Pending = w.Agent.Runtime, w.Agent.Gen, w.Agent.Status, w.Agent.StatusSince, w.Agent.Pending
 			m.AgentNote, m.AgentSend, m.AgentBind = w.Agent.Note, w.Agent.Send, w.Agent.Bind
-			m.TurnError = w.Agent.TurnError
+			m.TurnError, m.LastMessage, m.AgentLimit = w.Agent.TurnError, w.Agent.LastMessage, w.Agent.Limit
+			// Busy and waiting count as active, as for Claude Code above.
+			if m.LastMessage > 0 && (m.Status == mirror.StatusBusy || m.Status == mirror.StatusWaiting) {
+				m.LastMessage = now.Unix()
+			}
 		} else if claude {
 			// A Claude Code pane with no rendered view says why — in words,
 			// and as a code muster can branch on (noViewCode).

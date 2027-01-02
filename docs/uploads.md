@@ -1,9 +1,11 @@
 # File attachments
 
 The composer on a mirrored window's Rendered and Terminal views, on a
-dispatched agent's Terminal view, and in your chief's chat
+dispatched agent's Terminal view, on an officer's Chat tab
+([Chat with it](officers-builtin.md#chat-with-it)), and in your chief's chat
 ([below](#the-chiefs-chat)) can attach files: tap the paperclip, paste an
-image, or drop a file on the composer. The file is uploaded at once and shows
+image, or drop a file on the composer (an officer's Chat tab only where the
+officer can fetch the file: [below](#an-officers-chat)). The file is uploaded at once and shows
 above the input as a chip (a thumbnail for an image, an icon for anything else,
 its name and size). × takes it off again and ends its link.
 
@@ -130,19 +132,21 @@ it could not tell.
 A file someone uploaded is served from muster's own origin, so a file that a
 browser renders as a page (HTML, SVG, XHTML, or anything it sniffs as one)
 would run its script **as muster**, with the signed-in operator's session:
-stored XSS. Six routes serve uploaded bytes, and all six answer through one
+stored XSS. Seven routes serve uploaded bytes, and all seven answer through one
 function, `uploads.SetServeHeaders`:
 
 | Route | Who | Bytes |
 |---|---|---|
 | `GET /f/{id}?exp=…&sig=…` | anyone with the signed link (an agent) | an upload, from the object store |
 | `GET /uploads/{id}/file` | the owner's session (thumbnails, Open) | an upload, from the object store |
+| `GET /agent/officer/chat-files/{id}?chat=…&exp=…&sig=…` | an egress-locked officer's instance, with its own token and a credential for that file and that chat ([below](#the-in-pod-line)) | an upload, from the object store |
 | `GET /tasks/{id}/attachments/{aid}` | a session | a task's attachment, from Postgres |
-| `GET /attention/asks/{id}/attachments/{upload id}` | a session that may read the ask | an ask's attachment, from the object store ([below](#an-asks-attachments)) |
-| `GET /s/{token}/assets/{id}` | a page's live share link (its shell) | an author asset the page's current version uses ([pages.md](pages.md#images-and-video)) |
+| `GET /asks/asks/{id}/attachments/{upload id}` | a session that may read the ask | an ask's attachment, from the object store ([below](#an-asks-attachments)) |
+| `GET /s/{token}/assets/{id}` | a page's live share link (its shell) | an author asset the page's current version uses ([pages.md](pages.md#assets)) |
 | `GET /pages/{id}/versions/{v}/assets/{asset id}` | the page owner's session (their view's shell) | an author asset version `v` uses |
+| `GET /page-media/{cap}` | a page's frame's `<video>` or `<audio>`, with a stream cap its shell minted | a video or audio asset, in ranges ([pages.md](pages.md#how-a-page-gets-its-assets)) |
 
-The two asset routes differ in one header: an asset's id never names other bytes, so they send `Cache-Control: private, max-age=31536000, immutable` in place of `no-store` ([pages.md](pages.md#images-and-video)).
+The asset routes differ from the rest: an asset's id never names other bytes, so they send `Cache-Control: private, max-age=31536000, immutable` in place of `no-store`; each goes out as its own asset type (never HTML), always as an attachment, under its own sandbox policy, and only to a fetch or a media element (`Sec-Fetch-Dest`); and each answers a `Range` ([pages.md](pages.md#never-a-page)).
 
 Each response is decided from the type **sniffed from the bytes** at serve
 time, never from what the uploader claimed (a task attachment's stored type is
@@ -189,7 +193,7 @@ second store). They arrive from where the agent is, never from a browser:
 
 | Route | Who sends | Credential |
 |---|---|---|
-| `POST /mirror/ask-attachments?filename=<name>` | a mirror host's `muster-mirror`, for one of its sessions' `attention_ask` (Claude Code's or opencode's) | the host's mirror token, and the calling session, which the host must list running now: a Claude Code session's id in `X-Muster-Claude-Session`, or an opencode session's key in `X-Muster-Agent-Session` (`opencode:<id>`; `muster-mirror` also sends `X-Muster-Client: opencode`, which the route does not require, but a request carrying that marker must name the key), never both, by the same rule as the [MCP door](attention.md#mirrored-opencode-sessions) |
+| `POST /mirror/ask-attachments?filename=<name>` | a mirror host's `muster-mirror`, for one of its sessions' `attention_ask` (of any runtime) | the host's mirror token, and the calling session, which the host must list running now: a Claude Code session's id in `X-Muster-Claude-Session`, or another runtime's session key in `X-Muster-Agent-Session` (`opencode:<id>`, `codex:<id>`; `muster-mirror` also sends `X-Muster-Client` with the runtime's name, which the route does not require, but a request carrying that marker must name the key), never both, by the same rule as the [MCP door](attention.md#mirrored-opencode-and-codex-sessions) |
 | `POST /agent/ask-attachments?filename=<name>` | `ccd ask-attach <path>` in a dispatched claude-code agent's pod | the agent's own token (`X-Muster-Token`) |
 | `DELETE /mirror/ask-attachments/{id}` | a mirror host taking back an upload whose ask was not filed | as the POST: the upload is revoked and its object deleted; only its owner's uploads (another id is 404) |
 
@@ -212,7 +216,7 @@ They are served to people through the ask, never through a signed link:
 
 | Route | Who | Bytes |
 |---|---|---|
-| `GET /attention/asks/{id}/attachments/{upload id}` | a session that may read the ask (its owner, or a member of the team that owns it) | an upload the ask names, from the object store |
+| `GET /asks/asks/{id}/attachments/{upload id}` | a session that may read the ask (its owner, or a member of the team that owns it) | an upload the ask names, from the object store |
 
 with the same headers as every other route here. The route reads the upload's
 row on every request: revoked or past its 7 days is 404, whether or not the
@@ -287,6 +291,81 @@ upload; the signed link in the message is what the chief uses.
 A message the chief's chat gives back to the box unsent (the chief stayed
 busy) comes back without its attachment lines: the box never shows a signed
 link. Attach the files again.
+
+## An officer's chat
+
+An officer's Chat tab has the same paperclip **only where the officer can
+fetch the file**. Anyone who can chat with an officer can attach files there
+(each person's chat with it is their own). Where its instances run decides how
+the file reaches it:
+
+| The officer runs | How it fetches the file |
+|---|---|
+| in a pod (Kubernetes), with the connect port offered (`MUSTER_AGENT_CONNECT_URL` set) | **through muster's connect port** — the one address its egress-locked pod reaches ([officers.md](officers.md#the-instances-network)), the same port its MCP tools and GitHub reads use. The officer is not sent the public link: the line it gets says to save it under `files/<chat>/<id>-<name>` in its working directory, with one `mkdir -p … && curl` inside its pod against `$MUSTER_CONNECT_URL/agent/officer/chat-files/<id>?chat=…&exp=…&sig=…` with its own token (`-H "X-Muster-Token: $MUSTER_HOOK_TOKEN"`), both read from the pod's environment ([below](#the-in-pod-line)). The live paperclip. |
+| in a pod (Kubernetes), with no connect port offered | **it cannot.** Its pod reaches no public address and no muster port, so it could never open the file. Its Chat tab draws the **muted** paperclip, saying it can't open files attached here; tapping it does nothing. The officer egress settings (`MUSTER_OFFICER_EGRESS_CIDRS`, `MUSTER_OFFICER_EGRESS_DNS`) do not change this: they admit the model API's own address blocks, not muster's. |
+| in the Compose add-on's container | over the network its container is on, which is not confined, as the Compose chief does: the public link, and the live paperclip. It needs to reach `MUSTER_PUBLIC_URL` from that container. |
+| on one of your machines (`runtime: host`) | it has no Chat tab: you chat with it in its window, whose composer has the paperclip ([chief's chat](#the-chiefs-chat), last row). |
+
+Which row applies is read off the same configuration the pod is built from
+(`agentspec.OfficerReachesPublicAddresses` and
+`agentspec.OfficerReachesConnectSurface`: the pod's network policy and whether
+it is told `MUSTER_CONNECT_URL`), never set separately, so the paperclip cannot
+offer a file the officer's pod cannot fetch. Nothing widens the pod's network.
+With attachments off on the server, a locked officer with no connect port says
+the officer's reason too: turning attachments on would not help it.
+
+### The in-pod line
+
+```
+[attached: shot.png (image/png, 312 KB) — fetch it inside your pod into files/<chat>/<id>-shot.png with mkdir -p files/<chat> && curl -sSfo files/<chat>/<id>-shot.png -H "X-Muster-Token: $MUSTER_HOOK_TOKEN" "$MUSTER_CONNECT_URL/agent/officer/chat-files/<id>?chat=<chat>&exp=…&sig=…"]
+```
+
+The file is saved under its chat and its id (`files/<chat>/<id>-<name>`,
+relative to the officer's working directory), never as a bare name: the chat
+sessions of one instance share one workspace, so two people attaching
+`image.png` would otherwise overwrite each other's file.
+
+Only muster writes this line. In what a person types into the chat, muster
+breaks the line's opening words ("fetch it inside your pod", any case) and
+every spelling of `MUSTER_HOOK_TOKEN` before the officer sees it, so a typed
+imitation cannot pass for it or have the officer send its own token.
+
+Only the copy of your message the officer's Claude Code receives carries it.
+The chat keeps the line you sent, so the transcript draws the same chip with
+**Revoke**, and no credential is ever shown on screen.
+
+The credential (`exp`, `sig`) is an HMAC under the upload signing key, in a
+domain of its own (a public link's signature never works as one, nor one as a
+public link). It covers the file's id, the chat's id — which names the person
+and the officer — and its expiry: **one hour** after the message is sent, or
+the upload's own expiry if that is sooner. `GET /agent/officer/chat-files/{id}`
+serves the file only when **all** of these hold, and answers 404, one answer
+for every refusal, otherwise:
+
+- the caller presents an officer instance's **own** token (the shared hook and
+  service tokens are refused, as on every agent route);
+- the chat it names is **that** officer's chat with the person it names;
+- the calling instance holds that chat now (its session there, with the lane
+  secret muster keeps for it) — another officer's instance, or another of the
+  same officer's instances, is refused;
+- the signature verifies for **that** file and **that** chat, and it has not
+  expired;
+- the file is still **that person's** upload, not revoked and not past its own
+  expiry — a credential naming another person's file is refused even if
+  signed.
+
+⚠ **These checks hold at the HTTP layer, and the pod is one trust domain.**
+No credential opens another file, another person's chat, or works from
+another officer's or another instance's token. But inside the pod, every
+chat session of an instance — one per person chatting with it, up to the
+instance's cap — runs as the same user in the same workspace, so a file one
+person's chat saved there can be read by the instance's other chat sessions,
+as any of their working files can. Separating people's chats inside one
+pod is not something this path provides.
+
+The route is on the connect listener (under `/agent/officer`, a prefix it
+already serves), and answers 404 on a server whose officers reach a public
+address or have no connect port.
 
 ## Not done
 

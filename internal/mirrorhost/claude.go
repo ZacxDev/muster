@@ -77,14 +77,15 @@ func capabilityOf[T any](b Backend) (T, bool) {
 type ClaudePane struct {
 	// Runtime is the agent CLI in the pane: "" for Claude Code (so every
 	// ClaudePane means what it did before the seam), mirror.RuntimeOpenCode
-	// for opencode. Only a Claude Code pane is ever sent to.
+	// for opencode, mirror.RuntimeCodex for Codex. Only a Claude Code pane is ever sent to.
 	Runtime string
 	// Pane is the tmux pane id (%12): the only input target — never the session
 	// name, which resolves to whatever pane was focused last.
 	Pane string
 	// PID is the Claude Code process.
 	PID int
-	// Transcript is the absolute path of the session's JSONL transcript.
+	// Transcript is the absolute path of the session's JSONL transcript (a
+	// Codex pane's: its session file). "" for an opencode pane.
 	Transcript string
 	// Gen names that transcript: the Claude Code session id. It changes when
 	// the pane's CLI starts another session (/clear, a restart), which is how a
@@ -119,7 +120,8 @@ type ClaudePane struct {
 	Pending *mirror.Pending
 	// LastMessage is the Unix time of the transcript's last message
 	// (lastmsg.go: read from its tail by the host's listing, not by the
-	// locator); 0 when unknown.
+	// locator; a Codex pane's by codex_state.go, an opencode one's by
+	// opencode_turnerror.go); 0 when unknown.
 	LastMessage int64
 	// TurnError is how the latest turn ended when it ended in an error the CLI
 	// wrote itself (turnend.go: read from the transcript's tail by the host's
@@ -127,8 +129,13 @@ type ClaudePane struct {
 	TurnError *mirror.TurnError
 	// ReplyAt is, for an idle window whose latest turn ended in a real answer,
 	// that answer's time (Unix ms, host clock; turnend.go); 0 otherwise. Not
-	// on the wire: the host's limit reads it (hostLimitOf).
+	// on the wire: the host's limit reads it (hostLimitOf, limitBook).
 	ReplyAt int64
+	// LimitScope is, for a pane of another runtime, whose usage limit counts for it
+	// (limits.go); "" when that is not known. Limit is the one that holds it
+	// (mirror.Window.AgentLimit). LimitScope is not on the wire.
+	LimitScope string
+	Limit      int
 	// LiveCopy is the session id of another transcript of this conversation,
 	// in the same project directory, that is still running elsewhere
 	// (livecopy.go: set by Tmux.Windows when its LiveCopies is set); "" for
@@ -141,8 +148,12 @@ type ClaudePane struct {
 	// has no rendered view): what -list -opencode prints. nil for the other
 	// runtimes, and for a host with no OpenCodeSource.
 	OpenCode *OpenCodePane
+	// Codex is what the locator read of a Codex pane beside its session
+	// (codex.go); nil for the other runtimes.
+	Codex *CodexPane
 	// Note is the line the person reads about the pane (mirror.Window.
-	// AgentNote): for opencode, why it has no view, or what its token needs.
+	// AgentNote): for opencode, why it has no view, or what its token needs;
+	// for Codex, why its session is not known.
 	Note string
 	// Send: the host sends to this pane's session (Gen) through its runtime's
 	// API (mirror.Window.AgentSend): an opencode pane its launcher record
@@ -151,7 +162,8 @@ type ClaudePane struct {
 	// Bind is how a TITLE-matched opencode pane's binding came out
 	// (mirror.Window.AgentBind, opencode_bind.go): mirror.AgentBindVerified —
 	// the host sends to it, to a paste naming its session — or why it does
-	// not. "" for every other pane.
+	// not. For a Codex pane, whether its title names the session bound: only
+	// AgentBindVerified says so (codex.go). "" for every other pane.
 	Bind string
 	// ConfigDir is the Claude Code config dir this pane's CLI writes under
 	// (ClaudeLocator.configDirOf); "" for another runtime's pane. Not on the
@@ -179,6 +191,8 @@ type pane struct {
 	// TTY is the pane's terminal device (#{pane_tty}), "" when the listing
 	// that found the pane did not read it.
 	TTY string
+	// Dispatch is its window's (WindowInfo.Dispatch), where the listing carries it.
+	Dispatch int64
 }
 
 // ClaudeLocator maps panes to the Claude Code sessions running in them.

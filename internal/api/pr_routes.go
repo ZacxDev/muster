@@ -116,6 +116,28 @@ func (s *Server) prRoute(ctx context.Context, p plugins.Plugin, m plugins.Messag
 		target: "the session that authored pull request " + prName(ref), what: "a review of pull request " + prName(ref)}, true
 }
 
+// chiefReviewOrigin is the origin of the CHIEF's route of it, and the session
+// recorded as writing the pull request, when it is a review whose reviewer
+// takes no mail: the route is then the review route muster would have made, so
+// the session is told to act on the review. Without it the paste was the
+// general one-way heads-up, which says not to change its work because of the
+// message, and the chief went on to ask the owner to resume the session.
+func (s *Server) chiefReviewOrigin(ctx context.Context, it routedItem) (plugins.RouteOrigin, focus.Subject, bool) {
+	if it.isRequest() || it.isTask() || !it.msg.NoReply || !s.prRouteOn() {
+		return plugins.RouteOrigin{}, focus.Subject{}, false
+	}
+	p, err := s.ext.Plugins.Plugin(ctx, it.msg.PluginID)
+	if err != nil {
+		return plugins.RouteOrigin{}, focus.Subject{}, false
+	}
+	mr, ok := s.prRoute(ctx, p, it.msg)
+	if !ok {
+		return plugins.RouteOrigin{}, focus.Subject{}, false
+	}
+	mr.origin.ByChief = true
+	return mr.origin, focus.MirrorSubject(mr.origin.Session), true
+}
+
 // prAuthorHint is the author block for message m, delivered to the chief —
 // which happens when routeByPR could not route it: the session that authored
 // its pull request, with what muster saw it do and whether a window shows it
@@ -139,7 +161,7 @@ func (s *Server) prAuthorHint(ctx context.Context, m plugins.Message) *plugins.A
 	}
 	a := &plugins.AuthorHint{ID: focus.MirrorSubject(hit.ClaudeSession).String(), Host: hit.Host, Kind: string(hit.Kind),
 		Repo: hit.Repo, PR: hit.PR, HeadRef: hit.HeadRef, LastSeen: hit.LastSeen}
-	e, online := s.mirrorEntryForSession(ctx, hit.ClaudeSession)
+	e, online := s.mirrorFocusEntryFor(ctx, hit.ClaudeSession)
 	if online {
 		a.Online, a.Host, a.Name, a.Where = true, e.Host, e.CodeTitle(), e.Where()
 	}
@@ -163,7 +185,7 @@ func (s *Server) prAuthorHint(ctx context.Context, m plugins.Message) *plugins.A
 
 // prSessionBadRequest is the 400 body for every refused report.
 const prSessionBadRequest = `the body is {"repo": "<owner>/<repo>", "pr": <positive integer> | null, "head_ref": "<branch>" | null, ` +
-	`"claude_session": "<claude session id>", "kind": "gh-pr-create" | "git-push"}: a create names its pr (and may name ` +
+	`"claude_session": "<claude session id>, codex:<id> or opencode:<id>", "kind": "gh-pr-create" | "git-push"}: a create names its pr (and may name ` +
 	`its head_ref), a push names its head_ref and no pr`
 
 // handlePRSessionBind is POST /api/pr-sessions: a session's PostToolUse hook
@@ -202,15 +224,15 @@ func (s *Server) handlePRSessionBind(w http.ResponseWriter, r *http.Request) {
 		}
 		sig.HeadRef = *in.HeadRef
 	}
-	// A Claude session id, exactly as the thread bind takes one — and never a
-	// runtime-qualified key ("opencode:<id>"): only a Claude Code hook reports.
+	// A session's key, exactly as the thread bind takes one: a Claude session id, or
+	// another runtime's ("codex:<id>", "opencode:<id>").
 	sub, err := focus.ParseSubject(string(focus.KindMirror) + ":" + in.ClaudeSession)
-	if err != nil || strings.Contains(sub.Key, ":") || !sig.Valid() {
+	if err != nil || !sig.Valid() {
 		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": prSessionBadRequest})
 		return
 	}
 	host := ""
-	if e, ok := s.mirrorEntryForSession(r.Context(), sub.Key); ok {
+	if e, ok := s.mirrorFocusEntryFor(r.Context(), sub.Key); ok {
 		host = e.Host
 	}
 	created, err := s.ext.PRSessions.RecordPRSession(r.Context(), sub.Key, host, sig)

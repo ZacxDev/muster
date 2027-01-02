@@ -59,6 +59,10 @@ const (
 	// (internal/agentspec injects it) spells it this way. Within one source
 	// envToken wins over it; a higher-precedence source still wins over both.
 	envTokenAlias = "MUSTER_HOOK_TOKEN"
+	// envContentToken is the content-author token a host hand-off session is
+	// launched with (mirror.ContentTokenEnv; the shipped binary does not
+	// import mirror, so a test pins the two equal).
+	envContentToken = "MUSTER_AGENT_TOKEN"
 )
 
 // config is the resolved connection config. The token is NEVER printed: it is
@@ -72,6 +76,9 @@ type config struct {
 	// (resolveConfig, resolvePaired) from the env file or the environment,
 	// and presented only by `agent create`.
 	createTok string
+	// contentTok is MUSTER_AGENT_TOKEN: the launch token muster delivered into
+	// a host hand-off session (`agent content-set` sends it; credContentAuthor).
+	contentTok string
 	// createTokRefusal is why an exported MUSTER_AGENT_CREATE_TOKEN was NOT
 	// accepted for this tenant (resolvePaired), or "". Only `agent create`
 	// raises it: no other verb sends that token, so no other verb refuses.
@@ -172,6 +179,8 @@ func resolveConfig(envFilePath string, fileVals map[string]string, getenv func(s
 	// token's do.
 	set(&c.createTok, fileVals[envAgentCreateToken])
 	set(&c.createTok, getenv(envAgentCreateToken))
+	// contentTok (MUSTER_AGENT_TOKEN) is NOT read here: resolveSelected sets
+	// it once, after whichever resolver ran (withContentToken).
 
 	if c.apiURL == "" {
 		return config{}, failf(exitUsage,

@@ -416,6 +416,21 @@ const fleetActionsMigrationVersion = 158
 // 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
 const sessionWakesMigrationVersion = 177
 
+// managedSessionsMigrationVersion is 0272: managed_sessions and managed_rounds
+// (the sessions an owner asked their chief to keep going, internal/managed),
+// owned and under the same row-level security, personal; same treatment again.
+// Its body is idempotent, and re-applied after 0177 it widens the send queue's
+// one-origin rule back to managed_round_id.
+// 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
+const managedSessionsMigrationVersion = 272
+
+// agentSleepMigrationVersion is 0274: agent_wake_queue (what waits for a
+// sleeping agent to be up, or for a slot: internal/api agent_wake.go), owned
+// and under the same row-level security, personal; same treatment again. Its
+// body is idempotent.
+// 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
+const agentSleepMigrationVersion = 274
+
 // outboundMediaTenMigrationVersion is 0195: plugin_reply_drafts_outbound_shape
 // with its media bound widened to 10.
 //
@@ -464,26 +479,69 @@ const ownerAsksScopeMigrationVersion = 226
 // 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
 const officerRelayScopeMigrationVersion = 232
 
-// apiTokenScopes0199, apiTokenScopes0217, apiTokenScopes0226 and
-// apiTokenScopes0232 are the scope list of api_tokens_scope_check as 0199
-// writes it and as 0217, 0226 and 0232 widened it.
+// officerItemsReadScopeMigrationVersion is 0250: api_tokens_scope_check
+// widened again, to 'officer-items-read'. The same hazard as 0217's, 0226's
+// and 0232's: on a schema that recorded 0250, RLSOn re-applies 0199 with its
+// scope list widened to 0250's, or an rls-off/rls-on round trip drops
+// officer-items-read from the CHECK (and fails validation once such a key
+// exists).
+// 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
+const officerItemsReadScopeMigrationVersion = 250
+
+// errorReportScopeMigrationVersion is 0259: api_tokens_scope_check widened
+// again, to 'error-report' (the error log's intake key, docs/errors.md). The
+// same hazard as 0250's: on a schema that recorded 0259, RLSOn re-applies
+// 0199 with its scope list widened to 0259's.
+// 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
+const errorReportScopeMigrationVersion = 259
+
+// apiTokenScopes0199, apiTokenScopes0217, apiTokenScopes0226,
+// apiTokenScopes0232, apiTokenScopes0250 and apiTokenScopes0259 are the scope
+// list of api_tokens_scope_check as 0199 writes it and as 0217, 0226, 0232,
+// 0250 and 0259 widened it.
 const (
 	apiTokenScopes0199 = "CHECK (scope IN ('full', 'summary', 'agent-create', 'account-usage', 'content-sets'));"
 	apiTokenScopes0217 = "CHECK (scope IN ('full', 'summary', 'agent-create', 'account-usage', 'content-sets', 'task-delivery'));"
 	apiTokenScopes0226 = "CHECK (scope IN ('full', 'summary', 'agent-create', 'account-usage', 'content-sets', 'task-delivery', 'owner-asks'));"
 	apiTokenScopes0232 = "CHECK (scope IN ('full', 'summary', 'agent-create', 'account-usage', 'content-sets', 'task-delivery', 'owner-asks', 'officer-relay'));"
+	apiTokenScopes0250 = "CHECK (scope IN ('full', 'summary', 'agent-create', 'account-usage', 'content-sets', 'task-delivery', 'owner-asks', 'officer-relay', 'officer-items-read'));"
+	apiTokenScopes0259 = "CHECK (scope IN ('full', 'summary', 'agent-create', 'account-usage', 'content-sets', 'task-delivery', 'owner-asks', 'officer-relay', 'officer-items-read', 'error-report'));"
+)
+
+// sessionToolsMigrationVersion is 0267: a decision, an item or a route may come from
+// a session of any runtime. The same hazard as 0250's: RLSOn re-applies 0043, whose
+// connector_grants_decided_via_check takes a Claude Code session id only, and which
+// would fail on a grant an opencode or Codex session decided. On a schema that
+// recorded 0267 its pattern is 0267's.
+// 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
+const sessionToolsMigrationVersion = 267
+
+const (
+	decidedViaSession0043 = `            AND decided_via_session ~ '^[0-9A-Za-z][0-9A-Za-z_-]{0,63}$'`
+	decidedViaSession0267 = `            AND decided_via_session ~ '^([0-9A-Za-z][0-9A-Za-z_-]{0,63}|opencode:[0-9A-Za-z][0-9A-Za-z_-]{0,127}|codex:[0-9A-Za-z][0-9A-Za-z_-]{0,127})$'`
 )
 
 // rlsOnSQL is migration m's body as RLSOn re-applies it: as written, except
+// 0043's on a schema that recorded 0267 (sessionToolsMigrationVersion),
 // 0132's on a schema that recorded 0195, whose media bound is widened to
 // 0195's (outboundMediaTenMigrationVersion), and 0199's on a schema that
 // recorded 0217, whose token scope list is widened to the widest list the
-// schema recorded (0217's, 0226's or 0232's). Each replacement must happen exactly
+// schema recorded (0217's, 0226's, 0232's, 0250's or 0259's). Each replacement must happen exactly
 // once, or RLSOn refuses rather than guess.
-func rlsOnSQL(m migration, widened, taskDelivery, ownerAsks, officerRelay bool) (string, error) {
-	if m.version == contentSetsMigrationVersion && (taskDelivery || ownerAsks || officerRelay) {
+func rlsOnSQL(m migration, widened, taskDelivery, ownerAsks, officerRelay, officerItemsRead, errorReport, sessionTools bool) (string, error) {
+	if m.version == standingGrantsMigrationVersion && sessionTools {
+		if n := strings.Count(m.sql, decidedViaSession0043); n != 1 {
+			return "", fmt.Errorf("rls on: %s carries its deciding session's pattern %d times, not once: cannot widen it to 0267's", m.name, n)
+		}
+		return strings.Replace(m.sql, decidedViaSession0043, decidedViaSession0267, 1), nil
+	}
+	if m.version == contentSetsMigrationVersion && (taskDelivery || ownerAsks || officerRelay || officerItemsRead || errorReport) {
 		to, which := apiTokenScopes0217, "0217's"
 		switch {
+		case errorReport:
+			to, which = apiTokenScopes0259, "0259's"
+		case officerItemsRead:
+			to, which = apiTokenScopes0250, "0250's"
 		case officerRelay:
 			to, which = apiTokenScopes0232, "0232's"
 		case ownerAsks:
@@ -548,6 +606,13 @@ const teamPagesMigrationVersion = 165
 // 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
 const hostJobsMigrationVersion = 166
 
+// landerMigrationVersion is 0273: the Lander's seven tables (internal/lander),
+// owned and under the same row-level security, personal; same treatment
+// again. Its body is idempotent, and it restates the session wakes' checks,
+// which it widens: it must be re-applied after 0177.
+// 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
+const landerMigrationVersion = 273
+
 // officerPRQueueMigrationVersion is 0169: officer_pr_queue (a draft officer's
 // creates the open cap held back, internal/officers pr_queue.go), owned and
 // under row-level security in officer_pr_loops' share class; same treatment
@@ -583,6 +648,7 @@ const officerTaskHandoffsMigrationVersion = 208
 // again. Its body is idempotent.
 // 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
 const pluginReadbacksMigrationVersion = 210
+
 // sessionSharesMigrationVersion is 0211: session_shares (a mirrored
 // session's share links, internal/sessionshare), owned and under the same
 // row-level security, personal; same treatment again. Its body is idempotent.
@@ -615,6 +681,48 @@ const contentTemplatesMigrationVersion = 214
 // merge.
 const previewChatMigrationVersion = 228
 
+// asksWaitDoneMigrationVersion is 0243: asks_wait_done (a waiting window's
+// Done on the Asks page, internal/waitdone), owned and under the same
+// row-level security, personal; same treatment again. Its body is
+// idempotent. 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at
+// merge.
+const asksWaitDoneMigrationVersion = 243
+
+// contentPoliciesMigrationVersion is 0246: plugin_content_policies (an
+// owner's auto-approval policies for content sets, internal/plugins
+// content_policies.go), owned and under the same row-level security,
+// personal; same treatment again. Its body is idempotent.
+// 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
+const contentPoliciesMigrationVersion = 246
+
+// pluginPostMetricsMigrationVersion is 0248: plugin_post_metrics (engagement
+// snapshots of sent posts, read by the plugin that sent them, internal/plugins
+// post_metrics.go), owned and under the same row-level security, personal;
+// same treatment again. Its body is idempotent. (0247, the post_metrics
+// capability, owns no table and is never re-applied: a re-application would
+// narrow a later capability CHECK.)
+// 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
+const pluginPostMetricsMigrationVersion = 248
+
+// kpiBaselinesMigrationVersion is 0252: officer_kpi_baselines (an officer's
+// frozen KPI baselines, internal/officers/metrics scoreboard.go), owned and
+// under the same row-level security, personal; same treatment again. Its
+// body is idempotent.
+// 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
+const kpiBaselinesMigrationVersion = 252
+
+// pushLogMigrationVersion is 0255: push_log (one row per push sent to a
+// person, internal/push ledger.go), owned and under the same row-level
+// security, personal; same treatment again. Its body is idempotent (the
+// attention_asks columns it adds too).
+// 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
+const pushLogMigrationVersion = 255
+
+// codexContainersMigrationVersion is 0269: codex_llm_requests (what a container's Codex
+// spends), under the same row-level security, so RLSOn re-applies its body when the table
+// exists. Its body also states chat_sessions' runtime CHECK again, which is idempotent.
+const codexContainersMigrationVersion = 269
+
 // RLSOn re-applies migration 0007's body (it is idempotent): RLS enabled and
 // forced on every owned table, the policies, owner_id defaulting to the
 // principal, the role and its grants — and 0008's for mirror_tokens when that
@@ -625,7 +733,7 @@ func RLSOn(ctx context.Context, pool *pgxpool.Pool) error {
 		return err
 	}
 	ctx = asMigrator(ctx)
-	var hasMirrorTokens, hasUserCredentials, hasFlowJobs, hasPushSubscriptions, hasFlowRequests, hasPlugins, hasPluginReplies, hasPins, hasRecents, hasSendQueue, hasAgentFocus, hasSessionRoutes, hasAgentFocusHistory, hasUploads, hasAttentionAsks, hasJobs, hasDevices, hasStandingGrants, hasSuggestPreferences, hasSuggestUsage, hasPluginThreads, hasSessionPRs, hasMailResumes, hasDeviceChallenges, hasChiefPreferences, hasChiefNudges, hasCCAccountFailovers, hasTaskRefWrites, hasSessionEpisodes, hasOfficerLLMUsage, hasOfficerJudgementSessions, hasSessionTags, hasAsks, hasHostDispatches, hasNotifyPreferences, hasChiefProposals, hasPluginHandoffs, hasRoutingRules, hasCCAccountUsage, hasAskAttempts, hasPages, hasOfficerBackend, hasOfficerPRLoops, hasOutboundDrafts, hasPairRequests, hasOfficerHostSpawns, hasTeamAccess, hasAgentSecrets, hasTeamAgents, hasTeamOfficers, hasOfficerContacts, hasTeamHosts, hasOfficerPublicBranches, hasPluginChiefInstructions, hasChiefSessionLLMUsage, hasFleetOwnerMarks, hasOfficerConnectorBlocks, hasOfficerSeen, hasOfficerCapRaises, hasFleetActions, hasOfficerChatCards, hasMorningReports, hasPageAssets, hasTeamPages, hasHostJobs, hasOfficerPRQueue, hasOfficerAutoRestarts, hasPluginServerUsers, hasSessionWakes, hasOutboundMediaTen, hasDraftProject, hasContentSets, hasOfficerTaskHandoffs, hasPluginReadbacks, hasSessionShares, hasGuestAccounts, hasContentTemplates, hasPreviewChat, hasTaskDeliveryScope, hasOwnerAsksScope, hasOfficerRelayScope bool
+	var hasMirrorTokens, hasUserCredentials, hasFlowJobs, hasPushSubscriptions, hasFlowRequests, hasPlugins, hasPluginReplies, hasPins, hasRecents, hasSendQueue, hasAgentFocus, hasSessionRoutes, hasAgentFocusHistory, hasUploads, hasAttentionAsks, hasJobs, hasDevices, hasStandingGrants, hasSuggestPreferences, hasSuggestUsage, hasPluginThreads, hasSessionPRs, hasMailResumes, hasDeviceChallenges, hasChiefPreferences, hasChiefNudges, hasCCAccountFailovers, hasTaskRefWrites, hasSessionEpisodes, hasOfficerLLMUsage, hasOfficerJudgementSessions, hasSessionTags, hasAsks, hasHostDispatches, hasNotifyPreferences, hasChiefProposals, hasPluginHandoffs, hasRoutingRules, hasCCAccountUsage, hasAskAttempts, hasPages, hasOfficerBackend, hasOfficerPRLoops, hasOutboundDrafts, hasPairRequests, hasOfficerHostSpawns, hasTeamAccess, hasAgentSecrets, hasTeamAgents, hasTeamOfficers, hasOfficerContacts, hasTeamHosts, hasOfficerPublicBranches, hasPluginChiefInstructions, hasChiefSessionLLMUsage, hasFleetOwnerMarks, hasOfficerConnectorBlocks, hasOfficerSeen, hasOfficerCapRaises, hasFleetActions, hasOfficerChatCards, hasMorningReports, hasPageAssets, hasTeamPages, hasHostJobs, hasOfficerPRQueue, hasOfficerAutoRestarts, hasPluginServerUsers, hasSessionWakes, hasOutboundMediaTen, hasDraftProject, hasContentSets, hasOfficerTaskHandoffs, hasPluginReadbacks, hasSessionShares, hasGuestAccounts, hasContentTemplates, hasPreviewChat, hasAsksWaitDone, hasContentPolicies, hasPluginPostMetrics, hasKPIBaselines, hasPushLog, hasCodexContainers, hasLander, hasTaskDeliveryScope, hasOwnerAsksScope, hasOfficerRelayScope, hasOfficerItemsReadScope, hasErrorReportScope, hasSessionTools, hasManagedSessions, hasAgentWakeQueue bool
 	if err := pool.QueryRow(ctx, `SELECT to_regclass('public.mirror_tokens') IS NOT NULL,
 		to_regclass('public.user_credentials') IS NOT NULL,
 		to_regclass('public.flow_jobs') IS NOT NULL,
@@ -708,11 +816,23 @@ func RLSOn(ctx context.Context, pool *pgxpool.Pool) error {
 		to_regprocedure('public.muster_is_guest()') IS NOT NULL,
 		to_regclass('public.plugin_content_templates') IS NOT NULL,
 		to_regclass('public.preview_chats') IS NOT NULL,
+		to_regclass('public.asks_wait_done') IS NOT NULL,
+		to_regclass('public.plugin_content_policies') IS NOT NULL,
+		to_regclass('public.plugin_post_metrics') IS NOT NULL,
+		to_regclass('public.officer_kpi_baselines') IS NOT NULL,
+		to_regclass('public.push_log') IS NOT NULL,
+		to_regclass('public.codex_llm_requests') IS NOT NULL,
+		to_regclass('public.lander_state') IS NOT NULL,
 		EXISTS (SELECT 1 FROM schema_migrations WHERE version = $2),
 		EXISTS (SELECT 1 FROM schema_migrations WHERE version = $3),
-		EXISTS (SELECT 1 FROM schema_migrations WHERE version = $4)`, outboundMediaTenMigrationVersion, taskDeliveryScopeMigrationVersion, ownerAsksScopeMigrationVersion,
-		officerRelayScopeMigrationVersion).Scan(&hasMirrorTokens, &hasUserCredentials,
-		&hasFlowJobs, &hasPushSubscriptions, &hasFlowRequests, &hasPlugins, &hasPluginReplies, &hasPins, &hasRecents, &hasSendQueue, &hasAgentFocus, &hasSessionRoutes, &hasAgentFocusHistory, &hasUploads, &hasAttentionAsks, &hasJobs, &hasDevices, &hasStandingGrants, &hasSuggestPreferences, &hasSuggestUsage, &hasPluginThreads, &hasSessionPRs, &hasMailResumes, &hasDeviceChallenges, &hasChiefPreferences, &hasChiefNudges, &hasCCAccountFailovers, &hasTaskRefWrites, &hasSessionEpisodes, &hasOfficerLLMUsage, &hasOfficerJudgementSessions, &hasSessionTags, &hasAsks, &hasHostDispatches, &hasNotifyPreferences, &hasChiefProposals, &hasPluginHandoffs, &hasRoutingRules, &hasCCAccountUsage, &hasAskAttempts, &hasPages, &hasOfficerBackend, &hasOfficerPRLoops, &hasOutboundDrafts, &hasPairRequests, &hasOfficerHostSpawns, &hasTeamAccess, &hasAgentSecrets, &hasTeamAgents, &hasTeamOfficers, &hasOfficerContacts, &hasTeamHosts, &hasOfficerPublicBranches, &hasPluginChiefInstructions, &hasChiefSessionLLMUsage, &hasFleetOwnerMarks, &hasOfficerConnectorBlocks, &hasOfficerSeen, &hasOfficerCapRaises, &hasFleetActions, &hasOfficerChatCards, &hasMorningReports, &hasPageAssets, &hasTeamPages, &hasHostJobs, &hasOfficerPRQueue, &hasOfficerAutoRestarts, &hasPluginServerUsers, &hasSessionWakes, &hasOutboundMediaTen, &hasDraftProject, &hasContentSets, &hasOfficerTaskHandoffs, &hasPluginReadbacks, &hasSessionShares, &hasGuestAccounts, &hasContentTemplates, &hasPreviewChat, &hasTaskDeliveryScope, &hasOwnerAsksScope, &hasOfficerRelayScope); err != nil {
+		EXISTS (SELECT 1 FROM schema_migrations WHERE version = $4),
+		EXISTS (SELECT 1 FROM schema_migrations WHERE version = $5),
+		EXISTS (SELECT 1 FROM schema_migrations WHERE version = $6),
+		EXISTS (SELECT 1 FROM schema_migrations WHERE version = $7),
+		to_regclass('public.managed_sessions') IS NOT NULL,
+		to_regclass('public.agent_wake_queue') IS NOT NULL`, outboundMediaTenMigrationVersion, taskDeliveryScopeMigrationVersion, ownerAsksScopeMigrationVersion,
+		officerRelayScopeMigrationVersion, officerItemsReadScopeMigrationVersion, errorReportScopeMigrationVersion, sessionToolsMigrationVersion).Scan(&hasMirrorTokens, &hasUserCredentials,
+		&hasFlowJobs, &hasPushSubscriptions, &hasFlowRequests, &hasPlugins, &hasPluginReplies, &hasPins, &hasRecents, &hasSendQueue, &hasAgentFocus, &hasSessionRoutes, &hasAgentFocusHistory, &hasUploads, &hasAttentionAsks, &hasJobs, &hasDevices, &hasStandingGrants, &hasSuggestPreferences, &hasSuggestUsage, &hasPluginThreads, &hasSessionPRs, &hasMailResumes, &hasDeviceChallenges, &hasChiefPreferences, &hasChiefNudges, &hasCCAccountFailovers, &hasTaskRefWrites, &hasSessionEpisodes, &hasOfficerLLMUsage, &hasOfficerJudgementSessions, &hasSessionTags, &hasAsks, &hasHostDispatches, &hasNotifyPreferences, &hasChiefProposals, &hasPluginHandoffs, &hasRoutingRules, &hasCCAccountUsage, &hasAskAttempts, &hasPages, &hasOfficerBackend, &hasOfficerPRLoops, &hasOutboundDrafts, &hasPairRequests, &hasOfficerHostSpawns, &hasTeamAccess, &hasAgentSecrets, &hasTeamAgents, &hasTeamOfficers, &hasOfficerContacts, &hasTeamHosts, &hasOfficerPublicBranches, &hasPluginChiefInstructions, &hasChiefSessionLLMUsage, &hasFleetOwnerMarks, &hasOfficerConnectorBlocks, &hasOfficerSeen, &hasOfficerCapRaises, &hasFleetActions, &hasOfficerChatCards, &hasMorningReports, &hasPageAssets, &hasTeamPages, &hasHostJobs, &hasOfficerPRQueue, &hasOfficerAutoRestarts, &hasPluginServerUsers, &hasSessionWakes, &hasOutboundMediaTen, &hasDraftProject, &hasContentSets, &hasOfficerTaskHandoffs, &hasPluginReadbacks, &hasSessionShares, &hasGuestAccounts, &hasContentTemplates, &hasPreviewChat, &hasAsksWaitDone, &hasContentPolicies, &hasPluginPostMetrics, &hasKPIBaselines, &hasPushLog, &hasCodexContainers, &hasLander, &hasTaskDeliveryScope, &hasOwnerAsksScope, &hasOfficerRelayScope, &hasOfficerItemsReadScope, &hasErrorReportScope, &hasSessionTools, &hasManagedSessions, &hasAgentWakeQueue); err != nil {
 		return fmt.Errorf("rls on: %w", err)
 	}
 	applied := false
@@ -794,10 +914,19 @@ func RLSOn(ctx context.Context, pool *pgxpool.Pool) error {
 			!(m.version == sessionSharesMigrationVersion && hasSessionShares) &&
 			!(m.version == guestAccountsMigrationVersion && hasGuestAccounts) &&
 			!(m.version == contentTemplatesMigrationVersion && hasContentTemplates) &&
-			!(m.version == previewChatMigrationVersion && hasPreviewChat) {
+			!(m.version == previewChatMigrationVersion && hasPreviewChat) &&
+			!(m.version == asksWaitDoneMigrationVersion && hasAsksWaitDone) &&
+			!(m.version == contentPoliciesMigrationVersion && hasContentPolicies) &&
+			!(m.version == pluginPostMetricsMigrationVersion && hasPluginPostMetrics) &&
+			!(m.version == kpiBaselinesMigrationVersion && hasKPIBaselines) &&
+			!(m.version == pushLogMigrationVersion && hasPushLog) &&
+			!(m.version == codexContainersMigrationVersion && hasCodexContainers) &&
+			!(m.version == managedSessionsMigrationVersion && hasManagedSessions) &&
+			!(m.version == landerMigrationVersion && hasLander) &&
+			!(m.version == agentSleepMigrationVersion && hasAgentWakeQueue) {
 			continue
 		}
-		body, err := rlsOnSQL(m, hasOutboundMediaTen, hasTaskDeliveryScope, hasOwnerAsksScope, hasOfficerRelayScope)
+		body, err := rlsOnSQL(m, hasOutboundMediaTen, hasTaskDeliveryScope, hasOwnerAsksScope, hasOfficerRelayScope, hasOfficerItemsReadScope, hasErrorReportScope, hasSessionTools)
 		if err != nil {
 			return err
 		}

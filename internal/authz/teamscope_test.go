@@ -1,6 +1,7 @@
 package authz
 
 import (
+	"context"
 	"sort"
 	"strings"
 	"testing"
@@ -76,5 +77,37 @@ func TestEveryDoorSaysWhetherItCarriesTeams(t *testing.T) {
 	}
 	if got := (Principal{Role: RoleAdmin, Via: ViaSystem, Teams: ms}).TeamScope(); got != "" {
 		t.Errorf("System's TeamScope = %q; want none", got)
+	}
+}
+
+// TestWithTeamReadCarriesOnlyThePrincipalsOwnTeams: the chief's page read
+// (WithTeamRead) makes an agent-door principal's OWN memberships reach the
+// database, and nothing else: the plain principal still carries none, a team,
+// a scope-all and a missing principal come back unchanged, and no membership
+// is added.
+func TestWithTeamReadCarriesOnlyThePrincipalsOwnTeams(t *testing.T) {
+	teams, err := NewMemberships([]Membership{{Team: 41, Role: TeamViewer}, {Team: 57, Role: TeamManager}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := WithPrincipal(context.Background(), Principal{UserID: 9, Role: RoleMember, Via: ViaAgent, Teams: teams})
+	if got := MustFrom(base).TeamScope(); got != "" {
+		t.Fatalf("CONTROL: an agent door carries %q without WithTeamRead", got)
+	}
+	if got := MustFrom(WithTeamRead(base)).TeamScope(); got != teams {
+		t.Fatalf("WithTeamRead: TeamScope %q, want %q", got, teams)
+	}
+	if got := MustFrom(base).TeamScope(); got != "" {
+		t.Fatalf("WithTeamRead changed the parent context's principal: %q", got)
+	}
+	team := WithPrincipal(context.Background(), Principal{UserID: 41, Team: true, Role: RoleMember, Via: ViaAgent})
+	if got := MustFrom(WithTeamRead(team)); got.TeamScope() != "" || got.teamRead {
+		t.Fatalf("a team principal: %+v", got)
+	}
+	if got := MustFrom(WithTeamRead(System(context.Background()))); got.teamRead {
+		t.Fatalf("scope-all: %+v", got)
+	}
+	if _, ok := From(WithTeamRead(context.Background())); ok {
+		t.Fatal("WithTeamRead attached a principal to a context with none")
 	}
 }

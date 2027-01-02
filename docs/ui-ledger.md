@@ -81,8 +81,8 @@ reason is in Gaps. `d:`/`m:` split a cell where the two viewports differ.
 | `account-apps` Account → Apps | `/account/apps` | P | captured | n/a | n/a | n/a | gap | gap | n/a |
 | `account-teams` Account → Teams | `/account/teams` | G | captured | n/a | n/a | n/a | gap | captured | n/a |
 | `account-passkeys` Account → Passkeys | `/account/passkeys` | G | captured | captured | d: captured / m: n/a | n/a | gap | n/a | n/a |
-| `attention` Asks queue | `/attention` | P | captured | captured | d: gap / m: n/a | gap | gap | captured | n/a |
-| `attention-ask` One ask | `/attention/asks/{id}` | P | captured | captured | d: captured / m: n/a | gap | captured | n/a | n/a |
+| `attention` Asks queue | `/asks` | P | captured | captured | d: gap / m: n/a | gap | gap | captured | n/a |
+| `attention-ask` One ask | `/asks/asks/{id}` | P | captured | captured | d: captured / m: n/a | gap | captured | n/a | n/a |
 | `answers` Answer attempts | `/answers` | P | captured | n/a | n/a | n/a | gap | gap | n/a |
 | `pages` Pages list | `/pages` | P | captured | n/a | n/a | n/a | gap | captured | n/a |
 | `page-detail` One page | `/pages/{id}` | P | captured | captured | d: captured / m: n/a | n/a | captured | n/a | n/a |
@@ -121,6 +121,11 @@ reason is in Gaps. `d:`/`m:` split a cell where the two viewports differ.
 | `sb-mobile-drawer-officers` Mobile drawer, Officers tab | `(shell)` | P, mobile | captured | n/a | n/a | n/a | n/a | n/a | n/a |
 | `sb-mobile-drawer-asks` Mobile drawer, Asks tab | `(shell)` | P, mobile | captured | n/a | n/a | n/a | n/a | n/a | n/a |
 | `sb-mobile-drawer-closed` Mobile drawer closed | `(shell)` | P, mobile | captured | n/a | n/a | n/a | n/a | n/a | n/a |
+
+Since that run the sidebar's Officers tab became a section of its Agents tab,
+and a Pages tab took its place: the spec now captures `sb-dt-pages` and
+`sb-mobile-drawer-pages` instead of the two Officers rows above, and no run has
+captured them yet.
 
 ### Notes on captured states
 
@@ -240,11 +245,13 @@ pass shot several of these as if they were views.
 | `GET /pages/{id}/card` | A page card fragment the chat's live stream fetches and inserts. |
 | `GET /pages/{id}/switcher` | The page view's switcher cards, a fragment its shell fetches. |
 | `GET /pages/{id}/versions/{v}/content`, `GET /s/{token}/content` | The sandboxed content documents the owner's and a stranger's page shells frame. |
+| `GET /s/{token}/card.png`, `GET /s/{token}/card.jpg`, `GET /pages/{id}/link-picture` | An image: the picture a chat app draws of a share link (the last, for the page's own screen). |
+| `GET /s/{token}/preview.mp4` | A video: the one a chat app may play of a share link. |
 | `GET /mirror/view/complete`, `/suggest`, `/proposal`, `/successor` | JSON for the view's composer, proposals and succession. |
 | `GET /mirror/view/send`, `/mirror/terminal/send`, `/agents/{name}/send` | Redirects back to the view. |
 | `GET /mirror/connect`, `GET /events`, `.../ws`, `.../logs/stream` | The host tunnel, the event stream, websockets. |
-| `GET /`, `GET /attention/open/{key}`, `GET /notify/open`, `GET /pages/{id}/preview` | Redirects. |
-| `GET /attention/items`, `/attention/badge`, `/attention/log`, `/attention/asker`, `/attention/drafts`, `/account/devices/live` | Partials, fragments and JSON the pages fetch. |
+| `GET /`, `GET /asks/open/{key}`, `GET /notify/open`, `GET /pages/{id}/preview` | Redirects. |
+| `GET /asks/items`, `/asks/badge`, `/asks/log`, `/asks/asker`, `/asks/drafts`, `/account/devices/live` | Partials, fragments and JSON the pages fetch. |
 | `GET /ui/*` | htmx partials; their result is in the shell pages' shots. |
 | `GET /api/*`, `/agent/*`, `/plugin/v1/*`, `/llm/*`, `/runner/*` | Machine APIs. |
 | `GET /login/app/status`, `/account/passkeys/proof/status` | Status polls (JSON). |

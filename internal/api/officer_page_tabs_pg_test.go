@@ -37,10 +37,10 @@ func tabsRig(t *testing.T) *declRig {
 	return r
 }
 
-// headCard is the page's head card (it ends where Needs you starts).
+// headCard is the page's head card (it ends where the Budget card starts).
 func headCard(t *testing.T, page string) string {
 	t.Helper()
-	head := section(page, "officer-head", `id="officer-needs-you"`)
+	head := section(page, "officer-head", `id="officer-budget"`)
 	if head == "" {
 		t.Fatalf("the page has no head card:\n%.2000s", page)
 	}
@@ -56,7 +56,7 @@ func TestTheHeadCardMergesTheInstructionsPreviewAndWhatItUses(t *testing.T) {
 	r := tabsRig(t)
 	page := r.page(t, 1, http.MethodGet, "/officers/tabs:alpha", nil).Body.String()
 	head := headCard(t, page)
-	preview := regexp.MustCompile(`(?s)<span [^>]*data-charter-preview>(.*?)</span>`).FindStringSubmatch(head)
+	preview := regexp.MustCompile(`(?s)data-charter-preview>(.*?)</div><details`).FindStringSubmatch(head)
 	if preview == nil || !strings.Contains(preview[1], "Line four: wait for approval.") || strings.Contains(preview[1], "Line five") {
 		t.Errorf("the preview is not the first four lines: %q", preview)
 	}
@@ -68,9 +68,15 @@ func TestTheHeadCardMergesTheInstructionsPreviewAndWhatItUses(t *testing.T) {
 			t.Errorf("the head card lacks %q", want)
 		}
 	}
-	// The model id is not in the top layer (only the ⓘ's code holds it).
-	if strings.Count(head, "claude-opus-4-5-20251101") != 1 {
-		t.Errorf("the model id is drawn %d times in the head; want once, in the ⓘ", strings.Count(head, "claude-opus-4-5-20251101"))
+	// The model id is not in the top layer (only the ⓘ's code holds it). Change
+	// model's picker carries it as its current option's VALUE (what a save
+	// posts back), never as words: its option reads "Opus, a fixed version".
+	picker := regexp.MustCompile(`(?s)<details [^>]*id="officer-model-edit".*?</details>`).FindString(head)
+	if !strings.Contains(picker, `<option value="claude-opus-4-5-20251101" selected>Opus, a fixed version</option>`) || strings.Contains(visibleText(picker), "claude-opus") {
+		t.Errorf("Change model does not offer its current model in words:\n%s", picker)
+	}
+	if rest := strings.Replace(head, picker, "", 1); strings.Count(rest, "claude-opus-4-5-20251101") != 1 {
+		t.Errorf("the model id is drawn %d times in the head outside Change model's value; want once, in the ⓘ", strings.Count(rest, "claude-opus-4-5-20251101"))
 	}
 	// The other officer is on the account's default.
 	if beta := headCard(t, r.page(t, 1, http.MethodGet, "/officers/tabs:beta", nil).Body.String()); !strings.Contains(beta, `data-officer-model>Your account&#39;s default</dd>`) {
@@ -146,15 +152,21 @@ func TestATabIsChosenByTheURLAndARedirectLandsOnIt(t *testing.T) {
 	}
 }
 
-// TestTheOfficerPageTakesTheFullWidth (i): its column is the agent page's
-// ladder (ui.NavDocumentColumnClass, every nav page's default), not a narrow
-// one, with the 16px gutter (px-4) on a phone.
+// TestTheOfficerPageTakesTheFullWidth (i): its column is THE AGENT PAGE'S
+// (ui.NavDocumentAgentClass, built from the same chatColumnWidth the agent
+// page's column is: ui's TestAnAgentColumnPageIsTheAgentPagesColumn), not a
+// narrow one — no 576px base step below lg, the same ladder above it, so it
+// is never narrower than the default column at any width — with the 16px
+// gutter (px-4) on a phone.
 func TestTheOfficerPageTakesTheFullWidth(t *testing.T) {
 	r := tabsRig(t)
 	page := r.page(t, 1, http.MethodGet, "/officers/tabs:alpha", nil).Body.String()
 	main := regexp.MustCompile(`<main data-nav-document="" class="([^"]*)"`).FindStringSubmatch(page)
-	if main == nil || main[1] != ui.NavDocumentColumnClass {
-		t.Fatalf("the officer page's column: %q, want %q", main, ui.NavDocumentColumnClass)
+	if main == nil || main[1] != ui.NavDocumentAgentClass {
+		t.Fatalf("the officer page's column: %q, want the agent page's %q", main, ui.NavDocumentAgentClass)
+	}
+	if strings.Contains(" "+main[1]+" ", " max-w-xl ") {
+		t.Errorf("the column keeps the 576px base step: %q", main[1])
 	}
 	for _, want := range []string{"px-4", "lg:max-w-5xl", "min-w-0"} {
 		if !strings.Contains(main[1], want) {
@@ -164,10 +176,11 @@ func TestTheOfficerPageTakesTheFullWidth(t *testing.T) {
 	if strings.Contains(main[1], "md:max-w-2xl") || strings.Contains(main[1], "max-w-sm") {
 		t.Error("the column is still a narrow one")
 	}
-	// The Officers list takes the same default column.
+	// The Officers list takes the officer page's own column (the list rows'
+	// pass: its layout follows the officer page's).
 	list := r.page(t, 1, http.MethodGet, "/officers", nil).Body.String()
-	if !strings.Contains(list, `class="`+ui.NavDocumentColumnClass+`"`) {
-		t.Error("the Officers list does not take the default column")
+	if !strings.Contains(list, `class="`+ui.NavDocumentAgentClass+`"`) {
+		t.Error("the Officers list does not take the officer page's column")
 	}
 }
 
@@ -241,7 +254,7 @@ func TestTheChatTabEmbedsTheStandardChatLog(t *testing.T) {
 	t.Cleanup(func() { wipeCards(t) })
 	logPath := "/officers/" + builtinOfficerID + "/chat-log"
 	chat := chatSection(w.officerPage())
-	for _, want := range []string{`hx-get="` + logPath + `"`, `id="` + officerChatLogID + `"`, "data-chat-empty", ui.OfficerChatEmpty, `action="` + tChatPath + `"`} {
+	for _, want := range []string{`hx-get="` + logPath + `"`, `id="chat-log"`, "data-chat-empty", ui.OfficerChatEmpty, `action="` + tChatPath + `"`} {
 		if !strings.Contains(chat, want) {
 			t.Errorf("the empty Chat tab lacks %q\n%.1500s", want, chat)
 		}
@@ -259,7 +272,7 @@ func TestTheChatTabEmbedsTheStandardChatLog(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("the chat log: %d %.600s", rec.Code, body)
 	}
-	for _, want := range []string{`data-chat-log`, `data-bubble="user"`, `data-md-rendered`, msg, `data-bubble="assistant"`, "Three posts are planned."} {
+	for _, want := range []string{`data-bubble="user"`, `data-md-rendered`, msg, `data-bubble="assistant"`, "Three posts are planned."} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the chat log lacks %q\n%.2000s", want, body)
 		}

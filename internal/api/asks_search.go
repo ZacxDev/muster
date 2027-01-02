@@ -23,7 +23,7 @@ import (
 // text content … make it searchable and also show it on the cards";
 // docs/attention.md "Searching your asks").
 //
-// ONE BOX at the top of /attention. It searches the signed-in person's asks
+// ONE BOX at the top of /asks. It searches the signed-in person's asks
 // — open, answered, dismissed, expired, notices too — and plugin drafts, and
 // lists what matches, each result linking to its ask's
 // page (a draft: its card on the Drafts tab). The query is the page's ?q=,

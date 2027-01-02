@@ -80,7 +80,7 @@ func TestTheAskPageOffersAMultiSelectCheckboxesAndNote(t *testing.T) {
 		`<input type="checkbox" name="option" value="alpha" class="` + ui.AsksOptionCheckBoxClass + `" data-attention-option>`,
 		`<button type="submit" id="ask-send" class="` + ui.AsksCardSendClass + `">Send answer</button>`,
 		`<textarea id="ask-input-note" name="note" rows="1" placeholder="Add a note…"`,
-		`<form id="ask-answer" method="POST" action="/attention/asks/61/answer" class="flex min-w-0 flex-col gap-2" data-attention-answer data-asks-controls hx-boost="false">`,
+		`<form id="ask-answer" method="POST" action="/asks/asks/61/answer" class="flex min-w-0 flex-col gap-2" data-attention-answer data-asks-controls hx-boost="false">`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the multi-select ask page lacks %q:\n%s", want, body)

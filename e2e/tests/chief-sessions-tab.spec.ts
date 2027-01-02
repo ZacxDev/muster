@@ -297,7 +297,7 @@ for (const vp of [
       expect(ids).toEqual([c.primary, c.beta, c.alpha]);
       await expect(tab.locator(`[data-chief-chat-row="${c.primary}"]`)).toContainText('★Primary');
       await expect(tab.locator(`[data-chief-chip="${c.beta}"] [data-chief-unread]`)).toHaveCount(1);
-      await expect(tab.getByRole('button', { name: 'New session' })).toBeVisible();
+      await expect(tab.getByRole('button', { name: 'New chat' })).toBeVisible();
       const [sw, cw] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
       expect(sw, 'the page does not scroll sideways').toBeLessThanOrEqual(cw);
       // 🔴 IT OVERLAYS: the bar and the transcript's top did not move, the list
@@ -328,11 +328,12 @@ for (const vp of [
       await expect.poll(visibleRows).toEqual([c.primary, c.beta, c.alpha]);
       await expect(tab.getByText('No sessions match')).toBeHidden();
 
-      // The ⋯ is the OPEN row's alone (the lean list). It layers over the
-      // list and works; Escape on it closes the MENU, the next shuts the list,
-      // the focus back on the trigger.
-      await expect(tab.locator('[data-chief-chip] button[aria-haspopup="menu"]')).toHaveCount(1);
-      await expect(tab.locator(`[data-chief-chip="${c.alpha}"] button[aria-haspopup="menu"]`)).toHaveCount(0);
+      // Every row has its own ⋯ (an owner decision; the lean list drew the
+      // open row's alone). It layers over the list and works; Escape on it
+      // closes the MENU, the next shuts the list, the focus back on the
+      // trigger.
+      await expect(tab.locator('[data-chief-chip] button[aria-haspopup="menu"]')).toHaveCount(3);
+      await expect(tab.locator(`[data-chief-chip="${c.alpha}"] button[aria-haspopup="menu"]`)).toHaveCount(1);
       await tap(tab.locator(`[data-chief-chip="${c.primary}"] button[aria-haspopup="menu"]`));
       const menu = page.locator(`#chief-chat-menu-${c.primary}`);
       await expect(menu).toBeVisible();
@@ -486,10 +487,10 @@ for (const vp of [
       await expect(tr).toHaveAttribute('aria-expanded', 'false');
       await expect(tab).toBeHidden();
       expect(page.url(), 'the grid stays').toBe(grid);
-      // The open chat's ⋯ action (Archive alpha; no other row has a ⋯): the
-      // panel body answers on the primary, the list open again.
+      // The open chat's ⋯ action (Archive alpha; every other row has its own
+      // ⋯ too): the panel body answers on the primary, the list open again.
       await tap(tr);
-      await expect(tab.locator(`[data-chief-chip="${c.beta}"] button[aria-haspopup="menu"]`)).toHaveCount(0);
+      await expect(tab.locator(`[data-chief-chip="${c.beta}"] button[aria-haspopup="menu"]`)).toHaveCount(1);
       await tap(tab.locator(`[data-chief-chip="${c.alpha}"] button[aria-haspopup="menu"]`));
       await page.locator(`#chief-panel-chat-menu-${c.alpha}`).getByRole('menuitem', { name: 'Archive' }).click();
       await expect(tab.locator(`[data-chief-chip="${c.alpha}"]`)).toHaveAttribute('data-chief-chip-kind', 'archived');

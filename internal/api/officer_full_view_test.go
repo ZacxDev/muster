@@ -82,6 +82,13 @@ func TestItemWakeSource(t *testing.T) {
 		{"plugin.note", "", "", false, wakePlugin, "Messages from an app connected to it"},
 		{minderItemKind, "", "", false, wakeSession, "One of your sessions stopped"},
 		{"weird.kind", "", "", false, wakeOther, "Other work sent to it"},
+		// The owner's caller picks the kind (officer_item_enqueue, the command
+		// line): a borrowed reserved kind is still work they queued.
+		{"plugin.reply", officers.OriginOwner, "", false, wakeYouQueued, "Work you sent it from one of your sessions or the command line"},
+		{"plugin.note", officers.OriginOwner, "", false, wakeYouQueued, "Work you sent it from one of your sessions or the command line"},
+		{builtin.EngagementItemKind, officers.OriginOwner, "", false, wakeYouQueued, "Work you sent it from one of your sessions or the command line"},
+		{minderItemKind, officers.OriginOwner, "", false, wakeYouQueued, "Work you sent it from one of your sessions or the command line"},
+		{runNowKind, officers.OriginOwner, chiefRunNowSubject, false, wakeYouQueued, "Work you sent it from one of your sessions or the command line"},
 	} {
 		got := itemWakeSource(c.kind, c.origin, c.runSubject, c.scheduled)
 		if got != c.want || wakeLabels[got] != c.words {
@@ -109,7 +116,7 @@ func TestItemWakeSource(t *testing.T) {
 func TestCutFeedPage(t *testing.T) {
 	t0 := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 	at := func(m int, name string) timelineEntry {
-		return timelineEntry{t0.Add(time.Duration(m) * time.Minute), name}
+		return timelineEntry{at: t0.Add(time.Duration(m) * time.Minute), html: name}
 	}
 	names := func(p feedPage) string {
 		var out []string
@@ -133,15 +140,17 @@ func TestCutFeedPage(t *testing.T) {
 }
 
 // TestScheduleRowSaysItInWords: a schedule's time line is its words and next
-// fire, and under it what the schedule does and its last run; its cron only
-// behind the ⓘ; a switched-off one says so.
+// fire, and under it what the schedule does and its last run — both times
+// RELATIVE to now (a fixed clock: next in 1 day 21 h, last 1 day 3 h ago);
+// its cron only behind the ⓘ; a switched-off one says so.
 func TestScheduleRowSaysItInWords(t *testing.T) {
+	now := time.Date(2026, 11, 21, 12, 0, 0, 0, time.UTC)
 	next := time.Date(2026, 11, 23, 9, 0, 0, 0, time.UTC)
 	last := time.Date(2026, 11, 20, 9, 0, 0, 0, time.UTC)
 	row := scheduleGroupHTML(officerScope{Owner: 1}, "scout:alpha", []builtin.Schedule{{Name: "morning", Cron: "0 9 * * 1-5", Kind: "scheduled.pass",
-		SubjectKey: "scheduled-morning", Enabled: true, NextFireAt: &next, LastFiredAt: &last}}, false)
+		SubjectKey: "scheduled-morning", Enabled: true, NextFireAt: &next, LastFiredAt: &last}}, false, now)
 	top := visibleText(row)
-	for _, want := range []string{"Weekdays at 09:00 UTC", "Next 2026-11-23 09:00 UTC", "Its morning run", "Last ran 2026-11-20 09:00 UTC"} {
+	for _, want := range []string{"Weekdays at 09:00 UTC", "Next in 1 day", "Its morning run", "Last ran 1 day ago"} {
 		if !strings.Contains(top, want) {
 			t.Errorf("the row's top layer lacks %q: %s", want, top)
 		}
@@ -152,7 +161,10 @@ func TestScheduleRowSaysItInWords(t *testing.T) {
 	if !strings.Contains(row, "cron 0 9 * * 1-5 (UTC)") || strings.Contains(row, "/delete") {
 		t.Fatalf("the row's ⓘ lacks the cron, or a read-only row draws Delete")
 	}
-	off := visibleText(scheduleGroupHTML(officerScope{Owner: 1}, "scout:alpha", []builtin.Schedule{{Name: "x", Cron: "*/7 * * * *", Enabled: false}}, true))
+	if strings.Contains(top, "2026-11") {
+		t.Fatalf("an absolute timestamp is in the top layer: %s", top)
+	}
+	off := visibleText(scheduleGroupHTML(officerScope{Owner: 1}, "scout:alpha", []builtin.Schedule{{Name: "x", Cron: "*/7 * * * *", Enabled: false}}, true, now))
 	if !strings.Contains(off, "On a custom timetable (UTC)") || !strings.Contains(off, "Switched off · has not run yet") || !strings.Contains(off, "Delete") {
 		t.Fatalf("a switched-off custom schedule: %s", off)
 	}
@@ -208,7 +220,7 @@ func TestAnActivityRowIsACardThatOpensItsDetail(t *testing.T) {
 	long := strings.Repeat("It read the queue and labelled one more item. ", 20) + "The last sentence only the detail shows."
 	at := time.Date(2026, 11, 20, 9, 30, 0, 0, time.UTC)
 	row := itemEntryHTML(builtin.ActivityItem{ID: 4242, Kind: "scheduled.pass", SubjectKey: "scheduled-morning", Status: "done", Outcome: "done",
-		Summary: long, Schedule: "morning", At: at, Event: builtin.EventFinished}, true)
+		Summary: long, Schedule: "morning", At: at, Event: builtin.EventFinished}, true, at)
 	card := regexp.MustCompile(`(?s)<button type="button" popovertarget="([^"]+)"[^>]*data-timeline-card>(.*?)</button>`).FindStringSubmatch(row)
 	if card == nil {
 		t.Fatalf("no card:\n%s", row)
@@ -230,7 +242,7 @@ func TestAnActivityRowIsACardThatOpensItsDetail(t *testing.T) {
 	text := strings.Repeat("A long post about the spring sale. ", 12) + "Its closing line."
 	venue, kind := plugins.VenueX, plugins.TargetPost
 	sent := sentEntryHTML(plugins.Draft{ID: 77, Venue: &venue, TargetKind: &kind, Body: text, ExternalRef: "1234567890123", Status: plugins.DraftSent,
-		CreatedAt: at}, false, "")
+		CreatedAt: at}, false, "", at)
 	for _, want := range []string{`data-timeline-card`, ">Posted</span>", "Its closing line.</p>", "data-timeline-post-link", "See the post", "draft 77"} {
 		if !strings.Contains(sent, want) {
 			t.Errorf("the sent row lacks %q:\n%s", want, sent)

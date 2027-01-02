@@ -94,6 +94,27 @@ func (f *taskRouteFixture) refusedNothingReserved(t *testing.T, text, want strin
 	}
 }
 
+// startWaitsText reports whether text is the answer of a start that found every
+// slot working and waits for one (agent_start_queue.go).
+func startWaitsText(text string) bool {
+	return strings.Contains(text, `"waiting":true`) && !strings.Contains(text, `"error"`)
+}
+
+// waitsNothingReserved: text says the start waits, and nothing was reserved or
+// created for it.
+func (f *taskRouteFixture) waitsNothingReserved(t *testing.T, text string, reservedBefore, agentsBefore int) {
+	t.Helper()
+	if !startWaitsText(text) {
+		t.Fatalf("at the live cap the start answered %s; want it to wait", text)
+	}
+	if n := f.allReservations(t); n != reservedBefore {
+		t.Errorf("a waiting start reserved: %d reservation rows, want %d", n, reservedBefore)
+	}
+	if n := len(f.ownersAgents(t)); n != agentsBefore {
+		t.Errorf("a waiting start created agents: %d, want %d", n, agentsBefore)
+	}
+}
+
 // errorText is a refusal's error sentence.
 func errorText(t *testing.T, text string) string {
 	t.Helper()
@@ -165,7 +186,7 @@ func TestAgentDispatchRequiresATargetAndListsTheTargets(t *testing.T) {
 			}
 			// The same targets, as the owner is ASKED about them: one choice per pod.
 			if len(out.Targets.Choices) != 1 || out.Targets.Choices[0].Target != "pod/claude-code" ||
-				out.Targets.Choices[0].Label != "Claude Code (your Claude account)" {
+				out.Targets.Choices[0].Label != "Claude Code" {
 				t.Errorf("targets.choices = %+v, want exactly the Claude Code choice in the owner's words", out.Targets.Choices)
 			}
 			if out.Targets.Hosts == nil || len(out.Targets.Hosts) != 0 {
@@ -359,7 +380,10 @@ func TestOwnerAskedSiblingRefusals(t *testing.T) {
 // spelled here, not read from the mapping.
 func TestOwnerAskedRefusalWalksEveryRow(t *testing.T) {
 	rows := []struct{ today, noTask string }{
-		{chiefReleaseNoOwnerTurn, "owner_asked: you are not answering a message your owner typed in your muster chat right now, so muster cannot take this as their request (a plugin message, a relayed answer, a note from muster, a turn you started yourself or anything typed in your terminal never counts); ask them in the chat"},
+		{chiefReleaseNoOwnerTurn, "owner_asked: you are not answering a message your owner typed in your muster chat right now, nor their answer to a question you asked them in this chat while answering one, so muster cannot take this as their request (a plugin message, a note from muster, a turn you started yourself or anything typed in your terminal never counts); ask them in the chat"},
+		{chiefReleaseAnswerNotChained, "owner_asked: you are acting on your owner's answer to a question you did not ask in this chat while handling their own typed message (or an earlier answer of theirs that counted), so muster cannot take it as their request; ask them in the chat"},
+		{chiefReleaseAnswerNotOwners, "owner_asked: the answer you are acting on was not given by your owner themselves, so muster cannot take it as their request; ask them in the chat"},
+		{chiefReleaseAnswerNotFresh, "owner_asked: your owner's answer came from a place that cannot prove a fresh sign-in, and starting an agent needs one, so muster cannot take it as their request; call again with a request_key to put an approval card in front of your owner"},
 		{chiefReleaseNotOwnersTurn, "owner_asked: the message you are answering was not typed by your owner, so muster cannot take this as their request"},
 		{chiefReleaseOutsideTurn, "owner_asked: muster is also running a turn for you that your owner did not type, so muster cannot tell which of them asked for this; ask your owner again in the chat once it is over"},
 		{chiefReleaseOtherCLIBusy, "owner_asked: another of your sessions is working at the same time as your owner's turn, so muster cannot tell that this call comes from your owner's; ask your owner again in the chat once only their turn is running"},
@@ -571,10 +595,9 @@ func TestTaskLessAndTaskStartsShareTheCaps(t *testing.T) {
 		t.Fatalf("%d dispatch objects, want 2 (one per start)", got)
 	}
 	reserved, made := f.allReservations(t), len(f.ownersAgents(t))
-	f.refusedNothingReserved(t, f.callRaw(f.chief, agentDispatchTool, noTask("cap-c", "a third")), chiefDispatchLiveCap, reserved, made)
+	f.waitsNothingReserved(t, f.callRaw(f.chief, agentDispatchTool, noTask("cap-c", "a third")), reserved, made)
 	n := f.task(t, "on a task at the cap")
-	f.refusedNothingReserved(t, f.callRaw(f.chief, agentDispatchTool, map[string]any{"target": "pod/claude-code", "task_id": n.ID}),
-		chiefDispatchLiveCap, reserved, made)
+	f.waitsNothingReserved(t, f.callRaw(f.chief, agentDispatchTool, map[string]any{"target": "pod/claude-code", "task_id": n.ID}), reserved, made)
 }
 
 // TestTheDailyCapIsShared: ten starts in a day — nine on tasks, the tenth with
@@ -1011,8 +1034,8 @@ func TestTheOwnersTaskStartsAreUnchangedByAgentDispatch(t *testing.T) {
 // model, and no card can be raised without a key — is refused with the
 // sentence that sends the chief to muster's card (call again with a
 // request_key), and the refusal lists every target the deployment can start
-// now as a choice in the owner's words: "Claude Code (your Claude account)" and
-// "Gateway (OpenRouter model: <model>)", never only the raw pod/ names. The
+// now as a choice in the owner's words: "Claude Code" and
+// "OpenRouter", never only the raw pod/ names. The
 // choices carry NO model: the models are muster's card's
 // (TestTheClusterModelCardIsBuiltByMuster). Nothing is reserved and no agent
 // starts — there is no default target to fall back on.
@@ -1051,8 +1074,8 @@ func TestAgentDispatchWithNoModelAsksTheOwnerInTheirWords(t *testing.T) {
 			got[c["target"].(string)] = c["label"].(string)
 		}
 		wantChoices := map[string]string{
-			"pod/claude-code": "Claude Code (your Claude account)",
-			"pod/gateway":     "Gateway (OpenRouter model: <model>)",
+			"pod/claude-code": "Claude Code",
+			"pod/gateway":     "OpenRouter",
 		}
 		if len(got) != len(wantChoices) || len(out.Targets.Choices) != len(wantChoices) {
 			t.Fatalf("choices %+v, want exactly %v", out.Targets.Choices, wantChoices)

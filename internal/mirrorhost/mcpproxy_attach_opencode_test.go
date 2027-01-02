@@ -14,7 +14,7 @@ import (
 
 // AN OPENCODE SESSION'S ASK CARRIES FILES TOO (mcpproxy_attach.go, "THE
 // WORKING DIRECTORY IS THE BOUND SESSION'S"): its call is bound by the session
-// id it carries (openCodeBinding), and its paths are resolved against the
+// id it carries (bindNamed), and its paths are resolved against the
 // directory the host's opencode server records for THAT bound session —
 // never the TUI's cwd, never anything else the call names — confined there
 // after symlinks, exactly as a Claude Code session's are against its process's
@@ -231,9 +231,9 @@ func TestAnOpenCodeCallerCannotWidenItsDirectoryByWhatItClaims(t *testing.T) {
 		{"a session no window binds", "ses_unverified", map[string]any{"question": "q", "attachments": []string{filepath.Join(d.parent, "outside.png")}}, nil,
 			`window @5 shows opencode session "ses_unverified", but its binding is not verified (muster does not send to it either)`},
 		{"a session the server records no directory for", "ses_alpha", map[string]any{"question": "q", "attachments": []string{"out/shot.png"}}, nil,
-			`cannot read the working directory of opencode session "ses_alpha" from this host's opencode server, so its attachments cannot be found; ask without them`},
+			`this host cannot read the working directory of opencode session "ses_alpha", so the files it names cannot be found; call without them`},
 		{"a relative recorded directory", "ses_alpha", map[string]any{"question": "q", "attachments": []string{"out/shot.png"}}, nil,
-			`cannot read the working directory of opencode session "ses_alpha" from this host's opencode server, so its attachments cannot be found; ask without them`},
+			`this host cannot read the working directory of opencode session "ses_alpha", so the files it names cannot be found; call without them`},
 	}
 	for _, c := range cases {
 		f, srv := newFakeMusterForAsk(t)

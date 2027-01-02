@@ -53,9 +53,19 @@ var PagesPublicRoutes = []string{
 	"GET " + pages.SharePrefix + "{token}/content",
 	"POST " + pages.SharePrefix + "{token}/submit",
 	"POST " + pages.SharePrefix + "{token}/upload",
-	// The Feedback pill's message (page_feedback.go).
-	"POST " + pages.SharePrefix + "{token}" + pages.FeedbackPathSuffix,
+	// The shell's live stream (page_live.go).
+	"GET " + pages.SharePrefix + "{token}/live",
+	// The picture a chat app draws of the link, at both its addresses
+	// (page_link_card.go), and the video it plays (page_preview.go).
+	"GET " + pages.SharePrefix + "{token}" + pages.LinkCardPath,
+	"GET " + pages.SharePrefix + "{token}" + pages.LinkPicturePath,
+	"GET " + pages.SharePrefix + "{token}" + pages.LinkVideoPath,
 	"GET " + pages.SharePrefix + "{token}/assets/{asset}",
+	// A video or audio asset streamed (page_asset_stream.go): the link's
+	// shell mints the cap, the frame's media element reads it. An owner's
+	// cap is refused here by the route itself.
+	"GET " + pages.SharePrefix + "{token}/assets/{asset}/stream",
+	"GET " + pages.MediaStreamPath + "{cap}",
 	// The shell's header logo and its icon on a branded server
 	// (ShellView.BrandLogo, Brand.Icon192), and muster's own icon on an
 	// unbranded one. Nothing else under /static/ or /brand/.

@@ -7,6 +7,8 @@ import (
 
 	g "maragu.dev/gomponents"
 
+	"github.com/ZacxDev/muster/internal/officers"
+	"github.com/ZacxDev/muster/internal/openaiprice"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -17,7 +19,7 @@ import (
 //
 //   - Overview: the head card (who, status, what it does, a preview of its
 //     instructions that opens the editor, what it uses), Needs you, How it
-//     runs, its page, its instances, Technical details and Delete.
+//     runs, its page, what waits, its instances and Delete.
 //   - Content: what it plans to post and what it posted (content_sets_ui.go)
 //     — drawn only for an officer that posts (officerContentShown).
 //   - Activity: its feed, each row a card (officer_activity.go).
@@ -111,9 +113,16 @@ func officerTabOf(r *http.Request) (tab string, pinned bool) {
 	return officerTabOverview, false
 }
 
+// officerTabMark is a mark drawn after a tab's label (the Chat tab's unread
+// dot).
+type officerTabMark struct {
+	tab  string
+	node g.Node
+}
+
 // officerTabsHTML is the page's tablist and panels: panels maps a tab's id
 // to its HTML; a tab it has no entry for is not drawn.
-func officerTabsHTML(r *http.Request, panels map[string]string) string {
+func officerTabsHTML(r *http.Request, panels map[string]string, marks ...officerTabMark) string {
 	sel, pinned := officerTabOf(r)
 	tabs := make([]ui.Tab, 0, len(officerTabs))
 	for _, t := range officerTabs {
@@ -122,8 +131,14 @@ func officerTabsHTML(r *http.Request, panels map[string]string) string {
 		if _, ok := panels[t.id]; !ok {
 			continue
 		}
-		tabs = append(tabs, ui.Tab{ID: t.id, Label: t.label,
-			Panel: g.Raw(`<div class="` + ui.OfficerPanelClass + `" data-officer-panel="` + t.id + `">` + panels[t.id] + `</div>`)})
+		tab := ui.Tab{ID: t.id, Label: t.label,
+			Panel: g.Raw(`<div class="` + ui.OfficerPanelClass + `" data-officer-panel="` + t.id + `">` + panels[t.id] + `</div>`)}
+		for _, m := range marks {
+			if m.tab == t.id {
+				tab.Count = m.node
+			}
+		}
+		tabs = append(tabs, tab)
 	}
 	set := ui.TabsChosen(officerTabsID, officerTabsKey, "This officer", sel, pinned, tabs...)
 	var b strings.Builder
@@ -182,7 +197,19 @@ func officerUsesHTML(sc officerScope, v declaredOfficerView) string {
 	return `<dl class="` + ui.OfficerUsesClass + `" data-officer-uses>` +
 		row("Runs", "data-officer-where", where) +
 		row("Uses", "data-officer-harness", "Claude Code") +
-		row("Model", "data-officer-model", officerModelWords(v)) + `</dl>`
+		row("Model", "data-officer-model", officerModelRowWords(v)) + `</dl>`
+}
+
+// officerModelRowWords is the head's Model line: its model in words and, when
+// the one chosen on its page differs from what this server's settings
+// declare, both — so an edit of the server's settings is never silently
+// overridden on the page that shows it.
+func officerModelRowWords(v declaredOfficerView) string {
+	w := officerModelWords(v)
+	if v.ManagedBy == officers.ManagedByEnv && v.ModelChosen && v.DeclaredModel != v.Model {
+		w += " (you chose it here; this server's settings say " + lowerFirst(modelWords(v.DeclaredModel)) + ")"
+	}
+	return w
 }
 
 // officerModelWords is an officer's model in a person's words: the account's
@@ -203,6 +230,9 @@ func modelWords(m string) string {
 	long := strings.HasSuffix(m, "[1m]")
 	base := strings.ToLower(strings.TrimSuffix(m, "[1m]"))
 	words := ""
+	if p, ok := openaiprice.Lookup(m); ok {
+		return ui.CodexModelLabel(p)
+	}
 	switch {
 	case base == "":
 		return "Your account's default"
@@ -255,9 +285,9 @@ func officerModelPickerHTML(f formValues, errs fieldErrs) string {
 		`<label for="officer-model" class="text-sm font-medium text-fg">Model</label>` +
 		`<p class="text-xs text-fg2" id="officer-model-note">It switches to the model you choose the next time it starts. On one of your machines it uses that machine's own default.</p>` +
 		`<select id="officer-model" name="model" class="` + adminInput + `"` + described + ` data-model-picker>`)
-	for _, m := range officerModelChoices(stored) {
+	for _, m := range officerModelChoices(stored, keptOnCodex(f)) {
 		sel := ""
-		if m == f.Model {
+		if m == f.Model || keptOnCodex(f) && f.Model == "" && m == openaiprice.DefaultModel {
 			sel = " selected"
 		}
 		b.WriteString(`<option value="` + esc(m) + `"` + sel + `>` + esc(modelWords(m)) + `</option>`)

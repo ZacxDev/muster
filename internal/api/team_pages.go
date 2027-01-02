@@ -27,8 +27,6 @@ import (
 //     of the team, even while the creator is present (pages.MayRevoke: a
 //     mistaken Share is undone at once; New link is a revoke and a Share,
 //     both a manager's, so the database lets it too);
-//   - send FEEDBACK from the owner view's pill — no member (it is not drawn
-//     for them: a team's pages wake no session);
 //   - send a FILE from the owner view — no member in this release (a file is
 //     stored as the person who sends it, and a team's page keeps only files
 //     the team owns: its quota and its delete read them as the team).
@@ -57,9 +55,6 @@ const (
 	teamPageRevoke
 	// teamPageNoFile: no member (a file from the owner view).
 	teamPageNoFile
-	// teamPageNoFeedback: no member (the Feedback pill from the owner view:
-	// a team's pages wake no session, page_feedback.go).
-	teamPageNoFeedback
 	// teamPageNotAMemberDoor: no member reaches a team's page through it,
 	// because its door is not a member's: the gate decides nothing, and the
 	// route's own door and handler do (a personal token reading its owner's
@@ -74,8 +69,10 @@ const (
 // or loses one that is not here, so a new page route is a decision, not a
 // default.
 var teamPageRoutes = map[string]teamPageRule{
-	"GET /pages/{id}":                      teamPageRead,
-	"GET /pages/{id}/card":                 teamPageRead,
+	"GET /pages/{id}":      teamPageRead,
+	"GET /pages/{id}/card": teamPageRead,
+	// What a chat shows of the page's link: a picture of what they may read.
+	"GET /pages/{id}/link-picture":         teamPageRead,
 	"GET /pages/{id}/preview":              teamPageRead,
 	"GET /pages/{id}/responses/{rid}/raw":  teamPageRead,
 	"GET /pages/{id}/versions/{v}/content": teamPageRead,
@@ -83,16 +80,19 @@ var teamPageRoutes = map[string]teamPageRule{
 	// images and video the version they view shows.
 	"GET /pages/{id}/versions/{v}/assets/{asset}": teamPageRead,
 	"GET /pages/{id}/view":                        teamPageRead,
+	"GET /pages/{id}/live":                        teamPageRead,
 	"GET /pages/{id}/switcher":                    teamPageRead,
 	"POST /pages/{id}/versions/{v}/submit":        teamPageRespond,
-	"POST /pages/{id}/versions/{v}/feedback":      teamPageNoFeedback,
 	"POST /pages/{id}/share":                      teamPageShare,
 	"POST /pages/{id}/delete":                     teamPageCreator,
 	"POST /pages/{id}/rollback":                   teamPageCreator,
-	"POST /pages/{id}/links/{link}/revoke":        teamPageRevoke,
-	"POST /pages/{id}/share/rotate":               teamPageRevoke,
-	"POST /pages/{id}/share/revoke":               teamPageRevoke,
-	"POST /pages/{id}/versions/{v}/upload":        teamPageNoFile,
+	// What the page may do beyond the sandbox (page_caps.go): its creator's.
+	"POST /pages/{id}/capabilities":         teamPageCreator,
+	"POST /pages/{id}/capabilities/request": teamPageCreator,
+	"POST /pages/{id}/links/{link}/revoke":  teamPageRevoke,
+	"POST /pages/{id}/share/rotate":         teamPageRevoke,
+	"POST /pages/{id}/share/revoke":         teamPageRevoke,
+	"POST /pages/{id}/versions/{v}/upload":  teamPageNoFile,
 	// A script's read of its owner's responses (page_responses_api.go): a
 	// personal token, which carries no team scope, and ownPage's owner
 	// check, so a member gets the 404 of no such page.
@@ -100,8 +100,16 @@ var teamPageRoutes = map[string]teamPageRule{
 	// A script's publish of its owner's next version (page_publish_api.go):
 	// the same door and the store's owner check, so a member gets the 404.
 	"POST /api/pages/{id}/versions": teamPageNotAMemberDoor,
+	// And its live data (page_live.go): the same door.
+	"PUT /api/pages/{id}/data/{key}": teamPageNotAMemberDoor,
 	// A mirror host's file for its session's page (page_assets.go).
 	"POST /mirror/pages/{id}/assets": teamPageNotAMemberDoor,
+	// An owner's file over the API (page_asset_api.go): the publish API's
+	// door and ownPage's owner check, so a member gets the 404.
+	"POST /api/pages/{id}/assets": teamPageNotAMemberDoor,
+	// A video or audio asset's stream cap (page_asset_stream.go): the
+	// asset's own read, so any member who views the version.
+	"GET /pages/{id}/versions/{v}/assets/{asset}/stream": teamPageRead,
 }
 
 // The refusals a member reads.
@@ -115,9 +123,6 @@ const (
 		"the team, can revoke its links or make a new one"
 	// TeamPageNoFile: a file from a team page's owner view, to any member.
 	TeamPageNoFile = "this is a team's page: files can't be sent from a team page yet"
-	// TeamPageNoFeedback: feedback from a team page's owner view, to any
-	// member.
-	TeamPageNoFeedback = "this is a team's page: feedback can't be sent from a team page's own view"
 )
 
 // teamPageGate answers 403 and reports true when r names a page its
@@ -131,7 +136,7 @@ const (
 // not let the request through.
 func (s *Server) teamPageGate(w http.ResponseWriter, r *http.Request) bool {
 	rule, ok := teamPageRoutes[r.Pattern]
-	if !ok || (rule != teamPageCreator && rule != teamPageRevoke && rule != teamPageNoFile && rule != teamPageNoFeedback) || s.ext.Pages == nil {
+	if !ok || (rule != teamPageCreator && rule != teamPageRevoke && rule != teamPageNoFile) || s.ext.Pages == nil {
 		return false
 	}
 	ctx := r.Context()
@@ -158,9 +163,6 @@ func (s *Server) teamPageGate(w http.ResponseWriter, r *http.Request) bool {
 	switch rule {
 	case teamPageNoFile:
 		s.pageWriteError(w, http.StatusForbidden, TeamPageNoFile)
-		return true
-	case teamPageNoFeedback:
-		s.pageWriteError(w, http.StatusForbidden, TeamPageNoFeedback)
 		return true
 	case teamPageCreator, teamPageRevoke:
 		msg := TeamPageCreatorOnly

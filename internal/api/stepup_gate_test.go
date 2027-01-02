@@ -27,6 +27,7 @@ import (
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/signinreq"
 	"github.com/ZacxDev/muster/internal/stepup"
+	"github.com/ZacxDev/muster/internal/ui"
 )
 
 // The step-up gates of stepup_gate.go, end to end through the real routes and
@@ -117,12 +118,17 @@ func TestTheFreshGatesAreExactlyTheseRoutes(t *testing.T) {
 		"POST /account/hosts/add/approve",
 		"POST /account/oidc/link",
 		"POST /account/tokens",
+		"POST /account/update",
 		"POST /admin/invites",
 		"POST /admin/users/{id}/oidc/unlink",
 		"POST /admin/users/{id}/reset-link",
 		"POST /agents/{id}/start",
 		"POST /flows/runner-tokens",
+		"POST /lander/allow",
+		"POST /managed-sessions",
+		"POST /managed-sessions/{id}/resume",
 		"POST /session-shares/{id}/repoint",
+		"POST /tasks/{id}/start-agent",
 		"POST /ui/connector-requests/{id}/approve",
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
@@ -154,7 +160,17 @@ func TestEveryFreshGateRefusesAStaleSession(t *testing.T) {
 		// Pointing an ended share link at its session's window needs a real
 		// mirror and Postgres: driven stale and fresh by
 		// TestARepointNeedsAFreshSignIn (session_share_repoint_pg_test.go).
-		sessionShareRepointGate.route: true}
+		sessionShareRepointGate.route: true,
+		// Keeping a session going needs a real mirror and Postgres: driven stale
+		// and fresh by TestOnlyAFreshSignInTurnsItOn (managed_sessions_pg_test.go).
+		managedSaveGate.route: true, managedResumeGate.route: true,
+		// Start agent on a task's page needs Postgres (the task, the ledger):
+		// driven stale and fresh by TestStartAgentOnATasksPage
+		// (task_start_agent_pg_test.go).
+		taskStartAgentGate.route: true,
+		// The Lander's page needs Postgres (the queue): driven stale and fresh
+		// by TestLettingAnythingThroughNeedsAFreshSignIn (lander_pg_test.go).
+		landerAllowGate.route: true}
 	defer func() {
 		for _, g := range freshGates {
 			if !covered[g.route] {
@@ -194,6 +210,11 @@ func TestEveryFreshGateRefusesAStaleSession(t *testing.T) {
 		// server without MUSTER_CHIEF_RUNTIME=host is answered by the handler.
 		{chiefHostGate, accountChiefHostPath, url.Values{"host": {"laptop"}}, func(w *httptest.ResponseRecorder, _ *[]int64, _ *pairCodes) bool {
 			return w.Code == http.StatusConflict && says(w.Body.String(), hostChiefOffRefusal)
+		}},
+		// Starting an update (updates.go): past the gate, a server whose
+		// update check found nothing newer is answered by the handler.
+		{updateStartGate, ui.UpdatePagePath, url.Values{"via": {"host"}, "host": {"laptop"}}, func(w *httptest.ResponseRecorder, _ *[]int64, _ *pairCodes) bool {
+			return w.Code == http.StatusConflict && says(w.Body.String(), UpdateUpToDate)
 		}},
 	} {
 		covered[c.gate.route] = true
@@ -513,12 +534,12 @@ func TestAStaleOwnersTypedTurnStartsNoAgent(t *testing.T) {
 		if _, why := s.ownerTurnFor(context.Background(), chief); why != "" {
 			t.Errorf("%s: ownerTurnFor refused %q; a stale owner's turn is still theirs for a route or an end card", c.name, why)
 		}
-		msg, why := s.dispatchTurnFor(context.Background(), chief)
+		so, why := s.dispatchTurnFor(context.Background(), chief)
 		if why != c.want {
 			t.Errorf("%s: dispatchTurnFor = %q, want %q", c.name, why, c.want)
 		}
-		if c.want == "" && msg.ID != 501 {
-			t.Errorf("%s: resolved message %d, want 501", c.name, msg.ID)
+		if c.want == "" && so.msg.ID != 501 {
+			t.Errorf("%s: resolved message %d, want 501", c.name, so.msg.ID)
 		}
 		clear()
 	}
@@ -624,7 +645,7 @@ func TestTheAskPageConfirmsAnApprovalCardInPlace(t *testing.T) {
 		}
 	}
 	// The refusal's own notice, through the one mapping every return page uses.
-	r := httptest.NewRequest(http.MethodPost, "/attention/asks/41/answer", strings.NewReader(url.Values{"return": {askPagePath(41)}}.Encode()))
+	r := httptest.NewRequest(http.MethodPost, "/asks/asks/41/answer", strings.NewReader(url.Values{"return": {askPagePath(41)}}.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	_ = r.ParseForm()
 	w := httptest.NewRecorder()

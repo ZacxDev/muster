@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -120,7 +121,7 @@ func openCodeMatchedNotice(p AgentPane, sends bool) cctranscript.Event {
 	// as an empty "Showing “”".
 	text := "Showing this opencode session"
 	if title != "" {
-		text = cctranscript.Cap("Showing “"+title+"”", cctranscript.MaxTarget*4)
+		text = hostText.Text("Showing “"+title+"”", cctranscript.MaxTarget*4)
 	}
 	if p.Bind == mirror.AgentBindVerified && sends {
 		// A hand-opened pane whose title match was verified (opencode_bind.go).
@@ -162,6 +163,8 @@ func (h *hostSide) openCodeTail(ctx context.Context, src *OpenCodeSource, m mirr
 		id     = p.Gen
 		busy   = p.Busy
 		offset int64
+		// since is the time of the status busy was read from (Msg.StatusSince).
+		since int64
 		// drawn is each drawn message's emitted events, key → fingerprint;
 		// order the drawn messages, oldest first, and pos each one's place.
 		drawn map[string]map[string]string
@@ -176,8 +179,13 @@ func (h *hostSide) openCodeTail(ctx context.Context, src *OpenCodeSource, m mirr
 		// ctxSent is the context fill the view was last sent
 		// (opencode_context.go): a poll sends it again only when it moved.
 		ctxSent *mirror.AgentContext
+		// subs is the view's subagents (opencode_subagents.go), nil on a host that does
+		// not report them.
+		subs     *openCodeAgents
+		withSubs = h.subagentReport()
 	)
-	send := h.viewSend(m, func() string { return id })
+	_, since = src.status(id)
+	send := stampStatus(h.viewSend(m, func() string { return id }), &since)
 	read := func(limit int) ([]opencodehost.Message, error) {
 		cl, err := src.client()
 		if err != nil {
@@ -194,8 +202,9 @@ func (h *hostSide) openCodeTail(ctx context.Context, src *OpenCodeSource, m mirr
 		}
 		return msgs, nil
 	}
-	// draw records msg as drawn and returns its events.
-	draw := func(msg opencodehost.Message, ks []opencodehost.Keyed) []cctranscript.Event {
+	// draw records msg as drawn and returns its events. here says that the session has
+	// not moved since: its prompt was written in the directory the session is in.
+	draw := func(msg opencodehost.Message, ks []opencodehost.Keyed, here bool) []cctranscript.Event {
 		if _, ok := drawn[msg.ID]; !ok {
 			drawn[msg.ID] = map[string]string{}
 			pos[msg.ID] = len(order)
@@ -204,6 +213,11 @@ func (h *hostSide) openCodeTail(ctx context.Context, src *OpenCodeSource, m mirr
 		evs := make([]cctranscript.Event, 0, len(ks))
 		for _, k := range ks {
 			drawn[msg.ID][k.Key] = fingerprint(k.Event)
+			if k.Event.Kind == cctranscript.KindPrompt && here {
+				if dir, ok := src.Directory(id); ok && len(dir) <= cctranscript.MaxCwd {
+					k.Event.Cwd = dir
+				}
+			}
 			evs = append(evs, k.Event)
 		}
 		return evs
@@ -212,6 +226,17 @@ func (h *hostSide) openCodeTail(ctx context.Context, src *OpenCodeSource, m mirr
 		offset++
 		return cctranscript.Line{Events: evs, End: offset}
 	}
+	// sendSubs sends the subagents when one moved: their sessions change without this one.
+	sendSubs := func() error {
+		if subs == nil {
+			return nil
+		}
+		list, ok := subs.changed(ctx)
+		if !ok {
+			return nil
+		}
+		return send([]mirror.Msg{{Offset: offset, Busy: busy, SubagentList: true, Subagents: list}})
+	}
 	start := func() error {
 		seen = src.changed(id)
 		msgs, err := read(openCodeBackfill)
@@ -219,6 +244,10 @@ func (h *hostSide) openCodeTail(ctx context.Context, src *OpenCodeSource, m mirr
 			return err
 		}
 		o.mark("backfill", attribute.Int("mirror.messages", len(msgs)))
+		if withSubs {
+			subs = newOpenCodeAgents(src, id)
+			subs.observe(msgs)
+		}
 		drawn, order, pos, offset = map[string]map[string]string{}, nil, map[string]int{}, 0
 		var lines []cctranscript.Line
 		// What the token needs comes first (Credentials.Health): a failing
@@ -229,9 +258,10 @@ func (h *hostSide) openCodeTail(ctx context.Context, src *OpenCodeSource, m mirr
 		}
 		lines = append(lines, line([]cctranscript.Event{openCodeMatchedNotice(p, h.openCodeSend())}))
 		var refs []cctranscript.PromptRef
+		here := openCodeSinceMove(msgs)
 		for _, msg := range msgs {
-			ks := opencodehost.Render(msg)
-			evs := draw(msg, ks)
+			ks := opencodehost.Render(msg, hostText)
+			evs := draw(msg, ks, here[msg.ID])
 			if len(evs) == 0 {
 				continue
 			}
@@ -251,7 +281,7 @@ func (h *hostSide) openCodeTail(ctx context.Context, src *OpenCodeSource, m mirr
 		if len(batches) == 0 {
 			batches = []mirror.Msg{{}}
 		}
-		batches[0].Reset = true
+		batches[0].Reset, batches[0].SubagentList = true, withSubs
 		batches[len(batches)-1].Offset = offset
 		for i := range batches {
 			batches[i].Busy = busy
@@ -267,8 +297,8 @@ func (h *hostSide) openCodeTail(ctx context.Context, src *OpenCodeSource, m mirr
 				return err
 			}
 		}
-		if h.c.cfg.NoPromptIndex {
-			return nil
+		if err := sendSubs(); err != nil || h.c.cfg.NoPromptIndex {
+			return err
 		}
 		redactPrompts(refs)
 		refs, more := mirror.BoundPrompts(refs)
@@ -284,37 +314,48 @@ func (h *hostSide) openCodeTail(ctx context.Context, src *OpenCodeSource, m mirr
 			if np.Gen != id {
 				// The pane's title names another session now.
 				id, busy, p = np.Gen, np.Busy, np
+				_, since = src.status(id)
 				return true, start()
 			}
 			// Busy is the event stream's, as every poll reads it.
-			st, _ := src.status(id)
-			return false, sendBusy(&busy, st == mirror.StatusBusy, offset, send)
+			st, at := src.status(id)
+			return false, sendStatus(&busy, &since, st == mirror.StatusBusy, at, offset, h.nudge, send)
 		},
 		poll: func() error {
 			polls++
 			if src.tokenHealthState() != healthState {
 				return start() // the token's line appeared, changed state or cleared
 			}
-			st, _ := src.status(id)
+			st, at := src.status(id)
+			nb := st == mirror.StatusBusy
+			settle := func() error {
+				if err := sendStatus(&busy, &since, nb, at, offset, h.nudge, send); err != nil {
+					return err
+				}
+				return sendSubs()
+			}
 			if c := src.changed(id); c == seen && polls%openCodeRecheck != 0 {
-				return sendBusy(&busy, st == mirror.StatusBusy, offset, send)
+				return settle()
 			}
 			seen = src.changed(id)
 			msgs, err := read(openCodeTailPage)
 			if err != nil {
 				return err
 			}
+			if subs != nil {
+				subs.observe(msgs)
+			}
 			restart, lines := openCodeDiff(msgs, drawn, pos, len(order))
 			if restart || len(order) > openCodeMaxDrawn {
 				return start()
 			}
 			var out []cctranscript.Line
+			here := openCodeSinceMove(msgs)
 			for _, l := range lines {
-				if evs := draw(l.msg, l.keys); len(evs) > 0 {
+				if evs := draw(l.msg, l.keys, here[l.msg.ID]); len(evs) > 0 {
 					out = append(out, line(evs))
 				}
 			}
-			nb := st == mirror.StatusBusy
 			// The context readout, when it moved. A page with no step that
 			// reported usage (a page of 64 newer messages) keeps the last.
 			var moved *mirror.AgentContext
@@ -323,12 +364,12 @@ func (h *hostSide) openCodeTail(ctx context.Context, src *OpenCodeSource, m mirr
 			}
 			if len(out) == 0 {
 				if moved != nil {
-					busy = nb
-					return send([]mirror.Msg{{Offset: offset, Busy: nb, Context: moved}})
+					if err := send([]mirror.Msg{{Offset: offset, Busy: busy, Context: moved}}); err != nil {
+						return err
+					}
 				}
-				return sendBusy(&busy, nb, offset, send)
+				return settle()
 			}
-			busy = nb
 			// 🔴 Redacted before it is framed (redact_stream.go).
 			redactLines(out)
 			batches := mirror.BatchLines(out, 0)
@@ -337,9 +378,26 @@ func (h *hostSide) openCodeTail(ctx context.Context, src *OpenCodeSource, m mirr
 			for i := range batches {
 				batches[i].Busy = busy
 			}
-			return send(batches)
+			if err := send(batches); err != nil {
+				return err
+			}
+			// After the lines that led to it: a turn's end is read with its reply.
+			return settle()
 		},
 	})
+}
+
+// openCodeSinceMove is the ids of msgs since the session last moved to another
+// directory. opencode does not say where it was before.
+func openCodeSinceMove(msgs []opencodehost.Message) map[string]bool {
+	here := map[string]bool{}
+	for _, m := range slices.Backward(msgs) {
+		if m.Type == "location-switched" {
+			break
+		}
+		here[m.ID] = true
+	}
+	return here
 }
 
 // openCodeNew is one message's events a poll adds.
@@ -371,7 +429,7 @@ func openCodeDiff(page []opencodehost.Message, drawn map[string]map[string]strin
 	for _, msg := range page {
 		inPage[msg.ID] = true
 		keys, known := drawn[msg.ID]
-		ks := opencodehost.Render(msg)
+		ks := opencodehost.Render(msg, hostText)
 		if !known {
 			if n > 0 && first < 0 {
 				return true, nil // the page starts before, or apart from, what was drawn

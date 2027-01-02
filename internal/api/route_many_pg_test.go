@@ -179,9 +179,9 @@ func TestRouteManyAtTheDeadlineTheDigestMarksTheRestNoReply(t *testing.T) {
 
 // TestRouteManyRefusesEachSessionThatCannotTakeItInItsResult: in ONE call, a
 // window the chief started (dispatched_window), a session no window shows
-// (window_gone), a malformed subject and a repeat are each refused by
-// subject, synchronously; a dispatched agent and an opencode session — never
-// a route target — are SKIPPED, not routed and refused; and the one session
+// (window_gone; another runtime's too), a malformed subject and a repeat are each
+// refused by subject, synchronously; a dispatched agent — never
+// a route target — is SKIPPED, not routed and refused; and the one session
 // that can take it is routed.
 func TestRouteManyRefusesEachSessionThatCannotTakeItInItsResult(t *testing.T) {
 	f, _, _ := newRouteAnswerFixture(t)
@@ -198,8 +198,8 @@ func TestRouteManyRefusesEachSessionThatCannotTakeItInItsResult(t *testing.T) {
 	for _, r := range res.Skipped {
 		skipped = append(skipped, r.Subject)
 	}
-	if !slices.Equal(skipped, []string{"agent:7", "mirror:opencode:ses_launch"}) {
-		t.Fatalf("skipped %v, want the agent and the opencode session: %s", skipped, out)
+	if !slices.Equal(skipped, []string{"agent:7"}) {
+		t.Fatalf("skipped %v, want the agent: %s", skipped, out)
 	}
 	got := map[string]string{}
 	for _, r := range res.Refused {
@@ -209,13 +209,13 @@ func TestRouteManyRefusesEachSessionThatCannotTakeItInItsResult(t *testing.T) {
 		got[r.Subject+" "+r.Refused] = r.Error
 	}
 	for _, want := range []string{"mirror:" + routeSID + " " + RefusedDispatchedWindow, gone + " " + RefusedWindowGone,
-		"bogus " + RefusedBadArguments, "mirror:" + otherRouteSID + " " + RefusedBadArguments} {
+		"mirror:opencode:ses_launch " + RefusedWindowGone, "bogus " + RefusedBadArguments, "mirror:" + otherRouteSID + " " + RefusedBadArguments} {
 		if _, ok := got[want]; !ok {
 			t.Errorf("no refusal %q in %v", want, got)
 		}
 	}
-	if len(res.Refused) != 4 {
-		t.Fatalf("%d refusals, want 4: %s", len(res.Refused), out)
+	if len(res.Refused) != 5 {
+		t.Fatalf("%d refusals, want 5: %s", len(res.Refused), out)
 	}
 	if r2, _ := f.ownersRoutesAndRows(t); r2 != routes+1 {
 		t.Fatalf("%d routes made, want 1 (the skipped subjects make none)", r2-routes)

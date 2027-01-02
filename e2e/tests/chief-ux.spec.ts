@@ -1,7 +1,8 @@
 import http from 'node:http';
 import { execFileSync } from 'node:child_process';
-import { Page } from '@playwright/test';
+import { Page, Request } from '@playwright/test';
 import { test, expect } from '../lib/fixtures';
+import { createFakeRuntime } from '../lib/fakeruntime';
 import { signIn } from '../lib/signin';
 import { chiefUxConnectPort, chiefUxFakePort, chiefUxPort, dsn, hookToken, repoRoot, versionTerm } from '../lib/env';
 import { startServer, Running } from '../lib/server';
@@ -207,7 +208,8 @@ async function script(body: { input?: { type?: string; content?: string; call_id
   if (first.includes('dispatch something')) return { call: { id: 'call_nomodel', name: 'agent_dispatch', args: {} } };
   const disp = /DISPATCH-TASK-(\d+)/.exec(first);
   if (disp) {
-    return { call: { id: 'call_dispatch_ok', name: 'agent_dispatch', args: { target: 'pod/gateway', model: 'openrouter/' + MODELS[0], task_id: Number(disp[1]) } } };
+    // Its own id per call, as a runtime's are: cards are drawn by call id.
+    return { call: { id: 'call_dispatch_ok_' + requests.length, name: 'agent_dispatch', args: { target: 'pod/gateway', model: 'openrouter/' + MODELS[0], task_id: Number(disp[1]) } } };
   }
   if (first.includes('MIRRORED-PLEASE')) {
     return { call: { id: 'call_dispatch_mirrored', name: 'agent_dispatch', args: { target: 'mirrored', prompt: 'do it', request_key: 'k-' + stamp, owner_asked: true } } };
@@ -231,7 +233,7 @@ async function api(method: string, path: string, body?: unknown) {
 
 test.beforeAll(async () => {
   test.setTimeout(180_000);
-  runtime = http.createServer((req, res) => {
+  runtime = createFakeRuntime((req, res) => {
     let body = '';
     req.on('data', (d) => (body += d));
     req.on('end', async () => {
@@ -448,6 +450,114 @@ for (const vp of [
       await expect(waiting.locator('[data-owner-ask-answer]')).toHaveText('Your answer: ' + answer);
     });
 
+    // 🔴 REGRESSION: a reload with the panel restored open fetched its body
+    // TWICE (restore() asked again on every settle until the first swap), and
+    // each body starts the chat script: the second closed the first one's
+    // socket and opened its own, and a tap in between was lost (the "Other"
+    // answer above, red once on CI at a phone). Red at e74716c: 2 body fetches
+    // and 2 sockets. The count is read once the body is filled and no fetch of
+    // it is in flight: past that point restore() can no longer ask.
+    test('a reload with the panel open loads its body once and opens one chat socket', async ({ page }) => {
+      await openChief(page);
+      const bodies: string[] = [];
+      let inFlight = 0;
+      const sockets: string[] = [];
+      const isBody = (u: string) => /\/ui\/chief\/panel(\?|$)/.test(u);
+      page.on('request', (r) => {
+        if (isBody(r.url())) { bodies.push(r.url()); inFlight++; }
+      });
+      const done = (r: { url(): string }) => { if (isBody(r.url())) inFlight--; };
+      page.on('requestfinished', done);
+      page.on('requestfailed', done);
+      page.on('websocket', (ws) => { if (/\/ws\?/.test(ws.url())) sockets.push(ws.url()); });
+      await page.reload();
+      await openChiefPanel(page);
+      await expect(page.locator('#chief-panel-body')).toHaveAttribute('data-chief-panel-loaded', '');
+      await expect.poll(() => inFlight).toBe(0);
+      await expect.poll(() => sockets.length).toBeGreaterThan(0);
+      expect(bodies).toHaveLength(1);
+      expect(sockets).toHaveLength(1);
+    });
+
+    // The body's restore fetch when it is left, or fails: the panel still
+    // loads. With the service worker blocked, so page.route sees the fetch.
+    test.describe('the panel body when its fetch is left or fails', () => {
+      test.use({ serviceWorkers: 'block' });
+      const BODY = /\/ui\/chief\/panel(\?.*)?$/;
+
+      // 🔴 REGRESSION (audit of #1449, F1): a client-set "requested" mark on
+      // the body went into htmx's history snapshot when a boosted link left
+      // the page mid-fetch; Back restored the body marked, on "Loading…", and
+      // nothing asked again. Red at 729184a.
+      test('left mid-fetch by a boosted link, Back draws the chat', async ({ page }) => {
+        test.setTimeout(60_000);
+        await openChief(page);
+        let held = 0;
+        await page.route(BODY, async (route) => {
+          if (++held === 1) await new Promise((r) => setTimeout(r, 4000));
+          await route.continue().catch(() => {});
+        });
+        await page.reload();
+        await expect(page.locator('#chief-panel')).toHaveAttribute('data-chief-panel-open', '1');
+        await expect.poll(() => held).toBeGreaterThan(0);
+        // A boosted link away, while the body's fetch is held.
+        await page.evaluate(() => {
+          const a = document.createElement('a');
+          a.href = '/tasks?audit=1';
+          a.setAttribute('hx-boost', 'true');
+          a.id = 'e2e-boosted-away';
+          a.textContent = 'away';
+          document.body.appendChild(a);
+          (window as any).htmx.process(a);
+          a.click();
+        });
+        await expect(page).toHaveURL(/audit=1/);
+        await page.goBack();
+        await expect(page).not.toHaveURL(/audit=1/);
+        await expect(page.locator('#chief-panel-body')).toHaveAttribute('data-chief-panel-loaded', '', { timeout: 15_000 });
+        await expect(page.locator('#chief-panel #chat-form')).toBeVisible();
+      });
+
+      // (F2) A first fetch that fails leaves nothing that stops the next
+      // restore (the next settle anywhere) from asking: the panel loads. The
+      // test waits for the failed fetch to end, then makes one settle itself
+      // (an htmx swap into a div of its own), so the ask cannot be a settle
+      // that merely happened to come before the failure ended.
+      for (const how of ['aborted', 'a 500'] as const) {
+        test(`a first body fetch that is ${how} is asked again on the next settle, and the panel loads`, async ({ page }) => {
+          test.setTimeout(60_000);
+          await openChief(page);
+          await page.addInitScript(() => {
+            document.addEventListener('htmx:afterRequest', (e) => {
+              if ((e.target as Element | null)?.id === 'chief-panel-body') (window as any).__bodyEnded = ((window as any).__bodyEnded || 0) + 1;
+            });
+          });
+          let n = 0;
+          await page.route(BODY, async (route) => {
+            if (++n === 1) {
+              if (how === 'aborted') await route.abort('failed');
+              else await route.fulfill({ status: 500, body: 'e2e: a failed body fetch' });
+              return;
+            }
+            await route.continue();
+          });
+          await page.reload();
+          await expect(page.locator('#chief-panel')).toHaveAttribute('data-chief-panel-open', '1');
+          await expect.poll(() => page.evaluate(() => (window as any).__bodyEnded || 0)).toBeGreaterThan(0);
+          await page.evaluate(() => {
+            const d = document.createElement('div');
+            d.id = 'e2e-settle';
+            d.hidden = true;
+            document.body.appendChild(d);
+            (window as any).htmx.ajax('GET', '/ui/nav/waiting', { target: '#e2e-settle', swap: 'innerHTML' });
+          });
+          await expect(page.locator('#chief-panel-body')).toHaveAttribute('data-chief-panel-loaded', '', { timeout: 15_000 });
+          await expect(page.locator('#chief-panel #chat-form')).toBeVisible();
+          expect(n).toBeGreaterThanOrEqual(2);
+        });
+      }
+    });
+
     test('tapping an option keeps a half-typed draft in the composer', async ({ page }) => {
       test.setTimeout(90_000);
       await openChief(page);
@@ -480,9 +590,9 @@ for (const vp of [
       // deployment's order of kinds): Claude, and each OpenRouter model offered.
       await expect(card.locator('[data-owner-ask-pick]')).toHaveCount(3);
       const pick = (label: string) => card.locator(`[data-owner-ask-pick="${label}"]`);
-      await expect(pick('Claude')).toContainText('Claude Code (your Claude account)');
-      await expect(pick(MODELS[0])).toContainText(`Gateway (OpenRouter model: ${MODELS[0]})`);
-      await expect(pick(MODELS[1])).toContainText(`Gateway (OpenRouter model: ${MODELS[1]})`);
+      await expect(pick('Claude')).toContainText('Claude Code');
+      await expect(pick(MODELS[0])).toContainText('OpenRouter');
+      await expect(pick(MODELS[1])).toContainText('OpenRouter');
       // No agent was started without the owner's choice.
       await expect(log(page).locator('[data-dispatch-card][data-dispatch-agent]')).toHaveCount(0);
       await expect(log(page)).not.toContainText('NO-CHOICES');
@@ -619,6 +729,160 @@ test.describe('a dispatched agent', () => {
   });
 });
 
+// A LIVE CARD DRAWN FROM BEFORE ITS EVENT (ui/live_catch_up.go). An event is
+// sent once, to what is on the page then: a card whose answer from the server
+// was already on its way, rendered before the agent moved, is put on the page
+// after the event has gone by, and nothing is left to correct it. CI caught a
+// card on "Starting" for as long as its agent worked.
+//
+// 🔴 THE ORDER IS HELD, NOT HOPED FOR: the answer is fetched from the server
+// (so it is rendered then) and given to the page only once the page has heard
+// the event it is too old for. Every other #chat-log refetch is answered 204,
+// htmx's "nothing new": one more redraw would correct the card by itself.
+test.describe('a live card drawn from before an event the page has heard', () => {
+  // No service worker. These tests hold answers with page.route, set just as the
+  // page's first worker takes control of it; set within milliseconds of that,
+  // the route can miss every GET the page makes from then on. They then go
+  // straight to the server, and the card is drawn with nothing held.
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, storageState: { cookies: [], origins: [] }, serviceWorkers: 'block' });
+
+  // hears counts the page's events of one kind (an agent's by its name).
+  async function hears(page: Page, kind: string, agent = '') {
+    await page.evaluate(([kind, agent]) => {
+      const w = window as any;
+      w.__heard = 0;
+      document.addEventListener('sse:' + kind, (e: any) => {
+        if (!agent || JSON.parse(e.detail.data).id === agent) w.__heard++;
+      });
+    }, [kind, agent]);
+    return () => page.evaluate(() => (window as any).__heard as number);
+  }
+
+  // holdLog answers every #chat-log refetch 204, but for the one asked for by
+  // refetch: rendered by the server at once, given to the page on release.
+  async function holdLog(page: Page) {
+    let want = false;
+    let release = () => {};
+    let rendered = '';
+    await page.route(`**/ui/agents/${chiefName}/chat-log?**`, async (route) => {
+      if (route.request().url().includes('part=')) return route.continue();
+      if (!want) return route.fulfill({ status: 204 });
+      want = false;
+      const res = await route.fetch();
+      const body = await res.text();
+      const released = new Promise<void>((r) => (release = r));
+      rendered = body;
+      await released;
+      await route.fulfill({ response: res, body });
+    });
+    return {
+      refetch: async () => {
+        rendered = '';
+        want = true;
+        await page.evaluate(() => (window as any).htmx.trigger(document.getElementById('chat-log'), 'muster:chat-refetch'));
+        await expect.poll(() => rendered, { timeout: 20_000, message: 'the server has rendered the log' }).not.toBe('');
+        return rendered;
+      },
+      release: () => release(),
+    };
+  }
+
+  test('a dispatched agent: its streamed card, and its card in the redrawn log, end on the state it is in', async ({ page }) => {
+    test.setTimeout(150_000);
+    const run = Date.now().toString(36);
+    const made = await api('POST', '/api/tasks', { body: `${KICKOFF} run-${run}: name the export columns` });
+    expect(made.status, await made.clone().text()).toBeLessThan(300);
+    const task = (await made.json()) as { id: number };
+    tasksMade.push(task.id);
+    const states = (html: string) => html.match(/data-dispatch-state="[a-z]+"/g) ?? [];
+
+    await openChief(page);
+    const held = await holdLog(page);
+    const card = log(page).locator('[data-dispatch-card][data-dispatch-agent]').filter({ has: page.locator(`[data-dispatch-task="${task.id}"]`) });
+
+    // 1. THE STREAMED CARD: rendered while the agent starts, held until its
+    // first turn runs and the page has heard so.
+    let streamed = '';
+    let give = () => {};
+    const given = new Promise<void>((r) => (give = r));
+    await page.route('**/ui/dispatch-card?agent=*', async (route) => {
+      if (streamed) return route.continue();
+      const res = await route.fetch();
+      streamed = await res.text();
+      await given;
+      await route.fulfill({ response: res, body: streamed });
+    });
+    await send(page, `Go ahead DISPATCH-TASK-${task.id}`);
+    await expect.poll(() => streamed, { timeout: 20_000 }).not.toBe('');
+    expect(states(streamed), 'rendered while the agent starts').toEqual(['data-dispatch-state="starting"']);
+    const name = /\/agents\/([^?"]+)/.exec(streamed)![1];
+    agentsMade.add(name);
+    const heard = await hears(page, 'agent.changed', name);
+    await expect.poll(() => gate('kickoff-' + run).entered, { timeout: 60_000 }).toBe(1);
+    await expect.poll(heard, { timeout: 20_000, message: "the page heard the agent's first turn begin" }).toBeGreaterThan(0);
+    await expect(card, 'no card was on the page to hear it').toHaveCount(0);
+    give();
+    await expect(card).toHaveAttribute('data-dispatch-state', 'working', { timeout: 20_000 });
+
+    // 2. THE LOG: rendered while the agent works, held until its turn has
+    // ended and the card on the page says so.
+    const drawn = await held.refetch();
+    expect(states(drawn).pop(), 'rendered while the agent works').toBe('data-dispatch-state="working"');
+    gate('kickoff-' + run).release();
+    await expect(card).toHaveAttribute('data-dispatch-state', 'waiting', { timeout: 30_000 });
+    await card.evaluate((el) => el.setAttribute('data-e2e-old', ''));
+    held.release();
+    await expect(log(page).locator('[data-e2e-old]'), 'the log was redrawn').toHaveCount(0);
+    await expect(card).toHaveAttribute('data-dispatch-state', 'waiting', { timeout: 20_000 });
+
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+    fix('rmagent', '1', name);
+    agentsMade.delete(name);
+    expect((await api('DELETE', `/api/tasks/${task.id}`)).status).toBeLessThan(300);
+    tasksMade.splice(tasksMade.indexOf(task.id), 1);
+  });
+
+  test("the chief's ask: its card in the redrawn log ends answered, and the running turn's asks are read again", async ({ page }) => {
+    test.setTimeout(120_000);
+    const tag = `catchup-${stamp}`;
+    await openChiefPage(page);
+    await sendOnPage(page, `ATTN-ASK-ME ${tag}`);
+    const row = pageLog(page).locator('[data-ask-card-row]').filter({ hasText: `Which week should the launch be (${tag})?` });
+    // At its call: the turn is stored, and no refetch of its own is owed.
+    await expect(row).toHaveCount(1, { timeout: 20_000 });
+    await expect(pageLog(page).locator('[data-chat-local]')).toHaveCount(0, { timeout: 20_000 });
+    await expect(pageLog(page).locator('[data-turn-asks] [data-ask-card-row]').filter({ hasText: tag })).toHaveCount(0, { timeout: 20_000 });
+    const card = row.locator('[data-ask-card-id]');
+    await expect(card).toHaveAttribute('data-ask-card', 'open');
+    const id = (await card.getAttribute('data-ask-card-id'))!;
+
+    const held = await holdLog(page);
+    // With no version to send, the refetch is answered whole, not "unchanged".
+    await page.evaluate(() => document.getElementById('chat-log')!.removeAttribute('data-chat-version'));
+    expect(await held.refetch(), 'rendered while the ask is open').toContain(`data-ask-card="open" data-ask-card-id="${id}"`);
+    const r = await page.request.post(`${origin}/asks/asks/${id}/answer`, {
+      form: { option: 'Next week' },
+      headers: { Origin: origin, 'HX-Request': 'true', 'X-Muster-Asks-Card': '1' },
+    });
+    expect(r.status(), 'answered away from this chat').toBeLessThan(300);
+    await expect(card, 'the card on the page hears it').toHaveAttribute('data-ask-card', 'answered', { timeout: 20_000 });
+
+    // From here the page hears of no other change to the asks (the answer's
+    // delivery to the chief is one): the redraw is all that can correct the card.
+    await page.evaluate(() => {
+      for (const kind of ['sse:attention_queue.changed', 'asks:changed']) window.addEventListener(kind, (e) => e.stopImmediatePropagation(), true);
+    });
+    let slotReads = 0;
+    page.on('request', (q) => { if (q.url().includes('part=turn-asks')) slotReads++; });
+    await card.evaluate((el) => el.setAttribute('data-e2e-old', ''));
+    held.release();
+    await expect(pageLog(page).locator('[data-e2e-old]'), 'the log was redrawn').toHaveCount(0);
+    await expect(card).toHaveAttribute('data-ask-card', 'answered', { timeout: 20_000 });
+    await expect.poll(() => slotReads, { timeout: 20_000, message: "the slot at the chat's end is read again" }).toBeGreaterThan(0);
+    await page.unrouteAll({ behavior: 'ignoreErrors' });
+  });
+});
+
 // --- the chief's PAGE: "working…" that holds, and primary + side chats ---------
 //
 // THE OPERATOR'S REPORT: in a fresh chief chat, "ping" drew "working…", and a
@@ -684,7 +948,9 @@ async function stripLayout(page: Page, strip: ReturnType<Page['locator']>, label
   if (await strip.isVisible()) {
     const vw = page.viewportSize()!.width;
     const boxes = await strip
-      .locator('[data-chief-chip]:not([hidden]) > *:not([popover]), button[data-chief-side-chat], button[data-chief-archived]:visible')
+      // A row's children that can be tapped: not its ⋯'s popover, nor its
+      // rename form while it is hidden.
+      .locator('[data-chief-chip]:not([hidden]) > *:not([popover]):not([hidden]), button[data-chief-side-chat], button[data-chief-archived]:visible')
       .evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, h: r.height, w: r.width, what: e.outerHTML.slice(0, 60) }; }));
     expect(boxes.length, `${label}: the sessions dropdown has targets`).toBeGreaterThan(2);
     for (const b of boxes) {
@@ -828,7 +1094,7 @@ for (const vp of [
       // 1. + from the primary: a NEW chat, its chip current, the cursor in its box.
       const plus = chats(page).locator('button[data-chief-side-chat]');
       await openSessions(chats(page), vp.use.hasTouch);
-      await expect(plus).toHaveAccessibleName('New session');
+      await expect(plus).toHaveAccessibleName('New chat');
       const url0 = page.url();
       await tap(plus);
       await page.waitForURL((u) => u.toString() !== url0);
@@ -961,9 +1227,9 @@ for (const vp of [
       expect(control.total, 'positive control: an injected shift above the strip is measured').toBeGreaterThan(0.01);
     });
 
-    // 5. The open chip's ⋯ by keyboard (the lean list: only the open row has
-    // one, so each action first opens its chat). Red at main: no chips.
-    test('the open chip\'s ⋯ menu by keyboard: archive (inline Archived), unarchive, make primary, fresh primary\'s confirm, Escape', async ({ page }) => {
+    // 5. The open chip's ⋯ by keyboard (every row has one; this drives the
+    // open chat's). Red at main: no chips.
+    test('the open chip\'s ⋯ menu by keyboard: archive (inline Archived), unarchive, make primary, fresh primary\'s inline confirm, Escape', async ({ page }) => {
       test.setTimeout(120_000);
       await openChiefPage(page);
       const primary = await currentId(chats(page));
@@ -993,10 +1259,12 @@ for (const vp of [
         await page.waitForURL((u) => sessionOf(u.toString()) === sid);
       };
       await openChat(side);
-      // The lean list: the open row alone has a ⋯.
+      // Every row has its own ⋯ (the primary's included), not the open row's
+      // alone.
       await openSessions(chats(page));
-      await expect(chats(page).locator('[data-chief-chip] button[aria-haspopup="menu"]')).toHaveCount(1);
-      await expect(menuOf(primary)).toHaveCount(0);
+      await expect(chats(page).locator('[data-chief-chip]:visible button[aria-haspopup="menu"]')).toHaveCount(
+        await chats(page).locator('[data-chief-chip]:visible').count());
+      await expect(menuOf(primary)).toHaveCount(1);
       await page.keyboard.press('Escape');
 
       // Archive the open chat: you land on the primary, and it is behind
@@ -1059,19 +1327,37 @@ for (const vp of [
       await reloaded;
       await expect(chats(page).locator(`[data-chief-chip="${primary}"]`)).toHaveAttribute('data-chief-chip-kind', 'primary');
 
-      // Fresh primary, on the primary's ⋯, asks its confirm (dismissed:
-      // nothing happens); Escape then closes the menu.
+      // Fresh primary, on the primary's ⋯, opens its confirm INSIDE the menu
+      // (no native dialog): the explanation, Start fresh primary and Cancel,
+      // by keyboard; Cancel closes the step and posts nothing; Escape then
+      // closes the menu.
       const here = page.url();
+      const asked: string[] = [];
+      const onDialog = (d: { type(): string; message(): string; dismiss(): Promise<void> }) => { asked.push(d.type() + ':' + d.message()); void d.dismiss(); };
+      page.on('dialog', onDialog);
+      let posted = 0;
+      const onRequest = (r: { method(): string; url(): string }) => { if (r.method() === 'POST' && r.url().includes('/sessions/fresh-primary')) posted++; };
+      page.on('request', onRequest);
       await openByKeyboard(primary);
       await page.keyboard.press('Tab');
       await expect(menu(primary).getByRole('menuitem', { name: 'Fresh primary' })).toBeFocused();
-      const asked: string[] = [];
-      page.once('dialog', (d) => { asked.push(d.type() + ':' + d.message()); void d.dismiss(); });
       await page.keyboard.press('Enter');
-      await expect.poll(() => asked.length, { message: 'Fresh primary asks its confirm' }).toBe(1);
-      expect(asked[0]).toMatch(/^confirm:Start a fresh primary chat\?/);
+      const go = menu(primary).getByRole('button', { name: 'Start fresh primary' });
+      await expect(go).toBeVisible();
+      await expect(menu(primary)).toContainText('Start a fresh primary chat? This one is archived');
+      // The step takes the item's place, the focus on its send button.
+      await expect(go).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(menu(primary).getByRole('button', { name: 'Cancel' })).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(go).toBeHidden();
+      await expect(menu(primary).getByRole('menuitem', { name: 'Fresh primary' })).toBeFocused();
       await page.waitForTimeout(300);
-      expect(page.url(), 'a dismissed confirm leaves the page where it was').toBe(here);
+      expect(asked, 'no native dialog').toEqual([]);
+      expect(posted, 'Cancel posts nothing').toBe(0);
+      expect(page.url(), 'Cancel leaves the page where it was').toBe(here);
+      page.off('dialog', onDialog);
+      page.off('request', onRequest);
       await page.keyboard.press('Escape');
       await expect(menu(primary)).toBeHidden();
       await expect(menuOf(primary)).toHaveAttribute('aria-expanded', 'false');
@@ -1136,12 +1422,11 @@ for (const vp of [
       await expect(strip.locator(`[data-chief-chat-row="${primary}"]`)).toHaveAttribute('aria-current', 'true');
       expect(page.url()).toBe(grid);
 
-      // The lean list: on the primary, p1's row has no ⋯. Back on p1,
-      // archive it from its own ⋯: the panel lands on the primary, the list
-      // open again on the answer, p1 behind Archived (n), which expands
-      // inline.
+      // On the primary, p1's row has its own ⋯ too. Back on p1, archive it
+      // from its own ⋯: the panel lands on the primary, the list open again
+      // on the answer, p1 behind Archived (n), which expands inline.
       await openSessions(strip, vp.use.hasTouch);
-      await expect(strip.locator(`[data-chief-chip="${p1}"] button[aria-haspopup="menu"]`)).toHaveCount(0);
+      await expect(strip.locator(`[data-chief-chip="${p1}"] button[aria-haspopup="menu"]`)).toHaveCount(1);
       await tap(strip.locator(`[data-chief-chat-row="${p1}"]`));
       await expect(active).toHaveAttribute('data-chief-active-session', p1);
       await openSessions(strip, vp.use.hasTouch);
@@ -1317,7 +1602,7 @@ test.describe('an ask the chief names, at 360px', () => {
     expect((await open.boundingBox())!.height, 'the card is a 44px tap target').toBeGreaterThanOrEqual(44);
     await noSideScroll(page);
     await open.tap();
-    await page.waitForURL((u) => u.pathname === `/attention/asks/${id}`);
+    await page.waitForURL((u) => u.pathname === `/asks/asks/${id}`);
     await expect(page.getByText(question).first()).toBeVisible();
   });
 
@@ -1332,7 +1617,7 @@ test.describe('an ask the chief names, at 360px', () => {
     await noSideScroll(page);
     // The card's form posts to the Attention view's own answer route.
     const formId = await card.getAttribute('data-ask-card-form-ref');
-    await expect(page.locator(`form#${formId}`)).toHaveAttribute('action', `/attention/asks/${id}/answer`);
+    await expect(page.locator(`form#${formId}`)).toHaveAttribute('action', `/asks/asks/${id}/answer`);
 
     await east.tap();
     await expect(card).toHaveAttribute('data-ask-card', 'answered');
@@ -1343,7 +1628,7 @@ test.describe('an ask the chief names, at 360px', () => {
     const waited = JSON.parse(await mcp('attention_wait', { id, wait_seconds: 0 })) as { status: string; answer: string };
     expect(waited).toMatchObject({ status: 'answered', answer: 'east' });
     // A second post of the same route is refused, and the answer stands.
-    const again = await page.request.post(origin + `/attention/asks/${id}/answer`, {
+    const again = await page.request.post(origin + `/asks/asks/${id}/answer`, {
       form: { option: 'west' },
       headers: { Origin: origin, 'HX-Request': 'true', 'X-Muster-Asks-Card': '1' },
     });
@@ -1382,16 +1667,23 @@ for (const vp of [
       const card = pageLog(page).locator('[data-ask-card-row] [data-ask-card-id]').filter({ hasText: question });
       await expect(card, 'the ask is drawn in the chat').toHaveAttribute('data-ask-card', 'open', { timeout: 20_000 });
       const id = Number(await card.getAttribute('data-ask-card-id'));
-      // Where it was asked: before the chief's reply that followed the call.
-      const order = await page.evaluate(([id]) => {
-        const log = document.getElementById('chat-log')!;
-        const c = log.querySelector(`[data-ask-card-row="${id}"]`)!;
+      // Where it was asked: at its call, before the chief's reply that followed
+      // it. That is the STORED turn's drawing: while the turn runs the card
+      // waits in the slot at the chat's end, below what the turn has streamed
+      // (ui/turn_asks.go), and between the two it can be in neither place. So
+      // the final order itself is what is waited for.
+      const order = () => page.evaluate(([id]) => {
+        const log = document.getElementById('chat-log');
+        const c = log?.querySelector(`[data-ask-card-row="${id}"]`);
+        if (!log || !c) return 'the card is not drawn';
+        if (c.closest('[data-turn-asks]')) return "the card is in the slot at the chat's end";
         const said = Array.from(log.querySelectorAll('[data-bubble="assistant"]'))
           .filter((b) => (b.textContent || '').includes('ATTN-ASKED'))
-          .pop()!;
-        return !!(c.compareDocumentPosition(said) & Node.DOCUMENT_POSITION_FOLLOWING);
+          .pop();
+        if (!said) return 'the reply is not drawn';
+        return c.compareDocumentPosition(said) & Node.DOCUMENT_POSITION_FOLLOWING ? 'card, then reply' : 'reply, then card';
       }, [String(id)]);
-      expect(order, 'the card comes before the reply that followed the call').toBe(true);
+      await expect.poll(order, { timeout: 20_000, message: 'the card comes before the reply that followed the call' }).toBe('card, then reply');
 
       const option = card.locator('[data-ask-card-option]', { hasText: 'Next week' });
       expect((await option.boundingBox())!.height, 'an option is a 44px tap target').toBeGreaterThanOrEqual(44);
@@ -1401,7 +1693,7 @@ for (const vp of [
       await expect(settled).toHaveAttribute('data-ask-card', 'answered', { timeout: 20_000 });
       await expect(settled.locator('[data-ask-card-answer-text]')).toHaveText('Next week');
 
-      await page.goto(origin + '/attention?tab=done');
+      await page.goto(origin + '/asks?tab=done');
       await expect(page.locator(`#answered-${id}`)).toContainText('Next week');
     });
 
@@ -1429,7 +1721,7 @@ for (const vp of [
       await page.reload();
       await expect(card(), 'still open in the chief\'s chat').toHaveAttribute('data-ask-card', 'open', { timeout: 20_000 });
       const queue = await page.context().newPage();
-      await queue.goto(origin + '/attention');
+      await queue.goto(origin + '/asks');
       await expect(queue.locator(`#ask-${id}`), 'still in the Asks queue').toBeVisible();
 
       // Answered on its card: out of the queue.
@@ -1501,7 +1793,7 @@ for (const vp of [
           expect(askState(id), 'open before the tap').toBe('open||');
           // The positive control of the queue check below: in the queue now.
           const queue = await page.context().newPage();
-          await queue.goto(origin + '/attention');
+          await queue.goto(origin + '/asks');
           await expect(queue.locator(`#ask-${id}`), 'in the Asks queue').toBeVisible();
 
           const url = page.url();
@@ -1601,7 +1893,7 @@ test.describe("the chief's question card answered elsewhere", () => {
 
   // answerOnRoute answers ask id as the ask page does, away from this chat.
   async function answerOnRoute(page: Page, id: string, option: string) {
-    const r = await page.request.post(`${origin}/attention/asks/${id}/answer`, {
+    const r = await page.request.post(`${origin}/asks/asks/${id}/answer`, {
       form: { option },
       headers: { Origin: origin, 'HX-Request': 'true', 'X-Muster-Asks-Card': '1' },
     });
@@ -1645,15 +1937,38 @@ test.describe("the chief's question card answered elsewhere", () => {
   //     server), answered 204 — htmx's "nothing new": no swap — to the end.
   // The tap's own re-read is let through: a capturing click listener marks
   // the tap before the chat's handler fetches.
+  //
+  // 🔴 THE BLOCK HOLDS ONLY ONCE NOTHING LET THROUGH BEFORE IT IS STILL IN
+  // FLIGHT. Each route decides at request time, so a chat-log refetch (or a
+  // live read) let through just before the block can still be at the server
+  // when the answer is posted: its response then draws the card answered, the
+  // page's live reads stop asking about it (they read only OPEN cards), and
+  // wouldFlip stays 0 — this test's flake on CI. So the block is set FIRST
+  // (no new request gets through), then every request let through is waited
+  // out to its last byte, and only then is the answer posted: whatever the
+  // page draws from them was rendered while the ask was still open.
   test('a tap on a card whose ask is no longer open sends nothing', async ({ page }) => {
     test.setTimeout(120_000);
     const tag = `stale-${stamp}`;
     let id = '';
     let block = false;
     let wouldFlip = 0; // swallowed live reads that would have drawn the card answered
-    await page.route(`**/ui/agents/${chiefName}/chat-log**`, (route) => (block ? route.fulfill({ status: 204 }) : route.continue()));
+    // The chat-log refetches and live reads let through whose response has
+    // not fully arrived (see above).
+    const letThrough = new Set<Request>();
+    const settled = (r: Request) => letThrough.delete(r);
+    page.on('requestfinished', settled);
+    page.on('requestfailed', settled);
+    await page.route(`**/ui/agents/${chiefName}/chat-log**`, (route) => {
+      if (block) return route.fulfill({ status: 204 });
+      letThrough.add(route.request());
+      return route.continue();
+    });
     await page.route('**/ui/ask-cards?**', async (route) => {
-      if (!block || (await page.evaluate(() => !!(window as any).__staleTapped).catch(() => false))) return route.continue();
+      if (!block || (await page.evaluate(() => !!(window as any).__staleTapped).catch(() => false))) {
+        letThrough.add(route.request());
+        return route.continue();
+      }
       const real = await route.fetch();
       if ((await real.text()).includes(`data-ask-card="answered" data-ask-card-id="${id}"`)) wouldFlip++;
       return route.fulfill({ status: 200, contentType: 'text/html', body: '' });
@@ -1672,6 +1987,9 @@ test.describe("the chief's question card answered elsewhere", () => {
     });
 
     block = true;
+    await expect
+      .poll(() => letThrough.size, { timeout: 20_000, message: 'every refetch and live read let through before the block has fully arrived' })
+      .toBe(0);
     await answerOnRoute(page, id, 'Stable');
     await expect.poll(() => wouldFlip, { timeout: 20_000, message: 'the page heard the answer: a live read would have flipped the card' }).toBeGreaterThan(0);
     await expect(namedCard(page, id), 'the card on screen is stale').toHaveAttribute('data-ask-card', 'open');

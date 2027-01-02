@@ -77,12 +77,17 @@ type officerRuntime struct {
 	// the last load's DB-declared officers by declKey, and whether a load has
 	// run. (Where a "runtime": "auto" officer is placed is the database's,
 	// DeclaredRow.AutoHost — never this process's memory: round 2.)
-	reloadMu sync.Mutex
-	declMu   sync.Mutex
-	declared map[string]declaredState
-	loaded   bool
-	hq       *officers.Backends
-	rec      *officers.Reconciler
+	// modelSets is the last load's models chosen on the pages of env
+	// officers (builtin.Store.ModelSets), under declMu too: while it holds
+	// one, a load is never skipped as idle, so clearing the last one reaches
+	// the roster.
+	reloadMu  sync.Mutex
+	declMu    sync.Mutex
+	declared  map[string]declaredState
+	modelSets map[builtin.OfficerRef]string
+	loaded    bool
+	hq        *officers.Backends
+	rec       *officers.Reconciler
 	// claimOwner names this process on an instance's session claim while it
 	// sends a re-prompt.
 	claimOwner string
@@ -111,6 +116,10 @@ type officerRuntime struct {
 	now       func() time.Time
 	// imagePullSecret is OfficersConfig.ImagePullSecret.
 	imagePullSecret string
+	// reachPublic is OfficersConfig.InstancesReachPublic.
+	reachPublic bool
+	// reachConnect is OfficersConfig.InstancesReachConnect.
+	reachConnect bool
 	// claimLocks serialises officer_claim per instance name (*sync.Mutex) for
 	// a capped judgement pool's one-claim rule (oneClaimRefusal) and a fresh
 	// pool's one item per conversation (freshClaimRefusal).
@@ -380,6 +389,22 @@ type OfficersConfig struct {
 	// (agentspec.ClaudeCodeSession.ImagePullSecret, which reaches the pod spec
 	// only beside that image). "" is none.
 	ImagePullSecret string
+	// InstancesReachPublic says a pod officer's instances may reach an
+	// arbitrary public address (agentprovision.Adapter.
+	// OfficerReachesPublicAddresses: read off the network their pods are built
+	// with) — so a link on muster's public URL, a file attached in its chat,
+	// is one they can fetch. False (the zero value, and every egress-locked
+	// officer on Kubernetes) draws the chat's paperclip muted, saying why
+	// (officerChatAttach): fail closed, never a link it cannot open.
+	InstancesReachPublic bool
+	// InstancesReachConnect says a pod officer's instances reach muster's
+	// connect surface and are told where it is (agentprovision.Adapter.
+	// OfficerReachesConnectSurface, read off the same spec config). Where
+	// they cannot reach a public link, a file attached in a person's chat is
+	// then fetched there, on a credential scoped to that one file and that
+	// one chat (officer_chat_files.go). False (the zero value) keeps the
+	// locked officer's paperclip muted: fail closed.
+	InstancesReachConnect bool
 }
 
 // transcriptReader is the agent gateway's transcript read
@@ -607,6 +632,13 @@ func (s *Server) EnableOfficers(cfg OfficersConfig) (*officers.Reconciler, error
 		// loop on its refresh, whoever wrote them.
 		rcfg.Refresh = s.refreshDeclaredOfficers
 	}
+	rcfg.CodexSpent = func(ctx context.Context, o officers.Officer, day time.Time) (float64, float64, error) {
+		if s.codex == nil {
+			return 0, 0, nil // off: nothing it is woken for could run (officerFleet.start)
+		}
+		sp, err := s.codex.spent(s.officerPrincipal(ctx, o.Owner), "", day)
+		return sp.Day, s.codex.limits.DailyUSD, err
+	}
 	if px != nil {
 		// The pool's LLM proxy spend, read from the proxy's own store under the
 		// officer's owner (row-level security, as the proxy's request is): the
@@ -645,7 +677,7 @@ func (s *Server) EnableOfficers(cfg OfficersConfig) (*officers.Reconciler, error
 		blocks:          cfg.ConnectorBlocks,
 		unclaimedAfter:  cfg.UnclaimedAfter,
 		claimOwner:      fmt.Sprintf("officer-reprompt/%s/%d", host, os.Getpid()),
-		imagePullSecret: cfg.ImagePullSecret}
+		imagePullSecret: cfg.ImagePullSecret, reachPublic: cfg.InstancesReachPublic, reachConnect: cfg.InstancesReachConnect}
 	if err := s.enableShips(cfg); err != nil {
 		s.officerRT = nil
 		return nil, err
@@ -774,7 +806,7 @@ func (s *Server) logOfficerBackend(o officers.Officer) {
 // for a chief on the proxy cools, or fails over from, an account every other
 // agent on it shares, on a fault that was not the account's.
 func (s *Server) NoClaudeAccount(ctx context.Context, a agents.Agent) bool {
-	if s.instanceOnNoClaudeAccount(a) {
+	if s.instanceOnNoClaudeAccount(a) || s.codexAgentModel(a) != "" {
 		return true
 	}
 	if s.chiefLLM == nil || s.chiefLLM.routed == nil {
@@ -1145,6 +1177,11 @@ func (f officerFleet) stillDeclared(ctx context.Context, o officers.Officer) boo
 func (f officerFleet) start(ctx context.Context, o officers.Officer, n int, kickoff string) error {
 	if o.OnHost() {
 		return f.hostStart(ctx, o, n, kickoff)
+	}
+	if o.CodexModel() != "" {
+		if why := f.s.codexRefusal(o.Owner); why != "" {
+			return fmt.Errorf("officers: %s runs in Codex on muster's servers, and %s", o.ID, why)
+		}
 	}
 	octx := f.s.officerPrincipal(ctx, o.Owner)
 	name := o.InstanceName(n)
@@ -1640,7 +1677,9 @@ func (s *Server) OfficerClaudeCodeSession(a agents.Agent) (agentspec.ClaudeCodeS
 		sess.LLMRoute = true
 		return sess, true
 	}
-	sess.Model = o.Model
+	if sess.CodexModel = o.CodexModel(); sess.CodexModel == "" {
+		sess.Model = o.Model
+	}
 	return sess, true
 }
 
@@ -1683,7 +1722,7 @@ func (s *Server) isDeclaredInstanceRow(a agents.Agent) bool {
 // officerOfRow is the declared officer a is a CURRENT instance row of
 // (isDeclaredInstanceRow's rule: officerOf, and the row is its officer's
 // current runtime's), ok false for every other agent. The delete protection
-// and the sidebar's Officers tab (AgentCardView.Officer, officerKeyOf) read
+// and the sidebar's Officers section (AgentCardView.Officer, officerKeyOf) read
 // it, so the group never claims a row the server would let be deleted as an
 // ordinary agent, nor the reverse.
 func (s *Server) officerOfRow(a agents.Agent) (officers.Officer, bool) {
@@ -1740,8 +1779,8 @@ func (s *Server) protectedRefusal(a agents.Agent) string {
 // officer: each acts for the caller's own (officerOf).
 func officerToolDefs() []agents.ToolDef {
 	defs := append(append(append(queueToolDefs(), shipToolDefs()...), kubeReadToolDef(), obsRawToolDef()), taskReadToolDefs()...)
-	defs = append(append(append(defs, itemAskToolDefs()...), prContextToolDef(), gapTaskToolDef(), rolloutEvidenceToolDef(), postDraftToolDef(), contentDueToolDef(), postReadbackToolDef()), contactToolDefs()...)
-	return append(append(defs, ownStateToolDefs()...), officerPageToolDef(), officerTaskCreateToolDef(), officerTaskHandoffToolDef())
+	defs = append(append(append(defs, itemAskToolDefs()...), prContextToolDef(), gapTaskToolDef(), rolloutEvidenceToolDef(), postDraftToolDef(), contentDueToolDef(), postReadbackToolDef(), postMetricsToolDef(), scoreboardToolDef()), contactToolDefs()...)
+	return append(append(defs, ownStateToolDefs()...), officerPageToolDef(), officerTaskCreateToolDef(), officerTaskHandoffToolDef(), proposeInstructionsToolDef())
 }
 
 // queueToolDefs are every officer's queue tools and obs tools (and the
@@ -2140,6 +2179,14 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		return toolErr("%s is refused: instance %s serves chat sessions only (it is past max_instances %d, which bounds queue work); end your turn",
 			name, o.InstanceLabel(n), o.MaxInstances), true
 	}
+	// 🔴 AN OWNER-CHAT-ONLY TOOL RUNS ONLY IN THIS OFFICER'S OWNER'S CHAT
+	// (officers.OperatorChatOnlyTool; listed only there too, toolsFor): the
+	// primary works the queue and reads outside content.
+	if officers.OperatorChatOnlyTool(name) {
+		if _, ok := operatorChatUserOf(ctx, o); !ok {
+			return toolErr(operatorChatOnly, name), true
+		}
+	}
 	if isShipTool(name) {
 		return s.dispatchShipTool(ctx, a, o, name, arguments), true
 	}
@@ -2168,6 +2215,10 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		return s.officerContentDue(ctx, o), true // content_sets.go
 	case officers.ToolPostReadback:
 		return s.officerPostReadback(ctx, a, o, arguments), true // plugin_readbacks.go
+	case officers.ToolPostMetrics:
+		return s.officerPostMetrics(ctx, a, o, arguments), true // plugin_post_metrics.go
+	case officers.ToolScoreboard:
+		return s.officerScoreboard(ctx, a, o, arguments), true // officer_scoreboard.go
 	case officers.ToolContactGet, officers.ToolContactsList, officers.ToolContactNote, officers.ToolEngagementByPost:
 		return s.officerContactTool(ctx, a, o, name, arguments), true // officer_contacts.go
 	case officers.ToolPagePublish:
@@ -2176,6 +2227,8 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		return s.officerTaskCreate(ctx, a, o, arguments), true // officer_task_create.go
 	case officers.ToolTaskHandoff:
 		return s.officerTaskHandoff(ctx, a, o, arguments), true // officer_task_handoff.go
+	case officers.ToolProposeInstructions:
+		return s.officerProposeInstructions(ctx, a, o, arguments), true // officer_instructions.go
 	}
 	// The obs tools pass their arguments to HQ unchanged (officers.
 	// ObsQueryArgs) — but for a judgement instance's item_id, which is
@@ -2275,11 +2328,13 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		Proposes string `json:"proposes"`
 		NeedsYou string `json:"needs_you"`
 		// officer_ask_person's.
-		To              string          `json:"to"`
-		Question        string          `json:"question"`
-		Headline        string          `json:"headline"`
-		Options         []string        `json:"options"`
-		Multi           bool            `json:"multi"`
+		To       string `json:"to"`
+		Question string `json:"question"`
+		Headline string `json:"headline"`
+		Multi    bool   `json:"multi"`
+		// The ask contract's arguments (officer_ask_contract.go), options
+		// included: officer_ask_person's and officer_complete's escalation.
+		askContractArgs
 		ImageIDs        []string        `json:"image_ids"`
 		ContextURL      string          `json:"context_url"`
 		DeadlineSeconds json.RawMessage `json:"deadline_seconds"`
@@ -2448,9 +2503,12 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		if bad := officers.CheckChoices(in.Choices, in.Outcome); bad != "" {
 			return toolErr("%s", bad), true
 		}
-		escalation, bad := completeEscalation(o, in.Outcome, in.Question, in.Why, in.Options, in.Refs)
-		if bad != "" {
-			return toolErr("%s", bad), true
+		// 🔴 THE ASK CONTRACT GATES A BUILTIN OFFICER'S ESCALATION
+		// (officer_ask_contract.go): refused, or accepted with its problems
+		// recorded (warn mode), before anything else is checked or sent.
+		escalation, askWarning, refusal := s.completeEscalationAsk(ctx, o, in.Outcome, in.Question, in.Why, in.askContractArgs, in.Refs)
+		if refusal != "" {
+			return refusal, true
 		}
 		if strings.TrimSpace(in.Summary) == "" || utf8.RuneCountInString(in.Summary) > officers.MaxSummaryChars {
 			return toolErr("summary is required and at most %d characters", officers.MaxSummaryChars), true
@@ -2503,6 +2561,7 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		if err == nil {
 			s.officerRT.forgetShadow(o.ID, in.ItemID)
 			s.officerItemEnded(o, instance, in.ItemID)
+			body = withAskContractWarning(body, askWarning)
 		}
 	case officers.ToolRelease:
 		if bad := needItem(); bad != "" {
@@ -2519,8 +2578,24 @@ func (s *Server) dispatchOfficerTool(ctx context.Context, a agents.Agent, name, 
 		if bad := needItem(); bad != "" {
 			return bad, true
 		}
-		ask := officers.Ask{To: in.To, Question: in.Question, Headline: in.Headline, Options: in.Options, Multi: in.Multi, Images: in.ImageIDs, ContextURL: in.ContextURL, DeadlineSeconds: in.DeadlineSeconds}
-		return s.officerAskPerson(ctx, c, o, instance, in.ItemID, ask), true
+		opts, perr := in.askContractArgs.options()
+		if perr != nil {
+			return toolErr("%v", perr), true
+		}
+		ask := officers.Ask{To: in.To, Question: in.Question, Headline: in.Headline, Options: officers.AskOptionLabels(opts), Multi: in.Multi, Images: in.ImageIDs, ContextURL: in.ContextURL, DeadlineSeconds: in.DeadlineSeconds}
+		// 🔴 THE ASK CONTRACT GATES A BUILTIN OFFICER'S ASK
+		// (officer_ask_contract.go); an HQ officer's is HQ's, and the
+		// contract's arguments are refused on it, never dropped.
+		var askWarning map[string]any
+		if o.IsBuiltin() {
+			var refusal string
+			if ask, askWarning, refusal = s.askPersonContract(ctx, o, ask, in.askContractArgs, opts); refusal != "" {
+				return refusal, true
+			}
+		} else if in.askContractArgs.given(opts) {
+			return contractNotServed(o, name), true
+		}
+		return s.officerAskPerson(ctx, c, o, instance, in.ItemID, ask, askWarning), true
 	case officers.ToolReleaseEvaluation:
 		post, perr := officers.ParseCaptainPost([]byte(orEmptyJSON(arguments)))
 		if perr != nil {
@@ -2557,14 +2632,20 @@ const askedNote = "asked. Your lease on this item has ENDED: HQ set it to waitin
 // forwarder and the LLM proxy's item meter stop for the item as on
 // complete/release, and the result says so
 // in words (askedNote): the instance's next move is to stop working the item.
-func (s *Server) officerAskPerson(ctx context.Context, c officers.Backend, o officers.Officer, instance string, item officers.ItemID, ask officers.Ask) string {
+func (s *Server) officerAskPerson(ctx context.Context, c officers.Backend, o officers.Officer, instance string, item officers.ItemID, ask officers.Ask, askWarning map[string]any) string {
 	ab, err := officers.Serves[officers.AsksBackend](c, officers.CapAsks)
 	if err != nil {
 		return notServedResult(officers.ToolAskPerson, err)
 	}
 	body, err := ab.CreateAsk(ctx, item, instance, ask)
+	if err == nil && ask.Contract != nil {
+		// filed: its officer's clock starts at its first contract ask
+		s.markContractShown(ctx, o.Owner, o.ID)
+	}
 	if err == nil {
 		s.officerItemEnded(o, instance, item)
+		// a warn-mode ask's problems, shown to the officer
+		body = withAskContractWarning(body, askWarning)
 	}
 	return askToolResult(o, body, err)
 }
@@ -3111,6 +3192,9 @@ func toolResultFrom(src, name string, body []byte, err error) string {
 // declared officer every call is refused (officerOf).
 func (s *Server) registerOfficerRoutes(mux Mux) {
 	mux.HandleFunc("POST "+podagent.AskImagePath, s.requireRelayAgent(s.handleOfficerAskImage))
+	// A file attached in a person's chat, fetched by a locked instance
+	// (officer_chat_files.go).
+	mux.HandleFunc("GET "+officerChatFilePath+"{id}", s.requireRelayAgent(s.handleOfficerChatFile))
 }
 
 // handleOfficerAskImage is POST /agent/officer/ask-images?filename=<name>. An

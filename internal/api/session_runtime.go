@@ -141,6 +141,11 @@ func withRoute(ctx context.Context, a agents.Agent, sess agents.ChatSession, che
 			// primary's instructions, not a side session's.
 			h.Set(agents.HeaderOCPinned, "1")
 		}
+	case agents.SessionRuntimeCodex:
+		// A Codex session: likewise (agents.CodexResponsesPath). It is never the
+		// primary (handleAgentSessionDefault), so it is never pinned.
+		h.Set(agents.HeaderCodexSession, sess.SessionKey)
+		h.Set(agents.HeaderCodexModel, sess.Model)
 	default:
 		return ctx
 	}
@@ -151,9 +156,11 @@ func withRoute(ctx context.Context, a agents.Agent, sess agents.ChatSession, che
 // on: the deployment's (MUSTER_CHIEF_SESSION_RUNTIMES), for the chief only, and
 // claude-code only for a claude-code chief (ccd is what runs it). opencode
 // needs a claude-code chief too (ccd runs it as well), AND the spend door it
-// reaches its model through (opencodeOffered). Empty: no picker.
+// reaches its model through (opencodeOffered). Codex, run by the same ccd, has a
+// switch of its own that needs nothing in the list (codexOffered). Empty: no
+// picker.
 func (s *Server) sessionRuntimesFor(ctx context.Context, a agents.Agent) []string {
-	if len(s.ext.SessionRuntimes) == 0 {
+	if len(s.ext.SessionRuntimes) == 0 && s.codex == nil {
 		return nil
 	}
 	if _, ok := s.sessionRuntimeStore(); !ok || !s.isChiefAgent(ctx, a) {
@@ -161,7 +168,11 @@ func (s *Server) sessionRuntimesFor(ctx context.Context, a agents.Agent) []strin
 	}
 	var out []string
 	for _, rt := range agents.SessionRuntimes {
-		if !slices.Contains(s.ext.SessionRuntimes, rt) {
+		if rt == agents.SessionRuntimeCodex {
+			if !s.codexOffered(a) {
+				continue
+			}
+		} else if !slices.Contains(s.ext.SessionRuntimes, rt) {
 			continue
 		}
 		if agents.ResolveKind(a.Kind) != agents.KindClaudeCode {
@@ -227,6 +238,8 @@ func (s *Server) runtimeSessionModel(ctx context.Context, a agents.Agent, runtim
 	return agents.ValidateSessionRuntime(runtime, model)
 }
 
+var errMakePrimaryCodex = errors.New("a Codex chat cannot be the primary chat: every message to your chief would then be billed by use")
+
 var errRuntimeNotOffered = errors.New("that runtime is not offered for this agent's sessions " +
 	"(only the chief's, and only those MUSTER_CHIEF_SESSION_RUNTIMES names)")
 
@@ -263,6 +276,13 @@ func (s *Server) handleAgentSessionDefault(w http.ResponseWriter, r *http.Reques
 		http.NotFound(w, r)
 		return
 	}
+	// 🔴 AN OFFICER CHAT LANE IS NEVER A PRIMARY (agents.ClassifySessionKey: a
+	// person's chat with an officer or an HQ chat's, original or moved): every
+	// delivery to the agent would land in it. Refused, nothing moved.
+	if agents.ClassifySessionKey(sess.SessionKey).Lane {
+		http.Error(w, errMakePrimaryLane.Error(), http.StatusBadRequest)
+		return
+	}
 	// 🔴 THE CHIEF'S PRIMARY MODEL HAS ONE WRITER, the owner's Primary model
 	// pick (chief_primary_model.go): an OpenRouter chat is refused here, with
 	// nothing moved, pointing at that pick. Any other chat made the primary
@@ -271,6 +291,12 @@ func (s *Server) handleAgentSessionDefault(w http.ResponseWriter, r *http.Reques
 	chief := s.isChiefAgent(ctx, a)
 	if chief && sess.Runtime == agents.SessionRuntimeOpencode {
 		http.Error(w, errMakePrimaryOpenRouter.Error(), http.StatusBadRequest)
+		return
+	}
+	// The primary takes every delivery, whoever sent it, and a Codex chat is billed
+	// by use: not offered (docs/codex-containers.md, "Left out").
+	if sess.Runtime == agents.SessionRuntimeCodex {
+		http.Error(w, errMakePrimaryCodex.Error(), http.StatusBadRequest)
 		return
 	}
 	if err := st.SetDefaultSession(ctx, a.ID, sess.ID); err != nil {
@@ -323,3 +349,6 @@ func (s *Server) pickerRuntimes(ctx context.Context, a agents.Agent) []ui.Sessio
 	}
 	return out
 }
+
+// errMakePrimaryLane refuses making an officer chat lane an agent's primary.
+var errMakePrimaryLane = errors.New("this chat is a conversation with an officer, so it cannot be the primary: messages to this agent would land in it")

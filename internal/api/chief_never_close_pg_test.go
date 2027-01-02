@@ -53,7 +53,7 @@ func TestAChiefChatMessageLeavesTheChiefsAsksOpen(t *testing.T) {
 		}
 	}
 	// Still in the queue.
-	queue := f.page(t, "/attention")
+	queue := f.page(t, "/asks")
 	for _, id := range []int64{plain.ID, gate.ID} {
 		if !containsAskItem(queue, id) {
 			t.Errorf("ask %d left the queue", id)

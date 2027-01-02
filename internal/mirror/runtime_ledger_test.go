@@ -16,7 +16,7 @@ import (
 // runtimeConst reports whether an identifier is one of internal/mirror's
 // names for a runtime: the runtime constants.
 func runtimeConst(name string) bool {
-	return name == "RuntimeClaude" || name == "RuntimeOpenCode"
+	return name == "RuntimeClaude" || name == "RuntimeOpenCode" || name == "RuntimeCodex"
 }
 
 // ledgerScope is the mirror surface the ledger reads: the server and host
@@ -129,18 +129,25 @@ func TestEveryPlaceThatNamesARuntimeIsListed(t *testing.T) {
 		t.Fatalf("instrument check: parsed %d source files; is the test running in internal/mirror?", files)
 	}
 	want := []string{
-		// The chief's stall nudges judge opencode panes — and only those of the
-		// non-Claude runtimes — by the owner's choice (chief_nudge.go).
-		"internal/api/chief_nudge.go nudgeWindowKey ×1",
-		// The queue's per-runtime words: Claude Code's and opencode's (the
-		// opencode API send, docs/design/opencode-first-class.md).
-		"internal/api/send_queue.go (declarations) ×2",
+		// The chief's stall nudges judge opencode's and Codex's panes — and only
+		// those of the non-Claude runtimes — by the owner's choice (chief_nudge.go).
+		// What muster says of a named ask, by who asks: opencode's words and Codex's.
+		"internal/api/ask_words.go (declarations) ×2",
+		"internal/api/chief_nudge.go nudgeWindowKey ×2",
+		// A caller of the mirror door that names no runtime is Claude Code's: its
+		// wording.
+		"internal/api/mirror_mcp.go Server.handleMirrorMCP ×1",
+		// The queue's per-runtime words: Claude Code's, opencode's (the
+		// opencode API send, docs/design/opencode-first-class.md) and Codex's.
+		"internal/api/send_queue.go (declarations) ×3",
 		"internal/api/send_queue.go queueWordsOf ×1",
 		// Session state's "listed without its key" rule (session_state.go): a
-		// pane still running an agent — Claude Code, opencode, or a Claude pane
+		// pane still running an agent — Claude Code, opencode, Codex, or a Claude pane
 		// the host could not match to its transcript (AgentNote) — is present;
 		// one that runs none is gone. It is nudgeWindowKey's runtime set.
-		"internal/api/session_state.go listedUnkeyed ×1",
+		"internal/api/session_state.go listedUnkeyed ×2",
+		// Its rule for acting without the owner's tap.
+		"internal/api/session_tap.go toolCaller.runtime ×1",
 		// A chief subject's runtime LABEL (view_chief.go): a Claude Code window
 		// has no RuntimeSpec (Spec is false for it), so it is named "claude"
 		// here; every other runtime's name comes from its spec. It decides
@@ -148,35 +155,39 @@ func TestEveryPlaceThatNamesARuntimeIsListed(t *testing.T) {
 		"internal/api/view_chief.go Server.sessionSubject ×1",
 		"internal/cmd/host/opencode_list.go printOpenCode ×1",
 		"internal/mirror/agentstate.go Hub.AgentState ×1",
-		// The host view's opencode flags: OpenCodeAnswer and OpenCodeSend.
-		"internal/mirror/hub.go Hub.Hosts ×2",
+		// The `/` menu of an entry that names no runtime is Claude Code's, which
+		// the wire never names; every other runtime's comes from its spec.
+		"internal/mirror/catalog_runtime.go SessionView.MenuSpec ×1",
+		// The host view's flags: OpenCodeAnswer, OpenCodeSend, CodexSend and
+		// CodexAnswer; and what the welcome tells a host that answers Codex.
+		"internal/mirror/hub.go Hub.Hosts ×4",
+		"internal/mirror/hub.go Hub.ServeConnMarking ×1",
 		"internal/mirror/hub.go hostConn.target ×1",
 		"internal/mirror/hub.go hostConn.targetRuntime ×1",
-		// An MCP caller that is an opencode session is named by its opencode
-		// session's key, and only an opencode window runs it
-		// (mcpcaller.go, the mirrored sessions' MCP door's one window rule).
-		"internal/mirror/mcpcaller.go Window.RunsMCPCaller ×1",
-		"internal/mirror/mcpcaller.go openCodeSpec ×1",
-		"internal/mirror/opencode_answer.go Hub.AnswerOpenCodeAsk ×2",
-		"internal/mirror/opencode_answer.go Hub.relayOpenCodeAnswer ×1",
-		// An opencode question's whole form (opencode_form.go): opencode's
-		// own wire, the window checked to be opencode's.
-		"internal/mirror/opencode_form.go Hub.AnswerOpenCodeForm ×1",
-		"internal/mirror/opencode_form.go Hub.OpenCodeForm ×1",
-		"internal/mirror/opencode_form.go Hub.openCodeAskWindow ×1",
-		// An opencode dispatch's final reply rides only an opencode window: it
-		// is opencode's own wire (outcomes.go), the runtime with no muster tool.
-		"internal/mirror/outcomes.go NormalizeOutcomes ×1",
-		"internal/mirror/runtime.go (declarations) ×4",
+		"internal/mirror/runtime.go (declarations) ×7",
+		// A session key with no runtime's prefix is Claude Code's.
+		"internal/mirror/runtime.go RuntimeOfKey ×1",
 		"internal/mirror/transcript.go hostConn.claudeWaiting ×1",
 		// (boundTurnError asks RuntimeSpec.TurnErrors now: Claude Code and
 		// opencode both report how a turn ended.)
 		"internal/mirror/wire.go (declarations) ×1",
 		"internal/mirror/wire.go Window.AgentRuntime ×1",
-		// A tool call from opencode — to the preview tools or muster's — names
-		// its session in opencode's own _meta key, so only an opencode pane's
-		// session can match it (mcpproxy.go, "AN OPENCODE CALLER").
-		"internal/mirrorhost/mcpproxy.go MCPProxy.openCodeBinding ×1",
+		// Why a window that is not Claude Code's was closed at once, in its
+		// runtime's words (agentclose.go).
+		"internal/mirrorhost/agentclose.go hostSide.closeAgent ×1",
+		// A Codex pane claimed, and the runtime's name (codex.go); its view
+		// checking the window is Codex's NOW (codex_stream.go).
+		"internal/mirrorhost/codex.go CodexSource.resolve ×1",
+		"internal/mirrorhost/codex.go codexRuntime.Name ×1",
+		// An ask and its answer checking the same (codex_asks.go), and the hook that
+		// raises one (codex_hook.go).
+		"internal/mirrorhost/codex_asks.go hostSide.codexAsk ×1",
+		"internal/mirrorhost/codex_hook.go hostSide.codexApprovalOf ×1",
+		// The gated send checking the window is Codex's NOW (codex_send.go).
+		"internal/mirrorhost/codex_send.go hostSide.deliverCodex ×1",
+		"internal/mirrorhost/codex_stream.go hostSide.codexWindow ×1",
+		// The session files its state is followed in (codex_watch.go).
+		"internal/mirrorhost/codex_watch.go codexWatch.want ×1",
 		"internal/mirrorhost/opencode.go ResolveOpenCodePaneStarted ×1",
 		"internal/mirrorhost/opencode.go openCodeRuntime.LocatePanes ×1",
 		"internal/mirrorhost/opencode_asks.go hostSide.answerOpenCode ×1",
@@ -192,6 +203,8 @@ func TestEveryPlaceThatNamesARuntimeIsListed(t *testing.T) {
 		// The host reading an idle opencode window's turn error checks the
 		// window is opencode's (opencode_turnerror.go).
 		"internal/mirrorhost/opencode_turnerror.go OpenCodeSource.attachTurnErrors ×1",
+		// A resume that names no runtime is an older muster's, for Claude Code.
+		"internal/mirrorhost/resume.go hostSide.spawnResume ×1",
 		"internal/mirrorhost/runtime.go claudeRuntime.Name ×1",
 		"internal/mirrorhost/runtime.go openCodeRuntime.Name ×1",
 		"internal/mirrorhost/transcript.go hostSide.watch ×1",

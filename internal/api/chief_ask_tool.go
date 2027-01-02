@@ -86,7 +86,7 @@ func chiefAskToolDef() agents.ToolDef {
 func answerSessionQuestionToolDef() agents.ToolDef {
 	id := intProp("The question's id, as the session question block names it.", 1, 1<<53)
 	return agents.ToolDef{Type: "function", Name: answerSessionQuestionTool,
-		Description: "Answer a question one of your owner's mirrored Claude Code sessions asked you (chief_ask). The session gets your answer " +
+		Description: "Answer a question one of your owner's mirrored sessions asked you (chief_ask). The session gets your answer " +
 			"as yours (answered_by chief). Only a question put to you, once, while it is open. If only your owner can answer, ask them with " +
 			"attention_ask, then pass their answer on here.",
 		Parameters: objSchema(map[string]any{"id": id, "answer": strProp("Your answer: free text, or one of the question's options.")}, "id", "answer")}
@@ -368,7 +368,11 @@ func (s *Server) startChiefTurnOnce(ctx context.Context, chief agents.Agent, ses
 // and the routed message's sender, subject and body.
 func renderChiefQuestion(q attention.Ask, where string, about *routedAbout, nonce string) string {
 	id := strconv.FormatInt(q.ID, 10)
-	pre := "muster: one of your owner's mirrored Claude Code sessions — host " + q.Asker.MirrorHost + ", Claude session " +
+	word, idWord := sessionRuntimeWord(q.Asker.MirrorSession), "session"
+	if word == mirror.KindClaudeCode {
+		idWord = "Claude session"
+	}
+	pre := "muster: one of your owner's mirrored " + word + " sessions — host " + q.Asker.MirrorHost + ", " + idWord + " " +
 		q.Asker.MirrorSession + " (subject mirror:" + q.Asker.MirrorSession + ") — asks you a question, session question #" + id + "."
 	if about != nil {
 		pre += " It is about route " + about.route.RouteID + ", the plugin message_id " + strconv.FormatInt(about.msg.ID, 10) +

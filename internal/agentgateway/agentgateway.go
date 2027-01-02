@@ -43,6 +43,7 @@ import (
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/ccpool"
 	"github.com/ZacxDev/muster/internal/provision"
+	"github.com/ZacxDev/muster/internal/runtimehttp"
 )
 
 // DefaultTurnTimeout bounds ONE REQUEST to the agent runtime — it is the default
@@ -318,7 +319,7 @@ func New(cfg Config) (*Gateway, error) {
 		secrets:  cfg.Secrets,
 	}
 	if g.client == nil {
-		g.client = &http.Client{Timeout: DefaultTurnTimeout}
+		g.client = &http.Client{Timeout: DefaultTurnTimeout, Transport: runtimehttp.Transport()}
 	}
 	return g, nil
 }
@@ -411,17 +412,45 @@ func (g *Gateway) Resolve(ctx context.Context, a agents.Agent) (Target, error) {
 // [Gateway.Resolve]: /v1/responses, falling back to /v1/chat/completions on a 404
 // (see Chat).
 func (g *Gateway) Send(ctx context.Context, t Target, sessionKey, message string, emit func(string)) (string, error) {
+	return g.sendTurn(ctx, t, sessionKey, message, textDeltasOnly(emit), emit)
+}
+
+// sendTurn is Send's turn, telling events the responses transport's stream
+// and text the chat-completions fallback's deltas (either may be nil).
+func (g *Gateway) sendTurn(ctx context.Context, t Target, sessionKey, message string, events agents.StreamEmit, text func(string)) (string, error) {
 	client := g.clientFor(t.kind)
 	reply, err := agents.RunToollessTurn(ctx, client, agents.ResponsesURL(t.ep), t.bearer, sessionKey,
-		g.model, "", message, textDeltasOnly(emit))
+		g.model, "", message, events)
 	if !errors.Is(err, agents.ErrResponsesUnsupported) {
 		err = g.noteFailure(ctx, t, err)
 	} else {
 		reply, err = agents.ChatStream(ctx, client, agents.ChatCompletionsURL(t.ep), t.bearer, sessionKey,
-			g.model, []agents.ChatMessageIn{{Role: "user", Content: message}}, emit)
+			g.model, []agents.ChatMessageIn{{Role: "user", Content: message}}, text)
 	}
 	g.noteSuccess(ctx, t, reply, err)
 	return reply, err
+}
+
+// ChatEvents is [Gateway.Chat] with the turn's whole event stream: the text
+// deltas AND the tools the runtime ran itself (ccd's Claude Code: its native
+// tool rows, cctranscript.NativeToolItem) and its thinking, as the responses
+// transport reports them — what a caller needs to store the turn as an agent
+// chat stores one (agents.PartCollector: the reply's text and its tool rows).
+// The turn sent is Chat's, byte for byte (no tools, no instructions): only
+// what the caller is told differs. 🔴 Chat's text-only filter (textDeltasOnly)
+// is for a caller that DRAWS the stream as the reply; a collector sorts the
+// kinds itself, so it is not applied. On a runtime with no /v1/responses
+// (ChatStream's fallback) only the text is there to tell.
+func (g *Gateway) ChatEvents(ctx context.Context, a agents.Agent, sessionKey, message string, emit agents.StreamEmit) (string, error) {
+	t, err := g.Resolve(ctx, a)
+	if err != nil {
+		return "", err
+	}
+	var text func(string)
+	if emit != nil {
+		text = func(delta string) { emit(agents.StreamEvent{Kind: "text", Text: delta}) }
+	}
+	return g.sendTurn(ctx, t, sessionKey, message, emit, text)
 }
 
 // clientFor returns the HTTP client a kind's turns use: the configured client,
@@ -460,11 +489,11 @@ func (g *Gateway) noteFailure(ctx context.Context, t Target, err error) error {
 	if err == nil || g.accounts == nil || t.account == "" {
 		return err
 	}
-	// 🔴 AN OPENCODE SESSION'S FAILURE MARKS NO CLAUDE ACCOUNT. Its model is an
-	// OpenRouter one, reached through muster's proxy on the chief sessions'
-	// key: a 429 or a refused key there says nothing about the chief's Claude
+	// 🔴 AN OPENCODE OR CODEX SESSION'S FAILURE MARKS NO CLAUDE ACCOUNT. Its model
+	// is not Claude's, and is reached through muster's proxy on a key of
+	// muster's: a 429 or a refused key there says nothing about the chief's Claude
 	// subscription, and marking it would fail every agent on it over.
-	if agents.IsOpencodeTurn(ctx) {
+	if agents.OffClaudeTurn(ctx) {
 		return err
 	}
 	var rt *agents.RuntimeError

@@ -105,13 +105,13 @@ for (const vp of [
       await page.goto(`${origin}/officers/${encodeURIComponent(id)}`);
 
       // The head in plain words: no id, no setting's name (both behind its ⓘ),
-      // and the raw queue folded away in Technical details.
+      // and no Technical details (the raw queue) at all.
       const head = page.locator('#officer-head');
       await expect(head).not.toContainText(id, { useInnerText: true });
       await expect(head).not.toContainText('MUSTER_', { useInnerText: true });
       await expect(page.locator('#officer-reason')).toContainText("it runs on e2e-laptop, and this server can't start it on that machine right now.");
-      await expect(page.locator('#officer-technical')).not.toHaveAttribute('open');
-      await expect(page.locator('#officer-queue')).toBeHidden();
+      await expect(page.locator('#officer-technical')).toHaveCount(0);
+      await expect(page.locator('#officer-queue')).toHaveCount(0);
 
       const needs = page.locator('#officer-needs-you');
       await expect(needs).toBeVisible();
@@ -148,9 +148,10 @@ for (const vp of [
       await r.locator('select[name=when]').selectOption('1h');
       await r.locator('[data-refusal-refile-submit]').click();
       await page.waitForURL((u) => u.pathname === `/officers/${id}` && u.searchParams.get('notice') === 'refiled');
-      await expect(page.locator('#officer-needs-you [data-refusal]')).toHaveCount(0);
-      await expect(page.locator('#officer-needs-you')).toHaveAttribute('data-needs-count', '0');
-      await expect(page.locator('#officer-needs-none')).toBeVisible();
+      // Nothing waits any more: no Needs-you card at all (no "Nothing needs
+      // you."), and the Budget card is still there.
+      await expect(page.locator('#officer-needs-you')).toHaveCount(0);
+      await expect(page.locator('#officer-budget')).toBeVisible();
 
       // 4. What it did, on the Activity tab: the sent post, with a link to
       // it, and the finished item — each a card whose detail holds the whole

@@ -265,7 +265,7 @@ func TestTheOutreachBatchBindsTheTickedSet(t *testing.T) {
 	w := newOutboundWorld(t, true)
 	ids, items := w.followsFor("gil", "hal")
 	batch := plugins.BatchID(1, builtinOfficerID, w.draft(ids[0]).CreatedAt.UTC().Format("2006-01-02"))
-	page := w.do("GET", "/attention?tab=drafts", "", func(r *http.Request) { r.Header.Set("Cookie", sessionCookieFor(w.srv)) }).Body.String()
+	page := w.do("GET", "/asks?tab=drafts", "", func(r *http.Request) { r.Header.Set("Cookie", sessionCookieFor(w.srv)) }).Body.String()
 	if !strings.Contains(page, `data-outreach-batch="`+batch+`"`) || strings.Contains(page, `data-draft-id="`+strconv.FormatInt(ids[0], 10)+`"`) {
 		t.Fatalf("the drafts tab does not draw the follows as one batch card")
 	}
@@ -359,7 +359,7 @@ func TestOutreachAuditRoundOne(t *testing.T) {
 		bearerTok(w.tok)); rec.Code != http.StatusAccepted {
 		t.Fatalf("the other sender's message: %d %s", rec.Code, rec.Body)
 	}
-	page := w.do("GET", "/attention?tab=drafts", "", func(r *http.Request) { r.Header.Set("Cookie", sessionCookieFor(w.srv)) }).Body.String()
+	page := w.do("GET", "/asks?tab=drafts", "", func(r *http.Request) { r.Header.Set("Cookie", sessionCookieFor(w.srv)) }).Body.String()
 	if strings.Contains(page, "EVIL WORDS") || !strings.Contains(page, "nice work") {
 		t.Fatalf("the batch card shows another sender's words as the person's engagement")
 	}

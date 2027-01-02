@@ -200,7 +200,7 @@ func TestAnOlderHostsOpenCodeQuestionSaysWhy(t *testing.T) {
 	s, ts := viewServer(t, m.fakeMirror)
 	s.UseExtensions(Extensions{Mirror: m, Notes: stubNotesStore{}, Agents: mirrorAgents{}, SessionLiveness: stubLiveness{}, Provisioner: newFakeTerminal()})
 	_, card := mirrorGet(t, s, ts, asksPath)
-	if !strings.Contains(card, html_(openCodeCardNoForms)) || strings.Contains(card, "data-ask-submit") {
+	if !strings.Contains(card, html_(askWordsOf("opencode").cardNoForms)) || strings.Contains(card, "data-ask-submit") {
 		t.Fatalf("the card:\n%s", card)
 	}
 }
@@ -276,6 +276,11 @@ func TestAMixedFormKeepsEachQuestionsOwnAnswerBox(t *testing.T) {
 	if len(picks) != 1 || !reflect.DeepEqual(picks[0], want) {
 		t.Fatalf("relayed %+v; want %+v", picks, want)
 	}
+	// The same question skipped ("Other" left blank): relayed as skipped.
+	skip := answerForm(ocAskForm, "a0", "1", "a1", "__other__", "o1", " ")
+	if got, _, err := formPicks(f, skip); err != nil || !reflect.DeepEqual(got, []mirror.OpenCodePick{{Key: "q0", Picks: []int{1}}, {Key: "q1", Other: "Skipped (no answer)"}}) {
+		t.Fatalf("a blank answer of one's own: %+v, %v", got, err)
+	}
 	// An answer of one's own on the question that takes none: refused, saying so.
 	resp, body = answerReq(t, s, ts, answerForm(ocAskForm, "a0", "__other__", "o0", "main-ish", "a1", "__other__", "o1", "x"), "", "")
 	if resp.StatusCode != http.StatusBadRequest || !strings.Contains(body, "takes only its own options") {
@@ -346,7 +351,7 @@ func TestAnAnsweredOpenCodeQuestionStaysAnsweredWhileTheListingCatchesUp(t *test
 			t.Errorf("the poll after a successful answer lacks %q:\n%s", want, card)
 		}
 	}
-	for _, bad := range []string{html_(openCodeCardGone), "Nothing was answered here", "data-ask-submit"} {
+	for _, bad := range []string{html_(askWordsOf("opencode").gone), "Nothing was answered here", "data-ask-submit"} {
 		if strings.Contains(card, bad) {
 			t.Errorf("the poll after a successful answer shows %q:\n%s", bad, card)
 		}

@@ -9,6 +9,7 @@ import (
 	"github.com/ZacxDev/muster/internal/db"
 	"github.com/ZacxDev/muster/internal/dbtest"
 	"github.com/ZacxDev/muster/internal/officers"
+	"github.com/ZacxDev/muster/internal/openaiprice"
 )
 
 // ---------------------------------------------------------------------------
@@ -45,6 +46,44 @@ func TestAHostOfficerParses(t *testing.T) {
 		if list[0].OnHost() || list[0].RuntimeKind() != officers.RuntimePod || list[0].Host != "" {
 			t.Errorf("runtime %q parsed as %+v, want a pod officer", rt, list[0])
 		}
+	}
+}
+
+// TestAnOfficerSaysWhatItRunsAs: Claude Code unless it says Codex, on a machine or on
+// muster's servers.
+func TestAnOfficerSaysWhatItRunsAs(t *testing.T) {
+	for extra, want := range map[string]string{``: "claude", `,"agent_cli":""`: "claude", `,"agent_cli":"claude"`: "claude", `,"agent_cli":"codex"`: "codex"} {
+		list, err := officers.Parse(hostDecl(extra), noEnv, "muster-agent-")
+		if err != nil || list[0].CLI() != want {
+			t.Errorf("%s: %+v, %v", extra, list, err)
+		}
+	}
+	for raw, want := range map[string]string{
+		hostDecl(`,"agent_cli":"opencode"`): `agent_cli "opencode" is not one of claude, codex`,
+		hostDecl(`,"agent_cli":"sh"`):       `agent_cli "sh" is not one of claude, codex`,
+		`[{"id":"marketing:example","hq_url":"https://hq.example.com/api/v1","agent_cli":"codex","llm":{"daily_budget_usd":1}}]`:         "not beside `llm`",
+		`[{"id":"marketing:example","hq_url":"https://hq.example.com/api/v1","agent_cli":"codex","tiers":{"routine":{"model":"opus"}}}]`: "takes no `tiers`",
+	} {
+		if _, err := officers.Parse(raw, noEnv, "muster-agent-"); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", raw, err, want)
+		}
+	}
+	// The model it runs Codex on is muster's to pay for only on muster's servers, and always
+	// one with a price.
+	for raw, want := range map[string]string{
+		`[{"id":"marketing:example","backend":"builtin"}]`:                                          "",
+		`[{"id":"marketing:example","backend":"builtin","agent_cli":"codex"}]`:                      openaiprice.DefaultModel,
+		`[{"id":"marketing:example","backend":"builtin","agent_cli":"codex","model":"opus"}]`:       openaiprice.DefaultModel,
+		`[{"id":"marketing:example","backend":"builtin","agent_cli":"codex","model":"gpt-6-luna"}]`: "gpt-6-luna",
+		hostDecl(`,"agent_cli":"codex"`):                                                            "",
+	} {
+		list, err := officers.Parse(raw, noEnv, "muster-agent-")
+		if err != nil || list[0].CodexModel() != want {
+			t.Errorf("%s: %+v, %v, want Codex on %q", raw, list, err, want)
+		}
+	}
+	if got := (officers.Officer{}).CLI(); got != "claude" {
+		t.Errorf("an officer made outside Parse runs as %q", got)
 	}
 }
 
@@ -176,7 +215,7 @@ func TestAHostOfficersKickoffSaysWhereItRuns(t *testing.T) {
 // session names its newest row; ids are known only on their own host.
 func hostSpawnContract(t *testing.T, ctx context.Context, st officers.HostSpawnStore) {
 	t.Helper()
-	a, err := st.InsertHostSpawn(ctx, "marketing:example", "officer-marketing-example-1", "host-alpha")
+	a, err := st.InsertHostSpawn(ctx, "marketing:example", "officer-marketing-example-1", "host-alpha", "claude")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,7 +231,7 @@ func hostSpawnContract(t *testing.T, ctx context.Context, st officers.HostSpawnS
 	if ok, _ := st.RecordHostSpawnRefusal(ctx, a.ID, "host-alpha", "failed: x"); ok {
 		t.Fatal("a refusal overwrote a recorded window")
 	}
-	b, _ := st.InsertHostSpawn(ctx, "marketing:example", "officer-marketing-example-1", "host-alpha")
+	b, _ := st.InsertHostSpawn(ctx, "marketing:example", "officer-marketing-example-1", "host-alpha", "claude")
 	if ok, err := st.RecordHostSpawnRefusal(ctx, b.ID, "host-alpha", "no_repo: not listed"); !ok || err != nil {
 		t.Fatalf("did not record the refusal: %v", err)
 	}
@@ -211,6 +250,32 @@ func hostSpawnContract(t *testing.T, ctx context.Context, st officers.HostSpawnS
 	}
 	if _, err := st.HostSpawnForSession(ctx, "host-alpha", ""); err == nil {
 		t.Fatal("an empty session named a row")
+	}
+	// What it was started as is the row's; only a runtime that names its conversation
+	// late takes a first one after its window, and both take another.
+	if got, _ := st.HostSpawnByID(ctx, a.ID); got.Runtime != "claude" {
+		t.Fatalf("runs as %q", got.Runtime)
+	}
+	for _, c := range []struct {
+		runtime, first string
+		want           bool
+	}{{"claude", "s-7", false}, {"codex", "codex:s-7", true}} {
+		h, err := st.InsertHostSpawn(ctx, "other:example", "officer-other-example-1", "host-gamma", c.runtime)
+		if err != nil || h.Runtime != c.runtime {
+			t.Fatalf("%+v, %v", h, err)
+		}
+		if ok, err := st.RecordHostSpawnWindow(ctx, h.ID, "host-gamma", "@7", ""); !ok || err != nil {
+			t.Fatal(ok, err)
+		}
+		if ok, err := st.RecordHostSpawnSession(ctx, h.ID, "host-gamma", "@7", c.first); ok != c.want || err != nil {
+			t.Errorf("%s: a first conversation recorded %v, %v", c.runtime, ok, err)
+		}
+		if ok, err := st.RecordHostSpawnSession(ctx, h.ID, "host-gamma", "@8", "codex:s-8"); ok || err != nil {
+			t.Errorf("%s: another window's conversation was recorded (%v)", c.runtime, err)
+		}
+	}
+	if got, err := st.HostSpawnForSession(ctx, "host-gamma", "codex:s-7"); err != nil || got.Runtime != "codex" {
+		t.Fatalf("by its key: %+v, %v", got, err)
 	}
 	ids, err := st.HostSpawnIDs(ctx, "host-alpha", []int64{a.ID, b.ID, b.ID + 1000})
 	if err != nil || !ids[a.ID] || !ids[b.ID] || len(ids) != 2 {
@@ -329,7 +394,7 @@ func TestTheDatabaseHostSpawnStoreKeepsTheContract(t *testing.T) {
 	if err := pool.QueryRow(ctx, `SELECT nextval('public.host_dispatches_id_seq')`).Scan(&seq); err != nil {
 		t.Fatal(err)
 	}
-	h, err := officers.NewPGHostSpawnStore(pool).InsertHostSpawn(ctx, "marketing:example", "officer-marketing-example-2", "host-alpha")
+	h, err := officers.NewPGHostSpawnStore(pool).InsertHostSpawn(ctx, "marketing:example", "officer-marketing-example-2", "host-alpha", "claude")
 	if err != nil {
 		t.Fatal(err)
 	}

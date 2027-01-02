@@ -119,6 +119,7 @@ func TestAnUpstreamClaimantWithoutASessionIsNoClaim(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newTriageFixture(t, false)
+			f.noSessionToJudge()
 			id, m := f.assignRef(t, refKey(), claimSnap("in_progress", "in progress", map[string]any{"claimants": []map[string]any{cl}}))
 			f.mustGetItsCard(t, id, m)
 		})

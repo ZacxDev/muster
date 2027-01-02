@@ -29,9 +29,9 @@ import (
 // decides anything; it records what was asked, how it was answered and by
 // whom.
 //
-//   - plain_text, mirrored Claude Code: the hub's STATUS hook
+//   - plain_text, a mirrored session: the hub's STATUS hook
 //     (AskLogMirrorChanged, mirror.Service.SetStatusNotify) sees a window
-//     that names its Claude session go from busy to idle, and the last
+//     that names its session go from busy to idle, and the last
 //     assistant message is read from its transcript. It is resolved when the
 //     window next leaves idle (or turns idle again): the first user message
 //     after the question is the answer, with its provenance; a newer
@@ -116,7 +116,7 @@ type askAgentKey struct{ owner, agent, session int64 }
 
 type askSeen struct {
 	status, prompt string
-	// session is the Claude session the window showed.
+	// session is the key of the session the window showed.
 	session string
 }
 
@@ -238,7 +238,7 @@ func (s *Server) askLogRepo(ctx context.Context, claudeSession string) string {
 	}
 	repo := ""
 	for _, p := range prs[claudeSession] {
-		r, _, _ := strings.Cut(p, "#")
+		r := p.Repo
 		if repo != "" && r != repo {
 			return ""
 		}
@@ -290,7 +290,7 @@ func askLogPrefilter(text string) bool {
 }
 
 // ---------------------------------------------------------------------------
-// Mirrored windows: plain text (Claude Code) and opencode asks.
+// Mirrored windows: plain text, and the asks a runtime names.
 // ---------------------------------------------------------------------------
 
 // AskLogMirrorChanged is the ask log's half of the hub's status hook
@@ -298,7 +298,7 @@ func askLogPrefilter(text string) bool {
 // owner's windows' status moved. It diffs each window against what it last saw
 // and queues the captures a change calls for:
 //
-//   - a Claude window naming its session, busy → idle: a turn ended (read its
+//   - a window naming its session, busy → idle: a turn ended (read its
 //     last assistant message for a question);
 //   - such a window leaving idle (busy, waiting): the owner may have replied
 //     (resolve its open question);
@@ -329,10 +329,10 @@ func (s *Server) AskLogMirrorChanged(owner int64) {
 			k := askWinKey{owner: owner, host: h.Host, session: w.Session, window: w.ID}
 			listed[k] = true
 			prev, had := l.seen[k]
-			// session is the last NON-EMPTY Claude session the window showed:
+			// session is the last NON-EMPTY session the window showed:
 			// a cycle where the host names none (its locator missed the pane,
 			// a --resume) is not a new session.
-			cur := askSeen{status: w.Status, session: w.ClaudeSession}
+			cur := askSeen{status: w.Status, session: w.SessionKey()}
 			if cur.session == "" {
 				cur.session = prev.session
 			}
@@ -350,14 +350,14 @@ func (s *Server) AskLogMirrorChanged(owner int64) {
 			if cur.prompt != "" && cur.prompt != prev.prompt {
 				s.askLogOpenCodeAsk(owner, h.Host, w, at)
 			}
-			// The window now shows ANOTHER Claude session (a /clear, a new
+			// The window now shows ANOTHER session (a /clear, a new
 			// session in the same pane): the old one's open question can never
 			// be read again here — it ends gone, and its turn key goes. Only a
 			// DIFFERENT non-empty session: a blip to none closes nothing.
-			if had && prev.session != "" && w.ClaudeSession != "" && prev.session != w.ClaudeSession {
+			if had && prev.session != "" && w.SessionKey() != "" && prev.session != w.SessionKey() {
 				s.askLogWindowGone(owner, k, at)
 			}
-			if !had || !(w.Claude && w.ClaudeSession != "" && w.Runtime == "") {
+			if !had || w.SessionKey() == "" || askLogRuntime(w) == "" {
 				continue
 			}
 			switch {
@@ -380,9 +380,19 @@ func (s *Server) AskLogMirrorChanged(owner int64) {
 	}
 }
 
+// askLogRuntime is the runtime of the session window w shows, as a row names it; "" for
+// none the log knows.
+func askLogRuntime(w mirror.Window) string {
+	if w.Claude {
+		return asklog.RuntimeClaudeCode
+	}
+	rt, _ := w.Spec()
+	return askWordsOf(rt.Name).logRuntime
+}
+
 // askLogSession is window w of host as the stall sweep keys it.
 func askLogSession(host string, w mirror.Window) chiefnudge.Session {
-	c := chiefnudge.Session{Kind: chiefnudge.KindMirror, Key: w.ClaudeSession, Host: host, TmuxSession: w.Session, Window: w.ID,
+	c := chiefnudge.Session{Kind: chiefnudge.KindMirror, Key: w.SessionKey(), Host: host, TmuxSession: w.Session, Window: w.ID,
 		Index: w.Index, Status: w.Status}
 	if w.StatusSince > 0 {
 		c.StreakKey = "since:" + strconv.FormatInt(w.StatusSince, 10)
@@ -423,7 +433,7 @@ func (s *Server) askLogRead(ctx context.Context, c chiefnudge.Session) (askRead,
 // that started it and its text (askLogger.turns), so a later read that finds
 // the same turn writes nothing.
 func (s *Server) askLogTurnEnd(owner int64, k askWinKey, w mirror.Window, at time.Time) {
-	c := askLogSession(k.host, w)
+	c, key := askLogSession(k.host, w), w.SessionKey()
 	s.askLogDo(owner, asklog.KindPlainText, func(ctx context.Context) error {
 		read, err := s.askLogRead(ctx, c)
 		if err != nil {
@@ -432,21 +442,21 @@ func (s *Server) askLogTurnEnd(owner int64, k askWinKey, w mirror.Window, at tim
 		if err := s.askLogReplyIn(ctx, k, read.Msgs, at); err != nil {
 			return err
 		}
-		last, key, ok := askLogTurnQuestion(read.Msgs)
+		last, turn, ok := askLogTurnQuestion(read.Msgs)
 		if !ok {
 			return nil
 		}
 		s.askLog.mu.Lock()
-		seen := s.askLog.turns[k] == key
-		s.askLog.turns[k] = key
+		seen := s.askLog.turns[k] == turn
+		s.askLog.turns[k] = turn
 		s.askLog.mu.Unlock()
 		if seen || !askLogPrefilter(last.Text) {
 			return nil
 		}
 		jev, jerr := s.askLogClassify(ctx, owner, c, last.Text)
-		id, err := s.askLogOpen(ctx, asklog.Ask{Kind: asklog.KindPlainText, Runtime: asklog.RuntimeClaudeCode, Host: k.host,
-			TmuxSession: k.session, Window: k.window, ClaudeSession: w.ClaudeSession, Cwd: read.Cwd,
-			Repo: s.askLogRepo(ctx, w.ClaudeSession), EpisodeID: s.askLogEpisode(ctx, sessionstate.KindMirror, w.ClaudeSession),
+		id, err := s.askLogOpen(ctx, asklog.Ask{Kind: asklog.KindPlainText, Runtime: askLogRuntime(w), Host: k.host,
+			TmuxSession: k.session, Window: k.window, ClaudeSession: key, Cwd: read.Cwd,
+			Repo: s.askLogRepo(ctx, key), EpisodeID: s.askLogEpisode(ctx, sessionstate.KindMirror, key),
 			Question: last.Text, Jev: jev, AskedAt: at})
 		if err != nil {
 			return err
@@ -628,6 +638,10 @@ func askLogProvenanceOf(reply string, sent []sendqueue.SentBody) string {
 			// muster's own line relaying the owner's decision (session_wake.go):
 			// a relayed answer in 0089's words, never the person's own send.
 			return asklog.ProvNudge
+		case b.ManagedRoundID > 0:
+			// A managed session's saved prompt: sent by muster, no answer of the
+			// owner's to anything.
+			return asklog.ProvNudge
 		default:
 			return asklog.ProvMusterSend
 		}
@@ -647,18 +661,21 @@ func askLogTextProvenance(reply string) string {
 	return asklog.ProvPane
 }
 
-// askLogOpenCodeKind is the kind of an opencode ask of pending kind pk.
-func askLogOpenCodeKind(pk string) string {
+// askLogOpenCodeKind is the kind of an ask of pending kind pk that a window of rt
+// names, and its runtime.
+func askLogOpenCodeKind(rt mirror.RuntimeSpec, pk string) (kind, runtime string) {
+	w := askWordsOf(rt.Name)
 	if pk == mirror.PendingQuestion {
-		return asklog.KindOpenCodeQuestion
+		return w.logQuestion, w.logRuntime
 	}
-	return asklog.KindOpenCodePermission
+	return w.logPermission, w.logRuntime
 }
 
 // askLogOpenCodeAsk queues the capture of window w's named opencode ask.
 func (s *Server) askLogOpenCodeAsk(owner int64, host string, w mirror.Window, at time.Time) {
 	p := *w.Pending
-	kind := askLogOpenCodeKind(p.Kind)
+	rt, _ := w.Spec()
+	kind, runtime := askLogOpenCodeKind(rt, p.Kind)
 	q := p.Summary
 	var opts []string
 	if p.Kind == mirror.PendingQuestion {
@@ -678,7 +695,7 @@ func (s *Server) askLogOpenCodeAsk(owner int64, host string, w mirror.Window, at
 		if opts == nil {
 			raw = nil
 		}
-		_, err = s.askLogOpen(ctx, asklog.Ask{Kind: kind, Runtime: asklog.RuntimeOpenCode, Host: host, TmuxSession: w.Session,
+		_, err = s.askLogOpen(ctx, asklog.Ask{Kind: kind, Runtime: runtime, Host: host, TmuxSession: w.Session,
 			Window: w.ID, ClaudeSession: key, SourceRef: p.PromptID, Question: q, Options: raw, AskedAt: at,
 			EpisodeID: s.askLogEpisode(ctx, sessionstate.KindMirror, key)})
 		return err
@@ -690,7 +707,7 @@ func (s *Server) askLogOpenCodeAsk(owner int64, host string, w mirror.Window, at
 // muster replaces that end (askLogOpenCodeAnswered; asklog's soft outcomes).
 func (s *Server) askLogOpenCodeLeft(owner int64, prompt string, at time.Time) {
 	s.askLogDo(owner, asklog.KindOpenCodeQuestion, func(ctx context.Context) error {
-		return s.askLogResolveRef(ctx, asklog.OpenCodeKinds, prompt, asklog.Resolution{Outcome: asklog.OutcomeMovedOn, At: at})
+		return s.askLogResolveRef(ctx, asklog.NamedAskKinds, prompt, asklog.Resolution{Outcome: asklog.OutcomeMovedOn, At: at})
 	})
 }
 
@@ -699,7 +716,7 @@ func (s *Server) askLogOpenCodeLeft(owner int64, prompt string, at time.Time) {
 func (s *Server) askLogOpenCodeAnswered(owner int64, prompt, choice string) {
 	at := s.now()
 	s.askLogDo(owner, asklog.KindOpenCodeQuestion, func(ctx context.Context) error {
-		return s.askLogResolveRef(ctx, asklog.OpenCodeKinds, prompt, asklog.Resolution{Outcome: asklog.OutcomeAnswered,
+		return s.askLogResolveRef(ctx, asklog.NamedAskKinds, prompt, asklog.Resolution{Outcome: asklog.OutcomeAnswered,
 			Answer: choice, AnsweredBy: asklog.ByOwner, At: at})
 	})
 }
@@ -962,6 +979,12 @@ func (w askLoggingAttention) AnswerFromSession(ctx context.Context, id int64, an
 	return a, err
 }
 
+func (w askLoggingAttention) DeclineCardFromSession(ctx context.Context, id int64, option, host, session string) (attention.Ask, error) {
+	a, err := w.Store.DeclineCardFromSession(ctx, id, option, host, session)
+	w.settled(a, err)
+	return a, err
+}
+
 func (w askLoggingAttention) AnswerByChief(ctx context.Context, id int64, answer string) (attention.Ask, error) {
 	a, err := w.Store.AnswerByChief(ctx, id, answer)
 	w.settled(a, err)
@@ -1077,6 +1100,18 @@ func (w askLoggingAttention) CancelTeamPageCard(ctx context.Context, id int64) (
 	a, err := st.CancelTeamPageCard(ctx, id)
 	w.settled(a, err)
 	return a, err
+}
+
+// RecordSaySo forwards the say-so stamp (chief_say_so.go saySoStore): with
+// the ask log on, a store that has it must still be found by the assertion,
+// or no chief question is ever stamped and no answer counts. A store without
+// it stamps nothing, as the bare store would.
+func (w askLoggingAttention) RecordSaySo(ctx context.Context, id int64, so attention.SaySo) error {
+	st, ok := w.Store.(saySoStore)
+	if !ok {
+		return nil
+	}
+	return st.RecordSaySo(ctx, id, so)
 }
 
 // askLogAttentionOpened queues the capture of attention ask a.

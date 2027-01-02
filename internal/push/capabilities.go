@@ -22,11 +22,17 @@ const (
 	// checks both against the hashes the push names (PayloadV2.Draft), draws
 	// them, and signs those hashes with an Approve (the answer's `shown`).
 	CapDraftMedia Caps = 1 << iota
+	// CapStatus: the app takes the silent `status` push (SendStatus) — it reads
+	// GET /api/device/state again and draws nothing. Asked of EACH phone, never
+	// of all an owner's together (AllNativeHave): the signal carries nothing a
+	// less capable phone could show.
+	CapStatus
 )
 
 // capabilityNames is the one table of wire names.
 var capabilityNames = map[Caps]string{
 	CapDraftMedia: "draft_media",
+	CapStatus:     "status-v1",
 }
 
 // MaxCapabilities bounds how many names a registration may send: more than

@@ -341,6 +341,9 @@ for (const vp of [
       const p = pendingOf(page, text);
       await expect(p).toHaveAttribute('data-pending-send', 'failed', { timeout: 10_000 });
       await expect(p).toContainText('Claude is waiting on a permission prompt');
+      // The server's own reason already says "Not sent": the bubble says it
+      // once, never "Not sent: Not sent: …".
+      await expect(p.locator('[data-pending-status]')).toHaveText(/^Not sent: Claude is waiting on a permission prompt/);
       // D1: the reason is said ONCE — on the bubble, not in the status line too.
       await expect(page.locator('#mv-note'), 'the reason is not said twice').toBeHidden();
       await expect(page.locator('#mv-input'), 'the text is put back: nothing is lost').toHaveValue(text);
@@ -1179,6 +1182,9 @@ for (const vp of [
     // stale refusal line hid "Sending…".
     test('in the Terminal view a refused message keeps Retry and Dismiss past later sends, and their "Sending…" is said', async ({ page }) => {
       const t = await openTerminal(page);
+      // A real refusal (mirror.ClaudeBoxUnreadText): the server's reasons
+      // already say "Not sent", and the line beside the buttons says it once.
+      const p2Refusal = "Not sent: muster-mirror could not find Claude Code's input box on its screen, so it could not tell whether it is empty. Nothing was typed into the pane.";
       const posted: string[] = [];
       let first = true;
       await page.route(
@@ -1189,7 +1195,7 @@ for (const vp of [
           await sleep(800);
           if (first) {
             first = false;
-            return r.fulfill({ status: 409, headers: { 'Content-Type': 'text/plain' }, body: 'p2 refusal' });
+            return r.fulfill({ status: 409, headers: { 'Content-Type': 'text/plain' }, body: p2Refusal });
           }
           posted.push(text);
           return r.continue().catch(() => {});
@@ -1200,18 +1206,18 @@ for (const vp of [
       const beside = t.locator('[data-send-offer] [data-pending-held]');
       await t.locator('#mv-input').fill(m1);
       await press(t.locator('#mv-send'), vp.how === 'tap');
-      await expect(t.locator('#mv-note')).toHaveText('p2 refusal', { timeout: 10_000 });
+      await expect(t.locator('#mv-note')).toHaveText(p2Refusal, { timeout: 10_000 });
       await expect(t.locator('#mv-send-retry')).toBeVisible();
       await expect(dismiss, 'Dismiss with nothing waiting').toBeVisible();
       await expect(beside, 'the reason is said once: on the line').toBeHidden();
       await t.locator('#mv-input').fill(m2);
       await press(t.locator('#mv-send'), vp.how === 'tap');
       await expect(t.locator('#mv-note'), 'the later send is said').toHaveText('Sending…');
-      await expect(beside, 'the refusal, beside its buttons').toHaveText('Not sent: p2 refusal');
+      await expect(beside, 'the refusal, beside its buttons').toHaveText(p2Refusal);
       await expect(dismiss).toBeVisible();
       await expect(t.locator('#mv-send-retry')).toBeVisible();
       await expect.poll(() => posted, { timeout: 10_000 }).toEqual([m2]);
-      await expect(t.locator('#mv-note'), 'once it went, the line is the refusal\'s again').toHaveText('p2 refusal', { timeout: 10_000 });
+      await expect(t.locator('#mv-note'), 'once it went, the line is the refusal\'s again').toHaveText(p2Refusal, { timeout: 10_000 });
       await expect(beside).toBeHidden();
       await expect(dismiss, 'Dismiss still offered').toBeVisible();
       await press(dismiss, vp.how === 'tap');

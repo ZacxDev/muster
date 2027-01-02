@@ -161,7 +161,7 @@ const connectorApprovePath = "/ui/connector-requests/{id}/approve"
 // freshGates is EVERY route requireFreshSignIn guards (the ledger).
 var freshGates = []freshGate{accessKeyMintGate, devicePairGate, connectorApproveGate,
 	runnerTokenGate, adminInviteGate, adminResetLinkGate, agentStartGate, oidcLinkGate, oidcAdminUnlinkGate,
-	hostJoinApproveGate, chiefHostGate, sessionShareRepointGate}
+	hostJoinApproveGate, chiefHostGate, sessionShareRepointGate, taskStartAgentGate, updateStartGate, managedSaveGate, managedResumeGate, landerAllowGate}
 
 // requireFreshSignIn runs next only when the request's session is fresh
 // (stepup.Admit, on the gate's clock stepUpNow; a success slides its window). It goes INSIDE requireSession
@@ -287,6 +287,15 @@ func (s *Server) approvalCardStepUpWhy(ctx context.Context, a attention.Ask) str
 // draw the answer form from it.
 func (s *Server) cardStepUpWhy(ctx context.Context, a attention.Ask) string {
 	if why := s.teamCardStepUpWhy(ctx, a); why != "" {
+		return why
+	}
+	// An ask whose answer would be the owner's say-so, on a stale sign-in
+	// (chief_say_so.go saySoStepUpWhy).
+	if why := s.saySoStepUpWhy(ctx, a); why != "" {
+		return why
+	}
+	// An owner start card's Start agent (owner_start_card.go).
+	if why := s.ownerStartStepUpWhy(ctx, a); why != "" {
 		return why
 	}
 	return s.approvalCardStepUpWhy(ctx, a)

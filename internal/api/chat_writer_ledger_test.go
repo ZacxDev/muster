@@ -64,7 +64,15 @@ func TestEveryChatWriterIsClassified(t *testing.T) {
 		// The one owner-typed writer, and its replies.
 		`internal/api/agents.go (*Server).runEnteredTurn → AddChatMessage(role "user", TypedBy typedBy)`: chatOwnerTyped,
 		`internal/api/agents.go (*Server).runEnteredTurn → literal TypedBy: typedBy`:                     chatOwnerTyped,
-		`internal/api/agents.go (*Server).persistTurn → AddChatMessage(role "assistant", TypedBy -)`:     chatReply,
+		// The same line, kept for an agent that sleeps (agent_wake.go): its turn,
+		// once the agent is up, stores no second row. typedBy is the chat doors'
+		// ownerTypedBy, notTyped from a forward and the machine route.
+		`internal/api/agent_wake.go (*Server).holdForWake → AddChatMessage(role "user", TypedBy typedBy)`: chatOwnerTyped,
+		`internal/api/agent_wake.go (*Server).holdForWake → literal TypedBy: typedBy`:                     chatOwnerTyped,
+		// A turn's parts (its replies and tool rows): persistTurn's, an officer
+		// chat lane's (officer_chat.go Turn) and a plugin message's delivery's
+		// (plugins Deliver), through one writer, in one transaction.
+		`internal/agents/turn_store.go StoreTurnParts → AddChatMessage(role "assistant", TypedBy -)`: chatReply,
 		// A turn typed in an opencode chat's Terminal, and its answer (terminal_turns.go).
 		`internal/api/terminal_turns.go (*Server).storeTerminalTurn → AddChatMessage(role "user", TypedBy -)`:      chatTerminalTyped,
 		`internal/api/terminal_turns.go (*Server).storeTerminalTurn → AddChatMessage(role "assistant", TypedBy -)`: chatReply,
@@ -83,9 +91,9 @@ func TestEveryChatWriterIsClassified(t *testing.T) {
 		// written by muster, typed by nobody.
 		`internal/api/call_invite.go (*Server).routeCallInvite → AddChatMessage(role "user", TypedBy -)`: chatAgentSent,
 		// Plugin messages: delivered as a turn, or handed to the chief without one.
-		`internal/plugins/deliver.go (*Deliverer).Deliver → AddChatMessage(role "user", TypedBy -)`:      chatPluginMessage,
-		`internal/plugins/deliver.go (*Deliverer).Deliver → AddChatMessage(role "assistant", TypedBy -)`: chatReply,
-		`internal/plugins/deliver.go (*Deliverer).Handed → AddChatMessage(role "user", TypedBy -)`:       chatPluginMessage,
+		`internal/plugins/deliver.go (*Deliverer).Deliver → AddChatMessage(role "user", TypedBy -)`: chatPluginMessage,
+		`internal/plugins/deliver.go (*Deliverer).Handed → AddChatMessage(role "user", TypedBy -)`:  chatPluginMessage,
+		`internal/plugins/deliver.go (*Deliverer).Note → AddChatMessage(role "user", TypedBy -)`:    chatAgentSent,
 		// Task events.
 		`internal/api/task_routing.go (*Server).forwardToTaskAgent → AddChatMessage(role "user", TypedBy -)`: chatTaskEvent,
 		`internal/api/pr_closed.go (*Server).settleClosedPRMessage → AddChatMessage(role "user", TypedBy -)`: chatTaskEvent,
@@ -108,7 +116,6 @@ func TestEveryChatWriterIsClassified(t *testing.T) {
 		`internal/api/officers.go Reprompt → AddChatMessage(role "user", TypedBy -)`:                               chatAgentSent,
 		`internal/api/officers.go Reprompt → AddChatMessage(role "assistant", TypedBy -)`:                          chatReply,
 		`internal/api/officer_chat.go Turn → AddChatMessage(role "user", TypedBy -)`:                               chatAgentSent,
-		`internal/api/officer_chat.go Turn → AddChatMessage(role "assistant", TypedBy -)`:                          chatReply,
 		`internal/agentkickoff/agentkickoff.go (*Deliverer).deliver → AddChatMessage(role "user", TypedBy -)`:      chatAgentSent,
 		`internal/agentkickoff/agentkickoff.go (*Deliverer).deliver → AddChatMessage(role "assistant", TypedBy -)`: chatReply,
 		// The e2e seeders: fixture rows from JSON, never built into the server.
@@ -162,14 +169,14 @@ func TestEveryChatWriterIsClassified(t *testing.T) {
 		}
 	}
 	// Positive control on the scanner: it reached several packages and found
-	// the one setter.
+	// the two setters (a line sent, and one kept for a sleeping agent).
 	setters := 0
 	for _, g := range got {
 		if strings.Contains(g, "TypedBy typedBy") {
 			setters++
 		}
 	}
-	if len(got) < 15 || setters != 1 {
+	if len(got) < 15 || setters != 2 {
 		t.Fatalf("scanner found %d sites and %d setters; it is not reading the module", len(got), setters)
 	}
 }

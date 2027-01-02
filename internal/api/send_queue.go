@@ -333,6 +333,17 @@ func queuedForSession(q sendQueueTarget) string {
 	return ""
 }
 
+// sendPin is the session a row muster itself queues for the session keyed key names
+// (send_queue.agent_session): the bare id for a runtime whose gated send refuses a
+// message that names none, "" for Claude Code, whose rows are held to their session
+// by their own gates.
+func sendPin(key string) string {
+	if rt, id, ok := mirror.AgentMCPCaller(key); ok && rt.GatedSend {
+		return id
+	}
+	return ""
+}
+
 // sendQueueGateResult is why a queue (or a Retry) may not be queued for its
 // target now: a status, the reason and the notice a redirect carries — or,
 // stale, that the sign-in must be confirmed first. status 0: it may.
@@ -1022,7 +1033,11 @@ func (s *Server) sendQueueProbeWindow(ctx context.Context, h sendqueue.Head) sen
 	if s.ext.Mirror == nil {
 		return sendqueue.AgentState{Why: "mirrored sessions are off on this server"}
 	}
-	st := s.ext.Mirror.AgentState(ctx, h.Target.Host, h.Target.Session, h.Target.Window)
+	return queueStateOf(s.ext.Mirror.AgentState(ctx, h.Target.Host, h.Target.Session, h.Target.Window))
+}
+
+// queueStateOf is a window's state st as the queue decides by it.
+func queueStateOf(st mirror.AgentState) sendqueue.AgentState {
 	switch {
 	case st.GuardHeld != "":
 		// The host's Claude prompt guard refused the last paste on what it
@@ -1030,13 +1045,23 @@ func (s *Server) sendQueueProbeWindow(ctx context.Context, h sendqueue.Head) sen
 		return sendqueue.AgentState{Why: st.GuardHeld}
 	case st.Unknown != nil:
 		return sendqueue.AgentState{Why: unprefixed(st.Unknown)}
+	case st.TurnOver > 0:
+		// It waits only on a question a finished turn left, which stops nothing.
+		return sendqueue.AgentState{Idle: true, Since: st.TurnOver, Observed: st.Observed, Pasted: st.Pasted, TurnError: st.TurnError,
+			HostLimit: st.HostLimit, Session: st.Session, Agent: agentWord(st.Runtime)}
 	case st.Status == mirror.StatusIdle:
 		return sendqueue.AgentState{Idle: true, Since: st.Since, Observed: st.Observed, Pasted: st.Pasted, TurnError: st.TurnError,
-			HostLimit: st.HostLimit, Session: st.Session}
+			HostLimit: st.HostLimit, Session: st.Session, Agent: agentWord(st.Runtime)}
 	case st.Status == mirror.StatusWaiting:
 		return sendqueue.AgentState{Why: queueWordsOf(st.Runtime).waiting}
 	}
 	return sendqueue.AgentState{Why: queueWordsOf(st.Runtime).working}
+}
+
+// agentWord is what a sentence calls the agent of runtime, "" for none known.
+func agentWord(runtime string) string {
+	r, _ := mirror.LookupRuntime(runtime)
+	return r.Kind
 }
 
 // queueWords is what the queue says of a window of a runtime that is not
@@ -1048,6 +1073,7 @@ type queueWords struct{ waiting, working string }
 var runtimeQueueWords = map[string]queueWords{
 	mirror.RuntimeClaude:   {"Claude Code is waiting for you (a prompt or a question).", "Claude Code is working."},
 	mirror.RuntimeOpenCode: {"opencode is waiting for you (a permission request or a question).", "opencode is working."},
+	mirror.RuntimeCodex:    {"Codex is waiting for you (an approval or a question).", "Codex is working."},
 }
 
 func queueWordsOf(runtime string) queueWords {
@@ -1147,6 +1173,18 @@ func (s *Server) sendQueueDeliver(ctx context.Context, it sendqueue.Item, opts .
 			return sendqueue.Outcome{Detail: why}
 		}
 		ctx = stepup.WithAuthTime(ctx, s.stepUpNow())
+	case it.ManagedRoundID != 0:
+		// A managed session's saved prompt: its round gates it
+		// (managed_sessions.go). The sign-in it was saved under was read
+		// against the account's cutoffs above.
+		switch why := s.sendQueueManagedGate(ctx, it); why {
+		case "":
+		case SendQueueNudgeWait:
+			return sendqueue.Outcome{Superseded: true, Detail: why}
+		default:
+			return sendqueue.Outcome{Detail: why}
+		}
+		ctx = stepup.WithAuthTime(ctx, s.stepUpNow())
 	case it.RouteID == "":
 		if why := sendQueueAuthorization(it, s.sendQueueNow()); why != "" {
 			return sendqueue.Outcome{Detail: why}
@@ -1239,6 +1277,10 @@ func sendQueueFailure(err error) sendqueue.Outcome {
 			// its Retry asks first.
 			return sendqueue.Outcome{Pasted: true, MayHaveDelivered: true, Detail: pr.Why}
 		}
+		if _, ok := mirror.GatedRefusalTexts[pr.Refusal]; ok {
+			// A gated send's own words, which say "Not sent: ".
+			return sendqueue.Outcome{Detail: pr.Why}
+		}
 	}
 	if may {
 		return sendqueue.Outcome{MayHaveDelivered: true,
@@ -1257,7 +1299,7 @@ const (
 // sendQueueRoutedGate is why routed row it may not be pasted now, "" when it
 // may: its route (send_queue.route_id) must still be `routed` — so the row
 // never outlives its route, whether or not its cancel happened — and the
-// window must still hold the Claude session the route PINNED (the route's
+// window must still hold the session the route PINNED (the route's
 // target key). A window that moved on fails the route and hands it back to
 // the chief. A call-invite route's invite is then re-checked with HQ
 // (callInvitePasteGate: SendQueueCallInviteWait when HQ cannot be asked). ctx
@@ -1275,9 +1317,9 @@ func (s *Server) sendQueueRoutedGate(ctx context.Context, it sendqueue.Item) str
 		return SendQueueRouteClosed + " (" + string(r.State) + ")."
 	}
 	holds := ""
-	for _, e := range s.mirrorClaudeEntries(ctx) {
+	for _, e := range s.mirrorFocusEntries(ctx) {
 		if e.Host == it.Target.Host && e.Session == it.Target.Session && e.Window == it.Target.Window {
-			holds = e.ClaudeSession
+			holds = e.SessionKey()
 		}
 	}
 	if holds == r.TargetKey {
@@ -1289,7 +1331,7 @@ func (s *Server) sendQueueRoutedGate(ctx context.Context, it sendqueue.Item) str
 		}
 		return ""
 	}
-	why := "the window no longer holds the Claude session it was routed to"
+	why := "the window no longer holds the session it was routed to"
 	if _, err := s.ext.Routes.FailRoute(context.WithoutCancel(ctx), r.RouteID, why, why); err != nil {
 		s.logger.Printf("routes: %s: fail on a moved window: %v", r.RouteID, err)
 		return SendQueueRouteMoved

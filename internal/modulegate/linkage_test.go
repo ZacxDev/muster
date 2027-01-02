@@ -53,9 +53,6 @@ const modulePath = "github.com/ZacxDev/muster"
 // linking that was documented as unreachable, and the reason below is now a
 // lie a reader would trust.
 var notLinkedLedger = map[string]string{
-	"internal/plainscan": "the plain-UI guards' shared scans (top-layer text, setup and address " +
-		"jargon). Imported only by _test.go files in internal/api and internal/cmd/server, so one " +
-		"definition serves both; no binary needs it.",
 	"internal/dbtest": "the Postgres test harness. It is imported only by _test.go files " +
 		"BY DESIGN — a test fixture that linked into the server binary would ship " +
 		"CREATE DATABASE privileges into production.",
@@ -80,6 +77,11 @@ var notLinkedLedger = map[string]string{
 	"internal/agentprovision/worktreetest": "the repository a machine job's worktree is made from in " +
 		"the job tests: an origin, a clone, and a commit carrying hostile agent configuration (hooks and an " +
 		"MCP server that write marker files). Imported only by _test.go files, the real-CLI one among them.",
+	"internal/imagecost/imagecosttest": "plain images in the shapes Go's encoders do not write (a progressive " +
+		"JPEG, an interlaced PNG, a lossless WebP), for the tests of what decoding an image costs. Imported " +
+		"only by _test.go files.",
+	"internal/pages/mp4test": "small MP4 files whose frames are filler, for the tests of a link preview's " +
+		"video. Imported only by _test.go files.",
 	"internal/uploads/uploadstest": "in-memory fakes of the upload row store and object store, for the " +
 		"route tests. Imported only by _test.go files: a row store with no row-level security linked " +
 		"into the server would be a way round the uploads table's owner isolation.",
@@ -87,6 +89,9 @@ var notLinkedLedger = map[string]string{
 	"internal/askdrive/fakepicker": "a stand-in for Claude Code's AskUserQuestion picker on a raw tty, " +
 		"built by internal/mirrorhost's tmuxit suite to run in a real tmux pane. A test tool: no shipped " +
 		"binary types into a fake picker.",
+
+	"tests/mutprobe": "CI's mutation probe (`go run ./tests/mutprobe`): it judges tests, and nothing that ships needs it.",
+	"tests/benchcmp": "CI's comparison of benchmarks before and after a change (`go run ./tests/benchcmp`): a check, like the one above.",
 
 	"e2e/seed": "the browser suite's fixture loader (`go run ./e2e/seed`). It TRUNCATES " +
 		"the board before seeding, so it must never be reachable from a shipped binary; it " +
@@ -128,6 +133,9 @@ var notLinkedLedger = map[string]string{
 	"e2e/stepupfix": "the step-up card page spec's fixture (`go run ./e2e/stepupfix`): it writes and " +
 		"clears a step-up confirmation card for any user id it is given, so it must never be reachable " +
 		"from a shipped binary; it refuses any database not ending in _e2e.",
+	"e2e/askstepupfix": "the ask-page step-up spec's fixture (`go run ./e2e/askstepupfix`): it writes and " +
+		"clears a chief's approval card and its card hold for any user id it is given, so it must never be " +
+		"reachable from a shipped binary; it refuses any database not ending in _e2e.",
 	"e2e/mktoken": "the browser suite's agent-create token minter (`go run ./e2e/mktoken`, " +
 		"e2e/lib/seed.ts): it mints a personal token for any user id it is given, so it must " +
 		"never be reachable from a shipped binary; it refuses any database not ending in _e2e.",
@@ -199,6 +207,9 @@ var notLinkedLedger = map[string]string{
 	// TestAnAgentThisBinaryProvisionsResolvesAnEndpoint, the gateway's own wiring
 	// tests and the boot banner's two-tier readback are the parts this gate cannot
 	// be.
+
+	"internal/podstate/podstatetest": "imported by tests only: it fails the ones that run " +
+		"internal/podstate's scripts where there is no perl. Same reason as internal/dbtest.",
 
 	"internal/provision/provisiontest": "the driver contract suite, run by driver " +
 		"implementations from their own _test.go files. Same reason as internal/dbtest.",

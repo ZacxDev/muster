@@ -5,8 +5,8 @@ Phase 3's context and model readout is built, and so are three things this
 design first left out: sending to a hand-opened pane whose binding the host
 verifies ([Panes the launcher did not start](#panes-the-launcher-did-not-start)),
 turn errors, and answering a whole question form from the Rendered view
-([Asks from the view](#asks-from-the-view)). Phase 2, phase 3's cost and
-phase 4 are not built. Each section below says which.
+([Asks from the view](#asks-from-the-view)). Phase 2 (slash commands) is built.
+Phase 3's cost and phase 4 are not. Each section below says which.
 
 [opencode.md](opencode.md) is the as-built reference: what muster relies on
 from opencode's server today (pairing, the read-only view, asks), with each
@@ -84,15 +84,15 @@ feature; "—" means it stays out.
 | dictation | inserts text in the box | box disabled | the same (browser-side only) | 1 |
 | answering asks | keys into the picker | API reply (`OpenCodeAnswer`), one short single-select only | the whole form from the view's card (`OpenCodeForms`, `OpenCodeReply.Picks`), and permissions | **built** |
 | attention queue, push | yes | yes | unchanged | done |
-| slash/command menu | host catalog + CC built-ins | menu shows **CC's** built-ins | `GET /api/command`, sent through `session.command` | 2 |
+| slash/command menu | host catalog + CC built-ins | `GET /api/command`, sent through `session.command` | the same | 2, **built** |
 | context readout | "124k" (`contextView`, `internal/ui/mirror_view.go`; the exact count and how it is made on a tap) | none | context of the last step / model limit | 3, **built** |
-| model name | not shown | not shown | `model.id` from the assistant message | 3, **built** |
+| model name | `message.model` in the transcript | not shown | `model.id` from the assistant message | 3, **built** |
 | cost | not shown | not shown | session `cost` (USD), as opencode reports it | 3 |
 | per-tool context cost | measured | estimate (`internal/cctranscript/toolctx.go:83`) | unchanged (later: step tokens) | — |
-| turn errors held by the queue | `TurnError` (`internal/mirror/turnerror.go:134`) | none | `TurnError` from the session's messages (kind, time, quick count; never a usage limit) | **built** |
+| turn errors held by the queue | `TurnError` (`internal/mirror/turnerror.go:134`) | none | `TurnError` from the session's messages (kind, time, quick count, and opencode's own usage-limit types) | **built** |
 | chief nudges | queued paste | notice only (`internal/api/chief_nudge.go:926-936`) | queued API send, bound panes only | 4 |
 | interrupt / stop | not in muster | — | `session.interrupt` | later |
-| suggested replies | yes | blocked (`internal/api/suggest.go:343`) | — | later |
+| suggested replies | yes | blocked | yes, where muster sends | **built** |
 
 ## What opencode's API provides
 
@@ -496,7 +496,7 @@ session (`composer_pending.go`, `p.shown`). A queued row stores it
 person's, or a queued row's, which then fails rather than waiting — when its
 window list names another session now, and refuses a hand-opened pane's send
 that names none (an older page or row); a launcher-bound pane's send naming
-none still goes, its record naming the session (`mirror.ShownSessionCheck`).
+none still goes, its record naming the session (`mirror.Window.ShownSessionRefusal`).
 The paste then carries that session as `Msg.AgentSession`. The host
 re-resolves the pane, re-reading its title, and refuses
 (`opencode-moved`) when the pane resolves to any other session, and refuses a
@@ -618,7 +618,7 @@ in the browser. Both reach opencode as text with no new code. Native `files`
 (data URIs) would need the host to fetch the upload. That is not needed for
 parity, so it goes to [Later](#later).
 
-**A slash command in phase 1.** If the message's first word is `/<name>` and
+**A slash command in phase 1** (phase 2 lifted this). If the message's first word is `/<name>` and
 `<name>` is in `GET /api/command`, the send is **refused**: "opencode slash
 commands come in a later phase; type it in the terminal". Without this, the
 command would reach the model as literal text, which a person would take for
@@ -712,6 +712,13 @@ a run command. Any other text beginning with `/` (a path) is sent as is.
 
 ### Phase 2: slash/command menu
 
+**Built**; as built, in [opencode.md](opencode.md#slash-commands). Two things
+differ from the draft below: which menu a window has is the runtime table's to
+say, and the host names the runtime its catalog lists, so an older host's list
+of Claude Code files is never shown for an opencode window. The busy semantics
+were read in source (`delivery`, default `steer`; muster sends `queue`), not
+captured.
+
 The host answers `TypeCatalog` for an opencode window with `GET /api/command
 ?location[directory]=<session's directory>`
 (`internal/mirrorhost/catalog.go:597-620` gains a runtime branch through the
@@ -778,6 +785,10 @@ The draft:
   term.
 
 ### Phase 4: chief nudges
+
+**Built** with phase 5 of [codex-first-class.md](codex-first-class.md#starting-reopening-routing),
+as are starting opencode from a task's page, reopening a closed session, and routing a
+message into one. What follows is the design as written before it.
 
 - `viewOnly` (`internal/api/chief_nudge.go:926`) becomes "the window cannot be
   sent to": not `Caps.Send`, not `AgentSend`, or the host did not advertise.

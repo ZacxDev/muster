@@ -342,6 +342,8 @@ func TestEveryAgentRouteHasATeamRule(t *testing.T) {
 //     background loop, or System) — a team agent is in its list only when the
 //     principal IS that team.
 var agentsListCallers = map[string]string{
+	"Server.startSleepPass":         "machine: the idle-agent sweep, System; each agent is stopped as its owner (reapPrincipal)",
+	"Server.idleHolders":            "own: listed as the budget's owner, and only its agents that hold one of its slots",
 	"Server.resolveOwnChief":        "own: resolveChief(ownedBy(list, requestOwner(ctx))); chiefAgent's and turnChief's one read",
 	"Server.chiefOnFor":             "own: chiefOn reads ownedBy(list, owner)",
 	"Server.accountChiefSection":    "own: chiefToggleAvailable / primaryChief over ownedBy(list, owner)",
@@ -377,7 +379,7 @@ var agentsListCallers = map[string]string{
 	"Server.createPoolJobOnce":      "machine: worker pool jobs, agent and API tokens",
 	"Server.liveSessions":           "machine: sessions_overview, an agent's tool",
 	"Server.consumerUsageInstances": "machine: consumer usage principal",
-	"Server.readFleet":              "own with MUSTER_FLEET_DIGEST on (ownedBy); off, fleet_list's agent set is as before the digest (every listed agent)",
+	"Server.readFleetWith":          "own for the digest and a phone's summary (ownedBy); with MUSTER_FLEET_DIGEST off, fleet_list's agent set is as before the digest (every listed agent)",
 	"Server.morningStuck":           "own: the morning report's failed agents (ownedBy)",
 	"Server.focusSearchHistory":     "machine: an agent's tool",
 	"Server.toolAgentsList":         "machine: an agent's tool; on the mirror door, refused to a team token (teamHostTools: an estate read)",
@@ -488,8 +490,12 @@ var agentReadCallers = map[string]string{
 	// officer's instance is the team's agent, linked for a member who reads
 	// the officer's page; the link is drawn only when the agent is the item
 	// owner's officer's own instance, and nothing acts on it.
-	"Get Server.officerOriginHref":           "visible: a team officer's instance is linked for a member reading its page (owner and instance name checked)",
-	"GetByName Server.officerOriginHref":     "visible: a team officer's instance is linked for a member reading its page (owner and instance name checked)",
+	"Get Server.officerOriginHref":       "visible: a team officer's instance is linked for a member reading its page (owner and instance name checked)",
+	"GetByName Server.officerOriginHref": "visible: a team officer's instance is linked for a member reading its page (owner and instance name checked)",
+	// focus_search (focus_tools.go): a focus hit's agent read for its own
+	// repository, the hit's `repository` label (focus.RepoOf) — a read the
+	// caller already sees the hit for; nothing acts on the row.
+	"Get Server.toolFocusSearch":             "visible: a focus hit's agent read for its repository label only (read; nothing acts on it)",
 	"AgentsByNoteIDs Server.dismissTask":     "visible: a member's dismiss leaves a team's linked agent running (memberOnTeamAgent)",
 	"AgentsByNoteIDs Server.taskCardView":    "visible: the task card names its agent (read)",
 	"AgentsByNoteIDs Server.taskCardViews":   "visible: the task cards name their agents (read)",
@@ -502,6 +508,7 @@ var agentReadCallers = map[string]string{
 	// page's own owner — the viewer, whose page it is under row-level
 	// security — is linked.
 	"Get Server.pageSessionLink":             "own: a.OwnerID == p.OwnerID, the page's owner (the viewer)",
+	"Get Server.pageMadeByChief":             "own: p.OwnerID == requestOwner(ctx) first, and a.OwnerID == p.OwnerID; a member reading a team's page is answered false with no read",
 	"Get Server.approvalItems":               "own: a.OwnerID == requestOwner(ctx)",
 	"Get Server.approveFromStanding":         "own: the grant is owner-isolated (connector_grants)",
 	"Get Server.agentIsOfficer":              "own: a.OwnerID == owner, the owner of the push it decides (else false); it only routes that push through officerPushes, never acts on the row",
@@ -519,9 +526,10 @@ var agentReadCallers = map[string]string{
 		"never finds a team's start), and a.OwnerID == n.OwnerID",
 	"Get Server.autostartStopForAnswer": "own: AutostartByAsk reads the auto-start ledger for p.UserID (a person's " +
 		"plugins only), and ag.OwnerID == a.Owner on the ask's own task",
-	"Get Server.awaitChiefRunning": "own: the chief toolChiefRestart resolved (ownedBy); on the mirror door, refused to a team token (teamHostTools)",
-	"Get Server.quiesceChief":      "own: the chief row its caller found for the owner (replaceChief: the owner's reserved slug, hook-token door; moveChiefToHost: refused unless old.OwnerID == owner)",
-	"Get Server.deliverAnswer":     "machine: attentionPrincipal (the ask's owner); ag.OwnerID == a.Owner",
+	"Get Server.awaitChiefRunning":  "own: the chief toolChiefRestart resolved (ownedBy); on the mirror door, refused to a team token (teamHostTools)",
+	"Get Server.codexToolConfirmed": "own: the agent whose card its owner confirmed; codexCallContext refuses any but the admin's own",
+	"Get Server.quiesceChief":       "own: the chief row its caller found for the owner (replaceChief: the owner's reserved slug, hook-token door; moveChiefToHost: refused unless old.OwnerID == owner)",
+	"Get Server.deliverAnswer":      "machine: attentionPrincipal (the ask's owner); ag.OwnerID == a.Owner",
 	// The route a proposing card asked for (ask_answer_authority.go): read as
 	// the CARD'S owner (attentionPrincipal: a team card's is the team itself,
 	// no member's memberships), kept only when chief.OwnerID == a.Owner, and
@@ -555,6 +563,7 @@ var agentReadCallers = map[string]string{
 	"Get Server.deliverRouteBatch":            "visible: a route_many digest turn (as deliverRouteAnswers': chatTurn as the team after the fresh role check)",
 	"Get Server.relayRoute":                   "visible: the chief's name for a reply draft (read)",
 	"Get Server.chiefPrimaryID":               "visible: the chief's primary session id (read)",
+	"Get Server.phoneEpisodeDecision":         "visible: the name of a team's agent that asks, in its operator's own phone's summary (read)",
 	"Get Server.episodeWho":                   "machine: session push, as the episode's owner",
 	"Get Server.failoverJob":                  "machine: jobs (service token, jobPrincipal)",
 	"Get Server.runJob":                       "machine: jobs (service token, jobPrincipal)",
@@ -568,10 +577,21 @@ var agentReadCallers = map[string]string{
 	"Get Server.toolConnectorRequestDecide":   "machine: a mirrored session's tool (no team memberships); refused to a team token (teamHostTools)",
 	"Get Server.toolConnectorRequestsList":    "machine: a mirrored session's tool (no team memberships); refused to a team token (teamHostTools)",
 	"Get Server.withdrawLapsedCard":           "machine: the hold-lapse sweep, as the card's owner; chief.OwnerID == a.Owner",
+	"Get Server.waitsAgain":                   "machine: a waiting message's agent, read as the row's owner (deliverWaiting); it returns whether it is being woken",
+	"Get Server.startWanted":                  "machine: the wake sweep, as the agent's owner (reapPrincipal), on the row that sweep read",
+	"Get Server.startedBy":                    "machine: the sleep sweep, as the agent's owner; chief.OwnerID == a.OwnerID",
+	"Get Server.handleWaitingStartCancel":     "own: the chief of a waiting start whose OwnerID == requestOwner(ctx) was checked above; a note in its chat",
+	"Get Server.deliverWaiting":               "machine: a waiting message's agent, read as the row's owner; a.OwnerID == the row's",
+	"Get Server.endWaitingStart":              "machine: a waiting start's chief, read as the row's owner",
+	"Get Server.retryDispatch":                "machine: a waiting start's chief, read as the row's owner; chief.OwnerID == the row's",
+	"Get Server.jobWakes":                     "machine: the job queue, System; it wakes a sleeping agent and returns nothing read",
+	"Get Server.handleAgentWake":              "visible: POST /agents/{id}/wake for a principal with no team (teamLifecycle read it otherwise); wakes a sleeping agent only",
+	"Get Server.takesMessages":                "visible: whether an agent the caller already read may be sent a message (read)",
 	"Get focusSessions.Visible":               "visible: whether a focus subject is readable (read)",
 	"Get officerFleet.Reprompt":               "machine: an officer's door",
 	"Get officerChatLanes.Home":               "machine: an officer's door (a chat lane's instance)",
 	"Get Server.operatorChatSession":          "machine: the officer's own instance holding a person's chat, read as the officer's owner on the officer door (officerPrincipal: ViaOfficer carries no team memberships) and kept only when it is that officer's (officerOf); only its messages are returned — to the page's Chat tab (officer_chat_tab.go, a manager of the officer only) and to the owner's own chief (chief_officer_read)",
+	"GetByName Server.runMessages":            "machine: the officer's own instance that ran one of its items (officer_items.ran_by), read as the officer's owner on the officer door (officerPrincipal) and kept only when it is that owner's and one of that officer's instance names (isOfficerInstance); only its own conversation's messages over the run are returned — to the page's Chat tab on that run, a manager of the officer only (openRun, officerChatAvailable)",
 
 	"GetByName Server.pagesScopeRef":             "visible: the Pages list's session filter (?agent=, an agent's Pages tab) on an agent the member sees; its pages are read as the member (SessionPages, owner-only rows), so a team agent's are never listed",
 	"GetByName Server.agentOfPath":               "visible: the Open button and the Pages and Asks tabs of an agent the member sees; its pages and asks are read as the member (owner-only rows; the asks store names the owner), so a team agent's are never listed",
@@ -613,6 +633,16 @@ var agentReadCallers = map[string]string{
 	"GetByName officerFleet.Stop":                "machine: an officer's door",
 	"GetByName Server.teardownInstanceWith":      "machine: an officer's door (a deleted or moved DB-declared officer's instances, read as its owner)",
 	"GetByName Server.autoHostOfRows":            "machine: an officer's door (the host an auto officer's instances run on, read as its owner)",
+
+	// A task its chief judged or did nothing with (task_judged_route.go,
+	// task_turn_ended.go): the chief the route or the event names, read as the
+	// route's or the event's own owner, and acted on only for that owner's task
+	// (toolTaskRouteAttention's ownersTask).
+	"Get Server.boardJudgedRoute":    "machine: the chief a route names, read as the route's owner",
+	"Get Server.boardUnansweredTask": "machine: the chief a task event was handed to, read as the event's owner",
+	"Get Server.chiefTurnOver":       "machine: the chief a task event or message was handed to, read as its owner, for where it runs",
+	"Get Server.messageTurnOver":     "machine: the chief a dropped message was handed to, read as its owner, for where it runs",
+	"Get Server.taskTurnEnded":       "machine: the chief a task event was handed to, read as the plugin's owner, for where it runs",
 
 	// The chief's slots card (chief_slots_card.go): every agent it reads is one
 	// of the reader's OWN chief slots (the card is checked to be the reader's

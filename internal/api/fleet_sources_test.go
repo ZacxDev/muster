@@ -27,20 +27,21 @@ func TestTheFleetReadersSubjectSources(t *testing.T) {
 		// windows of the owner's own hosts, and each window's state.
 		// (FleetDigest is the MUSTER_FLEET_DIGEST flag, not a source: off, the
 		// reader is fleet_list as it was.)
-		"readFleet":          {"Agents.List", "FleetDigest", "Mirror.AgentState"},
+		"readFleet":          {"FleetDigest"},
+		"readFleetWith":      {"Agents.List", "Mirror.AgentState"},
 		"mirrorFocusEntries": {"Mirror.Hosts"},
 		// The digest's asks: the chief's own open cards.
 		"chiefOpenCards": {"Attention.Open"},
 		// What each session carries (not who is in the fleet, but pinned so
 		// a new read is a decision too).
-		"attachFleetEpisodes": {"Episodes.OpenEpisodes"},
+		"attachFleetEpisodes": {"Episodes"}, // its nil check; openEpisodes reads them
 		"attachFleetInFlight": {"SendQueue.List"},
 		"attachFleetPRs":      {"PRSessions"},
 		// The GitHub read, for an owner the App admits: the fleet and the
 		// morning report both read pull-request states through it.
 		"fleetPRReader": {"FleetPRStates"},
 	}
-	// readFleet's own helpers: the source functions it calls on s.
+	// readFleetWith's own helpers: the source functions it calls on s.
 	wantCalls := []string{"attachFleetEpisodes", "attachFleetInFlight", "attachFleetPRs",
 		"focusIndex", "instanceIndex", "mirrorFocusEntries", "now"}
 
@@ -85,7 +86,7 @@ func TestTheFleetReadersSubjectSources(t *testing.T) {
 						}
 					}
 				}
-				if name == "readFleet" && path == "fleet_read.go" {
+				if name == "readFleetWith" && path == "fleet_read.go" {
 					if id, ok := sel.X.(*ast.Ident); ok && id.Name == "s" && sel.Sel.Name != "ext" && sel.Sel.Name != "logger" {
 						calls = append(calls, sel.Sel.Name)
 					}
@@ -117,7 +118,7 @@ func TestTheFleetReadersSubjectSources(t *testing.T) {
 		}
 	}
 	if c := dedupSorted(calls); !slices.Equal(c, wantCalls) {
-		t.Errorf("readFleet calls %v on s; want exactly %v", c, wantCalls)
+		t.Errorf("readFleetWith calls %v on s; want exactly %v", c, wantCalls)
 	}
 	if visible != 0 {
 		t.Errorf("the fleet's files name VisibleHosts %d time(s): a team's hosts must never be in an owner's fleet", visible)

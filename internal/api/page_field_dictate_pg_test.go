@@ -75,6 +75,11 @@ func TestTheFieldMicIsDrawnForTheOwnerOfAScriptFreePageOnly(t *testing.T) {
 	if !strings.Contains(script, `window.__musterFieldMic={`) {
 		t.Error("the owner's view of a script-free page lacks the field mic's script")
 	}
+	// The Feedback pill is gone: the owner's view draws none, nor its strip,
+	// and its script posts to no /feedback.
+	if strings.Contains(markup, "data-feedback") || strings.Contains(body, ".fbp{") || strings.Contains(script, `/feedback"`) {
+		t.Error("the owner's view still draws the Feedback pill")
+	}
 	if pp := r.Header.Get("Permissions-Policy"); !strings.Contains(pp, "microphone=(self)") {
 		t.Errorf("the owner's shell does not grant itself the microphone: %q", pp)
 	}

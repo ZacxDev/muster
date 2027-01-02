@@ -166,11 +166,11 @@ func TestATurnIsPastedIntoTheChiefsWindowOnlyWhileIdle(t *testing.T) {
 	// The record: a refused spawn, a spawn not answered yet, a record on
 	// another host than the row's.
 	saved := rec
-	next, _ := r.host.BeginChiefSpawn(ctx, chiefHostOwner, hostOffHost)
+	next, _ := r.host.BeginChiefSpawn(ctx, chiefHostOwner, hostOffHost, "claude")
 	refused("a spawn not answered yet", agentgateway.UnsentNotReady, "has not started yet")
 	_, _ = r.host.RecordChiefSpawnRefusal(ctx, chiefHostOwner, next.SpawnID, hostOffHost, "failed: no tmux server")
 	refused("a refused spawn", agentgateway.UnsentNotReady, "refused to start the chief")
-	other, _ := r.host.BeginChiefSpawn(ctx, chiefHostOwner, hostOffOther)
+	other, _ := r.host.BeginChiefSpawn(ctx, chiefHostOwner, hostOffOther, "claude")
 	_, _ = r.host.RecordChiefSpawnWindow(ctx, chiefHostOwner, other.SpawnID, hostOffOther, saved.Window, saved.Session)
 	refused("a record on another host", agentgateway.UnsentNotReady, "but its spawn is recorded on")
 	// The opt-in off: nothing, whatever the record.
@@ -439,7 +439,7 @@ func TestTheChiefsChatIsItsWindowsRenderedView(t *testing.T) {
 	// Another owner with a chief window of their own on a host of the same
 	// name: owner 1's chief row never opens owner 2's window.
 	ctx2 := chiefHostAs(chiefHostOther)
-	rec2, _ := r.host.BeginChiefSpawn(ctx2, chiefHostOther, hostOffHost)
+	rec2, _ := r.host.BeginChiefSpawn(ctx2, chiefHostOther, hostOffHost, "claude")
 	_, _ = r.host.RecordChiefSpawnWindow(ctx2, chiefHostOther, rec2.SpawnID, hostOffHost, "@94", chiefHostSess2)
 	if to := r.s.hostChiefChatHref(as(chiefHostOther, "/").Context(), a); to != "" {
 		t.Fatalf("another owner's chat href for owner 1's chief = %q, want none", to)
@@ -458,7 +458,7 @@ func TestTheChiefsChatIsItsWindowsRenderedView(t *testing.T) {
 	r.m.setHost(hostOffHost, func(v *mirror.HostView) { v.Online = true })
 	// No window recorded: home is not the chief's (the 5a rule).
 	ctx := chiefHostAs(chiefHostOwner)
-	_, _ = r.host.BeginChiefSpawn(ctx, chiefHostOwner, hostOffHost)
+	_, _ = r.host.BeginChiefSpawn(ctx, chiefHostOwner, hostOffHost, "claude")
 	if to := home(homeExcept{}); to == view || strings.Contains(to, "/agents/"+a.Name) {
 		t.Fatalf("home with no window recorded = %q: the old window, or the host chief's (empty) agent chat", to)
 	}
@@ -1000,5 +1000,65 @@ func TestNothingOfTheHostChiefWithoutTheOptIn(t *testing.T) {
 	}
 	if n := r.spawnsSent(); n != 1 {
 		t.Errorf("%d spawns, want only the designation's", n)
+	}
+}
+
+// pasteRaceMirror is the rig's hub whose paste runs during while it is on its way, and
+// after it is a paste the host has not reported a turn for.
+type pasteRaceMirror struct {
+	*hostOfficerMirror
+	during, after func()
+}
+
+func (m pasteRaceMirror) PasteWindow(context.Context, string, string, string, string, mirror.PasteTarget, ...mirror.PasteOption) error {
+	m.during()
+	m.after()
+	return nil
+}
+
+// TestAChiefsWindowIsNotClosedOverAMessageJustPasted: neither door that closes the window
+// of a chief to start it again closes it while a turn is being pasted, nor right after,
+// when the window still reads idle. chief_restart with force does, once the paste is done.
+func TestAChiefsWindowIsNotClosedOverAMessageJustPasted(t *testing.T) {
+	mine := toolCaller{asker: attention.Asker{MirrorHost: hostOffHost, MirrorSession: chiefHostSess2}, mirrorWindow: turnWinOther}
+	for name, c := range map[string]struct {
+		again func(r *hostChiefRig) string
+		says  string
+		close int
+	}{
+		"chosen to run as Codex": {func(r *hostChiefRig) string {
+			return r.s.closeHostChiefFor(chiefHostAs(chiefHostOwner), chiefHostOwner, hostOffHost, "codex")
+		}, "movebusy", 0},
+		"chief_restart": {func(r *hostChiefRig) string {
+			return r.s.toolChiefRestart(chiefHostAs(chiefHostOwner), mine, `{}`)
+		}, "a message was just pasted into the chief's window", 0},
+		"chief_restart with force": {func(r *hostChiefRig) string {
+			return r.s.toolChiefRestart(chiefHostAs(chiefHostOwner), mine, `{"force":true}`)
+		}, `"forced":true`, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newHostChiefRig(t)
+			rec := r.started(t)
+			upAndIdle(r, rec)
+			said := make(chan string, 1)
+			r.s.ext.Mirror = pasteRaceMirror{r.m, func() {
+				go func() { said <- c.again(r) }()
+				time.Sleep(200 * time.Millisecond) // long enough for a close that does not wait
+				if _, closes, _ := r.m.counts(); closes != 0 {
+					t.Errorf("closed %d windows while the message was on its way", closes)
+				}
+			}, func() {
+				r.setState(rec, mirror.AgentState{Status: mirror.StatusIdle, Session: rec.Session, Since: turnSince, Pasted: turnSince})
+			}}
+			if err := r.s.hostChiefTurn(context.Background(), r.chiefRow(t), "a question"); err != nil {
+				t.Fatal(err)
+			}
+			if got := <-said; !strings.Contains(got, c.says) {
+				t.Errorf("answered %q, want %q", got, c.says)
+			}
+			if _, closes, _ := r.m.counts(); closes != c.close {
+				t.Errorf("closed %d windows, want %d", closes, c.close)
+			}
+		})
 	}
 }

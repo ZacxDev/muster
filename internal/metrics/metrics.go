@@ -77,7 +77,7 @@ var (
 
 	// PageLinkRequests counts requests to a page's share-link routes
 	// (/s/{token}…, internal/api pages.go) by route (shell, content, submit,
-	// upload) and outcome: served, not_found (unknown, not live or expired —
+	// upload, asset, live, card, video) and outcome: served, not_found (unknown, not live or expired —
 	// one answer for all) and throttled (too many failed lookups from one
 	// address). The token is never a label.
 	PageLinkRequests = promauto.NewCounterVec(prometheus.CounterOpts{

@@ -13,7 +13,7 @@ import (
 //
 // 🔴 IT IS KEYED BY THE SOURCE-DERIVED SET OF Doctype EMITTERS, SO IT FAILS
 // WHEN THE SET GROWS OR SHRINKS. A new document with no decision is not
-// "probably fine" — it is the exact shape that left /attention, /account and
+// "probably fine" — it is the exact shape that left /asks, /account and
 // the mirrored views without a way back to the rest of the app. The api half
 // (internal/api TestEveryAPIDocumentIsNavOrNamedBare) holds the string
 // documents internal/api writes itself.
@@ -36,7 +36,7 @@ var navBare = map[string]string{
 // navLedgerNav is every document that draws the nav.
 var navLedgerNav = []string{
 	"PageWith", "ComposePage", "AgentDetailPage", "TaskDetailPage", "TaskNotFoundPage",
-	"AgentTerminalPage", "MirrorViewPage", "NavDocument", "AppPage",
+	"AgentTerminalPage", "MirrorViewPage", "NavDocument", "AppPage", "NavFramePage",
 }
 
 // TestEveryDocumentIsNavOrNamedBare is the ledger's two claims: the ledger names
@@ -137,6 +137,7 @@ var documentStreams = map[string]int{
 	"SendQueueRetryConfirmPage": 0,
 	"SendAgainPage":             0,
 	"NavDocument":               0,
+	"NavFramePage":              0,
 	"SessionLinkPage":           0,
 	"PreviewChatPage":           0,
 }

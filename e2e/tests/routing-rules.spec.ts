@@ -2,6 +2,7 @@ import http from 'node:http';
 import { execFileSync } from 'node:child_process';
 import { request as pwRequest, APIRequestContext } from '@playwright/test';
 import { test, expect } from '../lib/fixtures';
+import { createFakeRuntime } from '../lib/fakeruntime';
 import { dsn, repoRoot, routingRulesFakePort, routingRulesPort } from '../lib/env';
 import { MirrorRig } from '../lib/mirrorhost';
 
@@ -104,7 +105,7 @@ const fix = (...args: string[]) =>
 
 test.beforeAll(async ({ browser }) => {
   test.setTimeout(240_000);
-  runtime = http.createServer((req, res) => {
+  runtime = createFakeRuntime((req, res) => {
     let body = '';
     req.on('data', (d) => (body += d));
     req.on('end', () => {
@@ -134,6 +135,8 @@ test.beforeAll(async ({ browser }) => {
 
 test.afterAll(async () => {
   try {
+    // The database outlives this spec: no later one may see its plugins.
+    for (const key of ['phone', 'desktop']) fix('rmplugin', '1', `rules-${key}-${stamp}`);
     if (chiefMade) fix('rmagent', '1', chiefName);
   } finally {
     await rig.stop();
@@ -185,7 +188,7 @@ for (const vp of [
       await expect.poll(() => pluginTurns.length, { timeout: 30_000 }).toBe(turns0 + 1);
 
       // 2. The card on the Attention view; the owner's tap.
-      await page.goto(rig.origin + '/attention');
+      await page.goto(rig.origin + '/asks');
       const card = page.locator('li[data-attention-item]').filter({ hasText: 'Your chief proposes a routing rule' }).filter({ hasText: sender });
       await expect(card).toBeVisible({ timeout: 30_000 });
       await expect(card).toContainText('settle it: "a weekly digest: nothing to do"');
@@ -266,7 +269,7 @@ for (const vp of [
       });
       expect(filed.status(), await filed.text()).toBe(201);
       const taskID = ((await filed.json()) as { id: number }).id;
-      await page.goto(rig.origin + '/attention');
+      await page.goto(rig.origin + '/asks');
       const board = page.locator('li[data-attention-item]').filter({ hasText: `Task #${taskID} needs you: ${title}` });
       await expect(board).toBeVisible({ timeout: 30_000 });
       await board.scrollIntoViewIfNeeded();

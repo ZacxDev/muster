@@ -54,6 +54,28 @@ import (
 type chiefTaskAction struct {
 	Tool  string
 	Label string
+	// Target is an agent_dispatch option's target ("" for any other action):
+	// the chief is handed it with the option (offeredActions), so it never
+	// reads a target out of the button's words.
+	Target string
+}
+
+// offeredAction is one of task_route_attention's actions_offered as the chief
+// reads it: the tool, the button the owner sees, and — for an agent_dispatch
+// or Release & dispatch option — the exact target to call it with.
+type offeredAction struct {
+	Tool   string `json:"tool"`
+	Label  string `json:"label"`
+	Target string `json:"target,omitempty"`
+}
+
+// offeredActions is acts as actions_offered: one entry per button, in order.
+func offeredActions(acts []chiefTaskAction) []offeredAction {
+	out := make([]offeredAction, 0, len(acts))
+	for _, x := range acts {
+		out = append(out, offeredAction{Tool: x.Tool, Label: x.Label, Target: x.Target})
+	}
+	return out
 }
 
 // forwardTarget is the agent task_forward would pass task taskID's change to:
@@ -77,7 +99,7 @@ func (s *Server) forwardTargets(ctx context.Context, chief agents.Agent, taskID 
 	}
 	var out []agents.Agent
 	for i := range on { // newest first
-		if on[i].ID != chief.ID && agentCanBeSent(on[i].Status) {
+		if on[i].ID != chief.ID && agentReachable(on[i]) {
 			out = append(out, on[i])
 		}
 	}
@@ -209,6 +231,10 @@ func (s *Server) chiefDispatchTaskBlock(ctx context.Context, owner int64, n note
 		return taskBlock{}, err
 	}
 	for _, x := range on {
+		if x.Asleep() {
+			return taskBlock{"task " + id + " " + chiefDispatchHasAgent,
+				"an agent is already on this task (asleep, and it wakes for a message), so it cannot start another"}, nil
+		}
 		if agentLive(x.Status) {
 			return taskBlock{"task " + id + " " + chiefDispatchHasAgent,
 				"an agent on this task is still starting, so it cannot start another"}, nil
@@ -288,7 +314,7 @@ func (s *Server) chiefTaskActions(ctx context.Context, chief agents.Agent, n not
 				if releasable {
 					label = releaseDispatchLabel(target, n.Repo)
 				}
-				out = append(out, chiefTaskAction{Tool: agentDispatchTool, Label: label})
+				out = append(out, chiefTaskAction{Tool: agentDispatchTool, Label: label, Target: target})
 			}
 		}
 	}

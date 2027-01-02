@@ -591,7 +591,7 @@ func (w windowFake) Windows(context.Context) ([]mirrorhost.WindowInfo, error) {
 		}
 		out = append(out, info)
 	}
-	return e2eWithoutClosed(append(out, openCodeWindowsE2E()...)), nil
+	return e2eWithoutClosed(append(append(out, openCodeWindowsE2E()...), codexWindowsE2E()...)), nil
 }
 
 // windowFakeStatus is a Claude window's status and when it was written. From

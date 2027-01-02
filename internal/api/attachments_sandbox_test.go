@@ -30,7 +30,7 @@ import (
 //   - GET /uploads/{id}/file       the owner's view (uploads)
 //   - GET /tasks/{id}/attachments/{aid}   a task's attachment (notes)
 //
-// (and a fourth, an ask's attachment, GET /attention/asks/{id}/attachments/
+// (and a fourth, an ask's attachment, GET /asks/asks/{id}/attachments/
 // {upload}, walked over the same fixtures in ask_media_pg_test.go, which needs
 // Postgres)
 //

@@ -93,11 +93,80 @@ func (s *Server) mcpInstructionsFor(ctx context.Context, a agents.Agent) string 
 	in := mcpInstructions()
 	if s.isChiefAgent(ctx, a) {
 		in = mcpChiefInstructions()
+	} else {
+		// 🔴 TWO NOTES, TWO AUDIENCES, APPENDED INDEPENDENTLY — never two cases
+		// of one switch: a task agent with a repository and public egress
+		// needs BOTH, and a switch would give it only the first that matched.
+		if s.publicEgress(a) {
+			in += " " + mcpToolchainNote
+			// Leave the database tests to CI by PUSHING only when the agent
+			// publishes to GitHub (readOnlyCloseOut never tells one to push).
+			if s.publishesToGitHub(a) {
+				in += " " + mcpCINote
+			} else {
+				in += " " + mcpNoCINote
+			}
+		}
+		if s.publishesToGitHub(a) {
+			in += " " + mcpPushNote
+		}
 	}
 	if s.attentionToolsOn() {
 		return in + " " + s.attentionInstructionFor(a)
 	}
 	return in
+}
+
+// mcpPushNote tells an agent that publishes to GitHub (publishesToGitHub,
+// the same predicate that files its request at dispatch) how to publish its
+// work: push,
+// then a DRAFT pull request through the pod's gh shim (cmd/ccd/ghshim.go, its
+// one write), and what to do when either is refused — its `github` request,
+// filed at dispatch (requestGitHubAtDispatch), is still waiting.
+const mcpPushNote = "To publish your work: commit on a branch, `git push origin <branch>`, then open a DRAFT pull request " +
+	"with `gh pr create --draft --title <title> --body-file <file>` (the `gh` here is muster's: reads, and this one write " +
+	"on your own repository). Both need your `github` grant, which muster requested when you were dispatched. If " +
+	"`git push` or `gh pr create` is refused, call connector_status{name: \"github\"}: while it is pending, ask your " +
+	"owner to approve your github request in muster, wait with connector_status{name: \"github\", wait_seconds: 50}, " +
+	"then retry; if it shows no request and no grant at all, file one with connector_request{name: \"github\", " +
+	"reason: \"push <branch> and open a draft pull request\"} and wait the same way — do not report the refusal as a " +
+	"blocker before that."
+
+// mcpToolchainNote tells a claude-code agent whose pod has PUBLIC EGRESS
+// (publicEgress; never the chief, whose own prose is separate) where its build
+// and test tools come from. 🔴 IT IS TRUE BECAUSE OF THE IMAGE AND THE
+// EGRESS: the claude-code-agent image carries Nix, single-user, for uid 1000,
+// and no Go, make, python3 or compiler of its own
+// (images/claude-code-agent/Dockerfile, smoke step 14), and Nix fetches from a
+// public binary cache over 443 — which an egress-locked pod cannot reach, so
+// it is not told to. An agent told nothing reports "no Go" as a blocker; one
+// told this fetches the toolchain. And a test that needs a database or another
+// service the pod cannot start (no root, no Docker) is CI's to run.
+const mcpToolchainNote = "Build and test tools are not preinstalled: get them from Nix. In a repository with a flake.nix, " +
+	"run `nix develop` (or `nix develop -c <command>`) for its own dev shell; otherwise " +
+	"`nix shell nixpkgs#<package> … -c <command>` (e.g. nixpkgs#go nixpkgs#gnumake nixpkgs#python3). " +
+	"Packages download from the public binary cache on first use."
+
+// mcpCINote follows mcpToolchainNote for an agent with a repository on a
+// deployment whose GitHub access is not read-only: the tests this pod cannot
+// run are CI's, reached by pushing.
+const mcpCINote = "Tests that need a database or another service this pod cannot run (it has no root and no Docker) " +
+	"run in the repository's CI: push your branch and read CI's result rather than reporting the missing service as a blocker."
+
+// mcpNoCINote follows mcpToolchainNote for every other agent (no repository,
+// or MUSTER_GITHUB_APP_ACCESS=read, whose close-out never pushes).
+const mcpNoCINote = "Tests that need a database or another service this pod cannot run (it has no root and no Docker) " +
+	"cannot run here: name them in your report as not run, rather than as a blocker."
+
+// publicEgress reports whether claude-code agent a's pod reaches public hosts
+// (DNS and TCP 443): NOT an officer instance (egress-locked: agentspec
+// ClaudeCodeSession.EgressLocked) and NOT a worker of an egress-locked or
+// deploy-key pool (Extensions.PoolEgressLocked).
+func (s *Server) publicEgress(a agents.Agent) bool {
+	if _, _, officer := s.officerOf(a); officer {
+		return false
+	}
+	return s.ext.PoolEgressLocked == nil || !s.ext.PoolEgressLocked(a)
 }
 
 // mcpGitNote tells a claude-code agent how git follows a grant.
@@ -125,11 +194,13 @@ func isToolErr(text string) bool {
 	// (plugin_message_route's subject refusals), `retryable` (an officer
 	// tool's HQ failure HQ says to retry, officerToolResult),
 	// `model_suggestions` (the model check's closest ids, dispatchModelRefusal),
-	// `current_definition` (serveMCP's, on any of them) and `outside_text`
-	// (toolErrOutsideText's mark) — nothing else.
+	// `current_definition` (serveMCP's, on any of them), `outside_text`
+	// (toolErrOutsideText's mark) and `own_text` (spawnRefusal's mark) —
+	// nothing else.
 	for k := range m {
 		switch k {
-		case "error", "refused", "budget", "slots_card", "candidates", "retryable", "model_suggestions", "current_definition", toolErrOutsideTextKey:
+		case "error", "refused", "budget", "slots_card", "candidates", "retryable", "model_suggestions", "current_definition",
+			toolErrOutsideTextKey, toolErrOwnTextKey:
 		default:
 			return false
 		}
@@ -174,9 +245,28 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 	// the MCP config ccd generates): what they write is stamped with the
 	// session's model (mcpOpencodeSession).
 	ocSession := r.Header.Get(agents.HeaderOCSession)
+	// A Codex chat's name theirs, whatever the header's value (codex_containers.go).
+	_, codex := r.Header[http.CanonicalHeaderKey(agents.HeaderCodexSession)]
+	codex = codex || s.codexAgentModel(a) != ""
+	codexSession := r.Header.Get(agents.HeaderCodexSession)
 	s.serveMCP(w, r, mcpSurface{
-		tools: func() []agents.ToolDef { return s.MCPToolDefsFor(r.Context(), a) },
+		// A chat lane's listing is its lane's (verifyChatLaneCall, as its
+		// calls are): officers.OperatorChatOnlyTool's tools are listed only
+		// to the officer's owner's chat. A key without its secret lists as
+		// the primary.
+		tools: func() []agents.ToolDef {
+			lctx, refusal := s.verifyChatLaneCall(r.Context(), a, session, secret)
+			if refusal != "" {
+				lctx = r.Context()
+			}
+			return s.MCPToolDefsFor(lctx, a)
+		},
 		call: func(ctx context.Context, name, args string) string {
+			// Which of the agent's CLIs it comes from, when its ccd says:
+			// present and empty is the original one (laneSession).
+			if l := r.Header.Values(agents.HeaderCCLane); len(l) > 0 {
+				ctx = withCallLane(ctx, l[0])
+			}
 			// 🔴 A CALL NAMING A CHAT SESSION IS THAT LANE'S ONLY WITH ITS
 			// SECRET (verifyChatLaneCall); without it the call is refused,
 			// never run as the lane nor as the primary.
@@ -184,11 +274,16 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 			if refusal != "" {
 				return refusal
 			}
+			if codex {
+				return s.codexToolCall(ctx, a, codexSession, name, args)
+			}
 			if ocSession != "" {
 				sctx, sm, refusal := s.mcpOpencodeSession(ctx, a, ocSession)
 				if refusal != "" {
 					return refusal
 				}
+				// Its chat is the one it names, running turn or not.
+				sctx = withTurnSession(sctx, ocSession)
 				out := s.dispatchAgentTool(sctx, a, name, args)
 				s.auditOpencodeToolCall(sctx, a, sm, name, out)
 				return out
@@ -201,6 +296,7 @@ func (s *Server) handleMCP(w http.ResponseWriter, r *http.Request) {
 		// The Compose chief is offered exactly its pre-allowed tools, and
 		// muster_help is not one of them (composeChiefRefuses).
 		noHelp: compose && !agentspec.ComposeChiefAllowed(mcpHelpTool),
+		listed: func() { s.mcpStarts.note(a.ID, r.Header.Get(agents.HeaderCCStart), time.Now()) },
 	})
 }
 
@@ -228,6 +324,9 @@ type mcpSurface struct {
 	// listMeta, when set, is the tools/list result's _meta: the mirror door's
 	// marker that the list is a remote caller's (remoteListMetaKey).
 	listMeta map[string]any
+	// listed, when set, is told once a tools/list has been answered
+	// (mcp_ready.go).
+	listed func()
 }
 
 // explainUnlisted is surface.disabled's answer for name, or "".
@@ -306,6 +405,9 @@ func (s *Server) serveMCP(w http.ResponseWriter, r *http.Request, surface mcpSur
 			result["_meta"] = surface.listMeta
 		}
 		s.writeMCP(w, req.ID, result, nil)
+		if surface.listed != nil {
+			surface.listed()
+		}
 	case "tools/call":
 		var p struct {
 			Name      string          `json:"name"`

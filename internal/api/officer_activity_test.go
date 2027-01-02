@@ -48,7 +48,7 @@ func TestOfficerActivityRowTitleIsNeverAPieceOfWork(t *testing.T) {
 		{"a headline", builtin.ActivityItem{Kind: "acme.daily-check", Schedule: "morning-sweep", Status: "done", Outcome: "done", Headline: "Liked three posts about the fair"}, "Liked three posts about the fair"},
 	} {
 		c.it.ID, c.it.At, c.it.Event = 4242, at, builtin.EventFinished
-		row := itemEntryHTML(c.it, false)
+		row := itemEntryHTML(c.it, false, at)
 		if got := rowTitle(t, row); got != c.want {
 			t.Errorf("%s: titled %q, want %q", c.name, got, c.want)
 		}
@@ -57,7 +57,7 @@ func TestOfficerActivityRowTitleIsNeverAPieceOfWork(t *testing.T) {
 		}
 	}
 	// An item it is working on, of an unknown kind: never the default either.
-	w := workingEntryHTML(builtin.ActivityItem{ID: 7, Kind: "acme.weekly-plan", Status: "claimed", Event: builtin.EventWorking, At: at}, "")
+	w := workingEntryHTML(builtin.ActivityItem{ID: 7, Kind: "acme.weekly-plan", Status: "claimed", Event: builtin.EventWorking, At: at}, "", at)
 	if got := rowTitle(t, w); got != "Acme weekly plan" || !strings.Contains(w, ">Working…</span>") {
 		t.Errorf("a held item's row: %q\n%s", got, w)
 	}
@@ -76,7 +76,7 @@ func TestOfficerActivityDetailLeadsWithTheReport(t *testing.T) {
 	at := time.Date(2026, 11, 20, 9, 30, 0, 0, time.UTC)
 	long := strings.Repeat("It read the queue and labelled one more item. ", 40) + "THE TAIL ONLY THE FULL REPORT SHOWS."
 	row := itemEntryHTML(builtin.ActivityItem{ID: 51, Kind: "acme.daily-check", Schedule: "morning", Status: "done", Outcome: "done", Event: builtin.EventFinished, At: at,
-		Summary: long, Headline: "Answered two comments", Checked: "The comments of the day.", Did: "Replied to two people.", Proposes: "Post the photos on Friday."}, false)
+		Summary: long, Headline: "Answered two comments", Checked: "The comments of the day.", Did: "Replied to two people.", Proposes: "Post the photos on Friday."}, false, at)
 	idx := func(s string) int { return strings.Index(row, s) }
 	pr, did, chk := idx(`data-timeline-section="proposes"`), idx(`data-timeline-section="did"`), idx(`data-timeline-section="checked"`)
 	when, sched, full := idx(`<p class="text-xs text-fg2"><time`), idx(`data-timeline-schedule="morning"`), idx(`data-timeline-full-report`)
@@ -99,7 +99,7 @@ func TestOfficerActivityDetailLeadsWithTheReport(t *testing.T) {
 
 	// History: no headline, no sections.
 	old := itemEntryHTML(builtin.ActivityItem{ID: 52, Kind: "acme.daily-check", Schedule: "morning", Status: "done", Outcome: "done", Event: builtin.EventFinished, At: at,
-		Summary: "Checked the board. " + long}, false)
+		Summary: "Checked the board. " + long}, false, at)
 	if got := rowTitle(t, old); got != "Its morning run" {
 		t.Errorf("history's title: %q", got)
 	}

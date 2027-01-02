@@ -308,9 +308,12 @@ func TestEveryEnvExampleUncommentedTogetherLoads(t *testing.T) {
 		"MUSTER_S3_ACCESS_KEY":            "fixture-s3-access-7788",
 		"MUSTER_S3_SECRET_KEY":            "fixture-s3-secret-99aa",
 		"MUSTER_AGENT_OPENROUTER_KEY":     "sk-or-v1-fixture-openrouter-bbcc",
+		"MUSTER_CODEX_OPENAI_API_KEY":     "fixture-openai-key-7a7b",
 		"MUSTER_GOTRUE_JWT_SECRET":        "fixture-gotrue-jwt-secret-0123456789abcdef",
 		"MUSTER_CONNECTOR_ENCRYPTION_KEY": strings.Repeat("a1", 32), // hex, as the INSTALL.md helper writes it
 		"MUSTER_GITHUB_APP_PRIVATE_KEY":   testAppKeyPEM(t),
+		"MUSTER_LANDER_APP_KEY":           testAppKeyPEM(t),
+		"MUSTER_LANDER_REVIEW_KEY":        strings.Repeat("k", 32),
 		"MUSTER_CHIEF_CLAUDE_TOKEN":       "sk-ant-oat01-fixture-chief-ddee",
 		"MUSTER_ROUTER_TOKEN":             "fixture-router-token-ff00",
 		"MUSTER_APPROVAL_GATE_TOKEN":      "fixture-gate-token-1357",

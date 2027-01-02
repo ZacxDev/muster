@@ -222,6 +222,27 @@ func TestTheSwitchNeverSparesWhatLeavesMusterOrAnotherCaller(t *testing.T) {
 	r := newSpareRig(t)
 	remote := spareCaller(spareSID)
 	remote.remote = true
+	// A caller that is not the session it names is spared by no rule: not the switch,
+	// not "no agent runs here", not a session's own route.
+	unproven := spareCaller(spareSID)
+	unproven.unproven = true
+	session := r.s.ext.Routes.(spareRoutes).m[spareReq.RouteID]
+	session.RouteID = "rt_" + strings.Repeat("5e", 12)
+	session.FromSession = "mirror:x"
+	r.s.ext.Routes.(spareRoutes).m[session.RouteID] = session
+	for _, officers := range []bool{true, false} {
+		for what, rt := range map[string]plugins.Route{"a request": spareReq, "a session's route": session} {
+			if got := r.s.routeReplySpared(r.ctx, unproven, spareArgs(rt), officers); got != routeCarded {
+				t.Errorf("an unproven caller, %s, officers %v: %v, want the card", what, officers, got)
+			}
+		}
+	}
+	if got := r.s.routeReplySpared(r.ctx, spareCaller(spareSID), spareArgs(session), true); got != routeSparedSessionRoute {
+		t.Errorf("CONTROL: a session's own route: %v", got)
+	}
+	if got := r.s.routeReplySpared(r.ctx, spareCaller(spareSID), spareArgs(spareReq), false); got != routeSparedNoAgentRunning {
+		t.Errorf("CONTROL: no agent running: %v", got)
+	}
 	for _, c := range []struct {
 		what string
 		c    toolCaller
@@ -374,5 +395,52 @@ func TestOnAHostOfficerMachineTheSwitchSparesOnlyAnInternalReply(t *testing.T) {
 	}
 	if len(*rows) != 1 || (*rows)[0].detail["destination"] != "request" {
 		t.Fatalf("the spared reply's audit rows: %+v", *rows)
+	}
+}
+
+// TestHandingATaskBackNeedsNoCardWhateverTheTaskIs: a decline reaches only the
+// owner's own card, so with the switch on it files no confirmation, on a
+// reference task too, whose ANSWER still does (the control), and its audit row
+// says where it went. It is still only for the session the route was sent to.
+func TestHandingATaskBackNeedsNoCardWhateverTheTaskIs(t *testing.T) {
+	r := newSpareRig(t)
+	c := toolCaller{asker: attention.Asker{MirrorHost: spareHost, MirrorSession: spareSID}}
+	args := func(rt plugins.Route, decline bool) string {
+		return `{"route_id":"` + rt.RouteID + `","body":"not mine","decline":` + map[bool]string{true: "true", false: "false"}[decline] + `}`
+	}
+	if got := r.s.routeReplySpared(r.ctx, c, args(spareRef, false), true); got != routeCarded {
+		t.Fatalf("CONTROL: an answer on a reference task: %v, want its card", got)
+	}
+	for _, rt := range []plugins.Route{spareTask, spareRef} {
+		*r.rows = nil
+		if got := r.s.routeReplySpared(r.ctx, c, args(rt, true), true); got != routeSparedBySwitch {
+			t.Errorf("handing task %d back: %v, want no card", rt.TaskID, got)
+		}
+		if len(*r.rows) != 1 || (*r.rows)[0].detail["destination"] != "decline" {
+			t.Errorf("task %d: the audit rows: %+v", rt.TaskID, *r.rows)
+		}
+	}
+	// A message handed back reaches only the chief; an ANSWER to it, which may
+	// reach its sender, is carded.
+	if got := r.s.routeReplySpared(r.ctx, c, args(spareMsg, false), true); got != routeCarded {
+		t.Errorf("CONTROL: an answer to a plugin message: %v, want its card", got)
+	}
+	if got := r.s.routeReplySpared(r.ctx, c, args(spareMsg, true), true); got != routeSparedBySwitch {
+		t.Errorf("handing a plugin message back: %v, want no card", got)
+	}
+	// A message said to need no answer sends nothing. A task has no such ending.
+	none := func(rt plugins.Route) string {
+		return `{"route_id":"` + rt.RouteID + `","body":"thanks","no_answer":true}`
+	}
+	*r.rows = nil
+	if got := r.s.routeReplySpared(r.ctx, c, none(spareMsg), true); got != routeSparedBySwitch || len(*r.rows) != 1 || (*r.rows)[0].detail["destination"] != "no_answer" {
+		t.Errorf("a message that needs no answer: %v, audited %+v; want no card", got, *r.rows)
+	}
+	if got := r.s.routeReplySpared(r.ctx, c, none(spareRef), true); got != routeCarded {
+		t.Errorf("no_answer on a reference task: %v, want its card", got)
+	}
+	c.asker.MirrorSession = spareOther
+	if got := r.s.routeReplySpared(r.ctx, c, args(spareRef, true), true); got != routeCarded {
+		t.Errorf("another session handing it back: %v, want its card", got)
 	}
 }

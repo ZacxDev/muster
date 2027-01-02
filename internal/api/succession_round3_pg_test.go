@@ -46,7 +46,7 @@ func TestACardWhoseProposalCannotBeReadOffersNoStart(t *testing.T) {
 	_, id := f.propose(t, sxCall(sxOpenCodeKey, "spinoff", sxRefFenc, intp(0)))
 	x, _ := f.plugins.ProposalByID(f.asOwner, id)
 	start := `value="Start it"`
-	if page := f.ownerGet(t, f.srv.handleAttentionItems, "/attention/items", 0); !strings.Contains(page, start) {
+	if page := f.ownerGet(t, f.srv.handleAttentionItems, "/asks/items", 0); !strings.Contains(page, start) {
 		t.Fatalf("control: the readable card draws no Start it:\n%s", page)
 	}
 	if page := f.ownerGet(t, f.srv.handleAskPage, askPagePath(x.AskID), x.AskID); !strings.Contains(page, start) {
@@ -64,7 +64,7 @@ func TestACardWhoseProposalCannotBeReadOffersNoStart(t *testing.T) {
 		name, body string
 		note       bool
 	}{
-		{"the Attention view", f.ownerGet(t, f.srv.handleAttentionItems, "/attention/items", 0), true},
+		{"the Attention view", f.ownerGet(t, f.srv.handleAttentionItems, "/asks/items", 0), true},
 		{"the ask page", f.ownerGet(t, f.srv.handleAskPage, askPagePath(x.AskID), x.AskID), true},
 	} {
 		if strings.Contains(pg.body, start) || !strings.Contains(pg.body, `value="Not now"`) {

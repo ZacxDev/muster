@@ -58,12 +58,13 @@ MUSTER_GITHUB_APP_ACCESS=read                  # with the GitHub App: officers o
 | `runtime` | `pod` | Where the instances run: `pod` (a pod per instance, through the provisioner) or `host` (a host-spawned Claude Code window per instance on the mirror host `host`, for a `builtin` officer only — [officers-builtin.md](officers-builtin.md#officers-in-the-compose-stack-host-sessions), [design](design/officers-on-hosts.md)). A `host` officer's `repo` is optional (without one each instance starts in a scratch directory; with one, a pushable worktree with that machine user's credentials); it may declare `connectors` (not `github`), is offered `officer_post_draft`, and refuses `tiers`, `model`, `image`, `cc_account`, `cc_failover`, `read_repos`, `llm` and `kube`, each named at boot. Each instance has an agent row nothing provisions (migration 0125). `auto` is for a [database-declared](officers-builtin.md#declared-in-the-database-no-restart) officer only. |
 | `host` | none | With `"runtime": "host"`: the mirror host (its token's name) the instances start on. Refused beside a pod officer. |
 | `max_instances` | `1` | 1–8. Each instance is a pod, a volume and a Claude account (which the [account failover](#account-failover) may change) — or, on a host, one window in that host's `agents` session. |
+| `agent_cli` | `claude` | What its instances run: `claude` or [`codex`](officers-builtin.md#running-one-as-codex). In a pod, Codex is **billed by use** and needs [Codex in containers](codex-containers.md); refused beside `llm` and `tiers`. |
 | `idle_scale_to_zero_after` | `30m` | How long the officer must be idle before its instances are stopped. |
 | `poll_interval` | `1m` | How often HQ's open items are read when nothing else wakes the loop. At least `10s`. |
 | `owner` | `1` | The muster user the instance agents belong to. |
 | `cc_account` | the pool's choice | Pin the Claude account instances run on. A pinned instance is not moved to another account when this one hits its limit, unless `cc_failover` is set. |
 | `cc_failover` | `false` | With `cc_account`: let a pinned instance fail over to another account anyway ([account failover](#account-failover)). Without `cc_account` it changes nothing: an unpinned instance fails over by default. |
-| `model` | the account's default | The model the instances' Claude Code sessions run: an alias (`opus`, `sonnet`) or a full model id (`claude-opus-4-5-20251101`, `opus[1m]`). Checked at boot. Written as the session's settings `model` (below). A database-declared officer's model is chosen on its page's **Edit settings** from the models muster offers (the account's default, `opus`, `sonnet`, `haiku`), and applies at its next start ([An officer's page](officers-builtin.md#an-officers-page)). |
+| `model` | the account's default | The model the instances' Claude Code sessions run: an alias (`opus`, `sonnet`) or a full model id (`claude-opus-4-5-20251101`, `opus[1m]`). Checked at boot. Written as the session's settings `model` (below). A database-declared officer's model is chosen on its page's **Edit settings** from the models muster offers (the account's default, `opus`, `sonnet`, `haiku`), and applies at its next start. Changing it on the page: [An officer's page](officers-builtin.md#an-officers-page). |
 | `repo` | none | The GitHub repository (`owner/name`, the same shape check as a task's repository) the instances may **read** through the `github` connector — see [Reading a repository](#reading-a-repository-repo). Not checked out. A value that is not `owner/name` is a boot refusal naming the officer. |
 | `read_repos` | none | Up to 5 further GitHub repositories (`owner/name`, the same shape check as `repo`) the instances may **read**, READ ONLY, through the same `github` connector and the same approval — see [Reading a repository](#reading-a-repository-repo). Needs `repo`; an entry equal to `repo`, a duplicate (in any case), a sixth entry, a bad shape, or (on a [shipping officer](#shipping-officers)) an entry that is one of its ship repositories is a boot refusal naming the officer; so is `read_repos` on a shipping officer when the deployment has no GitHub App of its own (`MUSTER_GITHUB_APP_ID` unset). Kept lowercased and sorted, so reordering it changes nothing. Needs no `repo` with `read_grant: "standing"`. |
 | `read_grant` | none (per-instance approval) | `"standing"`: the `read_repos` are read with **no approval**, anonymously, reads only, each checked PUBLIC with GitHub — see [A standing public read](#a-standing-public-read-read_grant-standing). A **builtin** officer only: on an HQ officer, without `read_repos`, or any other value, a boot refusal naming the officer. |
@@ -733,24 +734,18 @@ read from the deployment), so the clone is the recipe to prefer.
 ### Reading pull requests with `gh`
 
 The real `gh` is not in the image: it only speaks HTTPS to a fixed host and
-cannot reach the in-cluster proxy. `ccd` carries a **read-only** subset of it
-(`cmd/ccd/ghshim.go`), and 🔴 **it is opt-in**: the `claude-code-agent` image
-puts **no `gh` on PATH**, so every other pod — and any script that probes
-`command -v gh` and falls back to `curl` — behaves as before. An officer that
-wants it runs its own [runner image](#a-custom-runner-image-image) that links
-it:
-
-```dockerfile
-FROM ghcr.io/example-org/claude-code-agent:<the deployment's tag>
-RUN ln -s /usr/local/bin/ccd /usr/local/bin/gh
-```
-
-(`ccd` run under the name `gh` is the shim; `ccd gh …` reaches it in any
-image.) It is a subset whose every request is a `GET`
-to `$MUSTER_CONNECT_URL/connect/github/api.github.com/…` carrying the pod's own
-token (`X-Muster-Token`) — so it is decided by the proxy exactly as the
-instance's `curl` would be: its grant, its push gate, its read-only or ship
-token. It is enough for a script that reads a pull request and its comments:
+cannot reach the in-cluster proxy. `ccd` carries a subset of it
+(`cmd/ccd/ghshim.go`), and the `claude-code-agent` image links it as the `gh`
+on PATH, in every pod (`ccd` run under the name `gh` is the shim; `ccd gh …`
+reaches it too). An officer's own [runner image](#a-custom-runner-image-image)
+built `FROM` it has it as well, with nothing to add. ⚠ **Upgrading an image that
+linked it itself:** an image built `FROM` the agent image that ran
+`RUN ln -s /usr/local/bin/ccd /usr/local/bin/gh` (this page's earlier recipe)
+now fails its build with "File exists". Drop that line, or use `ln -sf`. Every read is a `GET` to
+`$MUSTER_CONNECT_URL/connect/github/api.github.com/…` carrying the pod's own
+token (`X-Muster-Token`). The proxy decides it exactly as it would decide the
+instance's `curl`: its grant, its push gate, its read-only or ship token.
+It is enough for a script that reads a pull request and its comments:
 
 | command | answered from |
 |---|---|
@@ -758,6 +753,7 @@ token. It is enough for a script that reads a pull request and its comments:
 | `gh pr diff <n\|url> [--repo owner/name] [--name-only] [--patch]` | `pulls/{n}` as a diff or patch, or its files |
 | `gh api <path> [--paginate] [-X GET] [-H 'Accept: …']` | the path; `--paginate` follows `Link: rel="next"` and merges JSON arrays, as `gh` does; `{owner}`/`{repo}` are filled from the repository below |
 | `gh --version`, `gh auth status` | the shim itself |
+| `gh pr create --draft --title <t> [--body <b> \| --body-file <f\|->] [--base <b>] [--head <h>] [-R owner/name]` | **the one write**: a `POST` of `repos/{own repo}/pulls` with `"draft": true`; `--head` defaults to the current branch, `--base` to the repository's default branch; prints the pull request's URL |
 
 `--json` fields: `additions`, `author`, `baseRefName`, `baseRefOid`, `body`,
 `changedFiles`, `closedAt`, `comments`, `commits`, `createdAt`, `deletions`,
@@ -771,12 +767,17 @@ refused (exit 1, nothing sent). With no `--repo` and no pull request URL, the
 repository is `GH_REPO`, else the checkout's `origin`. The shim follows no
 redirect: a redirect from the proxy is reported as the non-2xx answer it is.
 
-🔴 **It writes nothing.** Every other command (`gh pr comment`, `merge`,
-`close`, `edit`, `ready`, `create`, `review`, `checkout`, `gh issue …`,
-`gh repo …`, `gh auth login`) and every `gh api` with a method other than
-`GET`, a body flag (`-f`, `-F`, `--field`, `--raw-field`, `--input`) or the
-GraphQL endpoint exits 1 before any request is sent. An officer's writes go
-only through muster's push gate and gated tools.
+🔴 **It has one write, and an officer cannot use it.** `gh pr create --draft`
+opens a draft pull request on the pod's **own** repository (`CCD_REPO`, the
+one a task agent was dispatched with; see
+[provisioner.md](provisioner.md#a-claude-code-agents-repository)). An officer
+instance's row never carries a repository, so its pod has no `CCD_REPO` and the
+create is refused before anything is sent. Every other command (`gh pr comment`,
+`merge`, `close`, `edit`, `ready`, `review`, `checkout`, `gh issue …`,
+`gh repo …`, `gh auth login`), `gh pr create` without `--draft`, and every
+`gh api` with a method other than `GET`, a body flag (`-f`, `-F`, `--field`,
+`--raw-field`, `--input`) or the GraphQL endpoint exits 1 before any request is
+sent. An officer's writes go only through muster's push gate and gated tools.
 
 ## Waking and scaling
 
@@ -1564,6 +1565,8 @@ listing and again at dispatch):
 | `officer_pr_context` `{item_id, pr}` | **the judgement pool of `web-performance:*` officers only**: `GET /officers/{id}/prs/{pr}/context?item={item}` — what HQ holds about one PR of a compare range the item names (its release row, the release captain's notes, its review rounds and its why entries), as **attribution evidence only**, never a review verdict. HQ refuses a type without `pr_context_read` (403 `pr_context_read_off`) and a PR in no range of the officer's live items (404 `pr_not_visible`); a 404 with any other code is `pr_context_route_unavailable` (an HQ older than the route), never "not in range". Read-only; not a read of the item's read budget |
 | `officer_merge_pr` `{pr}`, `officer_tag_release` `{item_id?}`, `officer_rollout_status`, `officer_mark_ready` `{pr}` | **shipping officers only** (a `ship` block): GitHub and HQ reads, then a squash merge, a release tag or a draft → ready conversion made by muster — see [Shipping officers](#shipping-officers) |
 | `officer_post_draft` `{plugin, venue, target, body, media?, item_id?, context?, project?}` | **builtin officers whose type grants `outbound_drafts` only** (never an HQ officer): no HQ call. Files an outbound draft for its owner to approve — see [Outbound drafts](#outbound-drafts-officer_post_draft). A medium may be `task-<task>/<attachment>`, an image or video on a task the officer filed ([plugins.md](plugins.md#a-tasks-images-as-media-task-task-idattachment-id)) |
+| `officer_post_metrics` `{since?, venue?, draft_id?}` | **builtin officers whose type grants `outbound_drafts` only** (never an HQ officer), with `officer_post_draft`: no HQ call. The engagement reads of its own sent posts: per post, the reads muster scheduled at +24h, +72h and +7d after the send (only posts sent with the venue's post id), each `pending`, `claimed`, `answered` (counters, `observed_at`), `unavailable` or `missing`. A `null` counter is "not reported", never `0`. Read-only — see [Post metrics](plugins.md#post-metrics-engagement-snapshots-of-sent-posts) |
+| `officer_scoreboard` `{weeks?}` | **builtin officers whose type grants `outbound_drafts` only** (never an HQ officer), with `officer_post_metrics`: no HQ call. Its progress scoreboard: per KPI its type's `policy.kpis` declares, weekly buckets of its sent posts (`value`, `n`, `missing`, `posts`, `coverage`, `status`) and the baseline (the newest stored: frozen from the first two qualifying weeks, or the owner's re-baseline). A week not measured has a `null` value, never `0`. `kpis` belong on the type of the officer that SENDS the posts. Read-only — see [Progress: the scoreboard](officers-builtin.md#progress-the-scoreboard) |
 | `officer_engagement_by_post` `{since?, venue?, limit?}` | **builtin officers whose type grants `contacts` only** (never an HQ officer), with `officer_contact_get`, `officer_contacts_list` and `officer_contact_note`: no HQ call. The engagement with each of its owner's posts, from its own contacts only: counts by kind, first and last event, the five most active handles; events not tied to a post in one row apart. Handles and counts only — see [People and outreach](officers-builtin.md#people-and-outreach) |
 | `officer_my_state` `{section?}`, `officer_confirm_card` `{draft_id \| batch_id}`, `officer_refusal_refile` `{item_id, when, at?}`, `officer_refusal_drop` `{item_id}` | **builtin pod officers only**: no HQ call. Its own state, and — in a chat with its owner on its page only — a confirm card for its owner to decide (a draft, a batch, or its page's Re-file or Drop of a refusal: the tools only propose) — see [Chat with it](officers-builtin.md#chat-with-it) |
 | `officer_page_publish` `{title, blocks}` | **every officer** (HQ or builtin, pod or host, either pool): no HQ call. Publishes the officer's ONE page — made on the first call, a new version on every later one, whichever of its instances calls — shown on its screen in muster. Rolling and quiet: no notification. See [Its page](#its-page-officer_page_publish) |

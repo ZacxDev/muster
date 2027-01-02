@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { pick } from './pick-legs.mjs';
 
 const RUN = { id: '4242', attempt: 3, sha: 'c0ffee1' };
@@ -108,4 +109,28 @@ test('a leg chosen from an older attempt than the newest is still checked: no re
 test('a leg chosen from an older attempt than the newest is still checked: a foreign sha is refused', () => {
   const { root, dir } = fixture([art(1, 1, { sha: 'deadbee' }), art(2, 2)]);
   assert.throws(() => pick(dir, RUN, root), /PROVENANCE MISMATCH: e2e-results-leg-1-attempt-1 says sha="deadbee"/);
+});
+
+// The Lander lets legs.json change without its owner, so nothing in it may
+// decide which specs there are: verdict.mjs --all, the real one, over a suite of
+// four specs of which the report holds one.
+test('a legs.json that narrows the suite is not believed', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'verdict-'));
+  roots.push(root);
+  for (const f of ['verdict.mjs', 'legs.mjs', 'spec-files.mjs']) fs.copyFileSync(new URL(f, import.meta.url), path.join(root, f));
+  fs.mkdirSync(path.join(root, 'tests', 'small'), { recursive: true });
+  const specs = ['tests/a.spec.ts', 'tests/b.spec.ts', 'tests/c.spec.ts', 'tests/small/d.spec.ts'];
+  for (const f of specs) fs.writeFileSync(path.join(root, f), '');
+  const verdict = (files, legs) => {
+    fs.writeFileSync(path.join(root, 'legs.json'), JSON.stringify(legs));
+    const report = { stats: { expected: files.length }, suites: files.map((file) => ({ file, specs: [{ tests: [{ status: 'expected' }] }] })) };
+    fs.writeFileSync(path.join(root, 'r.json'), JSON.stringify(report));
+    return spawnSync(process.execPath, ['verdict.mjs', '--all', 'r.json'], { cwd: root, encoding: 'utf8', env: { ...process.env, E2E_PASS_FLOOR: '1' } });
+  };
+  assert.equal(verdict(specs, { legs: { 1: specs } }).status, 0, 'control: the whole suite');
+  for (const spec of [{ dir: 'tests/small', suffix: '.spec.ts' }, { dir: 'tests', suffix: 'd.spec.ts' }]) {
+    const r = verdict(['tests/small/d.spec.ts'], { spec, legs: { 1: ['tests/small/d.spec.ts'] } });
+    assert.equal(r.status, 1, `one spec of four was judged the whole suite: ${r.stdout}`);
+    assert.match(r.stderr, /NOT RUN: tests\/a\.spec\.ts/);
+  }
 });

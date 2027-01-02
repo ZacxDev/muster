@@ -23,7 +23,9 @@ import (
 //   - a dispatched agent's and the chief's chat: under the attention_ask call
 //     that raised it (askCardsForChat, through withChatLogLive — the one
 //     composer of #chat-log, so the page, the chief panel and the refetch
-//     agree);
+//     agree); and at the chat's end while
+//     the turn that raised it is not stored yet (chatTurnAsks,
+//     chat_turn_asks.go);
 //   - a mirrored session's Rendered view: under its attention_ask call
 //     (mirrorAskCards, set on the view's socket);
 //   - an officer's Chat tab (officer_chat_asks.go) and the chief's reply
@@ -97,11 +99,13 @@ func (s *Server) askCardOf(ctx context.Context, a attention.Ask, who askCardWho)
 		c.Answer, c.AnsweredBy, c.AnsweredAt = a.Answer, s.askAnswererWords(ctx, a), a.ResolvedAt
 	}
 	// 🔴 A SESSION LINK'S HOLDER WATCHES: no control, no link (they have no
-	// Attention view), no names of the owner's computers, never re-read.
+	// Attention view), no names of the owner's computers, never re-read — and
+	// no session resolved for them (a marker draws "a session").
 	if p, _ := authz.From(ctx); p.Via == authz.ViaSessionLink {
 		c.Href, c.Source, c.Static, c.AnsweredBy = "", "", true, ""
 		return c, true
 	}
+	c.Sessions = s.askCardSessions(ctx, c.Title+"\n"+c.Body)
 	if a.Status != attention.Open || a.Kind != attention.KindAsk {
 		return c, true
 	}
@@ -120,6 +124,8 @@ func (s *Server) askCardOf(ctx context.Context, a attention.Ask, who askCardWho)
 		who == askCardChief && askKindAnswersInline(a, false) && readerMayRead(ctx, a.Owner) && !teamWatcherOf(ctx, a.Owner):
 		c.AnswerPath = askAnswerPath(strconv.FormatInt(a.ID, 10))
 		c.Options, c.Multi = append([]string(nil), a.Options...), a.Multi
+		// A say-so ask on a stale sign-in confirms first (chief_say_so.go).
+		c.StepUpWhy = s.saySoStepUpWhy(ctx, a)
 	case (who == askCardOwn || who == askCardChief) && chiefAskAnswersInline(ctx, a):
 		// A card the chief raised (or muster raised for it): answered on its
 		// card through the answer route, which checks it all again.
@@ -149,7 +155,31 @@ func (s *Server) askCardOf(ctx context.Context, a attention.Ask, who askCardWho)
 			c.StepUpHref = askPagePath(a.ID)
 		}
 	}
+	if c.AnswerPath != "" {
+		// An answerable card's box carries the microphone (ui/dictate.go)
+		// while dictation is on.
+		c.Dictate = s.dictatePath()
+	}
 	return c, true
+}
+
+// askCardSessions is the cards of the sessions text's [[session:<id>]]
+// markers name, from the VIEWER's own sessions' index (sessionCards) — read
+// only when the text names one — keyed by the marker's id. A marker the index
+// does not hold is absent: the card draws "a session" for it.
+func (s *Server) askCardSessions(ctx context.Context, text string) map[string]ui.SessionCard {
+	ids := ui.AskSessionMarkerIDs(text)
+	if len(ids) == 0 {
+		return nil
+	}
+	all := s.sessionCards(ctx)
+	out := map[string]ui.SessionCard{}
+	for _, id := range ids {
+		if c, ok := all[id]; ok && c.Href != "" {
+			out[id] = c
+		}
+	}
+	return out
 }
 
 // chiefAskAnswersInline is THE rule for which of the asks the chief raises —

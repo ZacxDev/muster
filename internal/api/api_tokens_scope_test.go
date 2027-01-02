@@ -184,7 +184,8 @@ func TestTheScopeAllowlistIsExactlyTheSummaryRoute(t *testing.T) {
 		"agent-create":  {"POST /api/agents": true},
 		"account-usage": {"GET /api/cc-accounts/usage": true},
 		// migration 0199: what a job that builds and binds content sets holds
-		"content-sets": {"POST /api/plugins/{plugin}/content-sets": true, "POST /api/content-entries/{id}/media": true, "GET /api/content-sets": true},
+		"content-sets": {"POST /api/plugins/{plugin}/content-sets": true, "POST /api/content-entries/{id}/media": true, "GET /api/content-sets": true,
+			"GET /api/post-metrics": true},
 		// migration 0217: what a session delivering a task's files holds
 		"task-delivery": {"POST /api/tasks/{id}/attachments": true, "POST /api/tasks/{id}/comments": true, "PATCH /api/tasks/{id}/status": true},
 		// migration 0226: what a scheduled job that alerts its owner holds
@@ -193,6 +194,10 @@ func TestTheScopeAllowlistIsExactlyTheSummaryRoute(t *testing.T) {
 		// migration 0232: what a scheduled job relaying one officer's inbox to another holds
 		"officer-relay": {"GET /api/token-relay/items": true, "GET /api/token-relay/contacts": true, "GET /api/token-relay/contacts/{venue}/{handle}": true,
 			"GET /api/token-relay/templates": true, "POST /api/token-relay/queue": true, "GET /api/token-relay/queue": true},
+		// migration 0250: what a scheduled job reporting one officer's latest work holds
+		"officer-items-read": {"GET /api/token-officer-items": true},
+		// migration 0259: what another install holds to send this server its error reports
+		"error-report": {"POST /api/error-reports": true},
 	}
 	if !reflect.DeepEqual(tokenScopeRoutes, want) {
 		t.Fatalf("tokenScopeRoutes = %v; want %v", tokenScopeRoutes, want)
@@ -201,7 +206,8 @@ func TestTheScopeAllowlistIsExactlyTheSummaryRoute(t *testing.T) {
 		"POST /api/token-asks/{id}/cancel": true, "POST /api/token-pages": true, "POST /api/token-pages/{id}/versions": true,
 		"GET /api/token-relay/items": true, "GET /api/token-relay/contacts": true, "GET /api/token-relay/contacts/{venue}/{handle}": true,
 		"GET /api/token-relay/templates": true,
-		"POST /api/token-relay/queue":    true, "GET /api/token-relay/queue": true}; !reflect.DeepEqual(explicitScopeRoutes, wantExplicit) {
+		"POST /api/token-relay/queue":    true, "GET /api/token-relay/queue": true,
+		"GET /api/token-officer-items": true, "POST /api/error-reports": true}; !reflect.DeepEqual(explicitScopeRoutes, wantExplicit) {
 		t.Fatalf("explicitScopeRoutes = %v; want %v", explicitScopeRoutes, wantExplicit)
 	}
 	golden := map[string]bool{}

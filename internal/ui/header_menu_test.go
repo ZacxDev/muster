@@ -136,7 +136,7 @@ func foldedCase(t *testing.T, chief bool) headerCase {
 func mirrorCase(t *testing.T) headerCase {
 	t.Helper()
 	v := MirrorViewView{Host: "host-a", Session: "main", Window: "@1", Interactive: true,
-		AsksSrc: "/attention/asker?from=x", Asks: AskerAsksBadgeHTML(2, "/attention?from=x", true), Plugins: headerOpen()}
+		AsksSrc: "/asks/asker?from=x", Asks: AskerAsksBadgeHTML(2, "/asks?from=x", true), Plugins: headerOpen()}
 	doc := ccParse(t, renderString(t, MirrorViewPage(v)))
 	menu := ccFirst(t, doc, "id", MirrorMenuID)
 	var row *html.Node

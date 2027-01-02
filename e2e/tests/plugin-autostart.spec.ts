@@ -1,8 +1,9 @@
+import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import { test, expect } from '../lib/fixtures';
 import { signIn } from '../lib/signin';
-import { pluginAutostartConnectPort, pluginAutostartFakePort, pluginAutostartPort, versionTerm } from '../lib/env';
+import { dsn, pluginAutostartConnectPort, pluginAutostartFakePort, pluginAutostartPort, repoRoot, versionTerm } from '../lib/env';
 import { startServer, Running } from '../lib/server';
 
 // A PLUGIN'S AUTO-START, TURNED ON AND OFF ON ITS /plugins CARD (docs/plugins.md
@@ -29,6 +30,7 @@ const APP_ID = '515151';
 const APP_ACCOUNT = { login: 'e2e-autostart', id: 5151, type: 'User' };
 const APP_KEY = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 }).privateKey.export({ type: 'pkcs1', format: 'pem' }).toString();
 
+const name = 'example-auto-' + Date.now().toString(36);
 let server: Running | undefined;
 let upstream: http.Server | undefined;
 
@@ -77,6 +79,8 @@ test.beforeAll(async () => {
 });
 
 test.afterAll(async () => {
+  // The database outlives this spec: no later one may see its plugin.
+  execFileSync('go', ['run', './e2e/pluginfix', 'rmplugin', '1', name], { cwd: repoRoot, env: { ...process.env, DATABASE_URL: dsn } });
   await server?.stop();
   await new Promise<void>((r) => (upstream ? upstream.close(() => r()) : r()));
 });
@@ -84,7 +88,6 @@ test.afterAll(async () => {
 test("the owner turns a plugin's auto-start on and off on its card (390px)", async ({ page }) => {
   await signIn(page, origin);
   await page.goto(origin + '/plugins');
-  const name = 'example-auto-' + Date.now().toString(36);
   await page.fill('#plugin-name', name);
   await page.fill('#plugin-label', 'Example auto');
   await page.click('[data-testid="plugin-create"] button[type="submit"]');

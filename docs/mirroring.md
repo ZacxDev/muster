@@ -215,7 +215,7 @@ and `muster server mirror token ls` lists them).
 
 - **One entry per tmux window.** Each window is addressed by its session and
   tmux's own window id (`@12`), not by its index, which tmux renumbers. An
-  entry knows what runs in the window's active pane: Claude Code, opencode, a
+  entry knows what runs in the window's active pane: Claude Code, Codex, opencode, a
   shell, or the command name (the search finds it by that kind). A host lists up
   to 512 windows and reads them with one tmux call per refresh, every 5 seconds.
   A Claude Code session's status (busy, idle, waiting) is sent sooner: the host
@@ -226,9 +226,10 @@ and `muster server mirror token ls` lists them).
   status as before.
 - **Where they are listed.** The **sidebar**'s **Agents** tab lists every entry
   like channels in a chat app: your chief first (if you turned one on), then
-  every entry waiting on you, then the rest. Beside it, the **Officers** and
-  **Asks** tabs (each only when it has something to show) list your officers
-  and what waits on you; each tab carries a count of what waits, the sidebar
+  every entry waiting on you, then the rest. Your officers, when you
+  have any, are a section above them. Beside it, the **Asks** and **Pages**
+  tabs (each only when its feature is on) list what waits on you and your
+  newest pages; **Agents** and **Asks** carry a count of what waits, the sidebar
   remembers the last tab you chose in this browser, and on a phone a sideways
   swipe on the list moves to the next or previous tab (on the last tab, the
   same swipe closes the menu, as it does anywhere else in it). The **session switcher**, the bar under the message box
@@ -284,7 +285,11 @@ and `muster server mirror token ls` lists them).
   it waits on you ([officers-builtin.md](officers-builtin.md#the-officers-page)).
 - **What a row says.** Besides its name: how many things wait on you there, a
   dot when it waits on you with nothing to count (an agent at a permission
-  prompt), **offline** while its host is not serving it, and how many
+  prompt), a small amber **Stalled** mark with how long (`Stalled · 12m`)
+  when the stall classifier judged it stalled (idle, and not asking you
+  anything: [attention.md](attention.md#stalled--waiting-session-state); such
+  a stall sends no notification, so this is where you see it),
+  **offline** while its host is not serving it, and how many
   subagents and background shells it has running, and a small browser-window
   mark when it has a web server to preview or a preview open
   ([previews.md](previews.md)). A long name is cut; the
@@ -332,6 +337,8 @@ and `muster server mirror token ls` lists them).
   [tags](#session-tags) on it (`needs-review`). The Sessions dock's filter
   matches the same words. The arrows move and Enter opens
   it. On a page with no switcher it searches the sidebar's list.
+  A session's result, like its Sessions dock row, starts with its
+  repository chip: see [the repository chip](focus.md#the-repository-chip).
 
   The same box finds more than sessions. It also lists:
 
@@ -672,7 +679,7 @@ and a line under its header says why. The reasons:
 
 | line | what it means | what to do |
 |---|---|---|
-| muster found no Claude Code conversation in this window. | nothing in the pane is Claude Code (a shell, Codex, Gemini CLI) | nothing; or start `claude` in it |
+| muster found no Claude Code conversation in this window. | nothing in the pane is an agent muster can show (a shell, Gemini CLI) | nothing; or start `claude` in it |
 | Claude Code has not written this conversation yet. … | Claude Code started, but you have not sent its first message | send one; the window opens the Rendered view from the next refresh |
 | Claude Code is running here, but muster-mirror cannot match it to a transcript … | neither Claude Code's sessions file nor its working directory leads to a transcript that is this window's alone: none at all, or only a guess another window in the same directory makes too | see the cases below; update Claude Code if it is old (a current one names its conversation in a sessions file); on the host, `muster-mirror -list -claude` lists the Claude Code windows it did resolve |
 | Claude Code is running here, but muster-mirror cannot read its environment … | Claude Code runs, nothing else resolved it, and its environment cannot be read (another user's process; on macOS, a process the kernel returns no environment for), so its config directory is unknown | run Claude Code as the user muster-mirror runs as; on the host, `muster-mirror -list -claude` |
@@ -828,6 +835,8 @@ it walks the pane's process tree from its root process, at that moment, and
 refuses when the tree holds:
 
 - an opencode on the pane's terminal ([below](#muster-never-types-into-opencode));
+- a Codex on the pane's terminal, unless the Terminal view's message box is what
+  types ([below](#codex-windows));
 - a terminal multiplexer client: `tmux`, `screen`, `dtach`, `abduco` or
   `zellij`. A tmux started inside the pane can show a session of another
   server, whose programs the host cannot see from this pane, so the host
@@ -876,6 +885,306 @@ Known gaps (the host types into these panes as into any other):
   exec`): its processes are not in the pane's tree;
 - a renamed binary, or one run through a symlink of another name: its name
   and first argument do not say opencode.
+
+### Codex windows
+
+A window whose pane runs the Codex CLI is listed as a **Codex window**: a
+`codex` process on the pane's terminal, started alone, with a prompt, or with
+`resume` or `fork` (`codex exec`, `codex mcp-server` and the other subcommands
+are not one). A pane that also runs Claude Code or opencode stays theirs.
+
+The host names the conversation the window shows from the session files that
+process holds open, under whatever `CODEX_HOME` it was started with:
+
+- one conversation of yours open (its subagents' files do not count): that one;
+- with [Codex's hook](#approving-codexs-commands-from-muster) set up: the one Codex
+  itself named when the conversation began, unless another was opened since. The rest
+  is for a window without it, or not certain of it;
+- several, because Codex keeps the earlier one's file open after `/new`: the one
+  whose name the pane's title shows, when it is exactly one. Otherwise the
+  window names none and says why;
+- none yet: a new Codex window has no file until its first message.
+
+⚠ After `/new` only the earlier conversation's file is open until the new one's
+first message, so the window still shows the earlier one. When the pane's title
+names another conversation, or none though this one has a name, the view says it
+may be out of date.
+
+Codex shortens a long name in the title to 48 characters; the host reads such a
+title by its start.
+
+**The Rendered view** follows that session file: your messages, the replies,
+each finished command, patch, MCP call and web search, and the errors a turn
+ended in. What Codex is running this moment is listed under the conversation
+("Running now"): its file does not say which finished command an earlier call
+became. A subagent has a card like Claude Code's, at the call that started it: what it
+does is read from its own session file, and only an agent whose file names this
+conversation as its parent has one. A conversation Codex continued in a new file starts there and says so.
+
+- A turn that begins, ends or stops for an approval reaches muster within about a
+  second: `muster-mirror` follows the file, and otherwise looks every 5 seconds.
+- **Busy, idle** and since when come from the file. A turn left open by a Codex
+  that was killed counts as idle once another one runs in the pane. ⚠ Resumed
+  from inside a Codex that was already running, it reads busy until its next turn.
+- **Waiting** is an approval or a question. It is in Asks and pushed as a Claude
+  Code prompt is, with the command and the reason Codex gave on the page, and only
+  "Command" in the push. You [allow or refuse a
+  command](#approving-codexs-commands-from-muster) and [answer a
+  question](#answering-codexs-questions) in muster when that is set up. A prompt
+  that Codex's terminal shows (its title says `[ ! ] Action Required`) is answered
+  there, and muster says so.
+- **The header's readout** is the model, the tokens its latest request was sent,
+  and the model's window, as Codex records them.
+- **A turn that failed** is reported with Codex's own code. A usage limit names a
+  reset time only when the file states one. It is the account's, so it holds the
+  queues of the host's other Codex windows that use the same Codex home and the same one of
+  its limits, until one of them gets an answer, which frees the window that hit it too. A
+  session refused before its first answer does not say which limit it met, so that one
+  holds the whole home. It never holds another account's or another runtime's.
+- Its name, focus and search work as a Claude Code session's.
+
+Its session can use [muster's tools](#codex-and-musters-tools).
+
+The Rendered view's message box sends to Codex when its host turned that on
+([below](#sending-to-codex)). The Terminal view's box types into it as into any
+program, and muster refuses every other way of typing into one, a Claude Code
+send into a pane with Codex in front of it included: "Not sent from here: Codex
+runs in this pane…". On a host with no `/proc` (macOS), Codex is not recognised.
+
+#### Sending to Codex
+
+A message is handed to Codex's own queue (`codex queue`), never typed, and the
+Codex in the window takes it as its next turn, whether you started that Codex by
+hand or not. It is sent when all of these hold, each checked by the host at the
+moment of sending (most by muster too, before):
+
+- the host's muster-mirror runs with `-interactive` and `-codex-send`
+  (`MUSTER_MIRROR_CODEX_SEND`, off by default);
+- the window shows the conversation the message was **written for**: the one your
+  Rendered view showed when you typed or queued it;
+- the host is **sure** the window shows it: Codex's
+  [hook](#approving-codexs-commands-from-muster) named it, or the window's title names it, and no
+  other conversation that Codex has loaded has the same name. The host knows
+  which are loaded from the locks Codex holds on them, so a closed conversation
+  with the same name does not matter. (A Codex that holds no such locks is judged
+  against every conversation it ever named.) In a window muster started, a Codex that has
+  loaded only one conversation needs neither the hook nor the title;
+- Codex is idle, and not waiting on an approval;
+- your sign-in is fresh, as for every send.
+
+What is refused, and what you read:
+
+| when | "Not sent: …" |
+|---|---|
+| the host did not turn it on | replying to Codex from muster is not turned on for this computer |
+| after `/new`, until the new conversation's first message; or the title names another conversation | this Codex window seems to be showing a newer conversation than this one |
+| the title does not name the conversation: it has no name yet, your Codex's title leaves the name out, or a loaded one has the same name | muster can't be sure this Codex window still shows this conversation |
+| the window moved to another conversation since you wrote it | this Codex window shows another conversation now |
+| Codex is working, or waiting for you | Codex is working. Queue it instead / Codex is waiting for you |
+| the message starts like a Codex command (`/compact`, `/review`) | that starts like a Codex command. Codex would hand it to the model as text. A path (`/etc/hosts`, or a directory such as `/tmp`) is no command |
+| the message holds what looks like a password or a key | other users of that computer could read it on its way to Codex |
+| the window's Codex has no queue command | the Codex running in this window does not take messages from muster |
+| the host could not read the window's process, or it is not its own user's | muster could not check the Codex running in this window |
+
+⚠ **`codex queue` takes a message only on its command line**, which every user of
+that machine can read while it runs (under a second). Leave `-codex-send` off
+where others you do not trust have accounts. An attachment's link is on that line
+too: it opens that one file until it expires.
+
+The host runs the very program the window's process runs, so a Codex started
+before an update gets the message from its own version; nothing is looked up on
+the `PATH`.
+
+**Sent** means Codex took the message *and* it is in the conversation. When either
+is missing after 15 seconds the message is **Not confirmed**: Codex may still hold
+it and run it later. ⚠ Unlike opencode, Codex cannot tell a repeat from a new
+message, so muster never tries again by itself, and **Send again** can make it run
+twice: look at the conversation first.
+
+**A busy Codex.** Codex would keep a message for its next turn itself. muster
+keeps it in its own queue instead and hands it over once Codex is idle, so you can
+still edit or cancel it here, and the queue's usage-limit and failure holds apply
+as they do to every other session.
+
+Queue, the pending bubble, attachments and dictation work as for Claude Code
+([sending](sending-and-step-up.md)).
+
+**Codex's skills.** Typing `/` or `$` lists the skills Codex finds for the session's
+directory (the repository's `.agents/skills`, your own, and the ones it brings), and
+picking one writes `$<name>`, which Codex reads anywhere in a message. Left out: a skill
+you turned off in your own Codex configuration (a repository's decides nothing here), one
+linked in from outside those directories, one whose name another shares (Codex then runs neither), and a plugin's.
+Codex's own commands are not listed, because they run only from its terminal's box.
+
+#### Approving Codex's commands from muster
+
+Codex can ask muster before its own terminal: `muster-mirror codex-hook` is a hook
+for it. Without the hook every approval is asked in the terminal, as before.
+
+⚠ **With `approval_policy = "never"` in Codex's configuration there is nothing to
+approve from your phone: Codex never asks.** What would need your approval fails at
+once, with the hook as without it. To be asked, set `approval_policy = "on-request"`.
+`muster doctor` says so when it finds `never`.
+
+You need a `muster-mirror` that runs as this machine's service with `-interactive`,
+and Codex in a tmux window it lists. Then:
+
+1. Add this to Codex's `config.toml` (`~/.codex/config.toml`, or under `CODEX_HOME`):
+
+```toml
+[[hooks.SessionStart]]
+hooks = [{ type = "command", command = "muster-mirror codex-hook", timeout = 10 }]
+
+[[hooks.PermissionRequest]]
+hooks = [{ type = "command", command = "muster-mirror codex-hook", timeout = 600, statusMessage = "Answer in muster, or press a key to answer here" }]
+```
+
+2. Start Codex. It says "Hooks need review": choose **Review hooks**, check that the
+   command is `muster-mirror codex-hook`, and trust it. **Codex runs no hook you have
+   not trusted**, and asks again whenever the entry changes. (`/hooks` in Codex shows
+   them later.)
+3. Run `muster doctor`: its `codex-hook` line says whether both hooks are there, are
+   trusted, and are answered.
+
+**At the terminal**, while muster has the question, Codex shows no prompt: its status
+line says "Answer in muster, or press a key to answer here".
+
+| what happens | what the terminal does |
+|---|---|
+| you used this pane in the last 30 seconds | it asks at once; muster is not asked |
+| you come to the pane, or press a key in it | it asks within about a second |
+| it is something you [cannot allow from muster](#what-you-cannot-allow-from-muster) | it asks within about a second; muster says that Codex waits there |
+| muster is not connected, is too old, or this window shows another conversation | it asks at once |
+| muster goes away and stays away for 15 seconds | it asks then |
+| nobody answers for 9 minutes | it asks then |
+| you press Esc | Codex stops the turn, as Esc always does there, and muster withdraws the question |
+
+If `muster-mirror` itself hangs, the hook leaves within about four seconds.
+
+**In muster** the Rendered view shows the whole command, the folder Codex gives for it,
+whether it asks to leave Codex's sandbox, and, marked as Codex's words, why. **Allow
+once** lets that one command run, that one time; **Reject** tells Codex you refused.
+There is no "always". The Asks page has the two buttons too, but only when its row says
+all of that: a short command, folder and reason in plain characters. Otherwise the row
+leads to the session. An answer needs what an opencode permission's does: your own
+session (or a team's operator), and a fresh sign-in.
+
+⚠ Codex doesn't tell its hook why a command that stays in the sandbox needs your
+permission. One reason is a retry after a network connection was blocked, and then
+muster isn't told the address. The card and the row say so.
+
+⚠ For a command Codex runs on another computer (its remote environments) that folder is
+Codex's own here. Codex does not tell its hook which it is.
+
+##### What you cannot allow from muster
+
+muster does not hold these. Codex asks in its terminal, muster says that it waits, and
+you allow or refuse it there, also from muster's Terminal view:
+
+- a command longer than 2000 characters;
+- one of which muster hides a part, because it looks like a password or a key;
+- one with characters a page shows as nothing or as something else (control characters,
+  invisible ones, combining marks, spaces that are not the plain one), or with more than
+  ten different characters outside plain ASCII. Up to ten are named on the card, because
+  some look exactly like an English letter;
+- one whose folder is missing or can't be shown whole, or whose reason is longer than
+  600 characters;
+- anything whose reason starts with `network-access`: that is how Codex asks to open a
+  network connection, and the hook can't tell it from a command;
+- a command that stays in the sandbox, unless the session's own record shows it in a
+  script that does nothing but call commands, written out, and print what they return.
+  Codex doesn't tell its hook when a command asks for extra permissions, and any other
+  script could hide it;
+- anything but a shell command (a file edit, an MCP tool), or a command that asks for
+  a permission muster does not know.
+
+**Once the terminal asks, only the terminal answers.** Codex offers no other way in,
+and muster does not press keys in its prompt: it could not be sure which prompt gets
+them.
+
+🔴 muster's hook allows only on your answer. When it fails, is killed or runs out of
+time it says nothing, and Codex goes on as it would without it: it asks in the terminal,
+or, if you set Codex to review approvals automatically, its reviewer decides. Another
+hook of yours can allow a command too: Codex runs them all, a refusal from any wins, and
+else any allows. `muster doctor` names one it sees. `muster-mirror` holds an approval
+only for the hook that Codex itself started in that pane, for the conversation the
+window shows.
+
+The hook also tells muster which conversation a window is in
+([above](#codex-windows)), so a message is [sent](#sending-to-codex) after `/new` even
+when two conversations have one name.
+
+#### Answering Codex's questions
+
+A question Codex posts while it works (its `request_user_input_async` tool) is in Asks
+and in the Rendered view until you answer it, in either place, or the next turn
+begins. This needs no hook. Codex has no other way in for an answer than a message, so
+muster sends one [through Codex's queue](#sending-to-codex), written as Codex's own
+terminal writes it: Codex shows it as the answer to that question. So the host needs
+`-codex-send`, and must be sure which conversation the window shows. All the open
+questions are answered together, because the first message begins a turn, which closes
+the rest.
+
+Codex reads the answer when it next takes a message: at once when it is idle, and
+after the running turn when it is not. An answer that looks like it holds a password or
+a key is refused, as every message to Codex is.
+
+**A question holds up nothing.** While its turn runs, other messages wait in muster's
+queue, as they always do. Once the turn has ended they are sent, and the first one
+closes the question. Codex's terminal takes a question down when the turn ends; there
+too you answer it with a message. **Dismiss** puts one away in muster without telling
+Codex.
+
+muster has no form for a question with an option longer than 200 characters, for more
+than eight questions at once, or for one that looks like it holds a password or a key.
+It shows them, and you answer with a message.
+
+### Codex and muster's tools
+
+A Codex session can use muster's tools (ask you a question and wait, read and work
+your tasks, publish a page) through this machine's `muster-mirror`, as a Claude Code
+session does. First turn the endpoint on ([features.md](features.md#agent-ask-tool),
+step 1). Then add this to Codex's `config.toml` (`~/.codex/config.toml`, or under
+`CODEX_HOME`), with `<path>` the secret's path
+([Where the MCP secret is](features.md#where-the-mcp-secret-is)), and start Codex
+again. `muster doctor` prints it with your address and path filled in, and checks it.
+
+```toml
+[mcp_servers.muster]
+url = "http://127.0.0.1:47823/mcp"
+http_headers = { "X-Muster-Client" = "codex" }
+http_headers_helper = "printf '{\"Authorization\":\"Bearer %s\"}' \"$(cat '<path>')\""
+tool_timeout_sec = 660
+```
+
+- **`http_headers`** is how muster knows the caller is Codex, and so reads which
+  session is calling. Without it muster refuses the connection, and Codex reports that
+  the server is unavailable.
+- **`http_headers_helper`** reads the secret when Codex connects, so it is never in
+  `config.toml` nor on a command line. It needs a POSIX shell.
+- **`tool_timeout_sec`** lets a session wait up to ten minutes for your answer in one
+  call. Without it Codex gives up on a call after 60 seconds; muster then answers
+  "pending" at 50, and the session asks again.
+
+Codex asks in the terminal before it runs these tools, by its own approval setting.
+A question for you is no use if you must be at the terminal to let it be asked, so
+allow at least these:
+
+```toml
+[mcp_servers.muster.tools]
+attention_ask = { approval_mode = "approve" }
+attention_wait = { approval_mode = "approve" }
+track_task = { approval_mode = "approve" }
+notify_owner = { approval_mode = "approve" }
+```
+
+A tool that acts for you (starting an agent, deciding a draft, writing to your other
+sessions) waits for your tap on every machine, whatever Codex is set to
+([what needs your tap](attention.md#what-needs-your-tap)).
+
+A call works only from a Codex session shown in a mirrored window: one that
+`codex exec` runs is refused, saying so. When a window has several conversations open
+and its title does not say which it shows, its calls are refused until it does.
 
 ### opencode's token (`muster-mirror opencode-pair`)
 
@@ -937,7 +1246,9 @@ with `--standalone` or `--server` runs on another server and is never matched.
 
 The window opens a **rendered view**: the session's prompts,
 the agent's replies, and each tool call by its name and target (the command,
-the file). It never shows a tool's input or output, nor the model's reasoning.
+the file). Opening a tool's row shows its input and output, cut to the same
+sizes as in a Claude Code view (2 KiB and 4 KiB) and with anything that looks
+like a secret replaced on the host first. The model's reasoning is never shown.
 The view opens with a row naming the session in plain words: "muster started
 this opencode session" for a pane the launcher bound, or "Showing “<its
 title>”" for a pane found by its title. Opening the row says how it was found:
@@ -946,7 +1257,9 @@ sends to: [hand-opened panes](#hand-opened-opencode-panes)), or by its title
 alone (a heuristic: a renamed session, or a TUI that switched sessions, moves
 it). Text appears once
 it is final (a reply streams in place upstream), and the view starts over when
-something it drew changes. The busy marker comes from the server's event
+something it drew changes. A subagent has a card like Claude Code's at the call that
+started it, once opencode names its session there: what it does is read from that
+session's status and messages. The busy marker comes from the server's event
 stream (`session.status`). While that stream is down the status is unknown, and
 unknown fails closed.
 
@@ -962,7 +1275,8 @@ says why. What the session **waits on** does reach muster (below).
 a chip "`<model> · 47k/188k`" (the model without its provider prefix: a
 `vendor/name` id shows `name`): the newest completed step's input + cache
 read + cache write tokens (what the model was sent for that request, the same
-count a Claude Code view shows), out of the model's context window from
+count a Claude Code view shows beside its model, without a window: its transcript
+names none), out of the model's context window from
 opencode's `GET /api/model` (`limit.context`). Output and reasoning are not
 counted: they are in the next request's input. opencode's own TUI adds them,
 so its figure reads higher. A model the list does not name shows the count
@@ -977,8 +1291,11 @@ it with the window, as it does for Claude Code (`Window.TurnError`: the error's
 name, its time, and how many turns in a row each failed within 10 s of their
 prompt with no reply). So the send queue's circuit breaker holds after two
 such failures instead of sending into the same wall ("Held — the last 2
-messages each failed at once (api error); retries at …"). A usage limit is not
-derived from an opencode error: which errors are one was not measured.
+messages each failed at once (api error); retries at …"). An error
+opencode itself calls a used-up allowance, budget or quota is a usage limit, and holds
+the queues of the host's opencode windows on the same provider and model until one of
+them gets an answer, or until the wait the provider named is over. A passing "too many
+requests" is not one: opencode retries that itself.
 
 #### Sending to opencode
 
@@ -1007,9 +1324,21 @@ Send, Queue and the optimistic pending bubble work as for Claude Code
 ([sending](sending-and-step-up.md)), and so do attachments (each a line with a
 signed link, as for Claude Code) and dictation. A message muster could not
 confirm is **Not confirmed**, and its **Send again** posts the same opencode
-message id, which opencode admits once. A message whose first word is one of
-opencode's slash commands (`/review`, `/init`, …) is refused: sent as a
-message, the model would read it as text. Type it in the terminal.
+message id, which opencode admits once.
+
+**opencode's slash commands** (`/review`, `/init`, your own) work from the
+message box. Typing `/` lists the commands opencode itself has for the
+session's directory, never Claude Code's; one in a sub-directory
+(`/git/commit`) is not listed but runs when typed. A message whose first word
+is one of them runs that command, with the rest as its arguments, after the
+same checks as any message. The session then shows the prompt the command
+wrote, not the words you typed. 🔴 A command has no id opencode could recognise
+a repeat by, so one that opencode did not confirm, or that failed part way, is
+**Not confirmed** and muster never runs it again by itself: check the session
+first, because **Send again** runs it a second time. While opencode's command
+list cannot be read, a message starting with `/` is refused rather than handed
+to the model as text (a path, `/etc/hosts …`, is still sent). A host whose
+muster-mirror predates this shows no list and refuses the command.
 
 **`muster-mirror opencode [flags] [<directory>]`** starts the opencode TUI
 inside tmux on a session it names: a new one it creates first (so you can send
@@ -1241,7 +1570,10 @@ How it works:
   conversation, not a box over it: scroll up to read what led to the question.
   It has one section per question: the question's header, its
   options with their descriptions (radio buttons, or checkboxes for a
-  multi-select question), and an **Other** box for your own answer. One
+  multi-select question), and an **Other** box for your own answer, with
+  the [microphone](dictation.md) when dictation is on. Choose **Other** and
+  leave its box blank to skip a question: the agent is told "Skipped (no
+  answer)". One
   **Submit** sends every answer. The question is also one item in the
   attention queue.
 - **Answering in muster types your answer into the terminal's picker.** The
@@ -1249,7 +1581,7 @@ How it works:
   for options, the arrow keys, your own words, Enter). Before every key it
   reads the pane twice, a quarter of a second apart, and needs the picker in
   exactly the state the last key should have produced both times — Claude
-  Code redraws a key in 6–72 ms (measured), so a key someone typed but the
+  Code redraws a key in 4–72 ms (measured), so a key someone typed but the
   screen has not drawn yet shows up in the second look. Right before each key
   it also reads when the terminal last had input from a tmux client that can
   type (muster's own read-only viewer does not count); if a key from that
@@ -1386,6 +1718,17 @@ How it works:
   entries, from its last 4 MiB). If the session wrote more than that in the
   meantime, the card stays open until the session asks a newer question,
   ends, or you dismiss it.
+- **Which Claude Code pickers it reads.** The picker as Claude Code 2.1.289
+  and 2.1.353 draw it — they differ in every line (2.1.353 indents
+  everything, heads it "Ask · …" or with a tab bar, lists the review by each
+  question's header, and drops the "Chat about this" row) and in one key: a
+  single multi-select question on 2.1.353 is submitted from its Submit row,
+  with no review screen. The host tells them apart from the screen and types
+  the keys for the one it sees (`internal/askdrive`, its package doc names
+  every measured behaviour). 2.1.353 offers no previews, so the preview
+  reading below is 2.1.289's. On 2.1.353, dismissing a question puts any
+  text typed into its own-words row back in the terminal's prompt, unsent;
+  the card's dismissal note says so, and muster does not clear it.
 - **When Claude Code changes its picker.** If the host cannot read the picker
   — including one showing this question with its rows drawn in a layout muster
   does not know, which is never blamed on someone in the terminal —
@@ -1622,11 +1965,12 @@ mirrored windows do.
 ## Resuming an ended session (`-resume-spawn`)
 
 A host started with `-interactive` **and** `-resume-spawn`
-(`MUSTER_MIRROR_RESUME_SPAWN`) lets muster resume an ended Claude Code session
-when mail from a plugin with the `threads` capability arrives for it ([plugins](plugins.md#resuming-an-ended-session)).
+(`MUSTER_MIRROR_RESUME_SPAWN`) lets muster resume an ended session, of Claude Code,
+Codex or opencode, when mail from a plugin with the `threads` capability arrives for it ([plugins](plugins.md#resuming-an-ended-session)).
 It is off by default, because it starts a process on the host.
 
-muster's request names the session id and nothing else. The host finds the
+muster's request names the session id, which program it is, and nothing else. For
+Claude Code the host finds the
 transcript in its own config directory's `projects/` (muster-mirror's
 `$CLAUDE_CONFIG_DIR`, else `~/.claude`: an ended session has no process to say
 where it wrote, so if your profile sets `CLAUDE_CONFIG_DIR`, put the same line
@@ -1638,6 +1982,18 @@ window in the tmux session `muster-resume` (`-resume-session`), running
 `claude --resume <id>` (`-resume-claude`). The window is mirrored like any
 other. A host resumes one session at most once per 10 minutes, and at most 6
 sessions an hour.
+
+| | Codex | opencode |
+|---|---|---|
+| **needs** | `codex` on the tmux server's `PATH`, and Linux | what [starting it](#starting-agents-for-the-chief--agent-spawn) needs |
+| **is found in** | muster-mirror's `$CODEX_HOME`, else `~/.codex` (an archived session is not found) | the opencode server |
+| **is refused while** | a Codex process of yours has it open, in tmux or not | a window shows it |
+| **runs** | `codex -c check_for_update_on_startup=false resume <id>` | `muster-mirror opencode -s <id>`, so muster can [send to it](#sending-to-opencode) |
+
+In a directory you never told Codex to trust, the window stops at Codex's question, and
+the mail goes to your chief. So does a worktree muster started an agent in, when what
+is checked out there has [Codex settings of its own](#a-repository-with-its-own-codex-settings). An older muster-mirror resumes Claude Code sessions only,
+and is not asked for others.
 
 The window gets **your login environment, not muster-mirror's.** tmux gives a
 new window the PATH of the client that asked for it, and muster-mirror usually
@@ -1656,7 +2012,8 @@ yet.
 
 A host started with `-interactive` **and** `-agent-spawn`
 (`MUSTER_MIRROR_AGENT_SPAWN`), on its **default** tmux server, lets your chief
-start a Claude Code agent there (or an opencode one, when the host also has
+start a Claude Code agent there, or a Codex one when `codex` is on its tmux server's
+`PATH` and the host is Linux (or an opencode one, when the host also has
 `-opencode-send`, an opencode token, `opencode` on its tmux server's `PATH` and
 an absolute path to its muster-mirror binary, [above](#sending-to-opencode)) — or, on a tenant's mirror that also opts in
 with `-agent-spawn-tenant-server`, into that tenant's tmux server (below) ([design](design/chief-dispatch.md), section 3).
@@ -1675,7 +2032,8 @@ with no repository starts in a private scratch directory with `-agent-spawn` alo
 | `-agent-spawn-officer-rate` | `MUSTER_MIRROR_AGENT_SPAWN_OFFICER_RATE` | `20/10m,400/24h` | this host's own ceiling on every officer spawn together ([below](#officer-spawns-have-their-own-ceiling)) |
 | `-claude-path` | `MUSTER_MIRROR_CLAUDE_PATH` | (the tmux server's PATH) | the absolute path of the `claude` a spawn runs, when the tmux server's PATH does not reach it |
 | `-agent-spawn-log` | `MUSTER_MIRROR_AGENT_SPAWN_LOG` | `$XDG_STATE_HOME/muster-mirror/agent-spawn.jsonl` | the append-only audit log |
-| `-agent-spawn-skip-permissions` | `MUSTER_MIRROR_AGENT_SPAWN_SKIP_PERMISSIONS` | **off** | opt-in: start each spawned agent **without permission prompts** ([below](#permission-prompts-in-a-spawned-agent)). Unset, each starts in its normal permission mode; set it (env `1` or `true`) to skip them; a value that is not a bool stops the daemon |
+| `-agent-spawn-skip-permissions` | `MUSTER_MIRROR_AGENT_SPAWN_SKIP_PERMISSIONS` | **off** | opt-in: start each spawned agent **without permission prompts** ([below](#permission-prompts-in-a-spawned-agent)). Unset, each starts in its normal permission mode; set it (env `1` or `true`) to skip them, for Claude Code and opencode; a value that is not a bool stops the daemon |
+| `-agent-spawn-codex-no-sandbox` | `MUSTER_MIRROR_AGENT_SPAWN_CODEX_NO_SANDBOX` | **off** | opt-in: start each spawned Codex with no approvals **and no sandbox** ([below](#permission-prompts-in-a-spawned-agent)). Unset, it has the approvals and sandbox of your own `config.toml`, or Codex's defaults |
 
 **What the host decides, whatever muster sends.** muster names a runtime, a
 repository, a base branch, the prompt and a display name. The host:
@@ -1691,7 +2049,17 @@ repository, a base branch, the prompt and a display name. The host:
 - refuses a repository not on `-agent-spawn-repos` before any git command, and
   needs exactly one clone of it directly under a root (matched by its configured
   `origin` URL). A worktree of that clone counts as the clone, and the new
-  worktree is cut from the clone itself;
+  worktree is cut from the clone itself. Only a root's **direct children** are
+  read: a clone nested deeper is found only through a worktree of it that is a
+  direct child of a root (it resolves to its main working tree, which must
+  itself be under a root), so a clone two levels under a root with no such
+  worktree is not found at all. To make it one the host finds, add its parent
+  directory to `-agent-spawn-roots`. A host whose complete list has no clone
+  of a repository has its start refused by muster before anything is held. A
+  listing that runs out of time (the host gives it 15 seconds) is never sent
+  as a partial list: the host answers `clones_incomplete`, which muster reads
+  as a list it cannot read right now (retry), and a spawn whose own listing
+  runs out of time is refused `unavailable`, not `no_repo`;
 - with **several** clones of it under the roots, cuts from the one muster names
   — and only when that is one of the clones it finds itself. Before a start,
   muster asks the host (`agent-clones`) for its clones of the repository; the
@@ -1710,7 +2078,12 @@ repository, a base branch, the prompt and a display name. The host:
 - starts an officer with no repository in a private scratch directory,
   `<agent-spawn-dir>/scratch/<dispatch>`, made `0700` by the spawn, with the
   same trust-entry checks, and removes it (and its trust entry) once its window
-  is gone. Only an officer's prompt starts there;
+  is gone. Only an officer's prompt, the chief's, or an admin's update
+  agent's ([upgrading.md](upgrading.md#updating-from-muster)) starts there;
+- starts a tmux server, when it must (no server runs yet), in a systemd scope
+  of its own (`systemd-run --user --scope`) when it runs as a systemd user
+  service with a working user manager, so a restart of `muster-mirror.service`
+  (every re-run of install.sh) never ends the windows in it;
 - writes the trust entry in Claude Code's state file under Claude Code's own
   lock (`<file>.lock`), keeping the file's mode and never through a symlink; if
   the lock is not had within 5 seconds the window shows the trust dialog;
@@ -1727,7 +2100,8 @@ repository, a base branch, the prompt and a display name. The host:
   (`projects[<worktree>].hasTrustDialogAccepted` in `$CLAUDE_CONFIG_DIR/.claude.json`
   when muster-mirror's environment sets `CLAUDE_CONFIG_DIR`, else
   `~/.claude.json`: give muster-mirror's env file your `CLAUDE_CONFIG_DIR` if you
-  set one, or the window stops at the trust dialog);
+  set one, or the window stops at the trust dialog). **Nothing is written for Codex**:
+  the worktree is trusted for that one run, on its command line;
 - writes the prompt to a `0600` file under `$XDG_RUNTIME_DIR/muster-mirror/prompts/`
   (no `XDG_RUNTIME_DIR`: nothing spawns), which a constant wrapper reads and
   deletes, and opens a window `cc-<dispatch>-<slug>` in the session `agents`
@@ -1735,7 +2109,12 @@ repository, a base branch, the prompt and a display name. The host:
   (with `-agent-spawn-skip-permissions`, `claude --session-id <uuid>
   --permission-mode bypassPermissions -- <prompt>`). An opencode window runs
   `muster-mirror opencode --opencode-bin <opencode> -s <session>` (with
-  `--auto` when the setting is on). The window carries
+  `--auto` when the setting is on). A Codex window, `cx-<dispatch>-<slug>`, gets the
+  prompt the same way and runs with your own Codex settings, not the repository's, and with this mirror's muster
+  tools when `-mcp-listen` is on. Those that ask you something or say what it is doing
+  run without a question at its terminal; any other tool follows your Codex settings.
+  A prompt that looks like it holds a password or a key is refused, as every message to
+  Codex is. The window carries
   the tmux window option
   `@muster-dispatch <dispatch>`; a global or `agents`-session value of it blocks
   spawning;
@@ -1749,15 +2128,15 @@ is gone **only** when it is clean and its branch has no commit the remote lacks;
 anything else stays, logged.
 
 **How a spawned agent says it finished.** A Claude Code agent calls
-`agent_report_done` on the mirror MCP. An opencode agent is not offered it (its
-muster tools are the attention and task tools and `notify_owner` only:
-[attention.md](attention.md#mirrored-opencode-sessions)), so the host reads it
-instead: for each idle window carrying `@muster-dispatch` and
+`agent_report_done` on the mirror MCP. An opencode agent may have no entry for that
+server, so the host reads its reply, whether or not it also called the tool: for each idle window carrying `@muster-dispatch` and
 running a launcher-bound opencode session, it reads that session's final reply
 from the opencode server (once per change of the session) and sends its last
-three lines on an `outcomes` message. muster records **done** only when the
+three lines on an `outcomes` message. For a Codex window it takes them from the session
+file. muster records **done** only when the
 reply's last line is `MUSTER-DONE: <summary>`, and **waiting** otherwise; a
-later turn in the window puts the card back to Working. An older host sends no
+later turn in the window puts the card back to Working. One that called
+`agent_report_done` is done until its next turn, whatever its last line. An older host sends no
 `outcomes` message, so its opencode dispatches stay Working until their window
 closes. Details: [design](design/chief-dispatch.md), section 3.7.
 
@@ -1813,6 +2192,7 @@ authority on muster without your phone: see below.
 | runtime | by default | with `-agent-spawn-skip-permissions` |
 |---|---|---|
 | Claude Code | normal permission mode: each tool use your settings do not allow waits for you in the Terminal view | `--permission-mode bypassPermissions` (Claude Code's own flag, the same mode as `--dangerously-skip-permissions`) |
+| Codex | the `approval_policy` and `sandbox_mode` of your own `config.toml`, or Codex's defaults (`on-request`, `workspace-write`); never the repository's ([below](#a-repository-with-its-own-codex-settings)). An approval waits in the window, and [in muster](#approving-codexs-commands-from-muster) with the hook | the same: this setting leaves Codex alone, because Codex's flag would take away its sandbox too. That is its own opt-in, `-agent-spawn-codex-no-sandbox` (below) |
 | opencode | opencode's own default: it already runs without asking unless a rule of yours says `ask`, and such an ask reaches the [Attention view](attention.md) | `--auto` ("Auto-approve permissions that are not explicitly denied", `opencode --help`): your `deny` rules still hold, your `ask` rules are approved. ⚠ Unverified against a live opencode: that the TUI's `--auto` also approves asks raised by a prompt muster posted through the API (the launcher passes the flag on; `internal/cmd/host/opencode_launch.go`) |
 
 - **Turning it on.** Start the mirror with `-agent-spawn-skip-permissions`, or
@@ -1820,6 +2200,42 @@ authority on muster without your phone: see below.
   restart it. A running agent keeps the mode it was started with. ⚠ A host
   that relied on the old default (on) now starts its agents with permission
   prompts until you set it.
+- **Codex without its sandbox** is `-agent-spawn-codex-no-sandbox`
+  (`MUSTER_MIRROR_AGENT_SPAWN_CODEX_NO_SANDBOX=1`), off by default. It starts
+  each spawned Codex with `--dangerously-bypass-approvals-and-sandbox`: no
+  question, and no sandbox around its commands. A host that already had
+  `-agent-spawn-skip-permissions` on when it began to start Codex keeps Codex's
+  approvals and sandbox: you see each approval wait for you, and the daemon's
+  startup line says which of the two is in force.
+- <a id="a-repository-with-its-own-codex-settings"></a>**A repository with its own
+  Codex settings.** In a folder it trusts, Codex takes settings from `.codex` there:
+  they can lift its sandbox and approvals, and start commands. On a contributor's
+  branch they are the contributor's. So a worktree with a `.codex` anywhere Codex
+  would read it is started as **untrusted**, even if you trust the repository, and
+  Codex waits at *Folder access* in its window until you choose **Open restricted**.
+  It then runs without that `.codex`, and also without the repository's `AGENTS.md`.
+  Your chief is told why it waits. Any other worktree starts at once.
+  ⚠ **Do not type `/new` in a window muster started once such a branch is checked out
+  there.** muster decided about the folder when Codex started, and `/new` loads what
+  is there now: it can run the branch's commands **with no sandbox and no question**,
+  whatever your own settings say. Close the window instead. muster shows a warning on
+  that window when it sees a `.codex` in it.
+  ⚠ muster reads the `config.toml` in the `CODEX_HOME` of `muster-mirror` itself: if
+  your shell sets another, give `muster-mirror` the same. With profiles, permissions
+  or a machine-wide configuration, it leaves your settings to Codex to read.
+- <a id="a-repository-with-its-own-claude-code-or-opencode-settings"></a>**A repository
+  with its own Claude Code or opencode settings.** muster does not hold these back, as
+  it does a `.codex`: your own projects may rely on them. ⚠ **They can run commands on
+  this machine as soon as the session starts, before anyone is asked, also in normal
+  permission mode.** On a contributor's branch they are the contributor's.
+  - **Claude Code** (seen with 2.1.358), in a folder it trusts: the hooks in the
+    repository's `.claude/settings.json` run, the commands in its `.mcp.json` start if
+    those settings enable them, and its `allow` rules skip prompts.
+  - **opencode** (seen with 2.6.7) has no trust step: the MCP commands in the
+    repository's `opencode.json` and the plugins in its `.opencode` run at once.
+
+  So do not have muster start or reopen a session on code you do not trust. Read those
+  files on the branch first, or run it on a machine that holds nothing of yours.
 - **What the agent and your chief are told.** The host says in its hello
   whether it skips permissions, and muster words the spawned agent's first
   message and the chief's answer by it: "You run without permission prompts …"
@@ -1885,7 +2301,12 @@ the owner-authority tools (`attention_answer`, `connector_request_decide`,
 `agent_destroy`, `officer_item_enqueue` and the rest of the step-up ledger,
 `hostStepUpTools`) from such a machine as your decision. (`session_route` is
 exempt by operator decision, and so is a `route_reply` to a session's route:
-[chief.md](chief.md#routing-from-your-own-session).) On a
+[chief.md](chief.md#routing-from-your-own-session). So is an `attention_answer`
+that declines a chief's *Start this agent?* card with its own refusal option:
+declining starts nothing, so it is recorded at once with no card, from any
+caller the door takes (a remote one included), when the call names the card by
+`id` —
+[attention.md](attention.md#the-agent-tools).) On a
 machine that **starts agents for the chief**, each of them is a **confirmation
 card**, whichever of your sessions the call names, and nothing runs until you
 answer Confirm on your paired phone (a signed action) —
@@ -1893,8 +2314,10 @@ answer Confirm on your paired phone (a signed action) —
 or on the card in muster with a fresh passkey ceremony
 ([in the browser](#confirming-a-card-in-the-browser-with-a-passkey)). An
 ordinary browser answer is refused. It is the same gate a machine running a
-[host officer](design/officers-on-hosts.md) has. A call counts as coming from
-such a machine when:
+[host officer](design/officers-on-hosts.md) has. An opencode
+or Codex session is asked the same way on **every** machine, for these tools and a few
+more ([what needs your tap](attention.md#what-needs-your-tap)). A call counts as coming
+from such a machine when:
 
 - the **host token** it came with is marked as a spawning host's: muster marks
   a token, in its database, the first time its host's mirror advertises
@@ -1937,8 +2360,9 @@ is never gated ([its own section](#chief_restart-is-not-gated)).
   from the very session and host a route was sent to files no card on ANY
   covered machine — a host officer's, or one with spawned agents running —
   when its answer stays inside muster: your request or a one-way heads-up
-  (the answer goes to your chief's chat), or a task that is not a reference
-  (the answer becomes a comment on it). Every such skip writes an
+  (the answer goes to your chief's chat), a task that is not a reference
+  (the answer becomes a comment on it), or a task it
+  [hands back](plugins.md#when-the-chief-judges) (which goes on your board). Every such skip writes an
   `audit_log` row, `stepup.route_reply_auto_confirmed` (the route, the
   destination kind, the session and host, and that the switch allowed it);
   a skip whose row cannot be written is carded instead. Still carded: a
@@ -2145,14 +2569,14 @@ The card's page and its card on the Asks feed offer **Confirm** and
 phone.* Each runs a **passkey ceremony for that one decision**:
 
 1. Reaching for a button (a press, or focus) asks muster for a passkey
-   challenge for that card (`POST /attention/asks/{id}/stepup/passkey/options`).
+   challenge for that card (`POST /asks/asks/{id}/stepup/passkey/options`).
    muster records it as minted for you and for that card. An account with no
    passkey is told so and no challenge is minted.
 2. The tap runs the browser's passkey prompt, which must verify you (a PIN,
    a fingerprint, a face): an assertion without user verification is
    refused.
 3. The assertion goes back with the answer
-   (`POST /attention/asks/{id}/stepup/passkey/verify`). muster spends the
+   (`POST /asks/asks/{id}/stepup/passkey/verify`). muster spends the
    challenge, refuses it unless it was minted for you and for **this** card,
    has GoTrue verify the assertion against its own single-use challenge,
    refuses a passkey of another account, and signs out the session GoTrue
@@ -2194,7 +2618,7 @@ calls are cards too. Deciding in muster's web UI (Attention, Connectors, the
 Reply drafts tab) is never gated.
 A `plugin_draft_decide` card is drawn on the Asks page **as its draft's own
 card** — on the Open tab in the card's place, and on the Drafts tab — naming
-the request ([attention.md](attention.md#the-reply-drafts-tab)); your Approve or
+the request ([attention.md](attention.md#reply-drafts)); your Approve or
 Reject there decides the draft, closes the card and tells the session that
 asked. The phone's Confirm still works until then, and is refused as not open
 after.
@@ -2269,9 +2693,11 @@ MUSTER_MIRROR_AGENT_SPAWN_REPOS=acme-org/widgets
   tenant's own secret, which reaches the process as `MUSTER_SPAWN_MCP_SECRET`
   (read from a 0600 file the window's wrapper deletes, never an argument).
   Claude Code then uses it instead of the user-level `muster` entry (which names
-  the default mirror's endpoint), and an agent or officer keeps the user's
+  the default mirror's endpoint), and an agent keeps the user's
   other MCP servers; the chief does not (`--strict-mcp-config`: muster's
-  server alone, [chief.md](chief.md#on-one-of-your-machines)). Give
+  server alone, [chief.md](chief.md#on-one-of-your-machines)), and neither
+  does an officer instance unless its type grants `host_full_context`
+  ([officers-on-hosts](design/officers-on-hosts.md#tokens-and-tools)). Give
   the tenant unit its own `-mcp-listen` port; without one, a spawned agent there
   has only what Claude Code's own configuration gives it, and the chief is not
   started there at all. A session you start

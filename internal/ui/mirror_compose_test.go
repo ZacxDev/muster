@@ -17,7 +17,9 @@ func scriptWith(t *testing.T, page, marker string) string {
 	if i < 0 {
 		t.Fatalf("no script contains %q", marker)
 	}
-	start := strings.LastIndex(page[:i], "<script>")
+	// "<script" and not "<script>": a page-scoped script's tag carries an
+	// attribute (nav_inplace.go).
+	start := strings.LastIndex(page[:i], "<script")
 	return page[start : i+strings.Index(page[i:], "</script>")]
 }
 

@@ -57,7 +57,8 @@ const agentCols = `id, name, namespace, display_name, repo, repo_branch, note_id
 	kickoff_pod, kickoff_restarts, kickoff_attempts, kickoff_error, kind, cc_account, owner_id, worker_pool,
 	cc_account_pinned, cc_failover,
 	outcome, outcome_reason, outcome_at, activity_at, first_reply_at, dispatched_by, outcome_told_at, display_name_source,
-	display_name_at, runs_on_host, outcome_dismissed_at`
+	display_name_at, runs_on_host, outcome_dismissed_at, outcome_failure_type, COALESCE(outcome_failure_code, '') AS outcome_failure_code,
+	asleep_at, message_at, terminal_at, wake_wanted_at, wake_tried_at, wake_tries, wake_failed_at, awake_told_at, kept_at, unkept_told_at, keep_fails, keep_tried_at`
 
 func scanAgent(row interface {
 	Scan(dest ...any) error
@@ -69,7 +70,9 @@ func scanAgent(row interface {
 		&a.KickoffPod, &a.KickoffRestarts, &a.KickoffAttempts, &a.KickoffError, &a.Kind, &a.CCAccount, &a.OwnerID, &a.WorkerPool,
 		&a.CCAccountPinned, &a.CCFailover,
 		&a.Outcome, &a.OutcomeReason, &a.OutcomeAt, &a.ActivityAt, &a.FirstReplyAt, &a.DispatchedBy, &a.OutcomeToldAt,
-		&a.DisplayNameSource, &a.DisplayNameAt, &a.RunsOnHost, &a.OutcomeDismissedAt)
+		&a.DisplayNameSource, &a.DisplayNameAt, &a.RunsOnHost, &a.OutcomeDismissedAt,
+		&a.OutcomeFailureType, &a.OutcomeFailureCode,
+		&a.AsleepAt, &a.MessageAt, &a.TerminalAt, &a.WakeWantedAt, &a.WakeTriedAt, &a.WakeTries, &a.WakeFailedAt, &a.AwakeToldAt, &a.KeptAt, &a.UnkeptToldAt, &a.KeepFails, &a.KeepTriedAt)
 	return a, err
 }
 
@@ -710,11 +713,13 @@ func (s *PGStore) ClaimKickoff(ctx context.Context, id int64, owner string, ttl 
 // is in flight (see the Store contract): one atomic UPDATE, the owner-turn
 // conjunct being ownerTurnLive — the predicate OwnerTurnInFlight reads — so
 // the claim and the marker are judged on one row, at one instant, by one clock.
+// It loses too while the agent sleeps or is being put to sleep (sleep.go).
 func (s *PGStore) ClaimKickoffForDelivery(ctx context.Context, id int64, owner string, ttl time.Duration) (bool, error) {
 	tag, err := s.pool.Exec(ctx, `
 		UPDATE agents
 		   SET kickoff_claim_owner=$2, kickoff_claim_expires_at=now()+make_interval(secs => $3)
 		 WHERE id=$1
+		   AND asleep_at IS NULL
 		   AND (kickoff_claim_expires_at IS NULL OR kickoff_claim_expires_at <= now())
 		   AND NOT (`+ownerTurnLive+`)`,
 		id, owner, ttl.Seconds())
@@ -1094,7 +1099,7 @@ func (s *PGStore) LatestSessionIDs(ctx context.Context, ids []int64) (map[int64]
 		return out, nil
 	}
 	rows, err := s.pool.Query(ctx,
-		`SELECT DISTINCT ON (agent_id) agent_id, id FROM chat_sessions WHERE agent_id = ANY($1) ORDER BY agent_id, `+latestSessionOrder, ids)
+		`SELECT DISTINCT ON (agent_id) agent_id, id FROM chat_sessions WHERE agent_id = ANY($1) AND `+notAnOfficerChatLane("session_key")+` ORDER BY agent_id, `+latestSessionOrder, ids)
 	if err != nil {
 		return nil, err
 	}
@@ -1112,19 +1117,30 @@ func (s *PGStore) LatestSessionIDs(ctx context.Context, ids []int64) (map[int64]
 // LatestOrCreateSession returns the agent's most-recently-updated session, or
 // creates one. The created session uses the LEGACY key (so a pre-sessions agent
 // keeps its gateway context) — the legacy key is UNIQUE, so a second call after
-// one exists takes the latest branch and never collides.
+// one exists takes the latest branch and never collides. An officer chat lane
+// is never its answer (notAnOfficerChatLane).
 func (s *PGStore) LatestOrCreateSession(ctx context.Context, agentID int64, agentName string) (ChatSession, error) {
-	c, err := scanSession(s.pool.QueryRow(ctx,
-		`SELECT `+sessionCols+` FROM chat_sessions WHERE agent_id=$1 ORDER BY `+latestSessionOrder+` LIMIT 1`, agentID))
+	latest := func() (ChatSession, error) {
+		return scanSession(s.pool.QueryRow(ctx,
+			`SELECT `+sessionCols+` FROM chat_sessions WHERE agent_id=$1 AND `+notAnOfficerChatLane("session_key")+` ORDER BY `+latestSessionOrder+` LIMIT 1`, agentID))
+	}
+	c, err := latest()
 	if err == nil {
 		return c, nil
 	}
 	if !errors.Is(err, pgx.ErrNoRows) {
 		return ChatSession{}, err
 	}
-	return scanSession(s.pool.QueryRow(ctx, `
+	// Two first calls at once: the second's INSERT meets the first's row
+	// under the same (unique) legacy key, inserts nothing, and reads it.
+	c, err = scanSession(s.pool.QueryRow(ctx, `
 		INSERT INTO chat_sessions (agent_id, owner_id, session_key, title) VALUES ($1, `+ownerOfAgent+`, $2, '')
+		ON CONFLICT (session_key) DO NOTHING
 		RETURNING `+sessionCols, agentID, legacySessionKey(agentName)))
+	if errors.Is(err, pgx.ErrNoRows) {
+		return latest()
+	}
+	return c, err
 }
 
 // CreateSessionOn implements SessionRuntimeStore. The pair is validated here as
@@ -1163,6 +1179,9 @@ func (s *PGStore) DefaultSession(ctx context.Context, agentID int64, agentName s
 	if _, err := s.LatestOrCreateSession(ctx, agentID, agentName); err != nil {
 		return ChatSession{}, err
 	}
+	// 🔴 NEVER AN OFFICER CHAT LANE (notAnOfficerChatLane): a person's chat
+	// with an officer, or an HQ chat's, is never an agent's primary — every
+	// delivery to the agent would land in it.
 	// 🔴 NEVER AN ARCHIVED SESSION (0115): the primary is never archived
 	// (chat_sessions_primary_not_archived), so electing one failed the CHECK —
 	// and every delivery to the agent with it, for as long as the agent had no
@@ -1172,7 +1191,7 @@ func (s *PGStore) DefaultSession(ctx context.Context, agentID int64, agentName s
 		UPDATE chat_sessions SET is_default = true
 		WHERE id = (
 			SELECT id FROM chat_sessions
-			WHERE agent_id = $1 AND archived_at IS NULL
+			WHERE agent_id = $1 AND archived_at IS NULL AND `+notAnOfficerChatLane("session_key")+`
 			ORDER BY (session_key = $2) DESC, created_at, id
 			LIMIT 1)
 		  AND NOT EXISTS (SELECT 1 FROM chat_sessions WHERE agent_id = $1 AND is_default)`,
@@ -1620,6 +1639,17 @@ func (s *PGStore) DeleteChatMessagesOlderThan(ctx context.Context, cutoff time.T
 	return tag.RowsAffected(), nil
 }
 
+// MarkSessionReadThrough marks session sessionID read up to and including its
+// message throughID — read_at set to that message's time, never moved back —
+// so a reply stored after the one a reader was shown stays unread. A message
+// of another session marks nothing.
+func (s *PGStore) MarkSessionReadThrough(ctx context.Context, sessionID, throughID int64) error {
+	_, err := s.pool.Exec(ctx, `UPDATE chat_sessions cs SET read_at = cm.created_at
+		FROM chat_messages cm
+		WHERE cs.id = $1 AND cm.id = $2 AND cm.session_id = cs.id AND cm.created_at > cs.read_at`, sessionID, throughID)
+	return err
+}
+
 // MarkSessionRead stamps a session's read_at to now(), clearing its unread
 // assistant replies.
 func (s *PGStore) MarkSessionRead(ctx context.Context, sessionID int64) error {
@@ -1632,6 +1662,12 @@ func (s *PGStore) MarkSessionRead(ctx context.Context, sessionID int64) error {
 // id (the deep-link target). Unread = an assistant message created after its
 // session's read_at. Ordered by most-recent unread message first.
 //
+// 🔴 A MESSAGE IS A TEXT ROW (unreadReply, ListChats' rule too), and an
+// officer chat lane — a person's or an HQ chat's, original or moved — is
+// never counted or linked (notAnOfficerChatLane): a person's chat is read on
+// the officer's Chat tab, which keeps its own unread mark, and its link would
+// hand its session to every member who can open the officer's instance.
+//
 // The per-agent count sums unread assistant messages across all the agent's
 // sessions; the link target is the session with the newest updated_at (the one
 // "New chat" / the detail page lands on), resolved via DISTINCT ON.
@@ -1643,12 +1679,13 @@ func (s *PGStore) UnreadByAgent(ctx context.Context) ([]AgentUnread, error) {
 			       max(cm.created_at)      AS last_unread
 			FROM chat_messages cm
 			JOIN chat_sessions cs ON cs.id = cm.session_id
-			WHERE cm.role = 'assistant' AND cm.created_at > cs.read_at
+			WHERE `+unreadReply("cm", "cs")+` AND `+notAnOfficerChatLane("cs.session_key")+`
 			GROUP BY cs.agent_id
 		),
 		target AS (
 			SELECT DISTINCT ON (agent_id) agent_id, id AS session_id
 			FROM chat_sessions
+			WHERE `+notAnOfficerChatLane("session_key")+`
 			ORDER BY agent_id, updated_at DESC, id DESC
 		)
 		SELECT u.agent_id, a.name, a.display_name, a.display_name_source, t.session_id, u.cnt

@@ -33,7 +33,8 @@ import (
 //     the window (a switch adds no history entry). The tab title follows too.
 //   - A link in the framed view that leaves the window navigates the TOP window;
 //     one back to the view underneath just shows it.
-//   - Framing is allowed for these four routes only, and only by this origin
+//   - Framing is allowed for these four routes and the sidebar's own document
+//     (nav_frame.go) only, and only by this origin
 //     (api's allowSameOriginFrame); every other page keeps frame-ancestors
 //     'none'.
 //   - Anything that goes wrong opening the frame (it lands on another page — a
@@ -213,13 +214,20 @@ func viewFrameScript() g.Node {
   // would load its view again, unseen: a new attach nobody asked for. The
   // frame is taken out before the snapshot (it is leaving with the page
   // anyway), and the page under it made reachable again.
-  document.addEventListener('htmx:beforeHistorySave', function () {
+  function dropFrame() {
     var f = frame();
     if (!f) return;
     inertAll(false, f);
     f.remove();
     root.removeAttribute('data-view');
-  });
+  }
+  document.addEventListener('htmx:beforeHistorySave', dropFrame);
+  // 🔴 SO MUST A PAGE LEFT IN PLACE (nav_inplace.go): the swap replaces the
+  // body, and the frame — its socket, its attach — and the top's data-view
+  // and inert marks must not outlive the page they belonged to. Removed here,
+  // before the swap, so the frame unloads (its own pagehide closes its
+  // socket) rather than lingering detached.
+  if (!framed) document.addEventListener('` + PageLeaveEvent + `', dropFrame);
 
   // The switch, in either window.
   document.addEventListener('click', function (e) {

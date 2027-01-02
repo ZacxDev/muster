@@ -52,7 +52,7 @@ type Features struct {
 	// routes behind them would only answer 404.
 	Attention bool
 	// Pages is true when shareable pages are served (internal/pages, the
-	// feature not called off). It draws the sidebar's Pages link; false draws
+	// feature not called off). It draws the sidebar's Pages tab; false draws
 	// none, since /pages would only answer that the feature is off.
 	Pages bool
 	// Officers is true when the server keeps officers (the built-in officer
@@ -62,9 +62,12 @@ type Features struct {
 	// OfficerRows is true when the viewer can see at least one declared
 	// officer — their own or a team's — by the roster internal/api's
 	// Officers rows are drawn from (navOfficerEntries: in memory, no read).
-	// With Officers it draws the sidebar's Officers TAB (nav_tabs.go): a
-	// viewer who can see no officer gets no tab over an empty list.
+	// With Officers it draws the Agents tab's Officers SECTION
+	// (nav_officers.go): a viewer who can see no officer gets none.
 	OfficerRows bool
+	// OfficerCount is how many officers those are: the section's number, and
+	// the room it keeps, on a page whose rows come with the list's own load.
+	OfficerCount int
 	// SnapUser and SnapBuild are the signed-in user and the running build: the
 	// key, and the check, of the mirrored view's snapshot store
 	// (mirror_snap.go). A zero SnapUser draws no snapshot script at all.
@@ -105,11 +108,28 @@ type Features struct {
 	// Settings is what the settings registry reads about this server and
 	// viewer (settings.go): which settings pages exist for them.
 	Settings SettingsAccess
+	// Version is the running build ("0.413.0", "dev"): drawn at the foot of
+	// the sidebar's More for everyone (nav_version.go). "" draws no foot.
+	Version string
+	// UpdateLatest is a release newer than Version that the update check
+	// found (internal/api updates.go), "" for none: how far behind this one
+	// is, and a dot on More's header, for everyone.
+	UpdateLatest string
+	// UpToDate: a check succeeded, lately, and found nothing newer. False when
+	// the check is off, has not answered, or cannot compare (a "dev" build):
+	// the foot then says the version and nothing about it.
+	UpToDate bool
+	// UpdateAction draws "Update with an agent" (UpdatePagePath): an admin's
+	// only, with UpdateLatest. A link only — the route refuses anyone else.
+	UpdateAction bool
+	// OldMirrors is how many of the viewer's connected computers run a
+	// muster-mirror older than Version (0 draws nothing).
+	OldMirrors int
 }
 
 // NavFirstPaint is the sidebar list's entries as its partial would have been
 // handed them (NavAgentsWithOfficers): the agents, the mirrored windows (their
-// preview marks already gated), the Officers tab's roster, the clock, and the page's
+// preview marks already gated), the Officers section's roster, the clock, and the page's
 // own URL (the partial's HX-Current-URL: navCurrent marks the row of the page
 // it names — none, on a page that is no session's).
 //

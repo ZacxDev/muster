@@ -120,7 +120,7 @@ for (const vp of [
       plugins.push(plugin);
       const id = fix('draft', '1', agentName, plugin, BODY);
       await signIn(page, origin);
-      await page.goto(`${origin}/attention?tab=drafts`);
+      await page.goto(`${origin}/asks?tab=drafts`);
       const card = page.locator(`[data-draft-id="${id}"]`);
       await expect(card).toBeVisible();
       // The fixture is the card the issue reports: the expiry line and a
@@ -227,7 +227,7 @@ for (const vp of [
       const postID = fix('outbound', '1', agentName, x, 'x', PREVIEW_POST, 'launch/hero-1.png');
       await page.route(/\/plugins\/drafts\/\d+\/media\/\d+$/, (route) => route.fulfill({ status: 200, contentType: 'image/png', body: pngBytes }));
       await signIn(page, origin);
-      await page.goto(`${origin}/attention?tab=drafts`);
+      await page.goto(`${origin}/asks?tab=drafts`);
 
       const r = await expectThePost(page, replyID, 'other', 0);
       await expect(r.locator('[data-draft-original] [data-draft-untrusted]')).toBeVisible();
@@ -285,24 +285,23 @@ for (const vp of [
       const cardID = stepup('draftcard', '1', draftID);
       await page.route(/\/plugins\/drafts\/\d+\/media\/\d+$/, (route) => route.fulfill({ status: 200, contentType: 'image/png', body: pngBytes }));
       await signIn(page, origin);
-      await page.goto(`${origin}/attention`);
+      await page.goto(`${origin}/asks`);
       const card = page.locator(`li#ask-${cardID}[data-asks-request-draft][data-draft-id="${draftID}"]`);
       await expect(card).toBeVisible();
       await expect(page.locator(`#attention-items [data-draft-id="${draftID}"]`), 'one card for the draft on Open').toHaveCount(1);
       await expect(card.locator(`[data-draft-request][data-ask-id="${cardID}"]`)).toContainText('asked to approve and send this. Decide it here, or confirm on your phone.');
       const chip = card.locator(`[data-draft-asks] a[data-id-link][data-id="${cardID}"]`);
       await expect(chip).toHaveText(`Ask #${cardID}`);
-      await expect(chip).toHaveAttribute('href', `/attention/asks/${cardID}`);
+      await expect(chip).toHaveAttribute('href', `/asks/asks/${cardID}`);
       await expect(card.locator('[data-stepup-post]')).toBeVisible();
       const controls = card;
       const approve = controls.locator('[data-draft-approve]');
       await expectFullLabel(approve, 'Approve and send');
       await expect(controls.locator('[data-draft-reject]')).toBeVisible();
-      // The Drafts tab draws the same draft once, naming the same request.
-      const drafted = page.locator(`li#draft-${draftID}`);
-      await expect(drafted).toHaveCount(1);
-      await expect(drafted.locator(`[data-draft-request][data-ask-id="${cardID}"]`)).toHaveCount(1);
-      await expect(drafted.locator(`[data-draft-asks] a[data-id="${cardID}"]`)).toHaveCount(1);
+      // ONE DRAFT, ONE CARD on the one feed: the draft is drawn in its
+      // request's place, never again in the feed's drafts list.
+      await expect(page.locator(`li#draft-${draftID}`)).toHaveCount(0);
+      await expect(page.locator(`[data-draft-id="${draftID}"]`)).toHaveCount(1);
       // The card's own Confirm/Refuse are never drawn: it is answered only on the phone.
       await expect(card.getByRole('button', { name: 'Confirm', exact: true })).toHaveCount(0);
       await expect(card.getByRole('button', { name: 'Refuse', exact: true })).toHaveCount(0);
@@ -319,7 +318,7 @@ for (const vp of [
       await expect(settled.locator('[data-asks-outcome-state]')).toHaveText('Approved in the web UI');
       await expect(settled.locator('[data-draft-approve]'), 'nothing left to decide on it').toHaveCount(0);
       // Still the Open tab: no navigation to the Drafts tab or its Archived view.
-      expect(new URL(page.url()).pathname).toBe('/attention');
+      expect(new URL(page.url()).pathname).toBe('/asks');
       expect(new URL(page.url()).searchParams.get('tab')).toBeNull();
       const after = testInfo.outputPath(`open-approve-${vp.key}-after.png`);
       await page.screenshot({ path: after });
@@ -327,10 +326,10 @@ for (const vp of [
       if (shotDir) await page.screenshot({ path: `${shotDir}/open-${vp.key}-after.png` });
 
       // The draft itself is approved (read on the Archived view, afterwards).
-      await page.goto(`${origin}/attention?tab=archived&draft=${draftID}`);
+      await page.goto(`${origin}/asks?tab=archived&draft=${draftID}`);
       await expect(page.locator(`[data-draft-id="${draftID}"]`).first()).toHaveAttribute('data-draft-status', 'approved');
       // And the card is answered, saying where it was decided.
-      await page.goto(`${origin}/attention/asks/${cardID}`);
+      await page.goto(`${origin}/asks/asks/${cardID}`);
       await expect(page.locator('[data-ask-closed] [data-ask-answer]')).toContainText('Approved in the web UI');
     });
   });
@@ -377,7 +376,7 @@ for (const vp of [
         await r.fulfill({ status: 200, contentType: 'text/plain; charset=utf-8', body: ` ${DICTATED} ` });
       });
       await signIn(page, origin);
-      await page.goto(`${origin}/attention`);
+      await page.goto(`${origin}/asks`);
       const card = page.locator(`li#ask-${cardID}`);
       await expect(card).toBeVisible();
       // The request, on its draft's own card (one draft, one card).
@@ -442,11 +441,11 @@ for (const vp of [
       // (The agent's page opens on its latest session: ?session=N.)
       await expect(page).toHaveURL(new RegExp(`^${origin}/agents/${agentName}(\\?session=\\d+)?$`));
 
-      // THE DONE TAB lists it, with the reason.
-      await page.goto(`${origin}/attention`);
-      await expect(page.locator(`#attention-items > li#ask-${cardID}`), 'a reload takes it off the Open tab').toHaveCount(0);
-      await page.getByRole('tab', { name: 'Done', exact: true }).click();
-      await expect(page).toHaveURL(`${origin}/attention?tab=done`);
+      // HISTORY's Done lists it, with the reason: one tap from the feed.
+      await page.goto(`${origin}/asks`);
+      await expect(page.locator(`#attention-items > li#ask-${cardID}`), 'a reload takes it off the feed').toHaveCount(0);
+      await page.locator('[data-asks-history-link]').click();
+      await expect(page).toHaveURL(`${origin}/asks/history`);
       const done = page.locator(`#answered-${cardID}`);
       await expect(done).toBeVisible();
       await expect(done.locator('[data-asks-outcome-state]')).toHaveText('Rejected in the web UI');

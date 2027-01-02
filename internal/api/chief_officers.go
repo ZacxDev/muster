@@ -889,11 +889,11 @@ func chiefActionWords(e users.AuditEntry) string {
 
 // chiefActionEntryHTML is one chief act's timeline entry: what it did in
 // words, a message's text (cut), and the record behind an ⓘ.
-func chiefActionEntryHTML(e users.AuditEntry, fresh bool) string {
+func chiefActionEntryHTML(e users.AuditEntry, fresh bool, now time.Time) string {
 	esc := html.EscapeString
 	id := strconv.FormatInt(e.ID, 10)
 	c := activityCard{id: "chief-" + id, attrs: `data-timeline-entry="chief" data-timeline-chief="` + esc(strings.TrimPrefix(e.Action, users.ChiefOfficerActionPrefix)) + `"`,
-		kind: "Chief", title: chiefActionWords(e), at: e.At, fresh: fresh}
+		kind: "Chief", title: chiefActionWords(e), at: e.At, fresh: fresh, now: now}
 	if text, _ := e.Detail["text"].(string); text != "" {
 		c.summary = text
 		c.detail = `<p class="whitespace-pre-wrap break-words text-sm text-fg" data-timeline-body>` + esc(text) + `</p>`

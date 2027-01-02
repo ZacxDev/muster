@@ -336,6 +336,40 @@ endpoint coming up. On a tenant's tmux server
 ([mirroring.md](mirroring.md#starting-agents-on-a-tenants-tmux-server)) that
 is the tenant mirror's endpoint, the one that serves a window there.
 
+### Running it as Codex
+
+Where a machine can run the chief as Codex, **Runs on** has a second choice beside the
+machine: Claude Code (the default) or Codex. The machine needs the Codex CLI, signed in,
+and a current `muster-mirror` with `-interactive -agent-spawn -mcp-listen` that also
+sends to Codex ([`-codex-send`](mirroring.md#sending-to-codex)); without all of it the
+choice is not there. Choosing the other one for a chief that already runs there closes its
+window and starts it again, in a new conversation, and only while it is idle.
+
+It is the same chief: its tools, its chat (its window's Rendered view), the messages and
+questions it is given, its restart. What differs:
+
+- 🔴 **It asks you before it acts for you.** As [every Codex session](attention.md#what-needs-your-tap)
+  does, on every machine: passing a message or a task to a session or an officer, pausing or
+  scheduling an officer, renaming a session, inviting one to a call, lending an officer's
+  window each files a confirmation card, and nothing happens until you confirm it on your
+  paired phone or with your passkey. With neither, those calls are refused. **It starts no agent
+  without your approval card**, on your own task too. Reading, asking you, answering a session
+  that asked it, and everything that waits for you anyway need no extra tap.
+- **Only its own Codex is the chief.** On Linux the machine checks that a call comes from the
+  Codex in that window, not just from something that names it.
+- **Codex's own sandbox stays on**, also where your own Codex runs without one, unless that
+  machine turned it off for the Codex it starts (`-agent-spawn-codex-no-sandbox`). Where your
+  Codex settings leave muster unsure of it (a permission profile that can write everywhere, say),
+  the chief is not started, and Account → Chief says which setting. A command that needs more waits for
+  [your Allow](mirroring.md#approving-codexs-commands-from-muster).
+- **Its tool servers are muster's alone**, as Claude Code's are. Codex has no switch for that, so
+  muster-mirror asks it which ones it would load, turns the others off for the chief, turns
+  Codex's plugins and apps off, and asks again. If another would still load, the chief is not
+  started, and Account → Chief says so.
+
+A chief in a container runs Claude Code. A side chat with it may run in Codex, billed by use
+to an OpenAI key ([codex-containers.md](codex-containers.md)).
+
 ### From a container to a machine
 
 A chief that runs in a container (a Kubernetes pod, or the Compose add-on's
@@ -486,8 +520,8 @@ auth-failure marks: a team's agent is not placed on, or failed over to, an
 account the admin's agents found exhausted, and the reverse.
 
 A member sees the team chief's one shared conversation and its earlier chats,
-and the sessions list switches between them, but it has no **+ New session**
-and no **⋯** (Fresh primary, Make primary, Archive, Unarchive): the
+and the sessions list switches between them, but it has no **+ New chat**
+and no **⋯** (Fresh primary, Make primary, Archive, Unarchive, Rename): the
 server refuses those to every member. Opening a team agent's page is not recorded in the member's
 **recently viewed**.
 
@@ -567,7 +601,9 @@ Each target is `route_to_session`'s text route, made under the same
 `owner_asked` check. The check runs once for the call, and a turn you did not
 type routes nothing. A session that cannot take it now (offline, a window muster
 started for the chief, a session no window shows, a repeat) is **refused in the
-call's own result**, with the same reason codes as `route_to_session`. A
+call's own result**, with the same reason codes as `route_to_session`. An agent
+the chief dispatched is refused here too, since its answer could not come back
+for the digest; `route_to_session`'s text forwards your request to it alone. A
 dispatched agent or an opencode session is never a route target, so it is
 **skipped** (listed in `skipped`), not routed.
 
@@ -627,14 +663,21 @@ The other way round, the chief is the one agent **not** offered
 `browser_flow_status`: its connectors are the standing grants you give it
 (`connectors_list` shows them), and it does not ask for browser flows.
 
+The chief has the [page tools](pages.md#the-agents-tools) every agent has,
+with wider reads. Its `page_list` and `page_get` reach every page you can
+read: your own, whoever made it (you, or any of your agents, officers or
+sessions), and your teams' pages. Each one says `made_by` and whether it is
+the chief's own (`yours`). It can still change, share or read responses only
+on pages it made. Nothing else the chief does reads a team's rows.
+
 On the docker compose install the chief is offered far less: only the tools
 it can run there, the ones pre-allowed in its container ([its
 tools](#on-the-docker-compose-install)).
 
 When the chief needs you to choose something, it asks with `ask_owner`: the
 question appears in its chat as a card with a button per option and an
-"Other" box for your own answer. Tap one (or send Other) and that is sent as
-your next message; the card then shows your answer, and still does after a
+"Other" box for your own answer (with the [microphone](dictation.md) when
+dictation is on). Tap one (or send Other) and that is sent as your next message; the card then shows your answer, and still does after a
 reload. Asking ends the chief's turn.
 
 The card is also an ordinary [attention ask](attention.md) raised by the chief,
@@ -656,8 +699,8 @@ the chat again while it runs and it shows "working…"; the reply appears, and
 
 `agent_dispatch` starts an agent where you say: its `target` is **required
 and has no default**. It is a pod, `pod/claude-code` or `pod/gateway`, or a
-window on one of your hosts, `host/<host>/claude` or `host/<host>/opencode`
-(mirrored dispatch, below). The chief maps your words to it: "with Claude", or any Claude model, is `pod/claude-code`; any
+window on one of your hosts, `host/<host>/claude`, `host/<host>/codex` or
+`host/<host>/opencode` (mirrored dispatch, below). The chief maps your words to it: "with Claude", or any Claude model, is `pod/claude-code`; any
 other model you name is `pod/gateway` with that model: the chief gives its
 OpenRouter model id or name, and muster resolves it to the id
 ([checked against the catalogue](provisioner.md#models-are-checked-before-a-pod-starts)).
@@ -680,7 +723,7 @@ type is. A team's chief starts Claude Code only, so it names that target.
 
 **Mirrored dispatch.** Say "mirrored" and the agent starts in a new window of
 the tmux session `agents` on one of your hosts, in a fresh git worktree, running
-Claude Code or opencode. By default the host starts Claude Code in its
+Claude Code, Codex or opencode. By default the host starts Claude Code in its
 **normal permission mode**, so its asks reach you on muster; a host that opts
 in with `-agent-spawn-skip-permissions` starts it **without permission
 prompts**, so it runs its tools without asking you
@@ -693,12 +736,13 @@ alone, so it does not stop at the one-time "Bypass Permissions mode" screen,
 and your own Claude Code settings are not changed. The dispatch follows its
 window by tmux window id: while the window is open the agent card stays live,
 reading **Waiting at a prompt** if Claude Code has not started its first turn
-yet, and the dispatch ends only once that window is gone. "Mirrored on <host> with Claude" is `host/<host>/claude`; "mirrored on
+yet, and the dispatch ends only once that window is gone. "Mirrored on <host> with Claude" is `host/<host>/claude`; "with Codex" is
+`host/<host>/codex`, which runs the model your own Codex settings name; "mirrored on
 <host> with opencode on <model>" is `host/<host>/opencode`, whose `model` is
 required: an OpenRouter id, which the host checks against its own opencode's
 models. Name no host and muster asks you with a card listing the hosts that can
-start one now (and, for a bare "mirrored", then which model: Claude Code, and on
-a host that offers opencode the models of `MUSTER_CHIEF_DISPATCH_MODELS` or
+start one now (and, for a bare "mirrored", then which model: Claude Code, Codex where
+the host has it, and on a host that offers opencode the models of `MUSTER_CHIEF_DISPATCH_MODELS` or
 another OpenRouter id you type, [configuration](configuration.md)). Tap it on the
 Attention view or your phone and the chief completes the start with exactly what
 you tapped; type the answer in the chat instead and it starts from your typed
@@ -751,23 +795,32 @@ on its card, and the refusal of a full lane names which cap is full and when
 it frees. On an officer's task the chief's `task_route_attention` offers a
 dispatch on the officer lane's budget, not its own.
 
-**When the live cap is full, you free a slot from one card.** The chief cannot
-stop an agent (Stop is yours, and `agent_destroy` is refused to it), so a
-start refused for the live cap raises the card **Chief's slots are full** on
-your [Asks](attention.md#the-chiefs-slots-card): every agent holding a slot,
-with its task's number and status, when it was last active and whether a turn
-of it is running now, each with a **Stop**. Stop stops the agent and does not
-delete it: it keeps its chat and its task and can be started again. Nothing
-stops without your tap. The card stays open while you work through it: a
-stopped agent's row reads **Stopped** and the others keep their Stop, and it
-closes when you dismiss it or when none of the agents it lists is running.
-There is one such card at a time (a later refusal adds its new occupants to it,
-with no second notification); the refusal names it to the chief
-(`slots_card`), and the chief can raise it on purpose with `chief_slots_card`
-when its budget is nearly full. Each listed agent that is stopped (from the
-card, its page, by its task completing, from its auto-start ask) or deleted is
-noted to the chief in its default session; and every answer carries the
-budget, so the chief retries when that shows a free slot.
+**You do not manage the slots.** Idle agents
+[go to sleep](provisioner.md#sleeping-agents) and free theirs. When a start
+finds every slot taken, muster puts the longest-idle agent to sleep and the
+start goes ahead. Only when every agent is really working does the start
+**wait**: it is kept, and made by itself as soon as one of them finishes, with
+every check made again. Your say-so is the one you gave: the message you typed
+when you asked for it, for that start only, unless you have signed out
+everywhere since. It never releases a task the chief filed gated: that start
+does not wait, and takes your word again. A start that waited 4 hours since it
+was last asked for is dropped. The chief is told in its chat either way.
+
+What waits is on your chief's page and on the card below, each with **Cancel**.
+Or tell your chief you no longer want it: it takes back a start of its own with
+`chief_slots_card {"withdraw": {"task_id": …}}` (or `request_key`).
+
+While something waits, one card on your
+[Asks](attention.md#the-chiefs-slots-card) says so, once: **All your agents are
+busy**. It asks nothing of you. If you want room now, each agent on it has a
+**Stop**, which keeps its chat and its task. The card goes away by itself. The
+chief cannot stop an agent, and `chief_slots_card` answers it with what is free
+instead of showing you a card.
+
+Starts from the other doors (a mirrored session's `dispatch_request` and
+`dispatch_approve`, a task's **Start an agent**, a succession, an update) make
+room the same way, but do not wait: they say every agent is working, and to try
+again. So does a start in the [officer lane](officers-builtin.md#the-officer-lane-its-own-caps).
 
 A claude-code agent runs on an account from your Claude account pool and has
 no per-agent model; `model` is taken only by `pod/gateway`, and it is
@@ -783,7 +836,7 @@ chief, before the task's text and muster's rules (which come last and win).
 With `owner_asked: true` it is the chief's relay of the message you typed.
 Without it (only on a task), it is accepted **only** as your own words:
 verbatim, your answer to an attention ask about that same task ("start a
-Claude Code agent and have it open with skill X") — given on `/attention`, or
+Claude Code agent and have it open with skill X") — given on `/asks`, or
 through one of your mirrored sessions' `attention_answer` (operator decision
 "Just remove the filter": a session fed outside text could therefore write a
 dispatched agent's prompt — the accepted risk is spelled out in
@@ -843,26 +896,162 @@ page's own dialog, and sends your answer once you confirm. The chief's plain
 is sent as your next message, as before. A card whose answer starts something
 (a held start, a proposal, a rule, a page share, a proposed route) is never
 answered by a chat message: a line naming it settles nothing, and a held start
-whose call is older than the newest 32 the chat draws cards for is pinned
-instead (below), still answered through the route.
+whose call is older than the newest 32 the chat draws cards for is drawn at the
+end of the chat instead, still answered through the route.
 
 **A team's chief.** In a team chief's chat its cards are drawn for every
 member of the team: an operator or a manager answers them there, a viewer
 reads them, as on the Asks page.
 
-**Asks from earlier chats.** When a fresh primary replaces the chief's primary
-([automatic primary rollover](#automatic-primary-rollover)), the cards still
-open in the old chat would be out of sight. So the primary pins, at its top
-under **Open from earlier chats**, every ask of the chief's still open that no
-call in it draws: asked in an earlier primary, asked in no chat at all (a
-task's card, a page share), or raised by muster for the chief with no call (the
-slots card). Each is answerable there, and leaves the group once it is
-answered, dismissed or expires. An ask asked in a side chat you have not
-archived stays in that chat.
+**A chat shows its own asks, and no others.** A card is drawn in the chat whose
+call raised it: under that call, or at the end of that chat while it is open and
+no call drawn there draws it (the turn is still running, or the call has
+scrolled out of what the chat draws). An ask from anywhere else is not drawn in
+it, in the primary as in a side chat: one from another chat (open, archived or
+an earlier primary), one asked in no chat (muster's own task triage, a plugin
+message, an officer's hand-off, a task's card), and the slots card when another
+chat or an automatic start raised it. Those wait on the [Asks](attention.md)
+page and count in its badge, and send the notification they always sent
+([what is not pushed](push.md#what-is-not-pushed)). The one exception is an ask the chief names in a reply
+([the marker](attention.md#asks-the-chief-names)): it is drawn there. Answered in
+either place, an ask closes in both, and a second answer, from a card drawn
+before the first, is refused.
+([Why](decisions.md#a-chief-chat-shows-its-own-asks).)
+
+**Whose chat an ask is.** The chat of the session that asked, whatever else is
+running: a side chat's session asks in its own chat also when it works on in the
+background or you type in its Terminal. The chief's original session, which
+several older chats can share, asks in the chat whose message it is working on;
+between messages it asks in no chat, so the ask waits on the Asks page and your
+answer goes to the primary chat. The notification opens, and the answer reaches,
+the same chat the card is drawn in. (A `ccd` older than muster does not say which
+session asks: its ask goes to the chat whose turn began last.)
+
+**A session the chief names in a question.** The chief names a session in an
+ask the way it does in a reply, `[[session:<id>]]`, and the card draws it as
+the session, never as the marker: in the card's text a link that opens it
+(its status in words), in the card's title — itself the link to the ask — its
+name. A marker for a session that is not one of yours draws "a session".
+
+**Your answer is not drawn as your message.** muster hands your answer to the
+chief as a message of its own ("your owner answered attention #N", with the
+question and the answer fenced). The chief reads it; the chat does not draw it
+as a bubble of yours — the card already shows your answer.
+
+**A message that did not go through.** When the chief's session never
+reported taking your message — it was still starting, or busy in all of its
+sessions — the chat says so in words, not as the runtime's error. **Retry**
+(which sends the same message again) is offered only when the message
+provably did not run: the session was not ready, or your message was still
+sitting unsent in its input and muster took it back out, so the next message
+— a Retry or a different one — goes in alone. muster takes out only the exact
+text it put there, and only while the session's input shows it and nothing
+else is happening (no dialog, no turn begun). When the session's input already
+holds text muster did not put there (someone typing in its terminal), muster
+types nothing beside it and says so; Retry once it is empty. When the session had taken the
+message without reporting it in time, muster waits a moment more and, if it
+reports it, that turn is your message's as usual. When muster cannot tell
+whether it ran, the chat says it may still have run and offers no Retry
+(sending it again could, say, start a second agent): look for the chief's
+reply first. The failed-turn notice above the chat says the same in words,
+from the failure's kind as muster stored it (a failure recorded before that
+was stored reads "The agent's last turn failed."), and clears itself once a
+later turn of the chief's answers. The first message of a new chat also
+takes "No messages yet" away at once.
+
+**A chat's first message waits for its tools.** A Claude Code session is at
+its prompt before it has connected to muster, and it fixes the tools a message
+has when the message is sent: one sent at once ran with none of muster's tools
+and was answered that they were missing. So `ccd` holds a message until the
+session has them. It names every start of a session's CLI, muster notes when it
+has answered that start's tool list, and `ccd` asks for it
+(`GET /mcp/ready`) and gives the CLI one second more to take the list in. A
+new or restarted chat's first message goes in about 1 to 1.5 seconds later than
+it used to; every later one at once. This holds for every session `ccd` runs
+with muster's tools: the chief's chats, an officer's, a dispatched agent's. If
+the tools are not there within 30 seconds nothing is sent: the chat says the
+agent could not connect to muster and offers **Retry**. An agent's first message,
+a [job](jobs.md), a plugin's message and your answer to an ask are sent again by
+muster itself, the first two for up to three minutes. `ccd` restarts a session
+that muster is up for but that never connected, so the next try finds it
+connected. A session in which muster's server was turned off (`/mcp disable
+muster` in its Terminal) is not waited for. (An
+[OpenRouter chat](#openrouter-sessions-on-opencode) has waited for its tools
+the same way from the start: opencode reports its own connection.) With a
+muster older than `ccd`, which cannot say, messages go in as before.
+
+**While the chief is still waiting.** A turn's rows, the call that raised an
+ask among them, are stored when the turn ends, so a question the chief asks
+and then waits on would have no call to be drawn under. Every question the
+chief asks in a chat (`ask_owner` and `attention_ask` alike) names that chat,
+and the chat draws the ones filed since its newest stored reply at its end,
+just above "working…", re-read whenever one of your asks changes. That is
+decided by what the chat has stored, not by whether a turn is still counted
+as running: a turn's "working…" ends a moment before its rows are stored, and
+a chief that asks in the middle of its turn and goes on working (a chief on
+the gateway route) has its whole turn written in that moment, so the card
+stays at the end until then. Once the turn's rows are stored, its calls draw
+them and they leave the end: one card per ask throughout. A card the chief's
+call raised — a held start or its approval (`agent_dispatch`), a call invite,
+a proposal (succession, ending a session, a routing rule), a page share, a
+task's card (`task_route_attention`), or a question (`ask_owner`,
+`attention_ask`) — whose call does not draw it (a gateway-route chief's
+results are stored empty, so they name no card) stays at the end of the chat
+that asked while it is open,
+the same card its call would draw (its answer, and its "Confirm it's you",
+go through the ask's own answer route), and leaves once it is answered. A
+chief whose result names the card has it under its call only. The slots card
+is kept the same way in the chat whose call had it raised; a host step-up
+confirmation is drawn under the call whose result names it. A stored `ask_owner`
+call whose arguments carry a field the tool does not take (an opencode
+runtime records what its model wrote; its client sends the tool only the
+fields it declares) is still drawn as its question card.
+
+**Opening a notification.** The notification of a question a chief chat
+asked opens that chat, scrolled to its card (wherever the chat draws it: at
+its call, or at its end), on the phone and the desktop alike. When
+the card cannot be placed there (the chat is gone), it opens the ask's page,
+as every other ask's notification does (a dispatched agent's, a mirrored
+session's).
+
+### Your answer counts as your say-so
+
+When you type "dispatch an agent for it, but ask me what you need first", the
+chief asks, you answer, and your answer is your say-so: the chief starts the
+agent in the turn your answer starts, and does not ask you to type a
+confirmation. muster checks, for `agent_dispatch`, its gate release and a host
+dispatch (`owner_asked: true`):
+
+- the chief's running turn is the delivery of your answer to its question;
+- the chief asked that question in this chat, during a turn that itself
+  counted: your typed message (checked as above, fresh sign-in included), or
+  an earlier answer of the same chain;
+- you answered it yourself (on a team's chief: the member who typed the
+  message the chain starts from, still an operator and not signed out since),
+  from a signed-in browser whose sign-in was inside the step-up window, as an
+  approval card's answer must be; an answer from a phone's notification, a
+  session's `attention_answer` or an API token does not count;
+- nothing else is running for the chief, as for a typed turn.
+
+On a stale sign-in, the card of a question whose answer would count (and its
+page, and its row on the Asks page) asks **Confirm it's you** first; once you
+confirm, your answer is recorded and counts. Every other question stays one
+tap, with no prompt, and on a fresh sign-in nothing changes. A phone's
+notification or another session can still answer such a question; that
+answer just does not count.
+
+What a chained start records names both: the task's comment, the push, and the
+start's audit row (`owner_answer_ask`, `owner_answer`) give the ask whose answer
+started it and that answer, beside your typed message it followed from.
+
+A question the chief asks while handling a plugin, mail or routed message never
+counts, nor does your answer to it, so an outside sender cannot start an agent
+through you by getting the chief to ask you something.
 
 ### Approving a start by tap
 
-A start needs your say-so: a message you typed in the chief's chat
+A start needs your say-so: a message you typed in the chief's chat, or your
+answer chained from one ([above](#your-answer-counts-as-your-say-so))
 (`owner_asked: true`, checked), or — on a task, for a pod — the prompt being
 verbatim your answer to an ask about it. When the chief calls `agent_dispatch`
 **outside** a turn you typed (for example after you answered its question on
@@ -874,9 +1063,16 @@ not type) with a `request_key`, it is no longer just refused. muster puts an
   `host/<host>/<runtime>` and the model), the repository, the base branch, the
   task, and the chief's brief **whole** — a brief too long for the card is
   refused, never cut, because the brief is what the agent is told;
+- its first line says the chief asked in a turn muster **could not confirm
+  you typed** — not that you did not type it: a message you typed whose turn
+  muster could not confirm (the chief's session never confirmed taking the
+  text) raises this card too;
 - it says what the chief was handling when it asked: a plugin's message (the
-  plugin and its sender), a task event, your answer to one of its questions,
-  or "a turn you did not type" when muster cannot tell;
+  plugin and its sender), a task event, your answer to one of its questions
+  (from your phone's notification, when that is where you answered; an answer
+  given in the browser — on the Attention view or on the card in the chief's
+  chat — is not placed, since muster records the two alike), or "a turn muster
+  could not confirm you typed" when muster cannot tell;
 - its notification only opens the card: it has no answer buttons, because a
   lock screen cannot show the brief. Answers from the phone's notification
   actions are refused. Tap the card itself, in muster or in the phone app.
@@ -1067,7 +1263,10 @@ resolves its target with ([plugins.md](plugins.md#routing-by-an-exact-identifier
 so the two cannot disagree: a route goes by a pull request, a branch or a task
 link first and, only when none names a live session and the item names no pull
 request, to the ONE live session on a repository it names as `owner/name` (your
-decision; with several it comes to you with them as candidates). Only your **online** mirrored Claude Code sessions are
+decision; with several it comes to you with them as candidates). A **task**, or a
+message of a plugin you switched on, that none of these places is the one case where
+the chief itself picks a session, on its judgement, with a reason, at most once per
+task event or message ([when the chief judges](plugins.md#when-the-chief-judges)). Only your **online** mirrored Claude Code sessions are
 listed, active within `active_within_hours` (default 24, at most 720; a window
 whose host reports no activity is kept, since it is online now). Each answer
 row is `{subject, name, host, where, title, active_at, matched_by, why}`:
@@ -1514,7 +1713,7 @@ pinned to one), the turn is answered with a card instead of an error:
   sessions](#openrouter-sessions-on-opencode) are offered to you (the admin's
   chief, `MUSTER_CHIEF_SESSIONS_OPENROUTER=1`). Its model picker starts on
   `MUSTER_CHIEF_FALLBACK_MODEL`, or, unset, the OpenRouter model your chief used
-  most recently; search for another as in New session. Anywhere else the card
+  most recently; search for another as in New chat. Anywhere else the card
   only says when Claude is back.
 
 A notice is filed for you as well, so it reaches your phone: one at a time,
@@ -1542,7 +1741,9 @@ The routes: `POST /agents/{id}/sessions/{sid}/fallback` (`model`) and `POST
 
 ## Restarting the chief
 
-The chief keeps running the image and tool set it was started on. After a muster
+The chief keeps running the image, tool set and standing instructions it was
+started on (a chief on one of your machines has no standing instructions, only
+its first message). After a muster
 release (a new `MUSTER_AGENT_CC_IMAGE`, new chief tools), restart it so it picks
 them up. A restart is Stop then Start: the pod is scaled down and started again
 from the agent's current spec. Its row, chat sessions and history are kept,
@@ -1621,12 +1822,12 @@ The checks are `agent_dispatch`'s, minus the chief's own:
 
 - `target` is required, with no default: `pod/claude-code` (Claude Code; a
   `model` only from `opus`, `sonnet`, `haiku`, `claude-opus-5-5`),
-  `pod/gateway` with `model`, or `host/<host>/claude` — a
+  `pod/gateway` with `model`, or `host/<host>/claude`, `host/<host>/codex` or
+  `host/<host>/opencode` with `model` — a
   [mirrored start](#a-mirrored-start-from-your-own-session), below.
   `mirrored` and a host target with a blank (`host/?/claude`,
   `host/<host>/?`) are refused, naming the hosts that can start one now:
-  on this door nobody is asked to choose a host. `host/<host>/opencode` is
-  refused too: a session's mirrored start runs Claude Code.
+  on this door nobody is asked to choose a host.
 - `model` goes through the same model check as `agent_dispatch`: a catalogue
   id or a display name naming exactly one model resolves to
   `openrouter/<id>`, and anything else is refused with the closest ids.
@@ -1673,12 +1874,12 @@ row (`task.chief_dispatch`) names the hold it consumed (`detail.held`).
 ### A mirrored start from your own session
 
 With `target: host/<host>/claude`, the start is a **Claude Code window on
-one of your own hosts** instead of a pod, through `agent_dispatch`'s own
+one of your own hosts** (`…/codex` and `…/opencode` a window of theirs) instead of a pod, through `agent_dispatch`'s own
 host path from the reservation on (the chief's ledger and caps, the
 `host_dispatches` row, the host's spawn and its refusals, the reconciler).
 
-- The host must be one of yours that can start Claude Code now (online,
-  interactive, `-agent-spawn` with `claude`); an offline or unknown host is
+- The host must be one of yours that can start that program now (online,
+  interactive, `-agent-spawn`, with it installed); an offline or unknown host is
   refused, and nothing is queued.
 - `repo` is required (or the task's): one you connected, sent to the host
   by its own name. The host's own allow-list (`-agent-spawn-repos`) is asked
@@ -1687,7 +1888,19 @@ host path from the reservation on (the chief's ledger and caps, the
   it at the spawn.
 - When the host has several clones of the repository, the request is refused
   listing them; pass `clone` (its path) as you named it.
-- It takes no `model` (the host's Claude Code runs its own), no
+- When the host's complete list has **no** clone of the repository, the
+  request is refused before anything is held: no card, no tap, for a start the
+  host could only refuse. The host finds a clone only when the clone, or a
+  worktree of it, is a **direct child** of a directory in its
+  `-agent-spawn-roots` and its `origin` is the repository's GitHub URL; a clone
+  nested deeper (say two levels under a root) is found once its parent
+  directory is added to `-agent-spawn-roots`
+  ([mirroring.md](mirroring.md#starting-agents-for-the-chief--agent-spawn)). A
+  host that could not finish listing in time sends no list; the request is
+  then refused as retryable (*"clone list can't be read right now"*), never as
+  "no clone". The chief's `agent_dispatch` refuses the same way.
+- It takes no `model` (the host's Claude Code or Codex runs its own; opencode needs
+  one, an OpenRouter id), no
   `worker_pool` and no `cc_account`.
 - The window's first message is muster's spawn preface, your session's
   prompt fenced and marked as relayed from one of your sessions, the task
@@ -1696,12 +1909,19 @@ host path from the reservation on (the chief's ledger and caps, the
 - `dispatch_approve`'s answer is the host's: the window, its worktree and
   branch, and `host_dispatch_id`. A host's refusal (`no_repo`, `bad_base`,
   …) ends the row and frees the slot, with its code's sentence; the hold is
-  used. The approval row names the host dispatch; you get one notification,
+  used. When `dispatch_approve` ran from a step-up card you confirmed, the
+  session's notice relays that sentence for `no_repo`, `unavailable`,
+  `bad_clone` and `bad_base` (the host's own fixed words, the repository's name
+  and the base you sent); any other refusal of `dispatch_approve` (the host's
+  catch-all `failed` included) is still withheld. The approval row names the host dispatch; you get one notification,
   *"&lt;session&gt; dispatched a Claude Code window on &lt;host&gt;
   (&lt;target&gt;)"*, which opens the new window.
 - The window is one muster started for the chief: it is refused
   `session_route`, the session door's other tools that act as you, and
-  routing into it, as every host-dispatched window is.
+  routing into it, as every host-dispatched window is. To send it more work
+  on your say-so, the chief uses `route_to_session`'s text on a turn you typed:
+  into an agent it dispatched, that is a forward of your request, with no
+  answer back ([plugins.md](plugins.md#routing-your-own-request-to-a-session)).
 
 The tools' reference is in
 [attention.md](attention.md#mirrored-claude-code-sessions), with the accepted
@@ -1878,6 +2098,8 @@ sends you to Claude Code's `/rename`, which muster does not read.
 - The chief is found by its `chief` label, so the tool refuses to give any
   session that name (in any case) and refuses to rename the chief itself. You
   can still rename your chief on its page.
+- It does not rename the chief's own chats. Those are named from the sessions
+  list: **Rename** in a chat's ⋯ ([primary and side chats](#primary-and-side-chats)).
 - A session of another user is refused as if it did not exist. So is a team's
   agent, even when you asked from your own browser chat, which can see your
   teams' agents: no one renames a team's agent from its page either. A team's
@@ -1975,8 +2197,9 @@ fixed for the session's life:
 | (none) | the chief's own | the chief's own runtime. On a `claude-code` chief, the one CLI `ccd` has always run. Every session that existed before migration 0030 is one of these. |
 | `claude-code` | a Claude model (`opus`, `sonnet`, `haiku`, or a model id) | a Claude Code CLI of its own in the chief's pod, started with `--model`. Needs a `claude-code` chief. |
 | `opencode` | any OpenRouter model, stored as `openrouter/<catalogue id>` | an opencode server of its own in the chief's pod, its model calls through muster's [spend door](#openrouter-sessions-budget). Needs a `claude-code` chief, `MUSTER_CHIEF_SESSIONS_OPENROUTER=1`, and the admin's chief. See [OpenRouter sessions on opencode](#openrouter-sessions-on-opencode). |
+| `codex` | an OpenAI model muster knows the price of | Codex, started by `ccd` for each turn, its model calls through muster on an OpenAI API key, **billed by use**. Has a switch of its own, `MUSTER_CODEX_CONTAINERS=1`, and needs nothing in `MUSTER_CHIEF_SESSION_RUNTIMES`; the admin's chief only. See [codex-containers.md](codex-containers.md). |
 
-Open one from the sessions list's **+ New session** menu, on the chief page or
+Open one from the sessions list's **+ New chat** menu, on the chief page or
 in the panel ([Primary and side chats](#primary-and-side-chats)): **Default**,
 each Claude Code model, and an **OpenRouter** search. Each chat's row shows its
 model as a small tag. The route underneath is
@@ -2014,8 +2237,8 @@ conversation instead of one per plugin. This is so whether or not
 `MUSTER_CHIEF_SESSION_RUNTIMES` is set; that setting only adds the runtime
 picker. Until you choose one, it is the chief's original
 session (the one keyed `agent:<name>:webchat`, or the oldest). Move it with
-`POST /agents/{id}/sessions/{sid}/default` (**Make primary** in the ⋯ of the
-chat you are on, in the sessions list).
+`POST /agents/{id}/sessions/{sid}/default` (**Make primary** in a side chat's
+⋯, in the sessions list).
 
 **Tool names.** The gateway runtime refuses a whole turn when one of the tools
 muster offers has the name of one of its built-in tools. `agents_list` was such
@@ -2043,7 +2266,7 @@ only while the spend door is on: the same checks the door makes. When
 `opencode` is named but the door is off, muster boots, the picker shows Claude
 Code only, and the boot log says why.
 
-**Choosing a model.** New session, **Continue in a new session** (the open side
+**Choosing a model.** New chat, **Continue in a new session** (the open side
 chat's ⋯) and the sessions list's **+** menu each have an **OpenRouter** row with a search field. Type part of a
 model's name or id; the matches (name, id, list price per million tokens,
 context) come from OpenRouter's catalogue, ranked fuzzily: an abbreviation of
@@ -2206,15 +2429,16 @@ chief panel then how much of its context the chat uses (**the context chip**,
 below; on the chief page it is in the header) —
 counts the other chats that have a reply you have not read, and ends in a
 chevron. Tap it to open the list of chats; it opens over the transcript,
-which stays where it was. The list icon (on the chief page, the header's **⋯ →
+which stays where it was. At the bar's other end is **+ New chat** (the same
+control as the list's, below), so a new chat is one tap from any chat. The list icon (on the chief page, the header's **⋯ →
 Your messages and what it worked on**; a chief running as a gateway keeps the
 icon in its header; in the panel, the icon in its title bar) opens a separate
 sheet with two tabs, **Your messages** and **What it worked on**.
 
     [ Search sessions…          ] [Archived (n)]
-    [+ New session]
+    [+ New chat]
     ★ Primary
-    side chats, most recent first…   ●     ⋯   (the ⋯ on the chat you are on)
+    side chats, most recent first…   ●     ⋯   (a ⋯ on every row)
     archived chats (while Archived (n) shows them)
 
 - **Tap a row** to switch to its chat; the list shuts and the bar names the
@@ -2234,22 +2458,28 @@ sheet with two tabs, **Your messages** and **What it worked on**.
   nor a message matches, the list says **No sessions match**. The title search
   works in the browser, on the rows the page already has; the message search
   asks the server.
-- **+ New session** opens a new side chat and puts the cursor in its message
-  box. While the newest side chat is still empty, it takes you back to that one
+- **+ New chat** opens a new side chat at once, on the chief's own model, and
+  puts the cursor in its message box. While the newest side chat is still empty (and you have not named it),
+  it takes you back to that one
   instead of opening a second (a double tap opens one chat), and still puts the
   cursor in its box.
-- **Pick a model from New session.** Where the deployment offers the Claude Code
+- **Pick a model from New chat.** Where the deployment offers the Claude Code
   session runtime to a claude-code chief (`MUSTER_CHIEF_SESSION_RUNTIMES=claude-code`,
-  [the runtime picker](#sessions-on-more-than-one-runtime)), **New session**
-  opens a small menu instead: **Default** (the chief's own model, what it opens
-  everywhere else), **Opus**, **Sonnet** and **Haiku**. Picking one opens the
+  [the runtime picker](#sessions-on-more-than-one-runtime)), the small chevron
+  beside **+ New chat** opens a menu: the chief's own model first — named,
+  "<model> (default)", where the configuration names it (a gateway chief's
+  model, or `MUSTER_CHIEF_LLM_MODEL` for a chief on the LLM proxy), else
+  **Default model** (the Claude account's own default) — then **Opus**,
+  **Sonnet** and **Haiku**.
+  **+ New chat** itself still opens a chat on the chief's own model at once.
+  Picking one opens the
   side chat on that model and puts the cursor in its message box. A chat's
   model is fixed once it is made; the list does not show it, to keep the rows
   short. The empty
   newest side chat is reused only when it is on the model you picked. Without
-  that setting, **New session** opens a chat at once as before, and the route
+  that setting, **New chat** opens a chat at once as before, and the route
   refuses a model (`400`) rather than open a chat on one you did not get.
-- **Pick an OpenRouter model from New session.** Where the `opencode` runtime is
+- **Pick an OpenRouter model from New chat.** Where the `opencode` runtime is
   offered ([OpenRouter sessions on opencode](#openrouter-sessions-on-opencode)),
   the menu also has an **OpenRouter model** field: type part of a name, tap a
   match, then **Start**.
@@ -2257,10 +2487,17 @@ sheet with two tabs, **Your messages** and **What it worked on**.
   Tap it to show the archived chats' rows under the others, and again to hide
   them. The chat you are on is never hidden there. While a search is on, the
   archived chats that match are listed with the others.
-- **⋯** on the row of the chat you are on holds its actions (keyboard: Enter
-  opens it, Tab moves through it, Escape closes it); no other row has one. To
-  act on another chat — make it the primary, archive or unarchive it — open
-  it, then use its ⋯. After an action the list is open again.
+- **⋯** on every row holds that chat's actions (keyboard: Enter opens it, Tab
+  moves through it, Escape closes it). Acting on a chat you are not on — make
+  it the primary, archive, unarchive or rename it — leaves you on the chat you
+  are on; only **Fresh primary** and **Primary model** move you, to the new
+  primary they start. After an action the list is open again.
+- **Rename** in a row's ⋯ turns that row into a text box holding the chat's
+  title. Type the new name and press Enter (or **Save**); Escape (or
+  **Cancel**) puts the row back unchanged. A name is 1 to 60 characters of
+  plain text, the same rule as a session's name. The new name is the row's
+  and, on that chat, the bar's. The primary's row has no **Rename**: it is
+  labelled **★ Primary** whatever its title.
 
 Escape or a tap outside the list shuts it; Escape puts the focus back on the
 bar. Escape with a ⋯ menu open closes only the menu, and Escape on the list in
@@ -2269,13 +2506,19 @@ panel, and every one of these answers inside the panel: you stay on the grid.
 
 | on | action | where | what it does |
 |---|---|---|---|
-| every chat | **+ New session** | the top of the sessions list | opens a side chat and moves you to it (the newest one is reused while it is still empty); with the runtime picker offered, first a menu of Default, Opus, Sonnet and Haiku |
-| the primary | **Fresh primary** | the primary row's ⋯, while you are on it | after a confirm, starts a new primary chat (below) |
-| the primary | **Primary model** | the primary row's ⋯, while you are on it (where **New session** offers a model) | after a confirm, runs the primary on the model you pick, from a fresh primary started on it ([the primary's model](#the-primarys-model)) |
-| a side chat | **Make primary** | its row's ⋯, while you are on it (not on an OpenRouter chat: use **Primary model**) | makes it the primary (you stay on it), and clears a chosen primary model |
-| a side chat | **Archive** | its row's ⋯, while you are on it | puts it behind **Archived (n)** and keeps its history, and takes you to the primary |
-| an archived chat | **Unarchive** | its row's ⋯, while you are on it (show it with **Archived (n)**, then open it) | puts it back among the side chats |
-| a side chat | **Continue in a new session** | its row's ⋯, while you are on it (where the runtime picker is offered) | after a confirm, continues it in a new side chat on the model you pick (below) |
+| every chat | **+ New chat** | the bar over the transcript, and the top of the sessions list | opens a side chat on the chief's own model and moves you to it (the newest one is reused while it is still empty); with the runtime picker offered, its chevron opens a menu of the chief's own model (named), Opus, Sonnet and Haiku |
+| the primary | **Fresh primary** | the primary row's ⋯ | opens a confirmation inside the menu (what it does, **Start fresh primary** and **Cancel**); **Start fresh primary** starts a new primary chat (below) and takes you to it |
+| the primary | **Primary model** | the primary row's ⋯ (where **New chat** offers a model) | a pick opens a confirmation inside the menu (what it does, the model you picked, **Use this model** and **Cancel**); **Use this model** runs the primary on it, from a fresh primary started on it ([the primary's model](#the-primarys-model)) |
+| a side chat | **Make primary** | its row's ⋯ (not on an OpenRouter chat: use **Primary model**) | makes it the primary, and clears a chosen primary model; you stay on the chat you are on |
+| a side chat | **Archive** | its row's ⋯ | puts it behind **Archived (n)** and keeps its history; archiving the chat you are on takes you to the primary, archiving another leaves you where you are |
+| an archived chat | **Unarchive** | its row's ⋯ (show it with **Archived (n)**) | puts it back among the side chats; you stay on the chat you are on |
+| a side or archived chat | **Rename** | its row's ⋯ | turns the row into a text box: Enter or **Save** names the chat, Escape or **Cancel** leaves it as it was |
+| a side chat | **Continue in a new session** | the ⋯ of the side chat you are on (where the runtime picker is offered) | its **Continue** opens a confirmation inside the menu (what it does, the model you picked, **Continue** and **Cancel**); **Continue** there continues it in a new side chat on that model (below) |
+
+Each of these confirmations is drawn in the menu, in place of its choices:
+there is no browser dialog to miss. **Cancel** puts the choices back and sends
+nothing; Escape closes the menu, and the next time it opens it starts at the
+choices again.
 
 The primary cannot be archived. The sessions list puts the primary first, marked
 **★ Primary**, then the side chats by last activity, and the archived chats
@@ -2283,6 +2526,11 @@ last, behind **Archived (n)**. It is the one list of the chief's chats, on the
 page and in the panel: the panel's own thread list (its title bar's clock
 button), which listed the same chats with a search of their messages, a **New
 session** picker and **Continue**, was folded into it.
+
+**A long turn keeps its own message.** opencode shortens a conversation near its limit,
+in the middle of a turn if need be, and goes on from a summary. `ccd` puts the message
+the turn is about back after that summary, whole, so the chief does not lose what it was
+handling. It costs no extra model call.
 
 ### Which chat the chief opens on
 
@@ -2440,8 +2688,8 @@ NEW side chat on another model. The use it is built for: do the reading around
 work, starting from a short structured handover instead of the whole recon
 conversation. While on the side chat, open the sessions list (the bar over the transcript, on
 the page or in the panel) and use **Continue in a new session** in that chat's
-**⋯**: pick the runtime and model (the ones **New session** offers) and
-confirm. The route underneath is
+**⋯**: pick the runtime and model (the ones **New chat** offers), tap
+**Continue**, and confirm with **Continue** in the menu. The route underneath is
 `POST /agents/{id}/sessions/{sid}/continue` with `runtime` and `model` form
 fields, validated exactly as a new session's are.
 
@@ -2498,6 +2746,7 @@ count starts the moment the server reads your message.
 
 The routes: `POST /agents/{id}/sessions/side`, `POST
 /agents/{id}/sessions/{sid}/archive` and `…/unarchive`, `POST
+/agents/{id}/sessions/{sid}/rename` (form field `name`), `POST
 /agents/{id}/sessions/fresh-primary`, and `GET
 /ui/agents/{name}/chat-context?session=N` for the context chip. Each answers
 only for your own chief.
@@ -2573,9 +2822,10 @@ nothing more happens. **Fresh primary** does the same with the chat it was
 drawn for: tapped on a page that still shows a replaced primary, it answers
 "the primary chat changed since it was read" and changes nothing.
 
-**Its open cards follow you.** An ask the old primary raised that is still
-open is pinned at the top of the new one, under **Open from earlier chats**,
-answerable there ([asks in the chief's chat](#asks-in-the-chiefs-chat)).
+**Its open cards wait on the Asks page.** An ask the old primary raised that is
+still open is not carried into the new one: it is on the [Asks](attention.md)
+page, counted in its badge, and still in the old chat
+([asks in the chief's chat](#asks-in-the-chiefs-chat)).
 
 **A line typed into the old chat is not sent there.** A page left open on the
 old primary still has its message box; a line sent from it is refused with
@@ -2610,7 +2860,7 @@ primary, and in its **⋯** use **Primary model**. It offers exactly what **+ Ne
 session** offers there: **Default**, **Opus**, **Sonnet** and **Haiku**, and
 (where [OpenRouter sessions](#openrouter-sessions-on-opencode) are on) the
 **OpenRouter model** search with your recent models; tap one (for OpenRouter,
-tap a match, then **Use**) and confirm.
+tap a match, then **Use**) and confirm with **Use this model**, in the menu.
 
 - **It takes effect now.** Your choice is saved, and a [fresh
   primary](#primary-and-side-chats) starts on it, with the usual handover
@@ -2624,7 +2874,7 @@ tap a match, then **Use**) and confirm.
   rollover](#automatic-primary-rollover)'s, starts on it. **Default** clears
   it: new primaries open on the chief's own model again, exactly as before the
   choice existed.
-- **It is checked like every model.** The same check as **New session**: a
+- **It is checked like every model.** The same check as **New chat**: a
   Claude model the deployment offers, or an exact OpenRouter catalogue model.
   A model that is refused saves nothing and replaces nothing.
 - **Primary model is the only way to set it.** **Make primary** is not offered

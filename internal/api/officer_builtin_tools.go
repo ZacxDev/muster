@@ -41,23 +41,23 @@ func builtinToolDef(o officers.Officer, d agents.ToolDef) agents.ToolDef {
 		d.Description = "Claim one item so no other instance works it. With NO item_id, muster picks the next item for you (highest priority first, then the earliest due, then the oldest; never a blocked one) and the answer is that item — or item null when nothing is claimable: stop and wait. " +
 			"Give an item_id only when your charter says to claim a particular item. If YOU already hold it (e.g. you were restarted mid-item), this succeeds, renews your lease and says \"already yours\" — carry on with it. A conflict answer (refused, status 409) means ANOTHER instance holds it: pick another item. Heartbeat before the lease runs out."
 	case officers.ToolAskPerson:
-		d.Description = "Ask your officer's owner a question about an item you hold, when you need their decision to finish it. " +
-			"muster shows it on their Attention view and their phone. 🔴 Asking ENDS your lease on the item: muster sets it to waiting with no holder, so stop working it — " +
+		d.Description = "Ask your officer's owner a question about an item you hold, when you need their decision, view or a fact to finish it. " +
+			"muster shows it on their Attention view and their phone. " + officers.AskContractInstruction + " " +
+			"🔴 Asking ENDS your lease on the item: muster sets it to waiting with no holder, so stop working it — " +
 			"do not heartbeat, complete or release it. muster re-opens it (claimable) with the answers on it once every open ask on it is answered or withdrawn, " +
-			"and wakes an instance for it; if the deadline passes unanswered, muster escalates the item to its owner. " +
+			"and wakes an instance for it; if the deadline passes unanswered, a decision comes back to your owner (with every field you sent) and an opinion re-opens the item without an answer. " +
 			"A second ask on a waiting item is allowed (the same item_id). Images are not served: describe what the owner must look at."
-		d.Parameters = objSchema(map[string]any{
-			"item_id":  item,
-			"to":       strProp("\"owner\": the question always goes to your officer's owner, whatever this says."),
-			"question": strProp("The question. Say what you need decided and why."),
-			"headline": askHeadlineProp,
-			"options": map[string]any{"type": "array", "items": map[string]any{"type": "string"},
-				"description": "Optional answers to pick from: short, unique labels."},
-			"multi": map[string]any{"type": "boolean",
-				"description": "true with options: let your owner pick MORE THAN ONE (checkboxes on the ask's page); their picks are recorded joined by \"; \", with an optional note of theirs appended."},
-			"context_url":      strProp("Optional http(s) URL with the context (a pull request, a preview, a dashboard)."),
-			"deadline_seconds": map[string]any{"type": "integer", "description": "Optional: how long they have to answer, in seconds (muster's default is a day)."},
-		}, "item_id", "question", "headline")
+		props := askContractProps("")
+		props["item_id"] = item
+		props["to"] = strProp("\"owner\": the question always goes to your officer's owner, whatever this says.")
+		props["question"] = strProp("Older name for detail: the longer explanation. Prefer detail.")
+		props["headline"] = strProp("Older name for decision. Prefer decision.")
+		props["options"] = askOptionsProp("")
+		props["multi"] = map[string]any{"type": "boolean",
+			"description": "true with options: let your owner pick MORE THAN ONE (checkboxes on the ask's page); their picks are recorded joined by \"; \", with an optional note of theirs appended."}
+		props["context_url"] = strProp("Optional http(s) URL with the context (a pull request, a preview, a dashboard).")
+		props["deadline_seconds"] = map[string]any{"type": "integer", "description": "Optional: how long they have to answer, in seconds (muster's default is a day)."}
+		d.Parameters = objSchema(props, "item_id", "kind", "decision", "why_now")
 	case officers.ToolComplete:
 		return builtinCompleteToolDef(o)
 	}
@@ -65,12 +65,11 @@ func builtinToolDef(o officers.Officer, d agents.ToolDef) agents.ToolDef {
 }
 
 // builtinEscalateHowTo is how a builtin officer's officer_complete
-// description tells it to escalate (officers.CheckEscalationAsk; the kickoff
-// says the same: officers.EscalationAskInstruction).
+// description tells it to escalate (the ask contract: officers.
+// CheckAskContract; the kickoff says the same: officers.EscalationAskInstruction).
 const builtinEscalateHowTo = "An escalated item becomes a question on your officer's owner's Attention view and phone (and whoever it names to escalate to): " +
-	"escalate with question (one plain question they answer, at most 200 characters — the headline and the notification), why (one line), " +
-	"options (2-4 short answer labels when the answer is a choice) and refs (every draft, item, post or content entry you mention). " +
-	"Without question and why it is refused. Before escalating about a draft, check its current state: do not escalate about one already sent. " +
+	"escalate with the ask contract's fields and refs (every draft, item, post or content entry you mention). " + officers.AskContractInstruction + " " +
+	"(question and why are older names for decision and why_now.) Before escalating about a draft, check its current state: do not escalate about one already sent. " +
 	"Their answer comes back to you on the item."
 
 // builtinReportHowTo is how a builtin officer's officer_complete description
@@ -112,12 +111,10 @@ func builtinCompleteToolDef(o officers.Officer) agents.ToolDef {
 		"proposes":  reportSectionProp("what you suggest your owner decide (e.g. \"Post the event photos on Friday\")"),
 		"needs_you": reportSectionProp("what you need from your owner (e.g. \"A photo of the new menu\")"),
 		"question": map[string]any{"type": "string", "maxLength": officers.MaxEscalationQuestionRunes,
-			"description": "Outcome escalated only, and REQUIRED for it: ONE plain-language question your owner answers, at most 200 characters. It is the card's headline and the phone notification: write it for a person who has not read the item (no ids, no item kinds)."},
+			"description": "Outcome escalated only: older name for decision. Prefer decision."},
 		"why": map[string]any{"type": "string", "maxLength": officers.MaxEscalationWhyRunes,
-			"description": "Outcome escalated only, and REQUIRED for it: one line, at most 200 characters, on why you cannot decide it yourself."},
-		"options": map[string]any{"type": "array", "items": map[string]any{"type": "string", "maxLength": officers.MaxEscalationOptionRunes},
-			"minItems": officers.MinEscalationOptions, "maxItems": officers.MaxEscalationOptions,
-			"description": "Outcome escalated only, optional: 2-4 short answer labels when the answer is a choice (each a button; your owner can still answer in their own words). The answer comes back to you on the item's asks[]."},
+			"description": "Outcome escalated only: older name for why_now. Prefer why_now."},
+		"options": askOptionsProp("Outcome escalated only: "),
 		"refs": map[string]any{"type": "array", "maxItems": askref.MaxRefs,
 			"items": map[string]any{"type": "object", "properties": map[string]any{
 				"kind": map[string]any{"type": "string", "enum": askref.Kinds},
@@ -125,6 +122,9 @@ func builtinCompleteToolDef(o officers.Officer) agents.ToolDef {
 				"url":  map[string]any{"type": "string", "description": "A post's https:// address (kind post only)."},
 			}, "required": []string{"kind"}, "additionalProperties": false},
 			"description": "Outcome escalated only, optional: EVERY draft, item, post or content entry your question or summary mentions, at most 5 — e.g. [{\"kind\":\"draft\",\"id\":576},{\"kind\":\"post\",\"url\":\"https://…\"}]. Your owner sees each as a live card with its CURRENT state."},
+	}
+	for k, v := range askContractProps("Outcome escalated only: ") {
+		props[k] = v
 	}
 	if officers.CompleteTakesInvestigation(o) {
 		props["investigation"] = map[string]any{"type": "object", "additionalProperties": true,

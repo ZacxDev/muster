@@ -521,10 +521,10 @@ const PV: View[] = [
     error: badInput([['#host-join-code', 'NOPE-0000']], 'form[action="/account/hosts/add"] button[type=submit]', 'a join code no machine is waiting with'),
     empty: true },
   { slug: 'account-apps', route: '/account/apps', ready: ':is(#account-apps li, #account-apps-none)', empty: true },
-  { slug: 'attention', route: '/attention', ready: ':is([data-testid="attention-items"] li, [data-testid="attention-empty"])',
+  { slug: 'attention', route: '/asks', ready: ':is([data-testid="attention-items"] li, [data-testid="attention-empty"])',
     focus: '[data-testid="attention-items"] li :is(a,button)', hover: '[data-testid="attention-items"] li', empty: true },
-  { slug: 'attention-ask', route: '/attention/asks/{ask}', ready: '[data-ask-question]', focus: '#ask-input',
-    hover: '#ask-answer button[name=option]', error: failedRead('/attention/asks/999999'), empty: NA('one ask\'s page') },
+  { slug: 'attention-ask', route: '/asks/asks/{ask}', ready: '[data-ask-question]', focus: '#ask-input',
+    hover: '#ask-answer button[name=option]', error: failedRead('/asks/asks/999999'), empty: NA('one ask\'s page') },
   { slug: 'answers', route: '/answers', ready: '[data-testid="answers-page"]', empty: true },
   { slug: 'pages', route: '/pages', empty: true },
   { slug: 'page-detail', route: '/pages/{page}', focus: '[data-page-share-box] button', error: failedRead('/pages/999999'),
@@ -566,13 +566,13 @@ const PV: View[] = [
 
 // --- the sidebar (shell) -------------------------------------------------------
 
-interface SbView { slug: string; vp: Vp; tab?: 'agents' | 'officers' | 'asks'; drawer?: boolean; hover?: string; extras: boolean }
+interface SbView { slug: string; vp: Vp; tab?: 'agents' | 'asks' | 'pages'; drawer?: boolean; hover?: string; extras: boolean }
 const SB: SbView[] = [
   { slug: 'sb-dt-agents', vp: 'desktop', tab: 'agents', hover: '#sidebar a[data-nav-agent]', extras: true },
-  { slug: 'sb-dt-officers', vp: 'desktop', tab: 'officers', extras: true },
+  { slug: 'sb-dt-pages', vp: 'desktop', tab: 'pages', extras: true },
   { slug: 'sb-dt-asks', vp: 'desktop', tab: 'asks', extras: true },
   { slug: 'sb-mobile-drawer-open', vp: 'mobile', drawer: true, extras: true },
-  { slug: 'sb-mobile-drawer-officers', vp: 'mobile', drawer: true, tab: 'officers', extras: false },
+  { slug: 'sb-mobile-drawer-pages', vp: 'mobile', drawer: true, tab: 'pages', extras: false },
   { slug: 'sb-mobile-drawer-asks', vp: 'mobile', drawer: true, tab: 'asks', extras: false },
   { slug: 'sb-mobile-drawer-closed', vp: 'mobile', extras: false },
 ];

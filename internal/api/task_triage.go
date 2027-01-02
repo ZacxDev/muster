@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strconv"
 	"strings"
 	"time"
@@ -46,11 +47,16 @@ import (
 //     snapshot names a claimant: agent, agent_session) and the forward above does
 //     not apply: nothing is placed — no "needs you" card, no chief turn —
 //     because someone is already on it;
-//   - BOARD: no agent is bound and no exact identifier names a session —
-//     whatever words the task shares with a session: the chief could not route
-//     on them, so its turn could only end in this same card.
+//   - ALREADY WITH A SESSION: a route of the task is still open, so whoever has
+//     it is on it: nothing is placed, as for a claimed one. A chief's turn could
+//     only be refused (already_routed) and then card a task that is in hand;
+//   - BOARD: no agent is bound, no exact identifier names a session, and the
+//     task is not the chief's to judge either (judgeTask, task_judged_route.go:
+//     it is gated, it names a pull request, or no session of the owner's can
+//     take it) — the chief's turn could only end in this same card.
 //
-// Everything else is the chief's, exactly as before: two exact candidates, a
+// Everything else is the chief's: a task nothing exact places while a session
+// could take it, which is most tasks people write; two exact candidates, a
 // live agent that cannot be sent to, a gated task with a candidate (only its
 // owner can release it), no chief, a chief turned off, or any of the three
 // calls refusing. A session that merely READ the task
@@ -65,7 +71,7 @@ import (
 // The notes muster's triage passes where the chief passes its own: fixed,
 // muster's words, so the card and the forward say who placed the task.
 const (
-	triageBoardNote   = "muster placed this itself: no agent is on this task and no pull request, branch or task link names a session on it, so it is yours to decide."
+	triageBoardNote   = "muster placed this itself: no agent is on this task, and none of your open sessions is known to be on it, so it is yours to decide."
 	triageForwardNote = "muster passed this on itself: the task was assigned upstream, and you are the agent working it."
 	// triageClaimTTL bounds the chief's session claim the triage holds: its
 	// three calls are server-side and short.
@@ -78,6 +84,7 @@ const (
 	triageRoute   = "route"
 	triageBoard   = "board"
 	triageClaimed = "claimed"
+	triageRouted  = "routed"
 	triageChief   = "chief"
 )
 
@@ -90,6 +97,11 @@ type triageFacts struct {
 	// exact is the sessions an exact identifier names (exactRouteTargets):
 	// the only ones a route may go to.
 	exact []string
+	// judge is how many sessions the chief may judge the task between
+	// (judge): 0 when it may not.
+	judge int
+	// routed: a route of the task is open (plugins.PGStore.RouteBlocked).
+	routed bool
 	// claims is who claimed the task (notes.Claims); empty when nobody has.
 	claims []notes.Claim
 }
@@ -105,9 +117,10 @@ type triageDecision struct {
 // 🔴 A ROUTE GOES ONLY TO THE ONE SESSION AN EXACT IDENTIFIER NAMES (f.exact,
 // exactRouteTargets: a pull request or branch it created or pushed, or a
 // session linked to the task as working or creating it) — the same rule
-// route_to_session enforces. A word match (a focus title, a repository whose
-// name the task's words cover) neither routes nor holds the task for the
-// chief: with no exact identifier the task goes to the owner's board.
+// route_to_session enforces for a message. A word match (a focus title, a
+// repository whose name the task's words cover) never routes here: with no
+// exact identifier the task is the chief's to judge when there is a session to
+// judge (f.judge), and the owner's board's when there is none.
 func decideTaskTriage(f triageFacts) triageDecision {
 	chief := triageDecision{kind: triageChief}
 	if f.forward == 1 && f.stuck == 0 && len(f.exact) == 0 && !f.gated {
@@ -120,13 +133,16 @@ func decideTaskTriage(f triageFacts) triageDecision {
 	if len(f.claims) > 0 {
 		return triageDecision{kind: triageClaimed}
 	}
+	if f.routed {
+		return triageDecision{kind: triageRouted}
+	}
 	if f.stuck > 0 || f.forward > 0 {
 		return chief
 	}
 	switch {
 	case len(f.exact) == 1 && !f.gated:
 		return triageDecision{kind: triageRoute, subject: f.exact[0]}
-	case len(f.exact) == 0:
+	case len(f.exact) == 0 && f.judge == 0:
 		return triageDecision{kind: triageBoard}
 	}
 	return chief
@@ -156,7 +172,7 @@ func (s *Server) triageAssignedTask(ctx context.Context, p plugins.Plugin, n not
 	}
 	d := decideTaskTriage(facts)
 	if d.kind == triageChief {
-		s.logger.Printf("task triage: task %d: ambiguous; to the chief", n.ID)
+		s.logger.Printf("task triage: task %d: to the chief (%d exact, %d to judge between)", n.ID, len(facts.exact), facts.judge)
 		return false
 	}
 	// 🔴 CLAIM THE EVENT BEFORE ACTING, as every delivery to the chief does: the
@@ -197,9 +213,14 @@ func (s *Server) triageAssignedTask(ctx context.Context, p plugins.Plugin, n not
 		s.recordTaskRouted(ctx, n, triageClaimedTool)
 		out, handler = toolJSON(map[string]any{"task_id": n.ID, "claimed": true}), chiefusage.HandlerTaskClaimed
 		did = "left it alone: it is already claimed by " + claimNames(facts.claims)
+	case triageRouted:
+		// As a claimed one: the usage page counts both as left alone.
+		s.recordTaskRouted(ctx, n, triageRoutedTool)
+		out, handler = toolJSON(map[string]any{"task_id": n.ID, "routed": true}), chiefusage.HandlerTaskClaimed
+		did = "left it alone: it is already with one of your owner's sessions, which has not answered yet"
 	default:
 		out, handler = s.toolTaskRouteAttention(ctx, chief, n.ID, triageBoardNote, ""), chiefusage.HandlerTaskBoard
-		did = "put it in front of your owner (no agent is on it, and nothing exact names a session)"
+		did = "put it in front of your owner (no agent is on it, and there was no session for you to choose)"
 	}
 	if toolRefused(out) {
 		// The call refused (a window gone between the hint and the route, the
@@ -259,6 +280,10 @@ func (s *Server) triageFactsFor(ctx context.Context, chief agents.Agent, n notes
 			f.stuck++
 		}
 	}
+	if f.routed, err = s.taskRouteOpen(ctx, n.ID); err != nil {
+		s.logger.Printf("task triage: task %d: whether it is routed: %v", n.ID, err)
+		return f, false
+	}
 	x := s.exactRouteTargets(ctx, routedItem{task: cur})
 	if x.failed {
 		return f, false
@@ -266,12 +291,34 @@ func (s *Server) triageFactsFor(ctx context.Context, chief agents.Agent, n notes
 	for _, t := range x.targets {
 		f.exact = append(f.exact, t.subject)
 	}
+	j := s.judge(ctx, chief, routedItem{task: cur}, x)
+	if j.unread {
+		return f, false
+	}
+	f.judge = len(j.sessions)
 	return f, true
 }
 
 // triageClaimedTool is the routing the triage records for a claimed task
 // (task.chief_routed's tool): it takes the task off "Task to route".
 const triageClaimedTool = "task_triage_claimed"
+
+// triageRoutedTool is triageClaimedTool for a task a session already has.
+const triageRoutedTool = "task_triage_routed"
+
+// taskRouteOpen reports whether a route of task taskID is open: sent to a
+// session, and not ended yet.
+func (s *Server) taskRouteOpen(ctx context.Context, taskID int64) (bool, error) {
+	b, ok := s.ext.Routes.(routeBlocker)
+	if !ok || !routesOn(s.ext) {
+		return false, nil
+	}
+	err := b.RouteBlocked(ctx, 0, taskID)
+	if errors.Is(err, plugins.ErrAlreadyRouted) {
+		return true, nil
+	}
+	return false, err
+}
 
 // claimNames is claims' names, comma-separated, for a sentence.
 func claimNames(claims []notes.Claim) string {

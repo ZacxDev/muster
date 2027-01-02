@@ -9,7 +9,7 @@ import (
 // TestAncestorsStopAtACycle: opencode's session list is the server's data,
 // not ours, so a parent chain that loops must end the walk — each id at most
 // once, nearest first — rather than repeat the loop up to the
-// maxOpenCodeAncestors cap (or forever without it). Three shapes: a session
+// maxCallParents cap (or forever without it). Three shapes: a session
 // that is its own parent, two sessions that are each other's parent (the
 // loop runs through the start), and a chain that falls into a loop it did
 // not start in (the start is never revisited; a later id is).

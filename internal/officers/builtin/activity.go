@@ -104,8 +104,7 @@ func (s *Store) ActivityItemsWhere(ctx context.Context, owner int64, officer str
 	for _, e := range events {
 		want[e] = true
 	}
-	cols := `i.id, i.kind, i.subject_key, i.status, coalesce(i.outcome, ''), coalesce(i.summary, ''), coalesce(i.claimed_by, ''), i.origin, coalesce(i.schedule_name, ''),
-		coalesce(i.headline, ''), coalesce(i.report_checked, ''), coalesce(i.report_did, ''), coalesce(i.report_proposes, ''), coalesce(i.report_needs_you, '')`
+	cols := activityItemCols
 	only := ""
 	if scheduledOnly {
 		only = ` AND i.schedule_name IS NOT NULL`
@@ -146,6 +145,69 @@ func (s *Store) ActivityItemsWhere(ctx context.Context, owner int64, officer str
 	return out, err
 }
 
+// activityItemCols are the item columns an ActivityItem is read from, after
+// its event and time, in its Scan order.
+const activityItemCols = `i.id, i.kind, i.subject_key, i.status, coalesce(i.outcome, ''), coalesce(i.summary, ''), coalesce(i.claimed_by, ''), i.origin, coalesce(i.schedule_name, ''),
+		coalesce(i.headline, ''), coalesce(i.report_checked, ''), coalesce(i.report_did, ''), coalesce(i.report_proposes, ''), coalesce(i.report_needs_you, '')`
+
+// LatestActivity is what each officer in refs last finished and whether one
+// of its items is being worked on now — the Officers list's rows, in ONE
+// query (UnreadCounts' style) instead of an ActivityItems read per officer:
+// per officer, its newest finished item (done or escalated, at its last
+// update: EventFinished's own rule) and its newest held one (claimed or
+// waiting: EventWorking's), each through the (owner_id, officer, <time>)
+// index with LIMIT 1. An officer with neither is absent from the map. Read
+// under ctx's principal (row-level security).
+func (s *Store) LatestActivity(ctx context.Context, refs []OfficerRef) (map[OfficerRef]LatestRun, error) {
+	out := map[OfficerRef]LatestRun{}
+	if len(refs) == 0 {
+		return out, nil
+	}
+	owners := make([]int64, len(refs))
+	ids := make([]string, len(refs))
+	for i, r := range refs {
+		owners[i], ids[i] = r.Owner, r.Officer
+	}
+	rows, err := s.pool.Query(ctx, `SELECT r.owner_id, r.officer, x.* FROM unnest($1::bigint[], $2::text[]) AS r(owner_id, officer)
+		CROSS JOIN LATERAL (
+			(SELECT 'finished' AS ev, i.updated_at AS at, `+activityItemCols+` FROM officer_items i
+				WHERE i.owner_id = r.owner_id AND i.officer = r.officer AND i.status IN ('done', 'escalated')
+				ORDER BY i.updated_at DESC, i.id DESC LIMIT 1)
+			UNION ALL
+			(SELECT 'working' AS ev, coalesce(i.claimed_at, i.updated_at) AS at, `+activityItemCols+` FROM officer_items i
+				WHERE i.owner_id = r.owner_id AND i.officer = r.officer AND i.status IN ('claimed', 'waiting')
+				ORDER BY 2 DESC, i.id DESC LIMIT 1)
+		) x`, owners, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var ref OfficerRef
+		var a ActivityItem
+		if err := rows.Scan(&ref.Owner, &ref.Officer, &a.Event, &a.At, &a.ID, &a.Kind, &a.SubjectKey, &a.Status, &a.Outcome, &a.Summary, &a.ClaimedBy, &a.Origin, &a.Schedule,
+			&a.Headline, &a.Checked, &a.Did, &a.Proposes, &a.NeedsYou); err != nil {
+			return nil, err
+		}
+		l := out[ref]
+		if a.Event == EventWorking {
+			l.Working = true
+		} else {
+			item := a
+			l.Finished = &item
+		}
+		out[ref] = l
+	}
+	return out, rows.Err()
+}
+
+// LatestRun is one officer's LatestActivity: its newest finished item (nil
+// for none) and whether an item of it is held now.
+type LatestRun struct {
+	Finished *ActivityItem
+	Working  bool
+}
+
 // ActivityOutcomes is which of the outcome filters (ActivityNeedsYou,
 // ActivityDid, ActivityNothing) select any of owner's officer's items, at
 // any time: the Activity tab hides a filter that would show nothing. Each is
@@ -171,6 +233,43 @@ func (s *Store) ActivityOutcomes(ctx context.Context, owner int64, officer strin
 		out[k] = got[i]
 	}
 	return out, nil
+}
+
+// ItemTrigger is what an officer's item records about what CREATED it — the
+// Activity tab's "why it ran" (its trigger) is read from these alone: its
+// kind, its subject (a Run now's says whose), who queued it (origin), the
+// schedule whose fire queued it (schedule_name: recorded at the fire, never
+// inferred), the instance that holds or held it, and when it was queued.
+type ItemTrigger struct {
+	ID                                         int64
+	Kind, SubjectKey, Origin, Schedule, Holder string
+	// Requested: one of the owner's own sessions queued it
+	// (officer_item_enqueue records its requester, 0178).
+	Requested bool
+	CreatedAt time.Time
+}
+
+// ItemTriggers is ItemTrigger of each of owner's officer's items ids, by id;
+// an id that is not one of its items is left out.
+func (s *Store) ItemTriggers(ctx context.Context, owner int64, officer string, ids []int64) (map[int64]ItemTrigger, error) {
+	out := map[int64]ItemTrigger{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := s.pool.Query(ctx, `SELECT id, kind, subject_key, origin, coalesce(schedule_name, ''), coalesce(claimed_by, ''), requested_session <> '', created_at
+		FROM officer_items WHERE owner_id = $1 AND officer = $2 AND id = ANY($3)`, owner, officer, ids)
+	if err != nil {
+		return nil, err
+	}
+	got, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (ItemTrigger, error) {
+		var t ItemTrigger
+		err := r.Scan(&t.ID, &t.Kind, &t.SubjectKey, &t.Origin, &t.Schedule, &t.Holder, &t.Requested, &t.CreatedAt)
+		return t, err
+	})
+	for _, t := range got {
+		out[t.ID] = t
+	}
+	return out, err
 }
 
 // ScheduleOf is the name of the schedule whose fire queued owner's officer's

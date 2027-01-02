@@ -51,8 +51,10 @@ const (
 	ClaudeCodeAgents     = "claude-code-agents"
 	Chief                = "chief"
 	ChiefSessionRuntimes = "chief-session-runtimes"
+	CodexContainers      = "codex-containers"
 	ChiefNudges          = "chief-nudges"
 	SessionState         = "session-state"
+	ManagedSessions      = "managed-sessions"
 	AskLog               = "ask-log"
 	FleetDigest          = "fleet-digest"
 	FleetCairn           = "fleet-cairn"
@@ -72,9 +74,12 @@ const (
 	ServiceToken         = "service-token"
 	Android              = "android"
 	Telemetry            = "telemetry"
+	Lander               = "lander"
 	Officers             = "officers"
 	Pages                = "pages"
 	UsagePing            = "usage-ping"
+	UpdateCheck          = "update-check"
+	ErrorReports         = "error-reports"
 )
 
 // The plain names of the features a "how to turn it on" hint names

@@ -203,3 +203,30 @@ func TestOneKeyNeverReachesAnothersAsksOrPages(t *testing.T) {
 		t.Fatalf("a page with no title: %d %s; want 400", rec.Code, rec.Body)
 	}
 }
+
+// TestAKeysUpdateWithNoTitleKeepsTheOneShown: as page_update's and the publish
+// API's: after a rollback, the current version's title, not the last
+// published one's.
+func TestAKeysUpdateWithNoTitleKeepsTheOneShown(t *testing.T) {
+	w := newIsoWorld(t)
+	tok, _ := w.mintFor(t, w.a, "report-job", apitokens.ScopeOwnerAsks)
+	rec := w.apiJSON(http.MethodPost, "/api/token-pages", `{"title":"First title","blocks":[{"type":"markdown","text":"v1"}]}`, tok)
+	var made struct {
+		PageID int64 `json:"page_id"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &made); err != nil || made.PageID <= 0 {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	}
+	route := "/api/token-pages/" + strconv.FormatInt(made.PageID, 10) + "/versions"
+	if rec := w.apiJSON(http.MethodPost, route, `{"title":"Second title","blocks":[{"type":"markdown","text":"v2"}]}`, tok); rec.Code != http.StatusCreated {
+		t.Fatalf("version 2: %d %s", rec.Code, rec.Body)
+	}
+	owner := authz.WithPrincipal(context.Background(), authz.Principal{UserID: w.a.uid, Role: authz.RoleMember, Via: authz.ViaSession})
+	if _, err := w.srv.ext.Pages.SetCurrent(owner, made.PageID, 1); err != nil {
+		t.Fatal(err)
+	}
+	rec = w.apiJSON(http.MethodPost, route, `{"blocks":[{"type":"markdown","text":"v3"}]}`, tok)
+	if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), `"title":"First title"`) {
+		t.Errorf("version 3, no title: %d %s", rec.Code, rec.Body)
+	}
+}

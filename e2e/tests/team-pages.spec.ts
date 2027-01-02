@@ -91,12 +91,13 @@ for (const size of sizes) {
       // theirs.
       await Promise.all([page.waitForURL(origin + `/pages/${f.page}/view`), page.locator('[data-page-view]').click()]);
       const frame = page.frameLocator('iframe#page');
-      // 3a. Its header: "Pages › <team> ›" before the title, Pages a link;
+      // 3a. Its header: "Pages › <team> ›" before the title, Pages the
+      // page switcher's button, whose All pages is the link to the list;
       // no Share for a member who may only view (pages.MayManage); one row,
       // nothing past the screen's edge.
       const header = page.locator('header[data-page-brand]');
       await expect(header.locator('[data-page-crumb]')).toHaveText(['Pages', f.name]);
-      await expect(header.locator('a[data-page-crumb]')).toHaveAttribute('href', '/pages');
+      await expect(page.locator('[data-page-switcher-all]')).toHaveAttribute('href', '/pages');
       await expect(page.locator('[data-page-share]'), 'Share is drawn for a member who may only view').toHaveCount(0);
       const past = await header.evaluate((h) =>
         Array.from(h.querySelectorAll('img, .cr, .sep, [data-page-title], .sess, .chip'))

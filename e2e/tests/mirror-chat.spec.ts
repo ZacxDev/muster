@@ -701,7 +701,7 @@ const modelAttachment = (id: string) => rec({ type: 'attachment', attachment: { 
 // B4: the header shows the context the latest turn used as a token count —
 // read by the real host and carried over the real tunnel — follows it live,
 // and shows nothing at all until a turn has reported usage.
-test('the header shows the context token count from the host, follows it live, and is hidden when absent', async ({ page }) => {
+test('the header shows the model and the context token count from the host, follows it live, and is hidden when absent', async ({ page }) => {
   const tr = newTranscript(prompt('hello') + reply('a reply with no usage block'));
   await openView(page, tr);
   const ctx = page.locator('#mv-context');
@@ -710,11 +710,11 @@ test('the header shows the context token count from the host, follows it live, a
 
   fs.appendFileSync(tr, modelAttachment('claude-opus-5-5[1m]') + prompt('more') + replyUsage('first', 'claude-opus-5-5', 249_500));
   await expect(ctx).toBeVisible();
-  await expect(ctx).toHaveText('250k');
-  await expect(ctx).toHaveAttribute('title', '250,000 tokens');
+  await expect(ctx).toHaveText('claude-opus-5-5 · 250k');
+  await expect(ctx).toHaveAttribute('title', 'claude-opus-5-5 — 250,000 tokens');
   // Live: the next turn's usage replaces it.
   fs.appendFileSync(tr, prompt('again') + replyUsage('second', 'claude-opus-5-5', 611_500));
-  await expect(ctx).toHaveText('612k');
+  await expect(ctx).toHaveText('claude-opus-5-5 · 612k');
   // It fits the phone's header with nothing scrolling sideways.
   const [sw, cw] = await page.evaluate(() => [document.documentElement.scrollWidth, document.documentElement.clientWidth]);
   expect(sw).toBeLessThanOrEqual(cw);

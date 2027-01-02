@@ -80,7 +80,7 @@ func TestAFailedAnswerRedirectDoesNotSlideTheWindow(t *testing.T) {
 		s, _, _, _ := freshGateServer(t)
 		t0 := time.Unix(time.Now().Unix(), 0)
 		value := auth.SignSession(s.auth.uiSessionSecret(), t0, sessionTTL)
-		r := httptest.NewRequest(http.MethodPost, "/attention/asks/41/answer", strings.NewReader(url.Values{"return": {askPagePath(41)}}.Encode()))
+		r := httptest.NewRequest(http.MethodPost, "/asks/asks/41/answer", strings.NewReader(url.Values{"return": {askPagePath(41)}}.Encode()))
 		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 		_ = r.ParseForm()
 		r = r.WithContext(stepup.WithAuthTime(r.Context(), t0))

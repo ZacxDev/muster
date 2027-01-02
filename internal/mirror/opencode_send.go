@@ -11,21 +11,21 @@ import (
 
 // THE GATED SEND, SERVER HALF (docs/design/opencode-first-class.md): a message
 // to a window of a runtime whose send is its host's own (RuntimeSpec.GatedSend
-// — opencode, through its server's API). Hub.PasteWindow refuses it here,
+// — opencode, through its server's API; Codex, through its queue command). Hub.PasteWindow refuses it here,
 // before anything reaches the host, unless
 //
 //   - the host ADVERTISED the send (Msg.OpenCodeSend: -interactive,
-//     -opencode-send, a token) — else the runtime's SendOff;
+//     -opencode-send, a token; Msg.CodexSend: -interactive, -codex-send) — else the runtime's SendOff;
 //   - the window is one its host sends to (Window.AgentSend: launcher-bound,
 //     or Window.AgentBind verified: a hand-opened pane its host bound through
 //     opencode's API) — else Unbound, in the host's reason's words;
-//   - the window is IDLE with a status time — else *OpenCodeNotIdleError (a
+//   - the window is IDLE with a status time — else *GatedNotIdleError (a
 //     queued paste is superseded instead).
 //
 //   - the session the message was WRITTEN FOR (ShownSession: the page's view
 //     when it was typed, or the one a queued row was stored with) is the one
 //     the window's list names now; a hand-opened pane's message naming none
-//     is refused (ShownSessionCheck) — a person's and a queued row's alike,
+//     is refused (ShownSessionRefusal) — a person's and a queued row's alike,
 //     never superseded, so a row whose window moved on fails visibly.
 //
 // The paste then carries the runtime, the StatusSince it was decided on, that
@@ -38,6 +38,10 @@ import (
 // openCodeSendTimeout), so a host that answers at all answers in time.
 const openCodePasteTimeout = 20 * time.Second
 
+// codexPasteTimeout is openCodePasteTimeout for Codex (mirrorhost's
+// codexSendTimeout is inside it).
+const codexPasteTimeout = 20 * time.Second
+
 var (
 	// ErrOpenCodeSendOff: the window runs opencode and its host did not
 	// advertise Msg.OpenCodeSend. Nothing was sent.
@@ -45,26 +49,7 @@ var (
 	// ErrOpenCodeUnbound: the window runs opencode but its host does not send
 	// to it (not started by the launcher). Nothing was sent.
 	ErrOpenCodeUnbound = errors.New("mirror: muster did not send it: this opencode window was not started by `muster-mirror opencode`")
-	// ErrOpenCodeNotIdle is the cause of every *OpenCodeNotIdleError.
-	ErrOpenCodeNotIdle = errors.New("mirror: muster did not send it: the opencode session is not idle")
 )
-
-// OpenCodeNotIdleError refuses a send to an opencode window that is not idle
-// (Hub.PasteWindow). Nothing was sent to the host. Status is the window's (""
-// unknown).
-type OpenCodeNotIdleError struct{ Status string }
-
-func (e *OpenCodeNotIdleError) Error() string {
-	switch e.Status {
-	case StatusBusy:
-		return PasteRefusedOpenCodeBusyText
-	case StatusWaiting:
-		return PasteRefusedOpenCodeWaitingText
-	}
-	return PasteRefusedOpenCodeUnknownText
-}
-
-func (e *OpenCodeNotIdleError) Unwrap() error { return ErrOpenCodeNotIdle }
 
 // MessageKey has a gated send post its message under the id derived from key
 // (OpenCodeMessageID): what makes a RETRY of the same send — the composer's
@@ -140,7 +125,7 @@ func (hc *hostConn) gatedSendCheck(session, id string) error {
 }
 
 // gatedStatus is the runtime, Status, StatusSince and AgentSession hc lists
-// for (session, window id), whether it is launcher-bound (AgentSend), and
+// for (session, window id), as a message sees them (Window.turn), whether it is launcher-bound (AgentSend), and
 // whether that window runs a runtime with a gated send.
 func (hc *hostConn) gatedStatus(session, id string) (runtime, status string, since int64, agentSession string, launcher, ok bool) {
 	hc.mu.Lock()
@@ -150,44 +135,44 @@ func (hc *hostConn) gatedStatus(session, id string) (runtime, status string, sin
 			continue
 		}
 		if r, ok := w.Spec(); ok && r.GatedSend {
-			return r.Name, w.Status, w.StatusSince, w.AgentSession, w.AgentSend, true
+			status, since := w.turn()
+			return r.Name, status, since, w.AgentSession, w.AgentSend, true
 		}
 	}
 	return "", "", 0, "", false, false
 }
 
-// ErrOpenCodeMoved: the window shows another session now than the one the
-// message was written in view of, or a hand-opened pane's message named
-// none. Nothing was sent.
-var ErrOpenCodeMoved = errors.New("mirror: muster did not send it: the opencode window shows another session than the one the message was written for")
+// ErrGatedMoved: the window shows another session now than the one the
+// message was written in view of, or the message named none and the window is
+// not launcher-bound. Nothing was sent.
+var ErrGatedMoved = errors.New("mirror: muster did not send it: the window shows another session than the one the message was written for")
 
-// ShownSessionCheck is THE rule (the hub applies it; internal/api's fake
-// mirror plays it): the refusal of a gated send that named shown (the
-// session the sender's view showed; "" none) to a window whose list names
-// listed — launcher-bound (launcher) or not — nil when it may go: shown is
-// the listed session, or, for a launcher-bound window only, none is named
-// (an older page or row: the launcher's record names the session).
+// gatedShownRefusal is, for a runtime that refuses as g, the refusal of a
+// message that named shown (the session the sender's view showed;
+// "" none) to w, nil when it may go: shown is the session the list names, or,
+// for a launcher-bound window (AgentSend) only, none is named (an older page or
+// row: the launcher's record names the session).
 //
 // It is the gated-send half of Window.ShownSessionRefusal (session_pin.go),
-// which the hub applies.
-func ShownSessionCheck(shown, listed string, launcher bool) error {
+// which the hub and internal/api's fake mirror apply.
+func gatedShownRefusal(g GatedRefusals, w Window, shown string) error {
 	switch {
-	case sessionMoved(shown, listed):
-		return &PasteRefusedError{Why: PasteRefusedOpenCodeMovedText, Refusal: PasteRefusalOpenCodeMoved, Cause: ErrOpenCodeMoved}
-	case shown == "" && !launcher:
-		return &PasteRefusedError{Why: PasteRefusedOpenCodeUnnamedText, Refusal: PasteRefusalOpenCodeMoved, Cause: ErrOpenCodeMoved}
+	case sessionMoved(shown, w.AgentSession):
+		return &PasteRefusedError{Why: g.MovedText, Refusal: g.Moved, Cause: ErrGatedMoved}
+	case shown == "" && !w.AgentSend:
+		return &PasteRefusedError{Why: g.UnnamedText, Refusal: g.Moved, Cause: ErrGatedMoved}
 	}
 	return nil
 }
 
 // unboundErr is r's Unbound refusal, saying why in bind's words
-// (AgentBindWords) when the host gave a reason.
+// (GatedRefusals.BindWords) when the host gave a reason.
 func unboundErr(r RuntimeSpec, bind string) error {
 	err := r.Unbound()
 	var pr *PasteRefusedError
 	if errors.As(err, &pr) {
 		cp := *pr
-		cp.Why = AgentBindWords(bind)
+		cp.Why = r.Gated.BindWords(bind)
 		return &cp
 	}
 	return err
@@ -195,7 +180,7 @@ func unboundErr(r RuntimeSpec, bind string) error {
 
 // SendsOn reports whether h's host advertised r's gated send (r.Sends).
 func (h HostView) SendsOn(r RuntimeSpec) bool {
-	return r.Sends != nil && r.Sends(Msg{OpenCodeSend: h.OpenCodeSend})
+	return r.Sends != nil && r.Sends(Msg{OpenCodeSend: h.OpenCodeSend, CodexSend: h.CodexSend})
 }
 
 // SendBlocked is why a Rendered-view message cannot be sent to entry e of

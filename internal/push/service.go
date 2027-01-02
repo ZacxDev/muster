@@ -117,8 +117,9 @@ func browserBody(p Payload) ([]byte, error) {
 // server cannot make the app POST anywhere else. They follow the chips: a chip
 // the fit drops takes its action with it.
 //
-// ⚠ NO `conv` OR `state` YET. The state delta feeds the widgets (Phase 4), and
-// sending a field no code reads would be a promise nothing keeps.
+// ⚠ NO `conv` OR `state`. `conv` has no reader yet. The phone's summary is
+// never in a push: a silent `status` push (StatusPayload) says it changed, and
+// the app reads it (GET /api/device/state).
 type PayloadV2 struct {
 	V     int    `json:"v"`
 	Type  string `json:"type"`
@@ -558,6 +559,44 @@ func (s *Service) SendTo(ctx context.Context, owner int64, p Payload) Report {
 	s.logger.Printf("push: delivered tag=%s owner=%d to %d/%d device(s) (expired %d, failed %d)",
 		p.Tag, owner, rep.Delivered, rep.Devices, rep.Expired, rep.Failed)
 	return rep
+}
+
+// StatusPayload is the silent signal, whole: its version and its type. It says
+// that something in the phone's summary changed and nothing of what; the app
+// reads GET /api/device/state for that.
+const StatusPayload = `{"v":2,"type":"status"}`
+
+// ResultSkipped is SendStatus's answer for a device the signal is never sent
+// to: a browser, or a phone whose app did not advertise CapStatus.
+const ResultSkipped = "skipped"
+
+// SendStatus sends the silent signal to ONE paired phone and names the result.
+//
+// 🔴 ONLY TO A PHONE THAT ASKED FOR IT (CapStatus), judged here and not only by
+// the caller: an app that does not know the type may draw something for it, and
+// a browser must show a notification for every push it gets. d comes from
+// ForOwner, which lists a phone only while it is paired.
+//
+// It is not a notification: no preference mutes it, it spends no owner's cap
+// (internal/api pushAllowed is never asked) and it leaves no row in the
+// notification log. When and how often is the caller's (internal/api
+// phone_signal.go).
+func (s *Service) SendStatus(ctx context.Context, d Device) string {
+	if d.Kind != KindAndroid || !d.Caps.Has(CapStatus) {
+		return ResultSkipped
+	}
+	var result string
+	if !s.allowedNow(d) {
+		result = s.dropDisallowed(ctx, d)
+	} else {
+		send := s.pusher.Send
+		if p, ok := s.pusher.(StatusPusher); ok {
+			send = p.SendStatus
+		}
+		result = s.settle(ctx, d, send(ctx, d.Sub, []byte(StatusPayload)))
+	}
+	metrics.PushDelivery.WithLabelValues(result).Inc()
+	return result
 }
 
 // withoutSilentPenalty drops Safari (web.push.apple.com) BROWSER devices from

@@ -34,6 +34,7 @@ import (
 //
 // Whatever the class, a panic is contained by api.Supervise.
 var backgroundLoops = map[string]string{
+	"a.srv.RunManagedSweep":          usersOwners,
 	"a.srv.RunChiefNudgeSweep":       usersOwners,
 	"a.srv.RunChiefPrimaryRollover":  rowOwners,   // each labelled-chief agent row's owner, then that owner's own chief rule (chiefAgent)
 	"a.srv.RunMorningReportSweep":    usersOwners, // morning.PG.Owners: enabled persons (EnabledPersonIDs)
@@ -52,12 +53,17 @@ var backgroundLoops = map[string]string{
 	"a.srv.RunSendQueue":             rowOwners,
 	"a.srv.RunRouteTimeouts":         rowOwners,
 	"a.srv.RunAttentionSweep":        rowOwners,
+	"a.srv.RunPhoneSignals":          rowOwners, // each change's owner; a team's is handed to its members (signalPhones)
 	"a.srv.RunHostDispatchSweep":     rowOwners,
 	"a.srv.RunHostChiefSweep":        rowOwners, // chief_preferences rows with a host (chiefpref HostChiefs); never a team's (designation refuses one)
 	"a.srv.RunHostJobScheduler":      rowOwners,
+	"a.srv.RunLander":                noOwner, // the operator (user 1), whose repository it lands on; never a team
 	"a.srv.RunClaimSweep":            rowOwners,
 	"a.srv.RunAgentWatchdog":         rowOwners,
+	"a.srv.RunAgentSleep":            rowOwners, // each agent row's owner (reapPrincipal, attentionPrincipal)
 	"a.ccUsage.Run":                  noOwner,
+	"a.errorLog.Run":                 noOwner, // the error log's writer: error_events is the install's, written as System
+	"a.errorReporter.Run":            noOwner, // opt-in error reports: reads error_events as System, posts to the intake
 	"a.officerPools.Run":             noOwner,
 	"a.srv.RunSuggestSweep":          noOwner,
 	"a.srv.RunTaskRetention":         noOwner,
@@ -66,6 +72,7 @@ var backgroundLoops = map[string]string{
 	"a.srv.RunAskLogSweep":           noOwner,
 	"a.srv.RunOIDCRecheck":           rowOwners, // each due single sign-on link's user (users.IdentitiesDue: persons, enabled)
 	"a.usagePing.Run":                noOwner,   // the usage ping's one row, as System
+	"a.updateCheck.Run":              noOwner,   // one plain request to GitHub; acts as nobody
 	"a.srv.RunGuestCleanup":          noOwner,   // guests due for removal, as System (sessionshare RemoveGuest); each owner's audit row is written for that owner
 }
 

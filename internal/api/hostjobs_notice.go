@@ -325,6 +325,10 @@ type hostJobCard struct {
 // (hostJobLabel): a cheap test before the run is looked up.
 const hostJobNoticeLabelPrefix = "job "
 
+// hostJobsNoticeLabelPrefix starts the label of the notice about a whole
+// computer's jobs (its report could not be read), and the computer ends it.
+const hostJobsNoticeLabelPrefix = "jobs on "
+
 // hostJobCardFor is ask a's job card, read now under ctx's principal (the
 // reader's: another owner's item finds no run), nil when a is no job's
 // notice.
@@ -427,7 +431,7 @@ const (
 // hostJobNoticeActionPath is the route a job notice's buttons post to.
 const hostJobNoticeActionPath = attentionPath + "/asks/{id}/job"
 
-// handleHostJobNoticeAction is POST /attention/asks/{id}/job (do=run, pause
+// handleHostJobNoticeAction is POST /asks/asks/{id}/job (do=run, pause
 // or resume): a job notice's button. The job is the one item id's run
 // recorded it on, read as the caller (row-level security): another user's
 // item, an item that is no job's, or a job no longer there is 404. Answers

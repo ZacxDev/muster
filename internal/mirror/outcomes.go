@@ -7,21 +7,23 @@ import (
 	"unicode/utf8"
 )
 
-// HOW A HOST-SPAWNED opencode AGENT'S TURN ENDED (docs/design/chief-dispatch.md
-// 3.7, "An opencode dispatch's outcome"): the host reads, for each window it
-// lists that the chief started (Window.Dispatch) running opencode and IDLE, the
-// final reply of that window's opencode session, and sends its last lines. The
+// HOW A HOST-SPAWNED opencode OR Codex AGENT'S TURN ENDED
+// (docs/design/chief-dispatch.md 3.7, "An opencode dispatch's outcome";
+// SpawnSpec.ReadsReply): the host reads, for each window it
+// lists that the chief started (Window.Dispatch) running one and IDLE, the
+// final reply of that window's session, and sends its last lines. The
 // server decides from them whether the agent said it finished (a last line in
 // the done grammar, internal/agentoutcome.ParseDone) or is waiting on its
-// owner. opencode is given NO muster tool (it runs without asking), so this
-// observation is its only way to report an outcome.
+// owner. Either may have NO muster tool (opencode's are its own configuration's,
+// Codex's need its host's endpoint), so this observation is the way to report an
+// outcome that always works.
 //
 // 🔴 ITS OWN MESSAGE (TypeOutcomes), NOT A Window FIELD, as TypeWork is: the
 // window list's worst case already fills 98% of MaxFrame. The WHOLE map of
 // window id → outcome, sent after the window list whenever it changed; an
 // empty map clears it. Both halves restrict it to what the listing shows
-// (NormalizeOutcomes): an outcome rides only an idle opencode window that the
-// chief started.
+// (NormalizeOutcomes): an outcome rides only an idle window of such a runtime
+// that the chief started.
 //
 // 🔴 NO VERSION BUMP, BACKWARD-COMPATIBLE BOTH WAYS: an older muster has no
 // case for the type and drops it; an older host never sends one, and its
@@ -39,9 +41,10 @@ const (
 	MaxOutcomeWindows = 32
 )
 
-// WindowOutcome is the final reply of an idle opencode window the chief
+// WindowOutcome is the final reply of an idle window the chief
 // started: Mark names it (the opencode message id of the session's newest
-// assistant message, so a new turn is a new mark), Lines are its last
+// assistant message, or the id of Codex's latest turn, so a new turn is a new
+// mark), Lines are its last
 // non-empty lines, oldest first, at most MaxOutcomeLines — none when the turn
 // ended with no reply text.
 type WindowOutcome struct {
@@ -66,7 +69,8 @@ func OutcomeLines(text string) []string {
 
 // NormalizeOutcomes is in restricted to windows (a host cannot report an
 // outcome for a window it does not list): only a window the chief started
-// (Dispatch > 0) that runs opencode, names its session and is IDLE keeps one,
+// (Dispatch > 0) of a runtime whose reply is read (SpawnSpec.ReadsReply), that
+// names its session and is IDLE, keeps one,
 // with a mark ValidAgentSession accepts and its lines through OutcomeLines;
 // at most MaxOutcomeWindows, in listing order; nil when nothing is left. Both
 // halves apply it. windows must be NormalizeWindows' output.
@@ -80,7 +84,10 @@ func NormalizeOutcomes(in map[string]WindowOutcome, windows []Window) map[string
 			break
 		}
 		v, ok := in[w.ID]
-		if !ok || w.Dispatch <= 0 || w.AgentRuntime() != RuntimeOpenCode || w.AgentSession == "" || w.Status != StatusIdle ||
+		if spec, reads := SpawnSpecOf(w.AgentRuntime()); !reads || !spec.ReadsReply {
+			continue
+		}
+		if !ok || w.Dispatch <= 0 || w.AgentSession == "" || w.Status != StatusIdle ||
 			!ValidAgentSession(v.Mark) {
 			continue
 		}

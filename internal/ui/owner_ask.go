@@ -62,6 +62,9 @@ type OwnerAsk struct {
 	// and the text are stored at the head of the question the Attention view,
 	// the ask page and the phone show.
 	Proposes *OwnerAskProposal `json:"proposes,omitempty"`
+	// MessageID is the plugin message the question is about, 0 for none
+	// (internal/api askAbout checks it).
+	MessageID int64 `json:"message_id,omitempty"`
 }
 
 // OwnerAskProposal is ask_owner's proposes: the route — the tool, the session
@@ -73,23 +76,45 @@ type OwnerAskProposal struct {
 	Text    string `json:"text"`
 }
 
-// DecodeOwnerAsk decodes and checks ask_owner's arguments: THE one reading of
-// them, shared by the tool (which refuses on an error) and the card (which draws
-// a plain tool row for anything it cannot read). Unknown fields are refused, text
-// is trimmed, and the error says what to fix.
-func DecodeOwnerAsk(arguments string) (OwnerAsk, error) {
+// DecodeOwnerAsk decodes and checks ask_owner's arguments as the TOOL receives
+// them: THE one reading of them (ReadOwnerAskCall is the same reading of a
+// stored call). Unknown fields are refused, text is trimmed, and the error says
+// what to fix.
+func DecodeOwnerAsk(arguments string) (OwnerAsk, error) { return decodeOwnerAsk(arguments, true) }
+
+// ReadOwnerAskCall is DecodeOwnerAsk for a STORED call's arguments, as the
+// chat draws the call (its card) and matches it to its stored ask: every
+// check the same, but a field the tool does not take is ignored.
+//
+// 🔴 A STORED CALL IS NOT WHAT THE TOOL RECEIVED. An opencode runtime records
+// the arguments its model WROTE (ccd's ocTurnOutcome stores opencode's
+// recorded tool input), and its MCP client sends the tool only the fields the
+// tool's schema declares: a model that adds one of its own (a "context" or a
+// "headline", attention_ask's fields) has its question filed, while the
+// stored call keeps the extra field. Read strictly, that call drew a plain
+// tool row and matched no ask: the owner was notified of a question its chat
+// never showed.
+func ReadOwnerAskCall(arguments string) (OwnerAsk, error) { return decodeOwnerAsk(arguments, false) }
+
+// decodeOwnerAsk is the one reading; strict refuses a field the tool does not
+// take.
+func decodeOwnerAsk(arguments string, strict bool) (OwnerAsk, error) {
 	var in OwnerAsk
 	raw := strings.TrimSpace(arguments)
 	if raw == "" {
 		raw = "{}"
 	}
 	dec := json.NewDecoder(bytes.NewReader([]byte(raw)))
-	dec.DisallowUnknownFields()
+	if strict {
+		dec.DisallowUnknownFields()
+	}
 	if err := dec.Decode(&in); err != nil || dec.More() {
-		return OwnerAsk{}, errors.New("arguments are {question, options: [{label, description?}], multi?} or {question, proposes}")
+		return OwnerAsk{}, errors.New("arguments are {question, options: [{label, description?}], multi?, message_id?} or {question, proposes, message_id?}")
 	}
 	in.Question = strings.TrimSpace(in.Question)
 	switch {
+	case in.MessageID < 0:
+		return OwnerAsk{}, errors.New("message_id is a plugin message's id, or left out")
 	case in.Question == "":
 		return OwnerAsk{}, errors.New("question is required")
 	case utf8.RuneCountInString(in.Question) > OwnerAskQuestionMax:
@@ -132,18 +157,21 @@ const (
 )
 
 // ownerAskCard draws one ask_owner call. answered says a message of the owner's
-// follows it in the conversation, and answer is that message.
-func ownerAskCard(toolID string, ask OwnerAsk, answered bool, answer string) g.Node {
+// follows it in the conversation, and answer is that message; dictate is the
+// microphone path its "Other" box carries ("" for none: ownerAskForm).
+func ownerAskCard(toolID string, ask OwnerAsk, answered bool, answer, dictate string) g.Node {
 	if answered {
-		return ownerAskCardAs(toolID, ask, OwnerAskAnswered, answer, answer, 0)
+		return ownerAskCardAs(toolID, ask, OwnerAskAnswered, answer, answer, 0, "", dictate)
 	}
-	return ownerAskCardAs(toolID, ask, OwnerAskWaiting, "", "", 0)
+	return ownerAskCardAs(toolID, ask, OwnerAskWaiting, "", "", 0, "", dictate)
 }
 
 // ownerAskCardAs draws a card in state: chose is the answer an option is
 // matched against, shown the line under the options (the answer, or why a card
-// closed); askID, when the card is stored, is its attention ask.
-func ownerAskCardAs(toolID string, ask OwnerAsk, state, chose, shown string, askID int64) g.Node {
+// closed); askID, when the card is stored, is its attention ask; answerPath a
+// waiting stored card's answer route (OwnerCardState.AnswerPath); dictate the
+// microphone path a waiting card's "Other" box carries.
+func ownerAskCardAs(toolID string, ask OwnerAsk, state, chose, shown string, askID int64, answerPath, dictate string) g.Node {
 	base := "oa-" + toolRowID(toolID)[2:]
 	qid := base + "-q"
 	answered := state == OwnerAskAnswered
@@ -164,7 +192,7 @@ func ownerAskCardAs(toolID string, ask OwnerAsk, state, chose, shown string, ask
 		// line sent from this chat.
 		body = P(g.Attr("data-owner-ask-proposes", ""), Class("break-words text-xs text-fg2"),
 			g.Text("This question proposes sending a text to one of your sessions. "),
-			g.If(askID > 0, A(Href("/attention/asks/"+strconv.FormatInt(askID, 10)), Class("font-semibold text-accent"),
+			g.If(askID > 0, A(Href("/asks/asks/"+strconv.FormatInt(askID, 10)), Class("font-semibold text-accent"),
 				g.Text("Open it to see the text and decide"))))
 	} else if state == OwnerAskClosed {
 		body = P(g.Attr("data-owner-ask-closed", ""), g.Attr("role", "status"), Class("break-words text-xs text-muted"),
@@ -183,7 +211,7 @@ func ownerAskCardAs(toolID string, ask OwnerAsk, state, chose, shown string, ask
 				Span(Class("font-semibold text-accent"), g.Text("Your answer: ")), g.Raw(AskTextHTML(answer))),
 		}
 	} else {
-		body = ownerAskForm(base, ask)
+		body = ownerAskForm(base, ask, dictate)
 	}
 	return Section(
 		ID(base),
@@ -191,6 +219,7 @@ func ownerAskCardAs(toolID string, ask OwnerAsk, state, chose, shown string, ask
 		g.Attr("data-owner-ask-state", state),
 		g.Attr("data-tool-id", toolID),
 		g.If(askID > 0, g.Attr("data-owner-ask-id", strconv.FormatInt(askID, 10))),
+		g.If(answerPath != "" && state == OwnerAskWaiting && ask.Proposes == nil, g.Attr(OwnerAskAnswerPathAttr, answerPath)),
 		g.Attr("aria-labelledby", qid),
 		Class(askCardClass),
 		head,
@@ -247,30 +276,40 @@ type OwnerCardState struct {
 	// the transcript, as #496 did (chiefToolCard), so a later typed reply
 	// still settles it there.
 	Expired bool
+	// AnswerPath is an OPEN card's answer route (internal/api askAnswerPath),
+	// composed by the server and drawn on the card (data-owner-ask-answer-path):
+	// where a page whose chat does not claim the card (a session view's chief
+	// strip) posts its answer. "" for none.
+	AnswerPath string
 	// Question and Options are the ask's own: what a card muster raised itself
 	// (a held mirrored dispatch's) is drawn from, having no ask_owner call.
 	Question string
 	Options  []string
 }
 
+// OwnerAskAnswerPathAttr carries a waiting stored card's answer route
+// (OwnerCardState.AnswerPath) on the card: a session view's chief strip posts
+// the card's answer there (viewChiefScript).
+const OwnerAskAnswerPathAttr = "data-owner-ask-answer-path"
+
 // OwnerAskClosed is a stored card that closed unanswered (data-owner-ask-state).
 const OwnerAskClosed = "closed"
 
 // storedOwnerAskCard draws a stored card: the call's question and options (the
 // descriptions are the call's; the labels are also the ask's stored options),
-// in the ask's state.
-func storedOwnerAskCard(toolID string, ask OwnerAsk, st OwnerCardState) g.Node {
+// in the ask's state; dictate as ownerAskCard's.
+func storedOwnerAskCard(toolID string, ask OwnerAsk, st OwnerCardState, dictate string) g.Node {
 	switch st.Status {
 	case OwnerCardAnswered:
 		answer := st.Answer
 		if st.Phone {
 			answer += " (on your phone)"
 		}
-		return ownerAskCardAs(toolID, ask, OwnerAskAnswered, st.Answer, answer, st.AskID)
+		return ownerAskCardAs(toolID, ask, OwnerAskAnswered, st.Answer, answer, st.AskID, "", dictate)
 	case OwnerCardClosed:
-		return ownerAskCardAs(toolID, ask, OwnerAskClosed, "", st.Closed, st.AskID)
+		return ownerAskCardAs(toolID, ask, OwnerAskClosed, "", st.Closed, st.AskID, "", dictate)
 	}
-	return ownerAskCardAs(toolID, ask, OwnerAskWaiting, "", "", st.AskID)
+	return ownerAskCardAs(toolID, ask, OwnerAskWaiting, "", "", st.AskID, st.AnswerPath, dictate)
 }
 
 // ownerAskChose reports whether the owner's answer picked option label: the
@@ -294,6 +333,60 @@ func ownerAskChose(ask OwnerAsk, label, answer string) bool {
 // OwnerAskMultiSep joins a multi-select card's picks into the one message sent.
 const OwnerAskMultiSep = "; "
 
+// ownerAskWireJS is THE wiring of the chief's question cards (ownerAskForm): a
+// function expression (log, send) every page that draws the card calls on the
+// element the card is drawn into — the chief's chat (chatClientJS, #chat-log)
+// and a session view's chief strip (viewChiefScript, #mv-chief-log). It
+// catches the card's three controls: an option's tap, the form's submit (Send,
+// the picks ticked and the "Other" text), and Enter in the "Other" box (Shift+
+// Enter: a new line). The card then goes "sending" with its controls off, so a
+// second tap sends nothing, and send(card, a) delivers the answer the page's
+// way: a.text is the whole answer (the picks and the typed text joined by
+// OwnerAskMultiSep), a.picks and a.typed its parts, a.ask the stored card's
+// ask id (0 for none).
+//
+// 🔴 ONE COPY. The strip used to draw the card with none of this: an option's
+// tap did nothing and Send natively GET-submitted the action-less form, so the
+// answer was never recorded. Bound once per element (it outlives its
+// refetches); a later call only replaces send.
+var ownerAskWireJS = `function (log, send) {
+  if (!log) return;
+  log.__ownerAskSend = send;
+  if (log.__ownerAskBound) return;
+  log.__ownerAskBound = true;
+  function answer(card, picks, typed) {
+    picks = picks.map(function (p) { return String(p || '').trim(); }).filter(Boolean);
+    typed = String(typed || '').trim();
+    var text = (typed ? picks.concat([typed]) : picks).join(` + strconv.Quote(OwnerAskMultiSep) + `);
+    if (!text || !card || card.getAttribute('data-owner-ask-state') !== '` + OwnerAskWaiting + `') return;
+    card.setAttribute('data-owner-ask-state', 'sending');
+    card.querySelectorAll('button, input, textarea').forEach(function (el) { el.disabled = true; });
+    log.__ownerAskSend(card, { text: text, picks: picks, typed: typed, ask: Number(card.getAttribute('data-owner-ask-id')) || 0 });
+  }
+  log.addEventListener('click', function (e) {
+    var b = e.target && e.target.closest ? e.target.closest('[data-owner-ask-pick]') : null;
+    if (!b || !log.contains(b)) return;
+    e.preventDefault();
+    answer(b.closest('[data-owner-ask]'), [b.getAttribute('data-owner-ask-pick')], '');
+  });
+  log.addEventListener('submit', function (e) {
+    var f = e.target && e.target.closest ? e.target.closest('[data-owner-ask-form]') : null;
+    if (!f) return;
+    e.preventDefault();
+    var picks = [], other = f.querySelector('[data-owner-ask-other]');
+    f.querySelectorAll('[data-owner-ask-check]:checked').forEach(function (c) { picks.push(c.value); });
+    answer(f.closest('[data-owner-ask]'), picks, other ? other.value : '');
+  });
+  log.addEventListener('keydown', function (e) {
+    var t = e.target;
+    if (!t || !t.hasAttribute || !t.hasAttribute('data-owner-ask-other')) return;
+    if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+      e.preventDefault();
+      if (t.form && t.form.requestSubmit) t.form.requestSubmit(); else if (t.form) t.form.dispatchEvent(new Event('submit', { cancelable: true, bubbles: true }));
+    }
+  });
+}`
+
 // ownerAskForm is a waiting card's controls. A single-select card's options are
 // BUTTONS: one tap sends that option. A multi-select card's are checkboxes and
 // one Send. Both end with "Other": a box for an answer of the owner's own.
@@ -301,9 +394,14 @@ const OwnerAskMultiSep = "; "
 // 🔴 hx-boost="false" ON THE FORM IS LOAD-BEARING: the documents boost every
 // form without a verb, and htmx's submit listener sends a boosted form whatever
 // the page's own handler does (see #chat-form's note in agentChatPane). This
-// form is only ever read by agentChatScript, which sends its text through the
-// composer.
-func ownerAskForm(base string, ask OwnerAsk) g.Node {
+// form is only ever read by ownerAskWireJS: in the chief's chat it sends the
+// answer as the owner's next message, in a session view's chief strip through
+// the card's ask.
+//
+// The "Other" box carries the microphone (dictate.go) when dictate is set: ✓
+// puts the transcript in the box, ↑ puts it there and clicks THIS Send, so a
+// spoken answer is sent exactly as a typed one (agentChatScript's submit).
+func ownerAskForm(base string, ask OwnerAsk, dictate string) g.Node {
 	var picks g.Node
 	if ask.Multi {
 		boxes := make([]g.Node, 0, len(ask.Options))
@@ -330,6 +428,8 @@ func ownerAskForm(base string, ask OwnerAsk) g.Node {
 		picks = Div(g.Attr("role", "group"), g.Attr("aria-label", "Options"), Class("flex flex-col gap-2"), g.Group(buttons))
 	}
 	otherID := base + "-other"
+	sendID := base + "-send"
+	mic := dictateBoxFor(dictate, otherID, base+"-dictate", sendID, DictateSendIcon, false)
 	send := "Send"
 	if ask.Multi {
 		send = "Send answer"
@@ -346,6 +446,8 @@ func ownerAskForm(base string, ask OwnerAsk) g.Node {
 					g.Attr("data-owner-ask-other", ""),
 					g.Attr("placeholder", "Type your own answer"),
 					Class("min-h-[44px] w-full min-w-0 resize-y rounded-lg bg-s2 px-3 py-2 text-sm text-fg ring-1 ring-inset ring-line"+focusRing)),
-				Button(Type("submit"), g.Attr("data-owner-ask-send", ""), Class(composerSendClass), g.Text(send)))),
+				mic.wave, mic.mic, mic.send,
+				Button(Type("submit"), g.Attr("data-owner-ask-send", ""), Class(composerSendClass), ID(sendID), g.Text(send))),
+			mic.note),
 	)
 }

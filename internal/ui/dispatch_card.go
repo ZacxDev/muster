@@ -112,6 +112,20 @@ func (c DispatchCard) cardKey() string {
 	return strconv.FormatInt(c.AgentID, 10)
 }
 
+// hostDispatchEvent is the id a host dispatch's own events carry
+// (internal/api's agent.changed for it), before its number.
+const hostDispatchEvent = "host-dispatch-"
+
+// liveAgent is the id of the events that move this card, for the catch-up
+// (DispatchLiveAgentAttr): a host dispatch's own. "" for an agent whose card
+// could not be read, whose name is not known.
+func (c DispatchCard) liveAgent() string {
+	if c.HostDispatchID > 0 {
+		return hostDispatchEvent + strconv.FormatInt(c.HostDispatchID, 10)
+	}
+	return ""
+}
+
 // cardSrc is the card's own URL.
 func (c DispatchCard) cardSrc() string {
 	if c.HostDispatchID > 0 {
@@ -248,7 +262,7 @@ func DispatchAgentCard(c DispatchCard) g.Node {
 		)
 		// Refreshed on the app's own events (any agent's: its name is unknown
 		// until it reads), never on a timer.
-		return liveCard(c.cardKey(), c.cardSrc(), "sse:agent.changed from:body, sse:chat.reply from:body", card)
+		return liveCard(c.cardKey(), c.liveAgent(), c.cardSrc(), "sse:agent.changed from:body, sse:chat.reply from:body", card)
 	}
 	if c.HostDispatchID > 0 {
 		return hostDispatchCard(c)
@@ -308,7 +322,7 @@ func DispatchAgentCard(c DispatchCard) g.Node {
 	if c.Gone || c.Name == "" || c.AgentID <= 0 {
 		return card
 	}
-	return liveCard(c.cardKey(), c.cardSrc(), dispatchCardTrigger(c.Name), card)
+	return liveCard(c.cardKey(), c.Name, c.cardSrc(), dispatchCardTrigger(c.Name), card)
 }
 
 // hostDispatchCard draws a host dispatch's card: where it runs, its window once
@@ -348,7 +362,7 @@ func hostDispatchCard(c DispatchCard) g.Node {
 		Class("flex w-full max-w-[92%] min-w-0 flex-col self-start rounded-xl bg-bg/50 ring-1 ring-inset ring-line"),
 		Div(Class("flex min-w-0 flex-col gap-1 px-3 py-2"), head, meta, detail, note),
 		task)
-	return liveCard(c.cardKey(), c.cardSrc(), "sse:agent.changed from:body, sse:chat.reply from:body", card)
+	return liveCard(c.cardKey(), c.liveAgent(), c.cardSrc(), "sse:agent.changed from:body, sse:chat.reply from:body", card)
 }
 
 func firstNonEmpty(a, b string) string {
@@ -360,6 +374,11 @@ func firstNonEmpty(a, b string) string {
 
 // DispatchLiveAttr marks a card's refreshing wrapper (liveCard).
 const DispatchLiveAttr = "data-dispatch-live"
+
+// DispatchLiveAgentAttr is the id of the events a card is caught up on
+// (liveCatchUpJS): its agent's name, or a host dispatch's (liveAgent); absent
+// for a card that takes any agent's.
+const DispatchLiveAgentAttr = "data-dispatch-live-agent"
 
 // liveCard wraps a card in the element that REFRESHES it: on trigger it asks
 // for the card again and swaps the answer's card into itself (hx-select the
@@ -375,14 +394,18 @@ const DispatchLiveAttr = "data-dispatch-live"
 // and the LAST event's answer is the one shown (queue last). The browser case
 // "a dispatched agent" plays that race deterministically.
 //
+// It is also read again on LiveCatchUpEvent: a card drawn from before an event
+// the page has already heard (liveCatchUpJS). agent is DispatchLiveAgentAttr's.
+//
 // display: contents, so the card still lays out in #chat-log's column as if
 // the wrapper were not there.
-func liveCard(key, src, trigger string, card g.Node) g.Node {
+func liveCard(key, agent, src, trigger string, card g.Node) g.Node {
 	return Div(
 		g.Attr(DispatchLiveAttr, key),
+		g.If(agent != "", g.Attr(DispatchLiveAgentAttr, agent)),
 		Class("contents"),
 		hx("hx-get", src),
-		hx("hx-trigger", trigger),
+		hx("hx-trigger", trigger+", "+LiveCatchUpEvent),
 		hx("hx-select", "[data-dispatch-card]"),
 		hx("hx-swap", "innerHTML"),
 		hx("hx-target", "this"),
@@ -445,5 +468,6 @@ const dispatchCardGuardJS = `(function () {
   };
 })();`
 
-// DispatchCardGuard is the guard's script element (dispatchCardGuardJS).
-func DispatchCardGuard() g.Node { return Script(g.Raw(dispatchCardGuardJS)) }
+// DispatchCardGuard is the live cards' script element: the guard
+// (dispatchCardGuardJS) and the catch-up (liveCatchUpJS).
+func DispatchCardGuard() g.Node { return Script(g.Raw(dispatchCardGuardJS + "\n" + liveCatchUpJS)) }

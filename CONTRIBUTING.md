@@ -14,7 +14,9 @@ Thanks for helping. Bug reports, fixes, docs and features are all welcome.
 
 You need Go (the version in `go.mod`), Docker and, to mirror a session, tmux;
 `nix develop` gives you Go and the Docker client (see [The gates](#the-gates));
-the Docker daemon and tmux are the host's own.
+the Docker daemon and tmux are the host's own. The tests also need git, GNU tar
+and **perl**: those of a sleeping agent's files run the scripts its container
+runs, and fail without it.
 [docs/development.md](docs/development.md) runs muster from source against a
 throwaway database (`make test-db`, then `make run`) and mirrors your own tmux
 sessions into it. `make help` lists every target.
@@ -183,6 +185,14 @@ checks in `tests/`, the leak gate,
 `govulncheck` (no reachable known vulnerability), the stylesheet check, the real-tmux suites, the Nix outputs and the Helm chart. Its
 comments give each job's command, for reading a red one.
 
+The Lander moves `main` to exactly the commit its own run tested, so the run on
+`main` skips the tests when that run passed every one of them, and only
+publishes. Anything else on `main`, or a run it cannot read, is tested in full.
+
+Two more checks only report, and nothing waits on them: one looks for tests that
+cannot fail, the other, when you start it, for changes that make something slower
+([docs/testing.md](docs/testing.md#the-advisory-checks)). Read what they list.
+
 A **draft** pull request skips the slowest integration jobs (the browser suite,
 the release dry run, the image builds, the Helm chart on kind and the screenshot
 check). Marking it
@@ -268,6 +278,10 @@ Run it only when a pictured view changes, once, at low priority
 (`nice -n19 ionice -c3 make screenshots`), and never as a check: CI's `docshots`
 job is the check. Do not edit the images by hand.
 
+The drawings in `docs/img/how/` come from `scripts/gen-how-diagrams.py`, which
+reads the palette and the icons: run it after changing any of them
+(`tests/how_diagrams_test.py` is the check).
+
 ## Changing the schema
 
 Add a new numbered file in `internal/db/migrations/`. Do not edit `0001`.
@@ -339,3 +353,15 @@ template: what the change does, what you ran, and what you could not run.
 branch is behind `main`, merge `main` into it and push, so CI runs on the
 combination, before asking for a merge — a reviewer who approved another PR before yours existed proved nothing
 about the combination.
+
+**Nobody merges by hand here.** Changes reach `main` only through muster's own
+merge queue, the Lander ([docs/lander.md](docs/lander.md)), and GitHub refuses
+every other push to `main`. When a pull request's own checks are green, a
+maintainer asks for it to be landed. Two independent reviewers read it, it is
+tested on top of the newest `main` together with what else is waiting, and it
+lands by itself or comes back with the reason. The Lander does not take a pull
+request from a fork: a maintainer brings your commits into a branch here first,
+and they stay yours.
+
+Keep a change small: one that is too large for the reviewers to read
+([the limits](docs/lander.md#the-reviewers)) is sent back to be split.

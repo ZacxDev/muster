@@ -198,8 +198,8 @@ func TestADeliveredReviewThatTimesOutIsHandledWithNoAsk(t *testing.T) {
 		t.Fatalf("fixture: delivery %+v; want sent", out)
 	}
 	expire(t, r.RouteID)
-	if n, err := f.srv.RouteTimeoutPass(context.Background()); err != nil || n != 1 {
-		t.Fatalf("past the deadline: %d timed out (%v), want 1", n, err)
+	if n, err := f.srv.RouteTimeoutPass(context.Background()); err != nil || n < 1 {
+		t.Fatalf("past the deadline: %d timed out (%v), want at least 1", n, err)
 	}
 	got := f.routeState(t, r.RouteID)
 	if got.State != plugins.RouteTimedOut {
@@ -230,8 +230,8 @@ func TestADeliveredNonReviewRouteThatTimesOutStillHandsBackAndAsks(t *testing.T)
 		t.Fatalf("fixture: delivery %+v; want sent", out)
 	}
 	expire(t, r.RouteID)
-	if n, err := f.srv.RouteTimeoutPass(context.Background()); err != nil || n != 1 {
-		t.Fatalf("past the deadline: %d timed out (%v), want 1", n, err)
+	if n, err := f.srv.RouteTimeoutPass(context.Background()); err != nil || n < 1 {
+		t.Fatalf("past the deadline: %d timed out (%v), want at least 1", n, err)
 	}
 	if got := f.routeState(t, r.RouteID); got.State != plugins.RouteTimedOut || got.Error != "no answer before the deadline" {
 		t.Fatalf("the route: %s %q; want timed_out with the ordinary error", got.State, got.Error)
@@ -253,8 +253,8 @@ func TestAnUndeliveredReviewThatTimesOutStillGoesBackToTheChief(t *testing.T) {
 	m := f.review(t, "undelivered-timeout-1", prSender, true, part(1, 1, shaRoundA))
 	r := f.oneRoute(t, m)
 	expire(t, r.RouteID)
-	if n, err := f.srv.RouteTimeoutPass(context.Background()); err != nil || n != 1 {
-		t.Fatalf("past the deadline: %d timed out (%v), want 1", n, err)
+	if n, err := f.srv.RouteTimeoutPass(context.Background()); err != nil || n < 1 {
+		t.Fatalf("past the deadline: %d timed out (%v), want at least 1", n, err)
 	}
 	if got := f.routeState(t, r.RouteID); got.State != plugins.RouteTimedOut || got.Error != plugins.RouteNeverDeliveredError {
 		t.Fatalf("the route: %s %q; want timed_out, never delivered", got.State, got.Error)

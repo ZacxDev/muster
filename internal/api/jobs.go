@@ -15,6 +15,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/ZacxDev/muster/internal/agentgateway"
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/ccpool"
 	"github.com/ZacxDev/muster/internal/jobs"
@@ -1498,6 +1499,7 @@ func (s *Server) runJobTurn(ctx context.Context, a agents.Agent, sess agents.Cha
 	// Held open for the outcome watchdog while it runs (a long job is working,
 	// not silent), and judged as nothing: a job's reply is its result.
 	var reply string
+	sentAt := time.Now()
 	for retry := 0; ; retry++ {
 		var err error
 		began := s.now()
@@ -1514,6 +1516,12 @@ func (s *Server) runJobTurn(ctx context.Context, a agents.Agent, sess agents.Cha
 			_, _ = s.ext.Agents.AddChatMessage(store, agents.ChatMessage{AgentID: a.ID, SessionID: sess.ID, Role: "assistant", Content: reply})
 		}
 		o = jobs.Classify(reply, err, expired())
+		if agentgateway.Unsent(err) == agentgateway.UnsentNotReady && time.Since(sentAt) < orDuration(s.jobNotReadyWait, JobNotReadyWait) &&
+			waitOut(ctx, orDuration(s.jobNotReadyPoll, JobNotReadyPoll)) {
+			s.logger.Printf("jobs: %d: %s's session was not ready and nothing was typed; sending the job's turn again: %s", j.ID, a.Name, o.Error)
+			retry-- // not one of the rate limit's retries
+			continue
+		}
 		if !transientRateLimit(o) || retry >= JobRateLimitRetries || !s.waitJobRateLimit(ctx, retry) {
 			break
 		}
@@ -1557,6 +1565,37 @@ func (s *Server) runJobTurn(ctx context.Context, a agents.Agent, sess agents.Cha
 	return o
 }
 
+// A job's turn refused `not_ready` is sent again: the refusal is ccd's typed
+// one, given BEFORE it types anything (agentgateway.Unsent), so the job cannot
+// run twice. A session that is starting, or whose CLI ccd is restarting because
+// it never connected to muster's tools (cmd/ccd toolgate.go), is ready within
+// seconds. Every JobNotReadyPoll until JobNotReadyWait after the first send, or
+// the job's own timeout; then the job fails not_ready.
+const (
+	JobNotReadyWait = 3 * time.Minute
+	JobNotReadyPoll = 5 * time.Second
+)
+
+// orDuration is d, or def when d is not set.
+func orDuration(d, def time.Duration) time.Duration {
+	if d > 0 {
+		return d
+	}
+	return def
+}
+
+// waitOut waits d out; false when ctx ended first.
+func waitOut(ctx context.Context, d time.Duration) bool {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
 // A job's turn that fails with a TRANSIENT rate limit — rate_limited that is
 // not the account's usage limit (jobs.Outcome.AccountFailure empty: no
 // usage_limit mark, not the limit menu's 409) — is sent again on the SAME
@@ -1584,18 +1623,7 @@ func transientRateLimit(o jobs.Outcome) bool {
 // transient rate limit, and reports false when ctx (the job's timeout) ended
 // first.
 func (s *Server) waitJobRateLimit(ctx context.Context, retry int) bool {
-	wait := s.jobRateLimitBackoff
-	if wait <= 0 {
-		wait = JobRateLimitBackoff
-	}
-	t := time.NewTimer(wait << retry)
-	defer t.Stop()
-	select {
-	case <-ctx.Done():
-		return false
-	case <-t.C:
-		return true
-	}
+	return waitOut(ctx, orDuration(s.jobRateLimitBackoff, JobRateLimitBackoff)<<retry)
 }
 
 // JobModelUnconfirmedError is a model job's error when its turn's answer did

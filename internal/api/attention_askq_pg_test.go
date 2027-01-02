@@ -49,7 +49,7 @@ func TestAHeldQuestionIsOneItemLinkedToItsSessionsView(t *testing.T) {
 	}
 	// The list draws it ONCE, and its card's one link is View in session, to
 	// the session's view (where the question card is answered).
-	body := f.page(t, "/attention/items")
+	body := f.page(t, "/asks/items")
 	if strings.Count(body, `id="`+key+`"`) != 1 {
 		t.Fatalf("the view: %s", body)
 	}
@@ -114,7 +114,7 @@ func TestAHeldQuestionsCardSaysAnswerInSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body := f.page(t, "/attention/items")
+	body := f.page(t, "/asks/items")
 
 	held := attnItemLI(t, body, attentionKindQuestion)
 	if strings.Count(held, "<a ") != 1 || strings.Count(held, cue) != 1 || !strings.Contains(held, `data-asks-view-session>View in session</a>`) {
@@ -133,7 +133,7 @@ func TestAHeldQuestionsCardSaysAnswerInSession(t *testing.T) {
 		map[string]string{"Which region?": "eu-west"}); !ok {
 		t.Fatal("not resolved")
 	}
-	body = f.page(t, "/attention/items")
+	body = f.page(t, "/asks/items")
 	if waiting := attnItemLI(t, body, attentionKindSession); strings.Contains(waiting, cue) {
 		t.Fatalf("a Session waiting row says %q: %s", cue, waiting)
 	}

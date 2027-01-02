@@ -27,11 +27,17 @@ import (
 //     periodic pass over an idle fleet free;
 //  4. the per-owner and global rate caps and the concurrency bound are taken;
 //  5. the summarizer is called with the tail and the session's current title
-//     (Request.PrevTitle, which it is told to keep unless the goal changed);
-//     its answer is parsed in the one accepted shape (ParseSummary), checked
-//     and cut to TitleCapRunes (Accept), and stored with the fingerprint — or,
-//     on any failure, including an off-format or verbatim answer, the error is
-//     RECORDED beside the focus the subject already had, which stays.
+//     (Request.PrevTitle, labelled as possibly outdated); its answer is parsed
+//     in the one accepted shape (ParseSummary) and checked (Accept). The title
+//     stored is decided by the title hysteresis (HoldTitle: a new title needs
+//     two consecutive accepted summaries that differ from the stored one); the
+//     description is stored every time — or, on any failure, including an
+//     off-format or verbatim answer, the error is RECORDED beside the focus
+//     the subject already had, which stays. A title that breaks only a title
+//     rule (ErrTitleRule) on a session that HAS a title keeps that title,
+//     stores the new description, and records the rule's reason after it.
+//     One of those rules needs the OTHER sessions' names and titles
+//     (copied.go): a pass takes them from the rows it already lists.
 
 // KeyChecker is a Summarizer that can say, without being called, that it
 // cannot serve owner (ScaleDown: the owner has no OpenRouter key).
@@ -122,6 +128,16 @@ type Refresher struct {
 	// until it changes (Refresh). In memory only — after a restart a refused
 	// tail costs one more call — and pruned to each pass's candidates.
 	refused map[int64]map[Subject]string
+	// pending is, per owner, the candidate title of the subject's previous
+	// accepted summary that differed from its stored title (HoldTitle), by
+	// subject. In memory only — a restart forgets it — and pruned to each
+	// pass's candidates.
+	pending map[int64]map[Subject]string
+	// noKeyLogged is the owners whose missing OpenRouter key has been logged
+	// since boot (noteNoKey): no key is a configuration, not a failure, so it
+	// is said once per owner, not once per session per pass. Cleared when the
+	// owner's key check next passes, so a key removed later is said again.
+	noKeyLogged map[int64]bool
 	// Calls counts summarizer calls made (a test reads it).
 	Calls int
 }
@@ -178,7 +194,25 @@ func (r *Refresher) release() { <-r.sem }
 
 // Refresh refreshes sub for owner, as owner (ctx must already act as owner).
 // Whoever asks, an unchanged tail is the fingerprint skip: no summarizer call.
+// The other sessions' labels (copied.go) are read for it alone (Candidates
+// and List), and only when the summarizer is about to be called.
 func (r *Refresher) Refresh(ctx context.Context, owner int64, sub Subject) (Outcome, error) {
+	return r.refresh(ctx, owner, sub, func() (*Taken, error) {
+		cands, err := r.Sessions.Candidates(ctx)
+		if err != nil {
+			return nil, err
+		}
+		rows, err := r.Store.List(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return NewTaken(rows, cands), nil
+	})
+}
+
+// refresh is Refresh with the owner's live sessions' labels from taken, which
+// is called at most once, and only when the summarizer is about to be called.
+func (r *Refresher) refresh(ctx context.Context, owner int64, sub Subject, taken func() (*Taken, error)) (Outcome, error) {
 	// 🔴 A SUBJECT NOBODY CAN SEE GETS NO ROW. Visibility is decided before
 	// anything — even the key check — can record a failure, so a caller naming
 	// arbitrary (well-formed) ids cannot grow agent_focus.
@@ -196,6 +230,7 @@ func (r *Refresher) Refresh(ctx context.Context, owner int64, sub Subject) (Outc
 			r.record(ctx, sub, err)
 			return OutcomeFailed, err
 		}
+		r.clearNoKey(owner)
 	}
 	// Taken BEFORE the tail read: activity after this instant may be missing
 	// from the tail, so it must keep the subject a candidate.
@@ -226,6 +261,14 @@ func (r *Refresher) Refresh(ctx context.Context, owner int64, sub Subject) (Outc
 	if r.refusedFP(owner, sub) == fp {
 		return OutcomeUnchanged, nil
 	}
+	// The labels are taken before a call is reserved, so a failed read costs
+	// no part of the owner's budget.
+	t, err := taken()
+	if err != nil {
+		r.record(ctx, sub, err)
+		return OutcomeFailed, err
+	}
+	others := t.For(sub)
 	if !r.take(owner) {
 		r.record(ctx, sub, ErrCapped)
 		return OutcomeFailed, ErrCapped
@@ -233,18 +276,28 @@ func (r *Refresher) Refresh(ctx context.Context, owner int64, sub Subject) (Outc
 	if err := r.acquire(ctx); err != nil {
 		return OutcomeFailed, err
 	}
-	var prev string
+	var prev, prevDesc string
 	if has && cur.Has() {
-		prev = cur.Title
+		prev, prevDesc = cur.Title, cur.Description
 	}
 	req := Request{Tail: tail}
-	if FeedableTitle(prev) {
+	if FeedableTitleFor(prev, tail) {
 		req.PrevTitle = prev
 	}
 	sum, err := r.Summarizer.Summarize(ctx, owner, req)
 	r.release()
 	if err == nil {
-		sum, err = Accept(sum, tail, prev)
+		sum, err = AcceptAmong(sum, tail, prev, prevDesc, others)
+	}
+	// 🔴 A TITLE THAT BREAKS ONLY A TITLE RULE costs the title, not the
+	// description: a session that has a title keeps it and stores the new
+	// description, and the rule's reason is recorded AFTER that write (below),
+	// so focus_problem shows it until a later summary passes. With no title
+	// to keep there is nothing to show the description under: refused whole.
+	var titleErr error
+	if errors.Is(err, ErrTitleRule) && prev != "" {
+		titleErr, err = err, nil
+		sum.Title = prev
 	}
 	if err != nil {
 		if refusedForContent(err) {
@@ -254,6 +307,17 @@ func (r *Refresher) Refresh(ctx context.Context, owner int64, sub Subject) (Outc
 		return OutcomeFailed, err
 	}
 	r.setRefused(owner, sub, "")
+	if titleErr == nil {
+		// A stored title that is a cut-off copy of this tail is held against
+		// nothing: the passing title replaces it at once.
+		stored := prev
+		if !FeedableTitleFor(prev, tail) {
+			stored = ""
+		}
+		var next string
+		sum.Title, next = HoldTitle(stored, r.pendingTitle(owner, sub), sum.Title)
+		r.setPending(owner, sub, next)
+	}
 	cwd, named := LatestCwd(entries)
 	// The session's NAME freezes from the first focus that passes the name
 	// bar (names.go: a real turn, a nameable title) — in the same write, and
@@ -262,6 +326,9 @@ func (r *Refresher) Refresh(ctx context.Context, owner int64, sub Subject) (Outc
 		Fingerprint: fp, Nameable: Nameable(sum.Title, entries)}); err != nil {
 		r.record(ctx, sub, err)
 		return OutcomeFailed, err
+	}
+	if titleErr != nil {
+		r.record(ctx, sub, titleErr)
 	}
 	r.markChecked(owner, sub, readAt, fp)
 	return OutcomeUpdated, nil
@@ -341,8 +408,39 @@ func (r *Refresher) pruneChecked(owner int64, cands []Candidate) {
 // refusedForContent reports whether err refused an answer for what it SAID —
 // its shape, markdown, or a copy of the transcript — rather than for how the
 // call went.
+//
+// NOT ErrTitleCopied: whether a title copies another session depends on the
+// OTHER sessions, so the same tail can pass on a later pass (the blocking
+// session ended). Remembering it would leave an idle untitled session with no
+// focus until its own tail moved; it is asked again instead, within the rate
+// caps.
 func refusedForContent(err error) bool {
-	return errors.Is(err, ErrFormat) || errors.Is(err, ErrMarkdown) || errors.Is(err, ErrTranscriptText)
+	return errors.Is(err, ErrFormat) || errors.Is(err, ErrMarkdown) || errors.Is(err, ErrTranscriptText) ||
+		(errors.Is(err, ErrTitleRule) && !errors.Is(err, ErrTitleCopied))
+}
+
+// pendingTitle is owner's sub's pending candidate title (HoldTitle), "" for none.
+func (r *Refresher) pendingTitle(owner int64, sub Subject) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.pending[owner][sub]
+}
+
+// setPending records title as sub's pending candidate ("" clears it).
+func (r *Refresher) setPending(owner int64, sub Subject, title string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if title == "" {
+		delete(r.pending[owner], sub)
+		return
+	}
+	if r.pending == nil {
+		r.pending = map[int64]map[Subject]string{}
+	}
+	if r.pending[owner] == nil {
+		r.pending[owner] = map[Subject]string{}
+	}
+	r.pending[owner][sub] = title
 }
 
 // refusedFP is the tail fingerprint owner's sub last had refused for content,
@@ -370,32 +468,63 @@ func (r *Refresher) setRefused(owner int64, sub Subject, fp string) {
 	r.refused[owner][sub] = fp
 }
 
-// pruneRefused keeps owner's refused records for cands' subjects only.
+// pruneRefused keeps owner's refused records, and pending titles, for cands'
+// subjects only.
 func (r *Refresher) pruneRefused(owner int64, cands []Candidate) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	m := r.refused[owner]
-	if len(m) == 0 {
-		return
-	}
 	live := make(map[Subject]bool, len(cands))
 	for _, c := range cands {
 		live[c.Subject] = true
 	}
-	for s := range m {
-		if !live[s] {
-			delete(m, s)
+	for _, m := range []map[Subject]string{r.refused[owner], r.pending[owner]} {
+		for s := range m {
+			if !live[s] {
+				delete(m, s)
+			}
 		}
 	}
 }
 
 // record stores cause's Reason — never its text, which can carry a provider's
 // error body — and logs the full cause.
+//
+// 🔴 NOT a missing key (ErrNoKey): an owner with no OpenRouter key is a
+// deliberate configuration, and logging it here was one line per session per
+// pass (~1,000 a day on one install). The row still records ReasonNoKey (the
+// card's focus_problem); the log says it once per owner (noteNoKey), and the
+// pass line counts it as no-key.
 func (r *Refresher) record(ctx context.Context, sub Subject, cause error) {
-	r.logf("focus: %s: refresh failed: %v", sub, cause)
+	if !errors.Is(cause, ErrNoKey) {
+		r.logf("focus: %s: refresh failed: %v", sub, cause)
+	}
 	if err := r.Store.RecordError(context.WithoutCancel(ctx), sub, Reason(cause)); err != nil {
 		r.logf("focus: %s: record the failure (%v): %v", sub, cause, err)
 	}
+}
+
+// noteNoKey logs, once per owner until its key check next passes, that owner
+// has no OpenRouter key.
+func (r *Refresher) noteNoKey(owner int64) {
+	r.mu.Lock()
+	said := r.noKeyLogged[owner]
+	if !said {
+		if r.noKeyLogged == nil {
+			r.noKeyLogged = map[int64]bool{}
+		}
+		r.noKeyLogged[owner] = true
+	}
+	r.mu.Unlock()
+	if !said {
+		r.logf("focus: owner %d has no OpenRouter key: its sessions get no focus until one is added (each pass counts them as no-key; said once)", owner)
+	}
+}
+
+// clearNoKey forgets that owner's missing key was logged (its key check passed).
+func (r *Refresher) clearNoKey(owner int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.noKeyLogged, owner)
 }
 
 // PassCounts is what one pass did: counts only, never a title.
@@ -405,7 +534,10 @@ type PassCounts struct {
 	// activity); Deferred those that may have moved but were past MaxPerPass
 	// or the rate cap, left for the next pass.
 	Candidates, Skipped, Deferred int
-	Outcomes                      map[Outcome]int
+	// NoKey is those not refreshed because the owner has no OpenRouter key: a
+	// configuration, not a failure, so they are not counted as failed.
+	NoKey    int
+	Outcomes map[Outcome]int
 	// RateLimited is a pass an owner's rate cap ended early.
 	RateLimited bool
 }
@@ -414,6 +546,7 @@ func (p *PassCounts) add(o PassCounts) {
 	p.Candidates += o.Candidates
 	p.Skipped += o.Skipped
 	p.Deferred += o.Deferred
+	p.NoKey += o.NoKey
 	p.RateLimited = p.RateLimited || o.RateLimited
 	if p.Outcomes == nil {
 		p.Outcomes = map[Outcome]int{}
@@ -425,9 +558,9 @@ func (p *PassCounts) add(o PassCounts) {
 
 // String is the pass's one log line's counts.
 func (p PassCounts) String() string {
-	return fmt.Sprintf("candidates=%d skipped=%d deferred=%d updated=%d unchanged=%d empty=%d failed=%d rate-limited=%t",
+	return fmt.Sprintf("candidates=%d skipped=%d deferred=%d updated=%d unchanged=%d empty=%d failed=%d no-key=%d rate-limited=%t",
 		p.Candidates, p.Skipped, p.Deferred, p.Outcomes[OutcomeUpdated], p.Outcomes[OutcomeUnchanged], p.Outcomes[OutcomeEmpty],
-		p.Outcomes[OutcomeFailed], p.RateLimited)
+		p.Outcomes[OutcomeFailed], p.NoKey, p.RateLimited)
 }
 
 // RefreshOwner refreshes owner's subjects that may have moved since their
@@ -459,6 +592,11 @@ func (r *Refresher) refreshOwner(ctx context.Context, owner int64) (PassCounts, 
 			stored[f.Subject] = f.Fingerprint
 		}
 	}
+	// The owner's live sessions' labels, from the rows just listed: no
+	// further read. A title another refresh of the same pass stores is not in
+	// them: the next pass's list has it.
+	taken := NewTaken(have, cands)
+	loadTaken := func() (*Taken, error) { return taken, nil }
 	sort.SliceStable(cands, func(i, j int) bool { return cands[i].ActiveAt.After(cands[j].ActiveAt) })
 	pc.Candidates = len(cands)
 	n := 0
@@ -476,10 +614,15 @@ func (r *Refresher) refreshOwner(ctx context.Context, owner int64) (PassCounts, 
 			continue
 		}
 		n++
-		o, err := r.Refresh(ctx, owner, c.Subject)
+		o, err := r.refresh(ctx, owner, c.Subject, loadTaken)
 		if errors.Is(err, ErrCapped) {
 			pc.Outcomes[OutcomeFailed]++
 			pc.RateLimited = true
+			continue
+		}
+		if errors.Is(err, ErrNoKey) {
+			pc.NoKey++
+			r.noteNoKey(owner)
 			continue
 		}
 		pc.Outcomes[o]++

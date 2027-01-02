@@ -39,7 +39,9 @@ type fakeGH struct {
 	merged      []int
 	mergedSHA   []string
 	createdTags []string
-	createdRefs []string
+	// taggerEmails is each created tag's tagger email, in order.
+	taggerEmails []string
+	createdRefs  []string
 	// readied is every node id MarkReady was called with; readyErr fails it.
 	readied  []string
 	readyErr error
@@ -210,6 +212,7 @@ func (f *fakeGH) CreateTag(_ context.Context, name, msg, sha string, t Tagger) (
 	obj := "tagobj-" + name
 	f.tagObjects[obj] = TagObject{SHA: obj, Tagger: t.Name, TaggedAt: t.When, TargetSHA: sha, TargetType: "commit", Message: msg}
 	f.createdTags = append(f.createdTags, name)
+	f.taggerEmails = append(f.taggerEmails, t.Email)
 	return obj, nil
 }
 func (f *fakeGH) CreateRef(_ context.Context, ref, sha string) error {

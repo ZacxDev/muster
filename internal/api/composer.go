@@ -53,6 +53,7 @@ const (
 	noticeBadText    = "bad-text"
 	noticeFailed     = "failed"
 	noticeNotRunning = "not-running"
+	noticeWaking     = "waking"
 	noticeNoGateway  = "no-gateway"
 	// The view's chief mode (view_chief.go): no chief, or it is off.
 	noticeNoChief = "no-chief"
@@ -99,14 +100,7 @@ const (
 	noticeMultiplexer = "multiplexer"
 	noticeUnchecked   = "unchecked"
 	noticeOpenCode    = "opencode"
-	// The opencode gated send (mirror.PasteRefusalOpenCode*).
-	noticeOpenCodeOff     = "opencode-off"
-	noticeOpenCodeUnbound = "opencode-unbound"
-	noticeOpenCodeNotIdle = "opencode-not-idle"
-	noticeOpenCodeSlash   = "opencode-slash"
-	noticeOpenCodeGone    = "opencode-gone"
-	noticeOpenCodeConflict = "opencode-conflict"
-	noticeOpenCodeMoved    = "opencode-moved"
+	noticeCodex       = "codex"
 	// A queued message's Edit (send_queue_edit.go).
 	noticeEditing           = "editing"
 	noticeEdited            = "edited"
@@ -130,14 +124,16 @@ var pasteGuardNotices = map[string]string{
 	mirror.PasteRefusalMultiplexer: noticeMultiplexer,
 	mirror.PasteRefusalUnchecked:   noticeUnchecked,
 	mirror.PasteRefusalOpenCode:    noticeOpenCode,
-	// The opencode gated send's (the hub's or the host's).
-	mirror.PasteRefusalOpenCodeOff:     noticeOpenCodeOff,
-	mirror.PasteRefusalOpenCodeUnbound: noticeOpenCodeUnbound,
-	mirror.PasteRefusalOpenCodeNotIdle: noticeOpenCodeNotIdle,
-	mirror.PasteRefusalOpenCodeSlash:   noticeOpenCodeSlash,
-	mirror.PasteRefusalOpenCodeGone:    noticeOpenCodeGone,
-	mirror.PasteRefusalOpenCodeConflict: noticeOpenCodeConflict,
-	mirror.PasteRefusalOpenCodeMoved:    noticeOpenCodeMoved,
+	mirror.PasteRefusalCodex:       noticeCodex,
+}
+
+// Each refusal of a gated send (the hub's or the host's) is its own notice
+// code, in the words of its kind (mirror.GatedRefusalTexts).
+func init() {
+	for kind, text := range mirror.GatedRefusalTexts {
+		pasteGuardNotices[kind] = kind
+		composerNotices[kind] = composerNoticeText{text, false}
+	}
 }
 
 // claudeGuardNotices is the notice for each kind of Claude prompt guard
@@ -156,69 +152,66 @@ const ComposerNoticeAgain = "You were signed in again on the way, so that messag
 // message.
 const AgentNotRunningNotice = "This agent is not running, so it cannot be sent a message. Start it first."
 
-// composerNotices is each code's text, and whether it is good news.
-var composerNotices = map[string]struct {
+type composerNoticeText struct {
 	text string
 	ok   bool
-}{
-	noticeSent:              {"Sent.", true},
-	noticeEmpty:             {ui.MirrorComposeEmpty, false},
-	noticeAgain:             {ComposerNoticeAgain, false},
-	noticeOffline:           {notSent(mirror.ErrHostOffline, ""), false},
-	noticeGone:              {notSent(mirror.ErrSessionGone, ""), false},
-	noticeWindowGone:        {notSent(mirror.ErrWindowGone, ""), false},
-	noticeReadOnly:          {notSent(mirror.ErrInteractiveRefused, ""), false},
-	noticeNotClaude:         {notSent(mirror.ErrNotClaude, ""), false},
-	noticeUpgrade:           {notSent(mirror.ErrPanePasteUnsupported, ""), false},
-	noticeBadText:           {"Not sent: a message is plain text (newlines and tabs only), up to 16 KiB.", false},
-	noticeFailed:            {"Not sent: the message could not be delivered.", false},
-	noticeNotRunning:        {AgentNotRunningNotice, false},
-	noticeNoChief:           {"Not sent: " + ViewChiefNoChief + ".", false},
-	noticeNoGateway:         {"Not sent: this server has no agent gateway to deliver a message through.", false},
-	noticeQueued:            {"Queued: it is sent when the session has been idle for a while, even if you close this page.", true},
-	noticeQueueOff:          {"Not queued: muster cannot tell when this Claude Code session is idle, so it cannot queue for it. Send it now, or upgrade muster-mirror.", false},
-	noticeQueueFull:         {"Not queued: " + strings.TrimPrefix(sendqueue.ErrFull.Error(), "sendqueue: ") + ".", false},
-	noticeCancelled:         {"Cancelled: that queued message will not be sent.", true},
-	noticeNotCancelled:      {"Not cancelled: that message is already being sent, or has been.", false},
-	noticeNotYours:          {SendQueueNotYours, false},
-	noticeCancelledAnswered: {SendQueueCancelledAnsweredText(""), false},
-	noticeNotRetried:        {"Not queued again: only a message that failed can be retried, and only once.", false},
-	noticeRoutedNotRetried:  {"Not queued again: your chief routed that message, and a failed route goes back to the chief rather than being retried here.", false},
-	noticeDeleted:           {"Deleted.", true},
-	noticeNotDeleted:        {SendQueueNotDeleted, false},
-	noticeNotQueuedNow:      {SendQueueNotQueuedNow, false},
-	noticeSendingAnother:    {SendQueueSendingAnother, false},
-	noticeWaitingNow:        {SendQueueWaitingNow, false},
-	noticeClaudeWaiting:     {mirror.ClaudeWaitingText, false},
-	noticeClaudeBox:         {mirror.ClaudeBoxText, false},
-	noticeClaudePasted:      {"Pasted, not submitted: the text is in Claude Code's input box, and Enter was not pressed, because a dialog opened. Check the terminal.", false},
-	noticeSendNowFailed:     {"Not sent: the message could not be delivered. Its row in the queue says why.", false},
+}
+
+// composerNotices is each code's text, and whether it is good news.
+var composerNotices = map[string]composerNoticeText{
+	noticeSent:               {"Sent.", true},
+	noticeEmpty:              {ui.MirrorComposeEmpty, false},
+	noticeAgain:              {ComposerNoticeAgain, false},
+	noticeOffline:            {notSent(mirror.ErrHostOffline, ""), false},
+	noticeGone:               {notSent(mirror.ErrSessionGone, ""), false},
+	noticeWindowGone:         {notSent(mirror.ErrWindowGone, ""), false},
+	noticeReadOnly:           {notSent(mirror.ErrInteractiveRefused, ""), false},
+	noticeNotClaude:          {notSent(mirror.ErrNotClaude, ""), false},
+	noticeUpgrade:            {notSent(mirror.ErrPanePasteUnsupported, ""), false},
+	noticeBadText:            {"Not sent: a message is plain text (newlines and tabs only), up to 16 KiB.", false},
+	noticeFailed:             {"Not sent: the message could not be delivered.", false},
+	noticeNotRunning:         {AgentNotRunningNotice, false},
+	noticeWaking:             {AgentWakingNotice, true},
+	noticeNoChief:            {"Not sent: " + ViewChiefNoChief + ".", false},
+	noticeNoGateway:          {"Not sent: this server has no agent gateway to deliver a message through.", false},
+	noticeQueued:             {"Queued: it is sent when the session has been idle for a while, even if you close this page.", true},
+	noticeQueueOff:           {"Not queued: muster cannot tell when this Claude Code session is idle, so it cannot queue for it. Send it now, or upgrade muster-mirror.", false},
+	noticeQueueFull:          {"Not queued: " + strings.TrimPrefix(sendqueue.ErrFull.Error(), "sendqueue: ") + ".", false},
+	noticeCancelled:          {"Cancelled: that queued message will not be sent.", true},
+	noticeNotCancelled:       {"Not cancelled: that message is already being sent, or has been.", false},
+	noticeNotYours:           {SendQueueNotYours, false},
+	noticeCancelledAnswered:  {SendQueueCancelledAnsweredText(""), false},
+	noticeNotRetried:         {"Not queued again: only a message that failed can be retried, and only once.", false},
+	noticeRoutedNotRetried:   {"Not queued again: your chief routed that message, and a failed route goes back to the chief rather than being retried here.", false},
+	noticeDeleted:            {"Deleted.", true},
+	noticeNotDeleted:         {SendQueueNotDeleted, false},
+	noticeNotQueuedNow:       {SendQueueNotQueuedNow, false},
+	noticeSendingAnother:     {SendQueueSendingAnother, false},
+	noticeWaitingNow:         {SendQueueWaitingNow, false},
+	noticeClaudeWaiting:      {mirror.ClaudeWaitingText, false},
+	noticeClaudeBox:          {mirror.ClaudeBoxText, false},
+	noticeClaudePasted:       {"Pasted, not submitted: the text is in Claude Code's input box, and Enter was not pressed, because a dialog opened. Check the terminal.", false},
+	noticeSendNowFailed:      {"Not sent: the message could not be delivered. Its row in the queue says why.", false},
 	noticeSendNowStillQueued: {SendQueueCallInviteWait, false},
 	noticeUnconfirmed:        {MirrorSendUnconfirmed, false},
 	noticeUnconfirmedRepeat:  {MirrorSendUnconfirmedRepeat, false},
 	noticeSendNowUnconfirmed: {"May have been sent: check the conversation before sending again. Its row in the queue says more.", false},
 	noticeSendNowPasted:      {"Pasted, not submitted: the text is in the agent's input box, and Enter was not pressed. Check the terminal. Its row in the queue says more.", false},
-	noticeMultiplexer:       {mirror.PasteRefusedMultiplexerText, false},
-	noticeUnchecked:         {mirror.PasteRefusedUncheckedText, false},
-	noticeOpenCode:          {mirror.PasteRefusedOpenCodeText, false},
-	noticeOpenCodeOff:       {mirror.PasteRefusedOpenCodeOffText, false},
-	noticeOpenCodeUnbound:   {mirror.PasteRefusedOpenCodeUnboundText, false},
-	noticeOpenCodeNotIdle:   {"Not sent: opencode is not idle right now (working, or waiting for you). Queue it instead.", false},
-	noticeOpenCodeSlash:     {mirror.PasteRefusedOpenCodeSlashText, false},
-	noticeOpenCodeGone:      {mirror.PasteRefusedOpenCodeGoneText, false},
-	noticeOpenCodeConflict:  {mirror.PasteRefusedOpenCodeConflictText, false},
-	noticeOpenCodeMoved:     {mirror.PasteRefusedOpenCodeMovedText, false},
-	noticeEditing:           {SendQueueEditingText, true},
-	noticeEdited:            {SendQueueEditedText, true},
-	noticeEditCancelled:     {SendQueueEditCancelledText, true},
-	noticeEditLapsed:        {SendQueueEditLapsed, false},
-	noticeEditTooLate:       {SendQueueEditTooLate, false},
-	noticeEditTooLateSent:   {SendQueueEditTooLateSent, false},
-	noticeNotEditable:       {SendQueueNotEditable, false},
-	noticeEditSending:       {SendQueueEditSending, false},
-	noticeRoutedNotEditable: {SendQueueRoutedNotEditable, false},
-	noticeHeldNow:           {SendQueueHeldNow, false},
-	noticeEditedAnswered:    {SendQueueEditedAnsweredText(""), false},
+	noticeMultiplexer:        {mirror.PasteRefusedMultiplexerText, false},
+	noticeUnchecked:          {mirror.PasteRefusedUncheckedText, false},
+	noticeOpenCode:           {mirror.PasteRefusedOpenCodeText, false},
+	noticeCodex:              {mirror.PasteRefusedCodexText, false},
+	noticeEditing:            {SendQueueEditingText, true},
+	noticeEdited:             {SendQueueEditedText, true},
+	noticeEditCancelled:      {SendQueueEditCancelledText, true},
+	noticeEditLapsed:         {SendQueueEditLapsed, false},
+	noticeEditTooLate:        {SendQueueEditTooLate, false},
+	noticeEditTooLateSent:    {SendQueueEditTooLateSent, false},
+	noticeNotEditable:        {SendQueueNotEditable, false},
+	noticeEditSending:        {SendQueueEditSending, false},
+	noticeRoutedNotEditable:  {SendQueueRoutedNotEditable, false},
+	noticeHeldNow:            {SendQueueHeldNow, false},
+	noticeEditedAnswered:     {SendQueueEditedAnsweredText(""), false},
 }
 
 // SendQueueEditedAnsweredText is what a Save of a queued message that had
@@ -281,6 +274,21 @@ func noticeText(code, host string) string {
 func unprefixed(err error) string {
 	msg := strings.TrimPrefix(err.Error(), "mirror: ")
 	return strings.ToUpper(msg[:1]) + msg[1:] + "."
+}
+
+// withComposerTools is c with what every enabled message box carries: a
+// fresh nonce (one message, one delivery: ui.ComposerView.Nonce), the
+// microphone where this server has dictation and the paperclip where it has
+// attachments — or, where it has neither, their muted controls linking to
+// the Features page. 🔴 ONE RULE, ONE PLACE: the Terminal views, the
+// mirrored Terminal view and an officer's chat all take theirs from here, so
+// a message box cannot quietly lack the microphone the others have.
+func (s *Server) withComposerTools(c ui.ComposerView) ui.ComposerView {
+	c.Nonce = newSendNonce()
+	c.Dictate, c.DictateOff = s.dictatePath(), s.dictateOff()
+	c.Upload = s.uploadPath()
+	c.UploadOff = c.Upload == ""
+	return c
 }
 
 // composerNotice is the notice a page was redirected to with: its text and

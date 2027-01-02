@@ -237,7 +237,17 @@ func (f *jobsFixture) notices(t *testing.T, job, host string) []attention.Ask {
 // pass for any extra one, and answers them all.
 func (f *jobsFixture) noticesSettled(t *testing.T, job, host string, n int) []attention.Ask {
 	t.Helper()
-	jobsEventually(t, strconv.Itoa(n)+" item(s) for job "+job, func() bool { return len(f.notices(t, job, host)) >= n })
+	jobsEventually(t, strconv.Itoa(n)+" item(s) for job "+job, func() bool {
+		// An item is filed first and recorded on its run just after: until
+		// then its buttons answer 404 and a success does not withdraw it.
+		recorded := 0
+		for _, a := range f.notices(t, job, host) {
+			if _, err := f.srv.hostJobs.RunByNotice(f.ownerCtx(), a.ID); err == nil {
+				recorded++
+			}
+		}
+		return recorded >= n
+	})
 	time.Sleep(150 * time.Millisecond)
 	return f.notices(t, job, host)
 }
@@ -446,7 +456,7 @@ func TestBlockOutputIsValidatedAndAnInvalidOneFailsTheRun(t *testing.T) {
 	if len(ns) != 1 {
 		t.Fatalf("%d Attention items for one invalid run; want exactly 1", len(ns))
 	}
-	want := "It ran, but what it produced is not a valid page, so the page was not changed: block 2 (marquee): unknown block type \"marquee\" (want markdown, callout, stats, sections, session, fleet, officers, question, choice, form, upload, approval, html, gallery, review or chat).\n\n" +
+	want := "It ran, but what it produced is not a valid page, so the page was not changed: block 2 (marquee): unknown block type \"marquee\" (want markdown, callout, stats, sections, session, fleet, officers, page, question, choice, form, upload, approval, html, gallery, review or chat).\n\n" +
 		"What it is: Block report\nComputer: " + f.host + "\nHow it started: On its schedule\nHow long it ran: <d>\nLast worked: 24 hours ago\n" +
 		"This is: the first failure after 1 good run\nNext run: in 24 hours\n\nDetails: it printed no error output."
 	if normDuration(ns[0].Question) != want || ns[0].Kind != attention.KindNotice || ns[0].Status != attention.Open {

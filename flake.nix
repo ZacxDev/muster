@@ -142,6 +142,12 @@
           # and the CLI compiles `internal/agentspec` through `internal/api` (see
           # the `.sh` note above).
           || rel == "internal/agentspec/autosave.sh"
+          # 🔴 THREE FILES, NOT A SUFFIX: `internal/podstate/keep.go` embeds them
+          # (what a sleeping agent's files are kept and put back with), and the
+          # CLI compiles `internal/podstate` through `internal/api`.
+          || rel == "internal/podstate/common.pl"
+          || rel == "internal/podstate/keep.pl"
+          || rel == "internal/podstate/restore.pl"
           # 🔴 ONE FILE, NOT A SUFFIX: `cmd/muster/doctor.go` embeds the spoken
           # sample `muster doctor` sends through /transcribe. Without this row
           # `nix build .#muster-cli` dies with `pattern doctor_sample.wav: no
@@ -224,7 +230,7 @@
       # here with the value nix printed for the first fetch that actually
       # succeeded, and the `nix` CI job added with this change is what will
       # contradict it next time.
-      goVendorHash = "sha256-Ya66AJV5ASiPq80wpipw3BoRan4hfk2eGQrva7PnpUg=";
+      goVendorHash = "sha256-MUgmt4l4FziEFt0/reRMBYX8q1ywrXthP3ScVJe7yOs=";
 
       # goCheckPhase builds a check phase for one of this flake's Go
       # derivations. `testPaths` is the package pattern `go test` is given.
@@ -496,7 +502,7 @@
         # tree_test.go, and `internal/taskstatus`) and the host role's (what
         # the muster-mirror package checked before the one binary): the
         # untagged tests only — the real-tmux suite (`-tags tmuxit`) runs in
-        # CI's ccd-tmux job, and the nix sandbox has no tmux. git is a CHECK
+        # CI's tmux job, and the nix sandbox has no tmux. git is a CHECK
         # input only: the -agent-spawn tests build throwaway repositories
         # (with their own identity and no global config); at run time spawning
         # uses the host's own git, like tmux. tmux itself is the host's own;

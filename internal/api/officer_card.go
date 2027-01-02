@@ -160,7 +160,12 @@ func officerCardSummary(r approvalRequest, origin handoffCard, fromHandoff bool)
 	if title == "" {
 		title, _, _ = strings.Cut(strings.TrimSpace(r.task.Body), "\n")
 	}
+	// The target by its one name (dispatchTargetLabel), and the model beside
+	// it as a field of its own: the gateway's name says no model.
 	where := dispatchTargetLabel(r.target)
+	if m := dispatchModelName(r.model); m != "" {
+		where += ", " + m
+	}
 	if t, ok := parseHostTarget(r.target); ok && t.Host != "" {
 		where = t.Host + ", " + spawnRuntimeLabel(t.Runtime)
 	}

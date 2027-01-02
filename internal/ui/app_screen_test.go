@@ -24,7 +24,7 @@ func TestAnAppScreenIsAPhoneScreen(t *testing.T) {
 		`id="app-main" class="min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain"`,
 		`pb-[calc(1.25rem+env(safe-area-inset-bottom))]`,
 		`pt-[env(safe-area-inset-top)]`,
-		`href="/attention" aria-label="Back to Asks" id="app-back"`,
+		`href="/asks" aria-label="Back to Asks" id="app-back"`,
 		`>worker-7 is asking</h1>`,
 	} {
 		if !strings.Contains(page, want) {

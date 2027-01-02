@@ -266,10 +266,14 @@ var restoreJS = `
           if (s.src.readyState === 1 && st && st.beat && Date.now() - st.lastAt > limit) restartStream(s);
         });
       }
+      // parts is the live participants — and the window's list is cut to
+      // them, so pages left in place (nav_inplace.go) do not pile up in it.
       function parts() {
-        return (window.` + RestoreParticipantsVar + ` || []).filter(function (p) {
+        var live = (window.` + RestoreParticipantsVar + ` || []).filter(function (p) {
           try { return !p.alive || p.alive(); } catch (e) { return false; }
         });
+        window.` + RestoreParticipantsVar + ` = live;
+        return live;
       }
       // renewNonces gives every message box on the page a NEW send nonce.
       //

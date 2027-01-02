@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -11,13 +13,23 @@ import (
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/fence"
 	"github.com/ZacxDev/muster/internal/focus"
+	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/prroute"
 )
 
 // ---------------------------------------------------------------------------
-// THE CHIEF ROUTES A TASK OR A MESSAGE BY AN EXACT IDENTIFIER, NEVER BY WORDS.
+// THE CHIEF ROUTES A MESSAGE BY AN EXACT IDENTIFIER, NEVER BY WORDS — AND A
+// TASK BY ONE FIRST.
+//
+// 🔴 THERE IS ONE WAY ROUND THIS RULE, AND ONLY WHERE THE ITEM NAMES NOBODY: a
+// task whose event the chief was handed, or a message of a plugin whose owner
+// switched it on and whose turn listed sessions, that names no pull request and
+// that no single exact target places, may go to a session the chief JUDGES to be on that work
+// (task_judged_route.go, whose banner says why and what bounds it). Everything
+// below is unchanged for every other message, for an item naming a pull
+// request, and for one with one exact target.
 //
 // route_to_session used to take whichever session the chief named, and the
 // chief named one by reading focus titles and the session hint: topic words.
@@ -35,8 +47,17 @@ import (
 //     it, or CREATED it and claiming it now (task_sessions; fleet_list's
 //     linked_tasks), and that have not RELEASED a claim on it
 //     (taskLinkOwns). A session that only read the task is not linked for this.
-//   - ONLY WHEN NONE OF THOSE NAMES A LIVE SESSION, AND THE ITEM NAMES NO PULL
-//     REQUEST IN ANY SHAPE ("#N", "PR N", "pull/N", … : namesPullRequest): a
+//     And a session that TOOK the task when the chief judged it to be its work
+//     (sessionsThatTook, task_judged_route.go): it answered, and has not handed
+//     it back since;
+//   - ONLY WHEN NONE OF THOSE NAMES A LIVE SESSION, AND THE ITEM MENTIONS NO
+//     PULL REQUEST (namesPullRequest, route_exact_repo.go's rule: a
+//     "<owner>/<repo>#N" or its URL; PR, PRs, MR, MRs or pull as a word, a CJK
+//     character counting as a word's side ("的PR9917"); pull or merge request
+//     however joined ("pull_request", "PullRequest") or in CJK words
+//     ("プルリク", "合并请求", "풀 리퀘스트"); "pr"/"mr" glued to a
+//     number, "GH-N", "pulls/N"; a '#' or '!' before a digit — full-width
+//     ASCII read as ASCII, digits and spaces by Unicode): a
 //     repository the item names STRUCTURALLY — an "<owner>/<name>"
 //     token or a github.com/<owner>/<name> URL in its text, or a task's own
 //     repo field — that one of the owner's online sessions is on: its
@@ -82,6 +103,9 @@ const (
 	unresolvedNotSurfaced = "muster could not put it in front of your owner: tell your owner, naming it."
 	// unresolvedSettled: a settled message, for which no ask is raised.
 	unresolvedSettled = "nothing was raised: the message is already settled, so it needs nothing more; nothing more to do."
+	// unresolvedYours: a message whose session the chief may judge. Fitting no
+	// session is then an ordinary outcome, and no reason to ask the owner.
+	unresolvedYours = "nothing was raised with your owner: " + messageUnplaced + "."
 )
 
 // arcTagPrefix begins a task tag naming a cairn arc.
@@ -122,10 +146,7 @@ func (x *exactTargets) add(subject, by string) {
 // the owner's online mirrored sessions an exact identifier names (see the
 // banner), pull-request matches first. ctx acts as the owner.
 func (s *Server) exactRouteTargets(ctx context.Context, it routedItem) exactTargets {
-	text := it.msg.Subject + "\n" + it.msg.Body
-	if it.isTask() {
-		text = it.task.Title + "\n" + it.task.Body
-	}
+	text := it.itemText()
 	q := exactQuery{mentions: prroute.Mentions(text), branches: prroute.BranchCandidates(text), repos: textRepos(text),
 		namesPR: namesPullRequest(text)}
 	if it.isTask() {
@@ -144,10 +165,23 @@ type exactQuery struct {
 	branches []string
 	task     *notes.Note
 	repos    []string
-	// namesPR: the item names a pull request in any shape
-	// (namesPullRequest), which rules the repository fallback out.
+	// namesPR: the item's text mentions a pull request by namesPullRequest's
+	// rule (route_exact_repo.go's banner: its words, CJK-, full-width- and
+	// Unicode-aware, "GH-N", "pulls/N", '#'/'!' before a digit, or a
+	// "<owner>/<repo>#N"), which rules the repository fallback out.
 	namesPR bool
 	limit   int
+	// all lists every session of the owner's, not only those a message can be
+	// routed to now (mirrorRouteEntries): fleet_find's read, never a route's.
+	all bool
+}
+
+// exactEntries is the online mirrored windows q may match, by session key.
+func (s *Server) exactEntries(ctx context.Context, q exactQuery) []mirror.SessionView {
+	if q.all {
+		return s.mirrorFocusEntries(ctx)
+	}
+	return s.mirrorRouteEntries(ctx)
 }
 
 // exactSessionTargets is THE exact lookup of the owner's online mirrored
@@ -162,7 +196,7 @@ type exactQuery struct {
 func (s *Server) exactSessionTargets(ctx context.Context, q exactQuery) exactTargets {
 	x := s.exactIDTargets(ctx, q)
 	if !x.failed && len(x.targets) == 0 && len(q.mentions) == 0 && !q.namesPR && len(q.repos) > 0 {
-		s.addRepoTargets(ctx, q.repos, &x)
+		s.addRepoTargets(ctx, q, &x)
 	}
 	return x
 }
@@ -175,7 +209,7 @@ func (s *Server) exactIDTargets(ctx context.Context, q exactQuery) exactTargets 
 	if limit <= 0 {
 		limit = plugins.MaxHintSessions
 	}
-	hints, err := s.prHintsRead(ctx, q.mentions, q.branches, limit)
+	hints, err := s.prHintsRead(ctx, s.exactEntries(ctx, q), q.mentions, q.branches, limit)
 	x.failedPRs = err != nil
 	for _, h := range hints {
 		for _, pr := range h.PRs {
@@ -200,9 +234,17 @@ func (s *Server) exactIDTargets(ctx context.Context, q exactQuery) exactTargets 
 		x.failed = true
 		return x
 	}
+	var took map[string]string
+	if routesOn(s.ext) {
+		if took, err = s.sessionsThatTook(ctx, task.ID); err != nil {
+			s.logger.Printf("routes: task %d: the sessions that took it: %v", task.ID, err)
+			x.failed = true
+			return x
+		}
+	}
 	online := map[string]bool{}
-	for _, e := range s.mirrorClaudeEntries(ctx) {
-		online[e.ClaudeSession] = true
+	for _, e := range s.exactEntries(ctx, q) {
+		online[e.SessionKey()] = true
 	}
 	n := task
 	n.Sessions = links
@@ -215,6 +257,11 @@ func (s *Server) exactIDTargets(ctx context.Context, q exactQuery) exactTargets 
 	for _, l := range links {
 		if online[l.SessionID] && taskLinkOwns(l, claimed[l.SessionID]) {
 			x.add(focus.MirrorSubject(l.SessionID).String(), "linked task #"+strconv.FormatInt(task.ID, 10)+" ("+l.Role+")")
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(took)) {
+		if online[key] {
+			x.add(focus.MirrorSubject(key).String(), "it took task #"+strconv.FormatInt(task.ID, 10)+" when the chief sent it (route "+took[key]+")")
 		}
 	}
 	return x
@@ -247,8 +294,8 @@ func (s *Server) exactIDTargets(ctx context.Context, q exactQuery) exactTargets 
 // trace once its name is cleared: its link reads like one that never claimed,
 // and a worked one still owns the task.
 func taskLinkOwns(l notes.SessionLink, claimedNow bool) bool {
-	completed := l.ClaimedAt == nil && l.ClaimedBy != ""
-	if !claimedNow && (l.UpstreamReleasedRev != "" || (l.ClaimHost != "" && !completed)) {
+	completed := linkCompleted(l)
+	if taskLinkDropped(l, claimedNow) {
 		return false
 	}
 	switch l.Role {
@@ -258,6 +305,16 @@ func taskLinkOwns(l notes.SessionLink, claimedNow bool) bool {
 		return claimedNow || completed
 	}
 	return false
+}
+
+// linkCompleted reports whether l's session ended its claim by completing the
+// task (taskLinkOwns).
+func linkCompleted(l notes.SessionLink) bool { return l.ClaimedAt == nil && l.ClaimedBy != "" }
+
+// taskLinkDropped reports whether l's session claimed its task and let the
+// claim go without completing it (taskLinkOwns says what records it).
+func taskLinkDropped(l notes.SessionLink, claimedNow bool) bool {
+	return !claimedNow && (l.UpstreamReleasedRev != "" || (l.ClaimHost != "" && !linkCompleted(l)))
 }
 
 // exactRouteSubject is the session a chief's route of task or message it goes
@@ -303,6 +360,22 @@ func (s *Server) exactRouteSubject(ctx context.Context, chief agents.Agent, it r
 	return focus.Subject{}, toolJSON(out)
 }
 
+// itemText is the words of a task or message: what an exact identifier is read from.
+func (it routedItem) itemText() string {
+	if it.isTask() {
+		return it.task.Title + "\n" + it.task.Body
+	}
+	return it.msg.Subject + "\n" + it.msg.Body
+}
+
+// name is it, for a log line.
+func (it routedItem) name() string {
+	if it.isTask() {
+		return "task " + strconv.FormatInt(it.task.ID, 10)
+	}
+	return "message " + strconv.FormatInt(it.msg.ID, 10)
+}
+
 // routeItemNoun is what it is, for a sentence.
 func routeItemNoun(it routedItem) string {
 	if it.isTask() {
@@ -338,7 +411,8 @@ func unresolvedRouteWhy(x exactTargets) string {
 // on (the unrouted-message sweep) — except a message that needs no answer
 // (messageNeedsNoAnswer: its plugin marked it a status message), which is
 // recorded as a notice filed closed and settled (noteMessage): nothing is left
-// open.
+// open; and except one whose session the chief may judge (chiefJudgedTurn),
+// which raises nothing and stays the chief's (unresolvedYours).
 //
 // It returns the refusal's last sentence, which says what is TRUE now:
 // unresolvedSurfaced only when a card or ask about the item is open to the
@@ -373,6 +447,8 @@ func (s *Server) surfaceUnresolvedRoute(ctx context.Context, chief agents.Agent,
 	var err error
 	if messageNeedsNoAnswer(it.msg) {
 		err = s.noteMessage(octx, it.msg, notedRouteWhere(why))
+	} else if on, jerr := s.chiefJudgedTurn(octx, it.msg); jerr == nil && on {
+		return unresolvedYours
 	} else {
 		question, headline := s.unresolvedRouteQuestion(octx, it.msg, why)
 		err = s.raiseMessageAsk(octx, it.msg, question, headline)

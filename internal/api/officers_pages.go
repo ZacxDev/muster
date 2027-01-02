@@ -21,6 +21,7 @@ import (
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
+	"github.com/ZacxDev/muster/internal/openaiprice"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -42,6 +43,7 @@ import (
 //	POST /officers/{officer}/schedules/{name}/delete
 //	POST /officers/{officer}/refusals/{item}/refile|drop   a refusal waiting on its owner (officer_needs_you.go)
 //	POST /officers/{officer}/daily-limit                   its daily spending limit (officer_daily_limit.go)
+//	POST /officers/{officer}/model                         its model, restarted on it (officer_model.go)
 //	GET  /officers/{officer}/chat-log                      its Chat tab's log, live (officer_chat_tab.go)
 //	POST /officers/{officer}/chat                          chat with it (officer_operator_chat.go)
 //	POST /officers/{officer}/chat/cards/{card}/approve|reject   a confirm card it asked for in the chat
@@ -88,8 +90,14 @@ func (s *Server) registerOfficerPages(mux Mux) {
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/raise-cap", s.requireOperatorWrite(s.handleOfficerRaiseCap))
 	// Its daily spending limit, set on the page (officer_daily_limit.go).
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/daily-limit", s.requireOperatorWrite(s.handleOfficerDailyLimit))
+	// Its model, changed on the page and redeployed (officer_model.go).
+	mux.HandleFunc("POST "+officersPagePath+"/{officer}/model", s.requireOperatorWrite(s.handleOfficerModel))
 	// Its Instructions section's Save and Save and refresh (officer_page_charter.go).
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/charter", s.requireOperatorWrite(s.handleOfficerCharter))
+	// A proposed change to its instructions, and its revert (officer_instructions.go).
+	mux.HandleFunc("POST "+officersPagePath+"/{officer}/instructions/apply", s.requireOperatorWrite(s.handleOfficerInstructionsApply))
+	mux.HandleFunc("POST "+officersPagePath+"/{officer}/instructions/decline", s.requireOperatorWrite(s.handleOfficerInstructionsDecline))
+	mux.HandleFunc("POST "+officersPagePath+"/{officer}/instructions/revert", s.requireOperatorWrite(s.handleOfficerInstructionsRevert))
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/delete", s.requireOperatorWrite(s.handleOfficerDeletePage))
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/schedules", s.requireOperatorWrite(s.handleOfficerSchedulePage))
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/schedules/{name}/delete", s.requireOperatorWrite(s.handleOfficerScheduleDeletePage))
@@ -98,6 +106,8 @@ func (s *Server) registerOfficerPages(mux Mux) {
 	// Chat with it, and its confirm cards (officer_operator_chat.go).
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/chat", s.requireOperatorWrite(s.handleOfficerChat))
 	mux.HandleFunc("GET "+officersPagePath+"/{officer}/chat-log", s.requireSession(s.handleOfficerChatLog))
+	mux.HandleFunc("GET "+officersPagePath+"/{officer}/chat-questions", s.requireSession(s.handleOfficerChatQuestions))
+	mux.HandleFunc("POST "+officersPagePath+"/{officer}/chat/read", s.requireOperatorWrite(s.handleOfficerChatRead))
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/chat/cards/{card}/approve", s.requireOperatorWrite(s.handleOfficerChatCardApprove))
 	mux.HandleFunc("POST "+officersPagePath+"/{officer}/chat/cards/{card}/reject", s.requireOperatorWrite(s.handleOfficerChatCardReject))
 }
@@ -326,7 +336,7 @@ func whereItRuns(v declaredOfficerView) string {
 		return "in a pod"
 	case officers.RuntimeHost:
 		if host != "" {
-			return "on " + host + " (a Claude Code window)"
+			return "on " + host + " (a " + hostRuntimeName(mirror.SpawnRuntimeOr(v.AgentCLI)) + " window)"
 		}
 		return "on a host"
 	case officers.RuntimeAuto, "":
@@ -349,14 +359,21 @@ func plainWhere(v declaredOfficerView) string {
 	if on == "" {
 		on, host = v.Runtime, v.Host
 	}
+	as := ""
+	if cli := mirror.SpawnRuntimeOr(v.AgentCLI); cli != mirror.SpawnRuntimeClaude {
+		as = ", with " + hostRuntimeName(cli)
+	}
 	switch on {
 	case officers.RuntimePod:
-		return plainWherePod
+		if as != "" {
+			as += ", billed by use"
+		}
+		return plainWherePod + as
 	case officers.RuntimeHost:
 		if host != "" {
-			return "on " + host
+			return "on " + host + as
 		}
-		return "on one of your machines"
+		return "on one of your machines" + as
 	}
 	if v.ManagedBy == managedByDef {
 		return "nowhere yet"
@@ -399,7 +416,7 @@ func officerHeadSheet(v declaredOfficerView) ui.InfoSheet {
 	if !v.Running && v.Reason != "" {
 		code += " · not running: " + v.Reason
 	}
-	return ui.InfoSheet{ID: "officer-head-info", Label: "Technical details of this officer", Heading: "Details",
+	return ui.InfoSheet{ID: "officer-head-info", Label: "Details of this officer", Heading: "Details",
 		Lead: "What muster records for this officer:", Code: code, Inline: true}
 }
 
@@ -504,31 +521,71 @@ func (s *Server) handleOfficersPage(w http.ResponseWriter, r *http.Request) {
 		}
 		teamLists = append(teamLists, teamList{officerScope{Owner: t, Team: true, Name: names[t], Manage: manage}, list})
 	}
-	// What waits on the person, and what is new, for every officer listed:
-	// the drafts and asks read once (readNeeds), the "new" counts in one
+	// What waits on the person, what is new and whether each is stuck, for
+	// every officer listed: THE sidebar's reads and rule
+	// (readOfficerStateInputs, officerStateOf), and the "new" counts in one
 	// query (UnreadCounts).
-	rd := s.readNeeds(ctx)
-	open := rd.asks
 	owners := []int64{p.UserID}
 	for _, tl := range teamLists {
 		owners = append(owners, tl.sc.Owner)
 	}
-	unread, err := s.officerStore.UnreadCounts(ctx, owners, s.officerNow())
+	now := s.officerNow()
+	unread, err := s.officerStore.UnreadCounts(ctx, owners, now)
 	if err != nil {
 		s.logger.Printf("officers: the list's new counts: %v (drawn without them)", err)
 	}
+	in, _ := s.readOfficerStateInputs(ctx, s.officerStore, owners, func(map[builtin.OfficerRef]officers.DailyCap) []int64 { return owners }, now, nil)
+	open := in.needs.asks
 	extra := map[builtin.OfficerRef]listExtra{}
-	var links []needsLink
+	// What each builtin officer last did, and whether it works now: ONE read
+	// for every row (LatestActivity), never a read per officer. A failed read
+	// leaves every row's last run unknown (listLastHTML says so), never "Has
+	// not run yet."
+	var refs []builtin.OfficerRef
+	addRefs := func(owner int64, list []declaredOfficerView) {
+		for _, v := range list {
+			if v.Backend == officers.BackendBuiltin {
+				refs = append(refs, builtin.OfficerRef{Owner: owner, Officer: v.ID})
+			}
+		}
+	}
+	addRefs(p.UserID, mine)
+	for _, tl := range teamLists {
+		addRefs(tl.sc.Owner, tl.list)
+	}
+	latest, err := s.officerStore.LatestActivity(ctx, refs)
+	latestKnown := err == nil
+	if err != nil {
+		s.logger.Printf("officers: the list's last runs: %v (drawn as unknown)", err)
+	}
 	collect := func(sc officerScope, list []declaredOfficerView) {
 		for _, v := range list {
 			ref := builtin.OfficerRef{Owner: sc.Owner, Officer: v.ID}
-			n := s.officerNeedsOf(ctx, rd, sc.Owner, v.ID, v.Backend == officers.BackendBuiltin).count()
-			extra[ref] = listExtra{needs: n, unread: unread[ref]}
-			name := ui.OfficerPlainName(v.Name, v.ID)
-			if sc.Team {
-				name += " (" + sc.Name + ")"
+			var o *officers.Officer
+			if ro, runs := s.runningOfficer(sc.Owner, v.ID); runs && v.Running {
+				o = &ro
 			}
-			links = append(links, needsLink{name: name, href: officerHref(sc, v.ID, ""), n: n})
+			builtinBackend := v.Backend == officers.BackendBuiltin
+			st := officerStateOf(in, ref, o, builtinBackend, now)
+			x := listExtra{needs: st.needsYou, needsKnown: st.needsKnown, unread: unread[ref], stuckFor: st.stuckFor}
+			if builtinBackend {
+				x.open, x.openKnown = s.openItemCount(ctx, sc.Owner, v.ID)
+				x.last, x.working, x.lastKnown = listLastRun(latest[ref], latestKnown)
+			}
+			if x.needsKnown && x.needs > 0 {
+				// What needs the viewer, named: its refusals are read only
+				// when no draft or ask comes first (they are drawn last).
+				var refusals []builtin.Refusal
+				if len(officerDraftsOf(in.needs, sc.Owner, v.ID)) == 0 && len(raisedByOfficer(in.needs.asks, sc.Owner, v.ID)) == 0 && builtinBackend {
+					list, err := s.officerStore.RefusalsAwaitingOwner(ctx, sc.Owner, v.ID, now.Add(-builtin.RefusalWindow))
+					if err != nil {
+						s.logger.Printf("officers: read %s's refusals for the list: %v", v.ID, err)
+					}
+					refusals = list
+				}
+				x.need = firstNeedOf(in.needs, sc, v.ID, refusals)
+			}
+			extra[ref] = x
 		}
 	}
 	collect(officerScope{Owner: p.UserID, Manage: true}, mine)
@@ -538,9 +595,6 @@ func (s *Server) handleOfficersPage(w http.ResponseWriter, r *http.Request) {
 	var b strings.Builder
 	if n, ok := officerListNotices[r.URL.Query().Get("notice")]; ok {
 		b.WriteString(`<p role="status" class="rounded-lg bg-s2 px-3 py-2 text-sm text-fg" id="officer-notice">` + html.EscapeString(n) + `</p>`)
-	}
-	if len(links) > 0 {
-		b.WriteString(needsSummaryHTML(links))
 	}
 	b.WriteString(`<section class="` + adminCard + `" id="officers-mine"><div class="flex flex-wrap items-center gap-2"><h1 class="flex-1 text-base font-semibold text-fg">Officers</h1>
 <a href="` + officersPagePath + `/new" id="officer-new" class="` + adminButton + ` inline-flex items-center">New officer</a></div>`)
@@ -578,7 +632,12 @@ func (s *Server) handleOfficersPage(w http.ResponseWriter, r *http.Request) {
 	}
 	b.WriteString(emptyTeamsHTML(empty))
 	b.WriteString(s.runtimeAvailability(ctx, p.UserID, "officers-runtimes"))
-	s.writeNavDocument(w, r, http.StatusOK, "Officers", ui.NavOfficers, false, navCards(b.String(), ""))
+	// 🔴 THE OFFICER PAGE'S LAYOUT (navAgentColumn, as renderOfficerDetail):
+	// the list is as wide as an officer's page, its sections stacked across
+	// the column — never the card grid (navCards), which held a lone card at
+	// a card's width (operator walkthrough: "not using the full width").
+	s.writeNavDocument(w, r, http.StatusOK, "Officers", ui.NavOfficers, false, `<div class="flex min-w-0 flex-col gap-4">`+b.String()+`</div>`,
+		navAgentColumn)
 }
 
 // emptyTeamsHTML is the one card for the teams with no officers yet (only a
@@ -608,65 +667,104 @@ var officerListNotices = map[string]string{
 	"deleted": "Deleted, with its queue and schedules; its instances are being stopped.",
 }
 
-// listExtra is what the list adds to an officer's row: how many decisions
-// wait on the viewer, and how many of its "What it did" entries are new.
+// listExtra is what the list adds to an officer's row: how many things need
+// the viewer and the first of them (firstNeedOf; nil when none or not
+// named), how many of its "What it did" entries are new, how long it has been
+// stuck (officerStuckFor; 0 when it is not), its open items (when openKnown)
+// and, when lastKnown, what it last did (nil for none) and whether it works
+// now (listLastRun).
 type listExtra struct {
 	needs, unread int
+	needsKnown    bool
+	need          *listNeed
+	stuckFor      time.Duration
+	open          int
+	openKnown     bool
+	last          *lastRun
+	working       bool
+	lastKnown     bool
 }
 
-// officerList is the officers in list, each one row: name, where it runs, its
-// status, what is open on it, what waits on the viewer and what is new.
+// openItemCount is how many of owner's officer id's items are still its to
+// work (liveItem), and whether they were read.
+func (s *Server) openItemCount(ctx context.Context, owner int64, id string) (int, bool) {
+	items, err := s.officerItems(ctx, owner, id, 100)
+	if err != nil {
+		return 0, false
+	}
+	n := 0
+	for _, it := range items {
+		if liveItem(it.Status) {
+			n++
+		}
+	}
+	return n, true
+}
+
+// officerList is the officers in list, each one substantial row (not a card):
+// its name and status, where it runs when that is a machine of yours, what
+// it last did, what needs the viewer (the first thing, linked straight to
+// it), and what is open on it or new. The whole row opens the officer: the
+// name's link is stretched over it, and the row's own links (the needs-you
+// one, the ⓘ) sit above that.
 func (s *Server) officerList(ctx context.Context, sc officerScope, list []declaredOfficerView, open []attention.Ask, extra map[builtin.OfficerRef]listExtra) string {
 	var b strings.Builder
+	now := s.officerNow()
 	b.WriteString(`<ul class="flex flex-col divide-y divide-line" data-officer-list>`)
 	for _, v := range list {
 		status := officerStatus(v)
 		// An officer with no name by its id in words, never the id (F047).
 		name := ui.OfficerPlainName(v.Name, v.ID)
-		openItems := 0
-		if v.Backend == officers.BackendBuiltin {
-			if items, err := s.officerItems(ctx, sc.Owner, v.ID, 100); err == nil {
-				for _, it := range items {
-					if liveItem(it.Status) {
-						openItems++
-					}
-				}
-			}
-		}
-		asks := len(raisedByOfficer(open, sc.Owner, v.ID))
-		b.WriteString(`<li class="flex flex-col gap-1 py-3" data-officer="` + html.EscapeString(v.ID) + `" data-managed-by="` + v.ManagedBy + `">
-<div class="flex flex-wrap items-center gap-2"><a class="min-w-0 flex-1 truncate text-sm font-semibold text-fg underline-offset-2 hover:underline" href="` + officerHref(sc, v.ID, "") + `">` +
-			html.EscapeString(name) + `</a>` + statusChip(status))
+		builtinBackend := v.Backend == officers.BackendBuiltin
+		x := extra[builtin.OfficerRef{Owner: sc.Owner, Officer: v.ID}]
+		page := officerHref(sc, v.ID, "")
+		// A read-only officer is marked for the page's own checks only: "Set
+		// in settings" / "Built-in" said nothing a person can act on here,
+		// and its ⓘ says where it is declared (officerHeadSheet).
+		readOnly := ""
 		if v.ReadOnly {
-			b.WriteString(`<span class="text-xs text-muted" data-read-only>` + readOnlyBadge(v) + `</span>`)
+			readOnly = ` data-read-only="` + html.EscapeString(v.ManagedBy) + `"`
 		}
+		b.WriteString(`<li class="relative flex flex-col gap-1 py-3" data-officer="` + html.EscapeString(v.ID) + `" data-managed-by="` + v.ManagedBy + `"` + readOnly + `>
+<div class="flex flex-wrap items-center gap-2"><a class="min-w-0 flex-1 truncate text-base font-semibold text-fg underline-offset-2 hover:underline after:absolute after:inset-0 after:content-['']" href="` + page + `" data-officer-open>` +
+			html.EscapeString(name) + `</a>` + statusChip(status))
 		sheet := officerHeadSheet(v)
 		sheet.ID = "officer-row-" + strconv.FormatInt(sc.Owner, 10) + "-" + strings.NewReplacer(":", "-").Replace(v.ID) + "-info"
+		info := `<span class="relative z-10 inline-flex">` + ui.InfoSheetHTML(sheet) + `</span>`
 		// "runs on muster's own servers" is not drawn: it is where most
 		// officers run, and the same line on every row said nothing. The row's
 		// ⓘ still says where it runs; a machine's name stays in the top layer.
 		if where := plainWhere(v); where == plainWherePod {
-			b.WriteString(ui.InfoSheetHTML(sheet) + `</div>`)
+			b.WriteString(info + `</div>`)
 		} else {
 			b.WriteString(`</div><div class="flex items-center gap-1"><span class="min-w-0 flex-1 text-xs text-fg2" data-officer-where>runs ` + html.EscapeString(where) + `</span>` +
-				ui.InfoSheetHTML(sheet) + `</div>`)
+				info + `</div>`)
 		}
-		// 🔴 NO "LAST PASS" HERE (round 0's D2): the wake loop's memory of its
-		// last pass is per replica and forgotten by a restart, so it is not
-		// drawn until a shared record of passes exists.
+		// What it last did: How it runs' Last run, finished items only (a
+		// shared record, unlike the wake loop's per-replica last pass).
+		b.WriteString(listLastHTML(x, builtinBackend, now))
+		// What needs the viewer, by what it is (its asks among them, never a
+		// count of their own), linked straight to the first.
+		b.WriteString(listNeedsHTML(x, page))
+		// Stuck says it INSTEAD of the open count (the sidebar's row says
+		// the same); no open items, nothing said.
 		var facts []string
-		if v.Backend == officers.BackendBuiltin {
-			facts = append(facts, plural(openItems, "open item"))
-		}
-		facts = append(facts, plural(asks, "ask"))
-		x := extra[builtin.OfficerRef{Owner: sc.Owner, Officer: v.ID}]
-		if x.needs > 0 {
-			facts = append(facts, strconv.Itoa(x.needs)+" waiting on you")
+		switch {
+		case x.stuckFor > 0:
+			facts = append(facts, ui.OfficerStuckWords(x.stuckFor))
+		case builtinBackend && x.openKnown && x.open > 0:
+			facts = append(facts, plural(x.open, "open item"))
 		}
 		if w := unreadWords(x.unread); w != "" {
 			facts = append(facts, w)
 		}
-		b.WriteString(`<span class="text-xs text-fg2" data-officer-facts>` + html.EscapeString(strings.Join(facts, " · ")) + `</span>`)
+		stuckAttr := ""
+		if x.stuckFor > 0 {
+			stuckAttr = ` data-officer-stuck="` + strconv.Itoa(int(x.stuckFor/time.Hour)) + `"`
+		}
+		if len(facts) > 0 {
+			b.WriteString(`<span class="text-xs text-fg2" data-officer-facts` + stuckAttr + `>` + html.EscapeString(strings.Join(facts, " · ")) + `</span>`)
+		}
 		if !v.Running && v.Reason != "" {
 			b.WriteString(`<span class="text-xs text-st-error-fg" data-officer-reason>Not running: ` + html.EscapeString(plainNotRunning(v)) + `</span>`)
 		}
@@ -681,7 +779,7 @@ func (s *Server) officerList(ctx context.Context, sc officerScope, list []declar
 // (runtimeOptionsFor: the agent plane, the mirror hub, each host's readiness,
 // what auto picks), never guessed.
 func (s *Server) runtimeAvailability(ctx context.Context, owner int64, id string) string {
-	return runtimeAvailabilityHTML(id, s.runtimeOptionsFor(ctx, owner, ""), authz.IsAdmin(ctx))
+	return runtimeAvailabilityHTML(id, s.runtimeOptionsFor(ctx, owner, "", ""), authz.IsAdmin(ctx))
 }
 
 // runtimeAvailabilityHTML is runtimeAvailability's section for opts, as
@@ -724,16 +822,6 @@ func runtimeAvailabilityHTML(id string, opts runtimeOptions, admin bool) string 
 	return b.String()
 }
 
-// readOnlyBadge is a read-only officer's badge: "Built-in" for a def in the
-// built-in store that nothing declares, "Set in settings" for one declared in
-// the server's own settings (MUSTER_OFFICERS) — never "read-only".
-func readOnlyBadge(v declaredOfficerView) string {
-	if v.ManagedBy == officers.ManagedByEnv {
-		return "Set in settings"
-	}
-	return "Built-in"
-}
-
 // OfficerNoComputers is what "Where officers can run here" says with no
 // computer connected (F052).
 const OfficerNoComputers = "No computers connected yet."
@@ -749,6 +837,10 @@ func hostReasonWords(reason string) string {
 		return "can't find Claude Code"
 	case strings.Contains(reason, "not logged in"):
 		return "needs Claude Code signed in"
+	case strings.HasPrefix(reason, "it does not run Codex"):
+		return "can't run Codex officers"
+	case strings.HasSuffix(reason, "is not signed in there"):
+		return "needs Codex signed in"
 	case strings.HasPrefix(reason, "repo "):
 		return "can't open that repository"
 	}
@@ -780,6 +872,8 @@ type formValues struct {
 	Charter  string
 	Runtime  string // auto, pod or host
 	Host     string
+	// AgentCLI is what it runs as; "" when the form drew no choice.
+	AgentCLI string
 	Repo     string
 	// Wake is "schedule" or "manual" ("" until chosen); Preset a named cron or
 	// "custom", Cron the custom expression.
@@ -819,12 +913,27 @@ const editModelShownField = "model_shown"
 // picker offers (agents.ClaudeCodeModels: aliases, so a model release needs
 // no muster release) — and the officer's stored model when it is none of
 // those (a full id set through the API), so a save never drops it.
-func officerModelChoices(stored string) []string {
+//
+// codex: it runs in Codex on muster's servers, so they are OpenAI's (Officer.CodexModel).
+func officerModelChoices(stored string, codex bool) []string {
+	if codex {
+		out := []string{}
+		for _, m := range openaiprice.Models {
+			out = append(out, m.ID)
+		}
+		return out
+	}
 	out := append([]string{""}, agents.ClaudeCodeModels...)
 	if stored != "" && !slices.Contains(out, stored) {
 		out = append(out, stored)
 	}
 	return out
+}
+
+// keptOnCodex reports whether the officer the form edits runs in Codex on muster's servers
+// as it is stored, which is what its form's models were drawn for.
+func keptOnCodex(f formValues) bool {
+	return f.Kept != nil && officers.ContainerCodexModel(f.Kept.Runtime, f.Kept.AgentCLI, "") != ""
 }
 
 // schedulePresets are the wizard's named schedules (cron, UTC). Their words
@@ -855,6 +964,7 @@ func presetCron(key string) string {
 var officerCaps = []struct{ Key, Label string }{
 	{builtin.CapOutboundDrafts, "Draft posts and replies for your approval (outbound drafts through a bound plugin)"},
 	{builtin.CapContacts, "Keep a record of the people it hears from (contacts)"},
+	{builtin.CapHostFullContext, "On a host, start it with my machine's whole Claude Code setup: every MCP server I configured and my CLAUDE.md files (otherwise its only MCP server is muster's, which most officers need)"},
 	{builtin.CapSessionMinder, "Mind my stopped sessions: muster queues each one as an item for it, and my chief stops nudging me while it is switched on and running (needs session state; my stop notifications still arrive)"},
 }
 
@@ -894,7 +1004,7 @@ func splitList(v string) []string {
 // readForm is r's officer form.
 func readForm(r *http.Request) formValues {
 	f := formValues{Template: r.FormValue("template"), Name: strings.TrimSpace(r.FormValue("name")), ID: strings.TrimSpace(r.FormValue("id")),
-		Charter: r.FormValue("charter"), Runtime: r.FormValue("runtime"), Host: r.FormValue("host"), Repo: strings.TrimSpace(r.FormValue("repo")),
+		Charter: r.FormValue("charter"), Runtime: r.FormValue("runtime"), Host: r.FormValue("host"), AgentCLI: r.FormValue(agentCLIField), Repo: strings.TrimSpace(r.FormValue("repo")),
 		Wake: r.FormValue("wake"), Preset: r.FormValue("schedule_preset"), Cron: strings.TrimSpace(r.FormValue("cron")),
 		Caps: r.Form["cap"], Connectors: r.FormValue("connectors"), ReadRepos: r.FormValue("read_repos"), Mode: r.FormValue("mode"),
 		ModeWas: r.FormValue(editModeWasField), Model: strings.TrimSpace(r.FormValue("model")), ModelShown: r.FormValue(editModelShownField) == "1",
@@ -906,6 +1016,9 @@ func readForm(r *http.Request) formValues {
 	}
 	return f
 }
+
+// agentCLIField is the form's "It runs".
+const agentCLIField = "agent_cli"
 
 // policyWith is base (a type's policy, nil for none) with its capabilities
 // set to caps (only the ones the form offers), every other key kept.
@@ -1013,7 +1126,12 @@ func declaredInOf(f formValues, edit bool) (declaredIn, fieldErrs) {
 		mode = "shadow" // 🔴 Start in Shadow: the default, and what anything else means
 	}
 	paused := f.Paused
-	in := declaredIn{ID: id, Name: f.Name, Charter: f.Charter, Runtime: runtime, Host: host, Repo: f.Repo,
+	// A form that drew no choice of what it runs as keeps the stored.
+	cli := f.AgentCLI
+	if cli == "" && f.Kept != nil {
+		cli = f.Kept.AgentCLI
+	}
+	in := declaredIn{ID: id, Name: f.Name, Charter: f.Charter, Runtime: runtime, Host: host, AgentCLI: cli, Repo: f.Repo,
 		Connectors: splitList(f.Connectors), ReadRepos: splitList(f.ReadRepos), Mode: &mode, Paused: &paused, EscalateTo: f.Escalate}
 	if k := f.Kept; k != nil {
 		in.MaxInstances, in.Model = k.MaxInstances, k.Model
@@ -1035,7 +1153,7 @@ func declaredInOf(f formValues, edit bool) (declaredIn, fieldErrs) {
 		switch {
 		case runtime == officers.RuntimeHost:
 			in.Model = ""
-		case !slices.Contains(officerModelChoices(stored), f.Model):
+		case !slices.Contains(officerModelChoices(stored, keptOnCodex(f)), f.Model):
 			errs["model"] = "Choose one of the models offered."
 		default:
 			in.Model = f.Model
@@ -1434,7 +1552,7 @@ func (s *Server) renderOfficerForm(w http.ResponseWriter, r *http.Request, code 
 		}
 		b.WriteString(`<label class="flex items-start gap-2"><input type="checkbox" name="cap" value="` + c.Key + `"` + checkedIf(on) + ` class="mt-1"><span class="text-sm text-fg">` + esc(c.Label) + `</span></label>`)
 		if c.Key == builtin.CapSessionMinder {
-			b.WriteString(`<p class="pl-6 text-xs text-fg2" data-minder-note>Only one session minder is used per owner, and it has no effect on a team's officers.</p>`)
+			b.WriteString(`<p class="` + ui.CapabilityNoteClass + `" data-minder-note>Only one session minder is used per owner, and it has no effect on a team's officers.</p>`)
 		}
 	}
 	b.WriteString(fieldErrNode(errs, "cap"))
@@ -1538,7 +1656,7 @@ func (s *Server) runtimeChoices(fp formPage) string {
 	// to another machine or to auto.
 	stored := runtime == officers.RuntimeHost && f.Host != "" && !slices.ContainsFunc(opts.Hosts, func(h hostOption) bool { return h.Host == f.Host })
 	hostOff := ""
-	hostWhy := "A Claude Code window on one of your connected computers."
+	hostWhy := "A window on one of your connected computers."
 	switch {
 	case stored:
 		hostWhy = f.Host + " is not connected to this server now; it stays on it."
@@ -1585,8 +1703,41 @@ func (s *Server) runtimeChoices(fp formPage) string {
 		}
 		b.WriteString(`</div>`)
 	}
-	b.WriteString(fieldErrNode(fp.errs, "runtime") + fieldErrNode(fp.errs, "host"))
+	b.WriteString(agentCLIChoice(fp) + fieldErrNode(fp.errs, "runtime") + fieldErrNode(fp.errs, "host"))
 	return b.String()
+}
+
+// agentCLIChoice is what the officer runs as, drawn when a machine of the owner's, or
+// muster's own servers, offer more than Claude Code, or it runs as something else already.
+func agentCLIChoice(fp formPage) string {
+	picked := mirror.SpawnRuntimeOr(fp.f.AgentCLI)
+	offered := map[string]bool{mirror.SpawnRuntimeClaude: true, picked: slices.Contains(mirror.StandingRuntimes(mirror.SpawnKindOfficer), picked)}
+	for _, h := range fp.opts.Hosts {
+		for _, cli := range h.AgentCLIs {
+			offered[cli] = true
+		}
+	}
+	why := "A machine needs it installed and signed in."
+	if fp.opts.PodCodex {
+		offered[mirror.SpawnRuntimeCodex] = true
+		why = "On muster's own servers, Codex is billed by use to this server's OpenAI key, not to a ChatGPT plan, and runs there only when you choose them above. " +
+			"One of your machines needs it installed and signed in."
+	}
+	var opts strings.Builder
+	n := 0
+	for _, cli := range mirror.StandingRuntimes(mirror.SpawnKindOfficer) {
+		if offered[cli] {
+			n++
+			opts.WriteString(`<option value="` + cli + `"` + map[bool]string{true: " selected", false: ""}[cli == picked] + `>` + html.EscapeString(hostRuntimeName(cli)) + `</option>`)
+		}
+	}
+	if n < 2 && fp.errs[agentCLIField] == "" {
+		return ""
+	}
+	return `<div class="pl-5 flex flex-col gap-1"><label for="officer-agent-cli" class="text-xs text-fg2">It runs</label><select id="officer-agent-cli" name="` + agentCLIField +
+		`" class="w-full min-w-0 ` + adminInput + `"` + describedBy(fp.errs, agentCLIField) + `>` + opts.String() + `</select>` +
+		`<p class="text-xs text-fg2" id="officer-agent-cli-why">` + html.EscapeString(why) + ` A change counts from its next start.</p>` +
+		fieldErrNode(fp.errs, agentCLIField) + `</div>`
 }
 
 // wizardScript steps the wizard: one fieldset at a time, Next checks the
@@ -1682,12 +1833,21 @@ func (s *Server) formPageFor(ctx context.Context, sc officerScope, f formValues,
 	if errs == nil {
 		errs = fieldErrs{}
 	}
-	fp := formPage{sc: sc, f: f, errs: errs, top: top, edit: edit, id: id, opts: s.runtimeOptionsFor(ctx, sc.Owner, ""),
+	fp := formPage{sc: sc, f: f, errs: errs, top: top, edit: edit, id: id, opts: s.runtimeOptionsFor(ctx, sc.Owner, formCLI(f.AgentCLI), ""),
 		people: s.escalationChoices(ctx, sc, f.Escalate)}
 	if !edit {
 		fp.scopes = s.managedScopes(ctx)
 	}
 	return fp
+}
+
+// formCLI is a form's agent_cli when it is one an officer can run as, else "": the
+// machines are then read for Claude Code, and the declaration's check says what is wrong.
+func formCLI(cli string) string {
+	if slices.Contains(mirror.StandingRuntimes(mirror.SpawnKindOfficer), cli) {
+		return cli
+	}
+	return ""
 }
 
 // wizardRefreshField is the wizard's "redraw for this owner" submission: the
@@ -1811,7 +1971,7 @@ func joinQuery(sc officerScope, q string) string {
 // 🔴 An error reading its type is answered, never drawn as an empty charter
 // and policy: a save of that form would write them as `{}` (round 0's 🟢).
 func (s *Server) declaredFormOf(ctx context.Context, owner int64, row builtin.DeclaredRow) (formValues, error) {
-	f := formValues{Name: row.TypeName, Runtime: row.Fields.Runtime, Host: row.Fields.Host, Repo: row.Fields.Repo,
+	f := formValues{Name: row.TypeName, Runtime: row.Fields.Runtime, Host: row.Fields.Host, AgentCLI: row.Fields.AgentCLI, Repo: row.Fields.Repo,
 		Connectors: strings.Join(row.Fields.Connectors, ", "), ReadRepos: strings.Join(row.Fields.ReadRepos, ", "),
 		Escalate: row.EscalateTo, Mode: row.Mode, ModeWas: row.Mode, Paused: !row.Enabled, Kept: &row.Fields, Model: row.Fields.Model}
 	t, err := s.officerStore.GetType(ctx, owner, row.TypeKey)
@@ -2242,7 +2402,13 @@ func officerPageNotice(code string) (string, bool) {
 	if n, ok := charterNotices[code]; ok {
 		return n, true
 	}
+	if n, ok := instructionsNotices[code]; ok {
+		return n, true
+	}
 	if n, ok := dailyLimitNotices[code]; ok {
+		return n, true
+	}
+	if n, ok := modelNotices[code]; ok {
 		return n, true
 	}
 	if n, ok := composerNotices[code]; ok && strings.HasPrefix(code, "ask-") {
@@ -2280,7 +2446,6 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 	// THE HEAD CARD: who, how it is, what it does, its instructions (a
 	// preview that opens the editor) and what it uses — one card.
 	b.WriteString(`<section class="` + adminCard + ` ` + ui.OfficerSpanClass + `" id="officer-head" data-officer="` + esc(v.ID) + `" data-managed-by="` + v.ManagedBy + `">
-<p class="text-xs"><a href="` + officersPagePath + `" class="text-fg2 underline-offset-2 hover:underline">← Officers</a></p>
 <div class="flex flex-wrap items-center gap-2"><h1 class="min-w-0 flex-1 break-words text-base font-semibold text-fg">` + esc(name) + `</h1>` + statusChip(status) +
 		ui.InfoSheetHTML(officerHeadSheet(v)) + `</div>
 `)
@@ -2297,9 +2462,12 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 		b.WriteString(`<p class="text-sm text-st-error-fg" id="officer-reason">Not running: ` + esc(plainNotRunning(v)) + `</p>`)
 	}
 	b.WriteString(officerUsesHTML(sc, v))
+	// Change model (officer_model.go): what it runs, chosen here and
+	// redeployed — for whoever may change its daily limit too.
+	b.WriteString(officerModelEditHTML(ctx, sc, v))
 	switch v.ManagedBy {
 	case officers.ManagedByEnv:
-		b.WriteString(`<p class="text-sm text-fg2" id="officer-read-only">Its setup comes from this server's own settings, so it is changed there, not here. Its decisions, Run now and Pause still work here.</p>`)
+		b.WriteString(`<p class="text-sm text-fg2" id="officer-read-only">` + envReadOnlyWords(v) + `</p>`)
 	case managedByDef:
 		b.WriteString(`<p class="text-sm text-fg2" id="officer-read-only">It has instructions but nowhere to run yet, so muster does not start it.</p>`)
 	}
@@ -2308,7 +2476,7 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 	// setup wizard's host step (officerFormPage, hostRiskLine) — and Shadow
 	// stays a setting of the API, the edit form and MUSTER_OFFICERS
 	// (POST /officers/{id}/mode still answers). Run now and Pause / Resume
-	// are the Needs-you section's run controls (officerRunHTML).
+	// are the Budget card's run controls (officerRunHTML).
 	if writable {
 		b.WriteString(`<div class="flex flex-wrap gap-2" id="officer-actions">` +
 			`<a href="` + officerHref(sc, v.ID, "/edit") + `" class="` + adminQuiet + ` inline-flex items-center" id="officer-edit">Edit settings</a></div>`)
@@ -2321,10 +2489,26 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 	b.WriteString(s.officerCharterHTML(ctx, sc, v, charter, charterOK))
 	b.WriteString(`</section>`)
 
-	// Needs you (officer_needs_you.go), then its page, then How it runs.
+	// Budget and Needs you (officer_needs_you.go), then its page, then How
+	// it runs.
 	controllable := sc.Manage && builtinBackend && (v.ManagedBy == officers.ManagedByDB || v.ManagedBy == officers.ManagedByEnv)
-	needs := s.officerNeedsOf(ctx, s.readNeeds(ctx), sc.Owner, v.ID, builtinBackend)
-	b.WriteString(s.needsYouHTML(ctx, sc, v, needs, s.officerRunHTML(ctx, sc, v, controllable), controllable))
+	rd := s.readNeeds(ctx)
+	needs := s.officerNeedsOf(ctx, rd, sc.Owner, v.ID, builtinBackend)
+	// Its state by THE sidebar's and list's reads and rule (officerStateOf),
+	// over the needs read just made: the count Needs you says is theirs.
+	pst, held := s.officerPageState(ctx, sc, v, rd)
+	if pst.needsKnown {
+		needs.counted = &pst.needsYou
+	}
+	// The Budget card (its spend and run controls, where the old Needs-you
+	// card drew them first) — never under a "Needs you" heading; then Needs
+	// you, only when something does.
+	b.WriteString(officerBudgetHTML(s.officerRunHTML(ctx, sc, v, controllable)))
+	b.WriteString(s.needsYouHTML(ctx, sc, v, needs, controllable))
+	if builtinBackend {
+		// What waits for it (a stuck officer shows what is stuck).
+		b.WriteString(s.officerWaitingHTML(ctx, sc, v))
+	}
 	if len(needs.drafts) > 0 || len(needs.asks) > 0 {
 		// The mics of what Needs you draws — a draft's reason box, an ask's
 		// answer box — once, after them (ui/dictate.go).
@@ -2335,55 +2519,25 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 	// the one page it publishes (officer_page.go) — nothing when it has
 	// published none.
 	b.WriteString(s.officerPageHTML(ctx, sc, v))
+	b.WriteString(s.officerProgressHTML(ctx, sc, v)) // Progress (officer_progress.go)
 	chatOn := s.officerChatAvailable(sc, v) && s.officerRT != nil
 	if builtinBackend {
 		// How it runs (officer_how_it_runs.go) says the chat wakes it too.
-		b.WriteString(s.howItRunsHTML(ctx, sc, v, writable, chatOn, postedScheduleForm(r)))
+		b.WriteString(s.howItRunsHTML(ctx, sc, v, writable, chatOn, postedScheduleForm(r), held))
 	}
 	// The instances.
 	b.WriteString(s.officerInstances(ctx, sc, v))
 
-	// The raw queue: what the Activity tab says in words, in the store's own
-	// terms — behind a closed Technical details, never in the top layer.
-	b.WriteString(`<details class="` + adminCard + `" id="officer-technical"><summary class="cursor-pointer text-base font-semibold text-fg">Technical details</summary>`)
-	if builtinBackend {
-		items, err := s.officerItems(ctx, sc.Owner, v.ID, 50)
-		b.WriteString(`<section class="flex flex-col gap-3" id="officer-queue"><h2 class="text-sm font-semibold text-fg">Queue</h2>`)
-		switch {
-		case err != nil:
-			s.logger.Printf("officers: read %s's items: %v", v.ID, err)
-			b.WriteString(`<p class="text-sm text-fg2">Its queue could not be read just now.</p>`)
-		case len(items) == 0:
-			b.WriteString(`<p class="text-sm text-fg2" id="officer-queue-empty">Nothing yet. Run now puts an item here; so does each schedule fire.</p>`)
-		default:
-			b.WriteString(`<ul class="flex flex-col divide-y divide-line">`)
-			for _, it := range items {
-				line := "#" + strconv.FormatInt(it.ID, 10) + " " + it.Kind + " · " + it.SubjectKey
-				detail := it.Status
-				if it.ClaimedBy != "" && it.Status == officers.StatusClaimed {
-					detail += " by " + it.ClaimedBy
-				}
-				if it.Outcome != "" {
-					detail += " · " + it.Outcome
-				}
-				detail += " · " + fmtTime(it.UpdatedAt)
-				b.WriteString(`<li class="flex flex-col py-2" data-item="` + strconv.FormatInt(it.ID, 10) + `" data-item-status="` + esc(it.Status) + `"><span class="break-words text-sm text-fg">` + esc(line) + `</span><span class="text-xs text-fg2">` + esc(detail) + `</span>`)
-				if it.Summary != "" {
-					b.WriteString(`<span class="break-words text-xs text-fg2">` + esc(truncateRunes(it.Summary, 240)) + `</span>`)
-				}
-				b.WriteString(`</li>`)
-			}
-			b.WriteString(`</ul>`)
-		}
-		b.WriteString(`</section>`)
-	} else {
-		b.WriteString(`<section class="flex flex-col gap-3" id="officer-queue"><h2 class="text-sm font-semibold text-fg">Queue</h2><p class="text-sm text-fg2">Its queue is in its HQ.</p></section>`)
-	}
+	// 🔴 NO "TECHNICAL DETAILS" (operator decision). It held the raw queue
+	// — each item's id, kind, subject, status, holder and outcome — which
+	// the Activity tab says in words (each item's ids behind its ⓘ) and
+	// GET /api/officers/defs/{officer}/items answers whole. Its one part
+	// reachable nowhere else, a draft officer's queued pull requests, is its
+	// own compact card, drawn only while that queue holds something.
 	b.WriteString(s.officerPRQueueHTML(ctx, sc, v.ID))
-	b.WriteString(`</details>`)
 
-	// Its spend is the Needs-you section's spend bar (officerRunHTML), whose
-	// details hold the last 7 days' usage (officerUsageWeekHTML).
+	// Its spend is the Budget card's spend strip (officerRunHTML),
+	// whose Edit limit holds the last 7 days' usage (officerUsageWeek).
 
 	if writable {
 		b.WriteString(officerDeleteHTML(sc, v, problem == officerDeleteRefused))
@@ -2431,7 +2585,13 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 	if contentShown {
 		panels[officerTabContent] = content
 	}
-	page.WriteString(officerTabsHTML(r, panels))
+	// The Chat tab's dot: a reply of the officer's the viewer has not seen
+	// (officer_chat_tab.go officerChatUnread).
+	var marks []officerTabMark
+	if chatOn && s.officerChatUnread(ctx, sc, v) {
+		marks = append(marks, officerTabMark{tab: officerTabChat, node: ui.OfficerChatUnreadDot()})
+	}
+	page.WriteString(officerTabsHTML(r, panels, marks...))
 	switch {
 	case len(needs.drafts) > 0 || chatOn:
 		// The Approve's "Confirm it's you" dialog and form script — the Asks
@@ -2443,7 +2603,19 @@ func (s *Server) renderOfficerDetail(w http.ResponseWriter, r *http.Request, sc 
 		// The same dialog for a raise of the daily limit alone.
 		page.WriteString(s.stepUpFormsHTML(r, DailyLimitStepUpWhy()))
 	}
-	s.writeNavDocument(w, r, code, name, ui.NavOfficers, false, `<div class="flex min-w-0 flex-col gap-4">`+page.String()+`</div>`)
+	// 🔴 THE AGENT PAGE'S COLUMN (navAgentColumn: ui.NavDocumentAgentClass,
+	// built from the agent page's own chatColumnWidth), so an officer's page
+	// is exactly as wide as its instances' pages; and its way back is the
+	// layout's breadcrumbs (Officers › its name), not a link in its card.
+	s.writeNavDocument(w, r, code, name, ui.NavOfficers, false, `<div class="flex min-w-0 flex-col gap-4">`+page.String()+`</div>`,
+		navAgentColumn, officerCrumbs(name))
+}
+
+// officerCrumbs is an officer page's breadcrumbs: Officers (the list), then
+// the officer by name — the page itself. A team's officer's list is the same
+// Officers page (its team's officers are a card of it).
+func officerCrumbs(name string) []ui.Breadcrumb {
+	return []ui.Breadcrumb{{Label: "Officers", Href: officersPagePath}, {Label: name}}
 }
 
 // truncateRunes is v cut to n runes, with an ellipsis when cut.
@@ -2455,15 +2627,16 @@ func truncateRunes(v string, n int) string {
 	return string(r[:n]) + "…"
 }
 
-// officerInstances draws v's instances: for a host officer each one's newest
-// spawn (its window, as a link to the mirrored view, or the host's refusal);
-// for a pod officer its agent, linked when it exists.
+// officerInstances draws v's instances as ONE CARD PER INSTANCE (operator
+// decision), each clicking through to its page: its label (instanceLabel:
+// "Copy 2", a routine "-rN" copy "Routine copy N"), how it is — running,
+// stopped and since when, not started — and, when it has a page, the whole
+// card is the link to it: a pod officer's agent page, a host officer's
+// mirrored window. A copy with no page yet (not started) is a card that is no
+// link. Their names (officer-<id>-<n>) stay behind the heading's ⓘ (UI audit
+// B6), never in the top layer.
 func (s *Server) officerInstances(ctx context.Context, sc officerScope, v declaredOfficerView) string {
-	esc := html.EscapeString
 	var b strings.Builder
-	// 🔴 A COPY, NOT ITS ID (UI audit B6): the top layer counts its copies and
-	// says how each is; their names (officer-<id>-<n>) are behind the
-	// heading's ⓘ, and a started one is still its link.
 	b.WriteString(`<section class="` + adminCard + `" id="officer-instances"><div class="flex items-center gap-2"><h2 class="min-w-0 flex-1 text-base font-semibold text-fg">Instances</h2>`)
 	if len(v.Instances) > 0 {
 		b.WriteString(ui.InfoSheetHTML(ui.InfoSheet{ID: "officer-instances-info", Label: "Its copies' names", Heading: "Its copies",
@@ -2489,48 +2662,217 @@ func (s *Server) officerInstances(ctx context.Context, sc officerScope, v declar
 			}
 		}
 	}
-	var rows strings.Builder
-	waiting := 0
-	for i, name := range v.Instances {
-		rows.WriteString(`<li class="flex flex-col" data-instance="` + esc(name) + `"><span class="text-sm text-fg">Copy ` + strconv.Itoa(i+1) + `</span>`)
-		b := &rows
-		switch {
-		case v.RunsOn == officers.RuntimeHost:
-			h, ok := spawns[name]
-			switch {
-			case !ok:
-				waiting++
-				b.WriteString(`<span class="text-xs text-fg2">not started: it starts when there is work</span>`)
-			case h.Window != "" && h.MissingListings < officers.HostSpawnMissingToClose:
-				owner := int64(0)
-				if sc.Team {
-					owner = sc.Owner
-				}
-				href := ui.MirrorRef{Owner: owner, Host: h.Host, Session: mirror.AgentSpawnSession, Window: h.Window}.ViewPath()
-				b.WriteString(`<a class="text-xs text-fg underline underline-offset-2" href="` + esc(href) + `">window ` + esc(h.Window) + ` on ` + esc(h.Host) + ` · started ` + fmtTime(h.CreatedAt) + `</a>`)
-			default:
-				b.WriteString(`<span class="text-xs text-fg2">` + esc(spawnState(h)) + ` · ` + fmtTime(h.CreatedAt) + `</span>`)
-			}
-		case s.ext.Agents != nil:
-			if a, err := s.ext.Agents.GetByName(ctx, name); err == nil {
-				b.WriteString(`<a class="text-xs text-fg underline underline-offset-2" href="` + esc(s.agentPageHref(ctx, a)) + `">open its agent page</a>`)
-			} else {
-				waiting++
-				b.WriteString(`<span class="text-xs text-fg2">not started: it starts when there is work</span>`)
-			}
-		}
-		b.WriteString(`</li>`)
-	}
+	now := s.officerNow()
 	n := len(v.Instances)
 	count := strconv.Itoa(n) + " copies"
 	if n == 1 {
 		count = "1 copy"
 	}
-	if waiting == n {
-		// None started: one line says so, no row per copy.
-		b.WriteString(`<p class="text-sm text-fg" data-instances-count>` + count + `, not started: it starts when there is work.</p></section>`)
-		return b.String()
+	b.WriteString(`<p class="text-sm text-fg2" data-instances-count>` + count + `</p><ul class="` + ui.OfficerInstanceGridClass + `" data-instances>`)
+	for _, name := range v.Instances {
+		c := instanceCard{name: name, label: instanceLabel(name), state: instanceNotStarted}
+		switch {
+		case v.RunsOn == officers.RuntimeHost:
+			if h, ok := spawns[name]; ok {
+				c = hostInstanceCard(c, h, sc)
+			}
+		case s.ext.Agents != nil:
+			if a, err := s.ext.Agents.GetByName(ctx, name); err == nil {
+				c.href = s.agentPageHref(ctx, a)
+				c.state, c.since = podInstanceState(a)
+			}
+		}
+		b.WriteString(instanceCardHTML(c, now))
 	}
-	b.WriteString(`<p class="text-sm text-fg" data-instances-count>` + count + `</p><ul class="flex flex-col gap-2">` + rows.String() + `</ul></section>`)
+	b.WriteString(`</ul></section>`)
+	return b.String()
+}
+
+// The states an instance card says (instanceCard.state).
+const (
+	instanceRunning    = "running"
+	instanceStarting   = "starting"
+	instanceStopped    = "stopped"
+	instanceRefused    = "refused"
+	instanceNotStarted = "not-started"
+)
+
+// instanceCard is one instance as its card draws it.
+type instanceCard struct {
+	// name is its agent name; label what the card calls it (instanceLabel).
+	name, label string
+	// state is one of the instance* states; since when it entered it (nil:
+	// not known), detail one muted line more ("" for none).
+	state  string
+	since  *time.Time
+	detail string
+	// href is its page (its agent page, its mirrored window); "" for none.
+	href string
+}
+
+// instanceLabel is what an instance card calls instance name: its number
+// after the last "-" — "Copy 2" for "officer-<slug>-2", and "Routine copy 1"
+// for a tiered officer's routine instance "officer-<slug>-r1" — else "A
+// copy".
+func instanceLabel(name string) string {
+	tail := name[strings.LastIndex(name, "-")+1:]
+	routine := false
+	if rest, ok := strings.CutPrefix(tail, "r"); ok {
+		tail, routine = rest, true
+	}
+	if n, err := strconv.Atoi(tail); err != nil || n < 1 || tail[0] == '0' {
+		return "A copy"
+	}
+	if routine {
+		return "Routine copy " + tail
+	}
+	return "Copy " + tail
+}
+
+// podInstanceState is a pod instance's state from its agent row: running,
+// starting (provisioning or pending), else stopped since its row last changed.
+func podInstanceState(a agents.Agent) (string, *time.Time) {
+	switch a.Status {
+	case agents.StatusRunning:
+		return instanceRunning, nil
+	case agents.StatusProvisioning, agents.StatusPending:
+		return instanceStarting, nil
+	}
+	at := a.UpdatedAt
+	return instanceStopped, &at
+}
+
+// hostInstanceCard is c for a host instance whose newest spawn is h: running
+// in its window (the card links its mirrored view) since it started, refused
+// by the host, stopped once its window is gone, else starting.
+func hostInstanceCard(c instanceCard, h officers.HostSpawn, sc officerScope) instanceCard {
+	at := h.CreatedAt
+	switch {
+	case h.Refusal != "":
+		c.state, c.detail = instanceRefused, "The host refused it: "+h.Refusal
+	case h.Window != "" && h.MissingListings < officers.HostSpawnMissingToClose:
+		owner := int64(0)
+		if sc.Team {
+			owner = sc.Owner
+		}
+		c.href = ui.MirrorRef{Owner: owner, Host: h.Host, Session: mirror.AgentSpawnSession, Window: h.Window}.ViewPath()
+		c.state, c.since, c.detail = instanceRunning, &at, "window "+h.Window+" on "+h.Host
+	case h.Window != "":
+		c.state, c.detail = instanceStopped, "Its window on "+h.Host+" is gone."
+	default:
+		c.state, c.since = instanceStarting, &at
+	}
+	return c
+}
+
+// instanceStateWords is a card's state line at now: "Running" ("Running,
+// started 3 h ago" when its start is known), "Starting", "Stopped 2 days ago"
+// (or "Stopped" when when is not known), "Refused by the host", "Not started:
+// it starts when there is work".
+func instanceStateWords(c instanceCard, now time.Time) string {
+	switch c.state {
+	case instanceRunning:
+		if c.since != nil {
+			return "Running, started " + ui.RelativeWhen(*c.since, now)
+		}
+		return "Running"
+	case instanceStarting:
+		return "Starting"
+	case instanceStopped:
+		if c.since != nil {
+			return "Stopped " + ui.RelativeWhen(*c.since, now)
+		}
+		return "Stopped"
+	case instanceRefused:
+		return "Refused by the host"
+	}
+	return "Not started: it starts when there is work"
+}
+
+// instanceCardHTML is c as a grid item: the whole card a link to its page
+// when it has one (ui.OfficerCardClass, a 44px+ target), else a plain card.
+func instanceCardHTML(c instanceCard, now time.Time) string {
+	esc := html.EscapeString
+	inner := `<span class="flex items-center gap-2"><span class="min-w-0 flex-1 truncate text-sm font-semibold text-fg" data-instance-label>` + esc(c.label) + `</span>` +
+		ui.StatusDotHTML(c.state == instanceRunning) + `</span>` +
+		`<span class="text-sm text-fg2" data-instance-status>` + esc(instanceStateWords(c, now)) + `</span>`
+	if c.detail != "" {
+		inner += `<span class="break-words text-xs text-fg2" data-instance-detail>` + esc(c.detail) + `</span>`
+	}
+	attrs := ` data-instance="` + esc(c.name) + `" data-instance-state="` + c.state + `"`
+	if c.href == "" {
+		return `<li class="min-w-0"` + attrs + `><div class="` + ui.OfficerInstanceIdleCardClass + `">` + inner + `</div></li>`
+	}
+	return `<li class="min-w-0"` + attrs + `><a href="` + esc(c.href) + `" class="` + ui.OfficerCardClass + `" data-instance-link>` + inner + `</a></li>`
+}
+
+// officerPageState is officer v's state as its page says it — officerStateOf
+// over the sidebar's own reads, for its owner alone, with rd (the page's
+// needs read) — and whether its daily limit holds it now (held).
+func (s *Server) officerPageState(ctx context.Context, sc officerScope, v declaredOfficerView, rd needsReads) (officerState, bool) {
+	now := s.officerNow()
+	owners := []int64{sc.Owner}
+	in, _ := s.readOfficerStateInputs(ctx, s.officerStore, owners, func(map[builtin.OfficerRef]officers.DailyCap) []int64 { return owners }, now, &rd)
+	ref := builtin.OfficerRef{Owner: sc.Owner, Officer: v.ID}
+	var o *officers.Officer
+	if ro, runs := s.runningOfficer(sc.Owner, v.ID); runs && v.Running {
+		o = &ro
+	}
+	held := o != nil && in.capsOK && in.spentRead && o.OverBudget(in.caps[ref], in.spent[ref])
+	return officerStateOf(in, ref, o, v.Backend == officers.BackendBuiltin, now), held
+}
+
+// officerWaitingShown is how many queued items the Waiting card names.
+const officerWaitingShown = 3
+
+// officerWaitingHTML is officer v's Waiting card: its queued (open) items,
+// how many, the oldest few by what they are and how long each has waited —
+// so a stuck officer shows what is stuck. "" when nothing is queued, or the
+// queue cannot be read (logged).
+func (s *Server) officerWaitingHTML(ctx context.Context, sc officerScope, v declaredOfficerView) string {
+	raws, err := s.officerStore.ListItems(ctx, sc.Owner, v.ID, officers.StatusOpen, 500)
+	if err != nil {
+		s.logger.Printf("officers: read %s's queued items for its page: %v", v.ID, err)
+		return ""
+	}
+	items := make([]pageItem, 0, len(raws))
+	for _, raw := range raws {
+		var it pageItem
+		if json.Unmarshal(raw, &it) == nil {
+			items = append(items, it)
+		}
+	}
+	return waitingCardHTML(items, s.officerNow())
+}
+
+// waitingCardHTML is the Waiting card over items (an officer's open items,
+// newest first as the store lists them) at now: "N queued", then the
+// OLDEST officerWaitingShown — what each is (its kind in words) and its
+// subject, and how long ago it was queued. "" for none.
+func waitingCardHTML(items []pageItem, now time.Time) string {
+	if len(items) == 0 {
+		return ""
+	}
+	esc := html.EscapeString
+	n := len(items)
+	count := strconv.Itoa(n) + " queued"
+	if n >= 500 {
+		count = "500+ queued"
+	}
+	var b strings.Builder
+	b.WriteString(`<section class="` + adminCard + `" id="officer-waiting" data-waiting-count="` + strconv.Itoa(n) + `"><div class="flex flex-wrap items-baseline gap-2">` +
+		`<h2 class="min-w-0 flex-1 text-base font-semibold text-fg">Waiting</h2><span class="text-sm text-fg2" data-waiting-total>` + esc(count) + `</span></div>` +
+		`<ul class="flex min-w-0 flex-col gap-1">`)
+	for i := 0; i < n && i < officerWaitingShown; i++ {
+		it := items[n-1-i] // oldest first
+		b.WriteString(`<li class="flex min-w-0 flex-wrap items-baseline gap-x-2 text-sm" data-waiting-item="` + strconv.FormatInt(it.ID, 10) + `" data-item-status="` + esc(it.Status) + `">` +
+			`<span class="text-fg">` + esc(itemKindWords(it.Kind)) + `</span><span class="min-w-0 break-words text-xs text-fg2">` + esc(it.SubjectKey) + `</span>` +
+			`<span class="text-xs text-fg2" data-waiting-age>queued ` + esc(ui.RelativeWhen(it.CreatedAt, now)) + `</span></li>`)
+	}
+	b.WriteString(`</ul>`)
+	if n > officerWaitingShown {
+		b.WriteString(`<p class="text-xs text-fg2" data-waiting-more>and ` + strconv.Itoa(n-officerWaitingShown) + ` more</p>`)
+	}
+	b.WriteString(`</section>`)
 	return b.String()
 }

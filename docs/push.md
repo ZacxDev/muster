@@ -31,13 +31,13 @@ has its own toggle, and all are on by default:
 | `agent_outcome` | An agent you dispatched **finished** — only when it says so (`<agent> finished: <summary>` from `agent_report_done`, or `… moved its task to complete`; a move to ready for review is told by the `review` push alone) — is **waiting for you** (`<agent> is waiting for you: <the last line of its reply>`: its turn ended without saying it finished, e.g. a question), **failed** (`<agent> failed: <reason>`: a turn of it failed, and its status is now `error`) or went **quiet** (`<agent> is stuck: no reply since kickoff` / `… silent for 30 min`). One notification per change of its outcome, tagged `agent-<id>-outcome` so a newer one replaces the older on the device; a tap opens the agent's page. See [provisioner.md](provisioner.md#how-an-agents-work-ends). An agent the chief started **on one of your hosts** pushes under the same toggle, tagged `host-dispatch-<id>-outcome`: `<runtime> on <host> finished: <summary>` (Claude's `agent_report_done`, or an opencode reply whose last line is `MUSTER-DONE: <summary>`) or, for opencode, `… is waiting for you: <the reply's last line>`; a tap opens the host's agents session. |
 | `created` | A machine (an agent, the CLI) created tasks. |
 | `comment` | A machine commented on a task, or a member commented on a team task ([below](#team-notifications)). |
-| `plugin` | Your chief drafted a reply to a [plugin](plugins.md) message, and it awaits your approval. The notification's text is muster's own: it never quotes the message or the draft. A tap opens the draft's card on the Asks page's Drafts tab (`/attention?tab=drafts#draft-<id>`). An **officer's** draft — a post or a reply — is different: when your phone can show it whole it is pushed as its phone decision card, **carrying the draft's exact text** (on the lock screen too; your decision, so you approve only what you read), with **Approve** and **Reject** on your paired phone ([below](#buttons-on-the-phone)); otherwise (and for a team's officer) it is titled `A message awaits your approval`, its body naming the officer (and, on the review fallback, why to tap and review it), and opens its card the same way ([below](#officer-notifications-decisions-only)). The same toggle carries the notice that your chief [routed a plugin message or a task to a session](plugins.md#you-are-told-where-the-chief-routed-it) on its own: one per route, `Chief routed it to <tmux place>`, its body the plugin's label and the message's subject (or the task's number and title), tagged `route-<route id>`; a tap opens the session (or the task). Information only: nothing to answer. |
-| `attention` | Something new in your [attention queue](attention.md): an agent asked you a question (the notification shows the asker and the question's first line), or a mirrored Claude Code session started waiting at a prompt. One notification per item; it is withdrawn when the item is answered, dismissed, expires or stops waiting. A tap opens the item's session when it has one (a waiting window's or a held question's rendered view, an asking agent's page, an asking mirrored session's window) and its item on `/attention` otherwise, decided when tapped (`/attention/open/<key>`; [attention.md](attention.md)). A decided reply draft's `plugin` notification is withdrawn the same way. With `MUSTER_SESSION_STATE=1`, a waiting window or a stalled session is pushed instead as its **episode**: one notification per stop, titled by its window as every attention text names it, `<label> · tmux <session>:<window index> @ <host> needs you` (or `is stalled`; [attention.md](attention.md#how-a-window-is-named)), resolved when sent, its body only the state and idle time — never the session's text, except for a question muster can answer (below), whose push carries that question in full — tagged `attention-episode-<id>`, and withdrawn when the stop ends. A waiting window's episode is **not pushed at once**: it is held for 60 seconds and sent once they have passed unless the stop ended first (a window whose host drops meanwhile is still sent, once muster has known the host offline for 60 seconds too), so a prompt answered at the terminal never buzzes ([attention.md](attention.md#stalled--waiting-session-state)). **This holds for a question muster can answer too** (a held AskUserQuestion, an opencode prompt; since the follow-up to #463): its card shows at once, and its push — the question's own full-text notification, `<where> is asking`, tagged `attention-episode-<id>` — is sent only if it is still open after 60 seconds; a restart never re-sends one it already sent. Without session state, or for a window muster cannot key, the waiting push (`attention-session-<hash>`) is held by the same 60 seconds. |
+| `plugin` | Your chief drafted a reply to a [plugin](plugins.md) message, and it awaits your approval. The notification's text is muster's own: it never quotes the message or the draft. A tap opens the draft's card on the Asks page's Drafts tab (`/asks?tab=drafts#draft-<id>`). An **officer's** draft — a post or a reply — is different: when your phone can show it whole it is pushed as its phone decision card, **carrying the draft's exact text** (on the lock screen too; your decision, so you approve only what you read), with **Approve** and **Reject** on your paired phone ([below](#buttons-on-the-phone)); otherwise (and for a team's officer) it is titled `A message awaits your approval`, its body naming the officer (and, on the review fallback, why to tap and review it), and opens its card the same way ([below](#officer-notifications-decisions-only)). A route your chief makes on its own (a plugin message, agent mail included, or a task handed to a session) sends **no** notification: it is information with nothing for you to decide ([plugins.md](plugins.md#where-the-chief-routed-it)). |
+| `attention` | Something new in your [attention queue](attention.md): an agent asked you a question (the notification shows the asker and the question's first line), or a mirrored Claude Code session started waiting at a prompt. One notification per item; it is withdrawn when the item is answered, dismissed, expires or stops waiting. A tap opens the item's session when it has one (a waiting window's or a held question's rendered view, an asking agent's page, an asking mirrored session's window) and its item on `/asks` otherwise, decided when tapped (`/asks/open/<key>`; [attention.md](attention.md)). A decided reply draft's `plugin` notification is withdrawn the same way. With `MUSTER_SESSION_STATE=1`, a waiting window or a stalled session is pushed instead as its **episode**: one notification per stop, titled by its window as every attention text names it, `<label> · tmux <session>:<window index> @ <host> needs you` (or `is stalled`; [attention.md](attention.md#how-a-window-is-named)), resolved when sent, its body only the state and idle time — never the session's text, except for a question muster can answer (below), whose push carries that question in full — tagged `attention-episode-<id>`, and withdrawn when the stop ends. A waiting window's episode is **not pushed at once**: it is held for 60 seconds and sent once they have passed unless the stop ended first (a window whose host drops meanwhile is still sent, once muster has known the host offline for 60 seconds too), so a prompt answered at the terminal never buzzes ([attention.md](attention.md#stalled--waiting-session-state)). **This holds for a question muster can answer too** (a held AskUserQuestion, an opencode prompt; since the follow-up to #463): its card shows at once, and its push — the question's own full-text notification, `<where> is asking`, tagged `attention-episode-<id>` — is sent only if it is still open after 60 seconds; a restart never re-sends one it already sent. Without session state, or for a window muster cannot key, the waiting push (`attention-session-<hash>`) is held by the same 60 seconds. **A stall the classifier judged is not pushed** (idle, and read by the stall classifier as asking you nothing), unless the chief says notify: it is marked **Stalled** on its row in the sidebar's Agents list instead, and keeps its row on the Asks page. A stalled session no classifier judged (none runs, or its call failed) is pushed ([attention.md](attention.md#stalled--waiting-session-state)). |
 | `page` | Someone sent a response through one of your [pages](pages.md)' links: at most one notification per page a minute. |
 | `page_published` | An agent published a new page for you (`page_create`): `Page ready: <title>`, its body `From agent <name>.` or `From session "<name>".`, tagged `page-<id>-ready`; a tap opens your view of it. |
 | `page_shared` | An agent shared one of your pages without asking (your own opt-in, [pages.md](pages.md#when-an-agent-shares)): its own toggle, so muting `page_published` never hides that a page went public. |
-| `morning_report` | Your [morning report](features.md#morning-report): once a day at the server's report time, only on a day something happened overnight. Titled `While you were away`, its body counts only (`1 question for you · 3 merged · 2 stuck`), never a session's, a task's or a question's text; tagged `morning-report`, so the next day's replaces it. A tap opens that day's report (`/morning/<date>`), where its open questions are answered in place. Sent at most once per day. |
-| `page_updated` | An agent published a new **version** of one of your pages (`page_update`): `Page updated: <title> (v<N>)`, its body `From agent <name>.` or `From session "<name>".`; a tap opens that version in your view of the page (`/pages/<id>/view?v=<N>`). One tag per page (`page-<id>-updated`), so a newer version replaces the older on the device. At most 6 per 10 minutes from one agent or session ([the sender's cap](#an-agent-notifies-you)); the rest are dropped and logged. Its own toggle, apart from `page_published`, so you can mute an iterating agent's revisions and still hear of a new page. |
+| `morning_report` | Your [morning report](features.md#morning-report), **only with `MUSTER_MORNING_REPORT_PUSH=1`** (off by default: the report is stored and served at `/morning` every day either way, and it decides nothing): once a day at the server's report time, only on a day something happened overnight. Titled `While you were away`, its body counts only (`1 question for you · 3 merged · 2 stuck`), never a session's, a task's or a question's text; tagged `morning-report`, so the next day's replaces it. A tap opens that day's report (`/morning/<date>`), where its open questions are answered in place. Sent at most once per day. |
+| `page_updated` | A new **version** of one of your pages was published **with `notify`** by your own script ([the publish API](pages.md)): `Page updated: <title> (v<N>)`, its body naming the token; a tap opens that version in your view of the page (`/pages/<id>/view?v=<N>`). One tag per page (`page-<id>-updated`), so a newer version replaces the older on the device. At most 6 per 10 minutes from one token ([the sender's cap](#an-agent-notifies-you)); the rest are dropped and logged. **An agent's `page_update` pushes nothing**: you heard of the page once (`page_published`), and opening it shows its current version ([below](#what-is-not-pushed)). Its own toggle, apart from `page_published`. |
 | `agent_notify` | One of your agents sent you a notification with `notify_owner` ([below](#an-agent-notifies-you)). |
 | `app` | One of your [app plugins](plugins.md#post-pluginv1notify-a-knock-notification) needs you: someone is waiting to join your meeting (a `knock`). Labelled **An app needs you**. The text is muster's, never the plugin's: titled with the tab label you gave the plugin, its body `Someone is waiting to join your meeting` or `<count> people are waiting to join your meeting`, never a guest's name. Tagged `app-<plugin id>-<ref>`, so a later count replaces the earlier one; a tap opens the app's tab, `/apps/<plugin id>?ref=<ref>`. Payload v2 `type: "app"`. The plugin withdraws it (`DELETE /plugin/v1/notify/<ref>`, a `resolved`, silent on a paired phone). At most one per meeting every 30 s and 30 an hour from one plugin; the rest are refused `429` and logged. Knocks have their own budget of 10 per 10 minutes and never spend the cap of 30 that every other event shares. |
 | `chief_reply` | Your chief finished replying to a message you typed in one of its chats, or to your answer to its question, and no open muster page was showing that chat ([below](#your-chief-replied)). Titled `Your chief replied`, its body the reply's first line of prose as plain text (secrets redacted, fenced code skipped, a web address said as "a link", at most 140 characters), tagged `chief-reply-<chat session id>` so a newer reply in the same chat replaces the older one; a tap opens that chat. |
@@ -114,7 +114,7 @@ not the server's.
 | `agent` | an agent finished, failed, went quiet, or notified you | `/static/badges/agent-96.png` | Open |
 | `chief` | your chief replied while you were away | `/static/badges/chief-96.png` | Open |
 | `connector` | an agent asks for a connector | `/static/badges/connector-96.png` | Open |
-| `plugin` | a reply draft awaits approval, or the chief routed something | `/static/badges/plugin-96.png` | Open |
+| `plugin` | a plugin draft, outreach batch or pairing request needs you | `/static/badges/plugin-96.png` | Open |
 | `page` | a page published, updated, shared or answered | `/static/badges/page-96.png` | Open |
 | `report` | the morning report | `/static/badges/report-96.png` | Open |
 | `app` | an app needs you (a knock) | `/static/badges/app-96.png` | Open |
@@ -171,7 +171,7 @@ session's episode, a notice), an `officer` notice or `fleet` proposals.
 ### Answering from the notification
 
 An option button posts that option to the ask's own answer route,
-`POST /attention/asks/<id>/answer` — the Attention view's — from the browser's
+`POST /asks/asks/<id>/answer` — the Attention view's — from the browser's
 service worker, with your session cookie (a worker's request to its own
 origin carries it) and the same origin check every page's form passes. It
 sends `X-Muster-Push-Answer: 1`, so the route answers one word of JSON
@@ -198,7 +198,7 @@ A tap on the replaced notification still opens the ask.
 ### An agent notifies you
 
 Any of your agents can send you a notification of its own with the MCP tool
-`notify_owner {title, body?, url?}`: your mirrored Claude Code and opencode
+`notify_owner {title, body?, url?}`: your mirrored
 sessions (`POST /mirror/mcp`), your chief and your dispatched agents (their
 gateway turns and `POST /mcp`), and an agent the chief started on one of your
 hosts. It is offered while muster's own push is on (the `push` feature), and
@@ -279,6 +279,24 @@ when it has answered — but not while you are watching it answer.
   chat** in Account → Notifications. On by default, and counted against your
   cap of 30 notifications per 10 minutes like every other.
 
+### What is not pushed
+
+A push is for a decision only you can make. These are listed and counted as
+before, and send nothing to your devices (`internal/api/push_quiet.go` for the
+ask, `page_tools.go` for pages, `morning_report.go` for the report):
+
+| what | where it is instead | why |
+|---|---|---|
+| muster's own question about **any** plugin message nothing routed and its plugin did not mark a status message — from every plugin: a direct message, agent mail, a `no_reply` release approval or review request, whatever muster could not place in a session (`… Not routed to a session …`, or not acted on after 15 minutes) | the Asks page and its badge, with **No action needed** | its answer settles the message and sends nothing to anybody; a message that needs you is read there, not on your phone. The exception: a person's direct message your chief [dropped twice](plugins.md#a-message-the-chiefs-turn-ended-without) sends one notification, and several at once send one for all of them |
+| a new version of a page an agent published (`page_update`) | the page, which shows its current version when you open it | you heard of the page once (`Page ready`); only your own script's publish with `notify` pushes a version |
+| the morning report, unless `MUSTER_MORNING_REPORT_PUSH=1` | the chief panel's **This morning** link (once today's report is written), and `/morning` | it decides nothing ([configuration.md](configuration.md)) |
+
+Still pushed, unchanged: step-up confirmations, owner cards, phone decision
+cards (an officer's outreach batch included: nothing is sent until you tick
+it), officers' asks, access-key asks, dispatched agents' and mirrored
+sessions' asks, the stop ask of an agent muster auto-started, waiting and
+stalled sessions.
+
 ### When a notification is withdrawn
 
 A notification that opens something which can stop waiting is withdrawn
@@ -326,8 +344,8 @@ question and answer, judged under the paired phone's owner
 ([auth.md](auth.md#paired-devices)).
 
 Every other notification only reports something (a page published, an agent
-finished, the morning report, a routed message, `notify_owner`, a new session
-started) and stays until you clear it.
+finished, the morning report, `notify_owner`, a new session started) and stays
+until you clear it.
 
 A quiet replacement is sent with `silent` to browsers (no sound or vibration;
 `renotify: false`, so it never alerts again under its tag) and with
@@ -374,6 +392,75 @@ notifications are on, and a notification that names no owner. On a server with
 no push at all, every notification is dropped, so that is logged once, for the
 first.
 
+### What is recorded
+
+So that "which notifications do I act on, and which do I ignore?" has an
+answer, muster keeps a record of each push it sends, of what a tap on it
+opened, and of how each question was settled. None of it holds a
+notification's text.
+
+**The push log (`push_log`, migration 0255).** Every push muster hands to the
+push service for a person is one row, whatever its kind: it is written by the
+one function that sends (`sendPush`), before the send, so a new kind of
+notification is recorded without anyone remembering to, and a test fails if
+any other code sends a push. Each row has:
+
+- the person, the push's **tag**, its **event** (the switch in Account →
+  Notifications it falls under, or `test` / `security` for the two pushes no
+  switch mutes), its **kind** (the badge in the table above; `resolved` for a
+  withdrawal) and its **type**: `send` (a new notification), `update` (a quiet
+  replacement under the same tag) or `withdraw`;
+- the **item** its tag names, when it names one by number: an ask, a session
+  episode, a content set, a reply draft, a task, a page, a connector request,
+  an agent, a host dispatch, a chief chat, a pairing request or an app. A
+  held question's window, a machine's coalesced task pushes, the morning
+  report, an agent's own notification, an officer's notices, a dispatch
+  approval named by its agent, an outreach batch and the test and security
+  pushes name none;
+- when it was sent, how many of the person's devices it was tried on and how
+  many accepted it ("accepted" is the push service's 2xx, not "shown");
+- **when its person first opened it from the notification.** A push's link
+  carries `via=push&p=<key>`, a random key of its own (added to the query;
+  the path is unchanged, so the Android app's payload v2 `url` is still a
+  path on muster). When that person's own signed-in session opens a link with
+  the marker, the row's `opened_at` is set, once. A tap in a browser and in
+  the Android app (its web view is a signed-in session) both count; another
+  person opening the link, the phone's device credential, and the same page
+  reached any other way do not. A withdrawal has no link.
+
+Rows older than 90 days are deleted by the retention pass.
+
+The table holds every push handed to the push service, so it also holds
+**withdrawals** (`type = 'withdraw'`: they show nothing and are never opened)
+and pushes to a person with **no device** (`devices = 0`: nothing reached a
+phone or a browser). A question such as "what share of notifications are
+opened" must leave both out — `WHERE type <> 'withdraw' AND devices > 0` —
+or it counts pushes nobody could have tapped.
+
+**How a question was answered (`attention_asks.answered_channel`).** Next to
+`answered_via` (unchanged: `browser`, `device`, `mcp`):
+
+| channel | the answer came from |
+|---|---|
+| `shade_button` | a button on the paired phone's notification (a signed action) |
+| `app` | the paired phone's app itself (a draft card it drew in full before Approve) |
+| `web` | the ask in a signed-in browser, or in the Android app's web view |
+| `web_shade` | a browser notification's own answer button |
+| `mcp` | `attention_answer` from a mirrored session |
+| `in_session` | a message written to the asker |
+
+The Android app's web view and a desktop browser send the same session, so
+both are `web`: muster cannot tell them apart.
+
+**Who withdrew a question (`attention_asks.cancelled_by`).** `owner` (the
+Asks page's Dismiss, the phone's Dismiss, or anything done on the owner's own
+request), `asker` (`attention_cancel`, or the asker's own key), `superseded`
+(the asker asked again about the same subject) or `system` (muster's own
+sweeps and settlements).
+
+Not recorded: the chief's answer to a question put to it, and a team page
+card answered or withdrawn by a team member, have no channel or canceller.
+
 ### Officer notifications: decisions only
 
 An [officer](officers.md) pushes you **only when you have something to
@@ -388,12 +475,12 @@ until it is classified.
 
 | what the officer did | pushes? | a tap opens |
 |---|---|---|
-| asked you a question (`officer_ask_person`) | yes (`attention`) | the ask's card (`/attention/open/ask-<id>`: its own page while open) |
+| asked you a question (`officer_ask_person`) | yes (`attention`) | the ask's card (`/asks/open/ask-<id>`: its own page while open) |
 | escalated an item to you | yes (`attention`) | the escalation's card, as above |
-| filed an outbound draft its plugin passed | yes (`plugin`) | the draft's card (`/attention?tab=drafts#draft-<id>`) |
-| filed a day's follows and likes | yes (`plugin`), one per batch | the batch's card (`/attention?tab=drafts#outreach-<…>`) |
+| filed an outbound draft its plugin passed | yes (`plugin`) | the draft's card (`/asks?tab=drafts#draft-<id>`) |
+| filed a day's follows and likes | yes (`plugin`), one per batch | the batch's card (`/asks?tab=drafts#outreach-<…>`) |
 | asked for a connector | yes (`connector`) | the request's card (`/connectors#connector-request-<id>`, or the team's page) |
-| handed a task off with a target, or a task it filed reached an approval card | yes (`attention`), with **Approve and start** and **Don't start** on a paired phone ([below](#paired-phones-payload-v2)) | the approval card (`/attention/open/ask-<id>`) |
+| handed a task off with a target, or a task it filed reached an approval card | yes (`attention`), with **Approve and start** and **Don't start** on a paired phone ([below](#paired-phones-payload-v2)) | the approval card (`/asks/open/ask-<id>`) |
 | its plugin refused a draft | no: the draft went back to the officer; its "awaits your approval" notification is withdrawn | — |
 | its daily budget was reached (it is held for the day) | yes (`attention`), once per day | the officer's page (`/officers/<id>?owner=<owner>`), where the hold is lifted or the day's cap raised |
 | its judgement pool is held by a refused cap escalation | yes (`attention`), once per hold; withdrawn when the hold ends | the officer's page, as above |
@@ -666,9 +753,10 @@ as **payload v2**:
   media's sha256 in the draft's order. An app that does not know the field
   ignores it (and is never sent such a card, since it advertised nothing).
 - A phone's `PUT /api/device/push` registration may carry `capabilities`, the
-  names of what its app can show; muster keeps the ones it knows (today only
-  `draft_media`) with the registration, replaces them at every registration,
-  and drops the rest.
+  names of what its app can show or take; muster keeps the ones it knows
+  (`draft_media`, and `status-v1` for
+  [the silent update signal](#the-silent-update-signal)) with the registration,
+  replaces them at every registration, and drops the rest.
 - An ask also carries `actions`, the notification's buttons: an `ask_answer`
   per option and per suggestion (naming its chip by index in `ask`, whose
   text is the answer it sends), an inline-reply
@@ -754,14 +842,107 @@ as **payload v2**:
   subscription, not on its push host.
 - Payload v2's `actions` are sent only for an ask and a connector request (above); a
   browser's buttons are its own ([Notification kinds](#notification-kinds)). There
-  are no `conv` or `state` fields yet: they come with the phases that add the
-  widgets that use them.
+  is no `conv` field yet, and there is no `state`: the phone reads
+  [its summary](#the-phones-summary) instead.
 - ⚠ **ntfy does not check VAPID** on UnifiedPush (`up*`) topics, so anyone who
   learns a phone's endpoint can publish to it. The app's rule of dropping every
   message it cannot decrypt is the **only** check that a message came from
   muster, and it is load-bearing.
 - muster sets no Web Push `Topic` header, and ntfy ignores one anyway, so a
   push that was not delivered is not replaced by a newer one.
+
+### The phone's summary
+
+`GET /api/device/state` is what the Android app's home-screen widget draws. The
+phone reads it with its device credential and no signature
+([what that means for a stolen one](decisions.md#a-paired-phone-reads-a-short-summary-with-its-credential-alone)).
+
+```json
+{"v": 1, "as_of": "2030-01-02T14:32:05Z", "detail": "summary", "partial": false,
+ "counts": {"needs_you": 2, "working": 5, "finished": 3, "quiet": 1},
+ "decisions": [
+   {"id": "ask:2164", "who": "Shop redesign", "line": "Which header should the new page use?",
+    "context": "The new page is ready but for its header.",
+    "since": "2030-01-02T14:20:00Z", "path": "/asks/asks/2164",
+    "answer": {"ask": 2164, "options": ["Compact", "With photo"]}}],
+ "agents": [
+   {"id": "s:9f2c51d07a3e", "name": "Search speed-up", "state": "working",
+    "since": "2030-01-02T13:28:00Z", "path": "/mirror/view?host=…"}],
+ "chief": {"unread": 1, "path": "/agents/chief?session=7"},
+ "links": {"needs_you": "/asks", "working": "/tasks#menu", "finished": "/tasks#menu",
+           "settings": "/account#devices"}}
+```
+
+- **`needs_you` is the number on the Asks badge**, from the same read. A stalled
+  session is one of the badge's items, so it is in `needs_you` and is a `quiet`
+  agent too; it asks nothing, so it is not one of `decisions`.
+- **`null` is unknown, never none.** A count is `null` when its source is off on
+  this server, or failed; `partial` is true only when something failed.
+  `working` and `quiet` need session state
+  ([configuration.md](configuration.md)). `finished` also needs the fleet digest
+  and a GitHub App you may use: it is a stopped session whose latest pull
+  request GitHub says is closed. Without them such a session is `quiet`.
+- **`decisions`**: at most 10. A confirmation comes first, because it lapses in
+  minutes; then what holds a session up; then drafts and tasks to decide; then
+  notices; the newest first in each. `line` is one line of plain text, at most
+  140 characters, with secrets redacted. For a session at a prompt it says only
+  that it waits, never the command. A notice about a scheduled job, or about
+  something on one of your computers, says so in fixed words: its own text names
+  the computer.
+- **`context`**: why it asks, one plain paragraph of at most 280 characters,
+  redacted. It is the asker's own reason, or what the session is working on
+  ("Working on: …"). A longer one ends in "… (cut: open it for the rest)". It is
+  left out when there is none, and when the card's why holds the session's last
+  words, which are a chat's.
+- **`answer`** is there only when `who`, `line`, `context` and the options are
+  everything the ask's card shows
+  ([the rule](decisions.md#a-paired-phone-reads-a-short-summary-with-its-credential-alone)),
+  and only for a phone with a step-up key.
+- **`agents`**: at most 30, working, then quiet, then finished. One that waits
+  on you is in `decisions` instead, and is in none of the three counts. `since`
+  is left out where muster does not know it.
+- **`chief`** is `null` when you have none, or turned it off.
+- **`links`**: the page behind each number, and where this phone's setting is.
+  Each opens as it is, with no redirect. Your agents have no page of their own:
+  `#menu` opens the sidebar on their list.
+- **Numbers only**: with that set for the phone (**Account → Devices**),
+  `detail` is `"numbers"` and `decisions` and `agents` are empty. `links` still
+  come. Pairing the phone again sets it back to names and questions.
+- **Conditional reads**: the `ETag` covers everything but `as_of`, so an
+  unchanged summary answers `If-None-Match` with `304`.
+- **What it costs**: one computation is about 20 database queries, however many
+  sessions there are, and is reused for 10 seconds while nothing changes, for
+  all of your phones. A phone is held to 60 requests a minute on all its routes
+  together.
+
+### The silent update signal
+
+When a phone's summary changes, muster sends it a push of type `status`:
+`{"v": 2, "type": "status"}`, encrypted like every other, and nothing else in
+it. The app reads the summary again and draws no notification, ever.
+
+- **Only to a phone that takes it**: one that registered with the capability
+  `status-v1`, each phone for itself, and only while it is paired. A browser is
+  never sent one.
+- **At most one a phone every 30 seconds**, and the last change is always
+  followed by one: changes inside the 30 seconds are one signal at their end.
+- **Only when that phone's own summary changed.** An event that changes no name,
+  line, state or number sends nothing, and a numbers-only phone is told only of
+  numbers. The time a working session's turn began does not count.
+- **It is sent to be forgotten**: with a life of 60 seconds and normal urgency, so
+  a push service that honours them does not keep a pile for a phone that is
+  away. ⚠ **ntfy reads neither** on a UnifiedPush topic
+  ([design/android.md](design/android.md#what-muster-changes)), so there a phone
+  that comes back gets every signal ntfy kept for it, and the app should read
+  the summary once for all of them.
+- **It is not a notification**: no toggle mutes it, it does not spend the cap
+  your notifications share, and it is not in
+  [what is recorded](#what-is-recorded). It is counted in
+  `muster_push_delivery_total`.
+- **What it can miss**: what was waiting to be signalled when muster restarted,
+  until the next change; and a pull request closed on GitHub, which nothing
+  tells muster at that moment. The app also reads the summary on every other
+  push, when it is opened, and every 15 minutes.
 
 ## Installable app (PWA)
 

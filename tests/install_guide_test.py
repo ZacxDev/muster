@@ -1565,8 +1565,14 @@ class Prose(unittest.TestCase):
         # static check here, not a Go test: the nix build of cmd/muster
         # carries no docs/.)
         def code(src: str) -> list[str]:
-            m = re.search(r"(?s)var doctorChecks = \[\]string\{(.*?)\}", src)
-            return re.findall(r'"([a-z-]+)"', m.group(1)) if m else []
+            # Every machine's checks, then the ones only a machine with opencode,
+            # then with Codex, gets.
+            out: list[str] = []
+            for name in ("doctorChecks", "openCodeChecks", "codexChecks"):
+                m = re.search(r"(?s)var " + name + r" = \[\]string\{(.*?)\}", src)
+                self.assertIsNotNone(m, f"cmd/muster has no {name} list")
+                out += re.findall(r'"([a-z-]+)"', m.group(1))
+            return out
 
         def table(md: str) -> list[str]:
             i = md.find("## `muster doctor`")
@@ -1577,7 +1583,7 @@ class Prose(unittest.TestCase):
             sec = sec if j < 0 else sec[:j]
             return re.findall(r"(?m)^\| `([a-z-]+)` \|", sec)
 
-        src = (ROOT / "cmd/muster/doctor.go").read_text()
+        src = "\n".join((ROOT / "cmd/muster" / f).read_text() for f in ("doctor.go", "doctor_opencode.go", "doctor_codex.go"))
         md = (ROOT / "docs/cli.md").read_text()
         checks = code(src)
         self.assertGreater(len(checks), 5, "positive control: doctorChecks was parsed")
@@ -1585,6 +1591,32 @@ class Prose(unittest.TestCase):
         self.assertNotEqual(table(md.replace("| `push` |", "| push-renamed |", 1)), checks, "control: a dropped row")
         self.assertNotEqual(code(src.replace('"ask-hook",', '"ask-hook", "officers",', 1)), table(md),
                             "control: a check added to the code")
+
+    def test_the_codex_entry_is_the_one_doctor_prints(self) -> None:
+        # INSTALL.md and docs/mirroring.md give the entry `muster doctor` prints
+        # for Codex's config.toml. TestTheCodexEntry holds codexMCPEntry to the
+        # literal read here. INSTALL.md leaves the address to doctor. (Here, not
+        # in Go: the nix build of cmd/muster carries no docs.)
+        src = (ROOT / "cmd/muster/doctor_codex_test.go").read_text()
+        m = re.search(r"(?s)func TestTheCodexEntry\(.*?const want = `([^`]*)`", src)
+        self.assertIsNotNone(m, "TestTheCodexEntry pins no entry")
+        entry = m.group(1)
+        self.assertTrue(entry.startswith("[mcp_servers.muster]\n"), entry)
+        self.assertIn("127.0.0.1:47823", entry)
+        self.assertIn(entry, (ROOT / "docs/mirroring.md").read_text(), "docs/mirroring.md does not have the entry doctor prints")
+        self.assertIn(entry.replace("127.0.0.1:47823", "<address>"), GUIDE.read_text(), "INSTALL.md does not have the entry doctor prints")
+
+    def test_the_codex_hook_entry_is_the_one_doctor_prints(self) -> None:
+        # Once each, whole, in INSTALL.md and docs/mirroring.md: the hooks `muster
+        # doctor` prints for Codex's config.toml. (Here, not in Go, as above.)
+        src = (ROOT / "cmd/muster/doctor_codexhook.go").read_text()
+        m = re.search(r"(?s)const codexHookEntry = `([^`]*)`", src)
+        self.assertIsNotNone(m, "doctor has no Codex hook entry")
+        entry = m.group(1)
+        self.assertTrue(entry.startswith("[[hooks.SessionStart]]\n"), entry)
+        self.assertIn('command = "muster-mirror codex-hook", timeout = 600', entry)
+        for doc in (GUIDE, ROOT / "docs/mirroring.md"):
+            self.assertEqual(doc.read_text().count(f"```toml\n{entry}\n```"), 1, f"{doc.name} does not have the hooks doctor prints, once")
 
     def test_the_release_publishes_the_guide(self) -> None:
         # The prompt downloads .../releases/latest/download/INSTALL.md, so a

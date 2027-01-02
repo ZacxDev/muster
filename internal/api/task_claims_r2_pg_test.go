@@ -140,7 +140,7 @@ func TestAQuestionCardOnAClaimedTaskOffersNoDispatch(t *testing.T) {
 	}
 	hasDispatch := func(opts []string) bool {
 		for _, o := range opts {
-			if strings.HasPrefix(o, "agent_dispatch on ") {
+			if _, ok := dispatchOptionTarget(o); ok {
 				return true
 			}
 		}

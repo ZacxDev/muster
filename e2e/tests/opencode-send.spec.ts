@@ -221,14 +221,33 @@ test('a message queued while opencode works is sent once it is idle', async ({ p
   await expect(rowsOf(page, text), 'delivered once idle').toHaveCount(1, { timeout: 30_000 });
 });
 
-test('each refusal says why: a slash command, a hand-opened pane a subagent shares the title of, a host that did not opt in', async ({ page }) => {
+test('/ lists opencode’s own commands, never Claude Code’s, and a chosen one runs', async ({ page }) => {
   await openBound(page);
+  await page.locator('#mv-input').click();
+  await page.keyboard.type('/');
+  await expect(page.locator('#mv-complete-box')).toBeVisible({ timeout: 20_000 });
+  const names = await page.locator('#mv-complete [data-name]').evaluateAll((els) => els.map((e) => e.getAttribute('data-name')));
+  expect(names.sort()).toEqual(['init', 'review']);
+  await page.keyboard.type('rev');
+  await page.keyboard.press('Tab');
+  await expect(page.locator('#mv-input')).toHaveValue('/review ');
+  const args = `the fixture branch ${Date.now()}`;
+  await page.keyboard.type(args);
+  await page.locator('#mv-send').click();
+  // The session shows the prompt the command wrote, once.
+  await expect(rowsOf(page, `Template of review: ${args}`)).toHaveCount(1, { timeout: 20_000 });
+});
+
+test('each refusal says why: a slash command that cannot be looked up, a hand-opened pane a subagent shares the title of, a host that did not opt in', async ({ page }) => {
+  await openBound(page);
+  op({ op: 'failcommands', on: true });
   const text = '/review the fixture branch';
   await send(page, text);
   const p = pendingOf(page, text);
   await expect(p).toHaveAttribute('data-pending-send', 'failed', { timeout: 20_000 });
-  await expect(p).toContainText('that is an opencode slash command');
+  await expect(p).toContainText('this looks like an opencode slash command, and muster could not run it');
   await expect(rowsOf(page, text)).toHaveCount(0);
+  op({ op: 'failcommands', on: false });
 
   // A hand-opened pane is sent to only when its binding is verified: @4's cut
   // title is also the start of a subagent's session's, so it stays refused.
@@ -659,13 +678,18 @@ for (const vp of viewports) {
     try {
       await expect(notice).toContainText('Showing “Switched fixture session”', { timeout: 30_000 });
       await expect(page.locator(`input[name="agent_session"]`)).toHaveValue(switched);
+      // 🔴 THE WAIT IS ARMED BEFORE THE BROWSER POSTS. A wait for the load state
+      // started after it is answered by the page being left, which loaded long
+      // ago, and the goto below then collides with the form's own navigation: it
+      // sends no request and hangs. The page landed on takes ?notice out of its
+      // address at once, so a wait for that must not start late either.
+      const landed = page.waitForURL((u) => u.searchParams.get('notice') === 'opencode-moved', { timeout: 20_000 });
       release();
-      await expect.poll(() => posted.length, { timeout: 20_000 }).toBe(2);
+      await Promise.all([landed, expect.poll(() => posted.length, { timeout: 20_000 }).toBe(2)]);
       expect(posted, "the page's post and the browser's own both name the session the message was written for").toEqual([
         { session: titled, xhr: true },
         { session: titled, xhr: false },
       ]);
-      await page.waitForLoadState('load');
       await page.goto(rig.origin + viewOf('@3'));
       await page.waitForTimeout(2_000);
       await expect(rowsOf(page, text)).toHaveCount(0);

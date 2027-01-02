@@ -22,7 +22,7 @@ func (f *attnFixture) pushPress(t *testing.T, id int64, option string, headers m
 	rd, ct := form(url.Values{"option": {option}})
 	h := merge(map[string]string{"Cookie": sessionCookieFor(f.srv), "Origin": "http://example.com", "Sec-Fetch-Site": "same-origin",
 		pushAnswerHeader: "1", "Accept": "application/json"}, ct)
-	w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(id, 10)+"/answer", rd, merge(h, headers))
+	w := f.call(t, http.MethodPost, "/asks/asks/"+strconv.FormatInt(id, 10)+"/answer", rd, merge(h, headers))
 	var out struct{ State string }
 	_ = json.Unmarshal(w.Body.Bytes(), &out)
 	return w.Code, out.State
@@ -87,7 +87,7 @@ func TestAnAskIsAnsweredOnceFromItsNotificationsButton(t *testing.T) {
 	// Dismissed on the Attention view.
 	dismissed := f.ask(t, f.opTok, "Dismissed shade question?", "x", "y")
 	rd, ct := form(url.Values{"x": {""}})
-	if w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(dismissed, 10)+"/cancel", rd, merge(f.operator(), ct)); w.Code != http.StatusSeeOther {
+	if w := f.call(t, http.MethodPost, "/asks/asks/"+strconv.FormatInt(dismissed, 10)+"/cancel", rd, merge(f.operator(), ct)); w.Code != http.StatusSeeOther {
 		t.Fatalf("dismiss: %d %s", w.Code, w.Body)
 	}
 	if code, st := f.pushPress(t, dismissed, "x", nil); code != http.StatusConflict || st != pushAnswerClosed {

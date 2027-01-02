@@ -37,7 +37,7 @@ var featureLinkLedger = map[string]string{
 	"ui/attach.go attachOffControl features.Attachments":                     features.Attachments,
 	"ui/dictate.go dictateOffControl features.Dictation":                     features.Dictation,
 	"ui/components.go featureOffNavLink feature":                             "", // its callers are ledgered below
-	"ui/components.go sidebarIn featureOffNavLink features.Connectors":       features.Connectors,
+	"ui/components.go sidebarRoot featureOffNavLink features.Connectors":     features.Connectors,
 	"api/suggest_account.go accountSuggestSection features.SuggestedReplies": features.SuggestedReplies,
 	"api/credentials.go renderCredentials features.Connectors":               features.Connectors,
 }
@@ -195,7 +195,7 @@ func TestEveryHowToTurnItOnLinkOpensAFeatureSheet(t *testing.T) {
 	// The hints as the api package draws them, against the admin's page (the
 	// member's has the same sheet ids, checked above).
 	sheets, _ := sheetIDs(t, featuresPageAs(t, s, authz.RoleAdmin))
-	r := httptest.NewRequest(http.MethodGet, "/attention/asks/9", nil)
+	r := httptest.NewRequest(http.MethodGet, "/asks/asks/9", nil)
 	surfaces := map[string]string{
 		"ask page composer": askPageAnswerHTML(r, attentionItem{Kind: attentionKindAsk, AskID: 9, dictateOff: true}, "", "", ""),
 		"Account page":      sessionGet(h, s, "/account", true).Body.String(),

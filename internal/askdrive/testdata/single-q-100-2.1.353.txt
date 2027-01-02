@@ -1,0 +1,15 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask · Color
+
+  Which color do you prefer?
+  ❯ 1. Red                                                                                          
+       Warm                                                           
+    2. Blue
+       Cool
+    3. Green
+       Natural
+    4. Yellow
+       Bright
+    5. Type something else
+
+  ↑/↓ to navigate · enter to select · esc to cancel

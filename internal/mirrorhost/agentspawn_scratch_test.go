@@ -43,11 +43,11 @@ func TestAScratchSpawnIsAnOfficersOnAPlainAgentSpawnHost(t *testing.T) {
 		code   string
 		detail string
 	}{
-		{"an agent the chief starts", scratchReq(testPrompt), mirror.SpawnNoRepo, "only an officer instance or the chief starts with no repository"},
+		{"an agent the chief starts", scratchReq(testPrompt), mirror.SpawnNoRepo, "only an officer instance, the chief or an update agent starts with no repository"},
 		{"a scratch spawn naming a repo", func() mirror.AgentSpawnReq { r := scratchReq(officerPrompt); r.Repo = "acme/widgets"; return r }(),
-			mirror.SpawnFailed, "a scratch spawn names no repository, base or clone, and runs claude (a muster bug)"},
+			mirror.SpawnFailed, "a scratch spawn names no repository, base or clone (a muster bug)"},
 		{"a scratch spawn naming a base", func() mirror.AgentSpawnReq { r := scratchReq(officerPrompt); r.Base = "main"; return r }(),
-			mirror.SpawnFailed, "a scratch spawn names no repository, base or clone, and runs claude (a muster bug)"},
+			mirror.SpawnFailed, "a scratch spawn names no repository, base or clone (a muster bug)"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			u := newSpawnUnit(t)
@@ -63,10 +63,11 @@ func TestAScratchSpawnIsAnOfficersOnAPlainAgentSpawnHost(t *testing.T) {
 			}
 		})
 	}
-	// The controls: an officer's scratch spawn, and THE CHIEF's own (three
-	// components, PR 5a), each get as far as tmux on a host with no allow-list
-	// (and this mirror's MCP endpoint up, without which the chief is refused).
-	for _, prompt := range []string{officerPrompt, chiefPrompt} {
+	// The controls: an officer's scratch spawn, THE CHIEF's own (three
+	// components, PR 5a) and an admin's UPDATE agent (internal/api
+	// updates.go), each get as far as tmux on a host with no allow-list (and
+	// this mirror's MCP endpoint up, without which the chief is refused).
+	for _, prompt := range []string{officerPrompt, chiefPrompt, updatePrompt} {
 		u := newSpawnUnit(t)
 		u.c.cfg.AgentSpawn.Repos = nil
 		u.c.SetSpawnMCP("http://127.0.0.1:47936/mcp", filepath.Join(u.tmp, "mcp-secret"))
@@ -82,6 +83,9 @@ func TestAScratchSpawnIsAnOfficersOnAPlainAgentSpawnHost(t *testing.T) {
 
 // chiefPrompt is the host chief's first message (three components, PR 5a).
 const chiefPrompt = mirror.ChiefSpawnPreface + ".\n\nYou are chief"
+
+// updatePrompt is an admin's update agent's first message.
+const updatePrompt = mirror.UpdateSpawnPreface + ".\n\nUpdate muster to 0.414.0."
 
 // TestTheHostChiefsSpawnCountsAgainstTheChiefsRate: the host chief's own
 // spawn is the chief's, not an officer's: a spent -agent-spawn-rate refuses
@@ -339,7 +343,12 @@ func TestTheReadinessOffersTheChiefOnlyWithTheMCPEndpoint(t *testing.T) {
 		t.Fatalf("no MCP endpoint: readiness %+v; want scratch spawns but not the chief", first)
 	}
 	sent := make(chan mirror.Msg, 8)
-	go h.watchSpawnReady(first, func(m mirror.Msg) error { sent <- m; return nil })
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.watchSpawnReady(first, true, func() { t.Error("reconnected, but the offer matched") }, func(m mirror.Msg) error { sent <- m; return nil })
+	}()
+	defer func() { cancel(); <-done }() // before the binary goes with the test's directory
 	u.c.SetSpawnMCP("http://127.0.0.1:47934/mcp", filepath.Join(u.tmp, "mcp-secret"))
 	select {
 	case m := <-sent:
@@ -349,6 +358,22 @@ func TestTheReadinessOffersTheChiefOnlyWithTheMCPEndpoint(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the readiness offering the chief was never sent")
 	}
+}
+
+// endedCtx is a connection that ended, whose end nobody was waiting on just then.
+type endedCtx struct{ context.Context }
+
+func (endedCtx) Err() error { return context.Canceled }
+
+// TestAReadinessReadAsTheConnectionEndsChangesNothing: what such a read says (here,
+// claude gone) is no change of the offer: no reconnect, and nothing is sent.
+func TestAReadinessReadAsTheConnectionEndsChangesNothing(t *testing.T) {
+	u := newSpawnUnit(t)
+	u.c.cfg.AgentSpawn.ClaudeBin = filepath.Join(t.TempDir(), "gone")
+	u.c.cfg.SpawnReadyEvery = time.Millisecond
+	h := &hostSide{c: u.c, ctx: endedCtx{context.Background()}, version: 2}
+	h.watchSpawnReady(&mirror.SpawnReadiness{Claude: mirror.ClaudeFound}, true, func() { t.Error("reconnected") },
+		func(m mirror.Msg) error { t.Errorf("sent %+v", m); return nil })
 }
 
 // TestAChangedReadinessIsSentAgain: the connection re-reads its readiness on
@@ -373,7 +398,12 @@ func TestAChangedReadinessIsSentAgain(t *testing.T) {
 	if first.Login != mirror.LoginNo {
 		t.Fatalf("the first readiness %+v", first)
 	}
-	go h.watchSpawnReady(first, func(m mirror.Msg) error { sent <- m; return nil })
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		h.watchSpawnReady(first, true, func() { t.Error("reconnected, but the offer matched") }, func(m mirror.Msg) error { sent <- m; return nil })
+	}()
+	defer func() { cancel(); <-done }() // before the binary goes with the test's directory
 	select {
 	case m := <-sent:
 		t.Fatalf("an unchanged readiness was sent again: %+v", m)

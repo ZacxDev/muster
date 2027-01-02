@@ -17,6 +17,7 @@ import (
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/features"
+	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/pages"
 	"github.com/ZacxDev/muster/internal/push"
 	"github.com/ZacxDev/muster/internal/textplain"
@@ -171,7 +172,7 @@ func (s *Server) notifySenderOf(ctx context.Context, c toolCaller) (notifySender
 	label := firstNonBlank(c.asker.Label, "a session on "+c.asker.MirrorHost)
 	kind := notifyKindMirrored
 	// A window the chief started on a host (host dispatch): marked spawned.
-	if _, err := s.callerHostDispatch(ctx, c.asker.MirrorHost, c.asker.MirrorSession, c.mirrorWindow); err == nil {
+	if _, err := s.callerHostDispatch(ctx, c.asker.MirrorHost, mirror.SessionIDOf(c.asker.MirrorSession), c.mirrorWindow); err == nil {
 		kind = notifyKindSpawned
 	}
 	return notifySender{key: c.askerKey(), label: label, kind: kind}, true
@@ -545,15 +546,17 @@ func (s *Server) accountNotifyLog(r *http.Request) string {
 
 // --- page_update's push ---
 
-// pageUpdated tells the owner an agent published a NEW VERSION of a page:
-// "Page updated: <title> (v<N>)", opening that version in the owner's view, under the
-// page_updated toggle and the sender's own cap (its page_update bucket), so
-// an agent iterating on a page buzzes at most notifySenderBurst times per
-// notifySenderWindow — and each version replaces the last on the device
-// (one tag per page).
+// pageUpdated tells the owner a NEW VERSION of a page was published with
+// notify (the publish API, the owner's own script asking for it): "Page
+// updated: <title> (v<N>)", opening that version in the owner's view, under
+// the page_updated toggle and the sender's own cap, so a script publishing in
+// a loop buzzes at most notifySenderBurst times per notifySenderWindow — and
+// each version replaces the last on the device (one tag per page). An agent's
+// page_update never calls it (page_tools.go: the owner hears of a page once);
+// an officer's page goes through it and is held quiet by officerPushSends.
 //
-// sender is the bucket's key: a tool caller's askerKey, or a script's
-// personal token (pagePublishSender) — each its own bucket, never shared.
+// sender is the bucket's key: a script's personal token (pagePublishSender),
+// or an officer's key — each its own bucket, never shared.
 func (s *Server) pageUpdated(sender string, p pageUpdatedRef) {
 	tag := "page-" + strconv.FormatInt(p.id, 10) + "-updated"
 	// An officer's new version pushes nothing (officer_push.go): information.

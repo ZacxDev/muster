@@ -404,7 +404,7 @@ func TestTheOutcomeWritersWriteOnlyTheirOwnSessionsRunningRow(t *testing.T) {
 	if wrote, _ := f.plugins.RearmHostDispatch(f.asOwner, cid, "host-bravo", doneAgentSID); wrote {
 		t.Fatal("a Claude row's done was re-armed before it settled")
 	}
-	if wrote, _ := f.plugins.SettleHostDispatchDone(f.asOwner, cid, "host-bravo", doneOtherSID); wrote {
+	if wrote, _ := f.plugins.SettleHostDispatchDone(f.asOwner, cid, "host-bravo", doneOtherSID, ""); wrote {
 		t.Fatal("another session settled it")
 	}
 	if _, err := f.srv.endHostDispatch(f.asOwner, f.owner, id, "ended by owner", false); err != nil {

@@ -38,28 +38,90 @@ func TestASpawnedClaudesArgvNamesTheMirrorsMCPConfig(t *testing.T) {
 	mcp := spawnMCPWords{secret: secret, config: config}
 	want := []string{shell, "-l", "-c", wrapper, shell, prompt, secret, claude, "--mcp-config", config, "--session-id", sid,
 		"--permission-mode", "bypassPermissions", "--settings", `{"skipDangerousModePermissionPrompt":true}`, "--"}
-	if got := spawnArgv(shell, prompt, claude, sid, mcp, false, "", true); !slices.Equal(got, want) {
+	if got := spawnArgv(shell, prompt, claude, sid, mcp, notOfficer, false, "", true); !slices.Equal(got, want) {
 		t.Fatalf("with the endpoint:\n got %q\nwant %q", got, want)
 	}
 	// The chief's: --strict-mcp-config immediately before --mcp-config.
 	chief := spawnMCPWords{secret: secret, config: config, strict: true}
 	wantChief := []string{shell, "-l", "-c", wrapper, shell, prompt, secret, claude, "--strict-mcp-config", "--mcp-config", config, "--session-id", sid, "--"}
-	if got := spawnArgv(shell, prompt, claude, sid, chief, false, "", false); !slices.Equal(got, wantChief) {
+	if got := spawnArgv(shell, prompt, claude, sid, chief, notOfficer, false, "", false); !slices.Equal(got, wantChief) {
 		t.Fatalf("the chief's:\n got %q\nwant %q", got, wantChief)
 	}
 	if !slices.Contains(spawnConstantWords, spawnMCPStrictFlag) {
 		t.Fatal("the strict flag is not in spawnConstantWords, so the ';' check does not cover it")
 	}
 	plain := `p=$(cat -- "$1" && printf x) || exit 97; p=${p%x}; rm -f -- "$1"; shift; exec "$@" "$p"`
-	if got := spawnArgv(shell, prompt, claude, sid, spawnMCPWords{}, false, "", false); !slices.Equal(got,
+	if got := spawnArgv(shell, prompt, claude, sid, spawnMCPWords{}, notOfficer, false, "", false); !slices.Equal(got,
 		[]string{shell, "-l", "-c", plain, shell, prompt, claude, "--session-id", sid, "--"}) {
 		t.Fatalf("control, no endpoint: %q", got)
 	}
-	if got := spawnArgv(shell, "", "/opt/fixture/bin/muster-mirror", "ses_fixture71", mcp, true, "/opt/fixture/bin/opencode", false); slices.Contains(got, "--mcp-config") || slices.Contains(got, secret) {
+	if got := spawnArgv(shell, "", "/opt/fixture/bin/muster-mirror", "ses_fixture71", mcp, notOfficer, true, "/opt/fixture/bin/opencode", false); slices.Contains(got, "--mcp-config") || slices.Contains(got, secret) {
 		t.Fatalf("an opencode spawn got the MCP words: %q", got)
 	}
 	if !slices.Contains(spawnConstantWords, claudeMCPWrapper) || !slices.Contains(spawnConstantWords, spawnMCPConfigFlag) {
 		t.Fatal("the MCP wrapper or flag is not in spawnConstantWords, so the ';' check does not cover it")
+	}
+}
+
+// TestAnOfficersArgvIsLeanUnlessItsTypeGrantsTheFullContext pins an officer
+// spawn's argv as LITERAL words (officerContext): a lean officer's wrapper
+// exports the officer marker and the CLAUDE.md switch, its MCP config is
+// strict (muster alone, as the chief's) and it keeps the slash commands
+// (muster closes it by typing /exit); a
+// full-context officer's exports the marker only and is otherwise the
+// agent's argv; a chief's and an agent's carry neither (controls).
+func TestAnOfficersArgvIsLeanUnlessItsTypeGrantsTheFullContext(t *testing.T) {
+	const (
+		shell  = "/bin/fixture-sh"
+		prompt = "/run/fixture/muster-mirror/prompts/33"
+		secret = "/run/fixture/muster-mirror/prompts/33.mcp"
+		config = "/run/fixture/muster-mirror/prompts/mcp-config.json"
+		claude = "/opt/fixture/bin/claude"
+		sid    = "00000000-0000-4000-8000-000000000033"
+	)
+	mcpWrapper := `p=$(cat -- "$1" && printf x) || exit 97; p=${p%x}; rm -f -- "$1"; MUSTER_SPAWN_MCP_SECRET=$(cat -- "$2") || exit 96; ` +
+		`rm -f -- "$2"; export MUSTER_SPAWN_MCP_SECRET; shift 2; exec "$@" "$p"`
+	plain := `p=$(cat -- "$1" && printf x) || exit 97; p=${p%x}; rm -f -- "$1"; shift; exec "$@" "$p"`
+	lean := "export MUSTER_SPAWN_KIND=officer CLAUDE_CODE_DISABLE_CLAUDE_MDS=1; "
+	full := "export MUSTER_SPAWN_KIND=officer; "
+
+	strict := spawnMCPWords{secret: secret, config: config, strict: true}
+	want := []string{shell, "-l", "-c", lean + mcpWrapper, shell, prompt, secret, claude, "--strict-mcp-config", "--mcp-config", config,
+		"--session-id", sid, "--permission-mode", "bypassPermissions", "--settings", `{"skipDangerousModePermissionPrompt":true}`, "--"}
+	if got := spawnArgv(shell, prompt, claude, sid, strict, officerLean, false, "", true); !slices.Equal(got, want) {
+		t.Fatalf("a lean officer:\n got %q\nwant %q", got, want)
+	}
+	// No endpoint: no MCP words (a strict config with none would leave it no
+	// tools), but still no CLAUDE.md.
+	want = []string{shell, "-l", "-c", lean + plain, shell, prompt, claude, "--session-id", sid, "--"}
+	if got := spawnArgv(shell, prompt, claude, sid, spawnMCPWords{}, officerLean, false, "", false); !slices.Equal(got, want) {
+		t.Fatalf("a lean officer, no endpoint:\n got %q\nwant %q", got, want)
+	}
+	loose := spawnMCPWords{secret: secret, config: config}
+	want = []string{shell, "-l", "-c", full + mcpWrapper, shell, prompt, secret, claude, "--mcp-config", config, "--session-id", sid, "--"}
+	if got := spawnArgv(shell, prompt, claude, sid, loose, officerFull, false, "", false); !slices.Equal(got, want) {
+		t.Fatalf("a full-context officer:\n got %q\nwant %q", got, want)
+	}
+	for _, oc := range []officerContext{notOfficer} {
+		got := strings.Join(spawnArgv(shell, prompt, claude, sid, loose, oc, false, "", false), "\x00")
+		if strings.Contains(got, "MUSTER_SPAWN_KIND") || strings.Contains(got, "--disable-slash-commands") || strings.Contains(got, "CLAUDE_MDS") {
+			t.Fatalf("control: a non-officer's argv carries officer words: %q", got)
+		}
+	}
+	// THE ONE RULE: only an officer kind is an officer; full picks the context.
+	for _, c := range []struct {
+		kind string
+		full bool
+		want officerContext
+	}{{"officer", false, officerLean}, {"officer", true, officerFull}, {"chief", false, notOfficer}, {"chief", true, notOfficer}, {"agent", true, notOfficer}} {
+		if got := officerContextOf(c.kind, c.full); got != c.want {
+			t.Errorf("officerContextOf(%q, %v) = %d, want %d", c.kind, c.full, got, c.want)
+		}
+	}
+	for _, w := range []string{lean + plain, lean + mcpWrapper, full + plain, full + mcpWrapper} {
+		if !slices.Contains(spawnConstantWords, w) {
+			t.Errorf("%q is not in spawnConstantWords, so the ';' check does not cover it", w)
+		}
 	}
 }
 
@@ -100,7 +162,8 @@ func TestTheMCPFilesHoldTheEndpointAndTheSecretOnlyWhereTheyShould(t *testing.T)
 	if len(doc.MCPServers) != 1 || !ok || m.Type != "http" || m.URL != mcpFixtureURL {
 		t.Fatalf("config %s", raw)
 	}
-	wantH := map[string]string{"Authorization": "Bearer ${MUSTER_SPAWN_MCP_SECRET:-}", "X-Muster-Pane": "${TMUX_PANE:-}", "X-Muster-Tmux": "${TMUX:-}"}
+	wantH := map[string]string{"Authorization": "Bearer ${MUSTER_SPAWN_MCP_SECRET:-}", "X-Muster-Pane": "${TMUX_PANE:-}", "X-Muster-Tmux": "${TMUX:-}",
+		"X-Muster-Spawn-Kind": "${MUSTER_SPAWN_KIND:-}"}
 	if len(m.Headers) != len(wantH) {
 		t.Fatalf("headers %v, want %v", m.Headers, wantH)
 	}

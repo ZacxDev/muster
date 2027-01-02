@@ -436,7 +436,7 @@ func TestAskOwnerRefusesAProposalItCannotCarry(t *testing.T) {
 		{"text too long", map[string]any{"tool": "route_to_session", "subject": "mirror:" + routeSID,
 			"text": strings.Repeat("a", 2001)}, false, "proposes.text is over 2000 characters"},
 		{"the chief's own approve label", map[string]any{"approve": "Sure", "tool": "route_to_session", "subject": "mirror:" + routeSID, "text": "x"}, false,
-			"arguments are {question, options: [{label, description?}], multi?} or {question, proposes}"},
+			"arguments are {question, options: [{label, description?}], multi?, message_id?} or {question, proposes, message_id?}"},
 		{"multi", routeProposal("mirror:"+routeSID, "x"), true, "with proposes, leave options and multi out: muster sets the card's two buttons itself"},
 	} {
 		args := map[string]any{"question": "Send it?", "proposes": c.proposes}

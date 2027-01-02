@@ -11,16 +11,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/mirror"
 )
 
-// A MIRRORED OPENCODE SESSION AT THE DOOR (mirror_mcp.go, "A MIRRORED OPENCODE
-// SESSION GETS A NARROWER SET"), over a real Postgres: its host names it by
-// its session's KEY (X-Muster-Agent-Session) and marks it (X-Muster-Client:
-// opencode); it is bound only to the ONE window showing that session that its
-// host sends to, and offered the attention and task tools only.
+// A MIRRORED OPENCODE SESSION AT THE DOOR (mirror_mcp.go, "ONE TOOL SET FOR
+// EVERY RUNTIME"), over a real Postgres: its host names it by its session's KEY
+// (X-Muster-Agent-Session) and marks it (X-Muster-Client: opencode); it is bound
+// only to the ONE window showing that session that its host sends to. What it is
+// offered is mirror_mcp_runtimes_pg_test.go's.
 
 // The opencode windows the fixture adds to ws: @5 launcher-bound to
 // ses_launch, @6 a verified title binding to ses_title, @7 a title match the
@@ -54,7 +53,7 @@ func newOpenCodeMirrorFixture(t *testing.T) (*attnFixture, string) {
 // mirrorAsOpenCode is what muster-mirror forwards for an opencode caller:
 // the host's token, the marker and (key != "") the bound session's key.
 func mirrorAsOpenCode(token, key string) map[string]string {
-	h := map[string]string{"Authorization": "Bearer " + token, mirrorClientHeader: mirrorClientOpenCode}
+	h := map[string]string{"Authorization": "Bearer " + token, mirrorClientHeader: "opencode"}
 	if key != "" {
 		h[mirrorAgentSessionHeader] = key
 	}
@@ -76,52 +75,6 @@ func (f *attnFixture) toolList(t *testing.T, hdr map[string]string) string {
 		names = append(names, tl.Name)
 	}
 	return strings.Join(names, " ")
-}
-
-// TestAMirroredOpenCodeSessionGetsTheAttentionAndTaskToolsOnly: tools/list
-// for an opencode caller is exactly the attention and task tools (and
-// muster_help), its instructions name an opencode session and nothing only
-// Claude Code does, and every other tool of the door — named, with a bound
-// key — is refused by name and does not run. The Claude Code list beside it
-// is unchanged.
-//
-// 🔴 REGRESSION TEST: at the base the door ignored the marker and the key,
-// listing every operator tool to opencode's caller.
-func TestAMirroredOpenCodeSessionGetsTheAttentionAndTaskToolsOnly(t *testing.T) {
-	f, ws := newOpenCodeMirrorFixture(t)
-	const want = "attention_ask attention_wait attention_cancel tasks_list task_get task_comment task_set_status notify_owner muster_help"
-	for name, hdr := range map[string]map[string]string{
-		"the marker alone":   mirrorAsOpenCode(ws, ""),
-		"marker and key":     mirrorAsOpenCode(ws, "opencode:ses_launch"),
-		"the key, no marker": {"Authorization": "Bearer " + ws, mirrorAgentSessionHeader: "opencode:ses_launch"},
-		"a marker, any case": {"Authorization": "Bearer " + ws, mirrorClientHeader: " OpenCode "},
-	} {
-		if got := f.toolList(t, hdr); got != want {
-			t.Errorf("%s: tools = %s\nwant %s", name, got, want)
-		}
-	}
-	if got := f.toolList(t, mirrorAs(ws, focusSID)); !strings.Contains(got, "attention_answer") || !strings.Contains(got, "agent_destroy") {
-		t.Fatalf("control: the Claude Code list lost its operator tools: %s", got)
-	}
-	_, r, _ := f.mirrorRPC(t, mirrorAsOpenCode(ws, ""), `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)
-	init := string(r.Result)
-	if !strings.Contains(init, "mirrored opencode session") || strings.Contains(init, "Claude Code") || !strings.Contains(init, "call attention_ask") {
-		t.Fatalf("opencode's initialize: %s", init)
-	}
-	if got, want := instructionsOf(t, r), "muster's tools for a mirrored opencode session. "+wantMirrorOpenCodeAttention; got != want {
-		t.Errorf("opencode's initialize instructions:\n  %q\nwant exactly\n  %q", got, want)
-	}
-	for _, n := range []string{attentionAnswerTool, agentDestroyTool, chiefAskTool, connectorRequestsListTool} {
-		_, r, body := f.mirrorRPC(t, mirrorAsOpenCode(ws, "opencode:ses_launch"), mcpToolCall(n, map[string]any{"id": 1, "answer": "x", "name": "x"}))
-		if r == nil {
-			t.Fatalf("%s: %s", n, body)
-		}
-		// Unlisted for this caller, so explained without a definition (serveMCP's
-		// explainUnlisted) — never run.
-		if text, isErr := toolTextRaw(t, r); !isErr || !strings.Contains(text, n+" is not offered to a mirrored opencode session") {
-			t.Errorf("%s by an opencode session: %s", n, text)
-		}
-	}
 }
 
 // TestAMirroredOpenCodeSessionIsBoundByItsKeyOnly: an opencode caller's call
@@ -203,7 +156,7 @@ func TestAMirroredOpenCodeSessionAsksAndItsWaitReturnsTheAnswer(t *testing.T) {
 		t.Fatalf("the opencode session's ask is not shown under its window: %q", src)
 	}
 	rd, hdr := form(url.Values{"option": {"yes"}})
-	if w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(out.ID, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
+	if w := f.call(t, http.MethodPost, "/asks/asks/"+strconv.FormatInt(out.ID, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
 		t.Fatalf("answer: %d", w.Code)
 	}
 	var delivery string
@@ -220,13 +173,12 @@ func TestAMirroredOpenCodeSessionAsksAndItsWaitReturnsTheAnswer(t *testing.T) {
 	}
 }
 
-// TestAnOpenCodeHostDispatchsSessionWorksItsOwnTaskAndClaimsNothing: the
-// session of an opencode host dispatch — its row records the BARE session id
-// — reaches exactly its dispatch's task through the task tools, called by its
-// key; another task is no such task. Setting it in_progress claims nothing:
-// a claim is judged by its Claude session's window (sessionEnded), which an
-// opencode session never has.
-func TestAnOpenCodeHostDispatchsSessionWorksItsOwnTaskAndClaimsNothing(t *testing.T) {
+// TestAnOpenCodeHostDispatchsSessionWorksItsOwnTaskAndReportsDone: the session of
+// an opencode host dispatch — its row records the BARE session id — reaches
+// exactly its dispatch's task through the task tools, called by its key; another
+// task is no such task. Setting it in_progress claims it for that session, until
+// its window is gone, and agent_report_done records its own dispatch as done.
+func TestAnOpenCodeHostDispatchsSessionWorksItsOwnTaskAndReportsDone(t *testing.T) {
 	f := newDoneFixture(t)
 	task := f.task(t, "Fix the README")
 	other := f.task(t, "Someone else's job")
@@ -242,7 +194,7 @@ func TestAnOpenCodeHostDispatchsSessionWorksItsOwnTaskAndClaimsNothing(t *testin
 		ctx = context.WithValue(ctx, mirrorHostCtxKey{}, mirror.Token{ID: 9, OwnerID: f.owner, Host: "host-bravo"})
 		req := httptest.NewRequest(http.MethodPost, "/mirror/mcp", strings.NewReader(mcpToolCall(tool, args))).WithContext(ctx)
 		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set(mirrorClientHeader, mirrorClientOpenCode)
+		req.Header.Set(mirrorClientHeader, "opencode")
 		req.Header.Set(mirrorAgentSessionHeader, "opencode:"+ocSID)
 		w := httptest.NewRecorder()
 		f.srv.handleMirrorMCP(w, req)
@@ -258,15 +210,37 @@ func TestAnOpenCodeHostDispatchsSessionWorksItsOwnTaskAndClaimsNothing(t *testin
 	if n, err := f.srv.ext.Notes.Get(f.asOwner, task.ID); err != nil || n.Status != "in_progress" {
 		t.Fatalf("the task after in_progress: %v %+v", err, n.Status)
 	}
-	var links int
-	if err := f.pool.QueryRow(authz.System(context.Background()), `SELECT count(*) FROM task_sessions WHERE note_id = $1 AND session_id LIKE '%' || $2`, task.ID, ocSID).Scan(&links); err != nil || links != 0 {
-		t.Fatalf("the opencode session claimed its task: %d link(s) (%v)", links, err)
+	claims := func() (n int) {
+		t.Helper()
+		if err := f.pool.QueryRow(authz.System(context.Background()), `SELECT count(*) FROM task_sessions WHERE note_id = $1 AND session_id = 'opencode:' || $2::text
+			AND claimed_at IS NOT NULL AND claim_host = 'host-bravo'`, task.ID, ocSID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if claims() != 1 {
+		t.Fatal("the opencode session set its task in_progress and does not hold it")
 	}
 	if out := call(taskGetTool, map[string]any{"id": other.ID}); !strings.Contains(out, "no such task: "+oid) {
 		t.Fatalf("another task: %s", out)
 	}
-	if out := call(agentReportDoneTool, map[string]any{"summary": "done"}); !strings.Contains(out, agentReportDoneTool+" is not offered to a mirrored opencode session") {
+	if out := call(agentReportDoneTool, map[string]any{"summary": "README fixed"}); !strings.Contains(out, "your owner is told you finished") {
 		t.Fatalf("agent_report_done from an opencode dispatch: %s", out)
+	}
+	f.m.mu.Lock()
+	for i := range f.m.hosts {
+		f.m.hosts[i].StatusReport = true
+	}
+	f.m.mu.Unlock()
+	// The host still lists a window of its runtime, on a session it cannot name
+	// now: that may be it. Another session in it is not.
+	f.setBravoWindows(mirror.Window{Session: "agents", ID: win, Runtime: mirror.RuntimeOpenCode})
+	if n, err := f.srv.ReleaseEndedClaims(f.asOwner); err != nil || claims() != 1 {
+		t.Fatalf("a window that names no session ended the claim (%d released, %v)", n, err)
+	}
+	f.setBravoWindows(mirror.Window{Session: "agents", ID: win, Runtime: mirror.RuntimeOpenCode, AgentSession: "ses_next", AgentSend: true})
+	if n, err := f.srv.ReleaseEndedClaims(f.asOwner); err != nil || claims() != 0 {
+		t.Fatalf("the session's window is gone and its claim stays (%d released, %v)", n, err)
 	}
 }
 
@@ -298,20 +272,5 @@ func TestAnOpenCodeKeyInTheClaudeHeaderIsNoClaudeSession(t *testing.T) {
 	var n int
 	if err := f.pool.QueryRow(authz.System(context.Background()), `SELECT count(*) FROM attention_asks WHERE question = 'smuggled through the Claude header?'`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("%d ask(s) filed through the Claude header (%v)", n, err)
-	}
-}
-
-// TestAnOpenCodeCallerIsNoMirroredSessionForTheOperatorRules: the operator
-// tools' caller-kind rule (mirroredSession, which ownersOwnSession and the
-// dispatch holds build on) admits a Claude session and never an opencode
-// caller, however it was bound.
-func TestAnOpenCodeCallerIsNoMirroredSessionForTheOperatorRules(t *testing.T) {
-	claude := toolCaller{asker: attention.Asker{MirrorHost: "ws", MirrorSession: focusSID}}
-	oc := toolCaller{asker: attention.Asker{MirrorHost: "ws", MirrorSession: "opencode:ses_launch"}}
-	if !claude.mirroredSession() || claude.openCodeSession() {
-		t.Fatalf("a Claude session: mirrored %v, opencode %v", claude.mirroredSession(), claude.openCodeSession())
-	}
-	if oc.mirroredSession() || !oc.openCodeSession() {
-		t.Fatalf("an opencode caller: mirrored %v, opencode %v", oc.mirroredSession(), oc.openCodeSession())
 	}
 }

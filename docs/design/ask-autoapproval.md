@@ -105,7 +105,7 @@ The table cannot split waiting episodes into permission prompts versus
 |---|---|---|---|---|
 | Plain-text question at turn end | `session_episodes` (0073, 0077, 0079): the `jev_*` scores and `end_reason` only, and only once past the idle threshold | not stored | not stored | the owner types in the pane, or the send queue |
 | `AskUserQuestion` | in memory only, `internal/askq/store.go:18-24`; resolved entries kept `Retain = 15 * time.Minute` (`:142`) | in memory | in memory (the chosen option when muster typed it) | opened by `handleMirrorAskOpen` (`internal/api/mirror_ask.go:152`); answered by `AnswerWindow` (`internal/mirror/askanswer.go:111`) as keystrokes, step-up gated (`mirror_ask.go:416`) |
-| `attention_ask` | `attention_asks` (0025), kept forever; no repository or working directory | yes | `answer`, `answered_by` (`operator`, or `chief` for a `to_chief` ask since 0050) | `POST /attention/asks/{id}/answer`, `attention_answer`, or a message in the session (`answered_in_session`, 0026) |
+| `attention_ask` | `attention_asks` (0025), kept forever; no repository or working directory | yes | `answer`, `answered_by` (`operator`, or `chief` for a `to_chief` ask since 0050) | `POST /asks/asks/{id}/answer`, `attention_answer`, or a message in the session (`answered_in_session`, 0026) |
 | opencode question or permission request | the host's memory (`internal/mirrorhost/opencode_asks.go:52-70`) | live only | not stored | `handleAttentionOpenCodeAnswer` (`internal/api/attention_opencode.go:187`), step-up gated (`:207`), "always" refused (`:32`) |
 | Permission prompt (Claude Code) | nowhere; the window's `waiting` status | the host's pending-action summary, live | not stored | the terminal only |
 
@@ -526,7 +526,7 @@ still demotes the rule.
 
 ### The review UI
 
-A **Log** tab on the Asks page (`/attention?tab=log`):
+A **Log** tab on the Asks page (`/asks?tab=log`):
 
 - **List**, newest first: kind, where (the window's `<where>`), repo, the
   question's first line, the answer and who gave it, latency, and a **shadow**
@@ -539,7 +539,7 @@ A **Log** tab on the Asks page (`/attention?tab=log`):
   `continue` or `merge`). It is created in `shadow`. Rows sharing its
   `question_norm` are counted on the form ("matches 14 past asks, you agreed
   with 13").
-- **Rules** (`/attention?tab=rules`): each rule's tier, matchers, matches,
+- **Rules** (`/asks?tab=rules`): each rule's tier, matchers, matches,
   agreement, last 20 matches, promote (when offered), demote, edit, delete.
 - Rows whose text was purged show "text expired" and keep everything else.
 
@@ -644,8 +644,8 @@ The plan, as written:
 - **Files.** `ask_rules` migration; `internal/askrules/` (matcher, tiers,
   agreement, promotion offer); `internal/askrules/never/` (the list);
   the LLM proposer; `internal/ui/` Log and Rules tabs; routes
-  `GET /attention?tab=log|rules`, `POST /attention/rules`,
-  `POST /attention/rules/{id}` (edit, promote, demote, delete; promote
+  `GET /asks?tab=log|rules`, `POST /asks/rules`,
+  `POST /asks/rules/{id}` (edit, promote, demote, delete; promote
   step-up gated).
 - **Tests.** A table test for each never-auto reason with a question that
   trips only that reason, plus a positive control that trips none; the matcher

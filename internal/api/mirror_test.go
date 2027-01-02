@@ -112,6 +112,8 @@ type fakeMirror struct {
 	statusReport bool
 	// openCodeSend is HostView.OpenCodeSend (when online and interactive).
 	openCodeSend bool
+	// codexSend is HostView.CodexSend, the same way.
+	codexSend bool
 	// offlineSince is HostView.OfflineSince while offline (as the hub sets it
 	// for a host that dropped); zero = a host that never was online here.
 	offlineSince time.Time
@@ -140,6 +142,10 @@ type fakeMirror struct {
 	// noHosts: Hosts lists nothing — a hub that has not seen the host (a
 	// fresh process before the host reconnects).
 	noHosts bool
+	// repos and githubRepos are the host's per-window checkout folder names
+	// and GitHub owner/names (HostView.Repos, HostView.GitHubRepos), by
+	// window id; nil = none.
+	repos, githubRepos map[string]string
 	// shown is the mirror.ShownSession each PasteWindow named, in order.
 	shown []string
 	// teamHosts is what VisibleHosts lists beside nothing of the fake's own
@@ -216,6 +222,7 @@ func (f *fakeMirror) Hosts(ctx context.Context) []mirror.HostView {
 	hv := mirror.HostView{Host: "ws", Sessions: []string{"chief", "main"}, Labels: f.labels, Activity: f.activity, Online: f.online, Interactive: f.interactive}
 	hv.StatusReport = f.statusReport && f.online
 	hv.OpenCodeSend = f.openCodeSend && f.online && f.interactive
+	hv.CodexSend = f.codexSend && f.online && f.interactive
 	if !f.online {
 		hv.OfflineSince = f.offlineSince
 	}
@@ -235,6 +242,7 @@ func (f *fakeMirror) Hosts(ctx context.Context) []mirror.HostView {
 		hv.Windows = mirror.NormalizeWindows(f.windows, 0)
 		hv.Sessions, hv.Claude, hv.Labels, hv.Activity = mirror.SessionsOf(hv.Windows)
 	}
+	hv.Repos, hv.GitHubRepos = f.repos, f.githubRepos
 	return append([]mirror.HostView{hv}, f.others...)
 }
 

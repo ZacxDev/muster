@@ -108,15 +108,24 @@ func emojiPictograph(r rune) bool {
 // sequence (see EMOJI SEQUENCES above), and only there.
 func HiddenCharRefusalInPost(v string) string {
 	rs := []rune(v)
-	at := make([]int, len(rs))
 	for i, n := 0, 0; i < len(rs); i++ {
-		at[i] = n
+		if HiddenInPostAt(rs, i) {
+			return fmt.Sprintf("it carries an invisible or non-printing character (U+%04X at byte %d) outside an emoji sequence; "+
+				"an agent's request may contain only characters its owner can see", rs[i], n)
+		}
 		n += len(string(rs[i]))
 	}
-	refuse := func(i int) string {
-		return fmt.Sprintf("it carries an invisible or non-printing character (U+%04X at byte %d) outside an emoji sequence; "+
-			"an agent's request may contain only characters its owner can see", rs[i], at[i])
-	}
+	return ""
+}
+
+// HiddenInPostAt reports whether rs[i] is a character HiddenCharRefusalInPost
+// refuses: U+FE0F/U+FE0E, U+200D and U+20E3 outside a valid emoji sequence
+// (EMOJI SEQUENCES above), and every other hidden character. It is THE rule
+// for posted text: the refusal and every display that flags a posted text's
+// hidden characters (a sent post's record) read it, so a post the screen
+// accepted is never drawn as holding one.
+func HiddenInPostAt(rs []rune, i int) bool {
+	r := rs[i]
 	// prevEmoji: the rune before i is an emoji pictograph, or a selector
 	// directly after one (👩🏽, ❤️ before a joiner).
 	prevEmoji := func(i int) bool {
@@ -128,28 +137,16 @@ func HiddenCharRefusalInPost(v string) string {
 		}
 		return false
 	}
-	for i, r := range rs {
-		switch r {
-		case 0xFE0F, 0xFE0E:
-			if i == 0 || !emojiBase(rs[i-1]) {
-				return refuse(i)
-			}
-		case 0x200D:
-			if !prevEmoji(i) || i+1 >= len(rs) || !emojiPictograph(rs[i+1]) {
-				return refuse(i)
-			}
-		case 0x20E3:
-			keycap := func(r rune) bool { return r == '#' || r == '*' || (r >= '0' && r <= '9') }
-			if !(i >= 1 && keycap(rs[i-1])) && !(i >= 2 && rs[i-1] == 0xFE0F && keycap(rs[i-2])) {
-				return refuse(i)
-			}
-		default:
-			if hiddenRune(r) {
-				return refuse(i)
-			}
-		}
+	switch r {
+	case 0xFE0F, 0xFE0E:
+		return i == 0 || !emojiBase(rs[i-1])
+	case 0x200D:
+		return !prevEmoji(i) || i+1 >= len(rs) || !emojiPictograph(rs[i+1])
+	case 0x20E3:
+		keycap := func(r rune) bool { return r == '#' || r == '*' || (r >= '0' && r <= '9') }
+		return !(i >= 1 && keycap(rs[i-1])) && !(i >= 2 && rs[i-1] == 0xFE0F && keycap(rs[i-2]))
 	}
-	return ""
+	return hiddenRune(r)
 }
 
 // VisibleEscape renders v so that NOTHING in it is left to the eye's guess:

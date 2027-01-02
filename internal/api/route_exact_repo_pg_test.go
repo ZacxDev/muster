@@ -178,7 +178,8 @@ func TestATaskWithARepoFieldRoutesByTheSameRule(t *testing.T) {
 // Nor does a repository named only inside a fenced block, an indented or
 // quoted line, or a stack trace's scheme-less path count.
 //
-// RED on bd158284c: every phrasing routed to routeSID.
+// RED on bd158284c: every phrasing routed to routeSID. Round 3's cases RED at
+// ee1997feb: each routed to routeSID.
 func TestAPullRequestInAnyShapeNeverFallsBackToItsRepo(t *testing.T) {
 	for name, c := range map[string]struct{ subject, body string }{
 		"PR #N":          {"Review comments", "Review on " + rrLedger + " PR #9917: please fix the nil check."},
@@ -204,6 +205,20 @@ func TestAPullRequestInAnyShapeNeverFallsBackToItsRepo(t *testing.T) {
 		"html blockquote":         {"Nightly build failed", "<blockquote>" + rrLedger + " is red</blockquote>Can someone look?"},
 		"inline code":             {"Nightly build failed", "The import of `" + rrLedger + "` panicked. Can someone look?"},
 		"nbsp-indented line":      {"Nightly build failed", "It failed:\n\u00a0\u00a0at " + rrLedger + " main.go:12\nCan someone look?"},
+		// Round 3's: CJK sides, full-width ASCII, GitHub's autolink, the
+		// pull_request family, an API path.
+		"CJK, Chinese":               {"Review comments", "仓库 " + rrLedger + " 的PR9917需要rebase"},
+		"CJK, Japanese":              {"Review comments", "リポジトリ " + rrLedger + " のPR9917はリベースが必要です"},
+		"full-width PR":              {"Review comments", "ＰＲ 9917 on " + rrLedger + " needs a rebase."},
+		"GH-N":                       {"Review comments", "GH-9917 on " + rrLedger + " needs a rebase."},
+		"underscored pull_request N": {"Review comments", "pull_request 9917 on " + rrLedger + " needs a rebase."},
+		"PullRequest":                {"Review comments", "The PullRequest on " + rrLedger + " needs a rebase."},
+		"/pulls/N":                   {"Review comments", "On " + rrLedger + ", see /pulls/9917 for the rebase."},
+		// #1440's round 1: CJK words for a pull request, the prolonged mark.
+		"ja プルリク":   {"Review comments", "リポジトリ " + rrLedger + " のプルリク9917をレビュー"},
+		"zh 拉取请求":   {"Review comments", "仓库 " + rrLedger + " 的拉取请求9917需要rebase"},
+		"ko 풀 리퀘스트": {"Review comments", "저장소 " + rrLedger + " 풀 리퀘스트 9917 확인 부탁"},
+		"after ー":   {"Review comments", "リポジトリ " + rrLedger + " のサーバーPR9917を確認"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := newExactRouteFixture(t)

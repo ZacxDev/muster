@@ -26,12 +26,12 @@ import (
 // now also offers Confirm and Refuse, each of which runs a PASSKEY CEREMONY
 // FOR THAT ONE DECISION:
 //
-//	POST /attention/asks/{id}/stepup/passkey/options
+//	POST /asks/asks/{id}/stepup/passkey/options
 //	  → {available:false} for an account with no passkey (no challenge
 //	    minted), else {available, challenge_id, options}: a GoTrue sign-in
 //	    challenge with user verification REQUIRED, which muster records as
 //	    minted for this person and this card (stepUpCardWeb.mint).
-//	POST /attention/asks/{id}/stepup/passkey/verify
+//	POST /asks/asks/{id}/stepup/passkey/verify
 //	  {challenge_id, credential, answer: "Confirm"|"Refuse", return}
 //	  → the card decided exactly as the phone's signed action decides it.
 //
@@ -302,7 +302,7 @@ func (s *Server) stepUpCardRefusal(ctx context.Context, id int64) (string, int) 
 	return "", 0
 }
 
-// handleStepUpCardPasskeyOptions is POST /attention/asks/{id}/stepup/passkey/options.
+// handleStepUpCardPasskeyOptions is POST /asks/asks/{id}/stepup/passkey/options.
 func (s *Server) handleStepUpCardPasskeyOptions(w http.ResponseWriter, r *http.Request) {
 	creds, refused := s.stepUpPasskeyRefusal(w, r)
 	if refused {
@@ -354,7 +354,7 @@ func (s *Server) handleStepUpCardPasskeyOptions(w http.ResponseWriter, r *http.R
 	s.writeJSON(w, http.StatusOK, map[string]any{"available": true, "challenge_id": o.ChallengeID, "options": json.RawMessage(opts)})
 }
 
-// handleStepUpCardPasskeyVerify is POST /attention/asks/{id}/stepup/passkey/verify.
+// handleStepUpCardPasskeyVerify is POST /asks/asks/{id}/stepup/passkey/verify.
 func (s *Server) handleStepUpCardPasskeyVerify(w http.ResponseWriter, r *http.Request) {
 	creds, refused := s.stepUpPasskeyRefusal(w, r)
 	if refused {

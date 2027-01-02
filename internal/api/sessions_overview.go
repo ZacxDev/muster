@@ -235,9 +235,11 @@ func liveOf(sessions []liveSession) focus.Live {
 // title and body as stored, and the event's change line), never on the event's
 // JSON, whose keys would match every session that ever touched a task; and the
 // agents already bound to the task are left out — the event names them
-// already, and a hint is for who ELSE may be on it.
+// already, and a hint is for who ELSE may be on it. When the task's or the
+// message's session is the chief's to judge, it also carries the sessions to
+// judge between (candidates), which the turn then shows in the hint's place.
 func (s *Server) pluginSessionHints(ctx context.Context, chief agents.Agent, m plugins.Message) plugins.Hints {
-	h := plugins.Hints{Window: focus.HistoryWindow}
+	h := plugins.Hints{Window: focus.HistoryWindow, Straight: s.straightUntold(ctx)}
 	text, bound := m.Subject+"\n"+m.Body, map[int64]bool(nil)
 	if plugins.IsTaskEvent(m) {
 		text, bound = s.taskEventHintText(ctx, m)
@@ -247,6 +249,7 @@ func (s *Server) pluginSessionHints(ctx context.Context, chief agents.Agent, m p
 	byPR := s.prHints(ctx, text)
 	if s.ext.Focus == nil {
 		h.Sessions = mergeHints(plugins.MaxHintSessions, byPR)
+		s.addCandidates(ctx, chief, m, &h)
 		return h
 	}
 	live := hintableSessions(s.liveSessions(ctx, chief.ID))
@@ -284,7 +287,24 @@ func (s *Server) pluginSessionHints(ctx context.Context, chief agents.Agent, m p
 		}
 	}
 	h.Sessions = mergeHints(plugins.MaxHintSessions, byPR, byFocus, s.repoHints(ctx, text))
+	s.addCandidates(ctx, chief, m, &h)
 	return h
+}
+
+// addCandidates puts the sessions the chief may judge m between on its hint h,
+// which the turn shows in the hint's place. With none to list the hint stays, as
+// for a plugin that is not switched on.
+func (s *Server) addCandidates(ctx context.Context, chief agents.Agent, m plugins.Message, h *plugins.Hints) {
+	on, err := s.chiefJudgesMessage(ctx, m)
+	if err != nil {
+		s.logger.Printf("plugins: message %d: may its session be judged: %v", m.ID, err)
+	}
+	h.ChiefJudges = on
+	in := s.addConversations(ctx, m, h)
+	if !on && !plugins.IsTaskEvent(m) {
+		return
+	}
+	h.Candidates = s.candidates(ctx, chief, m, h.Sessions, in)
 }
 
 // mergeHints is the lists' sessions in order — each list in its own order, a
@@ -359,13 +379,13 @@ func (s *Server) prHints(ctx context.Context, text string) []plugins.SessionHint
 // text (or named outright: fleet_find's pr and branch), at most limit
 // sessions: the same sessions, rows and order.
 func (s *Server) prHintsFor(ctx context.Context, mentions []prroute.Mention, branches []string, limit int) []plugins.SessionHint {
-	out, _ := s.prHintsRead(ctx, mentions, branches, limit)
+	out, _ := s.prHintsRead(ctx, s.mirrorRouteEntries(ctx), mentions, branches, limit)
 	return out
 }
 
 // prHintsRead is prHintsFor with whether its read failed (it is logged
 // either way): a caller that must not mistake a failure for "none" reads it.
-func (s *Server) prHintsRead(ctx context.Context, mentions []prroute.Mention, branches []string, limit int) ([]plugins.SessionHint, error) {
+func (s *Server) prHintsRead(ctx context.Context, among []mirror.SessionView, mentions []prroute.Mention, branches []string, limit int) ([]plugins.SessionHint, error) {
 	if s.ext.PRSessions == nil {
 		return nil, nil
 	}
@@ -374,12 +394,12 @@ func (s *Server) prHintsRead(ctx context.Context, mentions []prroute.Mention, br
 	}
 	entries := map[string]mirror.SessionView{}
 	var keys []string
-	for _, e := range s.mirrorClaudeEntries(ctx) {
-		if _, seen := entries[e.ClaudeSession]; seen {
+	for _, e := range among {
+		if _, seen := entries[e.SessionKey()]; seen {
 			continue
 		}
-		entries[e.ClaudeSession] = e
-		keys = append(keys, e.ClaudeSession)
+		entries[e.SessionKey()] = e
+		keys = append(keys, e.SessionKey())
 	}
 	if len(keys) == 0 {
 		return nil, nil
@@ -434,9 +454,9 @@ func matchPRHints(mentions []prroute.Mention, branches []string, rows []plugins.
 	return out
 }
 
-// repoHints is the hint's repo matches for text: the online mirrored Claude
-// Code windows of ctx's principal — every one, idle or not, the windows
-// route_to_session takes (mirrorClaudeEntries, the most recently active window
+// repoHints is the hint's repo matches for text: the online mirrored
+// windows of ctx's principal — every one, idle or not, the windows
+// route_to_session takes (mirrorRouteEntries, the most recently active window
 // per conversation) — whose repo name the text covers in hintMinTerms parts
 // (focus.MatchRepos), best first. The window LABEL is not matched: it is a
 // host codename, not a task title (session_meta.go).
@@ -447,8 +467,8 @@ func matchPRHints(mentions []prroute.Mention, branches []string, rows []plugins.
 func (s *Server) repoHints(ctx context.Context, text string) []plugins.SessionHint {
 	var metas []focus.SessionMeta
 	entries := map[focus.Subject]mirror.SessionView{}
-	for _, e := range s.mirrorClaudeEntries(ctx) {
-		sub := focus.MirrorSubject(e.ClaudeSession)
+	for _, e := range s.mirrorRouteEntries(ctx) {
+		sub := focus.MirrorSubject(e.SessionKey())
 		if _, seen := entries[sub]; seen {
 			continue
 		}
@@ -495,10 +515,11 @@ func (s *Server) taskEventHintText(ctx context.Context, m plugins.Message) (stri
 	return text, bound
 }
 
-// pluginHints is the deliverer's HintFunc for ext: nil without a focus store
-// and without pull-request routing's store.
+// pluginHints is the deliverer's HintFunc for ext: nil without a focus store,
+// without pull-request routing's store, without task events a session could
+// take and without messages one could.
 func (s *Server) pluginHints(ext Extensions) plugins.HintFunc {
-	if ext.Focus == nil && ext.PRSessions == nil {
+	if ext.Focus == nil && ext.PRSessions == nil && !(taskRoutingOn(ext) && routesOn(ext)) && !messageRoutingOn(ext) {
 		return nil
 	}
 	return s.pluginSessionHints

@@ -149,7 +149,7 @@ func TestAnOfficersTaskCardsPushHasItsTwoButtons(t *testing.T) {
 		}
 	}
 	for _, want := range []string{"Task #" + strconv.FormatInt(n.ID, 10) + ": officer-task-fixture capture ledger",
-		"On: Claude Code (your Claude account)", "Repo: none", "Brief: " + apBriefLine1} {
+		"On: Claude Code", "Repo: none", "Brief: " + apBriefLine1} {
 		if !strings.Contains(p.Body, want) {
 			t.Errorf("the officer's card's body lacks %q:\n%s", want, p.Body)
 		}

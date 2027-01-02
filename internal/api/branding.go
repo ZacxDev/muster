@@ -579,7 +579,7 @@ func (s *Server) accountBrandingSection(r *http.Request) string {
 	if b.HasLogo() {
 		ub := ui.Brand{ETag: b.ETag}
 		sb.WriteString(`<div class="flex items-center gap-4" data-testid="branding-preview">
-<img src="` + ub.Versioned(BrandLogoPath) + `" alt="Current logo" class="h-12 w-auto max-w-[10rem] rounded bg-bg object-contain p-1 ring-1 ring-inset ring-edge">
+<img src="` + ub.Versioned(BrandLogoPath) + `" alt="Current logo" class="` + ui.BrandLogoPreviewClass + `">
 <img src="` + ub.Versioned(BrandIcon192Path) + `" alt="App icon" width="48" height="48" class="h-12 w-12 rounded-lg bg-bg ring-1 ring-inset ring-edge">
 </div>`)
 	} else {

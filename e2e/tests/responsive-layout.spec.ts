@@ -49,7 +49,7 @@ test.afterAll(async () => {
 
 // Every nav page the operator can open on this server.
 const ROUTES = [
-  '/tasks', '/connectors', '/attention', '/answers', '/pages', '/flows', '/plugins', '/rules', '/usage',
+  '/tasks', '/connectors', '/asks', '/answers', '/pages', '/flows', '/plugins', '/rules', '/usage',
   '/officers', '/officers/new', '/officers/spawns', '/morning',
   '/account', '/account/credentials', '/account/tokens', '/account/features', '/account/hosts', '/account/apps',
   '/admin/apps',

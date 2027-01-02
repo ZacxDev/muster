@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/authz"
@@ -152,9 +155,11 @@ func (f focusSessions) Candidates(ctx context.Context) ([]focus.Candidate, error
 		// A Claude window waiting on the person (a permission prompt, an
 		// AskUserQuestion picker) writes no transcript row a focus tail
 		// renders until it is answered, so when it began waiting is when its
-		// tail last could have moved (focus.Candidate.WaitingSince). Claude
-		// windows only: the measurement behind it is Claude Code's.
-		if e.Claude && e.Status == mirror.StatusWaiting && e.StatusSince > 0 {
+		// tail last could have moved (focus.Candidate.WaitingSince). The same
+		// holds for a runtime whose host counts a waiting window as active now
+		// (Codex), and for no other: its activity does not move meanwhile.
+		rt, _ := e.Spec()
+		if (e.Claude || rt.LastMessage) && e.Status == mirror.StatusWaiting && e.StatusSince > 0 {
 			c.WaitingSince = time.UnixMilli(e.StatusSince)
 		}
 		out = append(out, c)
@@ -168,10 +173,8 @@ func (f focusSessions) Candidates(ctx context.Context) ([]focus.Candidate, error
 // "<runtime>:<id>", mirror.SessionView.SessionKey), most recently active
 // first.
 //
-// 🔴 A READ, NEVER A SEND. Focus, the sessions overview's list (liveSessions)
-// and session_context read through it. Routing and the send queue stay on
-// mirrorClaudeEntries: each of those is a way to SEND, and they send only to
-// Claude Code (opencode's gated send is its own path, RuntimeSpec.GatedSend).
+// 🔴 A READ, NEVER WHO CAN BE SENT TO: the windows muster offers as a route's target
+// are mirrorRouteEntries, and a named one is judged by resolveRouteTarget.
 func (s *Server) mirrorFocusEntries(ctx context.Context) []mirror.SessionView {
 	if s.ext.Mirror == nil {
 		return nil
@@ -186,7 +189,8 @@ func (s *Server) mirrorFocusEntries(ctx context.Context) []mirror.SessionView {
 }
 
 // mirrorFocusEntryFor is the online window whose conversation's key is key
-// (mirrorFocusEntries), and whether there is one.
+// (mirrorFocusEntries; the most recently active, should two list it), and whether
+// there is one.
 func (s *Server) mirrorFocusEntryFor(ctx context.Context, key string) (mirror.SessionView, bool) {
 	for _, e := range s.mirrorFocusEntries(ctx) {
 		if e.SessionKey() == key {
@@ -196,31 +200,21 @@ func (s *Server) mirrorFocusEntryFor(ctx context.Context, key string) (mirror.Se
 	return mirror.SessionView{}, false
 }
 
-// mirrorClaudeEntries is every ONLINE mirrored window of ctx's principal whose
-// host reports a Claude session id for it, most recently active first.
-func (s *Server) mirrorClaudeEntries(ctx context.Context) []mirror.SessionView {
+// mirrorRouteEntries is the windows of mirrorFocusEntries that muster itself may
+// pick or offer as a route's target: every Claude Code one, and another runtime's
+// only where its host sends to it (mirror.SendBlocked). One that cannot be sent to
+// must not make an exact match ambiguous, nor be a candidate.
+func (s *Server) mirrorRouteEntries(ctx context.Context) []mirror.SessionView {
 	if s.ext.Mirror == nil {
 		return nil
 	}
-	var out []mirror.SessionView
-	for _, e := range mirror.Ordered(s.ext.Mirror.Hosts(ctx)) {
-		if e.Online && e.Claude && e.ClaudeSession != "" {
-			out = append(out, e)
-		}
+	hosts := map[string]mirror.HostView{}
+	for _, h := range s.ext.Mirror.Hosts(ctx) {
+		hosts[h.Host] = h
 	}
-	return out
-}
-
-// mirrorEntryForSession is the online window whose conversation is Claude
-// session sid (the most recently active, should two list it), and whether
-// there is one.
-func (s *Server) mirrorEntryForSession(ctx context.Context, sid string) (mirror.SessionView, bool) {
-	for _, e := range s.mirrorClaudeEntries(ctx) {
-		if e.ClaudeSession == sid {
-			return e, true
-		}
-	}
-	return mirror.SessionView{}, false
+	return slices.DeleteFunc(s.mirrorFocusEntries(ctx), func(e mirror.SessionView) bool {
+		return mirror.SendBlocked(hosts[e.Host], e) != ""
+	})
 }
 
 // errNoSession is a subject focus cannot read: an agent the owner does not
@@ -274,11 +268,17 @@ func (s *Server) agentTail(ctx context.Context, id int64) ([]focus.Entry, error)
 	if err != nil {
 		return nil, errNoSession
 	}
-	sessions, err := s.ext.Agents.ListSessions(ctx, a.ID)
-	if err != nil || len(sessions) == 0 {
+	// Its newest conversation that is not an officer chat lane
+	// (latestSessionFor): a person's chat with an officer is theirs, and
+	// focus is read for the agent's owner — a team's, for a team officer.
+	latest, err := s.latestSessionFor(ctx, a, false)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
 		return nil, err
 	}
-	msgs, err := s.ext.Agents.ListRecentChatMessages(ctx, sessions[0].ID, focusAgentMessages)
+	msgs, err := s.ext.Agents.ListRecentChatMessages(ctx, latest.ID, focusAgentMessages)
 	if err != nil {
 		return nil, err
 	}
@@ -357,10 +357,14 @@ func (s *Server) mirrorRead(ctx context.Context, e mirror.SessionView, sid strin
 	var idx mirrorIndex
 	var otherConversation bool
 	got := make(chan struct{}, 1)
-	done := make(chan error, 1)
-	safeGo(s.logger, "focus: read a mirrored tail", func() {
-		done <- s.ext.Mirror.WatchWindow(ctx, e.Host, e.Session, e.Window, "", 0, func(m mirror.Msg) error {
+	err := s.awaitMirrorWatch(ctx, cancel, "focus: read a mirrored tail", focusTailTimeout, got, nil, func() error {
+		return s.ext.Mirror.WatchWindow(ctx, e.Host, e.Session, e.Window, "", 0, func(m mirror.Msg) error {
 			mu.Lock()
+			if ctx.Err() != nil {
+				// The read is over (it may have returned already): touch nothing.
+				mu.Unlock()
+				return nil
+			}
 			if m.Gen != sid {
 				otherConversation = true
 				mu.Unlock()
@@ -392,20 +396,6 @@ func (s *Server) mirrorRead(ctx context.Context, e mirror.SessionView, sid strin
 			return nil
 		})
 	})
-	quiet := time.NewTimer(focusTailTimeout)
-	defer quiet.Stop()
-	var err error
-loop:
-	for {
-		select {
-		case err = <-done:
-			break loop
-		case <-got:
-			quiet.Reset(focusTailQuiet)
-		case <-quiet.C:
-			cancel()
-		}
-	}
 	mu.Lock()
 	defer mu.Unlock()
 	if otherConversation {
@@ -497,13 +487,22 @@ func previousTitles(ts []focus.TitleAt, cur *ui.FocusView) []string {
 type focusIndex map[focus.Subject]focus.Focus
 
 func (s *Server) focusIndex(ctx context.Context) focusIndex {
+	if m := phoneReadsOf(ctx); m != nil {
+		return m.focusIndex(ctx, s)
+	}
+	fi, _ := s.readFocusIndex(ctx)
+	return fi
+}
+
+// readFocusIndex is focusIndex's one read, with its error (logged).
+func (s *Server) readFocusIndex(ctx context.Context) (focusIndex, error) {
 	if s.ext.Focus == nil {
-		return nil
+		return nil, nil
 	}
 	list, err := s.ext.Focus.List(ctx)
 	if err != nil {
 		s.logger.Printf("focus: list for the cards: %v", err)
-		return nil
+		return nil, err
 	}
 	out := focusIndex{}
 	for _, f := range list {
@@ -515,7 +514,7 @@ func (s *Server) focusIndex(ctx context.Context) focusIndex {
 			out[f.Subject] = f
 		}
 	}
-	return out
+	return out, nil
 }
 
 // view is sub's focus as a card shows it — with why it is missing or stale,

@@ -206,10 +206,8 @@ func (g *Gates) MergePR(ctx context.Context, n int) (MergeOutcome, error) {
 	if err != nil {
 		return out, refuse(GateHold, "could not read the comments of #%d: %v", n, err)
 	}
-	for _, c := range comments {
-		if c.AuthorType != "Bot" && holdRE.MatchString(c.Body) {
-			return out, refuse(GateHold, "%s wrote /hold on #%d; a human must lift it (edit or delete that comment)", c.Author, n)
-		}
+	if who := HeldBy(comments); who != "" {
+		return out, refuse(GateHold, "%s wrote /hold on #%d; a human must lift it (edit or delete that comment)", who, n)
 	}
 	pass(GateHold)
 	files, err := g.GH.PRFiles(ctx, n)
@@ -496,30 +494,6 @@ func (g *Gates) lintMigrations(ctx context.Context, files []File, ref string) er
 	return nil
 }
 
-// SensitiveFiles are the changed paths (a rename's old path included) that
-// match any pattern, sorted and unique.
-func SensitiveFiles(patterns []string, files []File) []string {
-	set := map[string]bool{}
-	for _, f := range files {
-		for _, p := range []string{f.Path, f.Previous} {
-			if p == "" {
-				continue
-			}
-			for _, pat := range patterns {
-				if officers.SensitiveMatch(pat, p) {
-					set[p] = true
-				}
-			}
-		}
-	}
-	out := make([]string, 0, len(set))
-	for p := range set {
-		out = append(out, p)
-	}
-	sort.Strings(out)
-	return out
-}
-
 func short(sha string) string {
 	if len(sha) > 12 {
 		return sha[:12]
@@ -765,14 +739,17 @@ func (g *Gates) TagRelease(ctx context.Context, opt TagOptions) (TagOutcome, err
 	}
 	next := top.Version.NextMinor().String()
 	now := g.now().UTC()
-	bot := BotLogin(slug)
+	bot, botEmail := BotLogin(slug), BotNoreplyEmail(slug, 0)
+	if botEmail == "" {
+		return out, refuse(GateTagCreate, "the App's slug %q cannot name its bot, so the tag would have no tagger", slug)
+	}
 	msg := fmt.Sprintf("%s\n\nReleased by officer %s through muster's gates.\n%s %s, previous %s (%s).\n\n%s: %s\n", next, g.OfficerID, g.Ship.Base,
 		head, top.Ref.Name, top.Commit, releaseTrailer, releaseKindForward)
 	if opt.Rollback {
 		msg = fmt.Sprintf("%s\n\nRollback release by officer %s (a revert of %s).\n%s %s.\n\n%s: %s\n", next, g.OfficerID, top.Ref.Name, g.Ship.Base,
 			head, releaseTrailer, releaseKindRollback)
 	}
-	obj, err := g.GH.CreateTag(ctx, next, msg, head, Tagger{Name: bot, Email: bot + "@users.noreply.github.com", When: now})
+	obj, err := g.GH.CreateTag(ctx, next, msg, head, Tagger{Name: bot, Email: botEmail, When: now})
 	if err != nil {
 		return out, refuse(GateTagCreate, "GitHub refused the tag object %s: %v", next, err)
 	}

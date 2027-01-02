@@ -51,8 +51,19 @@ func (s *Server) requireAgentToken(next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		ctx := context.WithValue(r.Context(), agentCtxKey{}, a)
+		if s.codexAgentModel(a) != "" {
+			// 🔴 Codex asks its owner before it writes to an outside tracker, and nothing asks
+			// here: such a write is refused (queueIfReference), and the tool does ask.
+			ctx = context.WithValue(ctx, localTaskOnlyKey{}, true)
+		}
 		s.admit(w, r.WithContext(ctx), next, p)
 	}
+}
+
+// agentTaskWentUpstream answers a write that requireAgentToken's mark refused.
+func (s *Server) agentTaskWentUpstream(w http.ResponseWriter) {
+	s.writeJSON(w, http.StatusForbidden, map[string]any{"error": "this task belongs to an outside tracker, and an agent that runs Codex writes there only once " +
+		"its owner confirms it: use muster's task_comment or task_set_status tool, which asks them. Nothing was written"})
 }
 
 // agentFromContext returns the agent attached by requireAgentToken.
@@ -119,6 +130,10 @@ func (s *Server) handleAgentTaskComment(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			s.writeJSON(w, http.StatusNotFound, map[string]any{"error": "task not found"})
+			return
+		}
+		if errors.Is(err, errTaskWentUpstream) {
+			s.agentTaskWentUpstream(w)
 			return
 		}
 		s.logger.Printf("agent: comment task %d: %v", id, err)
@@ -195,6 +210,10 @@ func (s *Server) handleAgentTaskStatus(w http.ResponseWriter, r *http.Request) {
 			s.writeJSON(w, http.StatusNotFound, map[string]any{"error": "task not found"})
 			return
 		}
+		if errors.Is(err, errTaskWentUpstream) {
+			s.agentTaskWentUpstream(w)
+			return
+		}
 		s.logger.Printf("agent: set status task %d: %v", id, err)
 		s.writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "could not update status"})
 		return
@@ -255,6 +274,12 @@ func toolErr(format string, args ...any) string {
 // 🔴 A confirmed step-up call's wake never relays a refusal carrying it
 // (stepUpToolRefusal), whatever its tool's entry in stepUpRefusalRelay says.
 const toolErrOutsideTextKey = "outside_text"
+
+// toolErrOwnTextKey marks a tool refusal whose "error" is muster's own words
+// plus the owner's own host's fixed text (spawnRefusal's, for a host's
+// refusal of a start): the only refusals a stepUpRelayOwnMarked tool's
+// confirmed step-up call relays to its session (stepUpToolRefusal).
+const toolErrOwnTextKey = "own_text"
 
 // toolErrOutsideText is toolErr for a refusal that quotes an outside party's
 // free text: the same {error}, plus toolErrOutsideTextKey: true.
@@ -636,8 +661,16 @@ func (s *Server) toolsFor(ctx context.Context, a agents.Agent) []agentTool {
 			if !officer || !s.officerToolServed(o, t.def.Name) {
 				continue
 			}
+			// officer_propose_instructions: only to a call from its owner's
+			// chat (officers.OperatorChatOnlyTool) — never the primary, which
+			// works the queue and reads outside content
+			if officers.OperatorChatOnlyTool(t.def.Name) {
+				if _, ok := operatorChatUserOf(ctx, o); !ok {
+					continue
+				}
+			}
 			// officer_post_draft: also its type's outbound_drafts grant, read now
-			if (t.def.Name == officers.ToolPostDraft || t.def.Name == officers.ToolContentDue || t.def.Name == officers.ToolPostReadback) && !s.officerOutboundGranted(ctx, o) {
+			if (t.def.Name == officers.ToolPostDraft || t.def.Name == officers.ToolContentDue || t.def.Name == officers.ToolPostReadback || t.def.Name == officers.ToolPostMetrics || t.def.Name == officers.ToolScoreboard) && !s.officerOutboundGranted(ctx, o) {
 				continue
 			}
 			// the contact tools: also its type's contacts grant, read now
@@ -658,6 +691,13 @@ func (s *Server) toolsFor(ctx context.Context, a agents.Agent) []agentTool {
 			// outcomes and investigation differ per pool)
 			t.def = officerToolDefFor(o, t.def)
 		}
+		// attention_ask, as a builtin officer's instance is offered it: with
+		// the ask contract's properties (officer_ask_contract.go)
+		if t.def.Name == attentionAskTool {
+			if o, _, officer := s.officerOf(a); officer && o.IsBuiltin() {
+				t.def = withAskContractProps(t.def)
+			}
+		}
 		if t.chiefOnly || t.notChief {
 			decide()
 			if (t.chiefOnly && !acting) || (t.notChief && chief) {
@@ -672,6 +712,15 @@ func (s *Server) toolsFor(ctx context.Context, a agents.Agent) []agentTool {
 			}
 			if team {
 				continue
+			}
+		}
+		// page_get and page_list say they read every page the owner can only
+		// to the acting chief, the one caller they do so for (page_tools.go
+		// pageReadsOwners); the mirror door, which cannot tell its sessions
+		// apart in a listing, says so conditionally instead.
+		if t.def.Name == pageGetTool || t.def.Name == pageListTool {
+			if decide(); acting {
+				t.def = withPageChiefReadNote(t.def)
 			}
 		}
 		// The fleet-wide reads say they carry arc lines only under the
@@ -1037,7 +1086,10 @@ func (s *Server) AgentToolDispatch(ctx context.Context, a agents.Agent) agents.T
 	}
 }
 
-func (s *Server) dispatchAgentTool(ctx context.Context, a agents.Agent, name, arguments string) string {
+func (s *Server) dispatchAgentTool(ctx context.Context, a agents.Agent, name, arguments string) (out string) {
+	// What it does in a plugin message's turn (chief_turn_acts.go).
+	s.takeBackLateCall(ctx, a, arguments)
+	defer func() { s.noteTurnAct(ctx, a, name, arguments, out) }()
 	arg := func(v any) error { return json.Unmarshal([]byte(orEmptyJSON(arguments)), v) }
 	// 🔴 THE CHIEF-ONLY RE-CHECK. The listing already leaves a chief-only tool out
 	// for any other agent, but a gateway runtime can call a name it was not

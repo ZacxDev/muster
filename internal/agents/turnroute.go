@@ -1,6 +1,7 @@
 package agents
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -72,6 +73,16 @@ const (
 	// (HeaderCCSession) is that lane's only with it. Fixed for the lane's
 	// life.
 	HeaderCCLaneSecret = "X-Muster-CC-Lane-Secret"
+	// HeaderCCStart is not a turn's header but an MCP request's: the name ccd
+	// gave the CLI start the request comes from, fresh on every start and
+	// restart. ccd seeds it into the CLI's MCP config, so muster can tell ccd
+	// that THIS start has been given its tools (internal/api mcp_ready.go).
+	HeaderCCStart = "X-Muster-CC-Start"
+	// HeaderCCLane, on an MCP request too, is the lane of the CLI it comes
+	// from (CCLaneID of its session's key), "" for the original CLI: which of
+	// the agent's chats a call belongs to (internal/api laneSession). It proves
+	// nothing and grants nothing. A ccd that predates it sends no such header.
+	HeaderCCLane = "X-Muster-CC-Lane"
 	// HeaderCCPinned, "1", marks an explicit session (HeaderCCSession) as the
 	// chief's PRIMARY chat (internal/api withRoute, chief_chats.go): ccd never
 	// stops its CLI to make room for another session, and does not count it
@@ -119,6 +130,11 @@ const (
 	// its server starts. A ccd that predates it ignores it: the lane is an
 	// ordinary one, with a side session's lines.
 	HeaderOCPinned = "X-Muster-OC-Pinned"
+	// HeaderCodexSession is the session key of a CODEX session (SessionRuntimeCodex) and
+	// HeaderCodexModel its stored model: to ccd on CodexResponsesPath, and from the
+	// session's own calls to muster's LLM proxy and MCP door (HeaderCodexSession).
+	HeaderCodexSession = "X-Muster-Codex-Session"
+	HeaderCodexModel   = "X-Muster-Codex-Model"
 )
 
 // OpencodeResponsesPath is ccd's turn path for an opencode session. A
@@ -128,6 +144,9 @@ const (
 // documents); an unknown path is a 404 instead, which fails closed.
 const OpencodeResponsesPath = "/v1/opencode/responses"
 
+// CodexResponsesPath is ccd's turn path for a Codex session, for the same reason.
+const CodexResponsesPath = "/v1/codex/responses"
+
 // ErrOpencodeUnsupported is the 404 a ccd that predates opencode lanes
 // answers OpencodeResponsesPath with. 🔴 IT IS NOT ErrResponsesUnsupported:
 // that one makes its callers retry the turn toolless over
@@ -136,40 +155,55 @@ const OpencodeResponsesPath = "/v1/opencode/responses"
 var ErrOpencodeUnsupported = errors.New("the chief's image runs no opencode sessions (its ccd answered 404 to " +
 	OpencodeResponsesPath + "): restart the chief on an image that has them; nothing was sent")
 
-// opencodeRoute reports whether ctx's turn is an opencode session's.
-func opencodeRoute(ctx context.Context) bool {
-	r, ok := TurnRouteFrom(ctx)
-	return ok && r.Runtime == SessionRuntimeOpencode
+// ErrCodexUnsupported is ErrOpencodeUnsupported for CodexResponsesPath.
+var ErrCodexUnsupported = errors.New("the agent's image runs no Codex sessions (its ccd answered 404 to " +
+	CodexResponsesPath + "): restart the agent on an image that has them; nothing was sent")
+
+// ownPath is ccd's own turn path of ctx's turn, and what a 404 there means: ok for an
+// opencode or a Codex session's, which must never reach the pod's Claude CLI.
+func ownPath(ctx context.Context) (path string, unsupported error, ok bool) {
+	r, _ := TurnRouteFrom(ctx)
+	switch r.Runtime {
+	case SessionRuntimeOpencode:
+		return OpencodeResponsesPath, ErrOpencodeUnsupported, true
+	case SessionRuntimeCodex:
+		return CodexResponsesPath, ErrCodexUnsupported, true
+	}
+	return "", nil, false
 }
 
-// IsOpencodeTurn reports whether ctx's turn is an opencode session's: a
-// failure of such a turn says nothing about the chief's Claude account
+// OffClaudeTurn reports whether ctx's turn is a session's that is not on Claude
+// (OnClaude): its failure says nothing about the agent's Claude account
 // (internal/agentgateway noteFailure marks none).
-func IsOpencodeTurn(ctx context.Context) bool { return opencodeRoute(ctx) }
+func OffClaudeTurn(ctx context.Context) bool {
+	r, _ := TurnRouteFrom(ctx)
+	return !OnClaude(r.Runtime)
+}
 
 // routedResponsesURL is url (an agent's /v1/responses) as ctx's turn sends
-// it: OpencodeResponsesPath for an opencode session's turn, url otherwise.
-// An opencode turn on a URL that is not a /v1/responses one is refused: no
-// path it could take there is known to be opencode's.
+// it: ownPath's for a turn that has one, url otherwise. Such a turn on a URL
+// that is not a /v1/responses one is refused: no path it could take there is
+// known to be its runtime's.
 func routedResponsesURL(ctx context.Context, url string) (string, error) {
-	if !opencodeRoute(ctx) {
+	path, _, ok := ownPath(ctx)
+	if !ok {
 		return url, nil
 	}
 	if base, ok := strings.CutSuffix(url, "/v1/responses"); ok {
-		return base + OpencodeResponsesPath, nil
+		return base + path, nil
 	}
-	return "", fmt.Errorf("an opencode session's turn needs the agent's /v1/responses URL, not %q; nothing was sent", url)
+	return "", fmt.Errorf("a session's turn on %s needs the agent's /v1/responses URL, not %q; nothing was sent", path, url)
 }
 
 // laneOf is the ccd lane a request runs in: its explicit Claude Code
-// session (HeaderCCSession), else its opencode session (HeaderOCSession),
+// session (HeaderCCSession), else its opencode or Codex session,
 // "" for ccd's primary CLI. ccd's /v1/clis names an opencode lane by the
 // same key (agents.CLIState.Lane).
 func laneOf(h http.Header) string {
 	if k := h.Get(HeaderCCSession); k != "" {
 		return k
 	}
-	return h.Get(HeaderOCSession)
+	return cmp.Or(h.Get(HeaderOCSession), h.Get(HeaderCodexSession))
 }
 
 // TurnLane is laneOf for a turn's route: the lane every call of the turn runs in.
@@ -227,7 +261,7 @@ func applyTurnRoute(req *http.Request) {
 		return
 	}
 	for _, name := range []string{HeaderCCSession, HeaderCCModel, HeaderCCWorkdir, HeaderCCEphemeral, HeaderCCToolless, HeaderCCPinned, HeaderCCNewConversation,
-		HeaderOCSession, HeaderOCModel, HeaderOCPinned} {
+		HeaderOCSession, HeaderOCModel, HeaderOCPinned, HeaderCodexSession, HeaderCodexModel} {
 		if v := r.Header.Get(name); v != "" {
 			req.Header.Set(name, v)
 		}

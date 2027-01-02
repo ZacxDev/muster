@@ -100,6 +100,10 @@ type CharterSummaryPass struct {
 	// call failed (their error recorded, their previous summary kept); Stale
 	// those whose charter changed while the model answered (dropped).
 	Written, Failed, Stale []CharterSummaryJob
+	// NoKey are the jobs whose owner has no model key (ErrNoSummaryKey): no
+	// call was made, the type is left for CharterSummaryNoKeyWait, and it is
+	// NOT in Failed — a missing key is a configuration, not a failure.
+	NoKey []CharterSummaryJob
 }
 
 // ClaimCharterSummary claims the one type due a summary (above) that was
@@ -191,7 +195,11 @@ func (s *Store) SummarizeCharters(ctx context.Context, now func() time.Time, lim
 				continue
 			}
 		}
-		pass.Failed = append(pass.Failed, j)
+		if errors.Is(ferr, ErrNoSummaryKey) {
+			pass.NoKey = append(pass.NoKey, j)
+		} else {
+			pass.Failed = append(pass.Failed, j)
+		}
 		if rerr := s.RecordCharterSummaryError(ctx, j.Owner, j.Key, j.Version, ferr, now()); rerr != nil {
 			errs = append(errs, fmt.Errorf("type %s of %d: record its summary error: %w", j.Key, j.Owner, rerr))
 		}

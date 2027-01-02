@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"golang.org/x/net/html"
 )
 
 // THE "+" MODEL MENU AND THE CHIP'S MODEL TAG (chiefNewChatChip,
@@ -14,12 +16,18 @@ var (
 		`data-chief-new-chat-model="([^"]*)" role="menuitem"[^>]*>([^<]*)</button></form>`)
 )
 
-// TestThePlusOpensAModelMenuWhereAModelMayBePicked: with NewChatModels the "+"
-// is a popover trigger (not a submit) for a menu of Default and each model, in
-// order, each entry a form posting its model (none for Default) to the side
-// chat route on the strip's surface. The models are the bar's own list (here
-// one the renderer cannot know: a mutant hardcoding a list fails).
-func TestThePlusOpensAModelMenuWhereAModelMayBePicked(t *testing.T) {
+// TestThePlusStartsAChatAtOnceAndItsChevronPicksAModel: "+ New chat" is ONE
+// TAP to a new chat on the chief's own model — a submit posting no model to
+// the side chat route on the strip's surface — and, where a model may be
+// picked (NewChatModels), a chevron beside it is the popover trigger for a menu
+// whose first entry NAMES the chief's own model (no bare "Default") and then
+// each model, in order, each entry a form posting its model. The models and
+// the default are the bar's own (values the renderer cannot know: a mutant
+// hardcoding either fails).
+//
+// RED at the base: the "+" was the menu's trigger, and the first entry said
+// "Default".
+func TestThePlusStartsAChatAtOnceAndItsChevronPicksAModel(t *testing.T) {
 	for _, c := range []struct {
 		surface ChatSurface
 		path    string
@@ -29,14 +37,20 @@ func TestThePlusOpensAModelMenuWhereAModelMayBePicked(t *testing.T) {
 		{ChatSurfaceChiefPanel, "/agents/42/sessions/side?surface=chief-panel", "chief-panel-new-chat-menu"},
 	} {
 		t.Run(c.menuID, func(t *testing.T) {
-			bar := &ChiefChatBar{AgentID: 42, SessionID: 5, Primary: true, NewChatModels: []string{"sonnet", "claude-test-model-9", "haiku"}}
+			bar := &ChiefChatBar{AgentID: 42, SessionID: 5, Primary: true, NewChatModels: []string{"sonnet", "claude-test-model-9", "haiku"},
+				DefaultModel: "claude-test-default-7"}
 			html := renderString(t, sessionsPanel(bar, "chiefy", chiefSheetSessions(5), c.surface))
-			plus := regexp.MustCompile(`<button type="button" data-chief-side-chat="" popovertarget="` + c.menuID + `" aria-haspopup="menu"[^>]*title="New session"[^>]*><span aria-hidden="true"[^>]*>\+</span><span>New session</span></button>`)
+			plus := regexp.MustCompile(`<form hx-post="` + regexp.QuoteMeta(c.path) + `"[^>]*class="contents"><button type="submit" data-chief-side-chat="" title="New chat"[^>]*>` +
+				`<span aria-hidden="true"[^>]*>\+</span><span>New chat</span></button></form>`)
 			if !plus.MatchString(html) {
-				t.Errorf("the \"+\" is not the menu's trigger:\n%s", html)
+				t.Errorf("the \"+\" is not one tap to a new chat:\n%s", html)
 			}
-			if strings.Contains(html, `<button type="submit" data-chief-side-chat`) {
-				t.Error("the \"+\" still opens a chat at once")
+			if regexp.MustCompile(`data-chief-side-chat="" popovertarget`).MatchString(html) {
+				t.Error("the \"+\" still opens the model menu first")
+			}
+			chev := `<button type="button" data-chief-new-chat-models="" popovertarget="` + c.menuID + `" aria-haspopup="menu"`
+			if !strings.Contains(html, chev) {
+				t.Errorf("no model chevron opening %q:\n%s", c.menuID, html)
 			}
 			if !strings.Contains(html, `<div id="`+c.menuID+`" data-chief-new-chat-menu="" popover="auto" role="menu"`) {
 				t.Errorf("no popover menu %q", c.menuID)
@@ -51,12 +65,91 @@ func TestThePlusOpensAModelMenuWhereAModelMayBePicked(t *testing.T) {
 				}
 				got = append(got, m[4]+"="+m[5])
 			}
-			want := []string{"=Default", "sonnet=Sonnet", "claude-test-model-9=claude-test-model-9", "haiku=Haiku"}
+			want := []string{"=claude-test-default-7 (default)", "sonnet=Sonnet", "claude-test-model-9=claude-test-model-9", "haiku=Haiku"}
 			if strings.Join(got, ",") != strings.Join(want, ",") {
 				t.Errorf("the menu's entries are %q, want %q", got, want)
 			}
 		})
 	}
+	// The configuration does not name the chief's own model: "Default model"
+	// — never a bare "Default".
+	html := renderString(t, sessionsPanel(&ChiefChatBar{AgentID: 42, SessionID: 5, Primary: true, NewChatModels: []string{"opus"}},
+		"chiefy", chiefSheetSessions(5), ChatSurfacePage))
+	if !strings.Contains(html, `data-chief-new-chat-model="" role="menuitem"`) || !strings.Contains(html, ">Default model<") ||
+		strings.Contains(html, ">Default<") {
+		t.Errorf("the unknown default:\n%s", html)
+	}
+}
+
+// TestTheBarHasItsOwnNewChat: "+ New chat" is on the bar over the transcript
+// itself, beside the chat's name, not only inside the dropdown: the same one
+// tap (a submit posting no model to the side chat route), its chevron opening
+// a menu of its own id — and none in a team's shared room, where the server
+// refuses a member a new chat.
+//
+// RED at the base: the bar held the dropdown's trigger and nothing else.
+func TestTheBarHasItsOwnNewChat(t *testing.T) {
+	for _, c := range []struct {
+		surface ChatSurface
+		path    string
+		menuID  string
+	}{
+		{ChatSurfacePage, "/agents/42/sessions/side", "chief-bar-new-chat-menu"},
+		{ChatSurfaceChiefPanel, "/agents/42/sessions/side?surface=chief-panel", "chief-panel-bar-new-chat-menu"},
+	} {
+		bar := ChiefChatBar{AgentID: 42, SessionID: 6, NewChatModels: []string{"opus"}, DefaultModel: "claude-test-default-7"}
+		doc := parseFragment(t, renderString(t, chiefCurrentChat(chiefChatView(c.surface, bar, leanPickerSessions()))))
+		strip := findAttr(doc, "data-chief-chat-strip")
+		own := findAttr(strip, "data-chief-bar-new-chat")
+		if own == nil {
+			t.Fatalf("%s: no \"+ New chat\" on the bar", c.surface)
+		}
+		if list := findAttr(strip, "data-chief-sessions-list"); list != nil && isInside(own, list) {
+			t.Fatalf("%s: the bar's \"+ New chat\" is inside the dropdown", c.surface)
+		}
+		plus := findAttr(own, "data-chief-side-chat")
+		form := plus
+		for form != nil && form.Data != "form" {
+			form = form.Parent
+		}
+		if plus == nil || attrOf(plus, "type") != "submit" || form == nil || attrOf(form, "hx-post") != c.path {
+			t.Errorf("%s: the bar's + is not one tap to the side chat route", c.surface)
+		}
+		if form != nil && findAttrValue(form, "name", "model") != nil {
+			t.Errorf("%s: the bar's + posts a model", c.surface)
+		}
+		chev := findAttr(own, "data-chief-new-chat-models")
+		if chev == nil || attrOf(chev, "popovertarget") != c.menuID {
+			t.Errorf("%s: the bar's chevron does not open %q", c.surface, c.menuID)
+		}
+		shared := bar
+		shared.SharedRoom = true
+		if html := renderString(t, chiefCurrentChat(chiefChatView(c.surface, shared, leanPickerSessions()))); strings.Contains(html, "data-chief-bar-new-chat") {
+			t.Errorf("%s: a team's shared room draws a \"+ New chat\" on the bar", c.surface)
+		}
+	}
+}
+
+// isInside reports whether n is a descendant of root.
+func isInside(n, root *html.Node) bool {
+	for p := n.Parent; p != nil; p = p.Parent {
+		if p == root {
+			return true
+		}
+	}
+	return false
+}
+
+// findAttrValue is the first element under n whose attribute key is val.
+func findAttrValue(n *html.Node, key, val string) *html.Node {
+	var out *html.Node
+	walkNodes(n, func(c *html.Node) bool {
+		if out == nil && c.Type == html.ElementNode && attrOf(c, key) == val {
+			out = c
+		}
+		return out == nil
+	})
+	return out
 }
 
 // TestThePlusOpensAChatAtOnceWithoutModels: no NewChatModels (the runtimes

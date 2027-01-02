@@ -35,7 +35,7 @@ import (
 //     the server no longer lists a closed ask, so a refresh would drop it;
 //   - every plain POST that lands back on the Asks page (a step-up card's
 //     draft Reject or Approve, a team card's step-up answer, a form posted
-//     with no script) is sent to settledLink: /attention?settled=<id>#ask-<id>.
+//     with no script) is sent to settledLink: /asks?settled=<id>#ask-<id>.
 //     The page draws that one closed ask in its old spot on the Open feed
 //     (settledFeedItem) — a request naming it, never a cookie or a session
 //     store — and the page's script drops ?settled= from the address once
@@ -85,9 +85,9 @@ const (
 	asksSettledParam = "settled"
 )
 
-// attentionDonePath is the Asks page on its Done tab: where a Retry lands, and
-// where its refusal is drawn.
-const attentionDonePath = attentionPath + "?" + asksTabParam + "=" + asksTabDone
+// attentionDonePath is the History page on its Done tab (asks_history.go):
+// where a Retry lands, and where its refusal is drawn.
+const attentionDonePath = asksHistoryPath + "?" + asksTabParam + "=" + asksTabDone
 
 // settledLink is where a decision made on the Asks page lands: the page, its
 // Open feed drawing ask id settled in its old spot, scrolled to it.
@@ -374,7 +374,7 @@ func donePagerHTML(q url.Values, older doneCursor) string {
 		if !c.zero() {
 			v.Set(asksBeforeParam, c.String())
 		}
-		return attentionPath + "?" + v.Encode()
+		return asksHistoryPath + "?" + v.Encode()
 	}
 	var b strings.Builder
 	b.WriteString(`<li class="flex min-w-0 flex-wrap items-center justify-center gap-2 py-2" data-asks-done-pager>`)
@@ -618,18 +618,6 @@ func readerMayRead(ctx context.Context, owner int64) bool {
 	}
 	_, in := p.TeamScope().RoleIn(owner)
 	return in
-}
-
-// withoutSettled is items less a settled card (withSettled): what is still
-// open, as the chips count it.
-func withoutSettled(items []attentionItem) []attentionItem {
-	out := make([]attentionItem, 0, len(items))
-	for _, it := range items {
-		if it.settledHTML == "" {
-			out = append(out, it)
-		}
-	}
-	return out
 }
 
 // withSettled is items with settled put where its open card stood: before

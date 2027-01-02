@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strconv"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -53,6 +55,123 @@ type OfficerChatStore interface {
 // (officers.ChatSessionKeyPrefix, "officer-chat:"), so no lookup of a chat's
 // session finds it and no MCP call naming it is a chat lane's.
 const OfficerChatMovedPrefix = "officer-chat-moved:"
+
+// OfficerChatKeyPrefix heads every officer chat lane's session key (a
+// person's chat with an officer, or an HQ chat): officers.ChatSessionKeyPrefix,
+// pinned to it by TestThePersonChatKeyPrefixIsTheOfficersOwn.
+const OfficerChatKeyPrefix = "officer-chat:"
+
+// PersonChatIDPrefix heads a PERSON'S chat id with an officer
+// (officers.OperatorChatID: "operator-<user>-<16 hex>"); an HQ chat's id
+// does not carry it.
+const PersonChatIDPrefix = "operator-"
+
+// PersonOfficerChatKeyPrefix heads the session key of a person's chat with
+// an officer, before any move: OfficerChatKeyPrefix + PersonChatIDPrefix.
+const PersonOfficerChatKeyPrefix = OfficerChatKeyPrefix + PersonChatIDPrefix
+
+// SessionLane is what a chat session's key says it is
+// (ClassifySessionKey).
+type SessionLane struct {
+	// Lane: an officer chat lane's session (a person's or an HQ chat's),
+	// where it is now or set aside after its chat moved instance
+	// (OfficerChatMovedPrefix).
+	Lane bool
+	// Moved: set aside (SetAsideOfficerChat).
+	Moved bool
+	// PersonUID is the person whose chat with an officer it is, 0 for none
+	// (an HQ chat's lane, any other session), and LaneOfNoOne (< 0) for a lane
+	// key whose owner cannot be read — a malformed or nested moved key, a
+	// person-shaped chat id that does not parse: FAIL CLOSED, it is no
+	// viewer's (otherPersonsOfficerChat refuses it to everyone).
+	PersonUID int64
+}
+
+// LaneOfNoOne is SessionLane.PersonUID for a lane key whose owner cannot be
+// read (ClassifySessionKey fails closed).
+const LaneOfNoOne int64 = -1
+
+// ClassifySessionKey is THE reading of a chat session's key as an officer
+// chat lane: "officer-chat:<chat id>", or the same set aside after a move,
+// "officer-chat-moved:<session id>:officer-chat:<chat id>" — a person's when
+// the chat id is "operator-<user>-<16 lowercase hex>". 🔴 EVERY GUARD READS IT
+// HERE (and the store's SQL, notAnOfficerChatLane, is held to it by
+// TestTheLaneSQLReadsKeysAsClassifySessionKeyDoes): a guard that knew only
+// the original shape let a MOVED person's chat be the instance's latest
+// session, its delivery target and readable to every member.
+func ClassifySessionKey(key string) SessionLane {
+	var out SessionLane
+	if rest, ok := strings.CutPrefix(key, OfficerChatMovedPrefix); ok {
+		// A moved key is "<session id>:" + the lane's own key, written once by
+		// SetAsideOfficerChat. Any other shape — no id, an id that is not a
+		// number, a key moved again, an inner key that is no lane's — is set
+		// aside all the same, and belongs to no one (fail closed).
+		id, inner, ok := strings.Cut(rest, ":")
+		n, err := strconv.ParseInt(id, 10, 64)
+		if !ok || err != nil || n <= 0 || strconv.FormatInt(n, 10) != id ||
+			strings.HasPrefix(inner, OfficerChatMovedPrefix) || !strings.HasPrefix(inner, OfficerChatKeyPrefix) {
+			return SessionLane{Lane: true, Moved: true, PersonUID: LaneOfNoOne}
+		}
+		out.Moved, key = true, inner
+	}
+	chatID, ok := strings.CutPrefix(key, OfficerChatKeyPrefix)
+	if !ok {
+		return out
+	}
+	out.Lane = true
+	if uid, person := PersonChatUser(chatID); person {
+		out.PersonUID = uid
+	} else if strings.HasPrefix(chatID, PersonChatIDPrefix) {
+		// Shaped as a person's chat, but its person cannot be read.
+		out.PersonUID = LaneOfNoOne
+	}
+	return out
+}
+
+// PersonChatUser is the person whose chat with an officer chatID is
+// ("operator-<user>-<16 lowercase hex>"); ok false for any other chat id (an
+// HQ chat's included). officers.OperatorChatUser is this.
+func PersonChatUser(chatID string) (int64, bool) {
+	rest, found := strings.CutPrefix(chatID, PersonChatIDPrefix)
+	if !found {
+		return 0, false
+	}
+	uid, tag, found := strings.Cut(rest, "-")
+	if !found || len(tag) != 16 {
+		return 0, false
+	}
+	if _, err := hex.DecodeString(tag); err != nil || strings.ToLower(tag) != tag {
+		return 0, false
+	}
+	n, err := strconv.ParseInt(uid, 10, 64)
+	if err != nil || n <= 0 || strconv.FormatInt(n, 10) != uid {
+		return 0, false
+	}
+	return n, true
+}
+
+// notAnOfficerChatLane is the SQL condition, on a chat_sessions row (its
+// session_key column, named by col), that it is NOT an officer chat lane
+// (ClassifySessionKey's Lane: a person's or an HQ chat's, original or set
+// aside). 🔴 AN OFFICER CHAT LANE IS NEVER AN AGENT'S "LATEST" CONVERSATION:
+// it sits on one of the officer's instances, and an instance's latest session
+// is where muster delivers a message to it (a member's send, the machine
+// door, a task, a re-prompt, a kickoff) and where its page opens — for a team
+// officer, any member's. So no latest pick and no notification (its count or
+// its link) ever lands on one; a lane is written by its own chat.
+func notAnOfficerChatLane(col string) string {
+	return col + ` NOT LIKE '` + OfficerChatKeyPrefix + `%' AND ` + col + ` NOT LIKE '` + OfficerChatMovedPrefix + `%'`
+}
+
+// unreadReply is THE SQL condition that a chat_messages row (alias cm) is an
+// unread reply of its session (alias cs): a TEXT row of the assistant's
+// written after the session was last read. 🔴 ONE RULE for the
+// notifications' counts (UnreadByAgent) and a chat's unread dot (ListChats):
+// a tool call's and its result's rows are the transcript's chips, never a
+// reply, so a turn that ran tools is as unread as its replies.
+func unreadReply(cm, cs string) string {
+	return cm + `.role = 'assistant' AND ` + cm + `.kind = 'text' AND ` + cm + `.created_at > ` + cs + `.read_at`
+}
 
 // ChatLaneMarks is a chat lane's marks (internal/officers ChatMarks): the
 // highest chat seq it has seen, the last one HQ took a reply for, and the

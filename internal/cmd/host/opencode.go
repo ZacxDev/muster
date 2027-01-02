@@ -32,6 +32,9 @@ const (
 	// envOpenCodeSend lets muster send to opencode sessions here through the
 	// opencode API (-opencode-send; docs/design/opencode-first-class.md).
 	envOpenCodeSend = "MUSTER_MIRROR_OPENCODE_SEND"
+	// envCodexSend lets muster send to Codex sessions here through `codex queue`
+	// (-codex-send; docs/design/codex-first-class.md).
+	envCodexSend = "MUSTER_MIRROR_CODEX_SEND"
 )
 
 // openCodeTokenFileDefault is the token file's default: ~/.muster/opencode-token,

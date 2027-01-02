@@ -24,6 +24,10 @@ import { bar, openSessions, picker, sessionsTab, trigger } from '../lib/chief-se
 // token, so every turn it is sent fails before anything leaves the server:
 // what is under test is the picker, the stored session and the list.
 
+// OWN_MODEL is the "+ New chat" menu's first entry, the chief's own model:
+// "<model> (default)" where the configuration names it, else "Default model"
+// (internal/ui chiefDefaultModelLabel).
+const OWN_MODEL = /\(default\)$|^Default model$/;
 const origin = `http://localhost:${chiefRuntimesPort}`;
 const chief = 'e2e-runtimes-chief-' + Date.now().toString(36);
 
@@ -32,6 +36,8 @@ let server: Running | undefined;
 // continueSides: the side chat each Continue case continues, by viewport — a
 // chat of its own, so one case's outcome never decides what the next can use.
 const continueSides: Record<string, string> = { phone: 'continue from a phone', desktop: 'continue from a desktop' };
+// confirmSides: the side chat each inline-confirm case opens Continue on.
+const confirmSides: Record<string, string> = { phone: 'confirm on a phone', desktop: 'confirm on a desktop' };
 
 test.use({ storageState: { cookies: [], origins: [] }, viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
@@ -61,6 +67,7 @@ test.beforeAll(async () => {
   mkchat(chief, [
     { title: 'the original', hoursAgo: 2, messages: [{ role: 'user', content: 'hello chief' }] },
     ...Object.values(continueSides).map((title, i) => ({ title, hoursAgo: 3 + i, messages: [{ role: 'user', content: 'read around for ' + title }] })),
+    ...Object.values(confirmSides).map((title, i) => ({ title, hoursAgo: 6 + i, messages: [{ role: 'user', content: 'read around for ' + title }] })),
   ], {
     MUSTER_E2E_DISPLAY_NAME: 'chief',
     MUSTER_E2E_THREADS: '1',
@@ -102,11 +109,12 @@ test('a session is started on a picked Claude model from the panel\'s sessions d
   const tab = sessionsTab(page, 'panel');
   const menu = page.locator('#chief-panel-new-chat-menu');
 
-  // The "+" menu: Default and the Claude models; the retired gateway entry
-  // draws nothing, and there is no OpenRouter search on this server.
-  await tab.locator('button[data-chief-side-chat]').tap();
+  // The "+ New chat" chevron's menu: the chief's own model (named) and the
+  // Claude models; the retired gateway entry draws nothing, and there is no
+  // OpenRouter search on this server.
+  await tab.locator('button[data-chief-new-chat-models]').tap();
   await expect(menu).toBeVisible();
-  await expect(menu.getByRole('menuitem')).toHaveText(['Default', 'Opus', 'Sonnet', 'Haiku']);
+  await expect(menu.getByRole('menuitem')).toHaveText([OWN_MODEL, 'Opus', 'Sonnet', 'Haiku']);
   await expect(menu.locator('[data-chief-new-chat-openrouter]')).toHaveCount(0);
   await page.keyboard.press('Escape');
   // The original chat is the primary, and names no model of its own.
@@ -124,7 +132,7 @@ test('a session is started on a picked Claude model from the panel\'s sessions d
   for (const model of ['Sonnet', 'Haiku']) {
     const was = await active.getAttribute('data-chief-active-session');
     await openPanelTab(page);
-    await tab.locator('button[data-chief-side-chat]').tap();
+    await tab.locator('button[data-chief-new-chat-models]').tap();
     await expect(menu).toBeVisible();
     await menu.getByRole('menuitem', { name: model }).tap();
     await expect(active).not.toHaveAttribute('data-chief-active-session', was ?? '');
@@ -145,10 +153,9 @@ test('a session is started on a picked Claude model from the panel\'s sessions d
   await page.locator(`#chief-panel-chat-menu-${made.Haiku}`).getByRole('menuitem', { name: 'Make primary' }).tap();
   await expect(tab.locator(`[data-chief-chip="${made.Haiku}"]`)).toHaveAttribute('data-chief-chip-kind', 'primary');
   await expect(tab.locator('[data-chief-chip-kind="primary"]')).toHaveCount(1);
-  // The ⋯ is the open row's alone (the lean list): the haiku chat's, not the
-  // original's, now a side chat.
+  // Every row keeps its own ⋯: the original, now a side chat, too.
   await expect(original).toHaveAttribute('data-chief-chip-kind', 'side');
-  await expect(original.locator('button[aria-haspopup="menu"]')).toHaveCount(0);
+  await expect(original.locator('button[aria-haspopup="menu"]')).toHaveCount(1);
   await expect(tab.locator(`[data-chief-chip="${made.Haiku}"] button[aria-haspopup="menu"]`)).toHaveCount(1);
 
   // It is stored, not only drawn: a fresh load of the panel draws the same.
@@ -177,7 +184,7 @@ test('a bad model is refused and starts no session', async ({ page }) => {
 // of the list's own) — on the chief page and in the panel — with the "+"
 // menu's runtime and models, posting to that chat's continue route the way
 // each surface answers. Then it is SUBMITTED from inside the ⋯ popover, on
-// each surface: a model picked in the form, the confirm accepted, and the
+// each surface: a model picked in the form, the menu's confirm taken, and the
 // view lands on a NEW chat stored on that model (the panel's body swaps to it;
 // the page navigates to it). The handover itself — one final turn in the old
 // chat — fails on this server (no runtime answers turns), which leaves the old
@@ -233,12 +240,13 @@ for (const vp of [
       await expect(pform).toHaveAttribute('hx-post', new RegExp(`/sessions/${sid}/continue\\?surface=chief-panel$`));
       await expect(pform).toHaveAttribute('hx-target', '#chief-panel-body');
 
-      // Submit it from the popover, in the panel: haiku picked, the confirm
-      // accepted — the panel's body is now a NEW chat, stored on haiku.
+      // Submit it from the popover, in the panel: haiku picked, then the
+      // confirm in the menu (chiefInlineConfirm) — the panel's body is now a
+      // NEW chat, stored on haiku.
       const active = page.locator('[data-chief-active-session]');
       await pform.locator('select[name="model"]').selectOption('haiku');
-      page.once('dialog', (d) => void d.accept());
       await tap(pform.getByRole('button', { name: 'Continue' }));
+      await sendStep(tap, pgroup.getByRole('group', { name: 'Confirm' }).getByRole('button', { name: 'Continue' }));
       await expect(active).toHaveAttribute('data-chief-active-session', /^\d+$/);
       await expect(active).not.toHaveAttribute('data-chief-active-session', sid);
       const next = (await active.getAttribute('data-chief-active-session'))!;
@@ -255,8 +263,8 @@ for (const vp of [
       const nform = ngroup.locator('form[data-chief-continue-form="claude-code"]');
       await expect(nform).toBeVisible();
       await nform.locator('select[name="model"]').selectOption('opus');
-      page.once('dialog', (d) => void d.accept());
       await tap(nform.getByRole('button', { name: 'Continue' }));
+      await sendStep(tap, ngroup.getByRole('group', { name: 'Confirm' }).getByRole('button', { name: 'Continue' }));
       await page.waitForURL((u) => {
         const at = new URL(u.toString()).searchParams.get('session');
         return !!at && at !== next && at !== sid;
@@ -269,27 +277,242 @@ for (const vp of [
   });
 }
 
-// THE SIDE CHAT "+" MODEL MENU (internal/ui chiefNewChatChip): with the
-// runtimes gate on, "+ New session" in the chief page's sessions dropdown opens a
-// small menu
-// (Default, Opus, Sonnet, Haiku), not a modal. Sonnet opens a new side chat on
+// THE INLINE CONFIRM (internal/ui chiefInlineConfirm; docs/chief.md "Primary
+// and side chats"): a Primary model pick and Continue in a new session
+// confirm INSIDE the ⋯ menu, as Fresh primary does — never a native
+// confirm(), which was easy to miss on a phone (an owner decision). The
+// owner's click path, at a phone (390x844, touch) and a desktop (1280x800):
+// open the ⋯, pick, read the step (what it does and the pick), Cancel (nothing
+// is sent, the choices are back), Escape (the menu closes and with it the
+// step: the next open starts at the choices), then the step's button — the
+// request is sent, with the pick. Both routes are answered HERE (409), never
+// by the server: what is under test is what the UI sends, and a real fresh
+// primary or continue would change the chats the other cases read.
+//
+// 🔴 RED AT THE BASE: both asked a native confirm (hx-confirm) — the dialog
+// listener fired, and no step was drawn.
+const PRIMARY_MODEL_WORDS = "Run your chief's primary chat on this model from now on? A fresh primary chat starts on it: " +
+  'this one is archived (its history is kept), the chief writes a short handover here and starts the new one with ' +
+  'it, and every delivery goes to the new chat.';
+const CONTINUE_WORDS = 'Continue this chat in a new session? This chat writes a handover for it, the new session ' +
+  'starts from that handover, and this chat is then archived (Unarchive brings it back).';
+
+// sendStep presses an inline confirm's send button once it takes a press: it
+// ignores one for a moment after the step opens (no double tap sends), and
+// marks the end of that moment (data-chief-confirm-ready).
+async function sendStep(tap: (l: Locator) => Promise<void>, go: Locator) {
+  await expect(go).toHaveAttribute('data-chief-confirm-ready', '');
+  await tap(go);
+}
+
+// onScreen: menu is wholly inside the viewport, and so is each control in it,
+// a 44px-tall target.
+async function onScreen(page: Page, menu: Locator, controls: Locator[]) {
+  const vp = page.viewportSize()!;
+  const inside = (b: { x: number; y: number; width: number; height: number } | null) =>
+    !!b && b.x >= -0.5 && b.y >= -0.5 && b.x + b.width <= vp.width + 0.5 && b.y + b.height <= vp.height + 0.5;
+  await expect.poll(async () => inside(await menu.boundingBox()), { message: 'the menu is on screen' }).toBe(true);
+  for (const c of controls) {
+    const b = await c.boundingBox();
+    const name = (await c.textContent())?.trim();
+    expect(inside(b), `${name} is on screen`).toBe(true);
+    expect(b!.height, `${name} is a 44px target`).toBeGreaterThanOrEqual(44);
+  }
+}
+
+for (const vp of [
+  { name: 'phone', use: { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true } },
+  { name: 'desktop', use: { viewport: { width: 1280, height: 800 }, hasTouch: false, isMobile: false } },
+]) {
+  test.describe(`the inline confirm on a ${vp.name}`, () => {
+    test.use(vp.use);
+    test('a Primary model pick and Continue confirm inside the ⋯ menu: Cancel and Escape send nothing, the step\'s button sends the pick, no native dialog', async ({ page }) => {
+      test.setTimeout(90_000);
+      const tap = (l: Locator) => (vp.use.hasTouch ? l.tap() : l.click());
+      await signIn(page, origin);
+      const dialogs: string[] = [];
+      page.on('dialog', (d) => { dialogs.push(d.type() + ': ' + d.message()); void d.dismiss(); });
+      const sent: { path: string; form: URLSearchParams }[] = [];
+      await page.route(/\/sessions\/(primary-model|\d+\/continue)(\?|$)/, (route) => {
+        const r = route.request();
+        if (r.method() !== 'POST') return route.continue();
+        sent.push({ path: new URL(r.url()).pathname, form: new URLSearchParams(r.postData() ?? '') });
+        return route.fulfill({ status: 409, body: 'held by the spec' });
+      });
+      const tab = sessionsTab(page, 'page');
+
+      // PRIMARY MODEL, on the primary's ⋯ (whichever chat is primary now).
+      await page.goto(origin + '/agents/' + chief);
+      await openSessions(tab, vp.use.hasTouch);
+      const prim = tab.locator('[data-chief-chip-kind="primary"]');
+      await expect(prim).toHaveCount(1);
+      const pid = (await prim.getAttribute('data-chief-chip'))!;
+      const dots = prim.locator('button[aria-haspopup="menu"]');
+      const menu = page.locator(`#chief-chat-menu-${pid}`);
+      const section = menu.locator('[data-chief-primary-model]');
+      const sonnet = section.getByRole('menuitem', { name: 'Sonnet' });
+      const step = section.getByRole('group', { name: 'Confirm' });
+      const go = step.getByRole('button', { name: 'Use this model' });
+      const cancel = step.getByRole('button', { name: 'Cancel' });
+      await tap(dots);
+      await expect(menu).toBeVisible();
+      await expect(step, 'the confirm is a second step').toBeHidden();
+      await tap(sonnet);
+      await expect(step).toBeVisible();
+      await expect(step).toContainText(PRIMARY_MODEL_WORDS);
+      await expect(step).toContainText('Model: Sonnet');
+      await expect(sonnet, 'the step takes the choices\' place').toBeHidden();
+      await expect(go).toBeFocused();
+      await onScreen(page, menu, [go, cancel]);
+      // Cancel: the choices are back, the focus on the pick, nothing sent.
+      await tap(cancel);
+      await expect(step).toBeHidden();
+      await expect(sonnet).toBeVisible();
+      await expect(sonnet).toBeFocused();
+      await expect(menu, 'Cancel leaves the menu open').toBeVisible();
+      // Escape: the menu closes, and the step with it.
+      await tap(sonnet);
+      await expect(go).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(menu).toBeHidden();
+      await tap(dots);
+      await expect(menu).toBeVisible();
+      await expect(step, 'the next open starts at the choices').toBeHidden();
+      await expect(sonnet).toBeVisible();
+      await page.waitForTimeout(300);
+      expect(sent, 'a pick, Cancel and Escape send nothing').toEqual([]);
+      // POSITIVE CONTROL: the step's button sends the pick.
+      await tap(sonnet);
+      await sendStep(tap, go);
+      await expect.poll(() => sent.length, { message: 'Use this model sends' }).toBe(1);
+      expect(sent[0].path).toMatch(/^\/agents\/\d+\/sessions\/primary-model$/);
+      expect(sent[0].form.get('model')).toBe('sonnet');
+      sent.length = 0;
+
+      // CONTINUE, on the side chat on screen.
+      await page.goto(origin + '/agents/' + chief);
+      await openSessions(tab, vp.use.hasTouch);
+      const side = tab.locator('[data-chief-chip]').filter({ has: page.locator(`[data-chief-chat-row][title="${confirmSides[vp.name]}"]`) });
+      const sid = (await side.getAttribute('data-chief-chip'))!;
+      await page.goto(origin + '/agents/' + chief + '?session=' + sid);
+      await openSessions(tab, vp.use.hasTouch);
+      const cdots = tab.locator(`[data-chief-chip="${sid}"] button[aria-haspopup="menu"]`);
+      const cmenu = page.locator(`#chief-chat-menu-${sid}`);
+      const group = cmenu.locator('[data-chief-continue]');
+      const form = group.locator('form[data-chief-continue-form="claude-code"]');
+      const submit = form.getByRole('button', { name: 'Continue' });
+      const cstep = group.getByRole('group', { name: 'Confirm' });
+      const cgo = cstep.getByRole('button', { name: 'Continue' });
+      const ccancel = cstep.getByRole('button', { name: 'Cancel' });
+      await tap(cdots);
+      await tap(group.locator('summary'));
+      await form.locator('select[name="model"]').selectOption('haiku');
+      await tap(submit);
+      await expect(cstep).toBeVisible();
+      await expect(cstep).toContainText(CONTINUE_WORDS);
+      await expect(cstep).toContainText('Model: haiku');
+      await expect(form).toBeHidden();
+      await expect(cgo).toBeFocused();
+      await onScreen(page, cmenu, [cgo, ccancel]);
+      await tap(ccancel);
+      await expect(cstep).toBeHidden();
+      await expect(submit).toBeVisible();
+      await expect(submit).toBeFocused();
+      // Escape closes the menu and the step; the next open starts at the form.
+      await tap(submit);
+      await expect(cgo).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(cmenu).toBeHidden();
+      await tap(cdots);
+      await tap(group.locator('summary'));
+      await expect(cstep).toBeHidden();
+      await expect(submit).toBeVisible();
+      await page.waitForTimeout(300);
+      expect(sent, 'Continue, Cancel and Escape send nothing').toEqual([]);
+      // POSITIVE CONTROL: the step's button sends the runtime and the model.
+      await form.locator('select[name="model"]').selectOption('haiku');
+      await tap(submit);
+      await sendStep(tap, cgo);
+      await expect.poll(() => sent.length, { message: 'Continue sends' }).toBe(1);
+      expect(sent[0].path).toMatch(new RegExp(`^/agents/\\d+/sessions/${sid}/continue$`));
+      expect(sent[0].form.get('runtime')).toBe('claude-code');
+      expect(sent[0].form.get('model')).toBe('haiku');
+
+      expect(dialogs, 'no native dialog').toEqual([]);
+    });
+
+    // A DOUBLE TAP (a double click) on the LOWEST Primary model entry: the
+    // step opens where the entries were, its send button under the second
+    // tap — which must not send. 🔴 RED AT 2ca0e244: the second tap posted
+    // model=haiku.
+    test('a double tap on the lowest Primary model entry opens the step and sends nothing', async ({ page }) => {
+      test.setTimeout(60_000);
+      const tap = (l: Locator) => (vp.use.hasTouch ? l.tap() : l.click());
+      await signIn(page, origin);
+      const dialogs: string[] = [];
+      page.on('dialog', (d) => { dialogs.push(d.type() + ': ' + d.message()); void d.dismiss(); });
+      const sent: string[] = [];
+      await page.route(/\/sessions\/primary-model(\?|$)/, (route) => {
+        const r = route.request();
+        if (r.method() !== 'POST') return route.continue();
+        sent.push(r.postData() ?? '');
+        return route.fulfill({ status: 409, body: 'held by the spec' });
+      });
+      const tab = sessionsTab(page, 'page');
+      await page.goto(origin + '/agents/' + chief);
+      await openSessions(tab, vp.use.hasTouch);
+      const prim = tab.locator('[data-chief-chip-kind="primary"]');
+      const pid = (await prim.getAttribute('data-chief-chip'))!;
+      const menu = page.locator(`#chief-chat-menu-${pid}`);
+      const section = menu.locator('[data-chief-primary-model]');
+      const haiku = section.getByRole('menuitem', { name: 'Haiku' });
+      const step = section.getByRole('group', { name: 'Confirm' });
+      const go = step.getByRole('button', { name: 'Use this model' });
+      await tap(prim.locator('button[aria-haspopup="menu"]'));
+      await expect(haiku).toBeVisible();
+      await expect.poll(() => menu.evaluate((m) => getComputedStyle(m).visibility), { message: 'the menu is placed' }).toBe('visible');
+      const b = (await haiku.boundingBox())!;
+      const x = b.x + b.width / 2, y = b.y + b.height / 2;
+      if (vp.use.hasTouch) {
+        await page.touchscreen.tap(x, y);
+        await page.touchscreen.tap(x, y);
+      } else {
+        await page.mouse.dblclick(x, y);
+      }
+      await page.waitForTimeout(800);
+      expect(sent, 'a double tap sends nothing').toEqual([]);
+      await expect(step).toBeVisible();
+      await expect(step).toContainText('Model: Haiku');
+      // CONTROL: the send button is where the second tap landed, so this case
+      // is the hazard and not a tap on nothing.
+      const g = (await go.boundingBox())!;
+      expect(x >= g.x && x <= g.x + g.width && y >= g.y && y <= g.y + g.height, `the send button ${JSON.stringify(g)} lies under the tap (${x}, ${y})`).toBe(true);
+      expect(dialogs, 'no native dialog').toEqual([]);
+    });
+  });
+}
+
+// THE SIDE CHAT "+" MODEL MENU (internal/ui chiefNewChatControl): with the
+// runtimes gate on, the chevron beside "+ New chat" in the chief page's
+// sessions dropdown opens a small menu (the chief's own model, named; Opus,
+// Sonnet, Haiku), not a modal; "+ New chat" itself opens a chat at once. Sonnet opens a new side chat on
 // sonnet: its row is current and carries "sonnet" as its model (so does the
 // bar naming the chat on screen; neither draws it), the cursor is in its
 // message box, and the model is the STORED one (a reload carries it again). The gate-off
 // "+" (a chat at once) is chief-ux.spec.ts's.
-test('"+" opens a model menu; a chat picked on Sonnet lands focused with a sonnet tag that survives a reload', async ({ page }) => {
+test('the "+ New chat" chevron opens a model menu; a chat picked on Sonnet lands focused with a sonnet tag that survives a reload', async ({ page }) => {
   const strip = () => sessionsTab(page, 'page');
   const chipIds = () => strip().locator('[data-chief-chip]').evaluateAll((els) => els.map((e) => e.getAttribute('data-chief-chip') ?? ''));
   const menu = page.locator('#chief-new-chat-menu');
   // pick taps "+", then the entry named name, and returns the chat it landed on.
-  const pick = async (name: string) => {
+  const pick = async (name: string | RegExp) => {
     const url0 = page.url();
-    const plus = strip().locator('button[data-chief-side-chat]');
+    const plus = strip().locator('button[data-chief-new-chat-models]');
     await openSessions(strip(), true);
-    await expect(plus).toHaveAccessibleName('New session');
+    await expect(plus).toHaveAccessibleName('New chat on another model');
     await plus.tap();
     await expect(menu).toBeVisible();
-    await expect(menu.getByRole('menuitem')).toHaveText(['Default', 'Opus', 'Sonnet', 'Haiku']);
+    await expect(menu.getByRole('menuitem')).toHaveText([OWN_MODEL, 'Opus', 'Sonnet', 'Haiku']);
     // A menu, not a navigation: nothing is opened yet.
     expect(page.url()).toBe(url0);
     await menu.getByRole('menuitem', { name }).tap();
@@ -306,7 +529,7 @@ test('"+" opens a model menu; a chat picked on Sonnet lands focused with a sonne
   // of theirs, so it is new, untagged, and makes the Sonnet pick below a new
   // chat too.
   let before = await chipIds();
-  const def = await pick('Default');
+  const def = await pick(OWN_MODEL);
   expect(before, 'Default opened a NEW chat').not.toContain(def);
   await expect(strip().locator(`[data-chief-chat-row="${def}"]`)).toHaveAttribute('aria-current', 'true');
   expect(chatModel(chief, def), 'Default is the chief\'s own model').toBe('');
@@ -341,7 +564,7 @@ test('the header\'s context chip: a tap opens its popover naming the model, and 
   await page.goto(origin + '/agents/' + chief);
   const tab = sessionsTab(page, 'page');
   await openSessions(tab, true);
-  const plus = tab.locator('button[data-chief-side-chat]');
+  const plus = tab.locator('button[data-chief-new-chat-models]');
   const menu = page.locator('#chief-new-chat-menu');
   const url0 = page.url();
   await plus.tap();

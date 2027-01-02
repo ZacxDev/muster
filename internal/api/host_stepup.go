@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
@@ -83,7 +84,10 @@ import (
 // machine, force included (operator decision "fully ungated"; its accepted
 // risk is stated at its entry in hostStepUpExempt); and session_route, on
 // every machine, with the reply to a session's route above (operator decision
-// "exempt both"; its accepted risk is at its entry in hostStepUpExempt).
+// "exempt both"; its accepted risk is at its entry in hostStepUpExempt); and
+// an attention_answer that DECLINES a chief's "start this agent?" card with
+// its own refusal option (operator decision: declining starts nothing; its
+// accepted risk is at startCardDecline).
 // ---------------------------------------------------------------------------
 
 // hostStepUpTools is THE LEDGER of the mirror door's owner-authority tools, by
@@ -104,16 +108,29 @@ var hostStepUpTools = map[string]string{
 	pluginContentSetDecideTool:    "approve or reject a content set — a standing approval of its scheduled posts — as you",
 }
 
+// taskBoardStepUpExempt is the four task tools' exemption: the owner's whole
+// board (read, comment, a status; never complete, never a delete), never a
+// phone card — a card per comment would stop the owner's own sessions working
+// tasks with the chief off (operator decision). 🔴 THE NARROW SCOPE OF A
+// SESSION MUSTER STARTED IS A MITIGATION, NOT A BOUNDARY (owner_session.go):
+// the pane is the caller's claim, so an agent on the same host that names the
+// owner's pane reaches the board too. An accepted risk, and with it every
+// task linked to an outside tracker: task_comment and task_set_status on one
+// post upstream through its plugin's identity with no approval step
+// (docs/auth.md).
+const taskBoardStepUpExempt = "the owner's board, never complete or delete; a session muster started gets its own tasks only, " +
+	"a mitigation, not a boundary: a same-host agent claiming the owner's pane reaches the board (an accepted risk)"
+
 // hostStepUpExempt is every other mirror door tool, with why it is not an
 // owner-authority tool.
 var hostStepUpExempt = map[string]string{
 	attentionAskTool:           "the session's own question to the owner",
 	attentionWaitTool:          "waits on the session's own ask",
 	attentionCancelTool:        "withdraws the session's own ask",
-	tasksListTool:              "the tasks this session created",
-	taskGetTool:                "the tasks this session created",
-	taskCommentTool:            "the tasks this session created",
-	taskSetStatusTool:          "the tasks this session created",
+	tasksListTool:              taskBoardStepUpExempt,
+	taskGetTool:                taskBoardStepUpExempt,
+	taskCommentTool:            taskBoardStepUpExempt,
+	taskSetStatusTool:          taskBoardStepUpExempt,
 	chiefAskTool:               "a question to the chief, never the owner's turn",
 	agentsListTool:             "a read",
 	connectorRequestsListTool:  "a read",
@@ -168,8 +185,16 @@ var hostStepUpExempt = map[string]string{
 	// bound to (no subject argument), which every reader treats as untrusted
 	// data; on a host-officer machine a header-named caller can therefore only
 	// mislabel that one session's tasks, never act as the owner.
+	// land_request is exempt BY DECISION (operator: checks and reviews decide
+	// what lands, with no tap per change). The worst a header-named caller does
+	// with it is have a pull request that is already open tested and reviewed;
+	// it cannot start the Lander, lift a hold or overrule a reviewer.
+	landRequestTool:               "asks for an open pull request to be tested and reviewed; the tests and two reviewers decide, and the owner can hold it",
+	landStatusTool:                "a read",
 	trackTaskTool:                 "the session's own declared tasks (untrusted data; no owner authority)",
-	pageShareRequestTool:          "on a machine this gate covers it always asks the owner for a link, whatever their pages setting says (pageShareGoesLive), so their tap decides",
+	pageShareRequestTool:          "on a machine this gate covers, and from opencode or Codex on any, a new link always asks the owner, whatever their pages setting says (pageShareGoesLive), so their tap decides",
+	pageDataPutTool:               "it writes only the caller's own page's live data, as page_update writes its version; it grants nothing",
+	pageCapsRequestTool:           "it only asks: every capability request files an owner card (or waits on a team page's screen), and only the owner's own door grants it (pageCapsForAnswer)",
 	pageResponsesTool:             "a read of the session's own page",
 	pageLinkRevokeTool:            "revokes a link of the session's own page",
 	pageAssetUploadTool:           "an image or video for the session's own page (shown once a version of it uses it)",
@@ -191,6 +216,8 @@ var hostStepUpExempt = map[string]string{
 	officers.ToolPostDraft:        "a host instance's own (hostOfficerMirrorTool); the draft itself waits for the owner",
 	officers.ToolContentDue:       "a host instance's own (hostOfficerMirrorTool); a read",
 	officers.ToolPostReadback:     "a host instance's own (hostOfficerMirrorTool); asks its bound plugin to read a post back, which sends nothing",
+	officers.ToolPostMetrics:      "a host instance's own (hostOfficerMirrorTool); a read of its own posts' engagement counters",
+	officers.ToolScoreboard:       "a host instance's own (hostOfficerMirrorTool); a read of its own progress scoreboard",
 	officers.ToolContactGet:       "a host instance's own (hostOfficerMirrorTool)",
 	officers.ToolContactsList:     "a host instance's own (hostOfficerMirrorTool)",
 	officers.ToolContactNote:      "a host instance's own (hostOfficerMirrorTool); it can only set a mark",
@@ -301,6 +328,69 @@ func (h *hostDecisions) peek(id int64) (hostDecision, bool) {
 	defer h.mu.Unlock()
 	d, ok := h.pending[id]
 	return d, ok
+}
+
+// answering is the confirmation cards (ids, sorted) whose pending decision is
+// owner's attention_answer naming ask id by its id. A call that named the ask
+// by task_id is not matched: which ask it answers is resolved only when it runs.
+func (h *hostDecisions) answering(owner, id int64) []int64 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	var out []int64
+	for card, d := range h.pending {
+		if d.owner != owner || d.tool != attentionAnswerTool || d.confirm != nil {
+			continue
+		}
+		var in struct {
+			ID *int64 `json:"id"`
+		}
+		if json.Unmarshal([]byte(orEmptyJSON(d.args)), &in) == nil && in.ID != nil && *in.ID == id {
+			out = append(out, card)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// closeAnswerStepUps withdraws every open confirmation card whose pending
+// decision would answer ask a — an attention_answer naming it — now that a is
+// settled (askSettled: answered on any door, withdrawn, expired). Such a card
+// could only be refused if confirmed (the ask is no longer open), so it is not
+// left pending in front of the owner: it is withdrawn by the store's open-only
+// update and its decision dropped. The same claim as a Confirm
+// (hostDecisionForAnswer): a card another door is deciding right now is that
+// door's, and is left as it is.
+func (s *Server) closeAnswerStepUps(a attention.Ask) {
+	if s.ext.Attention == nil || a.ID <= 0 || a.Status == attention.Open {
+		return
+	}
+	cards := s.hostDecisions.answering(a.Owner, a.ID)
+	if len(cards) == 0 {
+		return
+	}
+	// askSettled carries no context (its callers' may already be done): a
+	// bounded one of its own, as the ask's owner.
+	bg, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	ctx := s.attentionPrincipal(bg, a.Owner)
+	for _, id := range cards {
+		if _, claimed := s.hostDecisions.claim(id); !claimed {
+			continue
+		}
+		card, err := func() (attention.Ask, error) {
+			defer s.hostDecisions.settled(id)
+			return s.ext.Attention.Cancel(ctx, id)
+		}()
+		switch {
+		case errors.Is(err, attention.ErrNotOpen), errors.Is(err, attention.ErrNotFound):
+			continue
+		case err != nil:
+			s.logger.Printf("step-up: ask %d settled: withdraw its confirmation card %d: %v", a.ID, id, err)
+			continue
+		}
+		s.logger.Printf("step-up: card %d withdrawn: the ask it would answer, %d, is %s", id, a.ID, a.Status)
+		s.askSettled(card)
+	}
 }
 
 // hostOfficersOnMachine is what gates owner's machine host: the host officers
@@ -432,20 +522,33 @@ func (s *Server) stepUpCoverage(ctx context.Context, host string, c toolCaller) 
 // hostStepUpGate is the mirror door's gate, run on every call after the host
 // instance rule: an owner-authority tool from a machine that runs a host
 // officer, from a machine that starts agents for the chief (hostSpawnStepUp),
-// or from a remote caller, files a confirmation card and runs nothing (ok
+// from a remote caller, or from a session that asks before it acts on every
+// machine (session_tap.go, with its wider set of tools), files a confirmation card and runs nothing (ok
 // true, the tool's answer is the card); any other call is not the gate's (ok
 // false). Which window the call names plays no part.
 func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, name, args string) (string, bool) {
-	what, gated := hostStepUpTools[name]
+	// A chief-only tool's door asks for itself, once it knows the caller is the chief
+	// (hostChiefMirrorTool); to anybody else it refuses.
+	if chiefOnly, _ := s.toolAxis(name); chiefOnly {
+		return "", false
+	}
+	asks := c.asksBeforeActing()
+	what, gated := stepUpAsks(name, asks)
 	if !gated {
 		return "", false
 	}
-	p, _ := authz.From(ctx)
+	_, taskWrite := upstreamTaskTools[name]
+	if taskWrite {
+		if text, ok := s.tapOnTaskWrite(ctx, c, name, args); ok {
+			return text, true
+		}
+	}
 	// A call the tool itself refuses as a session muster started for the
 	// chief files no card: the owner is never asked to confirm a call that
 	// could only be refused (ownersOwnSession runs again inside the tool).
-	if why := s.ownersOwnSession(ctx, c); why == ownerAuthoritySpawned {
-		return toolErr("%s", why), true
+	own := s.ownersOwnSession(ctx, c)
+	if own == ownerAuthoritySpawned && !taskWrite {
+		return toolErr("%s", own), true
 	}
 	// Nor for an officer_item_enqueue whose expect_session is not the bound
 	// caller: refused at once, so its CLI falls back as on an uncovered machine.
@@ -460,7 +563,7 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 		}
 	}
 	ids, spawn, covered := s.stepUpCoverage(ctx, host, c)
-	if !covered {
+	if !covered && !asks {
 		return "", false
 	}
 	// The one carve-out, and its one predicate (routeReplySpared): a
@@ -470,12 +573,52 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 	// under WithAnswerUnconfirmed, so the answer it records is marked as one no
 	// card confirmed (Route.AnsweredUnconfirmed): a task route's relay never
 	// queues such an answer upstream (relayTaskRoute).
+	// Before anybody is looked for to confirm it: a spared one needs nobody.
 	if name == routeReplyToolName {
-		switch s.routeReplySpared(ctx, c, args, len(ids) > 0) {
+		switch s.routeReplySpared(ctx, c, args, len(ids) > 0 || asks) {
 		case routeSparedNoAgentRunning, routeSparedSessionRoute:
 			return "", false
 		case routeSparedBySwitch:
 			return s.toolRouteReply(plugins.WithAnswerUnconfirmed(ctx), c, args), true
+		}
+	}
+	if asks {
+		// 🔴 NOBODY TO CONFIRM IS A REFUSAL, never a card nobody can answer and
+		// never a call that runs.
+		if why := s.tapNobodyCanGive(ctx, c, name); why != "" {
+			return toolErr("%s", why), true
+		}
+	}
+	// Nor, on a machine the step-up covers, for an attention_answer to an open
+	// owner card from a caller the tool would otherwise take: the store refuses
+	// every MCP answer to one (attention.ErrNotOwnerDoor), so a confirmed card
+	// could only run into that refusal — and a card whose hold lapsed gets the
+	// answer path's own lapse rule (attentionAnswerOwnerCard). An uncovered
+	// machine's call is not the gate's at all: the tool answers it.
+	if name == attentionAnswerTool && own == "" {
+		// 🔴 THE ONE CARVE-OUT FOR AN OWNER CARD: the refusal option of a
+		// chief's "start this agent?" card (startCardDecline, structural: its
+		// dispatch hold's option values). Declining starts nothing, so it files
+		// no confirmation card — the tool records it, or refuses it when the
+		// card is no longer open. Approving, and any other answer, is unchanged.
+		//
+		// 🔴 ONLY A CALL THAT NAMES THE CARD BY id, AND RUN HERE AS A DECLINE
+		// ONLY (withDeclineOnly). A task_id names "the task's one open ask",
+		// which the tool resolves again and can be another ask by then; and
+		// the tool, told it was let through as a decline, records nothing but
+		// a start card's refusal (attentionDeclineOnlyRefusal).
+		if id, answer, ok := s.attentionAnswerByID(args); ok && s.startCardDecline(ctx, id, answer) {
+			return s.toolAttentionAnswer(withDeclineOnly(ctx), c, args), true
+		}
+		if why := s.attentionAnswerOwnerCard(ctx, c, args); why != "" {
+			return why, true
+		}
+	}
+	// A retry's card says the owner approved the draft and nothing of it was sent:
+	// checked here, or no card (the retry itself checks again, under its locks).
+	if name == pluginDraftRetryTool {
+		if why := s.draftRetryRefused(ctx, args); why != "" {
+			return toolErr("%s", why), true
 		}
 	}
 	// A dispatch_approve card names what it starts, not only the hold's id.
@@ -496,28 +639,61 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 	case spawn != "":
 		why = "This machine " + spawn + "; such an agent runs as the machine's user"
 		ids = []string{"none; it starts agents for the chief"}
+	case !c.remote && c.unproven:
+		why = "This call names a " + sessionRuntimeWord(c.asker.MirrorSession) + " session, and muster could not confirm it came from there: another program on that machine may have made it"
+		ids = []string{"none"}
+	case !c.remote:
+		why = "muster asks you before " + aRuntimesSession(c.asker.MirrorSession) + " does this, on every machine"
+		ids = []string{"none"}
 	default:
 		why = "This call came from a host that is mirrored to another muster, so this one cannot tell whether that machine runs a host officer"
 		ids = []string{"unknown: mirrored elsewhere"}
 	}
+	say := stepUpDetailsWhy
+	if covered {
+		say = stepUpDetails
+	}
+	return s.fileStepUp(ctx, host, c, stepUpCall{name: name, args: args, what: what, why: why, held: held, say: say,
+		log: "host officer " + strings.Join(ids, ", ") + " on the machine; " + firstNonBlank(spawn, "no agent spawn")}), true
+}
+
+// stepUpCall is a call a confirmation card is filed for: what the card says it asks to
+// do and why it needs the owner, how its Details say so, a held start's summary, and
+// what the log adds.
+type stepUpCall struct {
+	name, args, what, why, held, log string
+	say                              func(host, label, what, name, args, why string) string
+	// confirm runs a call that is no mirror door tool's (hostDecision.confirm).
+	confirm func(context.Context) string
+}
+
+// fileStepUp files the confirmation card for c's call and keeps the call until it is
+// answered, running nothing: THE one way a card of a mirror door call is filed. The
+// answer tells the session so.
+func (s *Server) fileStepUp(ctx context.Context, host string, c toolCaller, call stepUpCall) string {
+	p, _ := authz.From(ctx)
+	name, args, why := call.name, call.args, call.why
 	if s.ext.Attention == nil {
 		return toolErr("%s from %s needs your owner's confirmation on their phone (%s), and this server has no "+
-			"attention store to ask through; decide it in muster's web UI", name, host, strings.ToLower(why[:1])+why[1:]), true
+			"attention store to ask through; decide it in muster's web UI", name, host, strings.ToLower(why[:1])+why[1:])
 	}
 	// The card's parts (host_stepup_card.go): its title, why and preview on
 	// its face, the boilerplate in its Details. Its question is built from
 	// them (attention.Clean), the one text the push, the page and the
 	// phone's prompt read.
-	details := stepUpDetails(host, firstNonBlank(c.asker.Label, c.asker.MirrorSession), what, name, args, why)
-	card := s.stepUpCardFor(ctx, host, c, name, args, what, held, details)
+	label := firstNonBlank(c.asker.Label, c.asker.MirrorSession)
+	if c.unproven {
+		label = "not confirmed; it names " + label
+	}
+	card := s.stepUpCardFor(ctx, host, c, name, args, call.what, call.held, call.say(host, label, call.what, name, args, why))
 	// The session the call came from, as muster bound it (never the call's
 	// arguments): it is told how the owner settles the card
 	// (session_wake_requests.go).
-	// A bound Claude Code session only: not a dispatched agent, not muster
-	// itself, not a remote caller, not an opencode session (whose key is not a
-	// Claude session id, so wakeClaudeTarget refuses it).
-	if host, sess, ok := wakeClaudeTarget(c.asker.MirrorHost, c.asker.MirrorSession); ok && card != nil && c.agent == nil &&
-		c.asker.AgentID == 0 && !c.asker.System && !c.remote {
+	// A bound session only: not a dispatched agent, not muster itself, not a
+	// remote caller, and not a caller that is not the session it names (that
+	// session asked for nothing).
+	if host, sess, ok := mirrorCallerRef(c.asker.MirrorHost, c.asker.MirrorSession); ok && card != nil && c.agent == nil &&
+		c.asker.AgentID == 0 && !c.asker.System && !c.remote && !c.unproven {
 		card.RaisedByHost, card.RaisedBySession = host, sess
 	}
 	ask, err := s.ext.Attention.Create(s.attentionPrincipal(ctx, p.UserID), attention.New{
@@ -527,11 +703,11 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 	})
 	if err != nil {
 		s.logger.Printf("step-up: file a card for %s from %s/%s: %v", name, host, c.asker.MirrorSession, err)
-		return toolErr("%s needs your owner's confirmation on their phone, and the confirmation could not be filed; try again", name), true
+		return toolErr("%s needs your owner's confirmation on their phone, and the confirmation could not be filed; try again", name)
 	}
-	s.hostDecisions.put(ask.ID, hostDecision{owner: p.UserID, host: host, caller: c, tool: name, args: args, question: ask.Question})
+	s.hostDecisions.put(ask.ID, hostDecision{owner: p.UserID, host: host, caller: c, tool: name, args: args, question: ask.Question, confirm: call.confirm})
 	s.askFiled(ask)
-	s.logger.Printf("step-up: %s from %s/%s waits for card %d (host officer %s on the machine; %s)", name, host, c.asker.MirrorSession, ask.ID, strings.Join(ids, ", "), firstNonBlank(spawn, "no agent spawn"))
+	s.logger.Printf("step-up: %s from %s/%s waits for card %d (%s)", name, host, c.asker.MirrorSession, ask.ID, call.log)
 	where := "on their phone"
 	if s.passkeysServed(ctx) {
 		// Only where a passkey can decide a card at all.
@@ -539,7 +715,7 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 	}
 	return toolJSON(map[string]any{"status": "awaiting_owner_confirmation", "card": ask.ID,
 		"next": "Nothing was done yet. Your owner confirms or refuses this " + where + "; it then runs once, exactly as asked. " +
-			"Do not call it again; read the outcome with the list tools later."}), true
+			"Do not call it again; read the outcome with the list tools later."})
 }
 
 // errHostDecisionNeedsPhone refuses a confirmation card's answer from any door
@@ -771,11 +947,22 @@ const stepUpTeamRefusal = "step-up: a team has no phone, and a team host files n
 // door would have, for caller c of host. ONLY hostDecisionForAnswer calls it
 // (TestTheStepUpGateIsALedger).
 func (s *Server) runStepUpTool(ctx context.Context, host string, c toolCaller, name, args string) string {
+	// The chief's own: through its door, which binds the caller again (a chief
+	// replaced, moved on or turned off since runs nothing).
+	if text, ok := s.hostChiefMirrorTool(context.WithValue(ctx, stepUpConfirmedKey{}, true), host, false, c, name, args); ok {
+		return text
+	}
 	if name == routeReplyToolName {
 		return s.toolRouteReply(ctx, c, args)
 	}
 	if name == officerItemEnqueueTool {
 		return s.toolOfficerItemEnqueue(ctx, c, args)
+	}
+	if name == chiefRestartTool {
+		return s.toolChiefRestart(ctx, c, args)
+	}
+	if text, ok := s.sessionRouteToolCall(ctx, c, name, args); ok {
+		return text
 	}
 	if text, ok := s.dispatchPluginMessageRouteTool(ctx, c, name, args); ok {
 		return text
@@ -851,7 +1038,7 @@ func (s *Server) hostSpawnStepUp(ctx context.Context, host string) string {
 type routeReplySpare struct {
 	route plugins.Route
 	// dest is the destination kind the switch allowed: routeDestRequest,
-	// routeDestOneWay or routeDestTask.
+	// routeDestOneWay, routeDestTask, routeDestDecline or routeDestNoAnswer.
 	dest string
 }
 
@@ -860,6 +1047,9 @@ const (
 	routeDestRequest = "request" // the owner's own request: the chief's chat
 	routeDestOneWay  = "one_way" // a one-way route: the chief's chat only
 	routeDestTask    = "task"    // a comment on a task that is not a reference
+	routeDestDecline = "decline" // a task or message handed back: the owner's own card or the chief, nothing on the task or to the sender
+	// routeDestNoAnswer: a message its session says needs no answer: settled, nothing sent.
+	routeDestNoAnswer = "no_answer"
 )
 
 // routeSpared is routeReplySpared's answer: carded, or which rule spares it.
@@ -899,7 +1089,8 @@ const (
 //  2. THE OWNER'S SWITCH, "Let sessions answer routed requests without
 //     confirming" (route_reply_pref.go; on by default, never for a team), and
 //     the answer stays INSIDE muster (routeReplyInternalDest): the chief's
-//     chat, or a comment on a task that is not a reference. On ANY covered
+//     chat, a comment on a task that is not a reference, or a task handed back
+//     (decline), which reaches the owner's own card only. On ANY covered
 //     machine — a host officer's, or one with spawned agents running — which
 //     is the deliberate exception to "a covered caller always asks"
 //     (docs/decisions.md). Each such skip writes an audit_log row first, and a
@@ -912,11 +1103,15 @@ const (
 // session or another host, and every other gated tool (only route_reply
 // reaches here).
 func (s *Server) routeReplySpared(ctx context.Context, c toolCaller, args string, hostOfficers bool) routeSpared {
-	if c.remote || !routesOn(s.ext) {
+	// 🔴 NOR A CALLER THAT IS NOT THE SESSION IT NAMES, by any rule: every one below
+	// rests on the route having been sent to that session.
+	if c.remote || c.unproven || !routesOn(s.ext) {
 		return routeCarded
 	}
 	var in struct {
-		RouteID string `json:"route_id"`
+		RouteID  string `json:"route_id"`
+		Decline  bool   `json:"decline"`
+		NoAnswer bool   `json:"no_answer"`
 	}
 	if err := json.Unmarshal([]byte(orEmptyJSON(args)), &in); err != nil || !plugins.ValidRouteID(in.RouteID) {
 		return routeCarded
@@ -956,6 +1151,16 @@ func (s *Server) routeReplySpared(ctx context.Context, c toolCaller, args string
 		return routeCarded
 	}
 	dest := s.routeReplyInternalDest(ctx, r)
+	if in.Decline && (r.IsTask() || r.MessageID > 0) {
+		// A task handed back reaches only the owner, on their own card, whatever
+		// the task is: no comment, nothing upstream. A message handed back reaches
+		// only the chief, never its sender (declineRoute).
+		dest = routeDestDecline
+	}
+	if in.NoAnswer && r.MessageID > 0 {
+		// Nothing leaves muster: the message is settled with the session's words.
+		dest = routeDestNoAnswer
+	}
 	if dest == "" {
 		return routeCarded
 	}
@@ -1081,7 +1286,8 @@ func (s *Server) stepUpCardConfirms(ctx context.Context, target string) string {
 	return d.question
 }
 
-// hostChiefStepUpExempt is EVERY chief-only tool the mirror door can serve to
+// hostChiefStepUpExempt (a chief that is Claude Code; one that is not asks first:
+// session_tap.go's chiefNoTapTools) is EVERY chief-only tool the mirror door can serve to
 // the window muster started for the owner's chief on its chosen host
 // (chief_host.go, MUSTER_CHIEF_RUNTIME=host), with why it files no step-up
 // card there. 🔴 A RECORDED OPERATOR DECISION, NOT AN OMISSION (three

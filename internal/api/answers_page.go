@@ -177,13 +177,13 @@ func answersAttemptHTML(a askattempt.Attempt, onCard bool) string {
 	}
 	var b strings.Builder
 	b.WriteString(`<li id="attempt-` + id + `" data-attempt="` + id + `" data-attempt-number="` + strconv.Itoa(a.Number) + `" data-reason="` + esc(a.Reason) +
-		`" data-method="` + esc(a.Method) + `" data-door="` + esc(a.Door) + `"><details class="rounded-md bg-s2/50 px-2 py-1"` + open + `>
+		`" data-method="` + esc(a.Method) + `" data-door="` + esc(a.Door) + `"><details class="` + ui.AnswerAttemptClass + `"` + open + `>
 <summary class="cursor-pointer text-xs text-fg">` + esc(a.At.UTC().Format("2 Jan 15:04:05")) + ` · attempt ` + strconv.Itoa(a.Number) + ` · ` + esc(a.Action) + ` (` +
 		esc(a.Method) + `) · ` + esc(a.Reason) + ` · ` + esc(a.Runtime) + ` · ` + esc(a.Door) + ` · ` + esc(where) + `</summary>
 <p class="text-xs text-fg2">` + esc(askattempt.ShapeKey(a.Shape)) + ` · ` + strconv.Itoa(a.Keys) + ` key(s) · ` + strconv.FormatInt(a.Duration.Milliseconds(), 10) + ` ms</p>
 `)
 	if a.Snapshot != "" {
-		b.WriteString(`<pre class="mt-1 max-h-80 overflow-auto whitespace-pre rounded bg-bg px-2 py-1 font-mono text-[11px] text-fg2" data-attempt-snapshot>` + esc(a.Snapshot) + `</pre>
+		b.WriteString(`<pre class="mt-1 max-h-80 overflow-auto rounded bg-bg px-2 py-1 font-mono text-[11px] text-fg2" data-attempt-snapshot>` + esc(a.Snapshot) + `</pre>
 `)
 	} else if a.Outcome == askattempt.OutcomeFailed {
 		b.WriteString(`<p class="text-xs text-muted">No snapshot: the host sent no screen with this outcome.</p>

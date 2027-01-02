@@ -388,6 +388,46 @@ func chatTextHTML(text string, variants map[string]string, langs []string) strin
 	return out.String()
 }
 
+// chatLog is a chat's messages, oldest first, then its draft, each text once
+// per language of langs. live marks each for the SDK; a large embed's
+// (reading.go) is only read.
+func chatLog(b Block, langs []string, live bool) string {
+	esc := html.EscapeString
+	var out strings.Builder
+	out.WriteString(`<ol class="mp-chat-log" role="list">`)
+	for i, m := range b.Messages {
+		who, side := "They wrote", "them"
+		if m.From == ChatUs {
+			who, side = "We wrote", "us"
+		}
+		mark, media := "", ""
+		if live {
+			mark = ` data-muster-message="` + strconv.Itoa(i) + `" data-muster-from="` + side + `"`
+			media = ` data-muster-media="` + m.Media + `"`
+		}
+		out.WriteString(`<li class="mp-chat-msg mp-chat-` + side + `"` + mark + `>` +
+			`<div class="mp-chat-bubble" dir="auto"><span class="mp-sr">` + who + `: </span>`)
+		if m.Media != "" {
+			out.WriteString(`<span class="mp-chat-media"` + media + `>` + chatMediaWords[m.Media] + `</span>`)
+		}
+		out.WriteString(chatTextHTML(m.Text, m.Variants, langs))
+		if m.Time != "" {
+			out.WriteString(`<span class="mp-chat-time">` + esc(m.Time) + `</span>`)
+		}
+		out.WriteString(`</div></li>`)
+	}
+	if d := b.Draft; d != nil {
+		mark := ""
+		if live {
+			mark = ` data-muster-draft`
+		}
+		out.WriteString(`<li class="mp-chat-msg mp-chat-us mp-chat-draft"` + mark + `>` +
+			`<div class="mp-chat-bubble" dir="auto"><span class="mp-chat-tag">Draft reply</span>` + chatTextHTML(d.Text, d.Variants, langs) + `</div></li>`)
+	}
+	out.WriteString(`</ol>`)
+	return out.String()
+}
+
 // renderChat is a chat's markup: its label; the header, folded, as the
 // page's markdown; the messages, oldest first, then the draft; and the form
 // of its decisions — Approve and Don't reply submit buttons (one press each),
@@ -411,28 +451,7 @@ func renderChat(b Block, o RenderOptions) string {
 		}
 		out.WriteString(`<details class="mp-chat-header"><summary>What we know</summary><div class="mp-markdown">` + md + `</div></details>`)
 	}
-	out.WriteString(`<ol class="mp-chat-log" role="list">`)
-	for i, m := range b.Messages {
-		who, side := "They wrote", "them"
-		if m.From == ChatUs {
-			who, side = "We wrote", "us"
-		}
-		out.WriteString(`<li class="mp-chat-msg mp-chat-` + side + `" data-muster-message="` + strconv.Itoa(i) + `" data-muster-from="` + side + `">` +
-			`<div class="mp-chat-bubble" dir="auto"><span class="mp-sr">` + who + `: </span>`)
-		if m.Media != "" {
-			out.WriteString(`<span class="mp-chat-media" data-muster-media="` + m.Media + `">` + chatMediaWords[m.Media] + `</span>`)
-		}
-		out.WriteString(chatTextHTML(m.Text, m.Variants, o.chatLangs))
-		if m.Time != "" {
-			out.WriteString(`<span class="mp-chat-time">` + esc(m.Time) + `</span>`)
-		}
-		out.WriteString(`</div></li>`)
-	}
-	if d := b.Draft; d != nil {
-		out.WriteString(`<li class="mp-chat-msg mp-chat-us mp-chat-draft" data-muster-draft>` +
-			`<div class="mp-chat-bubble" dir="auto"><span class="mp-chat-tag">Draft reply</span>` + chatTextHTML(d.Text, d.Variants, o.chatLangs) + `</div></li>`)
-	}
-	out.WriteString(`</ol><form data-muster-form class="mp-chat-decide"><div class="mp-buttons" role="group" aria-label="Decide">`)
+	out.WriteString(chatLog(b, o.chatLangs, true) + `<form data-muster-form class="mp-chat-decide"><div class="mp-buttons" role="group" aria-label="Decide">`)
 	for i, d := range decs {
 		cls := ""
 		if i > 0 {

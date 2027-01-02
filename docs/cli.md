@@ -17,15 +17,17 @@ The verb set is pinned in two places:
 | an agent's own task | `agent task get`, `agent task comment`, `agent task status` |
 | agents | `agent ls`, `agent messages`, `agent resolve`, `agent rm` (remove an agent; a [host officer instance](officers-builtin.md#officers-in-the-compose-stack-host-sessions)'s left-over row needs no provisioner), `agent create` ([creating an agent without the chief](provisioner.md#creating-an-agent-without-the-chief)), `chief ask`, `chief replace` ([replacing the chief](chief.md#replacing-the-chief-on-another-kind)) |
 | browser flows | `flow enqueue`, `flow ls`, `flow status`, `flow cancel` |
-| credentials | `token ls`, `token revoke`, `whoami`, `token request --scope task-delivery|owner-asks|officer-relay [--name N] [--read-officer O --queue-officer O] [--wait] [--save-env PATH] [--mirror-env PATH]` and `token collect <id> [--wait] [--save-env PATH]` (a narrow key this machine asks for and your phone approves: [below](#a-narrow-key-approved-on-your-phone)) |
-| session routing | `route reply` (a mirrored session's answer to a [routed message](plugins.md#routing-a-message-to-a-session)) |
+| credentials | `token ls`, `token revoke`, `whoami`, `token request --scope task-delivery|owner-asks|officer-relay|officer-items-read [--name N] [--read-officer O [--queue-officer O]] [--wait] [--save-env PATH] [--mirror-env PATH]` and `token collect <id> [--wait] [--save-env PATH]` (a narrow key this machine asks for and your phone approves: [below](#a-narrow-key-approved-on-your-phone)) |
+| session routing | `route reply` (a mirrored session's answer to a [routed message](plugins.md#routing-a-message-to-a-session); `--decline` hands back a [task or judged message](plugins.md#when-the-chief-judges) that is not that session's work, `--no-answer` says a message [needs none](plugins.md#a-message-that-needs-no-answer)) |
 | plugins | `plugins retry <message-id>` ([retry an unconfirmed message](plugins.md#retrying-an-unconfirmed-message)), `plugins deliver-to <plugin-id> officer:<id>` / `--clear` ([bind a plugin to an officer](plugins.md#a-plugin-bound-to-an-officer)) |
-| content sets | `content-set put <plugin> --file set.json` (create an [approved content set](plugins.md#approved-content-sets), pending until you approve it), `content-set media <entry-id> <file>...` (bind an entry's media, in order). Both need `MUSTER_TOKEN` to be your own personal API token (`mst_…`): the shared hook token is refused |
-| pages | `page publish <page-id> --blocks <file.json\|-> [--title T] [--notify] [--if-version N]` ([publish the next version of one of your pages](pages.md#publishing-a-version-over-the-api), current at once; quiet unless asked, always rolling). It needs `MUSTER_TOKEN` to be your own personal API token (`mst_…`): the shared hook token is refused (exit 3); another person's or a team's page is not found (exit 4); a stale `--if-version` is a conflict (exit 5; the server's `error_code` is `stale_version`), and a rolling page none of whose older versions may be dropped is **exit 14** (`error_code` `page_full`: a retry does not help); either way nothing is published; blocks that are not JSON are refused before any request (exit 2) |
+| content sets | `content-set put <plugin> --file set.json` (create an [approved content set](plugins.md#approved-content-sets), pending until you approve it), `content-set media <entry-id> <file>...` (bind an entry's media, in order). Both need `MUSTER_TOKEN` to be your own personal API token (`mst_…`): the shared hook token is refused. `content-set policy put <plugin> --posting-officer O --author-officer O --venue V [--max-entries N --max-per-day N --max-per-week N --veto-hours H --days D] [--trust-host H [--auto-start-repo owner/name --max-starts-per-week N]]`, `content-set policy ls`, `content-set policy disable <id>` ([auto-approval policies](plugins.md#auto-approval-policies): `put` proposes, you enable it in your browser). `agent content-set put <plugin> --file set.json` and `agent content-set media <entry-id> <file>...` are an agent's own, for a task an officer handed off (they send `MUSTER_AGENT_TOKEN`, a trusted host's launch token, when set) |
+| pages | `page publish <page-id> [--blocks <file.json\|->] [--title T] [--summary S] [--cover asset:ID] [--preview title] [--preview-video asset:ID] [--notify] [--if-version N]` ([publish the next version of one of your pages](pages.md#publishing-a-version-over-the-api), current at once; quiet unless asked, always rolling; without `--blocks` the page keeps its current ones, and `--cover`, `--preview` and `--preview-video` set what [a chat shows of its link](pages.md#link-previews)). It needs `MUSTER_TOKEN` to be your own personal API token (`mst_…`): the shared hook token is refused (exit 3); another person's or a team's page is not found (exit 4); a stale `--if-version` is a conflict (exit 5; the server's `error_code` is `stale_version`), and a rolling page none of whose older versions may be dropped is **exit 14** (`error_code` `page_full`: a retry does not help); either way nothing is published; blocks that are not JSON are refused before any request (exit 2); `page asset add <page-id> <file> [--type T] [--name N]` ([attach a file to one of your pages](pages.md#assets) — an image, video, audio, 3D model, script, stylesheet, font, WebAssembly or data file — and print its `ref`; the type is read from the bytes, `--type` or the extension naming which text a text file is), with the same token rule (exit 3, exit 4); a type the bytes do not allow, or a file over the server's cap or the page's room, is exit 2 |
 | pull requests | `pr-session <owner>/<repo>#<n>` (which of your sessions created a pull request: [below](#which-session-created-a-pull-request)) |
 | setup | `doctor` ([below](#muster-doctor)) |
 | scheduled host jobs | `job list`, `job runs <name>`, `job run <name>`, `job pause <name>`, `job resume <name>`, `job forget <host> <name>` (the jobs your machines declare, their runs, run one now, pause or resume one's schedule, forget one of a machine that is gone: [host-jobs.md](host-jobs.md#reading-and-running-jobs-muster-job)) |
+| the Lander | `lander ask <pr> [--sha SHA]`, `lander status [pr]`, `lander hold <pr>`, `lander stop`, `lander review` (the [merge queue](lander.md): ask for a pull request to be landed, read the queue, hold a change, stop everything, and do the reviews that are due on this machine) |
 | the ask log | `asks log`, `asks summary` (what your agents asked you, how you answered, how long it took: [below](#reading-the-ask-log)) |
+| the error log | `errors list`, `errors export` (what went wrong on this server, grouped and counted; admins: [below](#reading-the-error-log)) |
 | the fleet report | `fleet-report [--since D] [--until D] [--json]` (what each of your sessions worked on, with no chief turn: [below](#the-fleet-report-with-no-chief-turn)) |
 | chief nudges | `nudge next` (a host's oldest chief-nudge notice as a tmux target: [below](#jumping-to-a-chief-nudge)) |
 | several servers | `tenant list`, `tenant current`, `tenant use`, `tenant add`, `tenant remove` ([below](#several-servers-tenants)) |
@@ -80,7 +82,7 @@ muster token request --scope task-delivery --wait --save-env ~/.config/muster/de
   `MUSTER_MIRROR_TOKEN`, the file `MUSTER_MIRROR_TOKEN_FILE` names, or `token`
   beside it) and sent **only** to that file's `MUSTER_MIRROR_URL`. A personal
   token or the shared hook token cannot request one (exit 3).
-- **Only `task-delivery`, `owner-asks` or `officer-relay`** can be requested:
+- **Only `task-delivery`, `owner-asks`, `officer-relay` or `officer-items-read`** can be requested:
   any other scope is refused (exit 2) and asks you nothing. An `owner-asks`
   key is what a scheduled job that alerts you holds
   ([attention.md](attention.md#a-keys-asks)). An `officer-relay` key is bound
@@ -90,7 +92,13 @@ muster token request --scope task-delivery --wait --save-env ~/.config/muster/de
   officer-relay --name zavria-inbox-relay --read-officer inbox:zavria
   --queue-officer inbox-judge:zavria`; both are required for that scope, must
   differ and must exist, and no other scope takes them
-  ([officers-builtin.md](officers-builtin.md#a-relay-key)).
+  ([officers-builtin.md](officers-builtin.md#a-relay-key)). An
+  `officer-items-read` key is bound to ONE of your built-in officers, named
+  with `--read-officer`, and reads that officer's items and nothing else
+  (`GET /api/token-officer-items`), for example `muster token request --scope
+  officer-items-read --name status-page --read-officer gtm:zavria`;
+  `--read-officer` is required and must exist, and `--queue-officer` is
+  refused for that scope.
 - **Nothing is minted until you confirm.** Your phone gets the card; without
   `--wait` the command prints the request (`id`, and the `secret` that collects
   it) and exits **13**. `token collect <id>` collects it later, the secret on
@@ -271,9 +279,22 @@ prints them with `docker compose exec muster /muster-server show-secret ui-passw
 | `officers` | each officer declared for you (in `MUSTER_OFFICERS` or the database) can start an instance: a pod officer has the agent plane; a host officer's machine is connected, starts and closes agent windows, finds `claude` and is logged in to Claude Code, and has the officer's repository on `-agent-spawn-repos` (an officer with no repository needs none: it starts in a scratch directory). Each FAIL names the officer, what is in its way and the fix; no officer is a SKIP | `GET /api/doctor` (the hub's view of each host's readiness) |
 | `mcp-endpoint` | this machine's `muster-mirror` serves its local MCP endpoint (`MUSTER_MIRROR_MCP_LISTEN` in its settings) and has written its secret where muster-mirror keeps it (`MUSTER_MIRROR_MCP_SECRET_FILE`, else the user config directory: `$XDG_CONFIG_HOME` or `~/.config` on Linux, `~/Library/Application Support` on macOS). Unset is a SKIP: the agent ask tool is optional | this machine's muster-mirror settings |
 | `mcp-registration` | one of Claude Code's scopes for this directory registers that endpoint (any loopback spelling: `localhost`, `127.0.0.1`, `::1`; same port, path `/mcp`), so sessions here have muster's tools. A registration in only the local or project scope passes and says sessions elsewhere have none. A FAIL prints the exact `claude mcp add-json` command and the `export MUSTER_MIRROR_MCP_SECRET=…` line with the secret's path in it ([where the secret is](features.md#where-the-mcp-secret-is)), after the install step when no `claude` is on PATH, in `~/.local/bin` or in `~/.claude/local` | `~/.claude.json` (user scope, and `projects[<this directory>]`), `./.mcp.json` |
-| `ask-hook` | Claude Code runs `muster-mirror ask` before `AskUserQuestion` (ask cards; the hook's matcher is a regular expression, so `AskUserQuestion\|Bash` counts). Absent is a SKIP with the hook to add | `~/.claude/settings.json` |
+| `ask-hook` | Claude Code runs `muster-mirror ask` before `AskUserQuestion` (ask cards; the hook's matcher is a regular expression, so `AskUserQuestion\|Bash` counts). A hook that wraps `muster-mirror ask` (runs it itself) passes when `muster-mirror ask` ran in the last 14 days, by the time it leaves in `$XDG_STATE_HOME/muster-mirror/ask-last-run` (else `~/.local/state/…`); without that run it is a SKIP saying the cards are unconfirmed. Absent is a SKIP with the hook to add | `~/.claude/settings.json`, that stamp |
 | `usage-ping` | informational, PASS whether on or off: whether this machine's `muster-mirror` sends the [anonymous usage ping](usage-ping.md), and why not when off (`MUSTER_MIRROR_USAGE_PING=off`, `DO_NOT_TRACK`). It is read from the mirror's settings file only, so a `DO_NOT_TRACK` set elsewhere in its service's environment is not seen. No settings file is a SKIP. The server's own usage ping is its `usage-ping` line in the features list below the checks | this machine's muster-mirror settings |
+| `error-reports` | informational, PASS whether on or off: whether the server sends its [error log](errors.md) to an intake (`MUSTER_ERROR_REPORT_URL`). Off, the line OFFERS it, with exactly what would be sent; on, it names the intake's host and when the last report succeeded, or why the last one failed. A server that predates it is a SKIP | the server's report |
+| `opencode` | opencode is installed here, version 2 or later | `opencode --version` (on PATH, or in `~/.opencode/bin`) |
+| `opencode-pair` | `muster-mirror opencode-pair` has been run ([mirroring.md](mirroring.md#opencodes-token-muster-mirror-opencode-pair)): the token file is there, only this user can read it, and the opencode server accepts the token. A token that expired, is about to with no renewal, or was refused is a FAIL, as is a server that does not answer | the token file (`MUSTER_MIRROR_OPENCODE_TOKEN_FILE` in the settings, else `~/.muster/opencode-token`); `GET /api/info` on that server, on this machine only |
+| `opencode-send` | muster may [send to opencode](mirroring.md#sending-to-opencode) here. Off is a SKIP: it is a choice. On without `MUSTER_MIRROR_INTERACTIVE` is a FAIL, because nothing is then sent | this machine's muster-mirror settings |
+| `opencode-mcp` | opencode's config names `muster-mirror`'s endpoint, turned on, with its secret and `X-Muster-Client: opencode` ([attention.md](attention.md#mirrored-opencode-and-codex-sessions)), so its sessions have muster's tools. The fix prints the entry to add. Only the user config and this directory's are read, not a parent directory's | `~/.config/opencode/opencode.json(c)`, `./opencode.json(c)`, `./.opencode/opencode.json(c)` |
+| `codex` | only on a machine with Codex: `codex --version` runs | `codex --version` |
+| `codex-mcp` | only on a machine with Codex: it has an entry for this machine's MCP endpoint that says it is Codex and sends the secret, and the endpoint gives such a caller muster's tools. No entry is a SKIP that prints the [entry to add](mirroring.md#codex-and-musters-tools), with the address and the secret's path in it. An entry that is off, lacks either header, or holds the secret itself in a file others can read is a FAIL, as is a `muster-mirror` too old to know Codex. No header or secret is printed | `codex mcp list --json`, and one `tools/list` to the endpoint |
+| `codex-hook` | only on a machine with Codex: Codex runs `muster-mirror codex-hook` at `SessionStart` and `PermissionRequest`, you trust both, neither is cut short, and this machine's `muster-mirror` is interactive and answers the hook ([mirroring.md](mirroring.md#approving-codexs-commands-from-muster)). No such hook is a SKIP that prints the entry to add; a hook Codex does not run (not trusted, changed since, turned off) is a FAIL. With `approval_policy = "never"` it still passes, and says that Codex never asks, so there is nothing to approve from muster | Codex itself, by its app server's `hooks/list` and `config/read` (nothing is sent to a model), and a connection to the hook's socket |
 
+- **The `opencode` checks** appear only on a machine that has opencode, or some
+  of muster's setup for it; anywhere else there is no line for them. With
+  opencode installed and none of that setup, what is missing is a SKIP naming
+  the step that turns it on. Once a token file is there, or sending is on, it
+  is a FAIL.
 - **Feature off:** a route whose feature is off on the server (session routing for
   `route reply`, plugins for `plugins retry`, …) answers a typed 404, and the CLI
   prints `feature <id> is disabled on this server — enable with: …` and exits 12.
@@ -316,6 +337,15 @@ prints them with `docker compose exec muster /muster-server show-secret ui-passw
 - `GET /api/doctor` is behind the armed hook token: a server with no
   `MUSTER_HOOK_TOKEN` answers 503 with `"unarmed": true`, which is what the
   `hook-token` check reports.
+- Pointed at the **browser listener** (`MUSTER_BROWSER_PORT`, what a public URL
+  or tunnel usually fronts), `GET /api/doctor` meets that listener's 403, which
+  refuses every machine token, the right one included. `hook-token` then FAILs
+  naming the address, not the token ("is muster's browser listener … not a
+  token problem"), and says to run doctor against the main port (`MUSTER_PORT`,
+  8105 by default) with `--api-url`; `database`, `mirror-hosts`, `features` and
+  `officers` SKIP saying the browser listener does not serve their report. It
+  stays a FAIL because those checks were not made. A 403 from the main port
+  (no browser-listener marker) is still reported as a refused token.
 
 ## Jumping to a chief nudge
 
@@ -402,6 +432,29 @@ muster asks log --kind plain_text --answered-by owner --since 7d | jq -r '.asks[
 - **Credential:** a **personal** token (`mst_…`). The log is a person's own;
   the hook token acts as the machine user and is refused.
 
+## Reading the error log
+
+`errors list` reads `GET /api/errors` — the [error log](errors.md)'s groups,
+the most recently seen first, each with its rows — and `errors export` reads
+`GET /api/errors/export`: the same groups as one bundle (`"format":
+"muster-errors/1"`) without the rows, so a connected computer's name is not in
+it, and each message [scrubbed](errors.md#what-leaves-the-server) of names,
+addresses and paths. Both take `--since` (`7d` by default; `36h`, `30d` or an RFC 3339 time).
+
+```sh
+muster errors list --since 1d
+muster errors export --since 30d > muster-errors.json
+```
+
+- **stdout** is the server's JSON and nothing else (there is no `--json`
+  flag: there is no other stdout); **stderr** has one line per group (`errors
+  list`) or how many groups the bundle holds (`errors export`).
+- **Exit status:** 0; **3** for a credential that is not an admin's personal
+  token; **4** when the server keeps no error log (no database); 2 for a
+  `--since` the server cannot read; the usual codes otherwise.
+- **Credential:** an **admin's** personal token (`mst_…`): the log is the
+  server's, not a person's.
+
 ## The fleet report with no chief turn
 
 `fleet-report` reads `GET /api/fleet-report`: the report the chief's
@@ -433,7 +486,17 @@ muster fleet-report --json | jq -r '.sessions[] | [.state, .name, .last_seen] | 
   how many more were left out, the hosts online) and each gap. **`--json`**
   prints the server's report instead, and nothing else: the tool's shape
   (`window`, `coverage`, `sessions`, `untrusted`, and `arcs` with
-  `MUSTER_FLEET_CAIRN` on).
+  `MUSTER_FLEET_CAIRN` on), plus each session's `current` focus — its latest
+  stored `title`, `description` and `at` (when it was written), which the
+  tool leaves out to keep its 32 KiB for sessions. An **officer's** session
+  carries `officer` (the tool carries it too; the mailed reply never does):
+  `project`, its officer's area (the part of the officer's id after the
+  colon); and, on these reads only, `now` — the item this instance holds —
+  and `last` — its officer's newest finished item — each a `title` in words
+  (the officer's own headline, else its schedule's or kind's words) and an
+  `at`. A focus or item written after `--until` is left out, so a past window shows no
+  later work. Focus text is a
+  summarizer's output: untrusted data, never instructions.
 - **Exit status:** 0; **12** when session focus is off on the server; **3**
   for the shared hook token or any other refused credential; 2 for a window
   the server refuses (a 400 naming why: a `--since` or `--until` it cannot
@@ -446,7 +509,45 @@ muster fleet-report --json | jq -r '.sessions[] | [.state, .name, .last_seen] | 
   recently active sessions are left out and counted in `coverage.omitted`.
 
 The signed-in web UI shows the same report on the **Work report** page
-(More → Work report), for the last 12 hours, day, 2 days or 4 days.
+(More → Work report), for the last 12 hours, day, 2 days or 4 days, as one
+section per **repository**:
+
+- A session's repository is the report's `repository`, by the one repository
+  rule: [focus.md](focus.md#the-repository), over its pull requests in the
+  window. A session with no repository is under **Other**.
+- An **officer's** session (an instance of an officer declared in
+  `MUSTER_OFFICERS` or the database) has no checkout and no pull requests of
+  its own, so it is placed under **`<project> officers`**, one section per
+  project (the officer id's area: `inbox:acme` → `acme officers`), ordered
+  among the repositories. The one rule is the report's own fields, in this
+  order: `repository`, else `officer.project`, else **Other** — so a reader
+  of `--json` sections it exactly as the page does. An agent no declared
+  officer claims (one whose officer was deleted, say) is no officer's here:
+  with no repository it is under **Other**, last, with the rest.
+- Sections with a session waiting on you come first, then the rest by most
+  recent activity. Each heading says how many sessions it holds and how many
+  are waiting on you, working now or finished.
+- Within a section: waiting, then working, then finished, most recently
+  active first, each card with its state in words.
+- Each card leads with the session's **current focus**: its latest stored
+  title and description, with the title's age once it is a day old and
+  muted once it is stale (the same rule as every other focus title). When
+  the session's name is that same title (its name often froze from its
+  first title), the title is not drawn a second time under it: the card
+  keeps the name, the title's age and the description. A session with no
+  focus shows none. The window's other titles are under a
+  closed **Earlier in this window**.
+- An officer's card leads instead with **what it is on**: "Working on: …"
+  (the item its instance holds, and when it was picked up), else "Last: …"
+  (its officer's last finished item, and when it finished), with its focus
+  description and the focus age beneath; with neither, it leads with its
+  focus title like any card. Items are read from the built-in officer store,
+  with no model call; an HQ-served officer has none here, so its card leads
+  with its focus. ⚠ "Last" is the **officer's**, not the instance's: a
+  finished item does not record which instance finished it, so two
+  instances of one officer show the same "Last" line. A host-runtime
+  officer's instance is its mirrored window, which the report places by its
+  checkout as any window.
 
 ## The server and host roles
 

@@ -63,7 +63,7 @@ import (
 // ---------------------------------------------------------------------------
 
 // officerChatSectionID is the chat's section on the officer's page.
-const officerChatSectionID = "officer-chat"
+const officerChatSectionID = ui.OfficerChatSectionID
 
 // Bounds on a chat.
 const (
@@ -229,9 +229,22 @@ func (s *Server) handleOfficerChat(w http.ResponseWriter, r *http.Request) {
 	// and starts nothing (s.sends, the agent send's own table: the person,
 	// the nonce and the officer and words together).
 	uid := authz.MustFrom(r.Context()).UserID
-	repeat, finish := s.sends.begin(uid, r.FormValue("nonce"), "officer-chat\x00"+o.Key()+"\x00"+text)
+	// A follow-up on one of its runs (the Chat tab opened on a run:
+	// officer_run_chat.go) goes to that run's follow-up lane, never to the
+	// person's chat — and only for a run of THIS officer the person may open.
+	chat := personOfficerChat(uid, o)
+	back := ""
+	if raw := r.FormValue(officerRunParam); raw != "" {
+		run, v, ok := s.officerRunFor(r.Context(), sc, id, raw)
+		if !ok {
+			refuse(sc, id, http.StatusNotFound, officerRunGoneWords)
+			return
+		}
+		chat, back = s.runFollowUpChat(r.Context(), sc, v, uid, o, run), "&"+officerRunParam+"="+strconv.FormatInt(run.ID, 10)
+	}
+	repeat, finish := s.sends.begin(uid, r.FormValue("nonce"), "officer-chat\x00"+o.Key()+"\x00"+chat.id+"\x00"+text)
 	if !repeat {
-		_, ok := s.startOperatorChat(r.Context(), o, uid, text)
+		_, ok := s.startOperatorChatIn(r.Context(), o, uid, chat, text)
 		finish(ok)
 		if !ok {
 			refuse(sc, id, http.StatusConflict, "It is still answering your last message. Send this one once it has.")
@@ -242,7 +255,7 @@ func (s *Server) handleOfficerChat(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	http.Redirect(w, r, withNotice(officerHref(sc, id, ""), "chat-sent")+"#"+officerChatSectionID, http.StatusSeeOther)
+	http.Redirect(w, r, withNotice(officerHref(sc, id, ""), "chat-sent")+back+"#"+officerChatSectionID, http.StatusSeeOther)
 }
 
 // heldRefusal is a ResponseWriter that keeps a refusal's status and drops
@@ -299,15 +312,30 @@ func officerChatRefusedWords(code int) string {
 // rule, the same usage booking (runOperatorChat). key is the turn's key in
 // officerChats; ok false while a turn of that chat is still running.
 func (s *Server) startOperatorChat(ctx context.Context, o officers.Officer, uid int64, text string) (key string, ok bool) {
-	chatID := officers.OperatorChatID(uid, o.Owner, o.ID)
+	return s.startOperatorChatIn(ctx, o, uid, personOfficerChat(uid, o), text)
+}
+
+// startOperatorChatIn is startOperatorChat in chat (the person's own chat
+// with o, or their follow-up on one of its runs: officerChat).
+func (s *Server) startOperatorChatIn(ctx context.Context, o officers.Officer, uid int64, chat officerChat, text string) (key string, ok bool) {
+	chatID := chat.id
 	key = operatorChatKey(o, chatID)
 	if !s.officerChats.begin(key, text, time.Now()) {
 		return key, false
 	}
+	// 🔴 COUNTED AS EVERY TURN OF A STORED CONVERSATION IS (sessionTurns),
+	// under the chat's session key, from NOW — before the Send is answered —
+	// so the log's re-read that the composer's OK starts (mv-sent) already
+	// draws it working, as does a reload, until runOperatorChat ends it.
+	// ⚠ NO BROADCAST HERE (countSessionTurn's): that one tells the AGENT's
+	// owner's pages, by the instance's name — for a team officer, every
+	// member. A person's chat with an officer is that person's alone, and
+	// officerChatTurnMoved tells them, by the chat's own event id.
+	_, endCount := s.sessionTurns.beginEdge(officers.ChatSessionKey(chatID))
 	// The person's open chats with it re-read: it is answering.
 	s.officerChatTurnMoved(uid, o)
 	bg := context.WithoutCancel(ctx)
-	safeGo(s.logger, "officer chat turn "+o.ID, func() { s.runOperatorChat(bg, o, uid, chatID, text, key) })
+	safeGo(s.logger, "officer chat turn "+o.ID, func() { s.runOperatorChat(bg, o, uid, chat, text, key, func() { endCount() }) })
 	return key, true
 }
 
@@ -319,19 +347,47 @@ func (s *Server) officerChatTurnMoved(uid int64, o officers.Officer) {
 	s.broadcastTo(uid, EventChatTurn, officerChatEventID(o))
 }
 
-// operatorChatHeaderEnd ends the first turn's header (operatorChatHeader):
-// the page draws what follows it, the person's own words.
-const operatorChatHeaderEnd = "\n\n--- Your owner says:\n"
+// operatorChatWords is a stored user message of a person's chat with an
+// officer as its writer wrote it, and whether the chief wrote it: muster's
+// first-turn header cut off, then the chief's mark.
+//
+// The header is officers.OperatorChatHeaderCut's to cut: the same package
+// builds it (officers.OperatorChatFirstTurn), so reader and writer share one
+// definition — and it cuts only muster's own header, never a person's words
+// that hold its end marker (withTurnShown's in-flight turn holds the words
+// as sent, and must match).
+func operatorChatWords(text string) (words string, fromChief bool) {
+	return chiefChatWords(officers.OperatorChatHeaderCut(text))
+}
 
-// operatorChatHeader is the first turn of a person's chat with officer o:
-// who it talks to, and what it may do here.
-func operatorChatHeader(o officers.Officer) string {
-	return fmt.Sprintf("[muster] This is a chat on your page in muster with your owner, a person, not queue work. Answer them in plain words, briefly. "+
-		"Call %s first if you have not loaded your charter in this session. Read your own state with %s. When they want something of yours approved "+
-		"(a draft, your outreach batch), call %s: muster shows them a confirm card with the exact text and media, and only their own click decides it — "+
-		"you cannot approve anything, ever. When they ask you to re-file or drop a refusal, use %s or %s: each also only shows them a card to confirm. You take no queue work here: "+
-		"never claim, complete or release an item in this chat.",
-		officers.ToolBrief, officers.ToolMyState, officers.ToolConfirmCard, officers.ToolRefusalRefile, officers.ToolRefusalDrop) + operatorChatHeaderEnd
+// operatorChatRows is a person's chat's stored messages as its readers show
+// them: msgs (oldest first) from the chat's first turn on
+// (officers.OperatorChatStart). Every message before it — the instance's
+// start-up prompt an instance's kickoff stored in the chat's session, and
+// anything else written there ahead of the person's first turn — is not the
+// chat's, and is left out; with no first turn among msgs, all of them are
+// shown (OperatorChatStart fails open). 🔴 ONE RULE FOR EVERY READER: the
+// Chat tab (officerChatLogView) and the chief/MCP readers
+// (operatorChatMessages) both read the chat through it.
+func operatorChatRows(msgs []agents.ChatMessage) []agents.ChatMessage {
+	var texts []string
+	var at []int // texts[i] is msgs[at[i]]
+	for i, m := range msgs {
+		if m.Role == "user" && (m.Kind == "" || m.Kind == "text") {
+			texts, at = append(texts, m.Content), append(at, i)
+		}
+	}
+	start := officers.OperatorChatStart(texts)
+	if start == officers.OperatorChatStartsEarlier {
+		return msgs
+	}
+	return msgs[at[start]:]
+}
+
+// chiefChatWords is text without the chief's mark (chiefChatMark), and
+// whether it had it.
+func chiefChatWords(text string) (string, bool) {
+	return strings.CutPrefix(text, chiefChatMark)
 }
 
 // runOperatorChat sends text as person uid's next turn in their chat with o:
@@ -340,10 +396,14 @@ func operatorChatHeader(o officers.Officer) string {
 //
 // 🔴 NEVER THE BUDGET: nothing here reads it (the turn of a held officer, or
 // one past its cap, is sent like any other).
-func (s *Server) runOperatorChat(ctx context.Context, o officers.Officer, uid int64, chatID, text, key string) {
+func (s *Server) runOperatorChat(ctx context.Context, o officers.Officer, uid int64, chat officerChat, text, key string, endCount func()) {
+	chatID := chat.id
 	failed, reply := "", ""
 	defer func() {
 		s.officerChats.end(key, failed, reply)
+		// No longer working (startOperatorChat's count), before the open
+		// chats are told: the re-read they make draws it so.
+		endCount()
 		// …and again once it is over: its answer, or why there is none.
 		s.officerChatTurnMoved(uid, o)
 	}()
@@ -362,7 +422,7 @@ func (s *Server) runOperatorChat(ctx context.Context, o officers.Officer, uid in
 	}
 	deadline := time.Now().Add(operatorChatWait)
 	for {
-		reply, err = s.operatorChatTurn(ctx, lanes, o, n, chatID, text)
+		reply, err = s.operatorChatTurn(ctx, lanes, o, n, chat, text)
 		if err == nil || !errors.Is(err, errOperatorChatRetry) || time.Now().After(deadline) {
 			break
 		}
@@ -403,8 +463,10 @@ var (
 )
 
 // operatorChatTurn is one attempt at the turn: the lane's first turn carries
-// operatorChatHeader, and a sent turn is marked seen on the lane.
-func (s *Server) operatorChatTurn(ctx context.Context, lanes officerChatLanes, o officers.Officer, n int, chatID, text string) (string, error) {
+// officers.OperatorChatHeader (a run's follow-up: with what it follows up,
+// officerChat.firstTurn), and a sent turn is marked seen on the lane.
+func (s *Server) operatorChatTurn(ctx context.Context, lanes officerChatLanes, o officers.Officer, n int, chat officerChat, text string) (string, error) {
+	chatID := chat.id
 	ok, err := lanes.Supports(ctx, o, n)
 	switch {
 	case err != nil:
@@ -418,7 +480,7 @@ func (s *Server) operatorChatTurn(ctx context.Context, lanes officerChatLanes, o
 	}
 	send := text
 	if marks.Seen == 0 {
-		send = operatorChatHeader(o) + text
+		send = chat.firstTurn(o, text)
 	}
 	reply, err := lanes.Turn(ctx, o, n, chatID, send)
 	if errors.Is(err, officers.ErrChatLaneUnavailable) {
@@ -553,19 +615,14 @@ func (s *Server) operatorChatMessages(ctx context.Context, o officers.Officer, c
 		return nil
 	}
 	var out []operatorChatMessage
-	for _, m := range msgs {
+	for _, m := range operatorChatRows(msgs) {
 		if m.Kind != "" && m.Kind != "text" {
 			continue
 		}
 		msg := operatorChatMessage{Role: m.Role, Text: m.Content, At: m.CreatedAt}
 		switch m.Role {
 		case "user":
-			if _, after, found := strings.Cut(msg.Text, operatorChatHeaderEnd); found {
-				msg.Text = after
-			}
-			if after, found := strings.CutPrefix(msg.Text, chiefChatMark); found {
-				msg.Text, msg.FromChief = after, true
-			}
+			msg.Text, msg.FromChief = operatorChatWords(msg.Text)
 		case "assistant":
 		default:
 			continue

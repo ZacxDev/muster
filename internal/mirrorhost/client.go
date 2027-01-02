@@ -90,6 +90,13 @@ type Config struct {
 	// default. 🔴 It lets muster prompt an agent here: whatever that agent may
 	// run, a message from muster can ask it to.
 	OpenCodeSend bool
+	// CodexSend lets muster SEND a message to a Codex conversation on this host
+	// through Codex's own queue command (muster-mirror's -codex-send), with
+	// Interactive: only to a window whose conversation the host verified
+	// (docs/design/codex-first-class.md). Off by default. 🔴 It lets muster prompt
+	// an agent here: whatever that agent may run, a message from muster can ask
+	// it to.
+	CodexSend bool
 	// Codenames is session name → codename (LoadCodenames). A listed session
 	// with one is shown in muster as "<codename>:<active window index>"
 	// (BuildLabels); nil labels nothing, and then no window index is read.
@@ -147,10 +154,11 @@ type Config struct {
 	AgentCloseGrace time.Duration
 	// SpawnReadyEvery replaces spawnReadyEvery (tests).
 	SpawnReadyEvery time.Duration
-	// ResumeSpawn lets muster ask this host to RESUME an ended Claude Code
+	// ResumeSpawn lets muster ask this host to RESUME an ended
 	// session in a new tmux window (muster-mirror's -resume-spawn,
 	// MUSTER_MIRROR_RESUME_SPAWN; resume.go): with -interactive, the host
-	// advertises Msg.ResumeSpawn. OFF by default: it starts a process here.
+	// advertises Msg.ResumeSpawn, and Msg.ResumeRuntimes for the other runtimes it
+	// can. OFF by default: it starts a process here.
 	ResumeSpawn bool
 	// ResumeSession is the tmux session resumed windows start in (""
 	// = DefaultResumeSession); ResumeClaude the Claude Code binary they run
@@ -160,6 +168,9 @@ type Config struct {
 	// ResumeLocator is where a resume finds transcripts (its Home) and live
 	// Claude Code processes (its Proc); the zero value is ~/.claude and /proc.
 	ResumeLocator ClaudeLocator
+	// CodexHome is where a resume finds Codex's session files; "" is this process's
+	// CODEX_HOME, else ~/.codex.
+	CodexHome string
 	// AgentSpawn is -agent-spawn and its sibling flags (agentspawn.go): the
 	// chief starts agents on this host. OFF by default.
 	AgentSpawn AgentSpawnConfig
@@ -172,6 +183,12 @@ type Config struct {
 	// JobExec replaces the real command runner (runJobCommand). FOR TESTS
 	// ONLY; no flag sets it.
 	JobExec JobExec
+	// Version is this muster-mirror's build, sent in the hello
+	// (Msg.MirrorVersion) for muster's error log. "" sends none.
+	Version string
+	// ClaudeVersion reads this host's Claude Code version (ClaudeVersionReader),
+	// sent in the hello and with each error report. nil: none (tests).
+	ClaudeVersion func() string
 	// jobResultSending is called as a run's result is handed to
 	// sendJobResult, before it is sent or kept. FOR TESTS ONLY (it sees the
 	// host's job state at that instant); nil everywhere else.
@@ -243,6 +260,12 @@ type Client struct {
 	log *log.Logger
 	// catalog outlives each connection, so its cache does too.
 	catalog *CatalogScanner
+	// limits is the usage limits its accounts are under (limits.go).
+	limits limitBook
+	// codexSending is the Codex conversations a send is under way to.
+	codexSending codexSending
+	// codexHooks is the connections of Codex's hook being served (codex_hook.go).
+	codexHooks sync.WaitGroup
 	// cairn answers arc reads (cfg.Cairn, or an off reader).
 	cairn *CairnReader
 	// arcs is the arcs this host last read for its windows (cairnpush.go);
@@ -283,12 +306,28 @@ type Client struct {
 	// asks for an immediate listing.
 	curMu sync.Mutex
 	cur   *hostSide
+	// spawned are the answers of spawns muster may not have (answerSpawn).
+	spawnedMu sync.Mutex
+	spawned   []mirror.Msg
+
+	// errs is this host's error reports waiting to be sent (errreport.go):
+	// they outlive each connection.
+	errs hostErrors
+	// welcomed: the current connect got muster's welcome (Run reads and
+	// resets it: a tunnel that ended after it was lost, not refused).
+	welcomed atomic.Bool
 
 	// heldLogged: the attempt code was already printed (logHeld).
 	heldLogged atomic.Bool
 	// watchLogged is what the sessions watch already logged (sessionwatch.go):
 	// it outlives each connection, so a line is printed once per process.
 	watchLogged sync.Map
+	// tmuxPath is the tmux server's global PATH as last read (tmuxServerPath):
+	// what a read that timed out falls back to. It outlives each connection.
+	tmuxPath atomic.Pointer[string]
+	// tmuxPathTimeout bounds ONE read of it (0: tmuxPathAttemptTimeout); a
+	// test shortens it.
+	tmuxPathTimeout time.Duration
 }
 
 // beforeRefreshHook, when set (tests), runs on a connection after its hello
@@ -351,6 +390,9 @@ func New(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	if s, ok := capabilityOf[CodexSourcer](cfg.Backend); ok && s.CodexSource() != nil {
+		s.CodexSource().setSends(cfg.Interactive && cfg.CodexSend)
+	}
 	cat := cfg.Catalog
 	if cat == nil {
 		cat = &CatalogScanner{}
@@ -404,10 +446,14 @@ func (c *Client) Run(ctx context.Context) error {
 	backoff := time.Second
 	for {
 		start := time.Now()
+		c.welcomed.Store(false)
 		err := c.RunOnce(ctx)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
+		// The error log's chokepoint (errreport.go): kept, and sent once a
+		// connection's welcome says muster takes it.
+		c.reportTunnel(err, c.welcomed.Load())
 		if time.Since(start) > time.Minute {
 			backoff = time.Second
 		}
@@ -535,6 +581,10 @@ func (c *Client) runOnce(ctx context.Context, version int) error {
 		conn.sessWatch = newSessionsWatch(conn.nudge, c.log.Printf, &c.watchLogged)
 		defer conn.sessWatch.start(ctx)()
 	}
+	if s, ok := capabilityOf[CodexSourcer](c.cfg.Backend); ok && s.CodexSource() != nil {
+		conn.codexWatch = newCodexWatch(s.CodexSource(), conn.nudge)
+		defer conn.codexWatch.start(ctx)()
+	}
 
 	first, ok := conn.read()
 	if !ok {
@@ -559,7 +609,10 @@ func (c *Client) runOnce(ctx context.Context, version int) error {
 	// The same gate: the whole form is sent to a muster that can answer it.
 	hello.OpenCodeForms = conn.openCodeAnswer()
 	hello.OpenCodeSend = conn.openCodeSend()
+	hello.CodexSend = conn.codexSend()
+	hello.CodexAnswer = conn.codexAnswer()
 	hello.ResumeSpawn = conn.resumeSpawn()
+	hello.ResumeRuntimes = conn.resumeRuntimes()
 	hello.AgentSpawn = conn.agentSpawnRuntimes()
 	// Claude Code's mode only (ClaudeSkipsPermissions: off as root): the one
 	// runtime whose wording muster varies by it (Msg.AgentSpawnSkipPermissions).
@@ -570,6 +623,8 @@ func (c *Client) runOnce(ctx context.Context, version int) error {
 	// The spawn readiness (spawnready.go): re-read every minute after this
 	// and sent again when it changes.
 	hello.SpawnReady = conn.spawnReadiness()
+	// The versions muster's error log records beside this host's errors.
+	hello.MirrorVersion, hello.ClaudeVersion = mirror.CleanVersion(c.cfg.Version), c.claudeVersion()
 	conn.logSpawnReady(hello.SpawnReady)
 	if err := conn.send(hello); err != nil {
 		return err
@@ -593,6 +648,11 @@ func (c *Client) runOnce(ctx context.Context, version int) error {
 		}
 		return fmt.Errorf("muster refused the registration: %s", welcome.Error)
 	}
+	c.welcomed.Store(true)
+	// muster takes this host's error reports (errreport.go): sent once the
+	// connection is published, below.
+	conn.errorReport = version >= 2 && welcome.ErrorReport
+	conn.codexAsks = welcome.CodexAsks
 	if first.windows != nil {
 		c.log.Printf("muster-mirror: connected to %s as host %s with %d window(s) in %d session(s)", c.url, c.cfg.Host, len(first.windows), len(first.sessions))
 	} else {
@@ -647,10 +707,14 @@ func (c *Client) runOnce(ctx context.Context, version int) error {
 	}
 	go conn.refresh(first)
 	go conn.keepalive(cancel)
-	go conn.watchSpawnReady(hello.SpawnReady, conn.send)
+	go conn.watchSpawnReady(hello.SpawnReady, slices.Contains(hello.AgentSpawn, mirror.SpawnRuntimeClaude), cancel, conn.send)
 	c.curMu.Lock()
 	c.cur = conn
 	c.curMu.Unlock()
+	// What went wrong before this connection (its own failed connects among
+	// it), now that muster can hear it.
+	go conn.flushErrors()
+	go conn.resendSpawned()
 	defer func() {
 		c.curMu.Lock()
 		if c.cur == conn {
@@ -733,7 +797,7 @@ func (c *Client) runOnce(ctx context.Context, version int) error {
 				}
 			case mirror.TypeOpenCodeForm:
 				if conn.version >= 2 {
-					go traced(m, conn.openCodeForm)
+					go traced(m, conn.askForm)
 				}
 			case mirror.TypeSubagentTail:
 				if conn.subagentReport() {
@@ -792,6 +856,12 @@ type hostSide struct {
 	ctx context.Context
 	// version is the tunnel version this connection speaks.
 	version int
+	// errorReport: muster's welcome said it takes this host's error reports
+	// (errreport.go). Set before the connection is published; read only.
+	errorReport bool
+	// codexAsks: muster's welcome said it can answer a Codex approval
+	// (codex_hook.go). Set before the connection is published; read only.
+	codexAsks bool
 	// wire counts what the connection wrote to its socket (wire.go): read
 	// only for a traced open's first batch.
 	wire *wireCounter
@@ -839,6 +909,9 @@ type hostSide struct {
 	// sessions file changes (sessionwatch.go); nil for a backend that runs
 	// no Claude Code.
 	sessWatch *sessionsWatch
+	// codexWatch follows the Codex windows' session files (codex_watch.go); nil
+	// without a CodexSource.
+	codexWatch *codexWatch
 	// opens is each stream's open until its first reply (trace.go), by
 	// stream id: *openTrace.
 	opens sync.Map
@@ -888,6 +961,8 @@ type listing struct {
 	// (turnend.go's hostLimitOf); nil for none. It rides the hello and
 	// sessions messages beside the windows.
 	hostLimit *mirror.HostLimit
+	// agentLimits are the other runtimes' (limits.go).
+	agentLimits []mirror.AgentLimit
 	// tmuxServer is the tmux server identity the listing came from
 	// (mirror.Msg.TmuxServer), "" when the backend does not say. It rides the
 	// hello and sessions messages beside the windows.
@@ -898,13 +973,13 @@ func (l listing) equal(o listing) bool {
 	return slices.Equal(l.sessions, o.sessions) && slices.Equal(l.claude, o.claude) &&
 		maps.Equal(l.labels, o.labels) && maps.Equal(l.activity, o.activity) &&
 		(l.windows == nil) == (o.windows == nil) && slices.EqualFunc(l.windows, o.windows, mirror.Window.Equal) &&
-		hostLimitEqual(l.hostLimit, o.hostLimit) && l.tmuxServer == o.tmuxServer
+		hostLimitEqual(l.hostLimit, o.hostLimit) && slices.Equal(l.agentLimits, o.agentLimits) && l.tmuxServer == o.tmuxServer
 }
 
 // msg is the listing as a hello or sessions message.
 func (l listing) msg(typ string) mirror.Msg {
 	return mirror.Msg{Type: typ, Sessions: l.sessions, Claude: l.claude, Labels: l.labels, Activity: l.activity, Windows: l.windows,
-		HostLimit: l.hostLimit, TmuxServer: l.tmuxServer}
+		HostLimit: l.hostLimit, AgentLimits: l.agentLimits, TmuxServer: l.tmuxServer}
 }
 
 func hostLimitEqual(a, b *mirror.HostLimit) bool {
@@ -947,16 +1022,23 @@ func (h *hostSide) read() (listing, bool) {
 	if h.sessWatch != nil {
 		h.sessWatch.want(claudeConfigDirs(h.defaultClaudeConfigDir(), raw))
 	}
+	if h.codexWatch != nil {
+		h.codexWatch.want(raw)
+	}
 	h.pending.attachPending(raw)
 	h.lastMsg.attach(raw)
 	h.turnEnd.attach(raw)
 	if src, ok := h.openCodeSource(); ok {
 		src.attachTurnErrors(raw) // opencode_turnerror.go
 	}
+	limits := h.c.limits.attach(raw, time.Now())
+	h.c.markStarted(raw)
+	hostLimit := hostLimitOf(raw)
+	liftOwnLimits(raw)
 	windows := WireWindows(raw, h.c.cfg.Codenames, h.version >= 2, time.Now())
 	l := listing{windows: windows, tmuxServer: tmuxServerOf(raw)}
 	if h.version >= 2 {
-		l.hostLimit = hostLimitOf(raw)
+		l.hostLimit, l.agentLimits = hostLimit, limits
 	}
 	if h.sendsRepos() {
 		l.repos = mirror.NormalizeRepos(h.c.repoNamer().windowRepos(raw), windows)
@@ -969,9 +1051,14 @@ func (h *hostSide) read() (listing, bool) {
 			l.previews = mirror.NormalizePreviews(h.c.cfg.Previews(), windows)
 		}
 	}
+	outcomes := map[string]mirror.WindowOutcome{}
 	if src, ok := h.openCodeSource(); ok {
-		l.outcomes = mirror.NormalizeOutcomes(src.dispatchOutcomes(raw), windows)
+		maps.Copy(outcomes, src.dispatchOutcomes(raw))
 	}
+	if s, ok := capabilityOf[CodexSourcer](h.c.cfg.Backend); ok && s.CodexSource() != nil {
+		maps.Copy(outcomes, s.CodexSource().codexOutcomes(raw))
+	}
+	l.outcomes = mirror.NormalizeOutcomes(outcomes, windows)
 	l.sessions, l.claude, l.labels, l.activity = mirror.SessionsOf(windows)
 	// What a muster that predates Windows keeps is at most MaxSessions sessions,
 	// so no more than that is sent it.
@@ -1089,6 +1176,10 @@ func (h *hostSide) send(m mirror.Msg) error {
 // upper bound; 0 for a connection that does not count, a test's).
 func (h *hostSide) sendSized(m mirror.Msg) (encoded int, wire int64, err error) {
 	b, err := json.Marshal(m)
+	if err == nil && len(b) > mirror.MaxFrame && len(m.Windows) > 0 {
+		h.c.log.Printf("muster-mirror: the window list is %d bytes, more than one message holds (%d): sent shortened", len(b), mirror.MaxFrame)
+		b, err = json.Marshal(mirror.FitWindows(m))
+	}
 	if err != nil {
 		return 0, 0, err
 	}

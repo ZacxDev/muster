@@ -666,7 +666,7 @@ func TestTheOpencodeConfigIsTheSpikes(t *testing.T) {
 	if err := writeJSONAtomic(filepath.Join(cfg, ".claude.json"), st); err != nil {
 		t.Fatal(err)
 	}
-	b, err := opencodeConfig(cfg, "http://muster.invalid:8106/", ocTestKey, ocTestModel, "/run/i.md")
+	b, err := opencodeConfig(cfg, "http://muster.invalid:8106/", ocTestKey, ocTestModel, "/run/i.md", map[string]any{"package": "/run/p"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -703,6 +703,9 @@ func TestTheOpencodeConfigIsTheSpikes(t *testing.T) {
 	}
 	if _, ok := get("providers", "muster", "models").(map[string]any)["deepseek/deepseek-v4.1-flash"]; !ok {
 		t.Errorf("the model is not declared under its catalogue id: %v", get("providers", "muster", "models"))
+	}
+	if p, _ := json.Marshal(get("plugins")); string(p) != `[{"package":"/run/p"}]` {
+		t.Errorf("plugins %s", p)
 	}
 	perms, _ := json.Marshal(get("permissions"))
 	if string(perms) != `[{"action":"*","effect":"allow","resource":"*"},{"action":"question","effect":"deny","resource":"*"}]` {

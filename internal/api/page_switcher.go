@@ -13,8 +13,8 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// THE PAGE SWITCHER (docs/pages.md "Switching pages"): the ▾ after "Pages" in
-// the owner's page view jumps to another page without the Pages screen. Its
+// THE PAGE SWITCHER (docs/pages.md "Switching pages"): the "Pages" crumb
+// of the owner's page view jumps to another page without the Pages screen. Its
 // shell (pages.Shell) fetches GET /pages/{id}/switcher when the switcher is
 // OPENED, and again for each search as it is typed; this route answers the
 // cards (ui.PageSwitcherHTML).

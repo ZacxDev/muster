@@ -30,7 +30,8 @@ func newAgentCmd(a *app) *cobra.Command {
 		Use:   "agent",
 		Short: "Agent roster, name->id resolution, chat history, an agent's own task, and creating one",
 	}
-	cmd.AddCommand(newAgentLsCmd(a), newAgentResolveCmd(a), newAgentMessagesCmd(a), newAgentTaskCmd(a), newAgentCreateCmd(a), newAgentRmCmd(a))
+	cmd.AddCommand(newAgentLsCmd(a), newAgentResolveCmd(a), newAgentMessagesCmd(a), newAgentTaskCmd(a), newAgentCreateCmd(a), newAgentRmCmd(a),
+		newAgentContentSetCmd(a))
 	return cmd
 }
 

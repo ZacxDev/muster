@@ -498,6 +498,33 @@ func agentMintRequest(repoName string, access Access) mintRequest {
 	return mintRequest{Repositories: []string{repoName}, Permissions: p}
 }
 
+// OwnToken is a token for repo with every permission THIS App was granted, for
+// an App that serves one purpose of muster's own (the Lander's: internal/api
+// lander.go), whose grants are that purpose's and nothing more. 🔴 NEVER FOR AN
+// AGENT: agentMintRequest is the agents', and names each permission.
+func (a *App) OwnToken(ctx context.Context, repo string) (string, error) {
+	owner, name, ok := strings.Cut(repo, "/")
+	if !ok || owner == "" || name == "" || strings.Contains(name, "/") {
+		return "", fmt.Errorf("%w: %q is not owner/name", connectors.ErrTargetRefused, repo)
+	}
+	key := tokenKey{repo: "own:" + strings.ToLower(repo)}
+	a.mintMu.Lock()
+	defer a.mintMu.Unlock()
+	if t, ok := a.cached(key); ok {
+		return t, nil
+	}
+	inst, err := a.installationFor(ctx, owner)
+	if err != nil {
+		return "", err
+	}
+	t, err := a.mint(ctx, inst, map[string]any{"repositories": []string{name}}, "minting the App's own token for "+repo)
+	if err != nil {
+		return "", err
+	}
+	a.store(key, t)
+	return t.value, nil
+}
+
 // listingMintRequest is the body of the installation-wide token muster itself
 // uses to LIST repositories and read a default branch. Metadata read only: it
 // can see which repositories exist, and nothing in them. It is never injected
@@ -1055,6 +1082,42 @@ func (a *App) Slug(ctx context.Context) (string, error) {
 		return "", errors.New("GitHub's answer for the App carried no slug")
 	}
 	return out.Slug, nil
+}
+
+// BotUserID reads the user id of the App's bot account, `<slug>[bot]` (GET
+// /users/<slug>[bot]): the id GitHub's noreply address for the bot carries,
+// `<id>+<slug>[bot]@users.noreply.github.com`. The read is PUBLIC and sent
+// with no credential (an App's JWT cannot read /users), so it counts against
+// the unauthenticated rate limit: call it rarely.
+func (a *App) BotUserID(ctx context.Context, slug string) (int64, error) {
+	u := a.cfg.BaseURL + "/users/" + url.PathEscape(slug+"[bot]")
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return 0, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	resp, err := a.cfg.HTTP.Do(req)
+	if err != nil {
+		return 0, fmt.Errorf("could not reach GitHub while reading the App's bot user: %v", err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode/100 != 2 {
+		return 0, fmt.Errorf("GitHub answered %d reading the App's bot user %s[bot]", resp.StatusCode, slug)
+	}
+	var out struct {
+		ID    int64  `json:"id"`
+		Login string `json:"login"`
+		Type  string `json:"type"`
+	}
+	if err := json.Unmarshal(raw, &out); err != nil {
+		return 0, fmt.Errorf("GitHub's answer for the App's bot user is not the expected JSON: %v", err)
+	}
+	if out.ID <= 0 || !strings.EqualFold(out.Login, slug+"[bot]") || out.Type != "Bot" {
+		return 0, fmt.Errorf("GitHub's answer for %s[bot] is not that bot account (login %q, type %q, id %d)", slug, out.Login, out.Type, out.ID)
+	}
+	return out.ID, nil
 }
 
 // CreatedAt reads when the App was created (GET /app's created_at, as the

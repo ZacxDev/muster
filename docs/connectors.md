@@ -549,8 +549,10 @@ Then:
 - **`ccd`'s clone retry files one renewal of its own.** When a claude-code
   agent's `github` grant has expired and its clone then fails, `ccd` asks for
   `github` itself. It files that request at most once per run, the same single
-  request it files for an agent that never had a grant. A second expiry in the
-  same run is not renewed by `ccd`: the agent has to ask.
+  request it files for an agent that never had a grant (one dispatched with a
+  repository usually already has its request, filed at dispatch:
+  [provisioner.md](provisioner.md#a-claude-code-agents-repository)). A second
+  expiry in the same run is not renewed by `ccd`: the agent has to ask.
 
 **Rolling back** the image to one from before 0229 would make every expiring
 approval permanent, because the older image does not enforce expiry. The

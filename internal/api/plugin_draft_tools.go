@@ -378,7 +378,7 @@ func (s *Server) toolPluginDraftDecide(ctx context.Context, c toolCaller, argume
 	via := plugins.DraftDecisionSource{Via: plugins.DraftViaMCP, Host: c.asker.MirrorHost, Session: c.asker.MirrorSession}
 	// The binding already proved both shapes (mirrorSessionOf, the host's token);
 	// re-checked here so a caller built any other way cannot reach the CHECK.
-	if mirror.ValidHost(via.Host) != nil || !mirror.ValidClaudeSession(via.Session) {
+	if mirror.ValidHost(via.Host) != nil || !mirror.ValidMCPCaller(via.Session) {
 		return toolErr("this session's host or session id is not one the mirror wire accepts")
 	}
 	d, refused, quotesPlugin := s.decideDraftQuoting(ctx, in.ID, plugins.DraftDecision{Approve: approve, Via: via, BodySHA256: in.BodySHA256,

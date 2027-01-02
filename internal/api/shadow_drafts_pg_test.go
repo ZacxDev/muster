@@ -118,7 +118,7 @@ func TestAShadowOfficersDraftsAreNeverSent(t *testing.T) {
 	for _, d := range feed {
 		if d.ID == tpl || d.ID == exact {
 			shown++
-			if h := sentEntryHTML(d, false, ""); !strings.Contains(h, `data-timeline-entry="shadow"`) || !strings.Contains(h, "Would have sent (shadow mode)") {
+			if h := sentEntryHTML(d, false, "", time.Now()); !strings.Contains(h, `data-timeline-entry="shadow"`) || !strings.Contains(h, "Would have sent (shadow mode)") {
 				t.Errorf("draft %d's feed entry: %s", d.ID, h)
 			}
 		}

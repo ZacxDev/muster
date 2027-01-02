@@ -368,6 +368,14 @@ type Ask struct {
 	// PluginMessageID is the plugin message the ask was raised about
 	// (New.PluginMessageID, migration 0051), 0 for none.
 	PluginMessageID int64 `json:"-"`
+	// SaySoMessageID is the owner's typed chat message whose say-so the
+	// chief's turn carried when it filed this ask (migration 0244,
+	// RecordSaySo), 0 for none: its answer may then be the owner's say-so
+	// too (internal/api chief_say_so.go).
+	SaySoMessageID int64 `json:"-"`
+	// Contract is an officer's ask that met the ask contract (New.Contract,
+	// migration 0251; contract.go), nil for every other ask.
+	Contract *Contract `json:"-"`
 }
 
 // NotedMessage reports whether a is a NOTED MESSAGE (New.Closed): muster's
@@ -529,6 +537,11 @@ type New struct {
 	// is never open, so it is never pushed, listed on the Open tab or counted
 	// as open.
 	Closed bool
+	// Contract is an officer's ask's contract when it met it (migration
+	// 0251; contract.go). Set ONLY by muster's officer paths, never from an
+	// asker's arguments; Clean checks it against the ask's headline, why and
+	// options.
+	Contract *Contract
 }
 
 // ErrChiefSlotsOpen: Create of a slots card (New.ChiefSlots) while the owner
@@ -609,6 +622,9 @@ func Clean(n New) (New, error) {
 	if n.Refs, err = askref.CleanAll(n.Refs); err != nil {
 		return n, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
+	if err := cleanContract(n); err != nil {
+		return n, err
+	}
 	if n.Proposes, err = cleanProposal(n); err != nil {
 		return n, err
 	}
@@ -637,15 +653,24 @@ func Clean(n New) (New, error) {
 	if n.Closed && (!n.Notice || n.PluginMessageID <= 0 || n.ChiefSlots) {
 		return n, fmt.Errorf("%w: only a notice about a plugin message is filed closed", ErrInvalid)
 	}
-	switch {
-	case n.Timeout <= 0:
-		n.Timeout = DefaultTimeout
-	case n.Timeout < MinTimeout:
-		n.Timeout = MinTimeout
-	case n.Timeout > MaxTimeout:
-		n.Timeout = MaxTimeout
-	}
+	n.Timeout = EffectiveTimeout(n.Timeout)
 	return n, nil
+}
+
+// EffectiveTimeout is how long an ask with timeout d stays open: 0 (or
+// less) is DefaultTimeout, anything else clamped to [MinTimeout,
+// MaxTimeout]. THE one rule (Clean): what an officer's no-answer snapshot
+// reads its deadline from before the ask is filed.
+func EffectiveTimeout(d time.Duration) time.Duration {
+	switch {
+	case d <= 0:
+		return DefaultTimeout
+	case d < MinTimeout:
+		return MinTimeout
+	case d > MaxTimeout:
+		return MaxTimeout
+	}
+	return d
 }
 
 // MaxSuggestions and MaxSuggestionRunes bound an ask's stored suggested
@@ -747,6 +772,11 @@ type Store interface {
 	// session): the same transition as Answer, plus its provenance (ViaMCP).
 	// ErrSameHost when a mirrored session on host raised the (open) ask.
 	AnswerFromSession(ctx context.Context, id int64, answer, host, session string) (Ask, error)
+	// DeclineCardFromSession records, as AnswerFromSession, the refusal option
+	// of an open OWNER card (which AnswerFromSession refuses: ErrNotOwnerDoor).
+	// option must be one of the card's own stored options; the caller
+	// establishes it is the refusal.
+	DeclineCardFromSession(ctx context.Context, id int64, option, host, session string) (Ask, error)
 	// OpenForTask is the caller's open, unexpired asks linked to taskID
 	// (migration 0032), oldest first.
 	OpenForTask(ctx context.Context, taskID int64) ([]Ask, error)
@@ -902,11 +932,11 @@ const cols = `id, owner_id, coalesce(agent_id, 0), coalesce(mirror_host, ''), co
 	to_chief, coalesce(route_id, ''), suggestions, kind, owner_card, coalesce(asked_session, ''),
 	coalesce(about_key, ''), item_context, coalesce(answered_by_user, 0), attachments, why, step_up, multi, refs,
 	headline, headline_summary, proposes, coalesce(proposal_outcome, ''), phone_decision, chief_slots, chief_slots_agents,
-	coalesce(plugin_message_id, 0)`
+	coalesce(plugin_message_id, 0), coalesce(say_so_message_id, 0), contract`
 
 func scan(row pgx.Row) (Ask, error) {
 	var a Ask
-	var opts, sugg, ictx, files, why, stepUp, refs, proposes, phone []byte
+	var opts, sugg, ictx, files, why, stepUp, refs, proposes, phone, contract []byte
 	var resolved, queued *time.Time
 	var status, delivery, kind string
 	if err := row.Scan(&a.ID, &a.Owner, &a.Asker.AgentID, &a.Asker.MirrorHost, &a.Asker.MirrorSession, &a.Asker.System, &a.Asker.Label,
@@ -914,7 +944,8 @@ func scan(row pgx.Row) (Ask, error) {
 		&delivery, &a.DeliveryDetail, &a.DeliveryAttempts, &a.DeliveredSession, &queued, &a.TaskID,
 		&a.AnsweredVia.Via, &a.AnsweredVia.Host, &a.AnsweredVia.Session, &a.ToChief, &a.RouteID, &sugg, &kind, &a.OwnerCard, &a.AskedSession,
 		&a.SubjectKey, &ictx, &a.AnsweredByUser, &files, &why, &stepUp, &a.Multi, &refs,
-		&a.Headline, &a.HeadlineSummary, &proposes, &a.ProposalOutcome, &phone, &a.ChiefSlots, &a.ChiefSlotsAgents, &a.PluginMessageID); err != nil {
+		&a.Headline, &a.HeadlineSummary, &proposes, &a.ProposalOutcome, &phone, &a.ChiefSlots, &a.ChiefSlotsAgents, &a.PluginMessageID, &a.SaySoMessageID,
+		&contract); err != nil {
 		return Ask{}, err
 	}
 	if queued != nil {
@@ -970,6 +1001,11 @@ func scan(row pgx.Row) (Ask, error) {
 	if len(phone) > 0 {
 		if err := json.Unmarshal(phone, &a.PhoneDecision); err != nil {
 			return Ask{}, fmt.Errorf("attention: phone decision of ask %d: %w", a.ID, err)
+		}
+	}
+	if len(contract) > 0 {
+		if err := json.Unmarshal(contract, &a.Contract); err != nil {
+			return Ask{}, fmt.Errorf("attention: contract of ask %d: %w", a.ID, err)
 		}
 	}
 	return a, nil
@@ -1151,13 +1187,22 @@ func (s *PGStore) Create(ctx context.Context, n New) (Ask, error) {
 		}
 		phone = raw
 	}
+	var contract any
+	if n.Contract != nil {
+		raw, err := json.Marshal(n.Contract)
+		if err != nil {
+			return Ask{}, err
+		}
+		contract = raw
+	}
 	a, err := scan(tx.QueryRow(ctx, `INSERT INTO attention_asks (agent_id, mirror_host, mirror_session, system_asker, asker_label, question, options, expires_at, task_id,
 			to_chief, route_id, plugin_message_id, kind, owner_card, asked_session, about_key, item_context, attachments, why, step_up, multi, refs, headline, api_token_id, proposes, phone_decision, chief_slots, chief_slots_agents,
-			status, resolved_at)
+			status, resolved_at, contract)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, now() + make_interval(secs => $8), $9, $10, $11, $12, $13, $14, $15, $16, $17::jsonb, $18::jsonb, $19::jsonb, $20::jsonb, $21, $22::jsonb, $23, $24, $25::jsonb, $26::jsonb, $27, $28::bigint[],
-			CASE WHEN $29::boolean THEN 'cancelled' ELSE 'open' END, CASE WHEN $29::boolean THEN now() END)
+			CASE WHEN $29::boolean THEN 'cancelled' ELSE 'open' END, CASE WHEN $29::boolean THEN now() END, $30::jsonb)
 		RETURNING `+cols, agent, nullable(n.Asker.MirrorHost), nullable(n.Asker.MirrorSession), n.Asker.System, n.Asker.Label, n.Question, opts, n.Timeout.Seconds(), task,
-		n.ToChief, nullable(n.RouteID), message, string(kind), n.OwnerCard, nullable(n.AskedSession), nullable(n.SubjectKey), ictx, files, why, stepUp, n.Multi, refs, n.Headline, apiToken, proposes, phone, n.ChiefSlots, chiefSlotsAgents(n.ChiefSlotsAgents), n.Closed))
+		n.ToChief, nullable(n.RouteID), message, string(kind), n.OwnerCard, nullable(n.AskedSession), nullable(n.SubjectKey), ictx, files, why, stepUp, n.Multi, refs, n.Headline, apiToken, proposes, phone, n.ChiefSlots, chiefSlotsAgents(n.ChiefSlotsAgents), n.Closed,
+		contract))
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if n.ChiefSlots && errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == "attention_asks_one_open_chief_slots" {
@@ -1299,13 +1344,27 @@ func (s *PGStore) settle(ctx context.Context, id int64, q string, args ...any) (
 // STATEMENT ($4 'browser' or 'device', which answerVia stamps from the
 // principal): attention_answer ('mcp') and any other principal (NULL) leave it
 // open, and the caller names why (ErrNotOwnerDoor).
-const answerSQL = `UPDATE attention_asks SET status = 'answered', answer = $2, answered_by = $3, resolved_at = now(),
+const answerSQL = answerTransition + `
+	  AND (NOT owner_card OR $4::text IN ('browser', 'device'))
+	RETURNING ` + cols
+
+// answerTransition is the answer's UPDATE up to its door rule: answerSQL's,
+// and declineCardSQL's, so the two cannot drift apart in anything else (the
+// delivery owed, the same-host refusal, open and unexpired questions only).
+const answerTransition = `UPDATE attention_asks SET status = 'answered', answer = $2, answered_by = $3, resolved_at = now(),
 	  delivery = CASE WHEN agent_id IS NOT NULL THEN 'queued' WHEN mirror_session IS NOT NULL THEN 'pull' END,
 	  delivery_queued_at = CASE WHEN agent_id IS NOT NULL THEN now() END,
-	  answered_via = $4::text, answered_via_host = $5::text, answered_via_session = $6::text
+	  answered_via = $4::text, answered_via_host = $5::text, answered_via_session = $6::text,
+	  answered_channel = $7::text
 	WHERE id = $1 AND status = 'open' AND expires_at > now() AND kind = 'ask'
-	  AND ($4::text IS DISTINCT FROM 'mcp' OR mirror_host IS DISTINCT FROM $5::text)
-	  AND (NOT owner_card OR $4::text IN ('browser', 'device'))
+	  AND ($4::text IS DISTINCT FROM 'mcp' OR mirror_host IS DISTINCT FROM $5::text)`
+
+// declineCardSQL is DeclineCardFromSession's transition: answerSQL's, with the
+// owner-card door rule replaced by its one exception — an OPEN OWNER CARD
+// answered with one of its OWN stored options ($2 is in options), which the
+// caller has established is the card's refusal (DeclineCardFromSession).
+const declineCardSQL = answerTransition + `
+	  AND owner_card AND options @> jsonb_build_array($2::text)
 	RETURNING ` + cols
 
 // Answer records the owner's answer from the Attention view or their phone,
@@ -1315,7 +1374,8 @@ func (s *PGStore) Answer(ctx context.Context, id int64, answer string) (Ask, err
 	if err != nil {
 		return Ask{}, err
 	}
-	return ownerDoorRefused(noticeRefused(s.settle(ctx, id, answerSQL, id, answer, ByOperator, nullable(answerVia(ctx)), nil, nil)))
+	return ownerDoorRefused(noticeRefused(s.settle(ctx, id, answerSQL, id, answer, ByOperator, nullable(answerVia(ctx)), nil, nil,
+		nullable(answerChannel(ctx)))))
 }
 
 // AnswerTeamPageCard records a team MEMBER's answer to a team agent's page
@@ -1372,10 +1432,19 @@ func (s *PGStore) CancelTeamPageCard(ctx context.Context, id int64) (Ask, error)
 // owner's own (answerSQL); the card stays open.
 var ErrNotOwnerDoor = errors.New("attention: this question is your owner's to answer, in muster or on their phone")
 
+// OwnerDoorOnly reports whether a is an OPEN owner card: one answerSQL moves
+// only through the owner's own doors ('browser' or 'device'), so any other
+// answer — attention_answer's 'mcp' included — is refused (ErrNotOwnerDoor).
+// THE ONE predicate for that rule: the store's refusal (ownerDoorRefused) and
+// the step-up gate's "could only be refused" check both read it.
+func (a Ask) OwnerDoorOnly() bool {
+	return a.OwnerCard && a.Status == Open
+}
+
 // ownerDoorRefused names a still-open owner card that answerSQL left unmoved:
 // the door was not the owner's.
 func ownerDoorRefused(a Ask, err error) (Ask, error) {
-	if errors.Is(err, ErrNotOpen) && a.OwnerCard && a.Status == Open {
+	if errors.Is(err, ErrNotOpen) && a.OwnerDoorOnly() {
 		return a, ErrNotOwnerDoor
 	}
 	return a, err
@@ -1418,6 +1487,25 @@ func noticeRefused(a Ask, err error) (Ask, error) {
 // security keeps it to the caller's own asks, so another owner's ask is
 // ErrNotFound exactly as a missing one is.
 func (s *PGStore) AnswerFromSession(ctx context.Context, id int64, answer, host, session string) (Ask, error) {
+	return s.answerFromSession(ctx, answerSQL, id, answer, host, session)
+}
+
+// DeclineCardFromSession records, through attention_answer (ViaMCP, host,
+// session), the REFUSAL of an open owner card: the one MCP answer an owner
+// card takes (declineCardSQL). The store checks the card is an open owner
+// card and option one of its own stored options; WHICH option is the card's
+// refusal is the caller's to establish from the card's own record (internal/api
+// startCardDecline: the dispatch hold's option values). ErrNotOpen (with the
+// row) for any other ask or a card no longer open; ErrNotOwnerDoor for an open
+// owner card answered with a text that is not one of its options (it stays
+// open); ErrSameHost as AnswerFromSession.
+func (s *PGStore) DeclineCardFromSession(ctx context.Context, id int64, option, host, session string) (Ask, error) {
+	return s.answerFromSession(ctx, declineCardSQL, id, option, host, session)
+}
+
+// answerFromSession is AnswerFromSession's and DeclineCardFromSession's one
+// body: q is the transition.
+func (s *PGStore) answerFromSession(ctx context.Context, q string, id int64, answer, host, session string) (Ask, error) {
 	answer, err := CleanAnswer(answer)
 	if err != nil {
 		return Ask{}, err
@@ -1425,10 +1513,10 @@ func (s *PGStore) AnswerFromSession(ctx context.Context, id int64, answer, host,
 	if err := mirror.ValidHost(host); err != nil {
 		return Ask{}, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
-	if !mirror.ValidClaudeSession(session) {
-		return Ask{}, fmt.Errorf("%w: not a Claude session id", ErrInvalid)
+	if !mirror.ValidMCPCaller(session) {
+		return Ask{}, fmt.Errorf("%w: not a mirrored session", ErrInvalid)
 	}
-	a, err := ownerDoorRefused(noticeRefused(s.settle(ctx, id, answerSQL, id, answer, ByOperator, ViaMCP, host, session)))
+	a, err := ownerDoorRefused(noticeRefused(s.settle(ctx, id, q, id, answer, ByOperator, ViaMCP, host, session, ChannelMCP)))
 	// Only a STILL-OPEN ask is refused for its host: one already answered,
 	// cancelled or expired says so (ErrNotOpen), whoever asked.
 	if errors.Is(err, ErrNotOpen) && a.Status == Open && a.Asker.MirrorHost == host {
@@ -1607,9 +1695,11 @@ func (s *PGStore) RecoverDeliveries(ctx context.Context) ([]Ask, error) {
 		WHERE delivery = 'delivering' AND delivery_lease_until < now() RETURNING `+cols, DeliveryLapsedDetail))
 }
 
+// Cancel records who withdrew it (cancelledBy: the actor ctx is marked with,
+// else the owner's own door, else the system).
 func (s *PGStore) Cancel(ctx context.Context, id int64) (Ask, error) {
-	return s.settle(ctx, id, `UPDATE attention_asks SET status = 'cancelled', resolved_at = now()
-		WHERE id = $1 AND status = 'open' AND expires_at > now() RETURNING `+cols, id)
+	return s.settle(ctx, id, `UPDATE attention_asks SET status = 'cancelled', resolved_at = now(), cancelled_by = $2
+		WHERE id = $1 AND status = 'open' AND expires_at > now() RETURNING `+cols, id, cancelledBy(ctx, ""))
 }
 
 // GetByToken runs under the caller's principal (row-level security keeps it
@@ -1631,8 +1721,9 @@ func (s *PGStore) CancelByToken(ctx context.Context, id, tokenID int64) (Ask, er
 	if tokenID <= 0 {
 		return Ask{}, ErrNotFound
 	}
-	a, err := scan(s.pool.QueryRow(ctx, `UPDATE attention_asks SET status = 'cancelled', resolved_at = now()
-		WHERE id = $1 AND api_token_id = $2 AND status = 'open' AND expires_at > now() RETURNING `+cols, id, tokenID))
+	// The asker's own key withdrew it: the statement knows who.
+	a, err := scan(s.pool.QueryRow(ctx, `UPDATE attention_asks SET status = 'cancelled', resolved_at = now(), cancelled_by = $3
+		WHERE id = $1 AND api_token_id = $2 AND status = 'open' AND expires_at > now() RETURNING `+cols, id, tokenID, cancelledBy(ctx, CancelledByAsker)))
 	if err == nil {
 		return a, nil
 	}
@@ -1656,10 +1747,12 @@ func (s *PGStore) WithdrawAbout(ctx context.Context, agentID int64, key string, 
 	if agentID <= 0 || strings.TrimSpace(key) == "" {
 		return nil, nil
 	}
-	return collect(s.pool.Query(ctx, `UPDATE attention_asks SET status = 'cancelled', resolved_at = now()
+	// The asker asked again about the same subject: superseded, whoever's
+	// context it runs on.
+	return collect(s.pool.Query(ctx, `UPDATE attention_asks SET status = 'cancelled', resolved_at = now(), cancelled_by = $4
 		WHERE status = 'open' AND expires_at > now() AND kind = 'ask' AND NOT to_chief
 		  AND agent_id = $1 AND about_key = $2 AND id <> $3
-		RETURNING `+cols, agentID, key, except))
+		RETURNING `+cols, agentID, key, except, cancelledBy(ctx, CancelledBySuperseded)))
 }
 
 // AnswerCardInSession runs under the caller's principal, like AnswerInSession
@@ -1675,7 +1768,8 @@ func (s *PGStore) AnswerCardInSession(ctx context.Context, asker Asker, id int64
 	if asker.AgentID > 0 {
 		agent = asker.AgentID
 	}
-	got, err := collect(s.pool.Query(ctx, `UPDATE attention_asks SET status = 'answered_in_session', answer = $5, answered_by = $6, resolved_at = now()
+	got, err := collect(s.pool.Query(ctx, `UPDATE attention_asks SET status = 'answered_in_session', answer = $5, answered_by = $6, resolved_at = now(),
+		  answered_channel = 'in_session'
 		WHERE id = $4 AND owner_card AND status = 'open' AND expires_at > now()
 		  AND agent_id IS NOT DISTINCT FROM $1::bigint AND mirror_host IS NOT DISTINCT FROM $2::text AND mirror_session IS NOT DISTINCT FROM $3::text
 		RETURNING `+cols, agent, nullable(asker.MirrorHost), nullable(asker.MirrorSession), id, message, ByOperator))
@@ -1723,7 +1817,7 @@ func (s *PGStore) AnswerInSession(ctx context.Context, asker Asker, message stri
 	host, session := nullable(asker.MirrorHost), nullable(asker.MirrorSession)
 	if keep == nil {
 		return collect(s.pool.Query(ctx, `UPDATE attention_asks SET status = 'answered_in_session', answer = $4, answered_by = $5, resolved_at = now(),
-		  answer_queue_id = $6::bigint WHERE `+settles+` RETURNING `+cols, agent, host, session, message, ByOperator, queue))
+		  answer_queue_id = $6::bigint, answered_channel = 'in_session' WHERE `+settles+` RETURNING `+cols, agent, host, session, message, ByOperator, queue))
 	}
 	// With keep: the candidates first, then ONLY those not kept, by id — and
 	// still only while they settle (an ask answered in between is not).
@@ -1741,7 +1835,7 @@ func (s *PGStore) AnswerInSession(ctx context.Context, asker Asker, message stri
 		return nil, nil
 	}
 	return collect(s.pool.Query(ctx, `UPDATE attention_asks SET status = 'answered_in_session', answer = $4, answered_by = $5, resolved_at = now(),
-		  answer_queue_id = $6::bigint WHERE id = ANY($7) AND `+settles+` RETURNING `+cols, agent, host, session, message, ByOperator, queue, ids))
+		  answer_queue_id = $6::bigint, answered_channel = 'in_session' WHERE id = ANY($7) AND `+settles+` RETURNING `+cols, agent, host, session, message, ByOperator, queue, ids))
 }
 
 // AnsweredByQueue runs under the caller's principal (row-level security keeps

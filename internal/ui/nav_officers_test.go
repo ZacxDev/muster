@@ -9,10 +9,11 @@ import (
 	"golang.org/x/net/html"
 )
 
-// THE SIDEBAR'S OFFICERS TAB (nav_officers.go, nav_tabs.go). The rows are
-// read off the Agents list's partial as a tabbed sidebar receives it: the
-// Agents tab's rows, then — out of band — the Officers tab's list
-// (NavOfficersListID) and the two counts.
+// THE SIDEBAR'S OFFICERS SECTION (nav_officers.go; the section itself is
+// nav_officers_section_test.go's). The rows are read off the Agents list's
+// partial as a tabbed sidebar receives it: the agent list's rows, then — out of
+// band — the Agents tab's count, the section's list (NavOfficersListID) and
+// its head's number and "need you".
 //
 // Fixture values are pairwise distinct so no hardcoded literal can pass: the
 // queued counts (3, 5, 1) are none of the spends or budgets; the budgets
@@ -61,15 +62,15 @@ func navOfficerFixture() ([]AgentCardView, []NavOfficer) {
 func navOfficersRender(t *testing.T, list []AgentCardView, offs []NavOfficer, current string) (*html.Node, string) {
 	t.Helper()
 	var b strings.Builder
-	if err := RenderNavAgentsWithOfficers(&b, list, nil, offs, []string{NavTabAgents, NavTabOfficers, NavTabAsks}, current, navNow); err != nil {
+	if err := RenderNavAgentsWithOfficers(&b, list, nil, offs, NavDrawn{Tabs: []string{NavTabAgents, NavTabAsks}, Officers: true}, current, navNow); err != nil {
 		t.Fatal(err)
 	}
 	return ccParse(t, b.String()), b.String()
 }
 
-// navInOfficersTab reports whether n is inside the Officers tab's list (the
+// navInOfficersSection reports whether n is inside the section's list (the
 // partial's out-of-band part for it).
-func navInOfficersTab(n *html.Node) bool { return navInGroup(n, NavOfficersListID) }
+func navInOfficersSection(n *html.Node) bool { return navInGroup(n, NavOfficersListID) }
 
 // navOfficerRows is the Officers group's rows, by data-nav-officer, in order.
 func navOfficerRows(root *html.Node) ([]string, map[string]*html.Node) {
@@ -93,6 +94,23 @@ func navOfficerRowOf(t *testing.T, by map[string]*html.Node, k string) *html.Nod
 	return a
 }
 
+// navWantWaits: the partial's Agents tab count is agents, and the Officers
+// section's head says words.
+func navWantWaits(t *testing.T, root *html.Node, agents, words string) {
+	t.Helper()
+	c := ccWithAttr(root, "data-nav-tab-count", "")
+	if len(c) != 1 {
+		t.Fatalf("%d tab counts in the partial, want the Agents tab's alone", len(c))
+	}
+	key, _ := ccAttr(c[0], "data-nav-tab-count")
+	if n, _ := ccAttr(c[0], "data-count"); key != NavTabAgents || n != agents {
+		t.Errorf("the %s tab counts %s, want agents %s", key, n, agents)
+	}
+	if need := ccWithAttr(root, "id", navOfficersNeedID); len(need) != 1 || ccText(need[0]) != words {
+		t.Errorf("the Officers head does not say %q", words)
+	}
+}
+
 // navInGroup reports whether n is inside the Officers group.
 func navInGroup(n *html.Node, id string) bool {
 	for p := n.Parent; p != nil; p = p.Parent {
@@ -103,12 +121,12 @@ func navInGroup(n *html.Node, id string) bool {
 	return false
 }
 
-// TestTheOfficersTabHoldsOneRowPerOfficerInAStableOrder: one row per officer,
-// in the Officers tab's list, the viewer's own first by name, then the team's
+// TestTheOfficersSectionHoldsOneRowPerOfficerInAStableOrder: one row per
+// officer, in the section's list, the viewer's own first by name, then the team's
 // — whatever order the roster arrives in — and none in the Agents tab's rows.
 // (It REPLACES the test that put the group between the list and Idle: the
 // officers moved to a tab of their own, nav_officers.go's header.)
-func TestTheOfficersTabHoldsOneRowPerOfficerInAStableOrder(t *testing.T) {
+func TestTheOfficersSectionHoldsOneRowPerOfficerInAStableOrder(t *testing.T) {
 	list, offs := navOfficerFixture()
 	root, _ := navOfficersRender(t, list, offs, "")
 	keys, by := navOfficerRows(root)
@@ -116,8 +134,8 @@ func TestTheOfficersTabHoldsOneRowPerOfficerInAStableOrder(t *testing.T) {
 		t.Fatalf("the officer rows are %v, want %v", keys, want)
 	}
 	for k, a := range by {
-		if !navInOfficersTab(a) || !navInGroup(a, NavOfficersGroupID) {
-			t.Errorf("officer %s's row is not in the Officers tab's list", k)
+		if !navInOfficersSection(a) || !navInGroup(a, NavOfficersGroupID) {
+			t.Errorf("officer %s's row is not in the Officers section's list", k)
 		}
 	}
 	// Reversed input, same order.
@@ -154,7 +172,7 @@ func TestAnOfficersInstanceIsNeverInIdleOrTheList(t *testing.T) {
 	if _, ok := ids["nav-agent-52"]; ok {
 		t.Error("the web triage's stopped instance has a session row of its own")
 	}
-	if a, ok := ids["nav-agent-44"]; !ok || navInOfficersTab(a) || navInGroup(a, NavIdleID) {
+	if a, ok := ids["nav-agent-44"]; !ok || navInOfficersSection(a) || navInGroup(a, NavIdleID) {
 		t.Error("the agent named like an instance is not an ordinary row of the list")
 	}
 	idleRows := 0
@@ -225,18 +243,10 @@ func TestAWaitingOfficerInstanceMarksItsRowOnly(t *testing.T) {
 			t.Errorf("%s waiting mark = %v, flag = %v", k, marked, flagged)
 		}
 	}
-	if w := ccWithAttr(navOfficerRowOf(t, by, navOffAudit), "data-nav-officer-waiting", ""); len(w) != 1 || ccText(w[0]) != "waiting" {
+	if w := ccWithAttr(navOfficerRowOf(t, by, navOffAudit), "data-nav-officer-waiting", ""); len(w) != 1 || ccText(w[0]) != "needs you" {
 		t.Errorf("the audit desk's row is not marked \"waiting\"")
 	}
-	for key, want := range map[string]string{NavTabAgents: "0", NavTabOfficers: "1"} {
-		c := ccWithAttr(root, "data-nav-tab-count", key)
-		if len(c) != 1 {
-			t.Fatalf("%d %s counts in the partial, want 1", len(c), key)
-		}
-		if n, _ := ccAttr(c[0], "data-count"); n != want {
-			t.Errorf("the %s tab counts %s, want %s", key, n, want)
-		}
-	}
+	navWantWaits(t, root, "1", "1 needs you")
 }
 
 // TestAnOfficerRowShowsItsTeamQueueSpendAndHold: the team's officer carries
@@ -364,8 +374,8 @@ func TestOfficersWithNoAgentsStillDrawTheGroup(t *testing.T) {
 // team's group, its officer's row marked "↓ waiting"): a team's officer
 // follows the own officers' rule (nav_officers.go's header) — the instance
 // has no row in its team's group or anywhere in the Agents tab, its officer's
-// row in the Officers tab is marked "waiting", and it counts in the Officers
-// tab's count, never in the Agents tab's.
+// row in the Officers section is marked "needs you", and it counts once: in
+// the section's head and so in the Agents tab's count.
 func TestATeamOfficersWaitingInstanceIsMarkedInOfficers(t *testing.T) {
 	list, offs := navOfficerFixture()
 	ago := func(d time.Duration) time.Time { return navNow.Add(-d) }
@@ -397,18 +407,12 @@ func TestATeamOfficersWaitingInstanceIsMarkedInOfficers(t *testing.T) {
 	}
 	_, by := navOfficerRows(root)
 	ops := navOfficerRowOf(t, by, navOffOps)
-	if w := ccWithAttr(ops, "data-nav-officer-waiting", ""); len(w) != 1 || ccText(w[0]) != "waiting" {
+	if w := ccWithAttr(ops, "data-nav-officer-waiting", ""); len(w) != 1 || ccText(w[0]) != "needs you" {
 		t.Errorf("the team officer's row is not marked \"waiting\"")
 	}
 	// Two officers wait now (the own audit desk and the team's ops watch);
-	// nothing in the Agents tab does.
-	for key, want := range map[string]string{NavTabAgents: "0", NavTabOfficers: "2"} {
-		if c := ccWithAttr(root, "data-nav-tab-count", key); len(c) != 1 {
-			t.Fatalf("%d %s counts, want 1", len(c), key)
-		} else if n, _ := ccAttr(c[0], "data-count"); n != want {
-			t.Errorf("the %s tab counts %s, want %s", key, n, want)
-		}
-	}
+	// nothing in the agent list does. The Agents tab counts both.
+	navWantWaits(t, root, "2", "2 need you")
 	if s, _ := ccAttr(ops, "data-nav-officer-state"); s != "running" {
 		t.Errorf("the team officer reads %q, want running", s)
 	}
@@ -444,8 +448,9 @@ func TestAnOfficerRowIsFoundByThePalette(t *testing.T) {
 	if v, _ := ccAttr(a, "data-switcher-words"); v != "triage:web" {
 		t.Errorf("data-switcher-words %q", v)
 	}
-	if !strings.Contains(paletteJS, NavOfficersListID+` a[data-nav-officer]:not([data-nav-current])`) {
-		t.Error("the palette's sidebar fallback does not collect the Officers tab's rows")
+	// After the agents' rows, though the section is above them in the page.
+	if !strings.Contains(paletteJS, `['#`+NavAgentsListID+` a[data-nav-agent]:not([data-nav-current])', '#`+NavOfficersListID+` a[data-nav-officer]:not([data-nav-current])']`) {
+		t.Error("the palette's sidebar fallback does not collect the Officers section's rows")
 	}
 }
 

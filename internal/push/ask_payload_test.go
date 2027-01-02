@@ -17,7 +17,7 @@ import (
 func TestAnAsksChipsReachOnlyTheNativePayload(t *testing.T) {
 	long := strings.Repeat("l", MaxNativeChip+1)
 	p := Payload{Type: "attention", ID: "ask-9", Tag: "attention-ask-9", Title: "chief is asking", Body: "Ship?\nOptions: a · b",
-		Data: map[string]string{"url": "/attention/open/ask-9"}, Update: true,
+		Data: map[string]string{"url": "/asks/open/ask-9"}, Update: true,
 		Ask: &V2Ask{ID: 9, Options: []string{"a", long, "b", "c", "d"}, Suggestions: []string{"s1", "s2"}}}
 	sent := fanOut(t, p)
 	var v map[string]any
@@ -50,7 +50,7 @@ func TestTheWorstCaseAskStillFitsWithItsQuestion(t *testing.T) {
 	lt := func(n int) string { return strings.Repeat("<", n) }
 	chip := []string{lt(MaxNativeChip), lt(MaxNativeChip - 1), lt(MaxNativeChip - 2)}
 	worst := Payload{Type: "attention", ID: "ask-123456789", Tag: "attention-ask-123456789", Title: lt(MaxNativeTitle),
-		Body: lt(MaxNativeBody), Data: map[string]string{"url": "/attention/open/ask-123456789"}, Update: true,
+		Body: lt(MaxNativeBody), Data: map[string]string{"url": "/asks/open/ask-123456789"}, Update: true,
 		Ask: &V2Ask{ID: 123456789, Options: chip, Suggestions: chip}}
 	b, err := nativeBody(worst)
 	if err != nil {

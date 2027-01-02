@@ -60,6 +60,9 @@ var stepUpChannels = map[string]stepUpChannel{
 	"ask_answer_authority.go:proposalAnswerRefusal":  {how: "form", proof: "TestATeamMembersApprovalNeedsAnOperatorOnAFreshSignIn"},
 	"outreach_batch.go:handleOutreachBatchDecide":    {how: "form", proof: "TestATeamsCardsConfirmInPlaceForAnOperator"}, // the Asks page's dialog, drawn with plugins off too
 	"content_sets_ui.go:handleContentSetDecide":      {how: "form", proof: "TestTheContentSetFormsConfirmInPlace"},
+	// Enabling an auto-approval policy: its page draws the dialog and marks
+	// each Enable data-step-up-form.
+	"content_policies.go:handleContentPolicyEnable": {how: "form", proof: "TestTheContentPolicyEnableConfirmsInPlace"},
 	"plugin_drafts.go:decideDraft":                   {how: "form", proof: "e2e/tests/plugins.spec.ts"},
 	"session_wake.go:wakeRetryStale":                 {how: "form", proof: "TestAWakeCarryingTheOwnersWordsNeedsAFreshSignIn"},
 	"officer_operator_chat.go:handleOfficerChatCard": {how: "form", proof: "TestAConfirmCardApprovalNeedsARecentSignIn"}, // the officer page draws draftStepUpHTML with an open card
@@ -110,11 +113,21 @@ var stepUpChannels = map[string]stepUpChannel{
 	// record of whether an owner's typed turn was fresh, which refuses nobody
 	// (dispatchTurnFor reads it; the chief then files the card).
 	"dispatch_approval.go:approvalSurfaceRefusal": {how: "form", proof: "TestApprovingAnAgentStartInTheBrowserNeedsAFreshSignIn"},
-	"chief_owner_release.go:markOwnerTurn":        {how: "none"},
+	// A say-so ask's answer on a stale browser sign-in (chief_say_so.go): its
+	// card, the ask page and the Asks list draw the form data-step-up-form
+	// (saySoStepUpWhy, through cardStepUpWhy for an owner card).
+	"chief_say_so.go:saySoSurfaceRefusal":  {how: "form", proof: "TestAStaleSignInConfirmsBeforeASaySoAnswerThenItCounts"},
+	"chief_say_so.go:staleBrowserSignIn":   {how: "none"}, // whether a say-so ask's form is drawn data-step-up-form
+	"chief_say_so.go:noteFreshAnswer":      {how: "none"}, // records whether an answer was given on a fresh sign-in
+	"chief_owner_release.go:markOwnerTurn": {how: "none"},
 
 	// A retired officer's "Delete, including its history" (irreversible): its
 	// form is data-step-up-form on the officer's page, which draws the dialog.
 	"officer_delete_history.go:handleOfficerDeleteWithHistory": {how: "form", proof: "TestDeletingWithHistoryNeedsAFreshSignInAndTheOwnersBrowser"},
+	// An owner start card's Start agent (owner_start_card.go): the Asks list and
+	// the ask page draw its form data-step-up-form (cardStepUpWhy, through
+	// ownerStartStepUpWhy) on a stale sign-in.
+	"owner_start_card.go:ownerStartSurfaceRefusal": {how: "form", proof: "TestAPluginTaskWithTheChiefOffBecomesAnOwnerStartCard"},
 }
 
 // stepUpGateSites parses internal/api's non-test sources and returns every

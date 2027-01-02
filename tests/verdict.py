@@ -14,7 +14,7 @@ impossible; this is the independent read that says whether it did.
 🔴 IT MUST READ THE RUN THAT SET THE JOB'S STATUS, NOT A SECOND ONE. CI used to
 run the suite once for the exit code and again with `-json` for this script,
 on the theory that Go's test cache would answer the second run. MEASURED on
-GitHub-hosted runners: the re-run cost 42 s in `test` and 65 s in `ccd-tmux`,
+GitHub-hosted runners: the re-run cost 42 s in `test` and 65 s in the former `ccd-tmux` job,
 and every verdict was about a SECOND execution. CI now pipes ONE run into this
 script under `set -o pipefail`, so the step fails if EITHER side does.
 

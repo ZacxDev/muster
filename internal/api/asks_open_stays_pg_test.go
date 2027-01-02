@@ -28,8 +28,8 @@ func TestAnAsksDismissSaysDismissOnThePageAndTheCard(t *testing.T) {
 	id := f.ask(t, f.opTok, "Ship the export fix tonight?", "Ship it", "Hold")
 	sid := strconv.FormatInt(id, 10)
 	for name, body := range map[string]string{
-		"the ask page":     f.page(t, "/attention/asks/"+sid),
-		"the queue's card": f.page(t, "/attention"),
+		"the ask page":     f.page(t, "/asks/asks/"+sid),
+		"the queue's card": f.page(t, "/asks"),
 	} {
 		got := dismissButtons.FindAllStringSubmatch(body, -1)
 		if len(got) == 0 {
@@ -54,8 +54,8 @@ func TestOpeningAnAskLeavesItOpen(t *testing.T) {
 	id := f.ask(t, f.opTok, "Rotate the staging key now?", "Rotate", "Later")
 	sid := strconv.FormatInt(id, 10)
 	for i := 0; i < 2; i++ {
-		for _, path := range []string{"/attention/asks/" + sid, "/attention/asks/" + sid + "?part=live", "/attention/open/ask-" + sid,
-			"/attention", "/ui/nav/asks", ui.AskCardsPath + "?id=" + sid} {
+		for _, path := range []string{"/asks/asks/" + sid, "/asks/asks/" + sid + "?part=live", "/asks/open/ask-" + sid,
+			"/asks", "/ui/nav/asks", ui.AskCardsPath + "?id=" + sid} {
 			w := f.call(t, http.MethodGet, path, nil, f.operator())
 			if w.Code >= 400 {
 				t.Fatalf("GET %s: %d", path, w.Code)
@@ -65,11 +65,11 @@ func TestOpeningAnAskLeavesItOpen(t *testing.T) {
 	if a := f.askStatus(t, id); a.Status != attention.Open {
 		t.Fatalf("opening it settled it: %+v", a)
 	}
-	if !strings.Contains(f.page(t, "/attention"), `id="ask-`+sid+`"`) {
+	if !strings.Contains(f.page(t, "/asks"), `id="ask-`+sid+`"`) {
 		t.Fatal("opened, it left the queue")
 	}
 	// The control: an answer does settle it, and it leaves the Open tab.
-	w := f.call(t, http.MethodPost, "/attention/asks/"+sid+"/answer", strings.NewReader("option=Later"),
+	w := f.call(t, http.MethodPost, "/asks/asks/"+sid+"/answer", strings.NewReader("option=Later"),
 		merge(f.operator(), map[string]string{"Content-Type": "application/x-www-form-urlencoded"}))
 	if w.Code != http.StatusSeeOther {
 		t.Fatalf("answer: %d", w.Code)
@@ -77,7 +77,7 @@ func TestOpeningAnAskLeavesItOpen(t *testing.T) {
 	if a := f.askStatus(t, id); a.Status != attention.Answered {
 		t.Fatalf("after its answer: %+v", a)
 	}
-	if strings.Contains(f.page(t, "/attention"), `id="ask-`+sid+`"`) {
+	if strings.Contains(f.page(t, "/asks"), `id="ask-`+sid+`"`) {
 		t.Fatal("answered, it is still on the Open tab")
 	}
 }

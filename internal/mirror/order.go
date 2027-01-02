@@ -51,7 +51,7 @@ type SessionView struct {
 	// per-session host's entry. What its focus is keyed by.
 	ClaudeSession string
 	// Runtime is the window's non-Claude agent runtime (Window.Runtime:
-	// RuntimeOpenCode, or ""), and AgentSession that runtime's session id
+	// RuntimeOpenCode, RuntimeCodex, or ""), and AgentSession that runtime's session id
 	// (Window.AgentSession), "" when the host names none — when the window
 	// has no rendered view.
 	Runtime      string
@@ -457,7 +457,7 @@ func (s SessionView) HasRenderedView() bool {
 // gave no reason of its own (TerminalOnlyReason).
 const (
 	// TerminalOnlyNoClaude: nothing in the window's pane is a Claude Code
-	// conversation this host could find — a shell, Codex, Gemini CLI, or a
+	// conversation this host could find — a shell, Gemini CLI, or a
 	// Claude Code its host could not see (an older muster-mirror says no more).
 	TerminalOnlyNoClaude = "muster found no Claude Code conversation in this window."
 	// TerminalOnlyOldHost: the host's muster-mirror predates rendered views.
@@ -544,12 +544,14 @@ var shells = []string{"ash", "bash", "csh", "dash", "fish", "ksh", "nu", "pwsh",
 const (
 	KindClaudeCode = "Claude Code"
 	KindOpenCode   = "opencode"
+	KindCodex      = "Codex"
 	KindShell      = "shell"
 )
 
 // Kind is what runs in the entry's pane, as a list names it: KindClaudeCode
-// when the host resolved a Claude Code session there, KindOpenCode / KindShell
-// from the pane's command, else the command itself; "" when the host said
+// when the host resolved a Claude Code session there, its runtime's Kind when it
+// named one (KindOpenCode, KindCodex), KindOpenCode / KindShell from the pane's
+// command, else the command itself; "" when the host said
 // nothing (a per-session host, which reports no command).
 func (s SessionView) Kind() string {
 	if s.Claude {

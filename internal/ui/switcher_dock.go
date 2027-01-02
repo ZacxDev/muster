@@ -43,7 +43,10 @@ import (
 //   - 🔴 IT TOUCHES NO HISTORY. Back reaches it through the modal dialog's own
 //     close watcher in a browser, and through the back-claim bridge message in
 //     the Android shell (window.musterBack answers the shell's press). A row
-//     tap is the pill's real load; the dock is CLOSED BEFORE it, so a page the
+//     tap is what a tap on its pill is: opened in place where the pill is
+//     (the row copies the pill's in-place wiring, nav_inplace.go; the router
+//     takes the click after this dialog's handler closed it), the pill's real
+//     load otherwise. The dock is CLOSED BEFORE either, so a page the
 //     browser keeps in its back/forward cache is stored closed, and it is
 //     force-closed on pageshow.persisted, and on htmx:beforeHistorySave (htmx
 //     snapshots the body's HTML, which would bring a <dialog open> back as a
@@ -233,6 +236,7 @@ var dockJS = func() string {
   var LABEL = 'span.` + switcherLabelClass + `', MORE = '` + switcherRecentMoreAttr + `';
   var ROW = '` + dockRowClass + `', ROW_CUR = '` + dockRowCurrentClass + `';
   var ROW_MIN = ` + strconv.Itoa(dockRowMin) + `;
+  var IN_PLACE = ` + navInPlaceWiringNamesJS() + `;
   var FILTER = '` + dockFilterID + `';
   var SWIPE_MIN_X = ` + strconv.Itoa(dockSwipeMinX) + `, SWIPE_RATIO = ` + dockSwipeRatio + `;
   // st is the open dock: the bar it reads (a frame's, when the frame opened
@@ -280,7 +284,8 @@ var dockJS = func() string {
 
   // rowOf is pill p as a dock row: line 1 the waiting badge, the WHOLE label
   // (wrapping, never cut: the bar's whole-name rule) and the host, icon and
-  // name; line 2 the current focus title, one line; then — with "Show tmux
+  // name; line 2 the repository's chip and the current focus title, one line
+  // (either alone when the other is missing); then — with "Show tmux
   // sessions" on — the window's codename and host as the server set them on
   // the pill (data-switcher-tmux), one muted line, the second when there is
   // no focus title. It is text in the row, so part of its accessible name. The page's own session is
@@ -291,7 +296,13 @@ var dockJS = func() string {
     var r = el(cur ? 'span' : 'a', cur ? ROW_CUR : ROW);
     r.setAttribute('data-dock-row', p.getAttribute('data-switcher-entry') || '');
     if (cur) r.setAttribute('aria-current', 'page');
-    else { r.setAttribute('href', p.getAttribute('href')); r.setAttribute('hx-boost', 'false'); }
+    else {
+      r.setAttribute('href', p.getAttribute('href'));
+      r.setAttribute('hx-boost', 'false');
+      // The pill's in-place wiring (navInPlaceRowAttrs), as the server set it:
+      // the router opens the row in place where it opens the pill.
+      IN_PLACE.forEach(function (n) { if (p.hasAttribute(n)) r.setAttribute(n, p.getAttribute(n)); });
+    }
     var l1 = el('span', 'flex items-center gap-2');
     if (p.querySelector('[data-switcher-wait]')) {
       var w = el('span', 'h-2 w-2 shrink-0 rounded-full bg-accent');
@@ -321,14 +332,18 @@ var dockJS = func() string {
       l1.appendChild(hb);
     }
     r.appendChild(l1);
-    var f = p.getAttribute('data-switcher-focus');
+    var f = p.getAttribute('data-switcher-focus'), fl = null;
     if (f) {
       // The title, cut to one line, and its age after it, never cut
       // (focusAgeLineJS; the server decided the age: FocusAgeOf).
       var l2 = el('span', 'truncate text-xs text-muted', f);
       l2.setAttribute('data-dock-focus', '');
-      r.appendChild(focusAgeLine(p.getAttribute('data-switcher-focus-age'), p.hasAttribute('data-switcher-focus-stale'), l2));
+      fl = focusAgeLine(p.getAttribute('data-switcher-focus-age'), p.hasAttribute('data-switcher-focus-stale'), l2);
     }
+    // The repo chip before it (repoLine; the server named the repository:
+    // entryRepoAttrs) — on its own as the second line when there is no title.
+    fl = repoLine(p.getAttribute('data-switcher-repo'), p.getAttribute('data-switcher-repo-full'), fl);
+    if (fl) r.appendChild(fl);
     var tx = p.getAttribute('data-switcher-tmux');
     if (tx) {
       var l3 = el('span', 'truncate text-xs text-muted', tx);
@@ -463,8 +478,9 @@ var dockJS = func() string {
       if (tab) { pick(tab.getAttribute('data-dock-tab'), false); return; }
       var a = t.closest('a[data-dock-row]');
       if (!a || !plain(e, a)) return;
-      // 🔴 CLOSED BEFORE THE NAVIGATION, which the browser then follows: a
-      // page kept in the back/forward cache is stored with the dock shut.
+      // 🔴 CLOSED BEFORE THE NAVIGATION, which the browser (or, for a row
+      // wired in place, the router's document listener) then follows: a page
+      // kept in the back/forward cache or htmx's history is stored shut.
       var framed = !!st && st.bar.ownerDocument !== document;
       d.close();
       // A row for the page's own view, from a frame's bar: shown, not loaded

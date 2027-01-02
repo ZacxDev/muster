@@ -291,6 +291,10 @@ func questionCardNamed(h mirror.HostView, e mirror.SessionView, x askq.Entry, na
 // writeAskLive answers with one card of the live region, its state in
 // X-Ask-State.
 func (s *Server) writeAskLive(w http.ResponseWriter, status int, v ui.MirrorAskLiveView) {
+	// Every "Other" box carries the microphone (ui/dictate.go) while
+	// dictation is on: here, and in handleMirrorAsks, the two places a card
+	// is written.
+	v.Dictate = s.dictatePath()
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Ask-State", v.State)
@@ -317,9 +321,14 @@ func (s *Server) handleMirrorAsks(w http.ResponseWriter, r *http.Request) {
 	// viewer's cards are drawn UNANSWERABLE (teamWatcherOf, the one rule the
 	// Asks list draws a team's asks by too).
 	watchOnly := teamWatcherOf(r.Context(), mirror.TargetOwner(r.Context()))
-	// An opencode window's ask, read live from its host (mirror_opencode_ask.go).
-	if p, ok := openCodePending(h, e); ok && !watchOnly {
-		vs = append(vs, s.openCodeLiveCard(r, h, e, p))
+	// An opencode or Codex window's ask, read live from its host
+	// (mirror_opencode_ask.go).
+	if !watchOnly {
+		if p, ok := openCodePending(h, e); ok {
+			vs = append(vs, s.openCodeLiveCard(r, h, e, p))
+		} else if v, ok := terminalAskCard(h, e); ok {
+			vs = append(vs, v)
+		}
 	}
 	if e.ClaudeSession != "" {
 		// The window's name, read once per poll, not once per card.
@@ -334,6 +343,10 @@ func (s *Server) handleMirrorAsks(w http.ResponseWriter, r *http.Request) {
 			}
 			vs = append(vs, c)
 		}
+	}
+	dict := s.dictatePath()
+	for i := range vs {
+		vs[i].Dictate = dict
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
@@ -449,7 +462,7 @@ func (s *Server) handleMirrorAskAnswer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if rt, ok := e.Spec(); ok && rt.PendingNamesAsk {
-		att.a.Runtime, att.a.Method = askattempt.RuntimeOpenCode, askattempt.MethodRelayed
+		att.a.Runtime, att.a.Method = askWordsOf(rt.Name).attempt, askattempt.MethodRelayed
 	}
 	if !h.Interactive {
 		att.end("read-only")
@@ -461,8 +474,8 @@ func (s *Server) handleMirrorAskAnswer(w http.ResponseWriter, r *http.Request) {
 		refuseStale(w)
 		return
 	}
-	if att.a.Runtime == askattempt.RuntimeOpenCode {
-		// An opencode window's ask: relayed through its host's API
+	if att.a.Method == askattempt.MethodRelayed {
+		// An opencode or Codex window's ask: relayed through its host
 		// (mirror_opencode_ask.go), never typed.
 		s.handleOpenCodeAskAnswer(w, r, h, e, att)
 		return
@@ -643,6 +656,14 @@ func (s *Server) handleMirrorAskCancel(w http.ResponseWriter, r *http.Request) {
 	if !h.Interactive {
 		att.end("read-only")
 		http.Error(w, mirror.ViewOnlyWords(h.Host), http.StatusConflict)
+		return
+	}
+	if rt, ok := e.Spec(); ok && rt.AsksAsForms {
+		att.a.Runtime, att.a.Method = askWordsOf(rt.Name).attempt, askattempt.MethodRelayed
+		code, text, reason := s.dismissCodexQuestion(r, h, e, tool)
+		att.end(reason)
+		v := ui.MirrorAskLiveView{Ref: mirrorRef(e), ToolID: tool, State: ui.AskStateExpired, Note: text, Agent: askWordsOf(rt.Name).agent}
+		s.writeAskLive(w, code, v)
 		return
 	}
 	if !toolUseIDPattern.MatchString(tool) {

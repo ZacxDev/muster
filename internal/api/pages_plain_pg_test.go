@@ -243,7 +243,7 @@ func TestNoTopLayerOfThePageScreensSpellsALinkAnIdOrASetting(t *testing.T) {
 				t.Errorf("the question does not name the page by its title first: %q", a.Question)
 			}
 			rec := httptest.NewRecorder()
-			f.srv.handleAttentionItems(rec, httptest.NewRequest("GET", "/attention/items", nil).WithContext(ctx))
+			f.srv.handleAttentionItems(rec, httptest.NewRequest("GET", "/asks/items", nil).WithContext(ctx))
 			feed := rec.Body.String()
 			at := strings.Index(feed, `<li id="ask-`+strconv.FormatInt(askID, 10)+`"`)
 			if at < 0 {

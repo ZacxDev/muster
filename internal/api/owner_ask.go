@@ -50,6 +50,9 @@ const askOwnerDescription = "Ask your owner a question with choices, in your cha
 	"subject, text}) and no options: muster shows them the session and the text whole, with its own two buttons, and if " +
 	"they approve it there, muster sends exactly that text to that session itself, as their request, and tells you."
 
+// askMessageIDDesc is a question's message_id (askAbout).
+const askMessageIDDesc = "The chief's, for a question about a plugin message it was given: that message's message_id. Without it muster does not count the message as dealt with."
+
 // askOwnerToolDef is ask_owner's listing.
 func askOwnerToolDef() agents.ToolDef {
 	return agents.ToolDef{Type: "function", Name: askOwnerTool, Description: askOwnerDescription,
@@ -69,7 +72,8 @@ func askOwnerToolDef() agents.ToolDef {
 					"additionalProperties": false,
 				},
 			},
-			"multi": map[string]any{"type": "boolean", "description": "true to let your owner pick more than one option."},
+			"multi":      map[string]any{"type": "boolean", "description": "true to let your owner pick more than one option."},
+			"message_id": map[string]any{"type": "integer", "description": askMessageIDDesc},
 			"proposes": map[string]any{
 				"type": "object",
 				"description": "The one route this question asks your owner to approve: the session and the exact text. " +
@@ -130,6 +134,10 @@ func (s *Server) toolAskOwner(ctx context.Context, a agents.Agent, arguments str
 	if why != "" {
 		return toolErr("%s", why)
 	}
+	askedAbout, refused := s.askAbout(ctx, callerOfAgent(a), ask.MessageID)
+	if refused != "" {
+		return refused
+	}
 	labels := make([]string, 0, len(ask.Options))
 	for _, o := range ask.Options {
 		labels = append(labels, o.Label)
@@ -149,11 +157,17 @@ func (s *Server) toolAskOwner(ctx context.Context, a agents.Agent, arguments str
 			return toolErr("the question could not be put in front of your owner (%s); nothing was asked", ownerCardRefusal(err))
 		}
 		s.logger.Printf("ask_owner: chief %s: not stored (%s), asked in the chat only: %v", a.Name, ownerCardRefusal(err), err)
+		askedAbout(0)
 	} else {
 		out[ui.OwnerCardAskIDKey] = stored.ID
+		askedAbout(stored.ID)
 		if proposes != nil {
 			s.proposalCardFiled(stored)
 			out["next"] = askOwnerNextProposing
+		} else {
+			// The say-so of the turn that asked it, when that turn counted
+			// (chief_say_so.go).
+			s.recordAskSaySo(ctx, a, stored)
 		}
 	}
 	agents.EndTurn(ctx)

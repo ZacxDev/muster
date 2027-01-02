@@ -313,11 +313,13 @@ func (s *Server) fleetLastMessage(ctx context.Context, sub fleetSubject) (role, 
 		chat = sub.episode.ChatSessionID
 	}
 	if chat == 0 {
-		sessions, err := s.ext.Agents.ListSessions(ctx, sub.agent.ID)
-		if err != nil || len(sessions) == 0 {
+		// Its newest conversation that is not an officer chat lane
+		// (latestSessionFor): never a person's chat with an officer.
+		latest, err := s.latestSessionFor(ctx, sub.agent, false)
+		if err != nil {
 			return "", "", "No message yet."
 		}
-		chat = sessions[0].ID
+		chat = latest.ID
 	}
 	msgs, err := s.ext.Agents.ListRecentChatMessages(ctx, chat, 1)
 	if err != nil {

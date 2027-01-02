@@ -16,7 +16,6 @@ import (
 	"github.com/ZacxDev/muster/internal/officers/builtin"
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/textplain"
-	"github.com/ZacxDev/muster/internal/textscreen"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -234,7 +233,7 @@ func itemRefCardOf(it builtin.ItemRef, viewer int64) askRefCard {
 		c.State, c.Final = "Finished — "+itemOutcomeWords(it.Status, it.Outcome), it.Status == officers.StatusDone
 		short = itemOutcomeWords(it.Status, it.Outcome)
 		if it.Status == officers.StatusEscalated {
-			c.State = "Handed to you"
+			c.State = "Needs you"
 		}
 	case officers.StatusWaiting:
 		c.State, short = "Waiting on an answer", "waiting"
@@ -244,7 +243,7 @@ func itemRefCardOf(it builtin.ItemRef, viewer int64) askRefCard {
 		c.State, short = "In the queue", "queued"
 	}
 	c.Chip = itemChipWords(it.Kind) + " · " + short
-	c.Href, c.HrefLabel = officerActivityHref(it.OwnerID, viewer, it.Officer), "See it on the officer's page"
+	c.Href, c.HrefLabel = officerItemHref(it.OwnerID, viewer, it.Officer, it.ID, it.ActivityAt), "See it on the officer's page"
 	c.Code = "officer " + it.Officer + " · item " + strconv.FormatInt(it.ID, 10) + " · " + it.Kind + " · " + it.SubjectKey
 	return c
 }
@@ -275,10 +274,18 @@ func itemChipWords(kind string) string {
 	return "Work"
 }
 
-// officerActivityHref is officer's page, on its Activity tab at its feed, as
-// viewer opens it: an officer of owner's, a team's (?owner=) when owner is
-// not the viewer. "" for an officer muster cannot name.
-func officerActivityHref(owner, viewer int64, officer string) string {
+// officerItemAnchor is item id's entry's anchor on its officer's activity
+// timeline (activityCard.anchor).
+func officerItemAnchor(id int64) string { return "item-" + strconv.FormatInt(id, 10) }
+
+// officerItemHref is item id ON its officer's page: the Activity tab's page
+// that starts at the item — activity_before (the feed's cursor,
+// feedQueryOf) one microsecond after at, the time the timeline files it
+// under (builtin.ItemRef.ActivityAt; the database keeps microseconds), so it
+// is the first entry of that page however old it is — at its own entry
+// (officerItemAnchor). An item the timeline does not list (zero at: still
+// open) links the timeline itself. "" for no officer.
+func officerItemHref(owner, viewer int64, officer string, id int64, at time.Time) string {
 	if officer == "" {
 		return ""
 	}
@@ -287,7 +294,12 @@ func officerActivityHref(owner, viewer int64, officer string) string {
 	if owner > 0 && owner != viewer {
 		v.Set("owner", strconv.FormatInt(owner, 10))
 	}
-	return officersPagePath + "/" + url.PathEscape(officer) + "?" + v.Encode() + "#" + officerTimelineID
+	anchor := officerTimelineID
+	if !at.IsZero() {
+		v.Set("activity_before", at.Add(time.Microsecond).UTC().Format(time.RFC3339Nano))
+		anchor = officerItemAnchor(id)
+	}
+	return officersPagePath + "/" + url.PathEscape(officer) + "?" + v.Encode() + "#" + anchor
 }
 
 // postRefCard is a post's card: its venue (from its address) and its link.
@@ -353,10 +365,12 @@ func refDay(t time.Time) string {
 	return t.Format("Jan 2")
 }
 
-// excerptOf is text's start on one line, its hidden code points made visible
-// (textscreen.VisibleEscape): what a reference card quotes.
+// excerptOf is text's start on one line: what a reference card quotes. Its
+// hidden code points are flagged where the card draws it (ui.HiddenFlagHTML),
+// never spelled out here: textscreen.VisibleEscape spelled out EVERY
+// non-ASCII letter too, so a post in Spanish read "\u{bf}Qu\u{e9}…".
 func excerptOf(text string) string {
-	return cutRunes(oneLineText(textscreen.VisibleEscape(text)), askRefExcerptRunes)
+	return cutRunes(oneLineText(text), askRefExcerptRunes)
 }
 
 // askRefFinalLead starts a final reference card's state line.
@@ -393,7 +407,8 @@ func askRefsHTML(key string, cards []askRefCard) string {
 		b.WriteString(`<li class="flex min-w-0 flex-col gap-1 rounded-xl bg-s1 px-3 py-2 ring-1 ring-line" data-ask-ref="` + esc(c.Kind) + `"` + final + `>`)
 		b.WriteString(`<span class="break-words text-sm font-semibold text-fg" data-ask-ref-title>` + esc(textplain.Title(c.Title)) + `</span>`)
 		if c.Excerpt != "" {
-			b.WriteString(`<span class="break-words text-sm text-fg2" data-ask-ref-excerpt>` + esc(c.Excerpt) + `</span>`)
+			// hidden code points flagged in place; every letter as itself
+			b.WriteString(`<span class="break-words text-sm text-fg2" data-ask-ref-excerpt>` + ui.HiddenFlagHTML(c.Excerpt) + `</span>`)
 		}
 		b.WriteString(`<span class="break-words text-sm text-fg" data-ask-ref-state>` + state + `</span>`)
 		var foot []string

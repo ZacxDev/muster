@@ -63,8 +63,9 @@ import (
 // (renderApprovedBrief) — not one they typed.
 //
 // ⚠ AN UNTYPED TURN CAN NOW PUT A CARD IN FRONT OF THE OWNER (a plugin
-// message's turn included). It always could with ask_owner; this card says it
-// was not typed in the chat, shows the whole request, and starts nothing
+// message's turn included). It always could with ask_owner; this card says
+// muster could not confirm it was typed in the chat, shows the whole request,
+// and starts nothing
 // without the tap. The Attention store's per-owner cap bounds how many are
 // open.
 // ---------------------------------------------------------------------------
@@ -118,6 +119,10 @@ const (
 	approvalCardsPerHour = 6
 )
 
+// chiefReleaseCardOnly refuses a chief that asks before it acts (session_tap.go) the
+// say-so of a typed turn: only the owner's answer on a card starts an agent for it.
+const chiefReleaseCardOnly = "your owner answers each start of yours on a card: call agent_dispatch with a request_key and without owner_asked, and muster asks them"
+
 // agentDispatchOfficerTaskKey refuses a dispatch on an officer's task with no
 // request_key: it starts only from the owner's approval card.
 const agentDispatchOfficerTaskKey = "task %d was filed by an officer: it starts only from your owner's approval card, even in a message your owner typed. " +
@@ -139,6 +144,15 @@ func (s *Server) officerTaskCard(ctx context.Context, a agents.Agent, id int64) 
 	}
 	n, ok := s.ownersTask(ctx, a, id)
 	return ok && isOfficerTask(n)
+}
+
+// startCardKeyRefusal is the refusal of a start that needs the owner's card and has no
+// request_key to file it under: an officer's task, or such a chief's start.
+func startCardKeyRefusal(officerTask bool, id int64) string {
+	if officerTask {
+		return fmt.Sprintf(agentDispatchOfficerTaskKey, id)
+	}
+	return chiefReleaseCardOnly
 }
 
 // officerStartRule is the officer rule under a start's reservation lock, on
@@ -255,8 +269,7 @@ func approvalQuestionFor(r approvalRequest, repoBlank, cloneBlank bool) (string,
 		b.WriteString("Start this agent? " + one(r.handoff) + " filed this task and handed it off for an agent to do, naming where " +
 			"it should run. Nothing starts unless you approve it here.\n")
 	default:
-		b.WriteString("Start this agent? Your chief asked for it in a turn you did not type in its chat, so nothing starts unless " +
-			"you approve it here.\n")
+		b.WriteString(approvalCardLead + "\n")
 	}
 	if r.trigger != "" && r.handoff == "" {
 		b.WriteString("Your chief asked for this while handling " + r.trigger + ".\n")
@@ -266,8 +279,8 @@ func approvalQuestionFor(r approvalRequest, repoBlank, cloneBlank bool) (string,
 		where = one(l) + " (" + where + ")"
 	}
 	b.WriteString("On: " + where)
-	if r.model != "" {
-		b.WriteString(", model " + one(r.model))
+	if m := dispatchModelName(r.model); m != "" {
+		b.WriteString(", model " + one(m))
 	}
 	b.WriteString("\n")
 	switch {
@@ -479,11 +492,7 @@ func (s *Server) approvalTrigger(ctx context.Context, chief agents.Agent) (int64
 	case chiefusage.TriggerAnswer:
 		if t.AskID > 0 && s.ext.Attention != nil {
 			if a, err := s.ext.Attention.Get(ctx, t.AskID); err == nil && a.Asker.AgentID == chief.ID && a.Status == attention.Answered {
-				where := "on the Attention view"
-				if a.AnsweredVia.Via == attention.ViaDevice {
-					where = "from your phone's notification"
-				}
-				return r.serial, "your answer " + where + " to its question " + quote(a.Question)
+				return r.serial, answerTriggerWords(a, quote)
 			}
 		}
 		return r.serial, "your answer to one of its questions"
@@ -496,7 +505,34 @@ func (s *Server) approvalTrigger(ctx context.Context, chief agents.Agent) (int64
 	case chiefusage.TriggerKickoff:
 		return r.serial, "its first turn"
 	}
-	return r.serial, "a turn you did not type"
+	return r.serial, approvalTriggerUnknown
+}
+
+// approvalCardLead is the chief's approval card's first line.
+//
+// 🔴 IT SAYS WHAT MUSTER KNOWS, NOT WHAT THE OWNER DID. It used to say "a turn
+// you did not type", and the owner had typed it: their message's turn was
+// never confirmed (ccd's not_submitted, its 103 never sent), so muster could
+// not count it, and the card is raised for any turn it cannot count — a typed
+// one it could not confirm included.
+const approvalCardLead = "Start this agent? Your chief asked for it in a turn muster could not confirm you typed in its chat, " +
+	"so nothing starts unless you approve it here."
+
+// approvalTriggerUnknown is the trigger a turn muster cannot name is said as.
+const approvalTriggerUnknown = "a turn muster could not confirm you typed"
+
+// answerTriggerWords is how the card names a turn started by the delivery of
+// the owner's answer to ask a, its question quoted by quote. It says WHERE the
+// answer came from only when muster knows: the phone's notification (the
+// device door). A signed-in browser's answer may have been given on the
+// Attention view or on the card in the chief's own chat — both record the
+// same door — so it names neither (it used to say "on the Attention view" for
+// an answer tapped in the chat).
+func answerTriggerWords(a attention.Ask, quote func(string) string) string {
+	if a.AnsweredVia.Via == attention.ViaDevice {
+		return "your answer from your phone's notification to its question " + quote(a.Question)
+	}
+	return "your answer to its question " + quote(a.Question)
 }
 
 // approvalCapRefusal is "" when the chief may put one more approval card in
@@ -622,6 +658,63 @@ func (s *Server) approvalCardHold(ctx context.Context, id int64) (heldDetail, bo
 		return heldDetail{}, false, nil
 	}
 	return d, true, nil
+}
+
+// heldDeclines reports whether label, an answer to the card whose stored
+// options are options, is that card's REFUSAL: one of its own stored options,
+// whose value in its dispatch hold (d.Options, written when the card was
+// filed) is declineValue. THE ONE predicate for "this answer declines the
+// start": completeHeld reads it from the answered row, startCardDecline from
+// an answer about to be recorded. Structural — the hold's own option values,
+// never the label's words.
+func heldDeclines(d heldDetail, options []string, label string) bool {
+	label = strings.TrimSpace(label)
+	return slices.Contains(options, label) && d.Options[label] == declineValue
+}
+
+// startCardDecline reports whether answer, given to ask id through
+// attention_answer, is the refusal option (heldDeclines) of a chief's
+// "start this agent?" card: an owner card whose dispatch hold is an approval
+// (heldDetail.Approval — the approval, repository and clone cards). Such an
+// answer is the one MCP answer an owner card takes (attention.Store.
+// DeclineCardFromSession), and the step-up gate files no confirmation card
+// for it (hostStepUpGate).
+//
+// 🔴 WHY A DECLINE NEEDS NO STEP-UP (operator decision): the step-up and the
+// owner-door rule exist because an answer could make something run in the
+// owner's name. Declining a start runs nothing — the hold is never completed
+// (completeHeld refuses it as declined, from any door) — so it is the safe
+// direction. Approving, "Change repo" and every typed answer keep the owner's
+// doors only. The accepted risk: on a machine that runs host officers or other
+// agents as the owner's user, one of them can name the owner's pane and
+// decline the owner's pending start — and so can a REMOTE caller (a session
+// mirrored to another muster, whose machine this one cannot see at all); it is
+// recorded as answered over MCP from that host and session, and the chief is
+// told. A session muster started for the chief is still refused
+// (ownersOwnSession).
+//
+// It does NOT read the card's status: a decline of a card already settled is
+// then refused by the store as no longer open, with no confirmation card. A
+// card or hold that cannot be read is not a decline (the answer takes the
+// ordinary path).
+func (s *Server) startCardDecline(ctx context.Context, id int64, answer string) bool {
+	st := s.hostDispatches()
+	if st == nil || s.ext.Attention == nil || id <= 0 {
+		return false
+	}
+	a, err := s.ext.Attention.Get(ctx, id)
+	if err != nil || !a.OwnerCard || a.Kind == attention.KindNotice {
+		return false
+	}
+	h, err := st.CardHoldByAsk(ctx, id)
+	if err != nil {
+		return false
+	}
+	var d heldDetail
+	if json.Unmarshal(h.Detail, &d) != nil || !d.Approval || d.AskID != id {
+		return false
+	}
+	return heldDeclines(d, a.Options, answer)
 }
 
 // approvalNext is a held answer's "next" for an approval card.

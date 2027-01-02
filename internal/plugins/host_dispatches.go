@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/mirror"
 )
 
 // HOST DISPATCHES (migration 0093; docs/design/chief-dispatch.md 2.6 and 3.7): an
@@ -38,8 +39,8 @@ import (
 //   - RearmHostDispatch (0099): a later turn clears done/waiting back to
 //     working — a Claude row only once settled. Called only by the outcome
 //     reconciler;
-//   - SettleHostDispatchDone (0099): done_settled, on a Claude row reported
-//     done that has since been listed idle. Called only by the outcome
+//   - SettleHostDispatchDone (0099): done_settled, on a row its own session
+//     reported done that has since been listed idle, and that turn's reply. Called only by the outcome
 //     reconciler.
 
 // Host dispatch statuses.
@@ -418,7 +419,8 @@ func (s *PGStore) HostDispatchForSession(ctx context.Context, host, session stri
 
 // MarkHostDispatchDone records that the principal's host dispatch id is done,
 // with summary — ONLY while it is running, on host, its agent_session is
-// session, and it is not done already. It never ends the row. It reports
+// session, and it is not done already. It never ends the row. It names no reply
+// (outcome_mark), which is what tells it from a done read from one. It reports
 // whether it wrote.
 func (s *PGStore) MarkHostDispatchDone(ctx context.Context, id int64, host, session, summary string) (bool, error) {
 	owner, err := hostDispatchOwner(ctx, "a host dispatch")
@@ -431,7 +433,7 @@ func (s *PGStore) MarkHostDispatchDone(ctx context.Context, id int64, host, sess
 	if r := []rune(summary); len(r) > 300 {
 		summary = string(r[:300])
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE host_dispatches SET done_at = now(), done_summary = $5, done_settled = false
+	tag, err := s.pool.Exec(ctx, `UPDATE host_dispatches SET done_at = now(), done_summary = $5, done_settled = false, outcome_mark = ''
 		WHERE id = $1 AND owner_id = $2 AND host = $3 AND agent_session = $4 AND status = 'running' AND done_at IS NULL`,
 		id, owner, host, session, summary)
 	if err != nil {
@@ -446,10 +448,17 @@ const (
 	HostOutcomeWaiting = "waiting"
 )
 
+// replyRuntimes is the runtimes whose dispatches' outcomes are read from their
+// final reply (mirror.SpawnSpec.ReadsReply).
+func replyRuntimes() []string {
+	return mirror.SpawnRuntimes(func(s mirror.SpawnSpec) bool { return s.ReadsReply })
+}
+
 // RecordHostDispatchOutcome records outcome (HostOutcomeDone with line as its
 // summary, or HostOutcomeWaiting with line as its last line) on the
 // principal's host dispatch id, read from the reply its host names mark —
-// ONLY while it is an OPENCODE row, running, on host, its agent_session is
+// ONLY while it is a row of a runtime whose reply is read
+// (mirror.SpawnSpec.ReadsReply), running, on host, its agent_session is
 // session, and mark is not the reply it last recorded. Done clears waiting and
 // waiting clears done. It never ends the row. It reports whether it wrote.
 func (s *PGStore) RecordHostDispatchOutcome(ctx context.Context, id int64, host, session, outcome, line, mark string) (bool, error) {
@@ -467,9 +476,9 @@ func (s *PGStore) RecordHostDispatchOutcome(ctx context.Context, id int64, host,
 		  waiting_at   = CASE WHEN $5 = 'waiting' THEN now() END,
 		  waiting_line = CASE WHEN $5 = 'waiting' THEN $6 ELSE '' END,
 		  outcome_mark = $7, done_settled = false
-		WHERE id = $1 AND owner_id = $2 AND host = $3 AND agent_session = $4 AND runtime = 'opencode'
+		WHERE id = $1 AND owner_id = $2 AND host = $3 AND agent_session = $4 AND runtime = ANY($8)
 		  AND status = 'running' AND outcome_mark <> $7`,
-		id, owner, host, session, outcome, line, mark)
+		id, owner, host, session, outcome, line, mark, replyRuntimes())
 	if err != nil {
 		return false, err
 	}
@@ -491,8 +500,8 @@ func (s *PGStore) RearmHostDispatch(ctx context.Context, id int64, host, session
 	tag, err := s.pool.Exec(ctx, `UPDATE host_dispatches SET done_at = NULL, done_summary = '', waiting_at = NULL, waiting_line = '',
 		  outcome_mark = '', done_settled = false
 		WHERE id = $1 AND owner_id = $2 AND host = $3 AND agent_session = $4 AND status = 'running'
-		  AND (done_at IS NOT NULL OR waiting_at IS NOT NULL) AND (runtime = 'opencode' OR done_settled)`,
-		id, owner, host, session)
+		  AND (done_at IS NOT NULL OR waiting_at IS NOT NULL) AND (runtime = ANY($5) OR done_settled)`,
+		id, owner, host, session, replyRuntimes())
 	if err != nil {
 		return false, err
 	}
@@ -501,9 +510,10 @@ func (s *PGStore) RearmHostDispatch(ctx context.Context, id int64, host, session
 
 // SettleHostDispatchDone records that the principal's host dispatch id,
 // reported done, has been listed idle since — ONLY while it is running, on
-// host, its agent_session is session, done and not settled. It reports
-// whether it wrote.
-func (s *PGStore) SettleHostDispatchDone(ctx context.Context, id int64, host, session string) (bool, error) {
+// host, its agent_session is session, done and not settled. mark is the reply
+// that turn ended with, "" for a runtime whose replies are not read: it says
+// nothing more. It reports whether it wrote.
+func (s *PGStore) SettleHostDispatchDone(ctx context.Context, id int64, host, session, mark string) (bool, error) {
 	owner, err := hostDispatchOwner(ctx, "a host dispatch")
 	if err != nil {
 		return false, err
@@ -511,10 +521,10 @@ func (s *PGStore) SettleHostDispatchDone(ctx context.Context, id int64, host, se
 	if session == "" {
 		return false, nil
 	}
-	tag, err := s.pool.Exec(ctx, `UPDATE host_dispatches SET done_settled = true
+	tag, err := s.pool.Exec(ctx, `UPDATE host_dispatches SET done_settled = true, outcome_mark = $5
 		WHERE id = $1 AND owner_id = $2 AND host = $3 AND agent_session = $4 AND status = 'running'
 		  AND done_at IS NOT NULL AND NOT done_settled`,
-		id, owner, host, session)
+		id, owner, host, session, cutRunes(mark, 128))
 	if err != nil {
 		return false, err
 	}
@@ -537,4 +547,18 @@ func (s *PGStore) HostDispatchObject(ctx context.Context, h HostDispatch) (strin
 	err := s.pool.QueryRow(ctx, `SELECT object FROM audit_log WHERE id = $1 AND user_id = $2 AND action = $3`,
 		h.ReservationID, h.Owner, ActionChiefDispatch).Scan(&object)
 	return object, err
+}
+
+// SetHostDispatchContentToken stores hash, the sha256 of the content-author
+// launch token muster minted (MintContentAuthorToken, its one caller), on the
+// principal's dispatch id for task taskID on host — once: a row that has one
+// keeps it. It reports whether it stored it.
+func (s *PGStore) SetHostDispatchContentToken(ctx context.Context, id, taskID int64, host, hash string) (bool, error) {
+	tag, err := s.pool.Exec(ctx, `UPDATE host_dispatches SET content_token_hash = $2
+		WHERE id = $1 AND owner_id = `+principalOwner+` AND host = $3 AND task_id = $4 AND content_token_hash IS NULL`,
+		id, hash, host, taskID)
+	if err != nil {
+		return false, err
+	}
+	return tag.RowsAffected() == 1, nil
 }

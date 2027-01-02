@@ -25,6 +25,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/opencodehost"
+	"github.com/ZacxDev/muster/internal/runtimehttp"
 	"github.com/ZacxDev/muster/internal/podagent"
 )
 
@@ -513,7 +514,11 @@ func (l *lanes) startOC(ln *ocLane) *failure {
 	if err != nil {
 		return &failure{Status: http.StatusInternalServerError, Type: failNotReady, Message: "opencode lane: its instructions: " + err.Error()}
 	}
-	cfg, err := opencodeConfig(l.configDir, c.connectURL, ln.key, ln.model, instr)
+	plugin, err := writeOCTurnPlugin(filepath.Join(c.runDir, ln.id), c.ocTurnFile(ln.id))
+	if err != nil {
+		return &failure{Status: http.StatusInternalServerError, Type: failNotReady, Message: "opencode lane: its plugin: " + err.Error()}
+	}
+	cfg, err := opencodeConfig(l.configDir, c.connectURL, ln.key, ln.model, instr, plugin)
 	if err != nil {
 		return &failure{Status: http.StatusInternalServerError, Type: failMCPConfig, Message: "opencode lane: its config: " + err.Error()}
 	}
@@ -640,9 +645,10 @@ func opencodeEnv(environ []string, dir, password string, config []byte) []string
 // opencodeConfig is a lane's opencode config (opencode v2's schema): the one
 // muster provider, the pod's MCP servers, every permission allowed but the
 // question tool (a headless turn would hang on it), no title agent (an extra
-// billed call), no sharing and no update. The token is referenced from the
+// billed call), no sharing and no update, and ccd's one plugin
+// (opencode_turn_plugin.go). The token is referenced from the
 // environment ({env:MUSTER_HOOK_TOKEN}), never written into it.
-func opencodeConfig(configDir, connectURL, key, model, instructions string) ([]byte, error) {
+func opencodeConfig(configDir, connectURL, key, model, instructions string, plugin map[string]any) ([]byte, error) {
 	if !opencodeModelPattern.MatchString(model) {
 		return nil, fmt.Errorf("%q is not an OpenRouter model ccd will configure", model)
 	}
@@ -679,7 +685,8 @@ func opencodeConfig(configDir, connectURL, key, model, instructions string) ([]b
 				},
 			},
 		},
-		"mcp": map[string]any{"servers": servers},
+		"mcp":     map[string]any{"servers": servers},
+		"plugins": []any{plugin},
 		"permissions": []map[string]any{
 			{"action": "*", "resource": "*", "effect": "allow"},
 			{"action": "question", "resource": "*", "effect": "deny"},
@@ -719,6 +726,11 @@ func opencodeMCPServers(configDir, key string) (map[string]any, error) {
 			}
 			if name == mcpServerName {
 				headers[headerOCSession] = key
+				// The Claude Code CLI's own start and lane, which it expands
+				// from its environment: opencode reports its MCP connection
+				// itself (waitMCP), and names its session above.
+				delete(headers, headerCCStart)
+				delete(headers, headerCCLane)
 			}
 			out[name] = map[string]any{"type": "remote", "url": m["url"], "oauth": false, "headers": headers, "codemode": false}
 		case "stdio", nil:
@@ -926,6 +938,7 @@ func (l *lanes) runOCTurn(ctx context.Context, ln *ocLane, prompt string, accept
 	// ccd's own id (ocOwnMessageID): how a turn typed in the Terminal is told
 	// from this one, now (ocTurnOutcome) and later (ocTerminalTurns).
 	msgID := ocOwnMessageID(postAt)
+	defer c.holdTurn(ln, sid, prompt)()
 	if _, err := ln.client.Prompt(ctx, sid, msgID, prompt); err != nil {
 		return ocTurnResult{}, &failure{Status: http.StatusBadGateway, Type: failTurn, Message: "opencode refused the prompt: " + err.Error()}
 	}
@@ -1015,6 +1028,10 @@ func (ln *ocLane) waitMCP(ctx context.Context, dir string, d time.Duration) *fai
 	}
 }
 
+// ocInterrupts is the client interrupt sends with (runtimehttp: a POST must not
+// go out on a connection the server is closing).
+var ocInterrupts = &http.Client{Transport: runtimehttp.Transport()}
+
 // interrupt asks the server to stop session sid's running turn
 // (POST /api/session/{id}/interrupt). 🔴 ccd's own request, not the shared
 // client's: that client is read-mostly by construction (its write ledger),
@@ -1025,7 +1042,7 @@ func (ln *ocLane) interrupt(ctx context.Context, sid string) error {
 		return err
 	}
 	req.SetBasicAuth(opencodehost.User, ln.password)
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := ocInterrupts.Do(req)
 	if err != nil {
 		return err
 	}

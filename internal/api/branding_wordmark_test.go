@@ -449,7 +449,7 @@ func TestAnAppIconBecomesEveryIconAndRollsTheETag(t *testing.T) {
 		}
 		cp.got = nil
 		s.ext.Push = cp
-		s.sendPush(context.Background(), 1, push.Payload{Type: "notify", Title: "t", Body: "b"})
+		s.sendPush(context.Background(), 1, push.EventReview, push.Payload{Type: "notify", Title: "t", Body: "b"})
 		s.ext.Push = nil
 		if len(cp.got) != 1 || cp.got[0].Icon != BrandIcon192Path+v {
 			t.Errorf("the push icon: %+v, want %s", cp.got, BrandIcon192Path+v)

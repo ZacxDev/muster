@@ -37,11 +37,15 @@ var sessionNameCallers = []string{
 	"attention.go Server.withNamesFrom",         // every attention item's name: the Asks list, pushes, attention_list, the summary
 	"asks_drafts.go Server.withDraftAgentNames", // a reply draft's card: the drafting agent's name (the Asks Drafts tab)
 	"chat_log_live.go Server.dispatchCardFor",
+	"managed_sessions_ui.go Server.renderManagedList",            // the list of managed sessions
 	"chief_nudge.go Server.stallFacts",                           // the chief's stall prompt (and a notice's stored "agent <name>")                    // a dispatch card in the chief's chat
 	"connector_decide_tools.go Server.toolConnectorRequestsList", // connector requests the chief decides
 	"fleet_report.go Server.collectFleet",                        // the fleet report
 	"fleet_find.go Server.fleetFind",                             // the chief's fleet_find rows (and call_invite's candidates)
-	"fleet_read.go Server.readFleet",                             // the fleet reader: the chief's fleet_list and the digest card
+	"phone_summary.go Server.phoneEpisodeDecision",               // a team's agent that asks, in a phone's summary
+	"phone_summary.go phoneNames.of",                             // the one name of a session there, by its subject
+	"phone_summary.go Server.phoneNamesOf",                       // the owner's sessions, in a phone's summary
+	"fleet_read.go Server.readFleetWith",                         // the fleet reader: the chief's fleet_list and the digest card
 	"focus_tools.go Server.toolFocusSearch",                      // the chief's focus_search hits
 	"mirror.go Server.mirrorNameUnlessTeamCtx",                   // a mirrored terminal page's, and the Rendered view's, header and <title>, and its question cards' Cancel dialog (mirrorWindowName) (none on a team host's session, G4)
 	"mirror.go Server.mirrorCards",                               // the sidebar rows, switcher pills and palette (mirrored)
@@ -57,11 +61,15 @@ var sessionNameCallers = []string{
 	"session_rename.go Server.renameMirror",                      // the one mirrored rename writer (the route and session_rename): the same
 	"session_push.go Server.episodeWho",                          // a stalled / waiting session's push title
 	"session_routes.go Server.resolveRouteTarget",                // route_to_session's text
+	"session_routes.go Server.forwardIfChiefDispatched",          // route_to_session's text forwarded to an agent the chief dispatched: the answer's session (mirrorLabel, as resolveRouteTarget's)
 	"sessions_overview.go Server.repoHints",                      // a hint naming a session by its repo (#500)
 	"sessions_overview.go Server.liveSessions",                   // the chief's sessions_overview and the session hints
 	"session_cards.go Server.sessionCards",                       // a session card's title in the chief's chat
 	"task_actions.go Server.chiefTaskActions",                    // task_forward's label
 	"task_claims.go Server.knownMirrorSession",                   // the name a session claims a task under (the board's claim chip)
+	"task_candidate_rank.go Server.rankFor",                      // words a task's or a message's sessions are ordered by, never shown
+	"task_judged_route.go Server.stepUpRouteCard",                // the session on the card confirming a Codex chief's route
+	"task_judged_route.go Server.candidates",                     // the sessions a chief's task or message turn lists
 	"task_routing.go Server.handTaskToChief",                     // a task event's agents (plugins)
 	"token_request.go Server.tokenRequestSessionName",            // the session a machine's key request card (a push) names
 	"terminal.go Server.handleAgentTerminalPage",                 // an agent's terminal page's header and <title>
@@ -104,11 +112,15 @@ var noTmuxAddress = map[string]string{
 	"asks_drafts.go Server.withDraftAgentNames":                  "a draft card on the Asks page: an agent (no tmux window), not a notification",
 	"agents.go Server.handleAgentDetail":                         "a page header, not a notification",
 	"chat_log_live.go Server.dispatchCardFor":                    "a chat card, not a notification",
+	"managed_sessions_ui.go Server.renderManagedList":            "a session with no human name is listed by its place (DisplayTitle), or as a closed session",
 	"chief_nudge.go Server.stallFacts":                           "the chief's prompt (it is given the place itself)",
 	"connector_decide_tools.go Server.toolConnectorRequestsList": "a chief tool",
 	"fleet_report.go Server.collectFleet":                        "a report, not a notification",
 	"fleet_find.go Server.fleetFind":                             "a chief tool",
-	"fleet_read.go Server.readFleet":                             "a chief tool and the digest card's rows",
+	"phone_summary.go Server.phoneEpisodeDecision":               "a paired phone's summary: a decision's who",
+	"phone_summary.go phoneNames.of":                             "a paired phone's summary: a session's human name alone",
+	"phone_summary.go Server.phoneNamesOf":                       "a paired phone's summary: its agents and who asks",
+	"fleet_read.go Server.readFleetWith":                         "a chief tool and the digest card's rows",
 	"focus_tools.go Server.toolFocusSearch":                      "a chief tool",
 	"mirror.go Server.mirrorNameUnlessTeamCtx":                   "a page header and its question cards, not a notification",
 	"mirror_mcp.go Server.handleMirrorMCP":                       "an ask's STORED label: shown only when no window holds the session, so there is no address to vouch for",
@@ -122,11 +134,15 @@ var noTmuxAddress = map[string]string{
 	"session_rename.go Server.renameAgent":                       "the rename form and a chief tool",
 	"session_rename.go Server.renameMirror":                      "the rename form and a chief tool",
 	"session_routes.go Server.resolveRouteTarget":                "a chief tool",
+	"session_routes.go Server.forwardIfChiefDispatched":          "a chief tool",
 	"sessions_overview.go Server.repoHints":                      "a chief hint",
 	"sessions_overview.go Server.liveSessions":                   "a chief tool",
 	"session_cards.go Server.sessionCards":                       "a card in the chief's chat, not a notification: its tmux address is behind the card's ⓘ",
 	"task_actions.go Server.chiefTaskActions":                    "a chief tool",
 	"task_claims.go Server.knownMirrorSession":                   "a board chip, not a notification",
+	"task_candidate_rank.go Server.rankFor":                      "an ordering, not a notification",
+	"task_judged_route.go Server.stepUpRouteCard":                "a confirmation card's where line: the task or message and the session's name, no address",
+	"task_judged_route.go Server.candidates":                     "the chief's turn, which gives each session's id",
 	"task_routing.go Server.handTaskToChief":                     "a task event for plugins",
 	"terminal.go Server.handleAgentTerminalPage":                 "a page header, not a notification",
 	"view_chief.go Server.sessionSubject":                        "the chief's turn header and a chief tool (it is given the place itself)",

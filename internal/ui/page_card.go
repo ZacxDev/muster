@@ -111,6 +111,10 @@ type PageCardView struct {
 	// read by a member who may not: pages.MayRevoke), so the card's ⋯ menu
 	// has no Revoke link and no New link. Share stays: any member shares.
 	NoRevoke bool
+	// ChatShows is what someone sees of the page when its link is posted in a
+	// chat, in plain words ("" draws no line): it goes out as soon as the page
+	// is shared, so it is said beside Share.
+	ChatShows string
 }
 
 // pageToolBase is a tool name's page tool — MUSTER's own only: bare (a
@@ -226,6 +230,26 @@ func PageShareQuietButton(id int64, title, shareURL string, reusable bool) g.Nod
 	return pageShareForm(id, pageCardTitle(title), shareURL, reusable, pageButtonQuiet)
 }
 
+// PageShareIconButton is PageShareButton drawn as its icon alone, for the
+// owner's page view's header (internal/pages Shell, whose stylesheet draws it:
+// it loads none of the app's). Its name is every Share button's, and its
+// tooltip says Share; what a Share did is pageShareJS's toast, as everywhere.
+// chatShows (PageCardView.ChatShows, "" for none) is in both: this header has
+// no room for a line of its own.
+func PageShareIconButton(id int64, title, shareURL string, reusable bool, chatShows string) g.Node {
+	tip := "Share"
+	if chatShows != "" {
+		tip += ". " + chatShows
+	}
+	return pageShareForm(id, pageCardTitle(title), shareURL, reusable, "", g.Attr("title", tip),
+		g.If(chatShows != "", g.Attr("data-share-shows", chatShows)), g.Raw(pageShareIcon))
+}
+
+// pageShareIcon is an arrow out of a box, drawn as the header's other icon is
+// (pages.sessionIcon's grid and stroke).
+const pageShareIcon = `<svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">` +
+	`<path d="M8 10V1.8M5.2 4.4 8 1.6l2.8 2.8M4.8 7H3.5v7h9V7h-1.3"/></svg>`
+
 // PageShareMenuItem is PageShareButton drawn as an item of a ⋯ menu (a Pages
 // row's, pageRowMenu): the same form and data, so pageShareJS shares it.
 func PageShareMenuItem(id int64, title, shareURL string, reusable bool) g.Node {
@@ -233,15 +257,19 @@ func PageShareMenuItem(id int64, title, shareURL string, reusable bool) g.Node {
 }
 
 // pageShareForm is every Share control: t is the title ALREADY PLAINED by its
-// caller (pageCardTitle), class how it is drawn.
-func pageShareForm(id int64, t, shareURL string, reusable bool, class string) g.Node {
+// caller (pageCardTitle), class how it is drawn, face what is in it (none: ↗
+// and the word Share).
+func pageShareForm(id int64, t, shareURL string, reusable bool, class string, face ...g.Node) g.Node {
+	if len(face) == 0 {
+		face = []g.Node{Span(g.Attr("aria-hidden", "true"), g.Text("↗")), Span(g.Text("Share"))}
+	}
 	pid := strconv.FormatInt(id, 10)
 	return Form(Method("POST"), Action(PageSharePath(id)), Class("contents"),
 		Button(Type("submit"), g.Attr("data-page-share", ""), g.Attr("data-page-id", pid), g.Attr("data-share-title", t),
 			g.If(shareURL != "", g.Attr("data-share-url", shareURL)),
 			g.If(reusable, g.Attr("data-share-reusable", "")),
-			g.Attr("aria-label", "Share “"+t+"”"), Class(class),
-			Span(g.Attr("aria-hidden", "true"), g.Text("↗")), Span(g.Text("Share"))))
+			g.Attr("aria-label", "Share “"+t+"”"), g.If(class != "", Class(class)),
+			g.Group(face)))
 }
 
 // pageMenuItem is one item of a page's ⋯ menu: a full-width row, 44px tall.
@@ -329,6 +357,7 @@ func PageCard(v PageCardView, id string) g.Node {
 			Span(Class("shrink-0"), g.Attr("aria-hidden", "true"), g.Text("📄")),
 			Span(g.Attr("data-page-card-title", ""), Class("min-w-0 truncate text-sm font-semibold text-fg"), g.Text(t))),
 		P(g.Attr("data-page-card-note", ""), g.If(live != "", g.Attr("data-note-live", live)), Class("break-words text-xs text-muted"), g.Text(note)),
+		g.If(v.ChatShows != "", P(g.Attr("data-page-card-chat", ""), Class("break-words text-xs text-muted"), g.Text(v.ChatShows))),
 		Div(Class("flex flex-wrap items-center gap-2"),
 			A(Href(PageViewPath(v.ID)), hx("hx-boost", "false"), g.Attr("data-page-open", ""), g.Attr("aria-label", "Open “"+t+"”"),
 				Class(pageButtonQuiet), g.Text("Open")),
@@ -361,8 +390,8 @@ const cgCopyTextJS = `  window.cgCopyText = function (text) {
 
 // PageShareScript is the page Share button's behaviour with what it needs,
 // for a document without appScript: the owner's own view of a page (its
-// shell, internal/pages Shell), whose version popover carries the same
-// PageShareButton — and draws that popover's times in the reader's own zone
+// shell, internal/pages Shell), whose header carries the same button
+// (PageShareIconButton) — and draws its popovers' times in the reader's own zone
 // (plainWhenJS). A toast needs an #action-toasts element on the page.
 func PageShareScript() string { return cgCopyTextJS + pageShareJS + plainWhenJS }
 
@@ -454,8 +483,14 @@ const pageShareJS = `
       }
       return btn._ensure;
     };
+    // copied says so, and what a chat will show of the link (data-share-shows)
+    // where the button's own screen has no line for it.
+    var copiedToast = function (btn) {
+      var shows = btn.getAttribute('data-share-shows');
+      pageToast('Link copied' + (shows ? '. ' + shows : ''));
+    };
     var copyShare = function (btn, url) {
-      return window.cgCopyText(url).then(function () { pageToast('Link copied'); }, function () {
+      return window.cgCopyText(url).then(function () { copiedToast(btn); }, function () {
         btn.setAttribute('data-share-url', url);
         pageToast('Copy this link: ' + url);
       });
@@ -501,7 +536,7 @@ const pageShareJS = `
       }
       var copiedOr = function (url) {
         if (!copied) return copyShare(btn, url);
-        return copied.then(function () { pageToast('Link copied'); }, function () { return copyShare(btn, url); });
+        return copied.then(function () { copiedToast(btn); }, function () { return copyShare(btn, url); });
       };
       got.then(function (url) {
         var data = { title: title, url: url };

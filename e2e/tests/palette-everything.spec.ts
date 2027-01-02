@@ -109,7 +109,7 @@ for (const vp of [
       if (vp.phone) await page.locator('#sidebar-open').click();
       await page.locator('#sidebar-search').click();
       await input(page).pressSequentially('asks');
-      await expect(options(page).first()).toHaveAttribute('data-href', '/attention');
+      await expect(options(page).first()).toHaveAttribute('data-href', '/asks');
       await expect(options(page).first().locator('span').first()).toHaveText('Asks');
     });
 
@@ -120,11 +120,11 @@ for (const vp of [
       const first = options(page).first();
       await expect(first).toHaveAttribute('data-type', 'ask');
       await expect(first).toHaveAttribute('data-ask-id', n);
-      await expect(first).toHaveAttribute('data-href', `/attention/asks/${n}`);
+      await expect(first).toHaveAttribute('data-href', `/asks/asks/${n}`);
       await expect(first.locator('span').first()).toHaveText('Rotate the staging key?');
       await expect(first.locator('[data-palette-kind]')).toHaveText(`Ask #${n} · Open`);
       await input(page).press('Enter');
-      await expect(page).toHaveURL(`${origin}/attention/asks/${n}`);
+      await expect(page).toHaveURL(`${origin}/asks/asks/${n}`);
 
       // "#N" is an id too.
       await page.goBack();
@@ -158,7 +158,7 @@ for (const vp of [
         await expect(options(page).and(page.locator(`[data-href^="/agents/${twin}"]`))).toHaveCount(1);
         await expect(first).toHaveAttribute('aria-selected', 'true');
         await input(page).press('Enter');
-        await expect(page).toHaveURL(`${origin}/attention/asks/${n}`);
+        await expect(page).toHaveURL(`${origin}/asks/asks/${n}`);
       } finally {
         feedFix('clear', '1', twin);
       }

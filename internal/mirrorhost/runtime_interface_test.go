@@ -40,14 +40,15 @@ func TestAHostViewSourceExistsExactlyWhereTheServerSaysAView(t *testing.T) {
 	}
 }
 
-// TestTheHostLocatesClaudeCodeThenOpenCode: the listing's runtimes are the
-// ones that locate panes, Claude Code first, then opencode — and nothing else.
-func TestTheHostLocatesClaudeCodeThenOpenCode(t *testing.T) {
+// TestTheHostLocatesClaudeCodeThenOpenCodeThenCodex: the listing's runtimes
+// are the ones that locate panes, Claude Code first, then opencode, then Codex —
+// and nothing else.
+func TestTheHostLocatesClaudeCodeThenOpenCodeThenCodex(t *testing.T) {
 	var loc []string
 	for _, r := range (Tmux{}).runtimes() {
 		loc = append(loc, r.Name())
 	}
-	if want := []string{mirror.RuntimeClaude, mirror.RuntimeOpenCode}; !slices.Equal(loc, want) {
+	if want := []string{"claude", "opencode", "codex"}; !slices.Equal(loc, want) {
 		t.Fatalf("locating runtimes %q, want %q", loc, want)
 	}
 }
@@ -118,7 +119,7 @@ func TestOpenCodeIsViewedAnsweredAndSentToThroughItsAPIOnly(t *testing.T) {
 		t.Fatal("opencode is not a paste guard")
 	}
 	if rule, ok := g.shape(procInfo{comm: ".opencode-wrapp", argv: []string{"opencode"}}); !ok || !g.owns(rule) ||
-		g.refusal() != ErrOpenCodePane || g.refusalKind() != mirror.PasteRefusalOpenCode {
+		g.terminalTypes() || g.refusal() != ErrOpenCodePane || g.refusalKind() != mirror.PasteRefusalOpenCode {
 		t.Fatalf("opencode's guard: rule %q ok %v", rule, ok)
 	}
 }

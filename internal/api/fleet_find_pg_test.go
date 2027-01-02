@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/notes"
@@ -29,6 +30,8 @@ const (
 	ffBranchSID = "f1d0f1d0-0000-4000-8000-0000000000a3" // origin acme-labs/quill-docs; pushed feat/tern-index-v2 to acme-labs/tern-tools
 	ffTaskSID   = "f1d0f1d0-0000-4000-8000-0000000000a4" // origin acme-labs/orbit-sched; worked the fixture's task
 	ffOldSID    = "f1d0f1d0-0000-4000-8000-0000000000a5" // origin acme-labs/ledger-core, but last active two days ago
+
+	ffCodexSID = "01900000-0000-7000-8000-0000000000f1" // a Codex window; origin acme-labs/kiln-press
 
 	ffPR       = "acme-labs/parcel-ui#812"
 	ffBranch   = "feat/tern-index-v2"
@@ -71,6 +74,9 @@ func (m *ffMirror) Hosts(context.Context) []mirror.HostView {
 			Status: mirror.StatusIdle, StatusSince: 1, Activity: m.at.Add(-w.ago).Unix()})
 		origins[id] = w.origin
 	}
+	raw = append(raw, mirror.Window{Session: "work", ID: "@31", Index: 31, Runtime: "codex", AgentSession: ffCodexSID,
+		Status: mirror.StatusIdle, StatusSince: 1, Activity: m.at.Add(-10 * time.Minute).Unix()})
+	origins["@31"] = "acme-labs/kiln-press"
 	ws := mirror.NormalizeWindows(raw, 0)
 	h := mirror.HostView{Host: "tower", Windows: ws, Online: true, Rendered: true, Interactive: m.interactive,
 		PanePaste: m.interactive, StatusReport: m.statusReport, GitHubRepos: origins}
@@ -106,6 +112,7 @@ func (f *routeFixture) withFleetFindWindows(t *testing.T) (notes.Note, time.Time
 type ffFound struct {
 	Sessions []struct {
 		Subject   string   `json:"subject"`
+		Runtime   string   `json:"runtime"`
 		Host      string   `json:"host"`
 		Where     string   `json:"where"`
 		ActiveAt  string   `json:"active_at"`
@@ -332,5 +339,24 @@ func TestACallInviteByRepoInvitesTheOneMatchingSession(t *testing.T) {
 	}
 	if got := f.routeTargets(t); !reflect.DeepEqual(got, []string{ffRepoSID}) {
 		t.Errorf("routes %v, want one to %s", got, ffRepoSID)
+	}
+}
+
+// TestFleetFindListsACodexSessionAndNothingSendsToIt: a Codex window is found by
+// its checkout's repository, named by its own key and runtime; call_invite,
+// which shares the resolver and would type into the session it finds, still
+// finds none.
+func TestFleetFindListsACodexSessionAndNothingSendsToIt(t *testing.T) {
+	f := newRouteFixture(t)
+	f.withFleetFindWindows(t)
+	got := f.fleetFind(t, map[string]any{"repo": "acme-labs/kiln-press"})
+	if len(got.Sessions) != 1 || got.Sessions[0].Subject != "mirror:codex:"+ffCodexSID || got.Sessions[0].Runtime != "codex" || got.Sessions[0].Host != "tower" {
+		t.Fatalf("fleet_find: %+v", got)
+	}
+	if got := f.fleetFind(t, map[string]any{"pr": ffPR}); len(got.Sessions) != 1 || got.Sessions[0].Runtime != "" {
+		t.Fatalf("control: a Claude Code session: %+v", got)
+	}
+	if rows, refused := f.srv.fleetFind(f.asOwner, agents.Agent{}, fleetFindQuery{Repo: "acme-labs/kiln-press"}, false); refused != "" || len(rows) != 0 {
+		t.Fatalf("call_invite's candidates: %+v %q", rows, refused)
 	}
 }

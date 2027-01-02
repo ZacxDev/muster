@@ -195,7 +195,7 @@ func TestATeamHostOfficerInstanceBindsOnlyOnTheTeamHost(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the team instance's agent row: %v", err)
 	}
-	h, err := st.InsertHostSpawn(asTeam, o.ID, name, "ws")
+	h, err := st.InsertHostSpawn(asTeam, o.ID, name, "ws", "claude")
 	if err != nil {
 		t.Fatal(err)
 	}

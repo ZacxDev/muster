@@ -37,6 +37,7 @@ var sessionReaderNames = map[string]bool{"hasValidSession": true, "passwordSessi
 
 var sessionReaders = map[string]string{
 	"hasValidSession":       "the password-mode reader itself (passwordSession)",
+	"handlePageOwnerLive":   "GET /pages/{id}/live, behind requireSession: it re-reads the same cookie's expiry so an open stream ends with its session; a GET changes nothing",
 	"requireSession":        "the session door: hands on through admit, which runs the central check",
 	"requireGoTrueSession":  "the GoTrue session door: hands on through admit, which runs the central check",
 	"handleLoginPage":       "GET /login: a redirect for a signed-in browser; GET changes nothing",

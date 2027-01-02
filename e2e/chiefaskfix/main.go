@@ -3,7 +3,8 @@
 // once the chief has raised a call invite's approval card (call_invite) and a
 // "Task #N needs you" card (task_route_attention), each call stored with the
 // result naming its ask — and an archived earlier primary that asked a
-// question still open, the chat a fresh primary replaced. The asks are the
+// question still open, the chat a fresh primary replaced — and a live side
+// chat that raised nothing and draws none of them. The asks are the
 // rows those tools write (internal/api call_invite.go raiseCallInviteCard,
 // task_routing.go askOwnerAboutTask, owner_ask.go raiseCard); what the chat
 // draws of them, and the answer, are muster-server's own.
@@ -117,7 +118,9 @@ type seeded struct {
 	Invite  int64 `json:"invite"`
 	Task    int64 `json:"task"`
 	TaskID  int64 `json:"task_id"`
-	Pinned  int64 `json:"pinned"`
+	Old     int64 `json:"old"`     // the earlier primary's chat
+	OldAsk  int64 `json:"old_ask"` // and its open question
+	Side    int64 `json:"side"`
 }
 
 func seed(ctx context.Context, pool *pgxpool.Pool, st *agents.PGStore, chief agents.Agent, owner int64) error {
@@ -141,12 +144,27 @@ func seed(ctx context.Context, pool *pgxpool.Pool, st *agents.PGStore, chief age
 	}
 	var out seeded
 	out.Primary = primary.ID
-	pinned, err := att.Create(ctx, attention.New{Asker: asker, Question: "Keep the night build on?", Options: []string{"Keep it", "Turn it off"},
+	// A live side chat that raised nothing, so draws no ask.
+	side, err := st.CreateSession(ctx, chief.ID, chief.Name)
+	if err != nil {
+		return err
+	}
+	out.Side = side.ID
+	for _, m := range []agents.ChatMessage{
+		{Role: "user", Content: "When does the ferry leave?"},
+		{Role: "assistant", Content: "The ferry leaves on the hour."},
+	} {
+		m.AgentID, m.SessionID = chief.ID, side.ID
+		if _, err := st.AddChatMessage(ctx, m); err != nil {
+			return fmt.Errorf("side row: %w", err)
+		}
+	}
+	oldAsk, err := att.Create(ctx, attention.New{Asker: asker, Question: "Keep the night build on?", Options: []string{"Keep it", "Turn it off"},
 		OwnerCard: true, AskedSession: old.SessionKey})
 	if err != nil {
-		return fmt.Errorf("pinned: %w", err)
+		return fmt.Errorf("the earlier primary's ask: %w", err)
 	}
-	out.Pinned = pinned.ID
+	out.Old, out.OldAsk = old.ID, oldAsk.ID
 	// The call invite's approval card (raiseCallInviteCard's row).
 	inv, err := att.Create(ctx, attention.New{Asker: asker,
 		Question: "Not confirmed as asked by you: your chief wants to pull one of your sessions into the HQ call. Invite it?",

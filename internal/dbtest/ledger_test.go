@@ -137,6 +137,11 @@ var pgBackedPackages = []string{
 	// principal sees nothing" are claims about the store's check and row-level
 	// security.
 	"internal/branding",
+	// The error log (error_events, 0258): "a secret never reaches the
+	// table", "repeats count into one row", "the table is bounded" and "a
+	// user's principal sees nothing" are claims about what reaches Postgres
+	// and row-level security.
+	"internal/errlog",
 	// The account failover's event store (cc_account_failovers, 0066).
 	"internal/ccfailover",
 	"internal/ccpool",
@@ -148,6 +153,7 @@ var pgBackedPackages = []string{
 	// alone" is a claim about row-level security.
 	"internal/chiefpref",
 	"internal/chiefusage",
+	"internal/codexspend",
 	// Added by the connector store. "The stored row never contains the plaintext"
 	// and "the wrong key fails closed" are claims about what reaches Postgres, and
 	// the proxy's grant checks are SQL (the partial unique index) — only a real database can falsify either.
@@ -198,6 +204,7 @@ var pgBackedPackages = []string{
 	// invisible" are claims about a compare-and-set, a partial unique index
 	// and row-level security.
 	"internal/hostjobs",
+	"internal/lander",
 	"internal/jobs",
 	"internal/pins",
 	// The send queue (migration 0019). "Another user cannot see, queue into or
@@ -267,10 +274,18 @@ var pgBackedPackages = []string{
 	// Accounts PR 4: the account store. Its claim redemption's single-use
 	// guarantee IS a Postgres row lock, which no fake can stand in for.
 	"internal/users",
+	// A waiting window's Done on the Asks page (migration 0243): "it outlives
+	// its store" and "one owner's Done is not another's" are claims about a
+	// table and row-level security.
+	"internal/waitdone",
 	// The usage ping's install id (migration 0200): "one database keeps one
 	// id across restarts" and "a user's principal reads nothing" are claims
 	// about an ON CONFLICT insert and row-level security.
 	"internal/usageping",
+	// The one-update-at-a-time lock (internal/updatelock): "two admins'
+	// starts take one lock" and "a run ends once" are claims about an
+	// advisory transaction lock and audit_log rows under row-level security.
+	"internal/updatelock",
 	// The usage ping's collector: "one row per install per day", "no column
 	// for the request" and the stats' numbers are claims about an upsert,
 	// a table's columns and SQL aggregation.

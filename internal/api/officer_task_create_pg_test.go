@@ -41,13 +41,19 @@ func officerTaskWorld(t *testing.T, onHost bool) *outboundWorld {
 // outbound_drafts when grant is set.
 func officerTaskWorldWith(t *testing.T, grant, onHost bool) *outboundWorld {
 	t.Helper()
+	return officerTaskWorldOf(t, grant, outboundFixture{notes: true, onHost: onHost})
+}
+
+// officerTaskWorldOf is officerTaskWorldWith over the fixture fx.
+func officerTaskWorldOf(t *testing.T, grant bool, fx outboundFixture) *outboundWorld {
+	t.Helper()
 	dsn := dbtest.DSN(t)
 	wipe := func() {
 		dbtest.OwnerExec(t, dsn, `DELETE FROM notes WHERE created_by LIKE 'officer:%' OR title LIKE 'officer-task-fixture%'`)
 		dbtest.OwnerExec(t, dsn, `DELETE FROM audit_log WHERE action = 'officer.task.filed'`)
 	}
 	// After the world: its fixture is what migrates a fresh database.
-	w := newOutboundWorldWith(t, grant, outboundFixture{notes: true, onHost: onHost})
+	w := newOutboundWorldWith(t, grant, fx)
 	wipe()
 	t.Cleanup(wipe)
 	return w
@@ -476,8 +482,8 @@ func TestABuiltinOfficersSessionPreAllowsItsTaskTools(t *testing.T) {
 		t.Fatal("no session for the officer's instance")
 	}
 	want := "officer_brief,officer_items,officer_claim,officer_heartbeat,officer_complete,officer_release,officer_ask_person," +
-		"officer_post_draft,officer_content_due,officer_post_readback,officer_contact_get,officer_contacts_list,officer_contact_note,officer_engagement_by_post," +
-		"officer_my_state,officer_confirm_card,officer_refusal_refile,officer_refusal_drop,officer_task_create,officer_task_handoff," +
+		"officer_post_draft,officer_content_due,officer_post_readback,officer_post_metrics,officer_scoreboard,officer_contact_get,officer_contacts_list,officer_contact_note,officer_engagement_by_post," +
+		"officer_my_state,officer_confirm_card,officer_refusal_refile,officer_refusal_drop,officer_task_create,officer_task_handoff,officer_propose_instructions," +
 		"tasks_list,task_get,task_comment,connectors_list,connector_request,connector_status"
 	if got := strings.Join(sess.AllowMCPTools, ","); got != want {
 		t.Fatalf("the session pre-allows\n%s\nwant\n%s", got, want)

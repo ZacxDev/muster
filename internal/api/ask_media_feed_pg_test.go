@@ -43,11 +43,11 @@ func TestAFeedCardAndTheAskPageShowTheWhyAThumbnailAndAChipOnce(t *testing.T) {
 		}
 	}
 	// The Open feed: the ask's own card.
-	feed := w.do(w.h, http.MethodGet, "/attention", "", cred{sessionUser: w.a.uid}).Body.String()
+	feed := w.do(w.h, http.MethodGet, "/asks", "", cred{sessionUser: w.a.uid}).Body.String()
 	key := `id="ask-` + strconv.FormatInt(id, 10) + `"`
 	i := strings.Index(feed, key)
 	if i < 0 {
-		t.Fatalf("no feed card %s on /attention", key)
+		t.Fatalf("no feed card %s on /asks", key)
 	}
 	card := feed[i:]
 	if k := strings.Index(card[1:], `<li id="`); k >= 0 { // up to the next card

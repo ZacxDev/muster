@@ -11,6 +11,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/ZacxDev/muster/internal/mirror"
 )
 
 // ---------------------------------------------------------------------------
@@ -47,8 +49,13 @@ type HostSpawn struct {
 	// Officer is the officer id, Instance the instance agent name
 	// (InstanceName) the spawn is for, Host the mirror host it was sent to.
 	Officer, Instance, Host string
+	// Runtime is what the spawn was started as (mirror.SpawnRuntime…, migration
+	// 0268).
+	Runtime string
 	// Window and AgentSession are what the host's reply named: the tmux window
-	// id and the Claude session id it chose. "" until the reply.
+	// id and the conversation's session key (mirror.SpawnSessionKey: for Claude
+	// Code its session id). "" until the reply; AgentSession also while a runtime
+	// that names its conversation late has not.
 	Window, AgentSession string
 	// Refusal is the host's refusal ("code: detail"), "" for none.
 	Refusal   string
@@ -106,7 +113,7 @@ var ErrHostSpawnNotFound = errors.New("officers: no such host spawn")
 // HostSpawnLender's, is the one read that includes them).
 type HostSpawnStore interface {
 	// InsertHostSpawn records a spawn about to be sent and returns its row.
-	InsertHostSpawn(ctx context.Context, officer, instance, host string) (HostSpawn, error)
+	InsertHostSpawn(ctx context.Context, officer, instance, host, runtime string) (HostSpawn, error)
 	// RecordHostSpawnWindow records the host's reply on row id of host,
 	// reporting whether it wrote (false: a window or refusal is already
 	// recorded, or the row is not host's).
@@ -114,17 +121,18 @@ type HostSpawnStore interface {
 	// RecordHostSpawnRefusal records the host's refusal on row id of host,
 	// under the same rule.
 	RecordHostSpawnRefusal(ctx context.Context, id int64, host, refusal string) (bool, error)
-	// RecordHostSpawnSession re-records the Claude session of row id, ONLY on
-	// its host and its recorded window (never a first record, never another
-	// window): the recorded window now runs another conversation (a /clear in
-	// it), and the instance is that window's.
+	// RecordHostSpawnSession re-records the conversation of row id, ONLY on
+	// its host and its recorded window (never another window): the recorded
+	// window now runs another conversation (a /clear in it), and the instance is
+	// that window's. A first record only for a row that is not Claude Code's,
+	// whose window can be recorded before its conversation is.
 	RecordHostSpawnSession(ctx context.Context, id int64, host, window, session string) (bool, error)
 	// LatestHostSpawns is officer's newest row per instance name.
 	LatestHostSpawns(ctx context.Context, officer string) (map[string]HostSpawn, error)
 	// HostSpawnByID is row id.
 	HostSpawnByID(ctx context.Context, id int64) (HostSpawn, error)
-	// HostSpawnForSession is the newest row of host whose recorded Claude
-	// session is session: how a mirrored caller is found (never by its
+	// HostSpawnForSession is the newest row of host whose recorded session
+	// key is session: how a mirrored caller is found (never by its
 	// window's tag, which anything in the window can set).
 	HostSpawnForSession(ctx context.Context, host, session string) (HostSpawn, error)
 	// HostSpawnIDs is which of ids are host spawns of the principal's on host.
@@ -167,12 +175,12 @@ type PGHostSpawnStore struct{ pool *pgxpool.Pool }
 func NewPGHostSpawnStore(pool *pgxpool.Pool) *PGHostSpawnStore { return &PGHostSpawnStore{pool: pool} }
 
 const hostSpawnCols = `id, officer, instance, host, tmux_window, agent_session, refusal, created_at, owner_id, coalesce(shared_team_id, 0), missing_listings,
-	claimed_at, coalesce(unclaimed_notice_id, 0), unclaimed_notice_settled`
+	claimed_at, coalesce(unclaimed_notice_id, 0), unclaimed_notice_settled, runtime`
 
 func scanHostSpawn(row pgx.Row) (HostSpawn, error) {
 	var h HostSpawn
 	err := row.Scan(&h.ID, &h.Officer, &h.Instance, &h.Host, &h.Window, &h.AgentSession, &h.Refusal, &h.CreatedAt, &h.OwnerID, &h.SharedTeam, &h.MissingListings,
-		&h.ClaimedAt, &h.UnclaimedNotice, &h.NoticeSettled)
+		&h.ClaimedAt, &h.UnclaimedNotice, &h.NoticeSettled, &h.Runtime)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return HostSpawn{}, ErrHostSpawnNotFound
 	}
@@ -180,9 +188,9 @@ func scanHostSpawn(row pgx.Row) (HostSpawn, error) {
 }
 
 // InsertHostSpawn implements HostSpawnStore.
-func (s *PGHostSpawnStore) InsertHostSpawn(ctx context.Context, officer, instance, host string) (HostSpawn, error) {
-	return scanHostSpawn(s.pool.QueryRow(ctx, `INSERT INTO officer_host_spawns (officer, instance, host) VALUES ($1, $2, $3)
-		RETURNING `+hostSpawnCols, officer, instance, host))
+func (s *PGHostSpawnStore) InsertHostSpawn(ctx context.Context, officer, instance, host, runtime string) (HostSpawn, error) {
+	return scanHostSpawn(s.pool.QueryRow(ctx, `INSERT INTO officer_host_spawns (officer, instance, host, runtime) VALUES ($1, $2, $3, $4)
+		RETURNING `+hostSpawnCols, officer, instance, host, runtime))
 }
 
 // RecordHostSpawnWindow implements HostSpawnStore.
@@ -205,7 +213,7 @@ func (s *PGHostSpawnStore) RecordHostSpawnRefusal(ctx context.Context, id int64,
 // RecordHostSpawnSession implements HostSpawnStore.
 func (s *PGHostSpawnStore) RecordHostSpawnSession(ctx context.Context, id int64, host, window, session string) (bool, error) {
 	tag, err := s.pool.Exec(ctx, `UPDATE officer_host_spawns SET agent_session = $4
-		WHERE id = $1 AND host = $2 AND tmux_window = $3 AND tmux_window <> '' AND agent_session <> '' AND agent_session <> $4`, id, host, window, session)
+		WHERE id = $1 AND host = $2 AND tmux_window = $3 AND tmux_window <> '' AND (agent_session <> '' OR runtime <> 'claude') AND agent_session <> $4`, id, host, window, session)
 	return tag.RowsAffected() == 1, err
 }
 
@@ -472,10 +480,10 @@ func (m *MemHostSpawnStore) now() time.Time {
 }
 
 // InsertHostSpawn implements HostSpawnStore.
-func (m *MemHostSpawnStore) InsertHostSpawn(_ context.Context, officer, instance, host string) (HostSpawn, error) {
+func (m *MemHostSpawnStore) InsertHostSpawn(_ context.Context, officer, instance, host, runtime string) (HostSpawn, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	h := HostSpawn{ID: m.NextID, Officer: officer, Instance: instance, Host: host, CreatedAt: m.now()}
+	h := HostSpawn{ID: m.NextID, Officer: officer, Instance: instance, Host: host, Runtime: runtime, CreatedAt: m.now()}
 	m.NextID++
 	m.rows = append(m.rows, h)
 	return h, nil
@@ -510,7 +518,7 @@ func (m *MemHostSpawnStore) RecordHostSpawnSession(_ context.Context, id int64, 
 	defer m.mu.Unlock()
 	for i := range m.rows {
 		r := &m.rows[i]
-		if r.ID == id && r.Host == host && r.Window == window && window != "" && r.AgentSession != "" && r.AgentSession != session {
+		if r.ID == id && r.Host == host && r.Window == window && window != "" && (r.AgentSession != "" || r.Runtime != mirror.SpawnRuntimeClaude) && r.AgentSession != session {
 			r.AgentSession = session
 			return true, nil
 		}

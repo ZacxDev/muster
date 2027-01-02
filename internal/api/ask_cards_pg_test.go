@@ -77,7 +77,7 @@ func TestADispatchedAgentsAskIsInItsChatWhereItWasAsked(t *testing.T) {
 	for _, want := range []string{
 		`data-ask-card="open" data-ask-card-id="` + sid + `"`, `>` + tInlineQuestion + `</a>`,
 		`name="option" value="` + tInlineShip + `"`, `name="option" value="` + tInlineHold + `"`, `name="answer"`,
-		`<form id="akf-` + sid + `" method="post" action="/attention/asks/` + sid + `/answer"`,
+		`<form id="akf-` + sid + `" method="post" action="/asks/asks/` + sid + `/answer"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the chat's card lacks %s", want)
@@ -116,7 +116,7 @@ func TestTheChiefsOwnAskIsInItsChat(t *testing.T) {
 				t.Fatal(err)
 			}
 			sid := strconv.FormatInt(id, 10)
-			if !strings.Contains(string(body), `data-ask-card="open" data-ask-card-id="`+sid+`"`) || !strings.Contains(string(body), `action="/attention/asks/`+sid+`/answer"`) {
+			if !strings.Contains(string(body), `data-ask-card="open" data-ask-card-id="`+sid+`"`) || !strings.Contains(string(body), `action="/asks/asks/`+sid+`/answer"`) {
 				t.Errorf("the chief's chat has no answerable card for its ask %s:\n%s", sid, body)
 			}
 			// The operator reads none of it: not their chat, not their ask.
@@ -148,8 +148,8 @@ func TestAnInlineAnswerIsTheAskPagesAnswer(t *testing.T) {
 	text, id := f.askToolText(t, f.opTok)
 	addRows(t, f.pool, 1, f.op, askChatRowsFor(text)...)
 	sid := strconv.FormatInt(id, 10)
-	page := f.page(t, "/attention/asks/"+sid)
-	m := regexp.MustCompile(`<form[^>]* method="POST" action="(/attention/asks/` + sid + `/answer)"`).FindStringSubmatch(page)
+	page := f.page(t, "/asks/asks/"+sid)
+	m := regexp.MustCompile(`<form[^>]* method="POST" action="(/asks/asks/` + sid + `/answer)"`).FindStringSubmatch(page)
 	if m == nil {
 		t.Fatalf("the ask page has no answer form")
 	}
@@ -189,11 +189,11 @@ func TestAnInlineAnswerIsTheAskPagesAnswer(t *testing.T) {
 	live := f.page(t, ui.AskCardsPath+"?id="+sid)
 	for name, b := range map[string]string{"the chat": log, "the live read": live} {
 		if !strings.Contains(b, `data-ask-card="answered" data-ask-card-id="`+sid+`"`) || !strings.Contains(b, ">You answered · <time") ||
-			!strings.Contains(b, ">"+tInlineShip+"</span>") || strings.Contains(b, `action="/attention/asks/`+sid+`/answer"`) {
+			!strings.Contains(b, ">"+tInlineShip+"</span>") || strings.Contains(b, `action="/asks/asks/`+sid+`/answer"`) {
 			t.Errorf("%s does not read answered:\n%s", name, b)
 		}
 	}
-	if done := f.page(t, "/attention?tab=done"); !strings.Contains(done, tInlineQuestion) {
+	if done := f.page(t, "/asks/history?tab=done"); !strings.Contains(done, tInlineQuestion) {
 		t.Errorf("the Asks queue's Done tab does not list the ask answered in the chat")
 	}
 }
@@ -218,11 +218,11 @@ func TestAnAnswerInTheQueueFlipsTheChatCard(t *testing.T) {
 	if live := f.page(t, ui.AskCardsPath+"?id="+sid+"&id="+oid); strings.Count(live, `data-ask-card="open"`) != 2 {
 		t.Fatalf("before: %s", live)
 	}
-	if w := f.call(t, http.MethodPost, "/attention/asks/"+sid+"/answer", strings.NewReader("option="+url.QueryEscape(tInlineHold)),
+	if w := f.call(t, http.MethodPost, "/asks/asks/"+sid+"/answer", strings.NewReader("option="+url.QueryEscape(tInlineHold)),
 		merge(f.operator(), map[string]string{"Content-Type": "application/x-www-form-urlencoded"})); w.Code != http.StatusSeeOther {
 		t.Fatalf("the queue's answer: %d", w.Code)
 	}
-	if w := f.call(t, http.MethodPost, "/attention/asks/"+oid+"/cancel", strings.NewReader(""),
+	if w := f.call(t, http.MethodPost, "/asks/asks/"+oid+"/cancel", strings.NewReader(""),
 		merge(f.operator(), map[string]string{"Content-Type": "application/x-www-form-urlencoded"})); w.Code != http.StatusSeeOther {
 		t.Fatalf("the queue's dismissal: %d", w.Code)
 	}
@@ -280,7 +280,7 @@ func TestAMirroredSessionsAskIsInItsRenderedView(t *testing.T) {
 		case strings.Contains(h, "Before I change the retry"):
 			seq = append(seq, "before")
 		case id == "ask-card-"+strconv.FormatInt(mine.ID, 10):
-			if !strings.Contains(h, `data-ask-card="open"`) || !strings.Contains(h, `name="answer"`) || !strings.Contains(h, `action="/attention/asks/`+strconv.FormatInt(mine.ID, 10)+`/answer"`) {
+			if !strings.Contains(h, `data-ask-card="open"`) || !strings.Contains(h, `name="answer"`) || !strings.Contains(h, `action="/asks/asks/`+strconv.FormatInt(mine.ID, 10)+`/answer"`) {
 				t.Errorf("the card op is not whole and answerable: %s", h)
 			}
 			seq = append(seq, "card")

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/ZacxDev/muster/internal/attention"
+	"github.com/ZacxDev/muster/internal/mirror"
 )
 
 // TestADeliveredAnswerStaysInsideItsFence: an answer (and a question) carrying
@@ -59,12 +60,17 @@ func TestADeliveredAnswerStaysInsideItsFence(t *testing.T) {
 // "next" line differs by who asked, because only a dispatched agent's answer is
 // pushed; and the two instruction paragraphs say the same.
 func TestTheAskToolTellsAnAgentItNeedNotWaitAndAMirroredSessionThatItMust(t *testing.T) {
-	agent := askNext(toolCaller{asker: attention.Asker{AgentID: 7}}, 3)
+	agent := askNext(toolCaller{asker: attention.Asker{AgentID: 7}}, attention.Ask{ID: 3})
 	if !strings.Contains(agent, "delivered to you as a new message in your default session; you do not need to wait") ||
 		!strings.Contains(agent, "attention_wait{id: 3}") {
 		t.Errorf("an agent's next: %q", agent)
 	}
-	mirror := askNext(toolCaller{asker: attention.Asker{MirrorHost: "h", MirrorSession: "s"}}, 3)
+	// The chief's question asked in a chat turn: its answer comes back there.
+	chat := askNext(toolCaller{asker: attention.Asker{AgentID: 7}}, attention.Ask{ID: 3, AskedSession: "agent:chief:webchat:1"})
+	if !strings.Contains(chat, "delivered to you as a new message in this chat; you do not need to wait") {
+		t.Errorf("a chat's ask's next: %q", chat)
+	}
+	mirror := askNext(toolCaller{asker: attention.Asker{MirrorHost: "h", MirrorSession: "s"}}, attention.Ask{ID: 3})
 	if mirror != "Call attention_wait{id: 3} now, and again while it answers pending." {
 		t.Errorf("a mirrored session's next: %q", mirror)
 	}
@@ -101,6 +107,13 @@ const (
 	// wantMirrorOpenCodeAttentionFiles is opencode's while uploads are on.
 	wantMirrorOpenCodeAttentionFiles = wantMirrorOpenCodeAttention + ` ` +
 		`To show files (a screenshot, a log), pass attachments: [paths in your working directory].`
+	wantMirrorCodexAttention = `If work remains that you are authorized to do, keep going. ` +
+		`If a decision is your owner's — a choice, an approval, a missing fact — call attention_ask{question, options?}: ` +
+		`it reaches your owner in muster's Attention view and on their phone. ` +
+		`Then call attention_wait{id} (repeat it while it answers "pending") until it returns the answer, then continue. ` +
+		`A question your own tools put in the terminal does not reach them there. ` +
+		`Never end your turn on an offer, a menu of next steps, or a question typed into the chat. ` +
+		`When you call attention_ask: Give context{one short line: why you are asking now and what the answer unblocks} with the question.`
 )
 
 // normInstruction collapses every whitespace run to one space, so a pin
@@ -111,13 +124,15 @@ func normInstruction(s string) string { return strings.Join(strings.Fields(s), "
 // runtime's paragraph whole.
 func TestAMirroredSessionIsToldToKeepGoingAndAskWithItsOwnQuestionTool(t *testing.T) {
 	for _, c := range []struct {
-		name     string
-		openCode bool
-		files    bool
-		want     string
-	}{{"claude code", false, false, wantMirrorClaudeCodeAttention}, {"claude code, uploads on", false, true, wantMirrorClaudeCodeAttentionFiles},
-		{"opencode", true, false, wantMirrorOpenCodeAttention}, {"opencode, uploads on", true, true, wantMirrorOpenCodeAttentionFiles}} {
-		if got := normInstruction(mirrorAttentionInstructionFor(c.openCode, c.files)); got != normInstruction(c.want) {
+		name    string
+		runtime string
+		files   bool
+		want    string
+	}{{"claude code", "claude", false, wantMirrorClaudeCodeAttention}, {"claude code, uploads on", "claude", true, wantMirrorClaudeCodeAttentionFiles},
+		{"opencode", "opencode", false, wantMirrorOpenCodeAttention}, {"opencode, uploads on", "opencode", true, wantMirrorOpenCodeAttentionFiles},
+		{"Codex", "codex", false, wantMirrorCodexAttention}} {
+		rt, _ := mirror.LookupRuntime(c.runtime)
+		if got := normInstruction(mirrorAttentionInstructionFor(rt, c.files)); got != normInstruction(c.want) {
 			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)
 		}
 	}

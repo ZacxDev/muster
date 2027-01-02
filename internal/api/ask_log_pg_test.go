@@ -170,7 +170,7 @@ func TestAnAttentionAskIsLoggedWhenRaisedAndWhenAnswered(t *testing.T) {
 		t.Fatalf("the raised ask's row: %+v", a)
 	}
 	rd, hdr := form(url.Values{"option": {"ship it"}, "answer": {""}})
-	if w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(id, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
+	if w := f.call(t, http.MethodPost, "/asks/asks/"+strconv.FormatInt(id, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
 		t.Fatalf("answer: %d %s", w.Code, w.Body)
 	}
 	a = one(t, asksOf(t, f.srv, 1), asklog.KindAttention)
@@ -242,7 +242,7 @@ func TestAnAttentionAskWithTheLogDownStillWorksAndCountsTheFailure(t *testing.T)
 	e0 := captureErrors(asklog.KindAttention, asklog.StageWrite)
 	id := f.ask(t, f.opTok, "Rotate the staging key?", "yes", "no")
 	rd, hdr := form(url.Values{"option": {"no"}, "answer": {""}})
-	if w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(id, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
+	if w := f.call(t, http.MethodPost, "/asks/asks/"+strconv.FormatInt(id, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
 		t.Fatalf("answer with the log down: %d %s", w.Code, w.Body)
 	}
 	flushAsks(t, f.srv)
@@ -440,6 +440,39 @@ func TestAnOpenCodeAskIsLoggedWhenItArrivesAndWhenAnswered(t *testing.T) {
 	}
 }
 
+// TestACodexAskIsLoggedAsCodexsAndAnsweredFromItsCard: an approval answered in the
+// view (where opencode's log records only the Asks page's answers) is answered, by the
+// owner; the question that follows it, answered in the terminal, moved on.
+func TestACodexAskIsLoggedAsCodexsAndAnsweredFromItsCard(t *testing.T) {
+	m, s, ts := cxAskServer(t, nil, nil)
+	s.UseExtensions(Extensions{Mirror: m, Notes: stubNotesStore{}, Agents: mirrorAgents{}, SessionLiveness: stubLiveness{}, Provisioner: newFakeTerminal(),
+		Attention: emptyAttention{}, AskLog: &AskLog{Store: asklog.NewPG(askLogPool(t))}})
+	m.windows[0].Pending, m.custom = cxApprovalAsk(mirror.CodexApproval{Command: "npm publish", Reason: "to release", Dir: "/srv/x"})
+	s.AskLogMirrorChanged(1)
+	if resp, body := answerReq(t, s, ts, answerForm(cxAskApproval, "a0", "0"), "", ""); resp.StatusCode != http.StatusOK {
+		t.Fatalf("answer = %d:\n%s", resp.StatusCode, body)
+	}
+	set := func(status string, p *mirror.Pending) {
+		m.fakeMirror.mu.Lock()
+		m.windows[0].Status, m.windows[0].Pending = status, p
+		m.fakeMirror.mu.Unlock()
+		s.AskLogMirrorChanged(1)
+	}
+	set("waiting", &mirror.Pending{Kind: "question", Tool: "question", Summary: "Which?", PromptID: cxAskQuestion, Choices: "answer", Options: "red\nblue"})
+	set("busy", nil)
+	rows := asksOf(t, s, 1)
+	if len(rows) != 2 {
+		t.Fatalf("%d rows: %+v", len(rows), rows)
+	}
+	p, q := one(t, rows, "codex_permission"), one(t, rows, "codex_question")
+	if p.Runtime != "codex" || p.ClaudeSession != "codex:"+cxAskThread || p.SourceRef != cxAskApproval || p.Outcome != "answered" || p.AnsweredBy != "owner" || p.Answer != "Allow once" {
+		t.Errorf("the approval: %+v", p)
+	}
+	if q.Runtime != "codex" || q.Question != "Which?" || string(q.Options) != `["red", "blue"]` || q.Outcome != "moved_on" {
+		t.Errorf("the question: %+v", q)
+	}
+}
+
 // TestAnOpenCodeAnswerWithTheLogDownStillRelaysAndCountsTheFailure.
 func TestAnOpenCodeAnswerWithTheLogDownStillRelaysAndCountsTheFailure(t *testing.T) {
 	m, s, ts := askLogOpenCodeServer(t, downStore(t))
@@ -474,12 +507,13 @@ type plainFixture struct {
 	msgs []chiefnudge.Msg
 	err  error
 	cwd  string
+	key  string // the session the window shows
 }
 
 func newPlainFixture(t *testing.T, store func(*pgxpool.Pool) asklog.Store, more ...func(*Extensions, *pgxpool.Pool)) *plainFixture {
 	t.Helper()
 	pool := askLogPool(t)
-	f := &plainFixture{pool: pool, cwd: "/work/widgets",
+	f := &plainFixture{pool: pool, cwd: "/work/widgets", key: focusSID,
 		m: &fakeMirror{online: true, interactive: true, statusReport: true, v2: &fakeMirrorV2{},
 			windows: []mirror.Window{{Session: "main", ID: "@1", Index: 1, Active: true, Claude: true, ClaudeSession: focusSID,
 				Status: mirror.StatusBusy, StatusSince: 1}}}}
@@ -491,7 +525,7 @@ func newPlainFixture(t *testing.T, store func(*pgxpool.Pool) asklog.Store, more 
 	}
 	f.s.UseExtensions(ext)
 	f.s.askLog.readHook = func(ctx context.Context, c chiefnudge.Session) (askRead, error) {
-		if c.Host != "ws" || c.Key != focusSID || c.TmuxSession != "main" || c.Window != "@1" {
+		if c.Host != "ws" || c.Key != f.key || c.TmuxSession != "main" || c.Window != "@1" {
 			t.Errorf("the capture read %+v, not the window's transcript", c)
 		}
 		f.m.mu.Lock()
@@ -602,6 +636,50 @@ func TestAPlainTextQuestionIsLoggedAtTurnEndAndItsReplyLinked(t *testing.T) {
 	f2.s.AskLogMirrorChanged(1)
 	if rows := asksOf(t, f2.s, 1); len(rows) != 0 {
 		t.Fatalf("a window first seen idle was captured: %+v", rows)
+	}
+}
+
+// TestAPlainTextQuestionOfAnotherRuntimeIsLoggedAsIts: an opencode window's turn and a
+// Codex one's that end on a question in prose are rows under their own runtime and
+// session key, answered by the next message; the next conversation in the window ends an
+// open one, and a window that names no conversation writes nothing.
+func TestAPlainTextQuestionOfAnotherRuntimeIsLoggedAsIts(t *testing.T) {
+	for _, c := range []struct{ runtime, session, key string }{
+		{"opencode", "ses_0fixture1a2b", "opencode:ses_0fixture1a2b"},
+		{"codex", codexThread, "codex:" + codexThread},
+	} {
+		f := newPlainFixture(t, pgAskStore)
+		show := func(session, status string) {
+			f.m.mu.Lock()
+			f.m.windows = []mirror.Window{{Session: "main", ID: "@1", Index: 1, Active: true, Runtime: c.runtime, AgentSession: session, Status: status, StatusSince: 1}}
+			f.m.mu.Unlock()
+			f.s.AskLogMirrorChanged(1)
+			flushAsks(t, f.s)
+		}
+		f.key = c.key
+		show(c.session, mirror.StatusBusy)
+		f.say("assistant", "All green.\n\nShall I merge #12?", time.Time{})
+		f.status(t, mirror.StatusIdle, 2)
+		a := one(t, asksOf(t, f.s, 1), asklog.KindPlainText)
+		if a.Runtime != c.runtime || a.ClaudeSession != c.key || a.Question != "All green.\n\nShall I merge #12?" || a.Outcome != "" {
+			t.Fatalf("%s: the question's row: %+v", c.runtime, a)
+		}
+		f.say("user", "yes", time.Now().Add(time.Minute))
+		f.status(t, mirror.StatusBusy, 3)
+		if a = one(t, asksOf(t, f.s, 1), asklog.KindPlainText); a.Outcome != asklog.OutcomeAnswered || a.Answer != "yes" {
+			t.Fatalf("%s: the answered question: %+v", c.runtime, a)
+		}
+		f.say("assistant", "Should I tag it too?", time.Time{})
+		f.status(t, mirror.StatusIdle, 4)
+		show("another1", mirror.StatusBusy)
+		if rows := asksOf(t, f.s, 1); len(rows) != 2 || rows[1].Outcome != asklog.OutcomeGone {
+			t.Fatalf("%s: after another conversation took the window: %+v", c.runtime, rows)
+		}
+		show("", mirror.StatusBusy)
+		show("", mirror.StatusIdle)
+		if rows := asksOf(t, f.s, 1); len(rows) != 2 {
+			t.Fatalf("%s: a window with no conversation wrote a row: %+v", c.runtime, rows)
+		}
 	}
 }
 

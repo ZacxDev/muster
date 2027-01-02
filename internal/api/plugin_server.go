@@ -104,6 +104,8 @@ var serverPluginRoutes = map[string]serverRoute{
 	"POST /plugin/v1/drafts/{id}/result":                        {},
 	"POST /plugin/v1/readbacks/claim":                           {},
 	"POST /plugin/v1/readbacks/{id}/answer":                     {},
+	"POST /plugin/v1/post-metrics/claim":                        {},
+	"POST /plugin/v1/post-metrics/{id}/answer":                  {},
 	"POST /plugin/v1/messages":                                  {},
 	"POST /plugin/v1/messages/{id}/owner-answered":              {},
 	"POST /plugin/v1/task-writes/claim":                         {},

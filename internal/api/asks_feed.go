@@ -14,34 +14,16 @@ import (
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
-// THE ASKS CARD FEED (operator decision "Vertical card feed"; the component's
-// anatomy and motion are internal/ui/asks_card.go's, its documentation
-// docs/attention.md "The card feed"). Every item the Asks page lists is one
-// card in a vertically scrolling feed per tab:
-//
-//	Open      questions, then notices, then waiting sessions (and session
-//	          state's stalled rows), then tasks to route — askGroups' order,
-//	          each card carrying its old group's name as a kind badge;
-//	Done      everything closed, newest first, paged (asks_done.go) — the
-//	          tab that was "Answered";
-//	Drafts    the reply drafts (plugins on), with its own Awaiting decision /
-//	          Archived views;
-//	Nudges    the chief's nudge decisions (the feature on);
-//	Log       the ask log.
-//
-// 🔴 EVERY OLD ?tab= STILL OPENS WHERE IT DID (asksTab): "ask" — the Open
-// tab's old name — and anything unknown open the Open tab; "answered" — the
-// Done tab's old name — opens Done; "drafts" the
-// Drafts tab on Awaiting decision; "archived" the Drafts tab on its Archived
-// view (the view a decided draft lands on: draftDecidedLink); "nudges" and
-// "log" their tabs. A tab that is not drawn (Drafts with plugins off, Nudges
-// with the feature off) falls back to Open. The fragment (#draft-<id>,
-// #ask-<id>, #answered-<id>) is followed by the page's script to whichever
-// panel holds it (asksPageScript reveal).
-
-// asksTabOpen is the Open tab: what is waiting on the owner now. (The Done
-// tab's names are asks_done.go's.)
-const asksTabOpen = "open"
+// THE ASKS CARD FEED (operator decisions "Vertical card feed" and "one
+// feed"; the component's anatomy and motion are internal/ui/asks_card.go's,
+// its documentation docs/attention.md "The card feed"). Every item waiting on
+// the owner is one card of ONE feed, an auto-fill grid of cards
+// (ui.AsksFeedGridClass): questions, then notices, then waiting sessions (and
+// session state's stalled rows), then tasks to route — askGroups' order, each
+// card carrying its old group's name as a kind badge — and the reply drafts
+// awaiting a decision (asks_drafts.go), cards of the same grid. What is no
+// longer waiting is the History page's (asks_history.go): Done, the decided
+// drafts, Nudges, the Log. Every old ?tab= still lands (asksTabDestination).
 
 // asksCardID is the id of a card's more region.
 func asksCardMoreID(key string) string { return key + "-more" }
@@ -77,11 +59,14 @@ func askFeedBadge(it attentionItem) (kind, label string) {
 func asksCardContextInner(it attentionItem, now time.Time) string {
 	var inner string
 	switch w := askCardWhy(it); {
+	case askWhyNowHTML(it) != "":
+		// an officer's contract ask: "Why now: …" (ask_contract_render.go)
+		inner = askWhyNowHTML(it)
 	case w != (ui.AskWhy{}):
 		inner = ui.AskContextInline(w)
 	case textplain.Title(it.Focus) != "":
 		inner = attentionFocusHTML(textplain.Title(it.Focus), ui.FocusAgeOf(it.focusAt, now))
-	case it.Detail != "" && it.Kind != attentionKindAsk:
+	case it.Detail != "" && it.Kind != attentionKindAsk && !it.saysAll():
 		inner = `<span data-attention-detail>` + itemDetailHTML(it) + `</span>`
 	case it.Kind == attentionKindTask:
 		inner = `<span>` + taskToRouteWhy + `</span>`
@@ -208,7 +193,7 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 		uncounted = " data-asks-uncounted"
 	}
 	b.WriteString(`<li id="` + esc(it.Key) + `" class="` + ui.AsksFeedCardClass + `" data-attention-item data-kind="` + esc(it.Kind) +
-		`" data-asks-card data-asks-who="` + esc(whoName) + `"` + uncounted + ` data-expanded="false" tabindex="-1">
+		`" data-asks-card data-asks-who="` + esc(whoName) + `"` + uncounted + ` data-expanded="false" ` + ui.AsksOpenWideAttr + ` tabindex="-1">
 `)
 	// THE HEAD: badge, who, how long — one toggle. An ask leads with its
 	// SENDER LINE (ask_headline.go): its push's own title, bold and wrapping,
@@ -245,7 +230,7 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 	if readMore {
 		m.WriteString(`<div class="` + ui.AskFullQuestionClass + `" data-ask-full-question data-attention-text>` + text + `</div>`)
 	}
-	if it.Detail != "" && textplain.Title(it.Focus) != "" || it.Detail != "" && it.Kind == attentionKindAsk {
+	if it.Detail != "" && !it.saysAll() && textplain.Title(it.Focus) != "" || it.Detail != "" && it.Kind == attentionKindAsk {
 		// The second line the context slot did not draw.
 		m.WriteString(`<p class="break-words text-sm text-fg2"><span data-attention-detail>` + itemDetailHTML(it) + `</span></p>`)
 	}
@@ -268,6 +253,13 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 	if it.AskID > 0 && (it.Kind == attentionKindAsk || it.Kind == attentionKindNotice) {
 		chip = ui.AskIDChipHTML(it.AskID)
 	}
+	// 🔴 OPEN ON A WIDE SCREEN (operator decision: a long card's full text is
+	// readable in place, never behind a tap that navigates): the card carries
+	// ui.AsksOpenWideAttr and the feed's script opens it where the grid has
+	// room (its more region shown, the clamp off); its chevron folds it, and
+	// the fold outlives the live refresh. A phone keeps it folded — the feed's
+	// density there is an earlier decision — and its chevron is the one-tap
+	// expand in place.
 	b.WriteString(ui.AsksHeadHTML(ui.AsksHead{ID: it.Key, Badge: badge, Who: who, Toggle: true, More: moreID, Chip: chip, Href: it.page}) + "\n")
 	// AN ASK'S OR A NOTICE'S SOURCE ROW (ask_source.go), right under who:
 	// View in session, the task, the officer, the earlier ask, its officer
@@ -387,6 +379,10 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 			rowDismiss = dismiss
 		}
 		b.WriteString(askAnswerFormHTML(it, id, askFormPlace{attrs: gate, dismiss: rowDismiss, chips: true, drawnProposal: proposal}))
+	case it.reply != nil:
+		// A WAITING WINDOW's reply box (asks_inline.go): sent to that window,
+		// as its session page's composer sends.
+		b.WriteString(sessionReplyFormHTML(it.Key, it.reply))
 	case it.openCode != nil:
 		b.WriteString(`<div data-asks-controls>` + openCodeAskHTML(it) + `</div>
 `)
@@ -408,6 +404,12 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 	if inRow {
 		footDismiss = ""
 	}
+	// A WAITING WINDOW's Done (asks_inline.go) ends its footer, as Dismiss
+	// ends an ask's: its own hidden form, after the footer.
+	doneForm := ""
+	if waitDoneable(it) {
+		footDismiss, doneForm = asksWaitDoneHTML(it)
+	}
 	if len(links) > 0 || footDismiss != "" {
 		b.WriteString(`<div class="` + ui.AsksCardFooterClass + `" data-asks-footer>` + strings.Join(links, "") + `<span class="flex-1"></span>` + footDismiss + `</div>
 `)
@@ -416,6 +418,7 @@ func askFeedCardHTML(it attentionItem, now time.Time) string {
 		b.WriteString(`<form id="` + dismissForm + `" method="POST" action="` + attentionPath + `/asks/` + id + `/cancel" hidden` + asksCardFormAttrs(it.Key, attentionPath+`/asks/`+id+`/cancel`) + `></form>
 `)
 	}
+	b.WriteString(doneForm)
 	b.WriteString("</li>\n")
 	return b.String()
 }
@@ -472,7 +475,11 @@ func askCardQuestionHTML(it attentionItem, text string) string {
 		return `<div class="` + cls + `" data-attention-text>` + body + `</div>
 `
 	case it.openCode != nil:
-		return `<p class="` + ui.AsksCardQuestionClass + `" data-attention-text><bdi dir="ltr">` + plainTextHTML(it.Text) + `</bdi></p>
+		cls := ui.AsksCardQuestionClass
+		if it.saysAll() {
+			cls = ui.AsksTextClass // whole: never clamped beside its buttons
+		}
+		return `<p class="` + cls + `" data-attention-text><bdi dir="ltr">` + plainTextHTML(it.Text) + `</bdi></p>
 `
 	case it.Kind == attentionKindAsk && it.stepUp != nil:
 		// A step-up card: its title, why and a compact mock of the post
@@ -729,7 +736,8 @@ func askAnswerFormHTML(it attentionItem, id string, p askFormPlace) string {
 		// complete answer.
 		b.WriteString(`<div class="` + ui.AsksOptionsCheckClass + `" role="group" aria-label="The asker's options">`)
 		for _, o := range it.Options {
-			b.WriteString(`<label class="` + ui.AsksOptionCheckClass + `"><input type="checkbox" name="option" value="` + esc(o) + `" class="` + ui.AsksOptionCheckBoxClass + `" data-attention-option>` + esc(o) + `</label>`)
+			inner, rec := askOptionInner(askContractOf(it), o)
+			b.WriteString(`<label class="` + ui.AsksOptionCheckClass + `"` + rec + `><input type="checkbox" name="option" value="` + esc(o) + `" class="` + ui.AsksOptionCheckBoxClass + `" data-attention-option>` + inner + `</label>`)
 		}
 		b.WriteString("</div>\n")
 	} else if len(it.Options) > 0 {
@@ -738,11 +746,16 @@ func askAnswerFormHTML(it attentionItem, id string, p askFormPlace) string {
 			cls = ui.AsksOptionsPairClass
 		}
 		b.WriteString(`<div class="` + cls + `" role="group" aria-label="The asker's options">`)
+		// in the asker's order; a contract ask's recommended option marked
+		// (ask_contract_render.go)
 		for _, o := range it.Options {
-			b.WriteString(`<button type="submit" name="option" value="` + esc(o) + `" class="` + ui.AsksOptionClass + `" data-attention-option>` + esc(o) + `</button>`)
+			inner, rec := askOptionInner(askContractOf(it), o)
+			b.WriteString(`<button type="submit" name="option" value="` + esc(o) + `" class="` + ui.AsksOptionClass + `" data-attention-option` + rec + `>` + inner + `</button>`)
 		}
 		b.WriteString("</div>\n")
 	}
+	// a contract ask's recommendation, no-answer line and Read more
+	b.WriteString(askContractLinesHTML(it))
 	if p.chips {
 		b.WriteString(askSuggestionChipsHTML(it.suggestions))
 	}
@@ -839,7 +852,9 @@ func askFeedHTML(items []attentionItem, episodes string, n int, now time.Time) (
 		if g.key == "waiting" && episodes != "" {
 			// Session state's rows (episodeRowsHTML: a labelled <ul>), in the
 			// Waiting place, each one row linking to its session.
-			b.WriteString(`<li class="min-w-0" data-asks-episodes>` + episodes + "</li>\n")
+			// A part of the grid (ui.AsksFeedPartClass): its rows are the
+			// feed's columns' own cards.
+			b.WriteString(`<li class="` + ui.AsksFeedPartClass + `" data-asks-episodes>` + episodes + "</li>\n")
 		}
 	}
 	marker := ui.AsksDraftsMarkerHTML(drafts)
@@ -847,7 +862,9 @@ func askFeedHTML(items []attentionItem, episodes string, n int, now time.Time) (
 	case count == 0 && drafts == 0:
 		return settled + ui.AsksAllClearHTML + marker, 0
 	case count == 0:
-		return settled + ui.AsksDraftsWaitHTML(drafts) + marker, 0
+		// The drafts are cards of the same feed (#asks-drafts-pending): no
+		// empty state stands in front of them.
+		return settled + marker, 0
 	}
 	return b.String() + marker, count
 }

@@ -19,7 +19,7 @@ import (
 // carries the session it shows in its composer; a send, and the queued row it
 // becomes, name it; and a message written for one session is never delivered
 // while the window shows another. The fake mirror plays the hub's own rule
-// (mirror.ShownSessionCheck).
+// (Window.ShownSessionRefusal).
 //
 // 🔴 REGRESSION TEST. At 2afa5ab8 nothing carried the session the page showed:
 // a queued message written for X was delivered to Y after the pane switched.

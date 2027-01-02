@@ -104,6 +104,7 @@ var plainingHelpers = map[string]bool{
 	// The Pages screens' Share controls and ⋯ menus (page_card.go,
 	// page_rows.go): each plains its title argument through pageCardTitle.
 	"PageShareQuietButton": true,
+	"PageShareIconButton":  true,
 	"PageShareMenuItem":    true,
 	"PageLinkMenu":         true,
 }
@@ -122,6 +123,7 @@ var helperNameArgs = map[string][]int{
 	"PageShareMenu":       {1},    // title
 
 	"PageShareQuietButton": {1}, // title (id and the address are not names)
+	"PageShareIconButton":  {1}, // title
 	"PageShareMenuItem":    {1}, // title
 	"PageLinkMenu":         {1}, // title
 }
@@ -164,16 +166,21 @@ var uiExempt = map[string]exemption{
 	"settings.go SettingsTileNode t.Title":          {2, whyStatic},
 	"settings.go SettingsTileNode t.Description":    {2, whyStatic},
 	"settings.go tileOf p.Title":                    {1, whyStatic},
-	"settings.go tileOf p.Description":              {1, whyStatic},
-	"mirror_ask.go askForm o.Description":           {2, whyOption},
+	// Start agent's "Where it runs" options: muster's own words for a
+	// target (internal/api taskStartTargets), never author text.
+	"task_start_agent.go taskStartAgentBlock t.Label": {1, whyStatic},
+	"settings.go tileOf p.Description":                {1, whyStatic},
+	"mirror_ask.go askForm o.Description":             {2, whyOption},
 	// The chief's question card (owner_ask.go): an option is sent verbatim as the
 	// owner's answer, so it is shown verbatim; the decoder's reads only check it.
-	"owner_ask.go ownerAskForm o.Label":                  {4, whyOption},
-	"owner_ask.go ownerAskForm o.Description":            {4, whyOption},
-	"owner_ask.go ownerAskCardAs o.Label":                {2, whyOption},
-	"owner_ask.go ownerAskCardAs o.Description":          {2, whyOption},
-	"owner_ask.go DecodeOwnerAsk o.Label":                {6, "validating ask_owner's arguments (trim, length, uniqueness); never drawn here"},
-	"owner_ask.go DecodeOwnerAsk o.Description":          {2, "validating ask_owner's arguments (trim, length); never drawn here"},
+	"owner_ask.go ownerAskForm o.Label":         {4, whyOption},
+	"owner_ask.go ownerAskForm o.Description":   {4, whyOption},
+	"owner_ask.go ownerAskCardAs o.Label":       {2, whyOption},
+	"owner_ask.go ownerAskCardAs o.Description": {2, whyOption},
+	// decodeOwnerAsk is DecodeOwnerAsk's and ReadOwnerAskCall's one reading
+	// (the tool's arguments, and a stored call's): validation only.
+	"owner_ask.go decodeOwnerAsk o.Label":                {6, "validating ask_owner's arguments (trim, length, uniqueness); never drawn here"},
+	"owner_ask.go decodeOwnerAsk o.Description":          {2, "validating ask_owner's arguments (trim, length); never drawn here"},
 	"mirror_ask.go askReadOnly o.Description":            {2, whyOption},
 	"subagent_cards.go subagentCallOf in.Description":    {1, "a subagent call's input, copied into the view model; drawn by subagentSummary"},
 	"subagent_cards.go subagentSummary s.Description":    {2, "a subagent's tool-call description, shown as Claude Code wrote it, like the transcript row it summarises"},
@@ -182,6 +189,9 @@ var uiExempt = map[string]exemption{
 	"switcher.go mirrorCodeName m.Label":                 {2, "a presence/equality test (is there a codename that is not the session name?); the label the pill draws goes through plainOr"},
 	"agent_actions.go agentRenameFields a.DisplayName":   {1, whyForm},
 	"switcher_pin.go newSwitcherPin e.agent.DisplayName": {1, whyForm},
+	// The sessions dropdown's Rename box: the chief chat's title as stored, so
+	// an unchanged Save does not rewrite its markdown.
+	"chief_chats.go chiefRenameForm sess.Title": {1, whyForm},
 	// A progress bar's accessible name (aria-label): muster's own words
 	// ("Spent today", the officer page's spend bar), never a title.
 	"progress_bar.go ProgressBarHTML p.Label":           {1, whyStatic},
@@ -199,6 +209,7 @@ var uiExempt = map[string]exemption{
 	"switcher.go switcherLabel it.Label":                {1, "the pill's name line, split out of switcherEntry for \"Show tmux sessions\": SwitcherItem.Label, built through Title by switcherItems (sessionSwitcherLabels: switcherName's plainOr); plaining it again here would apply Title twice"},
 	"nav_agents.go navAgentRow it.Label":                {1, "SwitcherItem.Label, built through Title by switcherItems (the switcher's own labels); the row's name and title — plaining it again would apply Title twice"},
 	"nav_agents.go navAgentRow it.Title":                {2, "SwitcherItem.Title, built through Title by switcherItems; the command palette's data-switcher-title — plaining it again would apply Title twice"},
+	"fleet_report.go fleetReportCard s.Current.Title":   {1, "the Work report card skips the window title equal to the current focus title, comparing the two RAW as stored — a key, not a display; both are drawn through Title (fleetReportFocus, the earlier list)"},
 	"focus_history.go GroupFocusHistory out[n-1].Title": {1, "a group's Title is set from textplain.Title(e.Title) two lines up; this compares the next entry's plained title with it, a key, not a display"},
 	"focus_history.go focusHistoryRows gr.Title":        {1, "FocusHistoryGroup.Title is built through Title by GroupFocusHistory; plaining it again here would apply Title twice"},
 	"switcher.go switcherEntry it.Title":                {2, "SwitcherItem.Title is built through Title by switcherItems (plainOr of the display name, focusTitle's plainOr of the focus); it is the search's data-switcher-title, and plaining it again here would apply Title twice"},
@@ -229,6 +240,13 @@ var uiExempt = map[string]exemption{
 
 // apiExempt: the same, for api's hand-written HTML.
 var apiExempt = map[string]exemption{
+	// The Errors page (errors.go): an error group's source is one of
+	// errlog.Sources ("server", "mirror", "browser", "job"), muster's own
+	// enumeration, never a title or author text.
+	"errors.go Server.handleErrorsPage g.Source": {2, "an error group's source: one of errlog.Sources (server, mirror, browser, job), muster's own enumeration, never author text"},
+	// The error-report intake's page (error_reports.go): the same field,
+	// checked against errlog.Sources again when the report was taken.
+	"error_reports.go Server.handleErrorReportsPage g.Source": {1, "an error group's source: one of errlog.Sources, checked when the report was taken (errlog.prepareReported), muster's own enumeration, never author text"},
 	// Single sign-on's provider name (MUSTER_OIDC_LABEL, operator config):
 	// a product name on a button, never author markdown; HTML-escaped where drawn.
 	"oidc_signin.go Server.accountOIDCSection s.oidc.Label": {1, whyStatic},
@@ -258,6 +276,7 @@ var apiExempt = map[string]exemption{
 	"flows.go Server.writeFlowsSetup p.Label":              {2, whyStatic},
 	"officers_pages.go Server.renderOfficerForm c.Label":   {1, whyStatic},
 	"officers_pages.go Server.renderOfficerForm who.Label": {1, whyPerson},
+	"officer_progress.go progressHTML k.Metric.Label":      {1, "a metric registry label (internal/officers/metrics, a Go constant), never author text"},
 	// A team dispatch's push names the member whose say-so it was (team
 	// sharing 4.7): cut to one line and sanitised by teamDispatchPushBody.
 	"team_dispatch.go Server.personName u.DisplayName": {2, whyPerson},

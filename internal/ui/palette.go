@@ -53,7 +53,7 @@ import (
 // A row of TYPE PILLS (All, Sessions, Screens, Asks, Pages — a radio group,
 // All each time it opens) narrows the list to one kind. "Screens" and
 // "Pages" are the app's word for each: muster calls its shareable documents
-// Pages (the sidebar's Pages link), so an app page is a screen.
+// Pages (the sidebar's Pages tab), so an app page is a screen.
 //
 // 🔴 A POPOVER (the top layer), so opening it moves nothing on the page. It
 // sits in #sidebar-root, OUTSIDE the sliding #sidebar panel: the panel is
@@ -300,6 +300,10 @@ const paletteMatchJS = `  window.musterPaletteMatch = function (e, q) {
       title: a.getAttribute('data-switcher-title') || '', words: a.getAttribute('data-switcher-words') || '',
       prev: (a.getAttribute('data-switcher-prev') || '').split('\n').filter(Boolean),
       age: a.getAttribute('data-switcher-focus-age') || '', stale: a.hasAttribute('data-switcher-focus-stale'),
+      // The repo chip the row draws (entryRepoAttrs); not matched as its own
+      // field — the server put the chip's repository among the words
+      // (switcherItems' chipRepoWord), so typing what the chip says finds it.
+      repo: a.getAttribute('data-switcher-repo') || '', repoFull: a.getAttribute('data-switcher-repo-full') || '',
       kind: a.getAttribute('data-switcher-entry') || a.getAttribute('data-nav-agent') || (a.hasAttribute('data-nav-officer') ? 'officer' : ''), n: n, mark: window.musterWaitMark(a),
       // "Show tmux sessions": the place the server set (entryTmuxAttr), drawn
       // by the palette's row; never searched (the codename is, as code).
@@ -430,8 +434,8 @@ const paletteJS = `
   function hide(p) { try { if (isOpen(p)) p.hidePopover(); } catch (e) {} }
   // The entries searched: the switcher's All row when the page has a
   // SESSION's bar (a bfcache restore redraws it: restore.go), else the
-  // sidebar's agent rows and its Officers rows — the Officers tab's list
-  // (nav_tabs.go; an officer's row stands in for its instance,
+  // sidebar's agent rows, then its Officers rows — the Officers section's
+  // list, open or shut (an officer's row stands in for its instance,
   // nav_officers.go); the page's own session left out
   // of both. 🔴 THE GLOBAL BAR (switcher_global.go) DEFERS TO THE SIDEBAR:
   // on its pages the sidebar's rows come from the same build, carry the
@@ -440,10 +444,15 @@ const paletteJS = `
   // the global bar's All row only while the sidebar holds none.
   function entries() {
     var bar = '#` + SwitcherID + ` [data-switcher-list="all"] a[data-switcher-entry]';
-    var side = '#` + NavAgentsListID + ` a[data-nav-agent]:not([data-nav-current]), #` + NavOfficersListID + ` a[data-nav-officer]:not([data-nav-current])';
+    // Agents first, as they were when the officers came after them in the
+    // document: the section is above the list now.
+    var side = ['#` + NavAgentsListID + ` a[data-nav-agent]:not([data-nav-current])', '#` + NavOfficersListID + ` a[data-nav-officer]:not([data-nav-current])'];
+    function all(sels) {
+      return [].concat(sels).reduce(function (a, s) { return a.concat(Array.prototype.slice.call(document.querySelectorAll(s))); }, []);
+    }
     var global = !!document.querySelector('#` + GlobalSwitcherID + ` #` + SwitcherID + `');
-    var es = global ? document.querySelectorAll(side) : document.querySelectorAll(bar);
-    if (!es.length) es = document.querySelectorAll(global ? bar : side);
+    var es = all(global ? side : bar);
+    if (!es.length) es = all(global ? bar : side);
     var out = [];
     for (var i = 0; i < es.length; i++) out.push(window.musterPaletteEntry(es[i], i));
     return out;
@@ -593,7 +602,10 @@ const paletteJS = `
       // With a tmux line (below) the bare codename is not drawn as well: the
       // tmux line starts with it.
       var sub = isTitle ? e.title : (e.code !== e.label && !e.tmux ? e.code : '');
-      if (sub) li.appendChild(focusAgeLine(isTitle ? e.age : '', e.stale, el('span', 'truncate text-xs text-muted', sub)));
+      // The repo chip before it (repoLine; the server named the repository:
+      // entryRepoAttrs), on its own when there is nothing else to say.
+      var sl = repoLine(e.repo, e.repoFull, sub ? focusAgeLine(isTitle ? e.age : '', e.stale, el('span', 'truncate text-xs text-muted', sub)) : null);
+      if (sl) li.appendChild(sl);
     }
     // "Show tmux sessions" on: the window's place, one muted line under the
     // rest ("mango:1 @ atlas", as the server set it on the pill or sidebar
@@ -645,7 +657,7 @@ const paletteJS = `
     var href = shown[i] && shown[i].href;
     if (!href) return;
     hide(byId(PAL));
-    window.location.assign(href);
+    ` + navTopJS + `.location.assign(href);
   }
   function expanded(on) {
     var bs = document.querySelectorAll(OPEN);

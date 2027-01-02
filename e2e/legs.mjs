@@ -17,11 +17,10 @@
 // asserts them, so a spec added without a measured number unbalances the legs
 // silently; re-measure and re-split when the legs' times drift apart.
 //
-// ⚠ FOUR LEGS. This said "two, not three" while `test (postgres)` was the run's
-// longest job, so a third leg bought nothing. By 2026-11-13 the suite had grown
-// to ~3,330 s of specs, each of two legs took 29-31 min, and the Go suite is now
-// sharded too (tests/goshard.py), so the legs were the run's longest path. Each
-// leg still costs a runner slot (and ~2 min of global-setup) on an account whose
+// ⚠ SIX LEGS. Two, while `test (postgres)` was the run's longest job; then four,
+// at ~3,330 s of specs; six since the specs had grown to ~5,330 s and each of
+// four legs took 22-29 min (runs 53168316620, 53173815712). Each
+// leg still costs a runner slot (and ~3 min of global-setup) on an account whose
 // concurrency cap other repositories also fill: add one only when the legs are
 // again the run's longest path.
 //
@@ -35,17 +34,16 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spec } from './spec-files.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-// specFiles lists every file under e2e/<spec.dir>/, at any depth, whose name
-// ends in <spec.suffix> — legs.json's `spec`, the one definition of a spec file
-// that playwright.config.ts's whole-suite testMatch is built from too. Paths are
+// specFiles lists every file that spec (spec-files.mjs) names, at any depth: the one definition
+// playwright.config.ts's whole-suite testMatch is built from too. Paths are
 // relative to e2e/, the spelling the JSON report's `file` uses. It does NOT list
 // anything else Playwright might collect under another rule (the `capture`
 // project's specs, for one); the chromium project collects exactly this set.
 export function specFiles(root = here) {
-  const { spec } = JSON.parse(fs.readFileSync(path.join(root, 'legs.json'), 'utf8'));
   const out = [];
   const walk = (rel) => {
     for (const d of fs.readdirSync(path.join(root, rel), { withFileTypes: true })) {

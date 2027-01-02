@@ -863,7 +863,7 @@ func TestUserMessagesReadsAnOpenCodeSessionFromItsBackfillOnly(t *testing.T) {
 			note = s.Note
 		}
 	}
-	if !strings.Contains(note, "2 older prompt(s) not read: an opencode session is read from its recent backfill only") {
+	if !strings.Contains(note, "2 older prompt(s) not read: opencode sessions are read from their recent backfill only") {
 		t.Fatalf("note %q: the unread older prompts must be counted", note)
 	}
 }

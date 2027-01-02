@@ -98,7 +98,25 @@ import (
 //
 // 66 → 67: `fleet-report` (fleet_report.go), GET /api/fleet-report — the
 // chief's fleet_report tool's report, read with no chief turn.
-const wantVerbCount = 67
+//
+// 67 → 72: `content-set policy put|ls|disable` (content_set.go), the owner's
+// auto-approval policies (POST /api/plugins/{plugin}/content-policies, GET
+// /api/content-policies, POST /api/content-policies/{id}/disable; enabling
+// one is the browser's alone), and `agent content-set put|media`, the agent
+// door (POST /agent/content-sets/{plugin}, /agent/content-entries/{id}/media)
+// an agent working an officer's handed-off task files a set through.
+//
+// 72 → 74: `errors list` and `errors export` (errors.go), GET /api/errors and
+// /api/errors/export — reading this install's error log (docs/errors.md).
+//
+// 74 → 75: `page asset add` (page.go), POST /api/pages/{id}/assets — attach a
+// file to one of your pages with your own personal token.
+//
+// 75 → 80: `lander ask|status|hold|stop|review` (lander.go), /api/lander — the
+// merge queue (docs/lander.md): ask for a pull request to be landed, read the
+// queue, hold a change, stop it, and do its reviews on this machine. No verb
+// starts it or lets anything through: that is its owner's page's.
+const wantVerbCount = 80
 
 // minRunnableCommands is a hardcoded floor BELOW wantVerbCount. It exists so
 // that a tree wired to NOTHING cannot pass this file vacuously: a tree that lost
@@ -168,9 +186,20 @@ var wiring = []struct {
 	// here: the runner passes none), and the media as multipart.
 	{"content-set put", []string{"content-set", "put", "example-relay", "--file", "-"}, "POST /api/plugins/example-relay/content-sets"},
 	{"content-set media", []string{"content-set", "media", "412", "/dev/null"}, "POST /api/content-entries/412/media"},
+	// Auto-approval policies (content_set.go): propose, list, stop.
+	{"content-set policy put", []string{"content-set", "policy", "put", "example-relay", "--posting-officer", "social:main",
+		"--author-officer", "content:main", "--venue", "example.social"}, "POST /api/plugins/example-relay/content-policies"},
+	{"content-set policy ls", []string{"content-set", "policy", "ls"}, "GET /api/content-policies"},
+	{"content-set policy disable", []string{"content-set", "policy", "disable", "7"}, "POST /api/content-policies/7/disable"},
+	// The agent door (content_set.go): the calling agent's own token is the identity.
+	{"agent content-set put", []string{"agent", "content-set", "put", "example-relay", "--file", "-"}, "POST /agent/content-sets/example-relay"},
+	{"agent content-set media", []string{"agent", "content-set", "media", "412", "/dev/null"}, "POST /agent/content-entries/412/media"},
 	// Publishing a page's version (page.go): the blocks from a file, since
 	// the verb refuses blocks that are not JSON before any request.
 	{"page publish", []string{"page", "publish", "412", "--blocks", "testdata/page-blocks.json"}, "POST /api/pages/412/versions"},
+	// Attaching a file to a page (page.go): a file that exists, since the
+	// verb reads it before any request.
+	{"page asset add", []string{"page", "asset", "add", "412", "testdata/page-blocks.json"}, "POST /api/pages/412/assets"},
 	// The built-in officer store's admin API (officer.go, #503 slice 7): ten
 	// verbs. `officer type put` reads its charter from a file (stdin here: the
 	// runner passes none, so the empty charter is what is sent).
@@ -207,6 +236,9 @@ var wiring = []struct {
 	// Reading the ask log (asks.go): your asks, and their summary.
 	{"asks log", []string{"asks", "log", "--kind", "plain_text", "--since", "7d"}, "GET /api/asks/log"},
 	{"asks summary", []string{"asks", "summary"}, "GET /api/asks/summary"},
+	// Reading the error log (errors.go): its groups, and the export bundle.
+	{"errors list", []string{"errors", "list", "--since", "7d"}, "GET /api/errors"},
+	{"errors export", []string{"errors", "export"}, "GET /api/errors/export"},
 	// The fleet report with no chief turn (fleet_report.go): --json, so the
 	// stdout sweep (output_test.go) reads the one JSON form.
 	{"fleet-report", []string{"fleet-report", "--since", "2d", "--json"}, "GET /api/fleet-report"},
@@ -217,6 +249,12 @@ var wiring = []struct {
 	{"job pause", []string{"job", "pause", "smoke"}, "POST /api/host-jobs/smoke/pause"},
 	{"job resume", []string{"job", "resume", "smoke", "--host", "alpha"}, "POST /api/host-jobs/smoke/resume"},
 	{"job forget", []string{"job", "forget", "alpha", "smoke"}, "DELETE /api/host-jobs/smoke"},
+	// The Lander (lander.go).
+	{"lander ask", []string{"lander", "ask", "7"}, "POST /api/lander/changes"},
+	{"lander status", []string{"lander", "status"}, "GET /api/lander"},
+	{"lander hold", []string{"lander", "hold", "#7"}, "POST /api/lander/changes/7/hold"},
+	{"lander stop", []string{"lander", "stop"}, "POST /api/lander/stop"},
+	{"lander review", append(landerReviewArgs(), "--json"), "POST /api/lander/reviews/claim"},
 }
 
 // tenantWiring is the `tenant …` half of the ledger. These verbs manage files
@@ -382,7 +420,13 @@ func TestEveryCommandReachesItsRoute(t *testing.T) {
 			h.json("PUT /api/plugins/6/deliver-to", http.StatusOK, `{"plugin_id":6,"plugin_name":"example-relay","deliver_to":"officer:example:main"}`)
 			h.json("POST /api/plugins/example-relay/content-sets", http.StatusCreated, `{"id":3,"status":"pending","entries":[]}`)
 			h.json("POST /api/content-entries/412/media", http.StatusOK, `{"id":412,"key":"d-001","media_sha256":["x"]}`)
+			h.json("POST /api/plugins/example-relay/content-policies", http.StatusOK, `{"id":7,"status":"proposed","enable_at":"/plugins/content-policies#content-policy-7"}`)
+			h.json("GET /api/content-policies", http.StatusOK, `{"policies":[]}`)
+			h.json("POST /api/content-policies/7/disable", http.StatusOK, `{"id":7,"status":"disabled"}`)
+			h.json("POST /agent/content-sets/example-relay", http.StatusCreated, `{"set":{"id":3,"status":"approved"},"auto_approved":true}`)
+			h.json("POST /agent/content-entries/412/media", http.StatusOK, `{"id":412,"key":"d-001","media_sha256":["x"]}`)
 			h.json("POST /api/pages/412/versions", http.StatusCreated, `{"page_id":412,"version":2,"size":"1 KiB of 512 KiB"}`)
+			h.json("POST /api/pages/412/assets", http.StatusCreated, `{"asset_id":"AAAAAAAAAAAAAAAAAAAAAA","ref":"asset:AAAAAAAAAAAAAAAAAAAAAA"}`)
 			h.json("POST /api/tasks/5/attachments", http.StatusOK, `{"task_id":5,"attachments":[]}`)
 			h.json("DELETE /api/agents/officer-marketing-example-1", http.StatusAccepted, `{"removing":"officer-marketing-example-1","id":5,"teardown":"row"}`)
 			h.json("GET /api/officers/types", http.StatusOK, `{"types":[]}`)
@@ -407,6 +451,8 @@ func TestEveryCommandReachesItsRoute(t *testing.T) {
 			h.json("GET /api/pr-sessions", http.StatusOK, `{"repo":"acme/widget","pr":12,"sessions":[{"claude_session":"00000000-0000-4000-8000-000000000012","host":"alpha","kind":"gh-pr-create","first_seen":"2000-01-02T12:00:00Z"}]}`)
 			h.json("GET /api/asks/log", http.StatusOK, `{"asks":[{"id":3,"kind":"plain_text","question":"Shall I continue?","nested":{"a":1}}],"next":null}`)
 			h.json("GET /api/asks/summary", http.StatusOK, `{"total":1,"by_kind":{"plain_text":1},"top_questions":[]}`)
+			h.json("GET /api/errors", http.StatusOK, `{"groups":[]}`)
+			h.json("GET /api/errors/export", http.StatusOK, `{"format":"muster-errors/1","groups":[]}`)
 			h.json("GET /api/fleet-report", http.StatusOK, `{"type":"fleet_report","v":1,"window":{"since":"2000-01-01T00:00:00Z","until":"2000-01-03T00:00:00Z"},"coverage":{"sessions":0,"omitted":0,"hosts":[],"gaps":[]},"sessions":[]}`)
 			h.json("POST /api/chief/replace", http.StatusOK, `{"deleted":null,"created":true,"agent":{"id":2,"name":"chief"}}`)
 			h.json("GET /api/host-jobs", http.StatusOK, `{"hosts":[]}`)
@@ -415,6 +461,11 @@ func TestEveryCommandReachesItsRoute(t *testing.T) {
 			h.json("POST /api/host-jobs/smoke/pause", http.StatusOK, `{"host":"alpha","job":"smoke","paused":true}`)
 			h.json("POST /api/host-jobs/smoke/resume", http.StatusOK, `{"host":"alpha","job":"smoke","paused":false}`)
 			h.json("DELETE /api/host-jobs/smoke", http.StatusOK, `{"forgot":"smoke","host":"alpha"}`)
+			h.json("GET /api/lander", http.StatusOK, `{"mode":"shadow","queue":[],"ended":[]}`)
+			h.json("POST /api/lander/changes", http.StatusCreated, `{"created":true,"change":{"pr":7}}`)
+			h.json("POST /api/lander/changes/7/hold", http.StatusOK, `{"pr":7,"held":true}`)
+			h.json("POST /api/lander/stop", http.StatusOK, `{"mode":"off"}`)
+			h.json("POST /api/lander/reviews/claim", http.StatusOK, `{"review":null}`)
 			h.json("GET /api/attention/summary", http.StatusOK, `{"partial":false,"items":[`+
 				`{"key":"ask-3","kind":"notice","host":"alpha","target":"main:1","since":10}]}`)
 			h.json("GET /api/doctor", http.StatusOK, `{"auth_mode":"password","hook_token_armed":true,`+

@@ -49,7 +49,7 @@ import (
 // from anywhere, by design.
 //
 // 🔴 THE CONTENT DOCUMENT IS SERVED SANDBOXED BY HTTP HEADER
-// (pages.SetContentHeaders): an opaque origin even when opened directly.
+// (pages.SetContentHeadersFor): an opaque origin even when opened directly.
 // Every content response — a link's and the owner's view's — goes through
 // servePageContent, the one writer.
 //
@@ -103,16 +103,34 @@ type pageState struct {
 	misses  boundedWindow
 	submits boundedWindow
 	uploads boundedWindow
-	// feedback counts feedback messages per responder (page_feedback.go).
-	feedback boundedWindow
-	assets   boundedWindow
+	assets  boundedWindow
 	// assetBytes counts BYTES, per link (spend), not requests.
 	assetBytes boundedWindow
 	pushes     boundedWindow
 	waits      pageWaits
+	// live is the open live streams and their wakes (page_live.go);
+	// liveConnects counts their connects per link (the owner's per page),
+	// dataPuts the live data's writes per writer.
+	live         pageLive
+	liveConnects boundedWindow
+	dataPuts     boundedWindow
 	// uploadSlots is the page uploads' in-flight slots, keyed by LINK — never
 	// the composer's (Server.uploadLimits, keyed by user).
 	uploadSlots pageSlots
+	// cards is the link previews' pictures (page_link_card.go).
+	cards pageCards
+	// previews is what each version's preview shows of its page, and
+	// noPictures the pictures none can be drawn from (page_preview.go).
+	previews   keptCache[pagePreview]
+	noPictures keptCache[bool]
+	// videoReads is the turns to read a preview's video when it is named.
+	videoReads drawTurns
+	// embeds is what embeds of pages show of them (page_embeds.go).
+	embeds pageEmbedArts
+	// readings is the content of pages that others show large, and
+	// readPictures its pictures (page_embeds.go).
+	readings     keptCache[*pages.Reading]
+	readPictures keptCache[readPicture]
 }
 
 // pagesOn reports whether pages are served here: a store, and the registry
@@ -125,12 +143,19 @@ func (s *Server) registerPageRoutes(mux Mux) {
 	mux.HandleFunc("GET "+pages.SharePrefix+"{token}/content", s.requirePageLink(s.handlePageContent))
 	mux.HandleFunc("POST "+pages.SharePrefix+"{token}/submit", s.requirePageLink(s.handlePageSubmit))
 	mux.HandleFunc("POST "+pages.SharePrefix+"{token}/upload", s.requirePageLink(s.handlePageUpload))
-	// The Feedback pill's message through the link (page_feedback.go).
-	mux.HandleFunc("POST "+pages.SharePrefix+"{token}"+pages.FeedbackPathSuffix, s.requirePageLink(s.handlePageFeedback))
+	// The shell's live stream: a new version, the page's live data
+	// (page_live.go).
+	mux.HandleFunc("GET "+pages.SharePrefix+"{token}/live", s.requirePageLink(s.handlePageLinkLive))
+	// The picture a chat app draws of the link, at both its addresses
+	// (page_link_card.go), and the video it plays (page_preview.go).
+	mux.HandleFunc("GET "+pages.SharePrefix+"{token}"+pages.LinkCardPath, s.requirePageLink(s.handlePageLinkCard))
+	mux.HandleFunc("GET "+pages.SharePrefix+"{token}"+pages.LinkPicturePath, s.requirePageLink(s.handlePageLinkCard))
+	mux.HandleFunc("GET "+pages.SharePrefix+"{token}"+pages.LinkVideoPath, s.requirePageLink(s.handlePageLinkVideo))
 	// The owner's: a signed-in session; writes same-origin too.
 	mux.HandleFunc("GET "+pagesPath, s.requireSession(s.handlePagesList))
 	mux.HandleFunc("GET "+pagesPath+"/{id}", s.requireSession(s.handlePageDetail))
 	mux.HandleFunc("GET "+pagesPath+"/{id}/view", s.requireSession(s.handlePageView))
+	mux.HandleFunc("GET "+pagesPath+"/{id}/live", s.requireSession(s.handlePageOwnerLive))
 	// The view's page switcher (page_switcher.go): the Pages list's cards,
 	// fetched when the switcher is opened.
 	mux.HandleFunc("GET "+pagesPath+"/{id}/switcher", s.requireSession(s.handlePageSwitcher))
@@ -145,11 +170,12 @@ func (s *Server) registerPageRoutes(mux Mux) {
 	// A script of the owner's publishes the next version (page_publish_api.go):
 	// the same door.
 	mux.HandleFunc("POST "+pagePublishAPIPath, s.requirePersonalTokenToPublish(s.handlePagePublishAPI))
+	// And writes one key of its live data (page_live.go): the same door.
+	mux.HandleFunc("PUT "+pageDataAPIPath, s.requirePersonalTokenToPublish(s.handlePageDataAPI))
 	// The owner's own responses from their view: their session and muster's
 	// own Origin (requireOperatorWrite), never a link's token.
 	mux.HandleFunc("POST "+pagesPath+"/{id}/versions/{v}/submit", s.requireOperatorWrite(s.handleOwnerPageSubmit))
 	mux.HandleFunc("POST "+pagesPath+"/{id}/versions/{v}/upload", s.requireOperatorWrite(s.handleOwnerPageUpload))
-	mux.HandleFunc("POST "+pagesPath+"/{id}/versions/{v}"+pages.FeedbackPathSuffix, s.requireOperatorWrite(s.handleOwnerPageFeedback))
 	mux.HandleFunc("POST "+pagesPath+"/{id}/links/{link}/revoke", s.requireOperatorWrite(s.handlePageRevokeLink))
 	// The Share button and its ⋯ menu (page_card.go): the page's one reusable
 	// link. And the chat's page card, for the live stream.
@@ -157,10 +183,16 @@ func (s *Server) registerPageRoutes(mux Mux) {
 	mux.HandleFunc("POST "+pagesPath+"/{id}/share/rotate", s.requireOperatorWrite(s.handlePageShareRotate))
 	mux.HandleFunc("POST "+pagesPath+"/{id}/share/revoke", s.requireOperatorWrite(s.handlePageShareRevoke))
 	mux.HandleFunc("GET "+pagesPath+"/{id}/card", s.requireSession(s.handlePageCard))
+	// That picture, for the page's own screen.
+	mux.HandleFunc("GET "+pagesPath+"/{id}/link-picture", s.requireSession(s.handleOwnerPageCard))
 	// The owner's own opt-in to their agents sharing without asking
 	// (page_share_pref.go).
 	mux.HandleFunc("POST "+accountPagesAgentSharePath, s.requireOperatorWrite(s.handleAccountPagesAgentShare))
 	mux.HandleFunc("POST "+pagesPath+"/{id}/rollback", s.requireOperatorWrite(s.handlePageRollback))
+	// What the page may do beyond the sandbox (page_caps.go): the owner's
+	// toggles, and their decision on an agent's request.
+	mux.HandleFunc("POST "+pagesPath+"/{id}/capabilities", s.requireOperatorWrite(s.handlePageCaps))
+	mux.HandleFunc("POST "+pagesPath+"/{id}/capabilities/request", s.requireOperatorWrite(s.handlePageCapsDecide))
 	mux.HandleFunc("POST "+pagesPath+"/{id}/delete", s.requireOperatorWrite(s.handlePageDelete))
 	// The author's images and video (page_assets.go).
 	s.registerPageAssetRoutes(mux)
@@ -196,8 +228,12 @@ func pageRouteLabel(r *http.Request) string {
 		return "submit"
 	case strings.HasSuffix(r.URL.Path, "/upload"):
 		return "upload"
-	case strings.HasSuffix(r.URL.Path, pages.FeedbackPathSuffix):
-		return "feedback"
+	case strings.HasSuffix(r.URL.Path, "/live"):
+		return "live"
+	case strings.HasSuffix(r.URL.Path, pages.LinkCardPath), strings.HasSuffix(r.URL.Path, pages.LinkPicturePath):
+		return "card"
+	case strings.HasSuffix(r.URL.Path, pages.LinkVideoPath):
+		return "video"
 	case strings.Contains(r.URL.Path, "/assets/"):
 		return "asset"
 	}
@@ -273,13 +309,16 @@ func (s *Server) pageRenderOptions(ctx context.Context, v pages.Version) pages.R
 		if err != nil {
 			s.logger.Printf("pages: page %d: the assets of version %d: %v", v.PageID, v.Version, err)
 		}
-		o.Assets = a
+		// The ones its blocks use: its cover is an embed's (page_embeds.go),
+		// and the page itself does not load it.
+		used := pages.AssetRefs(v.Blocks)
+		o.Assets = slices.DeleteFunc(a, func(x pages.Asset) bool { return !slices.Contains(used, x.PublicID) })
 	}
 	return o
 }
 
 // servePageContent is THE writer of a content document: every one — a link's
-// and the owner's view's — is served with pages.SetContentHeaders, which
+// and the owner's view's — is served with pages.SetContentHeadersFor, which
 // replaces the app's own page policy.
 //
 // 🔴 ONLY INTO A FRAME. A browser that says where the document is going
@@ -288,12 +327,15 @@ func (s *Server) pageRenderOptions(ctx context.Context, v pages.Version) pages.R
 // top-level navigation), so a top-level open is refused with the one 404.
 // frame-ancestors 'self' then keeps every frame but muster's own. A client
 // that sends no Sec-Fetch-Dest runs no script of the page, and is served.
-func servePageContent(w http.ResponseWriter, r *http.Request, body string) bool {
+//
+// pol is the view's policy (Server.pagePolicy): the shell that frames this
+// document drew its frame from the same one.
+func servePageContent(w http.ResponseWriter, r *http.Request, body string, pol pages.Policy) bool {
 	if d := r.Header.Get("Sec-Fetch-Dest"); d != "" && d != "iframe" {
 		refusePageLink(w, "content")
 		return false
 	}
-	pages.SetContentHeaders(w.Header())
+	pages.SetContentHeadersFor(w.Header(), pol)
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.WriteString(w, body)
 	return true
@@ -307,11 +349,12 @@ func serveShell(w http.ResponseWriter, v pages.ShellView) {
 	} else {
 		pages.SetShellHeaders(w.Header(), v.Nonce)
 	}
-	if v.Owner != nil && v.Feedback != nil && v.Feedback.Mic != "" {
-		// The owner's Feedback microphone runs in the shell itself
-		// (muster's own origin). The content frame stays without one: its own
-		// header says microphone=(), and its opaque origin is not 'self'.
-		w.Header().Set("Permissions-Policy", pages.FeedbackMicPermissionsPolicy)
+	if pp := pages.ShellPermissions(v); pp != pages.ContentPermissionsPolicy {
+		// The page's own text boxes' microphone records in the shell itself
+		// (ShellDictates), and/or the owner granted the page their camera or
+		// microphone, which a frame is delegated only when the shell has it
+		// (pages.PolicyFor). Never a link's shell: neither reaches it.
+		w.Header().Set("Permissions-Policy", pp)
 	}
 	w.WriteHeader(http.StatusOK)
 	_, _ = io.WriteString(w, pages.Shell(v))
@@ -356,8 +399,14 @@ func (s *Server) handlePageShell(w http.ResponseWriter, r *http.Request) {
 	}
 	base := pages.LinkPath(l.Token)
 	metrics.PageLinkRequests.WithLabelValues("shell", "served").Inc()
+	pol := s.pagePolicy(r.Context(), l.PageID, false)
 	serveShell(w, s.shellBrand(r.Context(), pages.ShellView{Title: v.Title, FrameSrc: base + "/content", Base: base, Nonce: pages.NewNonce(), Keeps: pages.KeepKeys(v),
-		Feedback: &pages.FeedbackChrome{}}))
+		Policy: pol, MediaStream: s.pageMediaStream(pol),
+		// What a chat app draws of this link (page_link_card.go).
+		Preview: s.pageLinkPreview(r.Context(), l, v),
+		// A new version, and the page's live data, through the link
+		// (page_live.go).
+		Live: &pages.LiveChrome{Src: pages.LiveSrc(base+"/live", v.Version)}}))
 }
 
 // handlePageContent is GET /s/{token}/content: the current version, sandboxed.
@@ -369,7 +418,11 @@ func (s *Server) handlePageContent(w http.ResponseWriter, r *http.Request) {
 		refusePageLink(w, "content")
 		return
 	}
-	if servePageContent(w, r, pages.Content(v, s.pageRenderOptions(r.Context(), v))) {
+	// 🔴 A LINK'S VIEWER IS NEVER THE OWNER: owner false, so the owner's
+	// view's capabilities (camera, microphone, trusted-sends) never reach it.
+	opts := s.pageRenderOptions(r.Context(), v)
+	opts.Embeds = s.pageEmbeds(r.Context(), v, true)
+	if servePageContent(w, r, pages.Content(v, opts), s.pagePolicy(r.Context(), l.PageID, false)) {
 		metrics.PageLinkRequests.WithLabelValues("content", "served").Inc()
 	}
 }
@@ -467,8 +520,8 @@ func (s *Server) recordPageResponse(ctx context.Context, p pageResponder, v int,
 }
 
 // storePageResponse stores one response as the responder, waking nothing, and
-// names the page's owner: THE store call both a response (recordPageResponse)
-// and a feedback message (page_feedback.go) make.
+// names the page's owner: THE store call a response (recordPageResponse)
+// makes.
 func (s *Server) storePageResponse(ctx context.Context, p pageResponder, v int, component string, kind pages.ResponseKind, data []byte, uploadID string) (pages.Response, int64, error) {
 	var r pages.Response
 	var err error
@@ -750,8 +803,6 @@ func (s *Server) pageResponded(ctx context.Context, p pageResponder, v pages.Ver
 	switch r.Kind {
 	case pages.KindUpload:
 		what = "a file"
-	case pages.KindFeedback:
-		what = "feedback"
 	}
 	s.pushTask(p.link.OwnerID, pushEventPage, RouterNotification{
 		Type:  taskNotificationType,
@@ -768,9 +819,6 @@ func (s *Server) pageResponded(ctx context.Context, p pageResponder, v pages.Ver
 func pageResponsePushBody(blocks []pages.Block, r pages.Response) string {
 	if r.Component == pages.CustomComponent {
 		return "From the page's own script. Open the page in muster to see it."
-	}
-	if r.Kind == pages.KindFeedback {
-		return "From the Feedback button. Open the page in muster to read it."
 	}
 	part := pages.UploadHeading(blocks, r.Component)
 	if r.Kind != pages.KindUpload {
@@ -886,7 +934,10 @@ func (s *Server) renderPagesList(w http.ResponseWriter, r *http.Request, code in
 	b.WriteString(`</section>` + ui.FloatingMenuScriptHTML())
 	// secret: each row's Share carries its page's live link, a bearer
 	// capability, so the screen loads no telemetry (ui.NavDocumentView.Secret).
-	s.writeNavDocument(w, r, code, "Pages", ui.NavPages, true, b.String())
+	//
+	// navFull: its rows flow into columns (ui.PagesRowsClass), so the list
+	// takes the whole width beside the sidebar, as the Asks page's cards do.
+	s.writeNavDocument(w, r, code, "Pages", ui.NavPages, true, b.String(), navFull)
 }
 
 // pagesPanel is the Pages list's mode in a session's Open panel (its Pages
@@ -1153,6 +1204,10 @@ func (s *Server) pagesRegion(ctx context.Context, l pagesListing, panel *pagesPa
 ` + rows.String() + `</ul>
 `
 	}
+	// Also when nothing matched: the page looked for may be past the cut.
+	if !l.flt.scope.on() && pages.ListCut(len(l.list)) {
+		region += ui.PagesCutNoteHTML(pages.ListLimit)
+	}
 	return region, len(keptPages)
 }
 
@@ -1314,7 +1369,7 @@ func (s *Server) renderPageDetail(w http.ResponseWriter, r *http.Request, id int
 		b.WriteString(ui.InfoSheetHTML(pageShareSetupSheet(admin)))
 	}
 	b.WriteString(`</div>
-</div>
+` + s.pageChatShowsHTML(ctx, p) + `</div>
 `)
 	b.WriteString(problemNode(problem))
 	if notice != "" {
@@ -1388,6 +1443,12 @@ func (s *Server) renderPageDetail(w http.ResponseWriter, r *http.Request, id int
 		}
 		b.WriteString(`</section>
 `)
+	}
+	// Capabilities: what the page may do beyond the sandbox (page_caps.go).
+	if st, cerr := s.ext.Pages.Capabilities(ctx, id); cerr != nil {
+		s.logger.Printf("pages: page %d: capabilities: %v", id, cerr)
+	} else {
+		b.WriteString(pageCapsSectionHTML(id, st, manage, now))
 	}
 	// Versions: only when there is more than one, newest first, each row
 	// opening that version in the owner's view; an older one's ⋯ makes it the
@@ -1510,6 +1571,25 @@ func (s *Server) renderPageDetail(w http.ResponseWriter, r *http.Request, id int
 	// secret: its Share and its Links carry the page's live link, a bearer
 	// capability, so it loads no telemetry (ui.NavDocumentView.Secret).
 	s.writeNavDocument(w, r, code, textplain.Title(p.Title), ui.NavPages, true, b.String())
+}
+
+// pageChatShowsHTML is what a chat shows of page p's link, under its Share:
+// the picture itself (handleOwnerPageCard, fetched after the screen is drawn),
+// under a short label; the sentence is its ⓘ's and, for a screen reader, the
+// picture's. "" when it cannot be read.
+func (s *Server) pageChatShowsHTML(ctx context.Context, p pages.Page) string {
+	words := s.pagePreviewWords(ctx, p)
+	if words == "" {
+		return ""
+	}
+	return `<div class="flex items-start gap-3 pt-1" data-page-chat-shows>
+<img src="` + pagePath(p.ID) + `/link-picture" alt="` + html.EscapeString(words) + `" width="1200" height="630" loading="lazy" class="h-auto w-48 shrink-0 rounded-lg ring-1 ring-line" data-page-chat-picture>
+<div class="flex min-w-0 items-center gap-1"><p class="text-sm text-fg2" data-page-chat-label>In a chat</p>` +
+		ui.InfoSheetHTML(ui.InfoSheet{ID: "page-chat-about", Label: "About what a chat shows", Heading: "What a chat shows",
+			Lead: words + " Apps keep their own copy, so it stays in the chat even after you revoke the link. " +
+				"To change it, ask the page's agent for another cover, or for a plain card with only the title."}) + `</div>
+</div>
+`
 }
 
 // pageVersionsFold splits versions (newest first) into the newest
@@ -1736,7 +1816,8 @@ func pageResponseHTML(x pages.Response, blocks []pages.Block, read bool, now tim
 	var a pages.Answer
 	cut := false
 	if x.Kind == pages.KindFeedback {
-		// A Feedback pill's message: its words, whatever its version's form.
+		// A message from the former Feedback pill (stored before it was
+		// removed): its words, whatever its version's form.
 		a = pages.DescribeFeedback(x.Data)
 	} else if x.Kind == pages.KindUpload {
 		a.Heading = pages.UploadHeading(blocks, x.Component)
@@ -1893,6 +1974,25 @@ func pageResponseByAttr(x pages.Response) string {
 	return ""
 }
 
+// pageDictationChrome is the recorder the owner's own view of page p carries
+// for the page's own text boxes (internal/pages field_dictate.go) on a
+// server with speech-to-text (dictatePath, the one predicate) — and nil, no
+// microphone, on a server without it and for a team member reading a team's
+// page. A link's viewer is never given one (/transcribe is an operator's
+// alone): its shell is built without this. pages.Shell draws it only for a
+// version with no html block (OwnerChrome.ScriptFree).
+func (s *Server) pageDictationChrome(ctx context.Context, p pages.Page) *pages.DictationChrome {
+	path := s.dictatePath()
+	if path == "" || memberOnTeamPage(ctx, p) {
+		return nil
+	}
+	return &pages.DictationChrome{
+		Script: ui.DictateScriptJS(path),
+		FieldMic: ui.DictateControlHTML(path, pages.FieldDictateInputID, pages.FieldDictateNoteID, pages.FieldDictateMicID) +
+			ui.DictateNoteHTML(path, pages.FieldDictateNoteID, ""),
+	}
+}
+
 // handlePageView is GET /pages/{id}/view[?v=N]: the OWNER's own view of their
 // page — the same shell and content a link's viewer gets, with the version
 // chip — where what they send is recorded as theirs (pageSubmit, pageUpload:
@@ -1956,7 +2056,7 @@ func (s *Server) handlePageView(w http.ResponseWriter, r *http.Request) {
 		} else if l := shared[id]; l.Token != "" {
 			shareURL = s.pageLinkURL(l)
 		}
-		_ = ui.PageShareButton(id, p.Title, shareURL, s.ext.Pages.LinksReusable()).Render(&share)
+		_ = ui.PageShareIconButton(id, p.Title, shareURL, s.ext.Pages.LinksReusable(), s.pagePreviewWords(ctx, p)).Render(&share)
 	}
 	// The breadcrumbs: Pages, and on a team's page its team (no screen of
 	// a team's own pages exists, so that crumb is words, not a link).
@@ -1965,20 +2065,30 @@ func (s *Server) handlePageView(w http.ResponseWriter, r *http.Request) {
 		crumbs = append(crumbs, pages.Crumb{Label: s.teamNames(ctx, []int64{p.OwnerID})[p.OwnerID]})
 	}
 	sessHref, sessLabel := s.pageSessionLink(ctx, p)
+	menuSrc := ui.NavFramePath
 	if embed {
+		// Nor a menu button: the panel already sits beside the sidebar.
+		menuSrc = ""
 		// Framed in the session's own panel: no button back to the session
 		// it is already in.
 		sessHref, sessLabel = "", ""
 	}
 	vb := pagePath(id) + "/versions/" + strconv.Itoa(v.Version)
+	pol := s.pagePolicy(ctx, id, pageOwnerView(ctx, p))
 	serveShell(w, s.shellBrand(ctx, pages.ShellView{Title: v.Title, FrameSrc: vb + "/content", Base: vb, Nonce: pages.NewNonce(), Embed: embed, Keeps: pages.KeepKeys(v),
-		Feedback: s.pageFeedbackChrome(ctx, p),
+		Policy: pol, MediaStream: s.pageMediaStream(pol),
+		// A new version moves the view to it, unless the owner asked for this
+		// one (?v=N); the data arrives either way (page_live.go). None in a
+		// session's panel (ownerLive).
+		Live:      ownerLive(id, v.Version, n > 0, embed),
+		Dictation: s.pageDictationChrome(ctx, p),
 		Owner: &pages.OwnerChrome{PageID: id, Crumbs: crumbs, Updated: ui.PlainWhen(p.UpdatedAt, now), UpdatedMS: p.UpdatedAt.UnixMilli(),
 			Version: v.Version, Versions: list, DetailHref: pagePath(id),
 			SessionHref: sessHref, SessionLabel: sessLabel,
 			ShareButton: share.String(), ShareScript: ui.PageShareScript(),
 			// The version shown, by its own blocks: no html block, no bar.
 			ScriptFree: !pages.HasHTML(v.Blocks),
+			MenuSrc: menuSrc,
 			// The page switcher (page_switcher.go): its cards are fetched
 			// when it is opened, never here.
 			Switcher: pageSwitcherChrome(id, embed)}}))
@@ -2001,8 +2111,9 @@ func (s *Server) handlePagePreview(w http.ResponseWriter, r *http.Request) {
 }
 
 // handlePageVersionContent is GET /pages/{id}/versions/{v}/content: the
-// owner's view's content, sandboxed exactly as a link's (it is the same
-// document).
+// owner's view's content, sandboxed exactly as a link's. It is the same
+// document but for its embeds of other pages, which show this reader what
+// they may see (pageEmbeds).
 func (s *Server) handlePageVersionContent(w http.ResponseWriter, r *http.Request) {
 	if !s.pagesOn() {
 		http.NotFound(w, r)
@@ -2020,13 +2131,17 @@ func (s *Server) handlePageVersionContent(w http.ResponseWriter, r *http.Request
 		return
 	}
 	opts := s.pageRenderOptions(r.Context(), v)
+	opts.Embeds = s.pageEmbeds(r.Context(), v, false)
+	p, perr := s.ext.Pages.Page(r.Context(), id)
 	// A team member's own view of a TEAM's page takes no file yet (0165;
 	// team_pages.go teamPageNoFile refuses the upload too): its file fields
 	// are drawn off, saying so.
-	if p, err := s.ext.Pages.Page(r.Context(), id); err == nil && memberOnTeamPage(r.Context(), p) {
+	if perr == nil && memberOnTeamPage(r.Context(), p) {
 		opts.Uploads, opts.UploadsOff = false, pages.TeamUploadsOff
 	}
-	_ = servePageContent(w, r, pages.Content(v, opts))
+	// The same view handlePageView drew the frame for: the owner's own when
+	// the reader may manage the page (a page read failing is none of it).
+	_ = servePageContent(w, r, pages.Content(v, opts), s.pagePolicy(r.Context(), id, perr == nil && pageOwnerView(r.Context(), p)))
 }
 
 // handlePageRevokeLink is the owner's Revoke.
@@ -2044,6 +2159,8 @@ func (s *Server) handlePageRevokeLink(w http.ResponseWriter, r *http.Request) {
 	l, err := s.ext.Pages.RevokeLink(r.Context(), id, lid)
 	switch {
 	case err == nil:
+		// Its open live streams end before they send anything more.
+		s.pageLiveRecheck(id)
 		metrics.PageShareDecisions.WithLabelValues("revoked").Inc()
 		s.withdrawLinkCard(r.Context(), l)
 		http.Redirect(w, r, pagePath(id), http.StatusSeeOther)
@@ -2076,6 +2193,7 @@ func (s *Server) handlePageRollback(w http.ResponseWriter, r *http.Request) {
 		s.renderPageDetail(w, r, id, http.StatusInternalServerError, "The version could not be changed.", "", "")
 		return
 	}
+	s.pageLiveWake(id)
 	http.Redirect(w, r, pagePath(id), http.StatusSeeOther)
 }
 
@@ -2115,6 +2233,7 @@ func (s *Server) handlePageDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := r.Context()
 	closed, err := s.ext.Pages.CloseLinks(ctx, id)
+	s.pageLiveRecheck(id)
 	if errors.Is(err, pages.ErrNotFound) {
 		s.renderPagesList(w, r, http.StatusNotFound, "No such page.")
 		return

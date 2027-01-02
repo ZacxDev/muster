@@ -181,8 +181,8 @@ const NAMES: Record<string, { name: string; focus: string; description: string; 
     tail: ['Why is the nightly build red?', 'A flaky timeout in the upload test. I pinned the fake clock.'],
   },
 };
-// A window with no conversation (a shell, the Codex window, the opencode
-// window this harness runs no server for) has nothing muster can name: each
+// A window with no conversation (a shell, and the Codex and opencode windows,
+// for which this harness plays no session file and no server) has nothing muster can name: each
 // host gives its tmux sessions work-style LABELS instead (muster-mirror
 // -labels-file), drawn `<label>:<index>`, as an operator labels a real host.
 // The tasks session's label also titles its shell (tasks:2 is drawn
@@ -790,7 +790,7 @@ test('ask-flow.gif frames — two machines, a question, an answer, the agent con
   await page.waitForTimeout(250);
   await tapDot(page, asks, 0.5, askFlow);
   await asks.click();
-  await page.waitForURL((u) => u.pathname === '/attention');
+  await page.waitForURL((u) => u.pathname === '/asks');
   const item = page.locator('[data-attention-item]', { hasText: 'Tag v2.4.0' });
   await expect(item).toBeVisible({ timeout: 20_000 });
   await page.addStyleTag({ content: HIDE });

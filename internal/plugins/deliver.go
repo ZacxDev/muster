@@ -41,7 +41,8 @@ const (
 	// OutcomeDelivered: the chief's turn completed; the message is `delivered`.
 	OutcomeDelivered Outcome = "delivered"
 	// OutcomeUnconfirmed: the send failed after the text may have been pasted;
-	// the message is `unconfirmed` and is never sent again.
+	// the message is `unconfirmed` and no delivery sends it again (the owner's Retry and
+	// the net in dropped.go may queue it).
 	OutcomeUnconfirmed Outcome = "unconfirmed"
 	// OutcomePending: nothing was pasted (no chief, chief not running, the
 	// session claim held, a typed refusal, a dial error…); the message stays
@@ -243,9 +244,8 @@ func (d *Deliverer) Deliver(parent context.Context, pluginID, messageID int64, c
 	// chief's session claim for its whole turn and settles its `delivering` row
 	// before releasing it, so a row still `delivering` to this chief while WE hold
 	// the claim was left by a process that died mid-turn (its claim has expired).
-	// It may have been pasted: it settles unconfirmed and is never sent again.
-	// ⚠ A row delivering to a chief that is never delivered to again (deleted,
-	// re-provisioned as a new row) stays `delivering` — still never resent.
+	// It may have been pasted, so it settles unconfirmed. Without another delivery to
+	// this chief, internal/api's sweep does it (dropped_turn.go RecoverAbandoned).
 	if n, err := d.store.RecoverDeliveries(ctx, chief.ID); err != nil {
 		d.log.Printf("plugins: agent %d: settle deliveries a dead process left: %v", chief.ID, err)
 	} else if n > 0 {
@@ -266,6 +266,13 @@ func (d *Deliverer) Deliver(parent context.Context, pluginID, messageID int64, c
 	retries, err := d.store.Retries(ctx, messageID)
 	if err != nil {
 		return pending("message_unreadable")
+	}
+	// One muster handed back says that instead (handedBackSentence).
+	back := false
+	if r, ok := d.store.(handedBackReader); ok {
+		if back, err = r.WasHandedBack(ctx, messageID); err != nil {
+			return pending("message_unreadable")
+		}
 	}
 	fresh, err := d.agents.Get(ctx, chief.ID)
 	if err != nil {
@@ -326,7 +333,8 @@ func (d *Deliverer) Deliver(parent context.Context, pluginID, messageID int64, c
 		// message is cut (and says so), never refused at every attempt.
 		limit = d.hostLimit
 	}
-	message := RenderMessageWithin(p, m, d.routing, d.hintsFor(ctx, fresh, m), Retry{Count: retries, Now: time.Now()}, d.ToolsFor(ctx, fresh), limit)
+	hints := d.hintsFor(ctx, fresh, m)
+	message := RenderMessageWithin(p, m, d.routing, hints, Retry{Count: retries, HandedBack: back, Now: time.Now()}, d.ToolsFor(ctx, fresh), limit)
 	pc := &agents.PartCollector{}
 	// What started this turn, for the chief's token telemetry (internal/chiefusage):
 	// this message — a task event, or an inbound message of p from its sender.
@@ -375,18 +383,23 @@ func (d *Deliverer) Deliver(parent context.Context, pluginID, messageID int64, c
 		d.log.Printf("plugins: message %d was sent (%s) but could NOT be recorded (settled=%v): %v",
 			messageID, outcome, ok, rerr)
 	}
+	if t, ok := d.store.(straightTeller); ok && len(hints.Straight) > 0 {
+		if err := t.StraightTold(bctx, hints.Straight); err != nil {
+			d.log.Printf("plugins: message %d: record what the chief was told went straight: %v (it is told again)", messageID, err)
+		}
+	}
 	// The row names the message it relays (chat_messages.plugin_message_id,
 	// migration 0096): what the agent page draws its collapsed relay row by.
 	_, _ = d.agents.AddChatMessage(bctx, agents.ChatMessage{AgentID: fresh.ID, SessionID: sess.ID, Role: "user", Content: message, PluginMessageID: messageID})
 	// The reply's ORDERED parts — text and tool calls interleaved — as an
-	// ordinary chat turn stores them, so the session shows what the chief did.
+	// ordinary chat turn stores them (agents.StoreTurnParts), so the session
+	// shows what the chief did.
 	parts := pc.Parts()
 	if len(parts) == 0 && reply != "" {
 		parts = []agents.TurnPart{{Kind: "text", Content: reply}}
 	}
-	for _, part := range parts {
-		_, _ = d.agents.AddChatMessage(bctx, agents.ChatMessage{AgentID: fresh.ID, SessionID: sess.ID, Role: "assistant",
-			Kind: part.Kind, Content: part.Content, ToolID: part.ToolID, ToolName: part.ToolName, ToolOK: part.ToolOK, ToolMS: part.ToolMS})
+	if _, err := agents.StoreTurnParts(bctx, d.agents, fresh.ID, sess.ID, parts); err != nil {
+		d.log.Printf("plugins: message %d: store the turn's %d parts: %v", messageID, len(parts), err)
 	}
 	d.log.Printf("plugins: plugin %d message %d: %s", pluginID, messageID, outcome)
 	return Result{Outcome: Outcome(outcome)}
@@ -404,6 +417,17 @@ func (d *Deliverer) Handed(ctx context.Context, p Plugin, chief agents.Agent, m 
 	}
 	_, err = d.agents.AddChatMessage(ctx, agents.ChatMessage{AgentID: chief.ID, SessionID: sess.ID, Role: "user", PluginMessageID: m.ID,
 		Content: RenderMessage(p, m, d.routing, Hints{}, Retry{Now: time.Now()}, d.ToolsFor(ctx, chief)) + "\n\n" + note})
+	return err
+}
+
+// Note records note, muster's own words about something of p's, in chief's conversation:
+// what its owner reads there. A Claude Code chief's own program never reads it.
+func (d *Deliverer) Note(ctx context.Context, p Plugin, chief agents.Agent, note string) error {
+	sess, err := d.session(ctx, p, chief)
+	if err != nil {
+		return err
+	}
+	_, err = d.agents.AddChatMessage(ctx, agents.ChatMessage{AgentID: chief.ID, SessionID: sess.ID, Role: "user", Content: note})
 	return err
 }
 

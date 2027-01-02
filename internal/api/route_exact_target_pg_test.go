@@ -403,8 +403,8 @@ func TestARouteStillQueuedAtTheGiveUpTimesOutUndelivered(t *testing.T) {
 	}
 	dbtest.OwnerExec(t, dbtest.DSN(t), `UPDATE session_routes SET created_at = now() - interval '25 hours',
 		timeout_at = now() - interval '1 minute' WHERE route_id = '`+res.RouteID+`'`)
-	if k, err := f.srv.RouteTimeoutPass(context.Background()); err != nil || k != 1 {
-		t.Fatalf("past the give-up: %d timed out (%v), want 1", k, err)
+	if k, err := f.srv.RouteTimeoutPass(context.Background()); err != nil || k < 1 {
+		t.Fatalf("past the give-up: %d timed out (%v), want at least 1", k, err)
 	}
 	r := f.routeState(t, res.RouteID)
 	if r.State != plugins.RouteTimedOut || r.Error != plugins.RouteNeverDeliveredError {

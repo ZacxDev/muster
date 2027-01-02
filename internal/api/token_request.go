@@ -134,7 +134,7 @@ const (
 // The route's refusals.
 const (
 	TokenRequestNotFound   = "no such key request for this machine (it expired, muster restarted, or the secret is wrong)"
-	TokenRequestScopeOnly  = "only a task-delivery, an owner-asks or an officer-relay key can be requested and approved on your phone; mint any other key in the browser at " + accountTokensPath
+	TokenRequestScopeOnly  = "only a task-delivery, an owner-asks, an officer-relay or an officer-items-read key can be requested and approved on your phone; mint any other key in the browser at " + accountTokensPath
 	TokenRequestTeamHost   = "a team host cannot request a key: a team has no phone to approve it on"
 	TokenRequestNoApprover = "no phone with a confirmation key is paired to this account, and this server has no passkeys: pair the muster app first (Account, Devices)"
 	TokenRequestTooMany    = "too many key requests: answer or let the open ones expire first (at most 3 open and 6 an hour per machine, 6 open and 12 an hour per account)"
@@ -146,6 +146,9 @@ const (
 	// TokenRequestRelayNoOfficer: one of them is not one of the owner's
 	// built-in officers (or the store is off).
 	TokenRequestRelayNoOfficer = "read_officer and queue_officer must each be one of your built-in officers (`muster officer ls`)"
+	// TokenRequestItemsReadOfficer: an officer-items-read request names its
+	// ONE officer as read_officer, and no queue_officer.
+	TokenRequestItemsReadOfficer = "an officer-items-read key names read_officer (one line of plain text) and no queue_officer"
 )
 
 // tokenRequest is one machine's request for a key.
@@ -430,7 +433,7 @@ func (s *Server) handleTokenRequestCreate(w http.ResponseWriter, r *http.Request
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, tokenRequestBodyLimit)
 	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": `the body is {"scope": "task-delivery" | "owner-asks" | "officer-relay", "name": "…", ` +
+		s.writeJSON(w, http.StatusBadRequest, map[string]any{"error": `the body is {"scope": "task-delivery" | "owner-asks" | "officer-relay" | "officer-items-read", "name": "…", ` +
 			`"read_officer"?, "queue_officer"?}`})
 		return
 	}
@@ -459,6 +462,9 @@ func (s *Server) handleTokenRequestCreate(w http.ResponseWriter, r *http.Request
 		name = "Task delivery on " + t.Host
 		if scope == apitokens.ScopeOfficerRelay {
 			name = "Officer relay on " + t.Host
+		}
+		if scope == apitokens.ScopeOfficerItemsRead {
+			name = "Officer items read on " + t.Host
 		}
 	}
 	// 🔴 AN OFFICER-RELAY KEY IS BOUND TO TWO OF THE OWNER'S OWN OFFICERS,
@@ -552,6 +558,9 @@ func (s *Server) handleTokenRequestCreate(w http.ResponseWriter, r *http.Request
 	if scope == apitokens.ScopeOfficerRelay {
 		filed["read_officer"], filed["queue_officer"] = req.readOfficer, req.queueOfficer
 	}
+	if scope == apitokens.ScopeOfficerItemsRead {
+		filed["read_officer"] = req.readOfficer
+	}
 	s.tokenRequestAudit(ctx, "api_token_request.filed", id, filed)
 	s.logger.Printf("token-request: host %s asked user %d for a %s key; card %d waits for the owner", t.Host, p.UserID, scope, ask.ID)
 	w.Header().Set("Cache-Control", "no-store")
@@ -592,28 +601,41 @@ func tokenRequestWords(r *tokenRequest) (title, can, sentence string) {
 			"read officer " + r.readOfficer + "'s items, contacts and approved templates, and queue items for officer " + r.queueOfficer,
 			"It can read officer " + r.readOfficer + "'s items, contacts and approved templates, and queue relay items (at most " +
 				strconv.Itoa(relayQueueCap) + " a day) for officer " + r.queueOfficer + ", and nothing else."
+	case apitokens.ScopeOfficerItemsRead:
+		return "Allow a key that reads an officer's items?",
+			"read officer " + r.readOfficer + "'s items",
+			"It can read officer " + r.readOfficer + "'s items, and nothing else: no contacts, no templates, and it cannot add, answer or change anything."
 	}
 	return "Allow a task delivery key?", "add files, comments and status to your tasks", tokenRequestScopeSentence
 }
 
 // tokenRequestRelayRefusal is why a key request of scope naming read and
 // queue officers is refused ("" when it is not): an officer-relay request
-// names two different officers, each one line of plain text and one the
+// names two different officers, an officer-items-read request names one read
+// officer and no queue officer, each one line of plain text and one the
 // owner defines in the built-in store now; any other scope names none.
 func (s *Server) tokenRequestRelayRefusal(ctx context.Context, owner int64, scope, read, queue string) string {
-	if scope != apitokens.ScopeOfficerRelay {
+	officers := []string{read, queue}
+	switch scope {
+	case apitokens.ScopeOfficerRelay:
+		if apitokens.RelayOfficersRefusal(read, queue) != nil || !plainKeyName(read) || !plainKeyName(queue) {
+			return TokenRequestRelayOfficers
+		}
+	case apitokens.ScopeOfficerItemsRead:
+		if apitokens.ItemsReadOfficerRefusal(read, queue) != nil || !plainKeyName(read) {
+			return TokenRequestItemsReadOfficer
+		}
+		officers = []string{read}
+	default:
 		if read != "" || queue != "" {
 			return TokenRequestRelayOfficers
 		}
 		return ""
 	}
-	if apitokens.RelayOfficersRefusal(read, queue) != nil || !plainKeyName(read) || !plainKeyName(queue) {
-		return TokenRequestRelayOfficers
-	}
 	if s.officerStore == nil {
 		return TokenRequestRelayNoOfficer
 	}
-	for _, o := range []string{read, queue} {
+	for _, o := range officers {
 		ok, err := s.officerStore.Defined(s.officerPrincipal(ctx, owner), owner, o)
 		if err != nil {
 			s.logger.Printf("token-request: user %d: is officer %s defined: %v", owner, o, err)

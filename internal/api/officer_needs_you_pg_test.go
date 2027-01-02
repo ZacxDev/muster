@@ -186,8 +186,9 @@ func TestNeedsYouDecidesADraftThroughTheAsksPagesBinding(t *testing.T) {
 	if d.Status != plugins.DraftApproved || d.ApprovedBodySHA256 == nil || *d.ApprovedBodySHA256 != sumHex([]byte(edited)) {
 		t.Fatalf("after the approval: %s, bound %v", d.Status, d.ApprovedBodySHA256)
 	}
-	if nd := needsYou(w.officerPage()); strings.Contains(nd, `data-draft-id="`+sid+`"`) || !strings.Contains(nd, `data-needs-count="0"`) {
-		t.Fatalf("the approved draft is still in Needs you")
+	// Nothing else waits, so there is no Needs-you card at all.
+	if page := w.officerPage(); strings.Contains(page, `data-draft-id="`+sid+`"`) || strings.Contains(page, `id="`+tNeedsYou+`"`) {
+		t.Fatalf("the approved draft is still in Needs you, or an empty Needs-you card is drawn")
 	}
 }
 
@@ -273,13 +274,13 @@ func TestNeedsYouAnswersTheOfficersAsk(t *testing.T) {
 	}
 	aid := strconv.FormatInt(asks[0].ID, 10)
 	nd := needsYou(w.officerPage())
-	for _, want := range []string{`action="/attention/asks/` + aid + `/answer"`, `name="option" value="Yes, today"`, `name="return" value="` + tOfficerBack + `"`,
+	for _, want := range []string{`action="/asks/asks/` + aid + `/answer"`, `name="option" value="Yes, today"`, `name="return" value="` + tOfficerBack + `"`,
 		"Post the launch thread today?", `data-needs-count="1"`} {
 		if !strings.Contains(nd, want) {
 			t.Errorf("Needs you lacks %q", want)
 		}
 	}
-	rec := w.post("/attention/asks/"+aid+"/answer", withBack(url.Values{"option": {"Yes, today"}}))
+	rec := w.post("/asks/asks/"+aid+"/answer", withBack(url.Values{"option": {"Yes, today"}}))
 	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != tOfficerBack {
 		t.Fatalf("answer from the officer page: %d %q", rec.Code, rec.Header().Get("Location"))
 	}
@@ -330,9 +331,9 @@ func TestARefusalIsRefiledAtItsTimeOrDropped(t *testing.T) {
 	if out := w.call(officers.ToolClaim, `{}`); !strings.Contains(out, `"item":null`) {
 		t.Fatalf("a claim-next took a decided refusal: %s", out)
 	}
-	nd = needsYou(w.officerPage())
-	if strings.Contains(nd, `data-refusal="`) || !strings.Contains(nd, `data-needs-count="0"`) {
-		t.Fatal("a decided refusal is still in Needs you")
+	// Nothing else waits, so there is no Needs-you card at all.
+	if page := w.officerPage(); strings.Contains(page, `data-refusal="`) || strings.Contains(page, `id="`+tNeedsYou+`"`) {
+		t.Fatal("a decided refusal is still in Needs you, or an empty Needs-you card is drawn")
 	}
 	for _, c := range []struct {
 		item int64
@@ -575,15 +576,15 @@ func TestWhatItDidReadsInPlainWordsNewestFirst(t *testing.T) {
 }
 
 // TestRunControlsTakeAnEnvOfficerToo: the officer MUSTER_OFFICERS declares
-// (the world's) is read-only, yet its run controls are drawn in Needs you and
+// (the world's) is read-only, yet its run controls are drawn in its Budget card and
 // work — Run now queues its owner's item, Pause switches its def off (the
 // switch the wake loop honours) — because they write its queue and switch,
 // never its declaration.
 func TestRunControlsTakeAnEnvOfficerToo(t *testing.T) {
 	w := newOutboundWorld(t, true)
-	nd := needsYou(w.officerPage())
+	nd := section(w.officerPage(), officerBudgetID, "</section>")
 	if !strings.Contains(nd, `id="officer-run"`) || !strings.Contains(nd, `action="`+tOfficerBack+`/run"`) || !strings.Contains(nd, `action="`+tOfficerBack+`/pause"`) {
-		t.Fatalf("the env officer's Needs you has no run controls:\n%.800s", nd)
+		t.Fatalf("the env officer's Budget card has no run controls:\n%.800s", nd)
 	}
 	if rec := w.post(tOfficerBack+"/run", url.Values{}); rec.Code != http.StatusSeeOther {
 		t.Fatalf("Run now: %d %.300s", rec.Code, rec.Body.String())
@@ -628,7 +629,7 @@ func TestTheOfficerHeadAndListArePlainWords(t *testing.T) {
 		t.Fatalf("declare: %d %s", rec.Code, rec.Body.String())
 	}
 	page := r.page(t, 1, http.MethodGet, "/officers/"+declID, nil).Body.String()
-	head := section(page, "officer-head", `id="officer-needs-you"`)
+	head := section(page, "officer-head", `id="officer-budget"`)
 	top := visibleText(head)
 	for _, hidden := range []string{declID, "MUSTER_", "Claude Code window", "scratch directory"} {
 		if strings.Contains(top, hidden) {
@@ -643,13 +644,20 @@ func TestTheOfficerHeadAndListArePlainWords(t *testing.T) {
 			t.Errorf("the head does not say %q", want)
 		}
 	}
-	tech := section(page, "officer-technical", "</details>")
-	if !strings.Contains(page, `<details class="`) || strings.Contains(tech, " open") || !strings.Contains(tech, `id="officer-queue"`) ||
-		strings.Index(page, `id="officer-technical"`) < strings.Index(page, `id="officer-schedules"`) {
-		t.Errorf("the queue is not in a closed Technical details after Schedules")
+	// No Technical details at all (item 7): the raw queue is the Activity
+	// tab's in words and GET /api/officers/defs/{officer}/items whole.
+	for _, gone := range []string{`id="officer-technical"`, `id="officer-queue"`, "Technical details"} {
+		if strings.Contains(page, gone) {
+			t.Errorf("the page still draws %s", gone)
+		}
 	}
-	if !strings.Contains(page, ui.NavDocumentColumnClass) {
-		t.Errorf("the officer's page does not take the full content width")
+	// The agent page's column, with the layout's breadcrumbs (items 1, 2).
+	if !strings.Contains(page, `class="`+ui.NavDocumentAgentClass+`"`) || strings.Contains(page, `class="`+ui.NavDocumentColumnClass+`"`) {
+		t.Errorf("the officer's page is not in the agent page's column")
+	}
+	if !strings.Contains(page, `<nav aria-label="Breadcrumb" data-breadcrumbs=""><ol class="`+ui.BreadcrumbsClass+`"><li class="flex min-w-0 items-center gap-1"><a href="/officers" class="`) ||
+		strings.Contains(page, "← Officers") {
+		t.Errorf("the way back is not the layout's breadcrumbs")
 	}
 	list := r.page(t, 1, http.MethodGet, "/officers", nil).Body.String()
 	row := section(list, "officers-mine", `id="officers-runtimes"`)
@@ -659,7 +667,7 @@ func TestTheOfficerHeadAndListArePlainWords(t *testing.T) {
 	if top := visibleText(row); strings.Contains(top, declID) || strings.Contains(top, "MUSTER_") {
 		t.Errorf("the list row shows the id or a setting in its top layer:\n%s", top)
 	}
-	if !strings.Contains(row, "officer "+declID) || !strings.Contains(list, ui.NavDocumentColumnClass) {
+	if !strings.Contains(row, "officer "+declID) || !strings.Contains(list, `class="`+ui.NavDocumentAgentClass+`"`) {
 		t.Errorf("the list row has no id behind its ⓘ, or the list is not wide")
 	}
 }

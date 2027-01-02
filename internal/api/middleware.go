@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ZacxDev/muster/internal/errlog"
 	"github.com/ZacxDev/muster/internal/metrics"
 	"github.com/ZacxDev/muster/internal/pages"
 	"github.com/ZacxDev/muster/internal/plugins"
@@ -113,7 +114,20 @@ func (s *Server) recoverMiddleware(next http.Handler) http.Handler {
 		defer func() {
 			if rec := recover(); rec != nil {
 				metrics.Panics.WithLabelValues("http").Inc()
-				s.logger.Printf("PANIC %s %s: %v\n%s", r.Method, accessLogPath(r.URL), rec, debug.Stack())
+				stack := debug.Stack()
+				s.logger.Printf("PANIC %s %s: %v\n%s", r.Method, accessLogPath(r.URL), rec, stack)
+				// The error log's chokepoint (errors.go): the panic's value and
+				// the function that panicked, never the request. Not
+				// http.ErrAbortHandler: that is how a handler (ReverseProxy's,
+				// an SSE stream through /connect/) ends a request whose client
+				// left, not an error.
+				if rec != http.ErrAbortHandler {
+					ev := errlog.PanicEvent(errlog.SourceServer, "http", rec, stack)
+					if ev.Location == "" {
+						ev.Location = routeLabel(r)
+					}
+					s.recordError(ev)
+				}
 				// Best-effort 500; if the handler already wrote a header this is a no-op.
 				w.WriteHeader(http.StatusInternalServerError)
 			}
@@ -133,6 +147,18 @@ func safeGo(logger *log.Logger, what string, fn func()) {
 	}()
 }
 
+// safeGoJob is safeGo for a job runner's goroutine (jobs_queue.go): the same
+// recovery and log line, and its panic is the error log's "job.panic" (source
+// job) rather than a goroutine's.
+func safeGoJob(logger *log.Logger, what string, fn func()) {
+	// Through safeGo, so the package's one `go` stays there: recoverJob,
+	// deferred inside, takes the panic first, and safeGo's own sees none.
+	safeGo(logger, what, func() {
+		defer recoverJob(logger, what)
+		fn()
+	})
+}
+
 // safeGoDone is safeGo for a goroutine wg tracks (the caller has already
 // called wg.Add(1)): wg.Done runs AFTER a panic is recovered and logged.
 //
@@ -144,8 +170,15 @@ func safeGo(logger *log.Logger, what string, fn func()) {
 // 45664334120, WaitForOfficerReprompts). TestNoSafeGoReleasesAWaiterBeforeItsPanicIsLogged
 // holds every safeGo call in this package to it.
 func safeGoDone(logger *log.Logger, what string, wg *sync.WaitGroup, fn func()) {
+	safeGoThen(logger, what, fn, wg.Done)
+}
+
+// safeGoThen is safeGo with a signal: then runs once fn has returned or
+// panicked, AFTER a panic is recovered and logged (safeGoDone's ordering, for
+// a waiter that is not a WaitGroup — a mirror read's done channel).
+func safeGoThen(logger *log.Logger, what string, fn, then func()) {
 	go func() {
-		defer wg.Done()
+		defer then()
 		defer recoverGoroutine(logger, what)
 		fn()
 	}()
@@ -215,7 +248,9 @@ func runRecovered(ctx context.Context, logger *log.Logger, name string, run func
 		if rec := recover(); rec != nil {
 			panicked = true
 			metrics.Panics.WithLabelValues("goroutine").Inc()
-			logger.Printf("PANIC in background loop %s: %v\n%s", name, rec, debug.Stack())
+			stack := debug.Stack()
+			logger.Printf("PANIC in background loop %s: %v\n%s", name, rec, stack)
+			errlog.Report(errlog.PanicEvent(errlog.SourceServer, "loop", rec, stack))
 		}
 	}()
 	run(ctx)
@@ -230,9 +265,25 @@ func runRecovered(ctx context.Context, logger *log.Logger, name string, run func
 // safeGoDone.
 func recoverGoroutine(logger *log.Logger, what string) {
 	if rec := recover(); rec != nil {
-		metrics.Panics.WithLabelValues("goroutine").Inc()
-		logger.Printf("PANIC in goroutine %s: %v\n%s", what, rec, debug.Stack())
+		goroutinePanicked(logger, what, rec, errlog.SourceServer, "goroutine")
 	}
+}
+
+// recoverJob is recoverGoroutine for a job's run (jobs_queue.go): its panic
+// is the error log's "job.panic", source job.
+func recoverJob(logger *log.Logger, what string) {
+	if rec := recover(); rec != nil {
+		goroutinePanicked(logger, what, rec, errlog.SourceJob, "job")
+	}
+}
+
+// goroutinePanicked counts, logs and records a recovered goroutine panic:
+// the error log's event is source's, kind "<what>.panic".
+func goroutinePanicked(logger *log.Logger, what string, rec any, source, kind string) {
+	metrics.Panics.WithLabelValues("goroutine").Inc()
+	stack := debug.Stack()
+	logger.Printf("PANIC in goroutine %s: %v\n%s", what, rec, stack)
+	errlog.Report(errlog.PanicEvent(source, kind, rec, stack))
 }
 
 // permissionsPolicy is the Permissions-Policy every response carries.
@@ -343,7 +394,8 @@ func contentSecurityPolicy(frameAncestors, frameSrc string) string {
 
 // allowSameOriginFrame lets THIS ORIGIN, and only it, frame the response: the
 // four pages of a Rendered | Terminal switch, whose other view is opened in a
-// frame over the one on screen (ui/view_swap.go) — frame-ancestors 'self' and
+// frame over the one on screen (ui/view_swap.go), and the sidebar's own
+// document, which a page's view opens over itself (handleNavFrame) — frame-ancestors 'self' and
 // X-Frame-Options SAMEORIGIN in place of the 'none' / DENY every other
 // response keeps. An uploaded file is served with a sandbox CSP, so its origin
 // is opaque, not 'self': it cannot frame these either.
@@ -372,6 +424,8 @@ func (s *Server) accessLog(next http.Handler) http.Handler {
 		next.ServeHTTP(sw, r)
 		dur := time.Since(start)
 		metrics.ObserveHTTP(routeLabel(r), r.Method, sw.status, dur)
+		// A 5xx is the error log's (errors.go, errorStatus).
+		s.recordStatus(r, sw.status)
 		s.logger.Printf("%s %s %d %s", r.Method, accessLogPath(r.URL), sw.status, dur.Round(time.Millisecond))
 	})
 }

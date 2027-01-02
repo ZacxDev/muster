@@ -45,6 +45,8 @@ var musterToolLabels = map[string]string{
 	"task_forward":             "Passed a task update on",
 	"task_route_attention":     "Put a task in front of you",
 	"track_task":               "Noted which task it's on",
+	"land_request":             "Asked for its change to be landed",
+	"land_status":              "Checked how its change is doing",
 
 	// Questions for you.
 	"ask_owner":               "Asked you a question",
@@ -58,15 +60,17 @@ var musterToolLabels = map[string]string{
 	"notify_owner":            "Sent you a notification",
 
 	// Pages.
-	"page_create":        "Made a page",
-	"page_update":        "Updated a page",
-	"page_get":           "Read a page",
-	"page_list":          "Looked at its pages",
-	"page_responses":     "Read a page's responses",
-	"page_share_request": "Asked to share a page",
-	"page_link_revoke":   "Turned off a page link",
-	"page_asset_upload":  "Added an image or video to a page",
-	"page_asset_delete":  "Removed an image or video from a page",
+	"page_create":               "Made a page",
+	"page_update":               "Updated a page",
+	"page_get":                  "Read a page",
+	"page_list":                 "Looked at its pages",
+	"page_responses":            "Read a page's responses",
+	"page_share_request":        "Asked to share a page",
+	"page_link_revoke":          "Turned off a page link",
+	"page_capabilities_request": "Asked to let a page do more",
+	"page_data_put":             "Updated a page's live data",
+	"page_asset_upload":         "Added an image or video to a page",
+	"page_asset_delete":         "Removed an image or video from a page",
 
 	// Sessions and agents.
 	"fleet_list":           "Looked over your sessions",
@@ -147,6 +151,8 @@ var musterToolLabels = map[string]string{
 	"officer_engagement_by_post":      "Looked at engagement per post",
 	"officer_post_draft":              "Asked to post something",
 	"officer_post_readback":           "Asked whether a post is live",
+	"officer_post_metrics":            "Looked at its posts' engagement",
+	"officer_scoreboard":              "Looked at its progress",
 	"officer_content_due":             "Looked at its scheduled posts",
 	"officer_item_enqueue":            "Queued work for an officer",
 	"officer_my_state":                "Looked at its own work",
@@ -154,6 +160,7 @@ var musterToolLabels = map[string]string{
 	"officer_task_create":             "Asked for a task",
 	"officer_task_handoff":            "Handed a task to the chief",
 	"officer_confirm_card":            "Asked you to approve something",
+	"officer_propose_instructions":    "Suggested a change to its instructions",
 	"officer_refusal_refile":          "Filed a refused post again",
 	"officer_refusal_drop":            "Dropped a refused post",
 	"officer_flood_block_propose":     "Suggested blocking a traffic flood",

@@ -97,7 +97,7 @@ func TestAnOfficersDraftOnThePhoneShowsItsTextAndApprovesIt(t *testing.T) {
 	if strings.Join(strings.Fields(p.Body), " ") != strings.Join(strings.Fields(phonePostA), " ") {
 		t.Fatalf("the draft's notification body %q; want its exact text %q", p.Body, phonePostA)
 	}
-	if p.URL != "/attention?tab=drafts#draft-"+strconv.FormatInt(id, 10) {
+	if p.URL != "/asks?tab=drafts#draft-"+strconv.FormatInt(id, 10) {
 		t.Fatalf("the draft's notification opens %q; want its card", p.URL)
 	}
 	rec, err := w.srv.answerAskFrom(w.phoneOf(1), card.ID, "Approve", attention.AnswerSource{})

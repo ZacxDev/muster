@@ -48,7 +48,7 @@ func TestAnAsksPDFIsDrawnByTheViewerAndOtherFilesAreNot(t *testing.T) {
 	if len(got) != 3 || !got[0].PDF || got[0].Image || got[1].PDF || !got[1].Image || got[2].PDF || got[2].Image {
 		t.Fatalf("want only the PDF marked PDF, only the PNG Image: %+v", got)
 	}
-	if got[0].URL != "/attention/asks/41/attachments/AAAAAAAAAAAAAAAAAAAAAA" || got[0].Size != "3.0 MB" {
+	if got[0].URL != "/asks/asks/41/attachments/AAAAAAAAAAAAAAAAAAAAAA" || got[0].Size != "3.0 MB" {
 		t.Errorf("the PDF's route or size: %+v", got[0])
 	}
 }

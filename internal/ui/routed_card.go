@@ -81,6 +81,8 @@ func routedFrom(rb plugins.RoutedBlock) (from, line string) {
 		line = "Passed on by you"
 	case plugins.RoutedViaThread:
 		line = "A reply in a conversation this session started"
+	case plugins.RoutedViaConversation:
+		line = "Continues a conversation this session is in"
 	case plugins.RoutedViaRule:
 		line = "Sent here by a rule you approved"
 	case plugins.RoutedViaRedraft:

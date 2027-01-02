@@ -185,6 +185,8 @@ func (s *server) handleCLIs(w http.ResponseWriter, r *http.Request) {
 	// busy state, and any other opencode process as Unaccounted. Left out, a
 	// busy opencode lane would read as idle and owner_asked would fail OPEN.
 	clis = append(clis, s.opencodeCLIs(r.Context(), procRoot)...)
+	// And every Codex one, for the same reason (codex.go).
+	clis = append(clis, s.codexCLIs(procRoot)...)
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(cliActivity{Version: cliActivityVersion, CLIs: clis})
 }
@@ -256,30 +258,7 @@ func (s *server) opencodeCLIs(ctx context.Context, root string) []cliEntry {
 			out = append(out, e)
 		}
 	}
-	bin := s.opencodeBin()
-	ents, _ := os.ReadDir(root)
-	for _, d := range ents {
-		pid, err := strconv.Atoi(d.Name())
-		if err != nil || pid <= 1 || own[pid] {
-			continue
-		}
-		stat, err := os.ReadFile(filepath.Join(root, d.Name(), "stat"))
-		if err != nil {
-			continue
-		}
-		st, ok := procstat.Parse(stat)
-		if !ok || st.State == "Z" {
-			continue
-		}
-		argv0 := ""
-		if cmd, err := os.ReadFile(filepath.Join(root, d.Name(), "cmdline")); err == nil {
-			argv0, _, _ = strings.Cut(string(cmd), "\x00")
-		}
-		if isCLIProcess(argv0, st.Comm, bin) {
-			out = append(out, cliEntry{PID: pid, Status: cliStatusUnaccounted, Unaccounted: true})
-		}
-	}
-	return out
+	return append(out, strayCLIs(root, s.opencodeBin(), own)...)
 }
 
 // cliBin is the program ccd starts its CLIs as: the primary's supervisor's,

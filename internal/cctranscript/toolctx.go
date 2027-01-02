@@ -93,7 +93,7 @@ func EstimateTokens(output, in, out int64, outputKnown bool) int64 {
 //     result sizes alone, which reads low.
 //
 // A call whose result never arrives, whose next turn has not happened yet, or
-// whose size is unknown and usage absent (opencode) gets no cost at all: an
+// whose size is unknown and usage absent (an older host's opencode) gets no cost at all: an
 // absent badge, not a guess.
 
 // The ToolCost kinds.
@@ -296,8 +296,8 @@ func (c *ToolContext) settle(next int64) []ToolCost {
 }
 
 // estimate is p's cost from its size — none when its size is not known at
-// all (an opencode call: muster reads neither its input text nor its output),
-// since "~+0" would claim the call cost nothing.
+// all (an opencode call from a host that predates its tool details), since
+// "~+0" would claim the call cost nothing.
 func estimate(p pendingCall, output int64, known bool, why string) (ToolCost, bool) {
 	if p.in+p.out == 0 {
 		return ToolCost{}, false

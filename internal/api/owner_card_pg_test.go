@@ -96,7 +96,7 @@ func TestAskOwnerFilesAStoredCardOnTheAttentionViewAndPhone(t *testing.T) {
 	if want := "attention-ask-" + strconv.FormatInt(id, 10); !strings.Contains(strings.Join(f.pushes(), "\n"), want) {
 		t.Errorf("no push %s reached the owner's phone: %v", want, f.pushes())
 	}
-	if page := f.page(t, "/attention"); !strings.Contains(page, "Which host?") {
+	if page := f.page(t, "/asks"); !strings.Contains(page, "Which host?") {
 		t.Error("the card is not on the owner's Attention view")
 	}
 }

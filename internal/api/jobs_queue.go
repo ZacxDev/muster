@@ -98,7 +98,7 @@ func (s *Server) kickJobs(agentID int64) {
 	if s.ext.Jobs == nil || agentID == 0 || s.jobsStopping.Load() || !s.jobDrains.start(agentID) {
 		return
 	}
-	safeGo(s.logger, "job queue of agent "+strconv.FormatInt(agentID, 10), func() { s.drainJobs(agentID) })
+	safeGoJob(s.logger, "job queue of agent "+strconv.FormatInt(agentID, 10), func() { s.drainJobs(agentID) })
 }
 
 // drainJobs runs agentID's queue until it is empty (or its head cannot be
@@ -138,6 +138,11 @@ func (s *Server) drainJobsOnce(agentID int64) {
 		if len(heads) == 0 {
 			return
 		}
+		// An agent that sleeps is woken first; the wake kicks this queue again
+		// once it runs (wakeStep), and so does the reaper's pass.
+		if s.jobWakes(agentID, heads[0].ID) {
+			return
+		}
 		h := heads[0]
 		if h.ID == last {
 			// The job just run is still queued: its outcome could not be
@@ -169,7 +174,7 @@ func (s *Server) drainJobsOnce(agentID int64) {
 		func() {
 			// Deferred directly, as safeGo's is: a job's panic is recorded on
 			// the job by runJob, logged here, and the drain goes on.
-			defer recoverGoroutine(s.logger, "job "+strconv.FormatInt(j.ID, 10))
+			defer recoverJob(s.logger, "job "+strconv.FormatInt(j.ID, 10))
 			s.runJob(ctx, j)
 		}()
 	}
@@ -246,6 +251,25 @@ func (s *Server) dispatchQueuedJobs(ctx context.Context) {
 		}
 		fcancel()
 	}
+}
+
+// jobWakes reports whether agentID sleeps, or is being put to sleep or woken —
+// its jobs then wait — and asks for its wake, once for job head (a wake that
+// was given up since that job came is not asked for again by it).
+func (s *Server) jobWakes(agentID, head int64) bool {
+	if s.sleepStore() == nil {
+		return false
+	}
+	ctx, cancel := outcomeCtx(context.Background())
+	defer cancel()
+	a, err := s.ext.Agents.Get(ctx, agentID)
+	if err != nil || !a.AwaitsWake() {
+		return false
+	}
+	if j, err := s.ext.Jobs.Get(ctx, head); err == nil && !a.Waking() {
+		s.wantWake(ctx, a, j.CreatedAt)
+	}
+	return true
 }
 
 // StopJobs is the FIRST step of a graceful shutdown (internal/cmd/server's

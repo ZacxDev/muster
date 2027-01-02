@@ -81,8 +81,12 @@ const (
 // is its preview now) — the call in words (stepUpCallWords), never its JSON,
 // and no hash of any kind (the operator: "dont show the mime, size, sha").
 func stepUpDetails(host, label, what, name, args, why string) string {
-	return fmt.Sprintf("A session on %s (%s) asks to %s.\nThe call: %s, %s.\n\n%s, and its sessions are named by a header "+
-		"any process there can set — so this needs you. Confirm on your paired phone to let it happen (a signed action; a browser answer is refused), "+
+	return stepUpDetailsWhy(host, label, what, name, args, why+", and its sessions are named by a header any process there can set")
+}
+
+// stepUpDetailsWhy is stepUpDetails for a why that is not about the machine.
+func stepUpDetailsWhy(host, label, what, name, args, why string) string {
+	return fmt.Sprintf("A session on %s (%s) asks to %s.\nThe call: %s, %s.\n\n%s — so this needs you. Confirm on your paired phone to let it happen (a signed action; a browser answer is refused), "+
 		"or decide it in muster's web UI instead.",
 		host, label, what, name, stepUpCallWords(args), why)
 }
@@ -213,12 +217,62 @@ func (s *Server) stepUpCardFor(ctx context.Context, host string, c toolCaller, n
 		if name == pluginContentSetDecideTool {
 			s.stepUpContentSetCard(ctx, args, card)
 		}
+		if name == routeToSessionToolName {
+			s.stepUpRouteCard(ctx, args, card)
+		}
 		if name == pluginOutboundBatchDecideTool {
 			card.Projects = s.stepUpBatchProjects(ctx, args)
 		}
+		if _, taskWrite := upstreamTaskTools[name]; taskWrite {
+			card.About = s.stepUpTaskWhere(ctx, args)
+		}
+	}
+	if c.unproven {
+		// 🔴 THE WARNING IS THE CARD'S WHY, on every face, and the session the call
+		// names is never "who asked". A draft's own why moves to the where line.
+		if card.About == "" || card.About == stepUpAskedByPrefix+asker {
+			card.About = ""
+			if card.Why != stepUpAskedByPrefix+asker {
+				card.About = card.Why
+			}
+		}
+		card.Why, card.Asker = unprovenCallerWarning(c.asker.MirrorSession, asker), unprovenAsker
 	}
 	stepUpCutPreview(card)
 	return card
+}
+
+// unprovenAsker is who asked, on the card of a call muster could not match to the
+// session it names (toolCaller.unproven).
+const unprovenAsker = "a program muster could not identify"
+
+// unprovenCallerWarning is what an ask of such a call says first; key and label are
+// those of the session it names.
+func unprovenCallerWarning(key, label string) string {
+	return "⚠ muster could not confirm who asks: the call names your " + sessionRuntimeWord(key) + " session " + fence.Cut(strings.TrimSpace(label), 80) +
+		", but another program on that machine may have made it"
+}
+
+// stepUpTaskWhere is an outside tracker's task on its card: its number, the title
+// muster last had from the tracker, and the tracker's name in muster. 🔴 READ FROM
+// MUSTER'S OWN RECORD, never from the call.
+func (s *Server) stepUpTaskWhere(ctx context.Context, args string) string {
+	var in struct {
+		ID int64 `json:"id"`
+	}
+	_ = json.Unmarshal([]byte(orEmptyJSON(args)), &in)
+	where := "Task #" + strconv.FormatInt(in.ID, 10)
+	n, err := s.ext.Notes.Get(ctx, in.ID)
+	if err != nil || !n.IsReference() {
+		return where + " (muster could not read its title)"
+	}
+	tracker := "an outside tracker"
+	if s.ext.Plugins != nil {
+		if p, err := s.ext.Plugins.Plugin(ctx, n.Ref.PluginID); err == nil && strings.TrimSpace(p.Label) != "" {
+			tracker = fence.Cut(textplain.Title(fence.Sanitize(p.Label)), 40)
+		}
+	}
+	return where + " in " + tracker + ". Its title, from muster's record: “" + fence.Cut(textplain.Title(fence.Sanitize(n.Ref.Snapshot.Title)), 90) + "”"
 }
 
 // stepUpExcerptRefuse ends every excerpt line (attention.StepUpCard.Excerpt).
@@ -324,13 +378,48 @@ func stepUpToolSummary(name, args, what, held, route string) (title, preview, wh
 		Kind         string      `json:"kind"`
 		SubjectKey   string      `json:"subject_key"`
 		SetID        json.Number `json:"set_id"`
+		Subjects     []string    `json:"subjects"`
+		Text         string      `json:"text"`
+		Status       string      `json:"status"`
+		Force        bool        `json:"force"`
+		Decline      bool        `json:"decline"`
+		NoAnswer     bool        `json:"no_answer"`
 	}
 	_ = json.Unmarshal([]byte(orEmptyJSON(args)), &in)
 	approve := in.Decision == "approve"
 	switch name {
+	case sessionRouteTool:
+		to := make([]string, 0, len(in.Subjects))
+		for _, sub := range in.Subjects {
+			to = append(to, fence.Cut(strings.TrimSpace(sub), 100))
+		}
+		return "Send this to your other sessions?", in.Text, "To " + strconv.Itoa(len(to)) + ": " + fence.Cut(strings.Join(to, ", "), 300)
+	case chiefRestartTool:
+		if in.Force {
+			return "Restart your chief?", "Stop your chief and start it again, cutting off a turn it is in.", ""
+		}
+		return "Restart your chief?", "Stop your chief and start it again.", ""
+	case pluginDraftRetryTool:
+		return "Send this draft again?", "Try draft #" + in.ID.String() + " again, exactly as you approved it: its last try failed and sent nothing.", ""
+	case pluginContentEntryVetoTool:
+		return "Stop a scheduled post?", "Never post content entry #" + in.ID.String() + ".", ""
+	case pluginContentSetSuspendTool:
+		return "Suspend a content set?", "Content set #" + in.SetID.String() + " approves no more posts.", ""
+	case pluginContentTemplateSuspendTool:
+		return "Suspend a message template?", "Template #" + in.ID.String() + " approves no more messages.", ""
+	case taskCommentTool:
+		return "Post this comment to the outside tracker?", in.Body, "Task #" + in.ID.String()
+	case taskSetStatusTool:
+		return "Change this task in the outside tracker?", "Set it to " + strings.ReplaceAll(in.Status, "_", " ") + ".", "Task #" + in.ID.String()
 	case dispatchApproveTool:
 		return "Start this agent?", "The held start: " + held, ""
 	case routeReplyToolName:
+		if in.Decline {
+			return "Hand this back?", in.Body, route
+		}
+		if in.NoAnswer {
+			return "Leave this message without an answer?", in.Body, route
+		}
 		return "Send this answer to a routed message?", in.Body, route
 	case attentionAnswerTool:
 		to := "your ask"
@@ -612,7 +701,7 @@ func stepUpCardHTML(c *attention.StepUpCard) string {
 	esc := html.EscapeString
 	var b strings.Builder
 	b.WriteString(`<div class="flex min-w-0 flex-col gap-3" data-stepup-card data-tool="` + esc(c.Tool) + `">
-<h2 class="break-words text-xl font-semibold leading-snug text-fg" data-stepup-title>` + esc(textplain.Title(stepUpTitleText(c))) + `</h2>
+<h2 class="` + ui.StepUpTitleClass + `" data-stepup-title>` + esc(textplain.Title(stepUpTitleText(c))) + `</h2>
 <p class="break-words text-base text-fg" data-stepup-why>` + esc(c.Why) + `</p>
 `)
 	if c.About != "" {

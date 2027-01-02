@@ -165,6 +165,8 @@ func (s *Server) registerAgentRoutes(mux Mux) {
 	// derives the provisioner's routes from literal patterns only.
 	mux.HandleFunc("POST /agents/{id}/start", s.requireSession(s.requireFreshSignIn(s.requireLifecycleProvisioner(s.handleAgentStart), agentStartGate)))
 	mux.HandleFunc("POST /agents/{id}/stop", s.requireSession(s.requireLifecycleProvisioner(s.handleAgentStop)))
+	mux.HandleFunc("POST /agents/{id}/wake", s.requireOperatorWrite(s.handleAgentWake))
+	mux.HandleFunc("POST /agents/waiting-starts/{id}/cancel", s.requireOperatorWrite(s.handleWaitingStartCancel))
 	// Credential rotation (team_admin.go): the owner's own agent, or a team
 	// agent by a manager of its team, as the team. Same-origin, like every
 	// form that changes an agent's identity. NOT behind
@@ -404,7 +406,7 @@ func (s *Server) handleAgentStatusIcon(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not load agent", http.StatusInternalServerError)
 		return
 	}
-	status := s.liveStatus(ctx, a)
+	status := shownStatus(a, s.liveStatus(ctx, a))
 	awaiting := s.AwaitingApproval(a.ID)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	// The strip says what it was drawn with (ui.StatusPollPath); when that is no
@@ -517,11 +519,19 @@ func (s *Server) handleSessionRead(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad session id", http.StatusBadRequest)
 		return
 	}
+	// Never another person's chat with an officer (otherPersonsOfficerChat):
+	// a team member could otherwise clear it, the same 404 as a session the
+	// viewer cannot read.
+	if sess, err := s.ext.Agents.GetSession(r.Context(), sid); err == nil && otherPersonsOfficerChat(r.Context(), sess) {
+		http.NotFound(w, r)
+		return
+	}
 	if err := s.ext.Agents.MarkSessionRead(r.Context(), sid); err != nil {
 		s.logger.Printf("agents: mark session %d read: %v", sid, err)
 		http.Error(w, "could not mark read", http.StatusInternalServerError)
 		return
 	}
+	s.phoneChanged(requestOwner(r.Context())) // no event says a chat was read
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -543,8 +553,9 @@ func (s *Server) handleSessionRead(w http.ResponseWriter, r *http.Request) {
 // callers in a loop pass an index they fetched once; agentPageCard is the
 // single-agent spelling.
 func (s *Server) cardViewIndexed(a agents.Agent, idx map[string]*provision.Instance, lastMsg time.Time, sessionID int64, isChief func(agents.Agent) bool, pinned pins.Set, focused focusIndex) ui.AgentCardView {
-	status := liveStatusIndexed(a, idx)
+	status := shownStatus(a, liveStatusIndexed(a, idx))
 	return ui.AgentCardView{
+		Waking: a.Waking(),
 		// SessionID: the latest session, read once per render by the caller — what
 		// every link to this agent names (ui.AgentCardView.PageHref).
 		ID: a.ID, Name: a.Name, DisplayName: a.DisplayName, SessionName: focused.agentName(a), SessionID: sessionID,
@@ -568,6 +579,8 @@ func (s *Server) cardViewIndexed(a agents.Agent, idx map[string]*provision.Insta
 		// The outcome and its reason (agent_outcome.go), scrubbed of the note.
 		Outcome:       a.Outcome,
 		OutcomeReason: agents.ScrubNote(a.OutcomeReason, a.PendingNote),
+		// The failure's kind as stored (migration 0249): the notice's words.
+		OutcomeFailure: outcomeFailureView(a),
 		// The failure's key for its × (agent_outcome_dismiss.go), and whether
 		// the owner dismissed THIS failure (Fail clears the mark).
 		OutcomeAt:        outcomeAtKey(a),
@@ -614,6 +627,9 @@ func (s *Server) agentPageCard(ctx context.Context, a agents.Agent, idx map[stri
 	// the chief's failed-turn × needs, since only its owner can use it
 	// (agent_outcome_dismiss.go).
 	v.ViewerOwns = requestOwner(ctx) > 0 && a.OwnerID == requestOwner(ctx)
+	if v.IsChief && v.ViewerOwns {
+		v.WaitingStarts = s.waitingStarts(ctx)
+	}
 	return v
 }
 
@@ -824,9 +840,14 @@ const claudeCodeNoModel = "a claude-code agent has no per-agent model (the CLI's
 // 🔴 ONLY THE ALLOWED IDS, NEVER "ANY CLAUDE-SHAPED STRING": the model is argv
 // to the CLI and spends the pool's accounts, so a guess the chief makes is
 // refused, naming what is allowed.
-func claudeCodeModelRefusal(model string) string {
+//
+// Or one of OpenAI's, which makes it run Codex (agents.RunsCodex), where that is offered.
+func (s *Server) claudeCodeModelRefusal(ctx context.Context, model string) string {
 	if model == "" || agents.DispatchClaudeModel(model) {
 		return ""
+	}
+	if agents.RunsCodex(agents.KindClaudeCode, model) {
+		return s.codexTaskRefusal(callerID(ctx))
 	}
 	return fmt.Sprintf("model %q is not one a claude-code agent may be pinned to: leave it unset for the account's default, "+
 		"or use one of %s", model, strings.Join(append(slices.Clone(agents.ClaudeCodeModels), agents.ClaudePoolDispatchModel), ", "))
@@ -899,8 +920,14 @@ func (s *Server) resolveAccount(ctx context.Context, kind, pin, model string) (s
 		}
 		return "", nil
 	}
-	if why := claudeCodeModelRefusal(model); why != "" {
+	if why := s.claudeCodeModelRefusal(ctx, model); why != "" {
 		return "", fmt.Errorf("%w: %s", ErrDispatchRefused, why)
+	}
+	if agents.RunsCodex(kind, model) {
+		if pin != "" {
+			return "", fmt.Errorf("%w: model %s runs in Codex, which uses no Claude account", ErrDispatchRefused, model)
+		}
+		return "", nil
 	}
 	// A repository IS taken: ccd checks it out before it starts
 	// the CLI and runs the CLI in the checkout (agentspec.podRepo,
@@ -989,6 +1016,9 @@ func (s *Server) createAndDispatchAgent(ctx context.Context, p dispatchParams) (
 	// (checkWorkerPool, the one rule).
 	if err := checkWorkerPool(kind, p.WorkerPool); err != nil {
 		return agents.Agent{}, err
+	}
+	if p.WorkerPool != "" && agents.RunsCodex(kind, p.Model) {
+		return agents.Agent{}, fmt.Errorf("%w: a worker pool's jobs run in Claude Code, and model %s runs in Codex", ErrDispatchRefused, p.Model)
 	}
 	// 🔴 A CLAUDE-CODE AGENT'S REPOSITORY MUST BE A CONNECTED ONE, from every
 	// door (the forms, the API, agent_dispatch): its session starts PRE-TRUSTED
@@ -1098,6 +1128,9 @@ func (s *Server) createAndDispatchAgent(ctx context.Context, p dispatchParams) (
 	// The agent was just created (provisioning, or stopped when saved): nudge open pages so a task's
 	// linked-agent chip + the sidebar's agent list appear live (best-effort).
 	s.agentChangedFor(requestOwner(ctx), rec.Name)
+	// A claude-code agent with a repository asks for `github` NOW, so its
+	// owner approves the push before the agent needs it (publishesToGitHub, requestGitHubAtDispatch).
+	s.requestGitHubAtDispatch(ctx, rec)
 	// 🔴 A SAVE STARTS NO BACKGROUND STEP. The row is already `stopped` (above),
 	// which is all Provisioner.Dispatch(kickoff=false) would write — and it writes
 	// it UNCONDITIONALLY, so a Start issued between this 201 and that goroutine
@@ -1268,7 +1301,7 @@ func lifecycleAuditAction(a agents.Agent, team int64, step lifecycleStep) string
 // behind requireLifecycleProvisioner, the nil barrier.
 func (s *Server) runLifecycleStep(ctx context.Context, id int64, step lifecycleStep) error {
 	if step != lifecycleStart {
-		if err := s.ext.Provisioner.Stop(ctx, id); err != nil {
+		if err := s.stopByPerson(ctx, id, func() error { return s.ext.Provisioner.Stop(ctx, id) }); err != nil {
 			return err
 		}
 		if step == lifecycleStop {
@@ -1811,6 +1844,14 @@ func (s *Server) handleAgentChatLog(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "could not load agent", http.StatusInternalServerError)
 		return
 	}
+	// The running turn's asks alone (ui.TurnAsksSlot's re-read): the agent
+	// and its chat only — never the instance status the full log reads, as
+	// it runs on every change of the owner's asks.
+	if r.URL.Query().Get("part") == ui.TurnAsksPart {
+		active, _ := s.resolveSession(ctx, a, r.URL.Query().Get("session"))
+		s.serveChatTurnAsks(w, r, a, active)
+		return
+	}
 	status := s.liveStatus(ctx, a)
 	active, _ := s.resolveSession(ctx, a, r.URL.Query().Get("session"))
 	msgs, _ := s.ext.Agents.ListRecentChatMessages(ctx, active.ID, chatHistoryCap)
@@ -1904,7 +1945,7 @@ func (s *Server) resolveSessions(ctx context.Context, a agents.Agent, sessionPar
 		// discard the error still leave a trace, and no caller has to remember to.
 		s.logger.Printf("agents: list sessions for %d: %v", a.ID, err)
 	}
-	return active, s.sessionViews(ctx, a, list, active.ID), err
+	return active, s.sessionViews(ctx, a, readableSessions(ctx, list), active.ID), err
 }
 
 // viewedSession is THE chat session an agent's view shows for its ?session=
@@ -1931,7 +1972,7 @@ func (s *Server) viewedSession(ctx context.Context, a agents.Agent, sessionParam
 // primarySession before the read-only form existed.
 func (s *Server) pickViewedSession(ctx context.Context, a agents.Agent, sessionParam string, create bool) (active agents.ChatSession, found bool) {
 	if id, err := strconv.ParseInt(sessionParam, 10, 64); err == nil && id > 0 {
-		if sess, err := s.ext.Agents.GetSession(ctx, id); err == nil && sess.AgentID == a.ID {
+		if sess, err := s.ext.Agents.GetSession(ctx, id); err == nil && sess.AgentID == a.ID && !otherPersonsOfficerChat(ctx, sess) {
 			return sess, true
 		}
 	}
@@ -1951,7 +1992,7 @@ func (s *Server) pickViewedSession(ctx context.Context, a agents.Agent, sessionP
 			}
 		}
 		if active.ID == 0 {
-			active, _ = s.ext.Agents.LatestOrCreateSession(ctx, a.ID, a.Name)
+			active, _ = s.latestSessionFor(ctx, a, true)
 		}
 		return active, active.ID != 0
 	}
@@ -1974,8 +2015,8 @@ func (s *Server) pickViewedSession(ctx context.Context, a agents.Agent, sessionP
 			}
 		}
 	}
-	if len(list) > 0 {
-		return list[0], true
+	if latest, err := s.latestSessionFor(ctx, a, false); err == nil {
+		return latest, true
 	}
 	return agents.ChatSession{}, false
 }
@@ -2310,6 +2351,21 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 		// its html (agentChatScript's 'sent'), sent for every message read, so the
 		// page's queue of waiting bubbles and these echoes stay one to one.
 		_ = wsWriteJSON(ctx, c, wsSentEcho(in.Text, echoTyper))
+		// An agent that sleeps is woken, and gets the message once it is up
+		// (agent_wake.go): kept, its bubble drawn, the page told why it waits.
+		switch held, err := s.holdForWake(ctx, a, session, in.Text, ownerTypedBy(ctx)); {
+		case err != nil:
+			endCount()
+			s.logger.Printf("agents: keep a message for %q while it wakes: %v", a.Name, err)
+			_ = wsWriteJSON(ctx, c, map[string]any{"type": "error", "content": "The message could not be kept. Send it again.", "worded": true})
+			continue
+		case held:
+			endCount()
+			s.addressAsker(ctx, a, in.Text, max(in.OwnerCard, 0))
+			_ = wsWriteJSON(ctx, c, map[string]any{"type": "error", "content": AgentWakingNotice, "worded": true})
+			s.broadcast(ctx, EventChatReply, a.Name)
+			continue
+		}
 		// 🔴 THE TURN GATE FIRST, THEN THE ASKS (chief replacement × #134): a
 		// message the gate refuses (the agent is being replaced) starts no turn,
 		// so it must not answer the agent's asks either.
@@ -2386,10 +2442,27 @@ func (s *Server) handleAgentWS(w http.ResponseWriter, r *http.Request) {
 // rather than an "[error]" and gives the text back to the composer — without
 // its attachment lines (ui.WithoutAttachmentLines): the box never shows a
 // signed link, and the files are attached again.
+//
+// A failure the runtime TYPED that has words (ui.TurnFailureWords) is said in
+// them. Only one that provably did not run — a not_submitted whose text ccd
+// took back out of the input line, a not_ready, a capacity refusal — is
+// marked `retry`, carrying the text exactly as it was sent (attachment lines
+// and all): the page draws Retry, which sends that same text again. An
+// unconfirmed not_submitted (it may have run) gets words and no Retry: a
+// resend could run it twice. Every other failure is its text, as before.
 func wsTurnError(err error, text string) map[string]any {
 	var busy *chatBusyError
 	if errors.As(err, &busy) {
 		return map[string]any{"type": "error", "content": err.Error(), "unsent": true, "text": ui.WithoutAttachmentLines(text)}
+	}
+	var rt *agents.RuntimeError
+	if errors.As(err, &rt) {
+		if words, retry := ui.TurnFailureWords(ui.TurnFailureKind{Type: rt.Type, Code: rt.Code}); words != "" {
+			if !retry {
+				return map[string]any{"type": "error", "content": words, "worded": true}
+			}
+			return map[string]any{"type": "error", "content": words, "retry": true, "text": text}
+		}
 	}
 	return map[string]any{"type": "error", "content": err.Error()}
 }
@@ -2468,10 +2541,14 @@ func (s *Server) runEnteredTurn(ctx context.Context, a agents.Agent, session age
 		return nil, err
 	}
 	started := s.now() // an ask the chief files from here on is this turn's (chiefReplied)
-	msg, err := s.ext.Agents.AddChatMessage(ctx, agents.ChatMessage{AgentID: a.ID, SessionID: session.ID, Role: "user", Content: text,
-		TypedBy: typedBy, AboutKey: about.key()})
-	if err != nil {
-		msg = agents.ChatMessage{} // no row to point at: nothing is marked
+	// A message that waited for its agent to wake has its row already.
+	msg, stored := storedInput(ctx)
+	if !stored {
+		var err error
+		if msg, err = s.ext.Agents.AddChatMessage(ctx, agents.ChatMessage{AgentID: a.ID, SessionID: session.ID, Role: "user", Content: text,
+			TypedBy: typedBy, AboutKey: about.key()}); err != nil {
+			msg = agents.ChatMessage{} // no row to point at: nothing is marked
+		}
 	}
 	ctx, clearOwnerTurn := s.markOwnerTurn(ctx, a, msg, ownerTurnTyper(typedBy, about))
 	defer clearOwnerTurn()
@@ -2495,6 +2572,9 @@ func (s *Server) runEnteredTurn(ctx context.Context, a agents.Agent, session age
 	pc := &agents.PartCollector{Now: s.now}
 	collect := func(ev agents.StreamEvent) {
 		pc.Observe(ev)
+		if in := waitedInputOf(ctx); in != nil && ev.Kind == "tool_call" {
+			in.acted.Store(true)
+		}
 		if emit != nil {
 			emit(ev)
 		}
@@ -2510,7 +2590,7 @@ func (s *Server) runEnteredTurn(ctx context.Context, a agents.Agent, session age
 	// limit card. Only the chief, only a chat on a Claude account (an
 	// OpenRouter chat's failure is not a Claude limit), only the usage limit.
 	var lead []agents.TurnPart
-	if err != nil && session.Runtime != agents.SessionRuntimeOpencode && chatTurnUsageLimit(err) && s.isChiefAgent(ctx, a) {
+	if err != nil && agents.OnClaude(session.Runtime) && chatTurnUsageLimit(err) && s.isChiefAgent(ctx, a) {
 		// What the limited attempt already did: a tool call means it acted, so
 		// it is not sent again (chief_limit.go).
 		tried := pc.Parts()
@@ -2551,18 +2631,8 @@ func (s *Server) runEnteredTurn(ctx context.Context, a agents.Agent, session age
 
 // persistTurn stores a finished turn's parts and tells open pages a reply was
 // persisted.
-func (s *Server) persistTurn(ctx context.Context, a agents.Agent, session agents.ChatSession, parts []agents.TurnPart) {
-	var lastID int64 // the turn's last stored message (the ask log's anchor)
-	for _, part := range parts {
-		m, err := s.ext.Agents.AddChatMessage(ctx, agents.ChatMessage{
-			AgentID: a.ID, SessionID: session.ID, Role: "assistant",
-			Kind: part.Kind, Content: part.Content, ToolID: part.ToolID, ToolName: part.ToolName, ToolOK: part.ToolOK,
-			ToolMS: part.ToolMS,
-		})
-		if err == nil && m.ID > lastID {
-			lastID = m.ID
-		}
-	}
+func (s *Server) persistTurn(ctx context.Context, a agents.Agent, session agents.ChatSession, parts []agents.TurnPart) (lastID int64) {
+	lastID = s.storeTurnParts(ctx, a, session.ID, parts) // the turn's last stored message (the ask log's anchor)
 	if len(parts) > 0 {
 		// Nudge the shell's notification FAB to refetch its panel + badge: one
 		// broadcast per completed turn. Carries the agent name (the client only
@@ -2571,6 +2641,20 @@ func (s *Server) persistTurn(ctx context.Context, a agents.Agent, session agents
 	}
 	// The ask log (ask_log.go): a turn ended; was its last word a question?
 	s.askLogAgentTurn(ctx, a, session, parts, lastID)
+	return lastID
+}
+
+// storeTurnParts stores a finished turn's parts in session sessionID of agent
+// a, all of them at once (agents.StoreTurnParts: a chat re-read meanwhile
+// draws the whole turn or none of it), and answers the last stored message's
+// id (0 for none): persistTurn (every agent chat door) and an officer's chat
+// lane (officerChatLanes.Turn).
+func (s *Server) storeTurnParts(ctx context.Context, a agents.Agent, sessionID int64, parts []agents.TurnPart) int64 {
+	lastID, err := agents.StoreTurnParts(ctx, s.ext.Agents, a.ID, sessionID, parts)
+	if err != nil {
+		s.logger.Printf("agents: %s: store a turn's %d parts in session %d: %v", a.Name, len(parts), sessionID, err)
+	}
+	return lastID
 }
 
 // resolveSession picks the chat session for a request: the ?session=<id> one
@@ -2578,11 +2662,68 @@ func (s *Server) persistTurn(ctx context.Context, a agents.Agent, session agents
 // Returns just the session (no view list) for the WS + operator-steer paths.
 func (s *Server) resolveSession(ctx context.Context, a agents.Agent, sessionParam string) (agents.ChatSession, error) {
 	if id, err := strconv.ParseInt(sessionParam, 10, 64); err == nil && id > 0 {
-		if sess, err := s.ext.Agents.GetSession(ctx, id); err == nil && sess.AgentID == a.ID {
+		if sess, err := s.ext.Agents.GetSession(ctx, id); err == nil && sess.AgentID == a.ID && !otherPersonsOfficerChat(ctx, sess) {
 			return sess, nil
 		}
 	}
-	return s.ext.Agents.LatestOrCreateSession(ctx, a.ID, a.Name)
+	return s.latestSessionFor(ctx, a, true)
+}
+
+// otherPersonsOfficerChat reports whether sess is a PERSON'S chat with an
+// officer (its key officers.ChatSessionKey of an officers.OperatorChatID)
+// that is not the viewer's (ctx's principal).
+//
+// 🔴 A PERSON'S CHAT WITH AN OFFICER IS THAT PERSON'S, WHOEVER ELSE MAY OPEN
+// THE INSTANCE IT RUNS ON. The chat is a session on one of the officer's
+// instances, and a team officer's instance is a team agent, which every
+// member of the team may open (team_agents.go teamAgentRead): before this, a
+// viewer of the team read a manager's chat with the officer — their words,
+// its replies and its tool rows — on the instance's chat log, named or as its
+// latest session (TestATeamMemberCannotReadAPersonsOfficerChat). The officer
+// chat's own doors (officer_chat_tab.go) read it only for that person. An HQ
+// chat's lane is no person's (OperatorChatUser false) and is unaffected.
+func otherPersonsOfficerChat(ctx context.Context, sess agents.ChatSession) bool {
+	// Original or set aside after a move: agents.ClassifySessionKey, the one
+	// reading every guard shares.
+	uid := agents.ClassifySessionKey(sess.SessionKey).PersonUID
+	if uid == 0 {
+		return false
+	}
+	p, ok := authz.From(ctx)
+	return !ok || p.UserID != uid
+}
+
+// latestSessionFor is agent a's latest chat session — never an officer chat
+// lane, a person's or an HQ chat's, original or moved (agents.ClassifySessionKey;
+// the store's LatestOrCreateSession never answers one either, so the page,
+// the composer, the socket and every muster delivery agree on it) — with
+// create, made when it has none.
+func (s *Server) latestSessionFor(ctx context.Context, a agents.Agent, create bool) (agents.ChatSession, error) {
+	if create {
+		return s.ext.Agents.LatestOrCreateSession(ctx, a.ID, a.Name)
+	}
+	list, err := s.ext.Agents.ListSessions(ctx, a.ID)
+	if err != nil {
+		return agents.ChatSession{}, err
+	}
+	for _, sess := range list {
+		if !agents.ClassifySessionKey(sess.SessionKey).Lane {
+			return sess, nil
+		}
+	}
+	return agents.ChatSession{}, pgx.ErrNoRows
+}
+
+// readableSessions is list less another person's officer chats
+// (otherPersonsOfficerChat), in its order.
+func readableSessions(ctx context.Context, list []agents.ChatSession) []agents.ChatSession {
+	out := list[:0:0]
+	for _, sess := range list {
+		if !otherPersonsOfficerChat(ctx, sess) {
+			out = append(out, sess)
+		}
+	}
+	return out
 }
 
 // wsAllowedOrigins returns muster's own origin hosts: the host the browser
@@ -2715,7 +2856,8 @@ func (s *Server) chatTurn(ctx context.Context, a agents.Agent, sessionKey, text 
 	ctx = s.sessionRoute(ctx, a, sessionKey)
 	// The session an owner card raised in this turn is answered in (both doors:
 	// the in-process dispatch reads ctx, a CLI's /mcp call the registry).
-	defer s.turnSessions.begin(a.ID, sessionKey)()
+	_, inLane := agents.TurnRouteFrom(ctx)
+	defer s.turnSessions.beginIn(a.ID, turnSessionRun{key: sessionKey, lane: inLane})()
 	ctx = withTurnSession(ctx, sessionKey)
 	// Its input row (0: one muster did not store first), for the view line a
 	// tool call answers (ownerViewLine): ctx, and the registry for a CLI.
@@ -2825,4 +2967,60 @@ func firstNonEmptyLine(s string) string {
 // its host's, and closing it is the officer runtime's).
 func (s *Server) destroyHostRow(ctx context.Context, id int64) error {
 	return s.ext.Agents.Delete(ctx, id)
+}
+
+// githubAtDispatchReason is the reason the request filed at dispatch carries
+// (the owner's card shows it).
+func githubAtDispatchReason(repo string) string {
+	return "dispatched with " + repo + ": to push its branch and open a draft pull request"
+}
+
+// publishesToGitHub is THE predicate for "an agent that publishes its work to
+// GitHub": a claude-code agent with a repository, on a deployment with a
+// connector store whose GitHub access is not read-only
+// (MUSTER_GITHUB_APP_ACCESS=read: the agent reports its branch instead,
+// readOnlyCloseOut), and not a worker-pool member (every approval door
+// refuses it a GitHub grant, refusePoolWorkerGitHubGrant), the chief or an
+// officer instance (each has its own connector rules).
+//
+// 🔴 ONE PREDICATE, TWO DOORS: it decides both whether the agent's `github`
+// request is filed at dispatch (requestGitHubAtDispatch) and whether its MCP
+// instructions tell it to push and open a draft (mcpPushNote, and the CI
+// clause after mcpToolchainNote) — so no agent is told its request was filed
+// when it was not, nor filed one it is never told to use.
+func (s *Server) publishesToGitHub(a agents.Agent) bool {
+	switch {
+	case s.ext.Connectors == nil, agents.ResolveKind(a.Kind) != agents.KindClaudeCode, strings.TrimSpace(a.Repo) == "",
+		a.WorkerPool != "", s.githubAppReadOnly(), agents.IsChiefName(a.Name) || labelledChief(a):
+		// The chief by its reserved slug OR its label (labelledChief, the
+		// comparison chiefAsker shares): read from the row alone, with no
+		// agent list to resolve the owner's one chief from.
+		return false
+	}
+	_, _, officer := s.officerOf(a)
+	return !officer
+}
+
+// requestGitHubAtDispatch files agent a's `github` connector request at its
+// create, when publishesToGitHub says so: THE SAME request the agent's own
+// connector_request tool, and ccd when a clone fails with no grant, file
+// (AgentRequestConnector) — it finds a request or grant already there rather
+// than filing a second. Every create door reaches it, because every one goes
+// through createAndDispatchAgent (POST /api/agents, agent_dispatch and its
+// held-for-approval path, the chief's provision).
+//
+// 🔴 IT BLOCKS NOTHING. A public repository still clones at once and the
+// agent starts reading; only a push waits for the approval. A request that
+// cannot be filed is logged and the dispatch goes on: the clone-failure path
+// and the agent's own connector_request remain.
+func (s *Server) requestGitHubAtDispatch(ctx context.Context, a agents.Agent) {
+	if !s.publishesToGitHub(a) {
+		return
+	}
+	v, created, err := s.AgentRequestConnector(ctx, a, officers.GitHubConnector, githubAtDispatchReason(a.Repo))
+	if err != nil {
+		s.logger.Printf("agents: %s: the github request at dispatch was not filed: %v", a.Name, err)
+		return
+	}
+	s.logger.Printf("agents: %s: github request at dispatch: %s (new: %v)", a.Name, v.Grant, created)
 }

@@ -26,8 +26,8 @@ import (
 //
 //   - GET /api/asks/log      the owner's asks, newest first, filtered, paged
 //   - GET /api/asks/summary  counts, time to answer, the most repeated questions
-//   - GET /attention/log     the Asks page's Log tab, as a fragment
-//   - /attention?tab=log     the Asks page drawn on its Log tab
+//   - GET /asks/log     the Asks page's Log tab, as a fragment
+//   - /asks?tab=log     the Asks page drawn on its Log tab
 //
 // 🔴 THE OWNER'S OWN ROWS, AND ONLY BY ROW-LEVEL SECURITY. Every read runs as
 // the request's principal on asks' forced policy (asklog.PG.Page/Summarize);
@@ -270,7 +270,7 @@ func (s *Server) handleAPIAsksSummary(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// handleAskLogPanel is GET /attention/log: the Log tab's panel, for the page's
+// handleAskLogPanel is GET /asks/log: the Log tab's panel, for the page's
 // script to put in place when the tab is first opened.
 func (s *Server) handleAskLogPanel(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -293,18 +293,18 @@ func askLogQuery(q url.Values, before int64) url.Values {
 	return out
 }
 
-// askLogHref is the Asks page on its Log tab with q.
+// askLogHref is the History page on its Log tab with q (asks_history.go).
 func askLogHref(q url.Values) string {
 	v := url.Values{}
 	for k, vs := range q {
 		v[k] = vs
 	}
 	v.Set(asksTabParam, asksTabLog)
-	return attentionPath + "?" + v.Encode()
+	return asksHistoryPath + "?" + v.Encode()
 }
 
 // askLogLazyHTML is the Log tab's panel before it is opened: a placeholder the
-// page's script fills from GET /attention/log, saying "Loading…" meanwhile —
+// page's script fills from GET /asks/log, saying "Loading…" meanwhile —
 // a line drawn hidden that the script reveals as it fetches, so a browser that
 // runs no script never shows a load that never comes — and, for that browser,
 // a plain link to the page on the tab (<noscript>). A failed load says so with a Retry (asksPageScript loadLog).
@@ -335,6 +335,7 @@ var (
 		// question first (the jargon audit, U-19). Short enough to fit a
 		// row's title beside its outcome pill at 390px.
 		asklog.KindOpenCodeQuestion: "Question (opencode)", asklog.KindOpenCodePermission: "Permission (opencode)",
+		asklog.KindCodexQuestion: "Question (Codex)", asklog.KindCodexPermission: "Approval (Codex)",
 	}
 	// 🔴 THE LOG NEVER SAYS "Open". The page heading's "N open" is what waits
 	// on you NOW (THE ONE OPEN COUNT, asks_count.go); a log row with no outcome
@@ -373,7 +374,7 @@ var (
 	}
 	// askByInline is who answered, inside a sentence ("by you").
 	askByInline      = map[string]string{asklog.ByOwner: "you", asklog.ByChief: "the chief", asklog.ByOther: "someone else"}
-	askRuntimeLabels = map[string]string{asklog.RuntimeClaudeCode: "Claude Code", asklog.RuntimeOpenCode: "opencode", asklog.RuntimeAgent: "Agent"}
+	askRuntimeLabels = map[string]string{asklog.RuntimeClaudeCode: "Claude Code", asklog.RuntimeOpenCode: "opencode", asklog.RuntimeCodex: "Codex", asklog.RuntimeAgent: "Agent"}
 	askSinceChoices  = []struct{ v, label string }{{"24h", "Last 24 hours"}, {"7d", "Last 7 days"}, {"30d", "Last 30 days"}, {"", "All time"}}
 )
 
@@ -515,7 +516,7 @@ func askLogFormHTML(q url.Values) string {
 		bys = append(bys, struct{ v, label string }{w, askByLabels[w]})
 	}
 	runtimes := []struct{ v, label string }{anyChoice}
-	for _, rt := range []string{asklog.RuntimeClaudeCode, asklog.RuntimeOpenCode, asklog.RuntimeAgent} {
+	for _, rt := range []string{asklog.RuntimeClaudeCode, asklog.RuntimeOpenCode, asklog.RuntimeCodex, asklog.RuntimeAgent} {
 		runtimes = append(runtimes, struct{ v, label string }{rt, askRuntimeLabels[rt]})
 	}
 	since := append([]struct{ v, label string }{}, askSinceChoices...)
@@ -540,7 +541,7 @@ func askLogFormHTML(q url.Values) string {
 		label += " (" + strconv.Itoa(set) + ")"
 	}
 	return `<details class="` + ui.AsksDetailsClass + `" data-asklog-filters><summary class="` + ui.AsksSecondaryButtonClass + ` cursor-pointer list-none [&::-webkit-details-marker]:hidden" data-asklog-filters-toggle>` + esc(label) + `</summary>
-<form method="get" action="` + attentionPath + `" class="flex flex-col gap-2 pt-2" data-asklog-form aria-label="Filter the ask log">
+<form method="get" action="` + asksHistoryPath + `" class="flex flex-col gap-2 pt-2" data-asklog-form aria-label="Filter the ask log">
 <input type="hidden" name="` + asksTabParam + `" value="` + asksTabLog + `">
 <div class="` + ui.AsksLogFormClass + `">` + sel("kind", "Kind", kinds) + sel("outcome", "Outcome", outcomes) + sel("answered_by", "Answered by", bys) +
 		sel("since", "When", since) + sel("runtime", "App", runtimes) + text("host", "Host", "any") + text("repo", "Project", "any") +

@@ -124,19 +124,26 @@ func charterPreview(text string) string {
 }
 
 // charterSectionHTML is the Instructions block of officer v's head card,
-// whose charter is c: a PREVIEW (its first lines, clamped) that opens — in
-// place, so a long text has the whole column — to the full instructions:
-// which version it read and who shares them, and for a person who may change
-// them (editable) the editor with Save and Save and refresh; read-only text
-// for anyone else. draft, when set, is a refused Save: its text in the
-// editor, its problem beside it, and the block open. A stale officer opens
-// it too (the line that says so is inside).
-func charterSectionHTML(sc officerScope, v declaredOfficerView, c builtin.Charter, editable bool, draft *charterDraft) string {
+// whose charter is c: its heading and version, a PREVIEW (its first lines,
+// RENDERED as markdown — ui.OfficerMarkdownHTML, the app's own escape-first
+// renderer, so no HTML the charter holds is ever live — and clamped), then
+// "Read or change them", which opens — in place, so a long text has the whole
+// column — to the whole of it rendered: which version it read and who shares
+// them, and for a person who may change them (editable) the editor with Save
+// and Save and refresh. The preview hides while it is open
+// (ui.OfficerPreviewClass), so the text is never drawn twice on screen.
+// draft, when set, is a refused Save: its text in the editor, its problem
+// beside it, and the block open. A stale officer opens it too (the line that
+// says so is inside). st, when set, is its type's versions, proposal and
+// source (officer_instructions.go): the heading's "changed … · Revert", the
+// officer's proposed change as a card, and the line saying the text now
+// differs from its source — each drawn above the fold, never inside it.
+func charterSectionHTML(sc officerScope, v declaredOfficerView, c builtin.Charter, editable bool, draft *charterDraft, st *builtin.TypeCharterState, now time.Time) string {
 	esc := html.EscapeString
 	read := charterReadOf(c, v.Instances)
 	stale := read.any && read.min < c.Version
 	var b strings.Builder
-	b.WriteString(`<section class="flex min-w-0 flex-col gap-2 border-t border-line pt-3" id="` + officerCharterID + `" data-charter-version="` + strconv.Itoa(c.Version) +
+	b.WriteString(`<section class="` + ui.OfficerCharterSectionClass + `" id="` + officerCharterID + `" data-charter-version="` + strconv.Itoa(c.Version) +
 		`" data-charter-read="` + strconv.Itoa(read.min) + `" data-charter-stale="` + strconv.FormatBool(stale) + `">
 `)
 	open := ""
@@ -151,13 +158,15 @@ func charterSectionHTML(sc officerScope, v declaredOfficerView, c builtin.Charte
 	if !editable {
 		cue = "Read them"
 	}
-	// The summary IS the preview: a tap anywhere on it opens the whole.
+	b.WriteString(`<div class="flex flex-wrap items-center gap-2"><span class="min-w-0 flex-1 text-xs font-medium text-fg2">Instructions</span>` +
+		instructionsVersionHTML(sc, v, c.Version, st, editable, now) + `</div>` +
+		`<div class="` + ui.OfficerPreviewClass + `" data-charter-preview>` + ui.OfficerMarkdownHTML(charterPreview(c.Text)) + `</div>`)
+	if st != nil {
+		b.WriteString(proposalCardHTML(sc, v, *st, c.SharedBy, editable, now) + sourceDriftHTML(st, now))
+	}
 	b.WriteString(`<details class="group flex min-w-0 flex-col gap-3" data-charter-body` + open + `><summary class="` + ui.OfficerCharterSummaryClass + `" data-charter-open>` +
-		`<span class="flex flex-wrap items-center gap-2"><span class="min-w-0 flex-1 text-xs font-medium text-fg2">Instructions</span>` +
-		`<span class="` + ui.OfficerVersionChipClass + `" data-charter-version-chip>Version ` + strconv.Itoa(c.Version) + `</span></span>` +
-		`<span class="` + ui.OfficerPreviewClass + ` ` + ui.OfficerOpenHiddenClass + `" data-charter-preview>` + esc(charterPreview(c.Text)) + `</span>` +
-		`<span class="` + ui.OfficerDisclosureClass + ` ` + ui.OfficerOpenHiddenClass + `">` + cue + `</span>` +
-		`<span class="` + ui.OfficerDisclosureClass + ` ` + ui.OfficerOpenShownClass + `">Close</span></summary>
+		`<span class="` + ui.OfficerOpenHiddenClass + `">` + cue + `</span>` +
+		`<span class="` + ui.OfficerOpenShownClass + `">Close</span></summary>
 `)
 	b.WriteString(`<div class="flex items-start gap-1"><div class="flex min-w-0 flex-1 flex-col gap-2">`)
 	switch {
@@ -176,12 +185,14 @@ func charterSectionHTML(sc officerScope, v declaredOfficerView, c builtin.Charte
 		b.WriteString(`<p class="text-sm text-fg2" data-charter-shared="1">Every copy of this officer works from these instructions.</p>`)
 	}
 	b.WriteString(`</div>` + ui.InfoSheetHTML(charterSheet(v, c)) + `</div>`)
+	// The whole of them, rendered (the stored text, never a refused draft).
+	b.WriteString(`<div class="` + ui.OfficerCharterTextClass + `" data-charter-text>` + ui.OfficerMarkdownHTML(c.Text) + `</div>`)
 	if !editable {
-		b.WriteString(`<div class="` + ui.OfficerCharterTextClass + `" data-charter-text>` + esc(c.Text) + `</div></details></section>`)
+		b.WriteString(`</details></section>`)
 		return b.String()
 	}
 	b.WriteString(`<form method="POST" action="` + esc(officersPagePath+"/"+url.PathEscape(v.ID)+"/charter") + `" class="flex flex-col gap-3" data-charter-form>` + sc.ownerField() + `
-<label for="officer-charter-text" class="text-sm font-medium text-fg">Its standing instructions</label>` + charterProblemHTML(problem) + `
+<label for="officer-charter-text" class="text-sm font-medium text-fg">Change them (markdown)</label>` + charterProblemHTML(problem) + `
 <textarea id="officer-charter-text" name="charter" rows="16" required maxlength="` + strconv.Itoa(builtin.MaxCharterRunes) + `" class="` + ui.OfficerCharterEditorClass + `" data-charter-input>` + esc(text) + `</textarea>
 <div class="` + ui.OfficerButtonRowClass + `">` +
 		`<button type="submit" name="refresh" value="1" class="` + adminButton + ` ` + ui.OfficerRowButtonClass + `" data-charter-save-refresh>Save and refresh</button>` +
@@ -272,7 +283,102 @@ func (s *Server) officerCharterHTML(ctx context.Context, sc officerScope, v decl
 	if d, ok := charterDraftFrom(ctx); ok {
 		draft = &d
 	}
-	return charterSectionHTML(sc, v, c, sc.Manage, draft)
+	var st *builtin.TypeCharterState
+	if t, ok := s.instructionsState(ctx, sc, c); ok {
+		st = &t
+	}
+	return charterSectionHTML(sc, v, c, sc.Manage, draft, st, time.Now()) + s.scheduleMessagesOf(ctx, sc, v)
+}
+
+// scheduleMessagesOf is what muster sends officer v at the start of each of
+// its schedules' runs, under its Instructions (scheduleMessagesHTML); "" when
+// its schedules cannot be read, or it is not running here (the message is
+// its running declaration's).
+func (s *Server) scheduleMessagesOf(ctx context.Context, sc officerScope, v declaredOfficerView) string {
+	o, ok := s.runningOfficer(sc.Owner, v.ID)
+	if !ok || !o.IsBuiltin() {
+		return ""
+	}
+	list, err := s.officerStore.ListSchedules(ctx, sc.Owner, v.ID)
+	if err != nil {
+		s.logger.Printf("officers: read %s's schedules for its instructions: %v", v.ID, err)
+		return ""
+	}
+	return scheduleMessagesHTML(o, list)
+}
+
+// scheduleMessagesHTML is, under an officer's Instructions, the ACTUAL text
+// muster sends it at the start of each of its schedules' runs (operator: "if
+// we have any injected prompts that were running on the scheduled workflow,
+// I think they should show up here"; then "show muster's per-run message"):
+// the wake loop's turn to an idle copy (officers.RepromptText, for the pool
+// that schedule's tier runs in — the same call the wake loop makes, for its
+// first copy), drawn as written and folded, under the schedules it starts in
+// plain words; each schedule's item data (its payload) under it, when there is
+// any. Schedules whose runs get the same text share it. "" with no schedules.
+func scheduleMessagesHTML(o officers.Officer, list []builtin.Schedule) string {
+	if len(list) == 0 {
+		return ""
+	}
+	esc := html.EscapeString
+	var texts []string
+	by := map[string][]builtin.Schedule{}
+	for _, sch := range list {
+		t := officers.RepromptText(o.Pool(sch.Tier), 1)
+		if _, seen := by[t]; !seen {
+			texts = append(texts, t)
+		}
+		by[t] = append(by[t], sch)
+	}
+	var b strings.Builder
+	b.WriteString(`<div class="flex min-w-0 flex-col gap-2" id="officer-schedule-messages" data-schedule-messages="` + strconv.Itoa(len(list)) + `">` +
+		`<p class="text-xs font-medium text-fg2">What muster sends it at the start of each run</p>`)
+	for _, t := range texts {
+		group := by[t]
+		labels := make([]string, 0, len(group))
+		for i, sch := range group {
+			l := scheduleRunLabel(sch)
+			if i > 0 {
+				l = strings.ToLower(l[:1]) + l[1:]
+			}
+			labels = append(labels, l)
+		}
+		verb := " starts with this message:"
+		if len(labels) > 1 {
+			verb = " start with this message:"
+		}
+		b.WriteString(`<div class="flex min-w-0 flex-col gap-1" data-schedule-message><p class="text-xs text-fg2">` + esc(joinWords(labels)+verb) + `</p>` + promptFoldHTML(t))
+		for _, sch := range group {
+			b.WriteString(payloadDataHTML(sch.Payload, scheduleRunLabel(sch)+" also hands it this data:"))
+		}
+		b.WriteString(`</div>`)
+	}
+	b.WriteString(`<p class="text-xs text-fg2" data-schedule-messages-note>The message names the copy it goes to. When none of its copies is running, the copy started for the run gets its start-up message instead.</p></div>`)
+	return b.String()
+}
+
+// scheduleRunLabel is a schedule's runs in words: "Its daily run", "Its
+// regular run" (the wizard's pass), "Its run that posts to Instagram".
+func scheduleRunLabel(sch builtin.Schedule) string {
+	if v := scheduleVenue(sch); v != "" {
+		return "Its run that posts to " + venueWords(v)
+	}
+	if sch.Name == "pass" {
+		return "Its regular run"
+	}
+	return scheduleDoesWords(sch)
+}
+
+// joinWords is words joined as a sentence lists them: "a", "a and b",
+// "a, b and c".
+func joinWords(words []string) string {
+	switch len(words) {
+	case 0:
+		return ""
+	case 1:
+		return words[0]
+	}
+	return strings.Join(words[:len(words)-1], ", ") + " and " + words[len(words)-1]
 }
 
 // charterNotices are the section's notice codes (officerNotices holds them).
@@ -364,7 +470,7 @@ func (s *Server) handleOfficerCharter(w http.ResponseWriter, r *http.Request) {
 // (refreshProblem).
 func refreshOutcome(res officers.RefreshResult, err error) (notice, problem string) {
 	if err != nil || len(res.NotStopped) > 0 || len(res.NotStarted) > 0 {
-		return "", refreshProblem(res, err)
+		return "", refreshProblem(res, err, "Save and refresh")
 	}
 	switch {
 	case len(res.Restarted) == 0:
@@ -380,11 +486,14 @@ func refreshOutcome(res officers.RefreshResult, err error) (notice, problem stri
 // restarted, which could not be stopped (they keep their old conversation),
 // and which were stopped and not started again (they start with their next
 // work). err is a failure before any of that: nothing was restarted.
-func refreshProblem(res officers.RefreshResult, err error) string {
+//
+// again is the action that retries it, in the page's words ("Save and
+// refresh"; Change model's "Save").
+func refreshProblem(res officers.RefreshResult, err error, again string) string {
 	parts := []string{"Saved."}
 	total := len(res.Restarted) + len(res.NotStopped) + len(res.NotStarted)
 	if err != nil && len(res.NotStarted) == 0 && len(res.NotStopped) == 0 {
-		return "Saved, but it could not be restarted just now: try Save and refresh again in a moment."
+		return "Saved, but it could not be restarted just now: try " + again + " again in a moment."
 	}
 	parts = append(parts, fmt.Sprintf("%d of its %d running copies restarted in a new conversation.", len(res.Restarted), total))
 	if n := len(res.NotStopped); n > 0 {
@@ -396,7 +505,7 @@ func refreshProblem(res officers.RefreshResult, err error) string {
 	if n := len(res.Unreleased); n > 0 {
 		parts = append(parts, fmt.Sprintf("%d piece(s) of work they held go back to the queue in a few minutes.", n))
 	}
-	parts = append(parts, "Try Save and refresh again to restart the rest.")
+	parts = append(parts, "Try "+again+" again to restart the rest.")
 	return strings.Join(parts, " ")
 }
 

@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -30,6 +31,7 @@ import (
 
 	"github.com/ZacxDev/muster/internal/github"
 	"github.com/ZacxDev/muster/internal/mirror"
+	"github.com/ZacxDev/muster/internal/openaiprice"
 	"github.com/ZacxDev/muster/internal/podagent"
 )
 
@@ -172,6 +174,10 @@ type Officer struct {
 	// Host is the mirror host (its token's name) a RuntimeHost officer's
 	// instances are spawned on; "" for a pod officer.
 	Host string `json:"-"`
+	// AgentCLI is what the officer's instances run as
+	// (mirror.SpawnRuntimeClaude, SpawnRuntimeCodex: agent_cli). "" reads as
+	// Claude Code (Officer.CLI).
+	AgentCLI string `json:"-"`
 	// InstanceSlug is a DB-declared officer's server-allocated agent slug
 	// (officer_defs.instance_slug, migration 0136): globally unique, so two
 	// owners' `marketing:main` never build the same agent name. "" for an env
@@ -250,6 +256,28 @@ func (o Officer) IsBuiltin() bool { return o.BackendKind() == BackendBuiltin }
 // the tool rule, the kickoff and the boot lines all ask it.
 func (o Officer) OnHost() bool { return o.Runtime == RuntimeHost }
 
+// CLI is what o's instances run as: Claude Code unless it declares another. THE one read
+// of Officer.AgentCLI.
+func (o Officer) CLI() string { return mirror.SpawnRuntimeOr(o.AgentCLI) }
+
+// CodexModel is the OpenAI model o's instances run Codex on in their containers, "" for
+// any other officer: one on a machine, whose Codex has its own, included. A model that is
+// not one of OpenAI's (left from when it ran Claude Code) is the default one.
+func (o Officer) CodexModel() string {
+	return ContainerCodexModel(o.RuntimeKind(), o.AgentCLI, o.Model)
+}
+
+// ContainerCodexModel is CodexModel for an officer declared to run as cli on runtime.
+func ContainerCodexModel(runtime, cli, model string) string {
+	if runtime != RuntimePod || cli != mirror.SpawnRuntimeCodex {
+		return ""
+	}
+	if _, ok := openaiprice.Lookup(model); ok {
+		return model
+	}
+	return openaiprice.DefaultModel
+}
+
 // RuntimeKind is o's runtime: RuntimeHost, or RuntimePod (also for an Officer
 // built outside Parse with no Runtime).
 func (o Officer) RuntimeKind() string {
@@ -257,6 +285,32 @@ func (o Officer) RuntimeKind() string {
 		return RuntimeHost
 	}
 	return RuntimePod
+}
+
+// ModelSettable reports whether o's model can be chosen on its page: a
+// builtin officer whose instances run in pods on ONE model. A host officer
+// runs its machine's own default (no model reaches it), and a tiered one has a
+// model per pool (tiers.<pool>.model), which only its declaration sets.
+func (o Officer) ModelSettable() bool { return o.IsBuiltin() && !o.OnHost() && o.Tiers == nil }
+
+// ValidModel reports whether m is a model name an officer's pod can run (an
+// alias such as sonnet, or a model id): the declaration's own check.
+func ValidModel(m string) error { return podagent.ValidModel(m) }
+
+// WithModelSet is o running the model its owner chose on its page
+// (officer_defs.model_set, 0256) instead of the declared one: "" is the
+// account's default, any other value a model name. THE one rule every reader
+// of an env officer's model applies — the roster the pods are built from and
+// the page — so what the page says is what the next pod runs. An officer whose
+// model cannot be chosen (ModelSettable), or a stored value that is not a
+// model name, is o unchanged.
+func (o Officer) WithModelSet(m string) Officer {
+	m = strings.TrimSpace(m)
+	if !o.ModelSettable() || (m != "" && ValidModel(m) != nil) {
+		return o
+	}
+	o.Model = m
+	return o
 }
 
 // String names the officer without its token.
@@ -267,6 +321,9 @@ func (o Officer) String() string {
 	}
 	if o.OnHost() {
 		where += ", runtime host on " + o.Host
+		if o.CLI() != mirror.SpawnRuntimeClaude {
+			where += " as " + o.CLI()
+		}
 	}
 	if o.Tiers != nil {
 		return fmt.Sprintf("officer %s (%s, judgement max %d, routine max %d, idle %s, poll %s)", o.ID, where, o.Tiers.Judgement.MaxInstances, o.Tiers.Routine.MaxInstances, o.IdleAfter, o.PollInterval)
@@ -315,6 +372,8 @@ type declared struct {
 	// parseRuntime.
 	Runtime string `json:"runtime"`
 	Host    string `json:"host"`
+	// AgentCLI is what a host officer's instances run as: parseAgentCLI.
+	AgentCLI string `json:"agent_cli"`
 	// DailyBudgetUSD, RoutineKinds and RoutineWakeAt are a builtin officer's
 	// spend cap and routine batching: parseBudget (budget.go).
 	DailyBudgetUSD float64  `json:"daily_budget_usd"`
@@ -343,6 +402,23 @@ const (
 	// the mirror host `host` (docs/design/officers-on-hosts.md).
 	RuntimeHost = "host"
 )
+
+// parseAgentCLI is what the instances of an officer run as: "" is Claude
+// Code, else one a host starts an officer as (mirror.SpawnSpec.Kinds), which a container
+// can run too, billed by use (CodexModel).
+func (d declared) parseAgentCLI() (string, error) {
+	cli := mirror.SpawnRuntimeOr(strings.TrimSpace(d.AgentCLI))
+	all := mirror.StandingRuntimes(mirror.SpawnKindOfficer)
+	switch {
+	case !slices.Contains(all, cli):
+		return "", fieldErr("agent_cli", fmt.Errorf("agent_cli %q is not one of %s", d.AgentCLI, strings.Join(all, ", ")))
+	case cli == mirror.SpawnRuntimeCodex && len(d.LLM) > 0 && string(d.LLM) != "null":
+		return "", fieldErr("agent_cli", errors.New("agent_cli \"codex\" runs on an OpenAI key of muster's, not beside `llm`"))
+	case cli == mirror.SpawnRuntimeCodex && len(d.Tiers) > 0 && string(d.Tiers) != "null":
+		return "", fieldErr("agent_cli", errors.New("agent_cli \"codex\" runs one model, so it takes no `tiers`"))
+	}
+	return cli, nil
+}
 
 // parseRuntime is the declaration's runtime and host: "" and "pod" are
 // RuntimePod (and `host` is refused beside it), "host" is RuntimeHost —
@@ -826,6 +902,9 @@ func (d declared) officer(getenv func(string) string, maxName int, images []stri
 		return Officer{}, fmt.Errorf("officer %s: %w", o.ID, err)
 	}
 	o.Runtime, o.Host = runtime, host
+	if o.AgentCLI, err = d.parseAgentCLI(); err != nil {
+		return Officer{}, fmt.Errorf("officer %s: %w", o.ID, err)
+	}
 	// 🔴 hq_url and the token are HQ's: a builtin officer has neither
 	// (parseBackend refused both), and its backend is muster's own database.
 	if !o.IsBuiltin() {

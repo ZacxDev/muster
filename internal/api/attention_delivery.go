@@ -16,6 +16,7 @@ import (
 	"github.com/ZacxDev/muster/internal/chiefusage"
 	"github.com/ZacxDev/muster/internal/fence"
 	"github.com/ZacxDev/muster/internal/mirror"
+	"github.com/ZacxDev/muster/internal/ui"
 )
 
 // ---------------------------------------------------------------------------
@@ -25,7 +26,7 @@ import (
 // Until this, an agent's ask was answered PULL-ONLY: only attention_wait
 // returned the answer, so an agent that asked and ended its turn — the chief
 // routing a task to its owner, then "I'm not waiting on an answer" — never saw
-// it. Now, when the operator answers an AGENT's ask on /attention, muster pushes
+// it. Now, when the operator answers an AGENT's ask on /asks, muster pushes
 // the answer into that agent's DEFAULT chat session (0030's is_default: the
 // chief's pinned session, any other agent's default) as a turn of its own, so
 // the agent acts on it without polling.
@@ -46,7 +47,7 @@ import (
 // pull, delivering or unconfirmed → waited; an in-flight one loses its lease). A restart re-reads the owed rows (DueDeliveries) and delivers each
 // once; a delivery whose lease lapsed mid-turn (its process died) settles
 // UNCONFIRMED and is never resent on its own — the plugin deliverer's rule, and
-// the operator's Retry on /attention puts it back.
+// the operator's Retry on /asks puts it back.
 //
 // 🔴 AN AGENT WAITING IN attention_wait GETS IT THERE, NOT TWICE. A wait in
 // flight on the ask (waitingOn) skips the push, the claim only takes an answer
@@ -87,8 +88,10 @@ const attentionDeliveryGiveUp = 24 * time.Hour
 // attentionDeliveryBatch bounds one sweep's deliveries.
 const attentionDeliveryBatch = 50
 
-// attentionDeliveryMarker is the delivered answer's fence marker.
-const attentionDeliveryMarker = "attention-answer"
+// attentionDeliveryMarker is the delivered answer's fence marker: the one the
+// chat transcript reads to keep the delivery out of the person's bubbles
+// (ui.AttentionAnswerMarker).
+const attentionDeliveryMarker = ui.AttentionAnswerMarker
 
 // attentionDeliveryLease is a delivery's lease: past the longest turn budget
 // any kind has, so it cannot lapse while the turn still runs.
@@ -149,7 +152,7 @@ func renderAttentionAnswer(a attention.Ask) string {
 //
 // ⚠ THE SHAPE RE-CHECK IS DELIBERATE, NOT DEAD CODE. While 0034's CHECK holds,
 // no row reaches here with a host or session id outside the wire's shapes, so
-// the fallback ("a mirrored Claude Code session", nothing named) does not run
+// the fallback ("a mirrored session", nothing named) does not run
 // on stored data. It stays because this text is written OUTSIDE the fence in
 // muster's own voice, and a CHECK is one ALTER (or a restore without it) away;
 // TestAnsweredViaLineNamesOnlyWireShapedIDs reaches it directly.
@@ -163,13 +166,13 @@ func answeredViaLine(src attention.AnswerSource) string {
 // mcpAnswerFrom names where an MCP answer came from, for text written OUTSIDE
 // a fence in muster's voice (the delivered answer's preface, a dispatched
 // agent's instructions preface): "<host>/<session>, their mirrored Claude Code
-// session" when both have the mirror wire's shapes, else "a mirrored Claude
-// Code session" (see answeredViaLine on why the re-check stays).
+// session" when both have the mirror wire's shapes, else "a mirrored
+// session" (see answeredViaLine on why the re-check stays).
 func mcpAnswerFrom(src attention.AnswerSource) string {
-	if mirror.ValidHost(src.Host) == nil && mirror.ValidClaudeSession(src.Session) {
-		return src.Host + "/" + src.Session + ", their mirrored Claude Code session"
+	if mirror.ValidHost(src.Host) == nil && mirror.ValidMCPCaller(src.Session) {
+		return src.Host + "/" + src.Session + ", their mirrored " + sessionRuntimeWord(src.Session) + " session"
 	}
-	return "a mirrored Claude Code session"
+	return "a mirrored session"
 }
 
 // answerSession is the session an answer to agent a goes to: the session an
@@ -240,6 +243,7 @@ const (
 // them back by these values, not by the wording of the transient ones.
 const (
 	deliveryWaitNoGateway        = "this muster has no agent gateway"
+	deliveryWaitWakeFailed       = "the agent could not be woken up"
 	deliveryWaitNotRunningPrefix = "the agent is not running ("
 	deliveryWaitNotRunningSuffix = ")"
 )
@@ -256,6 +260,9 @@ func deliveryWaitNotRunning(status string) string {
 func deliveryWaitStuckText(detail, who string) string {
 	if detail == deliveryWaitNoGateway {
 		return "Not delivered: this server has no agent gateway, so it cannot send answers to " + who + ". Whoever runs this server must set one up; until then, give the answer in " + who + "'s session."
+	}
+	if detail == deliveryWaitWakeFailed {
+		return "Waiting: " + who + " is asleep and could not be woken up. Open it and press Wake, and muster delivers the answer."
 	}
 	status, ok := strings.CutPrefix(detail, deliveryWaitNotRunningPrefix)
 	if !ok {
@@ -352,6 +359,13 @@ func (s *Server) deliverAnswer(parent context.Context, owner, id int64) string {
 		return settle(o.delivered, 0, o.detail)
 	}
 	switch {
+	case ag.AwaitsWake():
+		// It sleeps: the answer wakes it, and the sweep hands it over once it
+		// is up (agent_wake.go).
+		if !ag.Waking() && !s.wantWake(ctx, ag, a.ResolvedAt) && ag.WakeFailedAt != nil {
+			return leave(deliveryWaitWakeFailed)
+		}
+		return leave("the agent is waking up")
 	case !agentCanBeSent(ag.Status):
 		return leave(deliveryWaitNotRunning(ag.Status))
 	case agents.KickoffOwed(ag):
@@ -387,6 +401,18 @@ func (s *Server) deliverAnswer(parent context.Context, owner, id int64) string {
 	defer cancel()
 	// The owner's answer, delivered (chief_usage.go): the turn's trigger.
 	tctx = chiefusage.WithTrigger(tctx, chiefusage.Trigger{Kind: chiefusage.TriggerAnswer, AskID: a.ID})
+	// The ccd lane the delivery runs in, once ccd took it (its 103): what an
+	// answer chained from the owner's typed message is checked against
+	// (chief_say_so.go answerSaySo). Not a marker: nothing here is the owner's
+	// turn.
+	// It CHAINS to any callback tctx already carries (acceptedAfterQueued's
+	// pattern).
+	outer := tctx
+	tctx = agents.WithTurnAccepted(tctx, func(acc agents.TurnAcceptance) {
+		s.answerLanes.set(a.ID, acc.Lane)
+		agents.MarkTurnAccepted(outer, acc)
+	})
+	defer s.answerLanes.clear(a.ID)
 	started := s.now() // an ask the chief files from here on is this turn's (chiefReplied)
 	parts, err := s.answerTurn(tctx, ag, sess, renderAttentionAnswer(a), nil)
 	if reason := agentgateway.Unsent(err); reason != "" {

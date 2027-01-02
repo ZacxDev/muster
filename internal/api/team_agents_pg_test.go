@@ -217,7 +217,7 @@ func (tw *teamAgentWalk) path(r string) (method, path string) {
 var (
 	teamChatRoutes = []string{"GET /agents/{name}/ws", "POST /agents/{name}/send", "POST /agents/sessions/{sid}/read"}
 	// teamManageRoutes: a manager's only (slice 4.5), run as the team.
-	teamManageRoutes = []string{"POST /agents/{id}/start", "POST /agents/{id}/stop", "DELETE /agents/{id}", "POST /agents/{id}/credentials/rotate"}
+	teamManageRoutes = []string{"POST /agents/{id}/start", "POST /agents/{id}/stop", "POST /agents/{id}/wake", "DELETE /agents/{id}", "POST /agents/{id}/credentials/rotate"}
 	// teamTerminalRoutes: an operator or above with a FRESH sign-in (slice
 	// 4.7). The walk's sessions are fresh, so A and B pass the gate.
 	teamTerminalRoutes = []string{"GET /agents/{name}/terminal/ws"}
@@ -225,9 +225,11 @@ var (
 		"POST /agents/{id}/model", "POST /agents/{id}/name", "POST /agents/{id}/outcome/dismiss",
 		"POST /agents/{id}/sessions", "POST /agents/{id}/sessions/side", "POST /agents/{id}/sessions/fresh-primary",
 		"POST /agents/{id}/sessions/primary-model", "POST /agents/{id}/sessions/{sid}/continue", "POST /agents/{id}/sessions/{sid}/default", "POST /agents/{id}/sessions/{sid}/archive",
-		"POST /agents/{id}/sessions/{sid}/unarchive", "POST /agents/{id}/sessions/{sid}/fallback",
+		"POST /agents/{id}/sessions/{sid}/unarchive", "POST /agents/{id}/sessions/{sid}/rename", "POST /agents/{id}/sessions/{sid}/fallback",
 		"POST /agents/{id}/sessions/{sid}/switch-back",
-		// The chief's slots card's Stop: its owner's own card only.
+		// The chief's slots card's Stop: its owner's own card only — at its
+		// /asks address and its old one (asks_legacy.go).
+		"POST /asks/chief-slots/{ask}/agents/{id}/stop",
 		"POST /attention/chief-slots/{ask}/agents/{id}/stop",
 	}
 )

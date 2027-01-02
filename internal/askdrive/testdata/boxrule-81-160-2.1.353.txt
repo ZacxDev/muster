@@ -1,0 +1,11 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  Ask  Short ✔   Longer   Digest   Submit
+
+  │ Should the nightly report also be sent to the shared channel as a longer summary?
+  ❯ 1. Yes                                                                                                                                                      
+       Send it                                    
+    2. No
+       Skip it
+    3. Type something else
+
+  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel

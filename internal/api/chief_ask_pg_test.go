@@ -233,7 +233,7 @@ func TestChiefAskPutsTheQuestionToTheChiefWithItsSessionAndRoute(t *testing.T) {
 	if n := len(f.turnsInto(f.def)); n != 1 {
 		t.Errorf("%d turns for one question", n)
 	}
-	if page := f.page(t, "/attention"); strings.Contains(page, `id="`+attentionAskKey(id)+`"`) {
+	if page := f.page(t, "/asks"); strings.Contains(page, `id="`+attentionAskKey(id)+`"`) {
 		t.Errorf("the question to the chief is listed on the owner's Attention view")
 	}
 	if got := f.pushes(); len(got) != before {
@@ -289,7 +289,7 @@ func TestTheAnsweredListNamesTheChiefsAnswer(t *testing.T) {
 	}
 	byOwner := f.mirrorAsk(t, focusSID, "Deploy?")
 	f.answerForm(t, byOwner, "not today")
-	page := f.page(t, "/attention")
+	page := f.page(t, "/asks/history")
 	if item := answeredItem(page, byChief); !strings.Contains(item, "Your chief's answer: release/1.4") || strings.Contains(item, "Your answer:") {
 		t.Errorf("the chief's answer on the Answered list:\n%s", item)
 	}

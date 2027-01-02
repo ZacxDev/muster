@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"html"
 	"net/http"
@@ -28,16 +29,18 @@ import (
 // been idle for weeks, every chief start was refused until a human found and
 // stopped them one by one.
 //
-//   - A start refused for the LIVE cap (agent_dispatch, a host dispatch, a
-//     held dispatch's request and approval, an auto-start, a succession)
-//     raises ONE card on the owner's Asks queue (raiseChiefSlotsCard): a
-//     notice muster owns (attention.New.ChiefSlots, migration 0237), "Chief's
-//     slots are full". The chief can raise the same card on purpose
-//     (chief_slots_card) when its budget is nearly full.
+//   - 🔴 IT IS RAISED ONLY WHEN THE CAP IS TRULY REACHED AND NO AGENT CAN BE PUT
+//     TO SLEEP TO MAKE ROOM (agent_sleep.go makeRoom, tried first by every
+//     door), and something waits for a slot: a start of the chief's or of a
+//     plugin's (agent_start_queue.go) or a sleeping agent's wake. It asks its
+//     owner for nothing: what waits starts by itself. The chief's
+//     chief_slots_card obeys the same rule and otherwise answers with what is
+//     free (it once raised "nearly full" at 2 of 10). raiseChiefSlotsCard
+//     refuses a budget that is not full, whoever calls it. A notice muster owns
+//     (attention.New.ChiefSlots, migration 0237).
 //   - 🔴 ONE OPEN CARD PER OWNER: 0237's unique index refuses a second, and a
 //     refused insert REFRESHES the open card instead: the occupants it does
-//     not list yet are added (AddChiefSlotsAgents). No second card, no second
-//     push.
+//     not list yet are added (AddChiefSlotsAgents). No card is ever pushed.
 //   - The card LISTS agents (attention.Ask.ChiefSlotsAgents: its occupants
 //     when raised, and those each refresh added); what it shows of them is
 //     read WHEN IT IS DRAWN (chiefSlotsViewFor): its name, its task's number
@@ -48,9 +51,9 @@ import (
 //   - Stop STOPS (never deletes): the agent keeps its chat and its task, and
 //     can be started again. A row whose agent is working asks once more
 //     before it cuts the turn off; any other row stops on one tap.
-//   - The card STAYS OPEN after a stop (owner decision), so several stale
-//     agents can be stopped in one sitting. It closes when the owner dismisses
-//     it, or when no agent it lists is still running. Each stop or deletion of
+//   - The card stays open after a stop, and closes when the owner dismisses
+//     it, when no agent it lists is still running, or by itself once there is
+//     room again and nothing waits (closeSlotsCards). Each stop or deletion of
 //     an agent it lists — from the card, the agent's own page, its task
 //     completing, the auto-start's Stop ask, or a destroy (chiefSlotsAfterStop,
 //     chiefSlotsAfterDestroy) — redraws or closes it and tells the chief in its
@@ -86,9 +89,9 @@ const (
 
 // The card's words.
 const (
-	chiefSlotsFullTitle   = "Chief's slots are full"
-	chiefSlotsNearTitle   = "Chief's slots are nearly full"
-	chiefSlotsAsk         = "Stop an agent here to free a slot for your chief. Nothing stops without your tap; a stopped agent keeps its chat and task."
+	chiefSlotsFullTitle = "All your agents are busy"
+	chiefSlotsAsk       = "The next one starts by itself as soon as one of these finishes. You don't need to do anything. " +
+		"If you want room now, stop one: it keeps its chat and task."
 	chiefSlotsStopLabel   = "Stop"
 	chiefSlotsConfirmText = "It is working right now: stopping cuts its turn off. It keeps its chat and task."
 	chiefSlotsConfirmStop = "Stop it now"
@@ -97,44 +100,38 @@ const (
 	chiefSlotsHostWindow  = "Runs in a window on its host: stop it there"
 	chiefSlotsUnreadable  = "The agents holding the slots could not be read now."
 	chiefSlotsStopped     = "Stopped"
-	chiefSlotsTitle0      = "Chief's slots"
-	chiefSlotsClosedText  = "While it was open, this card listed the agents holding your chief's slots, each with a Stop."
+	chiefSlotsAsleep      = "Asleep"
+	chiefSlotsTitle0      = "Your agents"
+	chiefSlotsClosedText  = "All your agents were busy for a while, and the next one waited for one of them to finish."
 )
 
 // The chief's words: its refusal points at the card, and a stop tells it.
 const (
-	chiefSlotsToolDescription = "Put the slots card (Chief's slots are full) in front of your owner: one card on their Asks queue (and " +
-		"one notification) listing the agents you started that hold your live slots — each with its task, its status, its last " +
-		"activity and whether it is working now — and a Stop button for each. Use it when your budget's live is at or near live_cap " +
-		"and your owner wants something started; a start refused for the live cap raises the same card by itself. It only RAISES the " +
-		"card: you cannot stop an agent, only your owner's tap does. muster notes in your default session each agent the card lists " +
-		"that is stopped or deleted; every answer of agent_dispatch carries your budget, so retry when it shows a free slot. " +
-		"While a card is open, calling again refreshes it (agents started since are added; no second card, no second notification). " +
-		"Returns slots_card (its ask id), raised (false when it was already open) and your budget."
-	successionLiveCapCard = "you already have the most live agents muster may start for you: the slots card (Chief's slots are full) " +
-		"on your Asks lists them, each with a Stop"
-	chiefSlotsNoneHeld = "no agent you started holds a live slot now (budget: live is 0): there is nothing for your owner to stop, " +
-		"so no card was raised"
+	chiefSlotsToolDescription = "Ask whether you can start another agent now. You rarely need it: agent_dispatch finds room by itself. " +
+		"muster puts agents to sleep when they are idle, and when a start finds every slot taken it puts the longest-idle one to sleep. " +
+		"This answers with free (and idle: slots a start can take that way) and your budget, and stops nothing. Only when every slot is " +
+		"truly working does it show your owner one card saying so (slots_card, its ask id; raised is false when it was already open): the next start " +
+		"waits and goes ahead by itself, and your owner has nothing to do. Never tell your owner their slots are nearly full, and never " +
+		"ask them to stop an agent. You cannot stop one yourself. When your owner no longer wants a start of yours that waits for a slot, " +
+		"take it back with withdraw."
+	successionLiveCap = "all your agents are working right now; try again when one of them has finished"
 )
 
 // chiefSlotsToolDef is chief_slots_card's listing.
 func chiefSlotsToolDef() agents.ToolDef {
 	return agents.ToolDef{Type: "function", Name: chiefSlotsCardTool, Description: chiefSlotsToolDescription,
-		Parameters: objSchema(map[string]any{})}
+		Parameters: objSchema(map[string]any{"withdraw": map[string]any{"type": "object",
+			"description": "Take back a start of yours that is waiting for a free slot, named by the task_id or the request_key you started it " +
+				"with. It stops no agent.",
+			"properties": map[string]any{
+				"task_id":     intProp("The task it was for.", 1, 1<<53),
+				"request_key": strProp("Its request_key.")}}})}
 }
 
-// chiefSlotsQuestion is the card's stored text: its push (title line, then
-// the ask) and what an older image or a closed card shows.
+// chiefSlotsQuestion is the card's stored text (title line, then the ask):
+// what an older image or a closed card shows.
 func chiefSlotsQuestion(b plugins.ChiefBudget) string {
-	return chiefSlotsTitle(b) + ": " + strconv.Itoa(b.Live) + " of " + strconv.Itoa(b.LiveCap) + " live\n" + chiefSlotsAsk
-}
-
-// chiefSlotsTitle is the card's title for budget b.
-func chiefSlotsTitle(b plugins.ChiefBudget) string {
-	if b.LiveFull() {
-		return chiefSlotsFullTitle
-	}
-	return chiefSlotsNearTitle
+	return chiefSlotsFullTitle + ": " + strconv.Itoa(b.Live) + " of " + strconv.Itoa(b.LiveCap) + " working\n" + chiefSlotsAsk
 }
 
 // chiefSlotsOn reports whether the card can work here: the chief's ledger,
@@ -143,21 +140,28 @@ func (s *Server) chiefSlotsOn() bool {
 	return s.ext.ChiefDispatch != nil && s.ext.Attention != nil && s.ext.Agents != nil
 }
 
+// errSlotsFree refuses a slots card while a slot is free.
+var errSlotsFree = errors.New("a slot is free, so no slots card is raised")
+
 // raiseChiefSlotsCard raises ctx's principal's slots card for budget b, or
 // reuses the one already open (created false; ErrChiefSlotsOpen is the
-// dedupe). A new card is pushed once and the queue redrawn; a reused one is
-// redrawn only, its rows being read when it is drawn. The zero Ask and an
+// dedupe). 🔴 IT IS NEVER PUSHED, to a phone or a browser: slots are not the
+// owner's to manage. The queue is redrawn; a reused card's rows are read when it
+// is drawn. The zero Ask and an
 // error when nothing could be raised (logged by the caller).
 func (s *Server) raiseChiefSlotsCard(ctx context.Context, b plugins.ChiefBudget) (attention.Ask, bool, error) {
 	if !s.chiefSlotsOn() {
 		return attention.Ask{}, false, errors.New("the slots card is off here")
 	}
+	if !b.LiveFull() {
+		return attention.Ask{}, false, errSlotsFree
+	}
 	ids := recordedSlots(b)
 	a, err := s.ext.Attention.Create(ctx, attention.New{Asker: attention.Asker{System: true, Label: chiefSlotsLabel},
-		Question: chiefSlotsQuestion(b), Notice: true, ChiefSlots: true, ChiefSlotsAgents: ids, Timeout: chiefSlotsTimeout})
+		Question: chiefSlotsQuestion(b), Notice: true, ChiefSlots: true, ChiefSlotsAgents: ids, Timeout: chiefSlotsTimeout,
+		AskedSession: s.slotsAskedSession(ctx)})
 	switch {
 	case err == nil:
-		s.attentionNotify(a.Owner, s.askPushItem(s.attentionPrincipal(context.Background(), a.Owner), a))
 		s.attentionChanged(a.Owner, attentionAskKey(a.ID))
 		return a, true, nil
 	case errors.Is(err, attention.ErrChiefSlotsOpen):
@@ -177,6 +181,21 @@ func (s *Server) raiseChiefSlotsCard(ctx context.Context, b plugins.ChiefBudget)
 		return open, false, nil
 	}
 	return attention.Ask{}, false, err
+}
+
+// slotsAskedSession is the chief chat whose call has the slots card raised in
+// ctx, "" for none (an auto-start, a session's own dispatch request): that
+// chat draws the card while it is open, whatever became of the call
+// (chiefHeldAsk). A card reused by a later call keeps the chat it was first
+// raised in, and is drawn at the later call too.
+func (s *Server) slotsAskedSession(ctx context.Context) string {
+	if k, _ := ctx.Value(turnSessionKey{}).(string); k != "" {
+		return k
+	}
+	if a, ok := agentFromContext(ctx); ok {
+		return s.chiefAskedSession(ctx, a.ID)
+	}
+	return ""
 }
 
 // chiefSlotsAdder is the attention store's refresh of an open slots card
@@ -213,62 +232,54 @@ func (s *Server) openChiefSlotsCard(ctx context.Context) (attention.Ask, bool) {
 	return attention.Ask{}, false
 }
 
-// liveCapRefusal is THE answer of a chief start refused for the live cap:
-// msg and the budget (dispatchRefusal), after the owner's slots card is
-// raised (or reused) — its id rides the refusal as slots_card, so the chief
-// can tell its owner where to look. Every live-cap refusal site answers
-// through it.
-func (s *Server) liveCapRefusal(ctx context.Context, msg string, b *plugins.ChiefBudget) string {
-	id := s.raiseSlotsForRefusal(ctx, b)
-	if id == 0 {
-		return dispatchRefusal(msg, b)
-	}
-	out := map[string]any{"error": msg, "slots_card": id}
-	if b != nil {
-		out["budget"] = b
-	}
-	return toolJSON(out)
+// liveCapRefusal is the answer of a door whose start was refused for the live
+// cap and does not wait: msg and the budget. No card: nothing waits, so there
+// is nothing to tell the owner. (The chief's own start waits: startWaits.)
+func (s *Server) liveCapRefusal(_ context.Context, msg string, b *plugins.ChiefBudget) string {
+	return dispatchRefusal(msg, b)
 }
 
-// raiseSlotsForRefusal raises the card for a live-cap refusal decided on b
-// (nil: read now), and is the card's id, 0 for none (logged). Also the
-// auto-start's door, which answers no tool.
-func (s *Server) raiseSlotsForRefusal(ctx context.Context, b *plugins.ChiefBudget) int64 {
-	if !s.chiefSlotsOn() {
-		return 0
-	}
-	if b == nil {
-		if b = s.chiefBudgetNow(ctx); b == nil {
-			return 0
-		}
-	}
-	a, _, err := s.raiseChiefSlotsCard(ctx, *b)
-	if err != nil {
-		s.logger.Printf("chief slots: raise the card: %v", err)
-		return 0
-	}
-	return a.ID
-}
-
-// toolChiefSlotsCard is chief_slots_card: raise or reuse the card, for the
-// chief's owner (ctx's principal). It never stops anything.
-func (s *Server) toolChiefSlotsCard(ctx context.Context) string {
+// toolChiefSlotsCard is chief_slots_card, for the chief's owner (ctx's
+// principal): the answer says what is free, and the card is raised only when
+// every slot is taken and no agent that holds one is idle. 🔴 It puts nothing to
+// sleep itself: the chief has no tool that stops an agent, and the start it is
+// about to make finds the room.
+func (s *Server) toolChiefSlotsCard(ctx context.Context, chief agents.Agent, arguments string) string {
 	if !chiefDispatchOn(s.ext) || !s.chiefSlotsOn() {
 		return toolErr("%s", chiefDispatchOffText)
 	}
+	var in struct {
+		Withdraw struct {
+			TaskID     int64  `json:"task_id"`
+			RequestKey string `json:"request_key"`
+		} `json:"withdraw"`
+	}
+	if err := json.Unmarshal([]byte(orEmptyJSON(arguments)), &in); err != nil {
+		return toolErr("arguments are {withdraw?: {task_id?, request_key?}}")
+	}
+	if in.Withdraw.TaskID > 0 || in.Withdraw.RequestKey != "" {
+		return s.withdrawOwnStart(ctx, chief, in.Withdraw.TaskID, in.Withdraw.RequestKey)
+	}
 	b := s.chiefBudgetNow(ctx)
 	if b == nil {
-		return toolErr("your budget could not be read now: no card was raised; call again")
+		return toolErr("your budget could not be read now; call again")
 	}
-	if b.Live == 0 {
-		return dispatchRefusal(chiefSlotsNoneHeld, b)
+	if !b.LiveFull() {
+		return toolJSON(map[string]any{"raised": false, "free": b.LiveCap - b.Live, "budget": b,
+			"next": "There is room: start the agent. Nothing was shown to your owner."})
 	}
-	a, created, err := s.raiseChiefSlotsCard(ctx, *b)
-	if err != nil {
-		s.logger.Printf("chief slots: %s: %v", chiefSlotsCardTool, err)
-		return dispatchRefusal("the card could not be raised now; call again", b)
+	if _, idle := s.idleHolders(ctx, requestOwner(ctx), b); len(idle) > 0 {
+		return toolJSON(map[string]any{"raised": false, "free": 0, "idle": len(idle), "budget": b,
+			"next": "Every slot is taken, but an agent holding one is idle: start the agent, and muster puts the idle one to sleep to make " +
+				"room. Nothing was shown to your owner."})
 	}
-	return toolJSON(map[string]any{"slots_card": a.ID, "raised": created, "budget": b})
+	out := map[string]any{"raised": false, "free": 0, "budget": b,
+		"next": "Every slot is working. Start the agent anyway: it waits, and goes ahead by itself when one finishes."}
+	_, open := s.openChiefSlotsCard(ctx)
+	if id := s.tellSlotsBusy(ctx, *b); id > 0 {
+		out["slots_card"], out["raised"] = id, !open
+	}
+	return toolJSON(out)
 }
 
 // --- the card's rows ------------------------------------------------------------
@@ -279,10 +290,12 @@ type chiefSlotsView struct {
 	live, cap int
 	full      bool
 	rows      []chiefSlotRow
+	// waiting is what waits for a slot, each with Cancel.
+	waiting []ui.WaitingStart
 	// unread: the budget could not be read; the card says so, with no rows.
 	unread bool
 	// back is where a Stop lands: the ask's page, the Asks feed, or the
-	// chief's chat the card is pinned in (chiefSlotsBackChat: chat, its page).
+	// chief's chat the card is drawn in (chiefSlotsBackChat: chat, its page).
 	back string
 	chat string
 	// now is when it was read: the rows' ages are drawn from it.
@@ -302,9 +315,10 @@ type chiefSlotRow struct {
 	// stoppable: a recorded agent of the reader's, drawn with Stop; note says
 	// why a row has none.
 	stoppable bool
-	// stopped: a listed agent that no longer runs (its row reads Stopped).
-	stopped bool
-	note    string
+	// stopped: a listed agent that no longer runs (its row reads Stopped, or
+	// Asleep when muster stopped it for being idle).
+	stopped, asleep bool
+	note            string
 }
 
 // chiefSlotsBack values: where a Stop from the card lands.
@@ -344,6 +358,7 @@ func (s *Server) chiefSlotsViewFor(ctx context.Context, a attention.Ask, back st
 			tasks[*la.ID] = la.Task
 		}
 	}
+	v.waiting = s.waitingStarts(ctx)
 	for _, id := range a.ChiefSlotsAgents {
 		v.rows = append(v.rows, s.chiefSlotRowOf(ctx, plugins.ChiefLiveAgent{ID: &id, Task: tasks[id]}))
 	}
@@ -391,7 +406,7 @@ func (s *Server) chiefSlotRowOf(ctx context.Context, la plugins.ChiefLiveAgent) 
 		r.agentID, r.name, r.href, r.activity = ag.ID, s.agentLabel(ctx, ag), ui.AgentSessionHref(ag.Name, 0), ag.ActivityAt
 		if !agentLive(ag.Status) {
 			// Stopped (from this card or anywhere else): listed, no button.
-			r.stopped = true
+			r.stopped, r.asleep = true, ag.Asleep()
 			break
 		}
 		r.working, r.stoppable = s.agentTurnInFlight(ctx, ag), true
@@ -423,8 +438,15 @@ func chiefSlotsCardHTML(v *chiefSlotsView) string {
 		head = chiefSlotsFullTitle
 	}
 	b.WriteString(`<div class="whitespace-pre-wrap break-words text-base font-semibold leading-snug text-fg" data-attention-text data-chief-slots-headline>` +
-		esc(head) + `: ` + strconv.Itoa(v.live) + ` of ` + strconv.Itoa(v.cap) + ` live</div>` + "\n")
+		esc(head) + `: ` + strconv.Itoa(v.live) + ` of ` + strconv.Itoa(v.cap) + ` working</div>` + "\n")
 	b.WriteString(`<p class="text-sm text-fg2" data-chief-slots-ask>` + esc(chiefSlotsAsk) + "</p>\n")
+	if len(v.waiting) > 0 {
+		ret := v.chat
+		if v.back == chiefSlotsBackPage {
+			ret = askPagePath(v.ask)
+		}
+		_ = ui.WaitingStarts(v.waiting, ret).Render(&b)
+	}
 	b.WriteString(`<ul class="flex min-w-0 flex-col gap-2" data-chief-slots data-asks-controls>`)
 	action := func(agent int64) string {
 		return strings.NewReplacer("{ask}", strconv.FormatInt(v.ask, 10), "{id}", strconv.FormatInt(agent, 10)).Replace(chiefSlotsStopPath)
@@ -448,6 +470,8 @@ func chiefSlotsCardHTML(v *chiefSlotsView) string {
 		switch {
 		case r.working:
 			b.WriteString(ui.AsksKindBadge("waiting", chiefSlotsWorking))
+		case r.asleep:
+			b.WriteString(`<span class="text-sm font-semibold text-fg2" data-chief-slot-asleep>` + chiefSlotsAsleep + `</span>`)
 		case r.stopped:
 			b.WriteString(`<span class="text-sm font-semibold text-fg2" data-chief-slot-stopped>` + chiefSlotsStopped + `</span>`)
 		}
@@ -503,7 +527,7 @@ func chiefSlotsCardHTML(v *chiefSlotsView) string {
 
 // --- the Stop -------------------------------------------------------------------
 
-// handleChiefSlotsStop is POST /attention/chief-slots/{ask}/agents/{id}/stop:
+// handleChiefSlotsStop is POST /asks/chief-slots/{ask}/agents/{id}/stop:
 // a row's Stop. See the file's header for who may. Lands back where it was
 // tapped (back): the ask's page, or the Asks feed at the card (still open,
 // the row now Stopped) — settled there once no agent it lists runs.
@@ -723,8 +747,8 @@ func chiefSlotFreedNote(a agents.Agent, label string, b *plugins.ChiefBudget, ho
 }
 
 // chiefSlotsItem is slots card a as an attention item: a notice titled by its
-// label, pushed under its own title (its question's first line), its tap its
-// own page.
+// label. It is not pushed (raiseChiefSlotsCard); its push words name it where an
+// item is drawn by them.
 func chiefSlotsItem(a attention.Ask) attentionItem {
 	key := attentionAskKey(a.ID)
 	title, rest, _ := strings.Cut(a.Question, "\n")

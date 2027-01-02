@@ -260,10 +260,11 @@ func TestCleanKeepsALongTitleWhole(t *testing.T) {
 }
 
 // TestThePromptAsksForAStableShortPlainTitle pins the title line of the
-// prompt WHOLE: a stable name for the task, at most 60 characters, plain text —
-// a reworded line that dropped any of those would pass a keyword check.
+// prompt WHOLE: a name for the job the session is on now, at most 60
+// characters, plain text — a reworded line that dropped any of those would
+// pass a keyword check.
 func TestThePromptAsksForAStableShortPlainTitle(t *testing.T) {
-	const want = "\nLine 1: \"Title: \" then a stable name for the session's overall task: 3 to 8 words, at most 60 characters, " +
+	const want = "\nLine 1: \"Title: \" then a name for the job the session is working on now: 3 to 8 words, at most 60 characters, " +
 		"plain text with no markdown. It is shown in full, so never trail off, abbreviate or end it with an ellipsis. " +
 		"Name the job, not the latest step.\n"
 	if !strings.Contains(SummaryInstructions, want) {

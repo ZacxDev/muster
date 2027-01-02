@@ -27,7 +27,7 @@ import (
 //
 //	POST /mirror/ask-attachments   a mirror host sends a session's file (mirror token)
 //	POST /agent/ask-attachments    a dispatched pod sends its agent's file (agent token)
-//	GET  /attention/asks/{id}/attachments/{upload}   the file, to whoever may read the ask
+//	GET  /asks/asks/{id}/attachments/{upload}   the file, to whoever may read the ask
 //
 // FILES. muster cannot read an agent's filesystem, so the file is sent from the
 // agent's side into muster's ONE upload store (internal/uploads, the composer's
@@ -40,7 +40,7 @@ import (
 // nothing says which.
 //
 // 🔴 AN ATTACHMENT IS SHOWN ONLY TO WHO MAY READ ITS ASK, NEVER THROUGH AN
-// UNGUESSABLE LINK ALONE. GET /attention/asks/{id}/attachments/{upload} needs a
+// UNGUESSABLE LINK ALONE. GET /asks/asks/{id}/attachments/{upload} needs a
 // signed-in session (requireSession); it reads the ask under the request's
 // principal (row-level security: the owner, or a member of the team that owns
 // it, at viewer — 0127's policy on attention_asks) AND checks the same again
@@ -98,24 +98,21 @@ func (s *Server) handleMirrorAskAttachment(w http.ResponseWriter, r *http.Reques
 
 // mirrorUploadSessionRefusal is the upload routes' answer to a request whose
 // session this host does not list running now.
-const mirrorUploadSessionRefusal = "name the calling session (" + mirrorSessionHeader + ", or an opencode session's " +
-	mirrorAgentSessionHeader + " with " + mirrorClientHeader + ": " + mirrorClientOpenCode + "): one this host lists running now"
+const mirrorUploadSessionRefusal = "name the calling session (" + mirrorSessionHeader + ", or an opencode or Codex session's " +
+	mirrorAgentSessionHeader + " with " + mirrorClientHeader + "): one this host lists running now"
 
 // mirrorUploadSession reports whether a mirror host's ask-attachment request
-// (an upload, or a take-back) names a session that host lists running now,
+// or page-asset request names a session that host lists running now,
 // by the MCP door's header rule: a Claude Code session by its id
-// (mirrorSessionHeader); an opencode caller — the request is marked
-// (mirrorClientHeader) or names an agent session — by its key
-// (mirrorAgentSessionHeader, "opencode:<id>") ALONE, never beside a Claude
-// session. 🔴 THE CLAUDE HEADER NAMES A CLAUDE SESSION ONLY, as at the door:
-// mirrorSessionOf binds an opencode key too.
+// (mirrorSessionHeader); another runtime's (namedMirrorCaller) by its key ALONE
+// (runtimeCallerRefusal). 🔴 THE CLAUDE HEADER NAMES A CLAUDE SESSION ONLY, as at
+// the door: mirrorSessionOf binds a runtime's key too.
 func (s *Server) mirrorUploadSession(r *http.Request) bool {
 	t, _ := r.Context().Value(mirrorHostCtxKey{}).(mirror.Token)
 	sid := strings.TrimSpace(r.Header.Get(mirrorSessionHeader))
-	agentKey := strings.TrimSpace(r.Header.Get(mirrorAgentSessionHeader))
 	key := sid
-	if agentKey != "" || strings.EqualFold(strings.TrimSpace(r.Header.Get(mirrorClientHeader)), mirrorClientOpenCode) {
-		if sid != "" || !mirror.OpenCodeMCPCaller(agentKey) {
+	if rt, agentKey, named := namedMirrorCaller(r); named {
+		if runtimeCallerRefusal(rt, agentKey, sid) != "" {
 			return false
 		}
 		key = agentKey
@@ -383,7 +380,7 @@ func askViewerSees(ctx context.Context, a attention.Ask) bool {
 	return in && role.AtLeast(authz.TeamViewer)
 }
 
-// handleAskAttachment is GET /attention/asks/{id}/attachments/{upload}: one file
+// handleAskAttachment is GET /asks/asks/{id}/attachments/{upload}: one file
 // ask id carries, to who may read the ask (askViewerSees). Every refusal —
 // another owner's ask, a missing one, an id the ask does not name, an object
 // the store no longer holds — is the same 404.

@@ -156,6 +156,8 @@ type Store interface {
 	// RetryDraft is the owner's manual retry of an outbound draft's chain
 	// (draft_retry.go): a successor of its latest attempt, claimable now.
 	RetryDraft(ctx context.Context, id int64, via DraftDecisionSource) (Draft, error)
+	// RetryCheck is what RetryDraft would answer now, writing nothing.
+	RetryCheck(ctx context.Context, id int64) (Draft, error)
 	// DraftsAwaitingCheck is pluginID's drafts awaiting its pre-approval check
 	// (CapDraftChecks), oldest first; CheckDraft records its verdict on one.
 	DraftsAwaitingCheck(ctx context.Context, pluginID int64, limit int) ([]AwaitingCheck, error)
@@ -682,8 +684,13 @@ func (s *PGStore) SetTasks(ctx context.Context, id int64, on bool) (p Plugin, ch
 // audit row). Nothing else moves with it: bound threads stay, and are routed
 // again once threads is back on. ErrInvalid for any other capability, or a set
 // the mint's rule refuses (threads off while trusted_senders is on).
+//
+// It also turns CapPostMetrics on or off (the same owner toggle on the card;
+// the mint's rule: post_metrics needs messages). Turning it off stops new
+// reads being scheduled and closes the plugin's two routes; the rows already
+// scheduled stay, and are settled missing once past due (post_metrics.go).
 func (s *PGStore) SetThreadCapability(ctx context.Context, id int64, c Capability, on bool) (p Plugin, changed bool, err error) {
-	if c != CapThreads && c != CapTrustedSenders {
+	if c != CapThreads && c != CapTrustedSenders && c != CapPostMetrics {
 		return Plugin{}, false, invalid("%q is not a threads capability", string(c))
 	}
 	err = s.inTx(ctx, func(tx pgx.Tx) error {
@@ -818,13 +825,13 @@ func (s *PGStore) submit(ctx context.Context, pluginID int64, in MessageIn, task
 		}
 		m, err = scanMessage(tx.QueryRow(ctx, `
 			INSERT INTO plugin_messages (plugin_id, external_id, sender, subject, body, received_at, no_reply, sender_verified, task_id,
-			                             routed_to, status, delivered_at, thread, human_conversation, kind, venue, routed_done_at, sender_name, message_class)
+			                             routed_to, status, delivered_at, thread, human_conversation, kind, venue, routed_done_at, sender_name, message_class, refs)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10::text,
 			        CASE WHEN $10::text IS NULL THEN 'queued' ELSE 'delivered' END,
 			        CASE WHEN $10::text IS NULL THEN NULL ELSE now() END, nullif($11, ''), $12, nullif($13, ''), nullif($14, ''),
-			        CASE WHEN $10::text = 'officer' THEN now() END, nullif(btrim($15), ''), nullif($16, '')) RETURNING `+messageCols,
+			        CASE WHEN $10::text = 'officer' THEN now() END, nullif(btrim($15), ''), nullif($16, ''), $17::jsonb) RETURNING `+messageCols,
 			pluginID, in.ExternalID, in.Sender, in.Subject, in.Body, in.ReceivedAt, in.NoReply, in.SenderVerified, taskID, routed, in.Thread,
-			in.HumanConversation, officerKind(officer, in.Kind), in.Venue, in.SenderName, in.Class))
+			in.HumanConversation, officerKind(officer, in.Kind), in.Venue, in.SenderName, in.Class, refsColumn(in.Messages)))
 		if err != nil {
 			return err
 		}
@@ -928,7 +935,7 @@ func (s *PGStore) RecordDelivery(ctx context.Context, messageID, agentID int64, 
 		}
 		settled = true
 		return audit(ctx, tx, "plugin.delivered", MessageObject(messageID), map[string]any{
-			"plugin_id": pluginID, "agent_id": agentID, "outcome": string(outcome),
+			"plugin_id": pluginID, "agent_id": agentID, "outcome": string(outcome), detailWatched: true,
 		})
 	})
 	return settled, err
@@ -978,7 +985,7 @@ func (s *PGStore) RecoverDeliveries(ctx context.Context, agentID int64) (int, er
 		}
 		for _, r := range got {
 			if err := audit(ctx, tx, "plugin.delivered", MessageObject(r.id), map[string]any{
-				"plugin_id": r.plugin, "agent_id": agentID, "outcome": string(StatusUnconfirmed), "recovered": true,
+				"plugin_id": r.plugin, "agent_id": agentID, "outcome": string(StatusUnconfirmed), "recovered": true, detailWatched: true,
 			}); err != nil {
 				return err
 			}

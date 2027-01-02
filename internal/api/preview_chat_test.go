@@ -185,6 +185,7 @@ func TestAPreviewChatTokenReachesNoChatRoute(t *testing.T) {
 		"POST /agents/sessions/{sid}/read",
 		"GET " + ui.DispatchCardPath,
 		"GET /pages/{id}/card",
+		"GET /pages/{id}/link-picture",
 		"POST /officers/{officer}/chat",
 		"POST /ui/chief/fleet/chat",
 	}

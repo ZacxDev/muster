@@ -38,8 +38,13 @@ type AgentCardView struct {
 	// internal/api; every surface draws it through sessionTitle.
 	SessionName sessionname.Name
 	Repo        string
-	Status      string // pending|provisioning|running|stopped|error
-	KickedOff   bool
+	Status      string // pending|provisioning|running|stopped|error|asleep
+	// Waking: something asked for this sleeping agent, and it is not up yet.
+	Waking    bool
+	// WaitingStarts is what waits for one of this chief's slots; set on its own
+	// owner's view of its page only.
+	WaitingStarts []WaitingStart
+	KickedOff bool
 	// KickoffOwed is agents.KickoffOwed for this agent: a kickoff message is
 	// stored and nothing delivered it. It renders as a badge BESIDE the status
 	// dot, never as a status value — see kickoffOwedBadge.
@@ -83,6 +88,10 @@ type AgentCardView struct {
 	// above the transcript and a marker on the sidebar row (agent_outcome.go).
 	Outcome       string
 	OutcomeReason string
+	// OutcomeFailure is a FAILED outcome's kind as stored (migration 0249),
+	// nil for one recorded before it was: the notice's words
+	// (outcomeReasonOf).
+	OutcomeFailure *TurnFailureKind
 	// OutcomeAt is when the outcome last changed, in microseconds since the
 	// epoch (0: never): the key the chief's failed-turn × posts back, so it
 	// dismisses only the failure it was drawn for.
@@ -131,7 +140,7 @@ type AgentCardView struct {
 	// (officerOfRow: officerOf plus the instance being its officer's current
 	// runtime's), composed in cardViewIndexed and never re-derived here: an
 	// agent NAMED like an officer instance is not one. The sidebar draws such
-	// an instance through its officer's row in the Officers tab (navOfficers).
+	// an instance through its officer's row in the Officers section (navOfficers).
 	Officer string
 	// CanRotateCredentials: the viewer may rotate this agent's credentials —
 	// its owner (a person's own agent) or a manager of the team that owns it —
@@ -192,6 +201,11 @@ type AgentCardView struct {
 	// Idle: in the Idle section (idle_section.go's InIdleSection), composed by
 	// MarkIdle; the sidebar draws it in its Idle group (navIdleGroup).
 	Idle bool
+	// StalledSince is when the agent's open stop opened, when it is a stall
+	// the classifier judged and that was not pushed (internal/api
+	// nav_stalled.go, stallMarkOnly); zero otherwise, or session state off.
+	// The sidebar row draws its Stalled mark from it (navStalledMark).
+	StalledSince time.Time
 }
 
 // lastActive is the entry's "active" time: LastActiveAt, or UpdatedAt when the
@@ -428,10 +442,14 @@ func WorkPollToken(w mirror.WindowWork) string {
 // announce it); the strip re-fetches on it (agentStripTrigger).
 const AgentsAwaitingEvent = "agents:awaiting"
 
+// StatusAsleep is the status an agent muster put to sleep is DRAWN with
+// (internal/api shownStatus). Its stored status is "stopped".
+const StatusAsleep = "asleep"
+
 // statusLabel is the agent-facing word for a stored agent status.
 func statusLabel(status string) string {
 	switch status {
-	case "running", "provisioning", "error", "stopped":
+	case "running", "provisioning", "error", "stopped", StatusAsleep:
 		return status
 	default:
 		return "pending"

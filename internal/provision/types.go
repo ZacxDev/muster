@@ -185,11 +185,17 @@ type Resources struct {
 	CPULimit      string
 	MemoryRequest string
 	MemoryLimit   string
+	// EphemeralStorageRequest and EphemeralStorageLimit budget the
+	// container's writable layer and logs (Kubernetes ephemeral-storage): a
+	// container over its limit is evicted ALONE, rather than the node filling
+	// and evicting everything on it. Not the persistent workspace.
+	EphemeralStorageRequest string
+	EphemeralStorageLimit   string
 }
 
 // IsZero reports whether no budget is expressed at all.
 func (r Resources) IsZero() bool {
-	return r.CPURequest == "" && r.CPULimit == "" && r.MemoryRequest == "" && r.MemoryLimit == ""
+	return r == Resources{}
 }
 
 // Workspace is the instance's working storage.

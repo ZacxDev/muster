@@ -6,7 +6,8 @@
 // work it ASKED for: an officer's draft for an item it enqueued was decided and
 // later sent or not, or a step-up card its call raised was settled — and
 // (migration 0191) someone sent feedback on a page it made, from the viewer's
-// Feedback pill: the owner's words, or a link viewer's, fenced as untrusted —
+// former Feedback pill (removed: nothing files one now, a stored one is still
+// delivered): the owner's words, or a link viewer's, fenced as untrusted —
 // and (migration 0202) a confirmed step-up call the TOOL refused carries the
 // tool's one-line refusal, fenced as untrusted, so the session learns why.
 //
@@ -88,11 +89,18 @@ const (
 	// stepUpRefusalRelay), fenced as untrusted on the line.
 	KindStepUpDecided Kind = "stepup_decided"
 	// KindPageFeedback: someone sent FEEDBACK on a page the session made,
-	// from the viewer's Feedback pill (migration 0191): one wake per message,
+	// from the viewer's former Feedback pill (migration 0191; the pill is
+	// gone and nothing files one now, but a stored one is still delivered,
+	// and 0191's CHECK still admits the kind): one wake per message,
 	// its words in OperatorText. LinkID 0 is the page's OWNER, from their own
 	// view (their words); LinkID set is a share link's viewer (a stranger's
 	// words, fenced as untrusted on the line).
 	KindPageFeedback Kind = "page_feedback"
+	// KindChangeOutcome: a change the session asked the Lander to land ended,
+	// or needs its owner (migration 0273). Component is the outcome's word
+	// (lander.Change.Outcome) with the request's commit and Count the pull request's number; it carries
+	// nobody's text.
+	KindChangeOutcome Kind = "change_outcome"
 )
 
 // State is where a wake is (0177's header).
@@ -306,11 +314,11 @@ func (n New) Valid() error {
 	if err := mirror.ValidHost(n.Host); err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
-	if !mirror.ValidClaudeSession(n.Session) {
-		return fmt.Errorf("%w: not a Claude Code session id", ErrInvalid)
+	if !mirror.ValidMCPCaller(n.Session) {
+		return fmt.Errorf("%w: not a mirrored session", ErrInvalid)
 	}
 	if (n.ViaHost == "") != (n.ViaSession == "") ||
-		(n.ViaHost != "" && (mirror.ValidHost(n.ViaHost) != nil || !mirror.ValidClaudeSession(n.ViaSession))) {
+		(n.ViaHost != "" && (mirror.ValidHost(n.ViaHost) != nil || !mirror.ValidMCPCaller(n.ViaSession))) {
 		return fmt.Errorf("%w: not a mirrored session to have decided it", ErrInvalid)
 	}
 	if n.LinkID != 0 && n.Kind != KindPageFeedback {
@@ -362,6 +370,11 @@ func (n New) Valid() error {
 			utf8.RuneCountInString(n.OperatorText) > MaxStepUpReasonRunes) {
 			return fmt.Errorf("%w: a step-up card's wake carries text only as the tool's one-line refusal of a confirmed call, at most %d characters",
 				ErrInvalid, MaxStepUpReasonRunes)
+		}
+	case KindChangeOutcome:
+		if n.Component == "" || n.Count < 1 || n.OperatorText != "" || n.Decision != "" || n.RouteID != "" ||
+			n.AskID != 0 || n.DraftID != 0 || n.PageID != 0 || n.ResponseID != 0 || n.OfficerItemID != 0 {
+			return fmt.Errorf("%w: a change's outcome is its word and its pull request's number", ErrInvalid)
 		}
 	default:
 		// KindPageResponses is AddPageResponses' alone: its count folds.
@@ -439,8 +452,8 @@ func (s *PGStore) AddPageResponses(ctx context.Context, pageID int64, host, sess
 	if err := mirror.ValidHost(host); err != nil {
 		return Wake{}, fmt.Errorf("%w: %v", ErrInvalid, err)
 	}
-	if !mirror.ValidClaudeSession(session) {
-		return Wake{}, fmt.Errorf("%w: not a Claude Code session id", ErrInvalid)
+	if !mirror.ValidMCPCaller(session) {
+		return Wake{}, fmt.Errorf("%w: not a mirrored session", ErrInvalid)
 	}
 	return scan(s.pool.QueryRow(ctx, `INSERT INTO session_wakes (kind, page_id, response_count, mirror_host, mirror_session)
 		VALUES ('page_responses', $1, $2, $3, $4)

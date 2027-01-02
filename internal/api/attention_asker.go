@@ -27,7 +27,7 @@ import (
 // forms. It took too much of the screen, and the questions are answered from
 // their notification's card or the Asks page anyway. Now the page's HEADER
 // carries a count badge (ui.AskerAsksBadge) of the asker's OPEN asks, and a
-// tap on it opens the Asks page filtered to them (/attention?from=<key>):
+// tap on it opens the Asks page filtered to them (/asks?from=<key>):
 // answered, dismissed and listed there, like every other ask.
 //
 // 🔴 WHOSE ASKS: an agent page counts the asks whose asker IS that agent
@@ -50,7 +50,7 @@ import (
 // IGNORED: the Asks page lists what it lists without one, and names nothing
 // the viewer cannot see.
 //
-// LIVE: the badge re-reads GET /attention/asker on the queue's SSE event
+// LIVE: the badge re-reads GET /asks/asker on the queue's SSE event
 // (EventAttentionChanged) — on the agent page through the shell's htmx SSE, on
 // the view (its own document, no htmx) through ui.AttentionLiveScript, the Asks
 // page's own script — so an ask answered anywhere, or a new one, moves the
@@ -237,7 +237,7 @@ func (s *Server) askerAsksBadge(ctx context.Context, r askerRef) (string, string
 	return ui.AskerAsksBadgeHTML(len(waitingOnReader(ctx, asks)), r.asksHref(), anyOpen), r.src()
 }
 
-// handleAttentionAsker is GET /attention/asker?from=<key>: the badge's
+// handleAttentionAsker is GET /asks/asker?from=<key>: the badge's
 // content, for its live refresh.
 func (s *Server) handleAttentionAsker(w http.ResponseWriter, r *http.Request) {
 	if s.ext.Attention == nil {

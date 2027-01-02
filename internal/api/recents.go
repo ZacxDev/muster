@@ -164,7 +164,7 @@ func (s *Server) navFeatures(r *http.Request) ui.Features {
 	}
 	now := s.now() // one clock for the bar's focus ages and the list's
 	sw := s.switcherOf(bctx, cards, mirrors, ui.SwitcherCurrent{Now: now})
-	officers, whole := s.navListExtras(bctx, mirrors)
+	officers, whole := s.navListExtras(bctx, cards, mirrors)
 	if err := bctx.Err(); err != nil {
 		s.logger.Printf("switcher: the nav build passed its %v bound (%v): drawn without the bar", navBuildTimeout, err)
 		return f

@@ -158,6 +158,11 @@ func TestStdoutIsIndentedJSONForEveryVerb(t *testing.T) {
 	for _, w := range wiring {
 		t.Run(w.name, func(t *testing.T) {
 			h := newHarness(t)
+			h.json("GET /api/lander", http.StatusOK, `{"mode":"shadow","queue":[],"ended":[]}`)
+			h.json("POST /api/lander/changes", http.StatusCreated, `{"created":true,"change":{"pr":7}}`)
+			h.json("POST /api/lander/changes/7/hold", http.StatusOK, `{"pr":7,"held":true}`)
+			h.json("POST /api/lander/stop", http.StatusOK, `{"mode":"off"}`)
+			h.json("POST /api/lander/reviews/claim", http.StatusOK, `{"review":null}`)
 			h.json("GET /api/agents", http.StatusOK,
 				`[{"id":11,"name":"clever-fox","nested":{"a":1}},{"id":12,"name":"chief","nested":{"a":1}}]`)
 			h.json("GET /api/agents/chief/messages", http.StatusOK, `{"messages":[],"count":0}`)
@@ -184,7 +189,13 @@ func TestStdoutIsIndentedJSONForEveryVerb(t *testing.T) {
 			h.json("PUT /api/plugins/6/deliver-to", http.StatusOK, `{"plugin_id":6,"nested":{"a":1}}`)
 			h.json("POST /api/plugins/example-relay/content-sets", http.StatusCreated, `{"id":3,"nested":{"a":1}}`)
 			h.json("POST /api/content-entries/412/media", http.StatusOK, `{"id":412,"nested":{"a":1}}`)
+			h.json("POST /api/plugins/example-relay/content-policies", http.StatusOK, `{"id":7,"nested":{"a":1}}`)
+			h.json("GET /api/content-policies", http.StatusOK, `{"policies":[],"nested":{"a":1}}`)
+			h.json("POST /api/content-policies/7/disable", http.StatusOK, `{"id":7,"nested":{"a":1}}`)
+			h.json("POST /agent/content-sets/example-relay", http.StatusCreated, `{"set":{"id":3},"nested":{"a":1}}`)
+			h.json("POST /agent/content-entries/412/media", http.StatusOK, `{"id":412,"nested":{"a":1}}`)
 			h.json("POST /api/pages/412/versions", http.StatusCreated, `{"page_id":412,"nested":{"a":1}}`)
+			h.json("POST /api/pages/412/assets", http.StatusCreated, `{"asset_id":"AAAAAAAAAAAAAAAAAAAAAA","nested":{"a":1}}`)
 			h.json("POST /api/tasks/5/attachments", http.StatusOK, `{"task_id":5,"nested":{"a":1}}`)
 			h.json("DELETE /api/agents/officer-marketing-example-1", http.StatusAccepted, `{"removing":"officer-marketing-example-1","nested":{"a":1}}`)
 			for _, route := range []string{"GET /api/officers/types", "GET /api/officers/types/marketing", "PUT /api/officers/types/marketing",
@@ -201,6 +212,8 @@ func TestStdoutIsIndentedJSONForEveryVerb(t *testing.T) {
 			h.json("GET /api/pr-sessions", http.StatusOK, `{"repo":"acme/widget","pr":12,"sessions":[{"claude_session":"00000000-0000-4000-8000-000000000012","nested":{"a":1}}]}`)
 			h.json("GET /api/asks/log", http.StatusOK, `{"asks":[{"id":3,"kind":"plain_text","question":"Shall I continue?","nested":{"a":1}}],"next":null}`)
 			h.json("GET /api/asks/summary", http.StatusOK, `{"total":1,"by_kind":{"plain_text":1},"top_questions":[]}`)
+			h.json("GET /api/errors", http.StatusOK, `{"groups":[{"kind":"http.500","source":"server","count":2,"versions":["v1"],"message":"GET /x answered 500"}],"nested":{"a":1}}`)
+			h.json("GET /api/errors/export", http.StatusOK, `{"format":"muster-errors/1","groups":[{"kind":"http.500"}],"nested":{"a":1}}`)
 			h.json("GET /api/fleet-report", http.StatusOK, `{"type":"fleet_report","window":{"since":"2000-01-01T00:00:00Z"},"sessions":[{"id":"mirror:x","nested":{"a":1}}]}`)
 			h.json("GET /api/host-jobs", http.StatusOK, `{"hosts":[{"host":"alpha","online":true,"jobs":[{"name":"smoke","nested":{"a":1}}]}]}`)
 			h.json("GET /api/host-jobs/smoke/runs", http.StatusOK, `{"host":"alpha","job":"smoke","runs":[{"id":3,"status":"ok","nested":{"a":1}}]}`)

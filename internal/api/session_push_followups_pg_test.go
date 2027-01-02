@@ -414,7 +414,7 @@ func TestAnUnrelayableOpenCodeQuestionKeepsItsWhyCard(t *testing.T) {
 	if n := len(f.episodes(t)); n != 1 {
 		t.Fatalf("episodes: %d, want its held one", n)
 	}
-	body := f.page(t, "/attention")
+	body := f.page(t, "/asks")
 	if !strings.Contains(body, `data-kind="question"`) || !strings.Contains(body, "data-opencode-note") ||
 		!strings.Contains(body, "answer it in the terminal") {
 		t.Fatalf("the question's card, saying why, is not on the Asks list:\n%s", body)

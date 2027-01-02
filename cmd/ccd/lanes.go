@@ -169,6 +169,11 @@ const (
 	// headerCCMCPSession and written into its MCP config, so its calls prove
 	// they are the lane's (internal/agents HeaderCCLaneSecret).
 	headerCCLaneSecret = "X-Muster-CC-Lane-Secret"
+	// headerCCLane: a CLI's lane on its MCP requests to muster, "" for the
+	// original CLI (muster's agents.HeaderCCLane): laneRef in the MCP config,
+	// which the CLI expands from its CCD_LANE.
+	headerCCLane = "X-Muster-CC-Lane"
+	laneRef      = "${CCD_LANE:-}"
 	// headerCCPinned: "1" pins the lane — the chief's PRIMARY chat (see "THE
 	// PINNED LANE" above). Read only on a turn that names a session.
 	headerCCPinned = "X-Muster-CC-Pinned"
@@ -571,6 +576,9 @@ type lanes struct {
 	// requests (laneLLMEnv): on any other route they would go to the
 	// provider.
 	llmRouted bool
+	// newTools builds a lane's toolGate (toolgate.go); nil when the pod is not
+	// offered muster's MCP server. A tool-less lane gets none.
+	newTools func() *toolGate
 
 	// ocCfg runs opencode sessions (opencode.go); nil when ccd runs none, and
 	// ocOff then says why.
@@ -594,6 +602,12 @@ type lanes struct {
 	// against max with the Claude lanes, and either kind may be stopped for
 	// the other at the cap.
 	oc map[string]*ocLane
+	// cx is the Codex turns running now, by laneID (codex.go): each counts
+	// against max while it runs, and none is stopped for another session.
+	cx map[string]*codexTurn
+	// cxCfg runs Codex sessions; nil when ccd runs none, and cxOff then says why.
+	cxCfg *codexConfig
+	cxOff string
 
 	// runs counts the lanes' run goroutines still going, stopped or not, so a
 	// test can wait for every one of them to end (stopAll) before the next
@@ -699,6 +713,11 @@ func (l *lanes) acquireIn(ctx context.Context, key, model, workdir string, mode 
 				Message: fmt.Sprintf("session %q: its MCP config could not be written: %v", key, err)}
 		}
 	}
+	if l.cx[id] != nil {
+		l.mu.Unlock()
+		return nil, &failure{Status: http.StatusBadRequest, Type: failBadRequest,
+			Message: fmt.Sprintf("session %q runs in Codex, not a Claude Code CLI: a session's runtime is fixed", key)}
+	}
 	if _, ok := l.oc[id]; ok {
 		l.mu.Unlock()
 		return nil, &failure{Status: http.StatusBadRequest, Type: failBadRequest,
@@ -733,6 +752,9 @@ func (l *lanes) acquireIn(ctx context.Context, key, model, workdir string, mode 
 	}
 	ln := l.newLane(id, key, model, workdir)
 	ln.ephemeral, ln.toolless, ln.mcpSession, ln.mcpSecret = ephemeral, mode.toolless, mode.mcpSession, mode.mcpSecret
+	if l.newTools != nil && !mode.toolless {
+		ln.sup.tools = l.newTools()
+	}
 	l.setPinnedLocked(ln, mode.pinned)
 	// Detached from the turn's request: the CLI outlives the turn that started it.
 	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
@@ -768,6 +790,11 @@ func (l *lanes) acquireIn(ctx context.Context, key, model, workdir string, mode 
 // Caller holds l.mu.
 func (l *lanes) unpinnedLocked() int {
 	n := 0
+	for _, t := range l.cx {
+		if !t.own {
+			n++
+		}
+	}
 	for _, ln := range l.oc {
 		if !ln.pinned {
 			n++

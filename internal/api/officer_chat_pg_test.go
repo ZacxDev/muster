@@ -116,6 +116,9 @@ type chatPGOpts struct {
 	failover *bool
 	// officer edits the officer before it is enabled (cc_account, cc_failover).
 	officer func(*officers.Officer)
+	// tools: the gateway's turns also tell two tool calls
+	// (toolLaneChat.ChatEvents), as ccd's Claude Code reports them.
+	tools bool
 }
 
 // failoverNeverMoves is the ccfailover Pool and Rebinder of a rig whose
@@ -178,6 +181,9 @@ func newChatPGWith(t *testing.T, opts chatPGOpts) *chatPG {
 	s := New(nil, AuthConfig{UIPassword: testUIPassword, HookToken: testHookToken}, log.New(&bytes.Buffer{}, "", 0))
 	ext := Extensions{Agents: pg, Provisioner: readyProv{name: name}, Gateway: chat,
 		SessionLiveness: stubLiveness{}, Kinds: kinds, AgentNamespacePrefix: prefix}
+	if opts.tools {
+		ext.Gateway = toolLaneChat{chat}
+	}
 	if opts.failover != nil {
 		svc, err := ccfailover.New(ccfailover.Config{Enabled: *opts.failover, Pool: failoverNeverMoves{}, Agents: pg, Rebinder: failoverNeverMoves{}})
 		if err != nil {

@@ -118,7 +118,7 @@ A claim that nothing in the code confirmed is marked **UNVERIFIED**.
   credential ([attention.md](../attention.md#opencode-sessions),
   `internal/mirrorhost/mcpproxy.go`). The same binding now serves muster's
   own tools on `/mcp`, narrowed to the attention and task tools
-  ([attention.md](../attention.md#mirrored-opencode-sessions)). An opencode window's listeners are also **offered**, as before
+  ([attention.md](../attention.md#mirrored-opencode-and-codex-sessions)). An opencode window's listeners are also **offered**, as before
   (decision 9 needs no tool).
 - **Making preview content safe.** It is untrusted, and is kept away.
 - **TLS to the upstream.** Plain HTTP on loopback; TLS ends at the edge.

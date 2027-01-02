@@ -4,7 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/url"
-	"sort"
+
 	"strconv"
 	"strings"
 
@@ -15,18 +15,15 @@ import (
 )
 
 // ---------------------------------------------------------------------------
-// THE ASKS PAGE'S FILTER CHIPS (operator decisions: "One-tap chips in the
-// URL"; source = "The officer or agent"). A row under the search box
-// (ui/asks_chips.go): a TYPE — Questions, Confirmations (step-up cards),
-// Drafts, Notices — and a SOURCE — each officer, agent or session with items
-// in the view, busiest first. One of each at a time, together or alone; a tap
-// on the active chip clears it, Clear clears both. The state is the address:
-// ?type=<type>&from=<source key>, beside ?q= and ?tab=, so a filter is a
-// bookmark, Back undoes it, and it works without a script. It applies to the
-// Open, Done and Drafts tabs and to search results; the Log has its own.
+// THE ASKS PAGE'S FILTER: the address names it — ?type=<type>&from=<source
+// key>, beside ?q= — so a filter is a bookmark, Back undoes it, and it works
+// without a script. It applies to the feed, the History page's Done and
+// Drafts and to search results; the Log has its own. A session page's asks
+// badge links to the page with ?from= (attention_asker.go). (The row of
+// filter chips that set it is gone: operator decision, the one feed.)
 //
-// 🔴 ONE SOURCE RULE, ONE PLACE: askSources.sourceFor. What a chip is called,
-// what it counts and what it keeps are all that function's answer — over an
+// 🔴 ONE SOURCE RULE, ONE PLACE: askSources.sourceFor. What a source is called
+// and what it keeps are that function's answer — over an
 // ask, a notice, an answered ask, a draft, a step-up card. "Marketing" is
 // everything the marketing officer raised: its questions (the officer's ask,
 // asker label "officer <id>"), its drafts (plugin_reply_drafts.officer) AND
@@ -56,14 +53,6 @@ const (
 	askTypeNotice   = "notice"
 )
 
-// askTypeChips is the type chips' order and words.
-var askTypeChips = []struct{ key, label string }{
-	{askTypeQuestion, "Questions"},
-	{askTypeConfirm, "Confirmations"},
-	{askTypeDraft, "Drafts"},
-	{askTypeNotice, "Notices"},
-}
-
 // The source keys (?from=) beside attention_asker.go's agent:<name> and
 // window:… (a session page's badge links with those). 🔴 EACH NAMES ONE
 // THING, NEVER TWO THAT SHARE A NAME (round 1 of the audit, G1): an officer's
@@ -79,9 +68,6 @@ const (
 	askSourceAgentID = "agentid:"
 	askSourceSession = "session:"
 )
-
-// asksChipsShown is how many source chips the row draws before More.
-const asksChipsShown = 3
 
 // askOrigin is an item's source: its key (?from=), its name, and — for an
 // agent — the agent's id.
@@ -428,185 +414,6 @@ func (s *Server) readAskSources(ctx context.Context, drafts []plugins.DraftCard,
 
 // asksFilterDraftReads bounds the drafts one render reads for step-up cards.
 const asksFilterDraftReads = 50
-
-// asksChipCounts counts the view's items by type and by source — each
-// dimension over what the OTHER one keeps (f's source for the type chips, its
-// type for the source chips), so under Marketing the Questions chip counts
-// Marketing's questions: what a tap on it would list.
-//
-// 🔴 THE NUMBER A CHIP SHOWS IS AN OPEN COUNT (UI audit B25): beside the
-// header's "N open" a "Questions 9" that also counted the Done tab read as the
-// two disagreeing. Which chips the row draws is still every item's (types,
-// sources: so a source with only done items keeps its chip), but once the open
-// set is counted (addOpen) each chip's number is how many of THE ONE OPEN
-// SET's items (asksCounted) it holds over the OTHER dimension's filter — the
-// open items a tap on it would list. Unfiltered, that is a part of the
-// header's count. Under ?from= it need not be: the header then counts the
-// chosen source's open items, while another source's chip counts its own.
-// The sources' order and which of them are inline (asksChipsView) go by the
-// same number the chip shows (shownSource), so the busiest-first row never
-// leads with a source whose shown number is smaller than the one after it.
-type asksChipCounts struct {
-	f       asksFilter
-	types   map[string]int
-	sources map[string]int
-	labels  map[string]string
-	order   []string
-	// open, openTypes and openSources: the open set counted (addOpen), and its
-	// counts by type and by source.
-	open                   bool
-	openTypes, openSources map[string]int
-}
-
-func newAsksChipCounts(f asksFilter) *asksChipCounts {
-	return &asksChipCounts{f: f, types: map[string]int{}, sources: map[string]int{}, labels: map[string]string{},
-		openTypes: map[string]int{}, openSources: map[string]int{}}
-}
-
-// addOpen counts THE ONE OPEN SET's items (asksCounted's) for the chips'
-// numbers, each dimension over what the other one keeps, as add does.
-func (c *asksChipCounts) addOpen(x askSources, items []attentionItem) {
-	c.open = true
-	bs, bt := c.bySource(), c.byType()
-	for _, it := range items {
-		if typ := itemType(it); typ != "" && bs.keepItem(x, it) {
-			c.openTypes[typ]++
-		}
-		if src := x.ofItem(it); src.key != "" && bt.keepItem(x, it) {
-			c.openSources[src.key]++
-		}
-	}
-}
-
-// shownType and shownSource are the number a chip shows: its open count once
-// the open set is counted, else (a search's results) every item's.
-func (c *asksChipCounts) shownType(k string) int {
-	if c.open {
-		return c.openTypes[k]
-	}
-	return c.types[k]
-}
-
-func (c *asksChipCounts) shownSource(k string) int {
-	if c.open {
-		return c.openSources[k]
-	}
-	return c.sources[k]
-}
-
-// bySource is c's filter without its type; byType without its source.
-func (c *asksChipCounts) bySource() asksFilter { f := c.f; f.typ = ""; return f }
-func (c *asksChipCounts) byType() asksFilter   { return asksFilter{typ: c.f.typ} }
-
-func (c *asksChipCounts) add(typ string, src askOrigin, typeOK, sourceOK bool) {
-	if typ != "" && typeOK {
-		c.types[typ]++
-	}
-	if src.key == "" || !sourceOK {
-		return
-	}
-	if _, ok := c.sources[src.key]; !ok {
-		c.order = append(c.order, src.key)
-		c.labels[src.key] = src.label
-	}
-	c.sources[src.key]++
-}
-
-// addItems counts items (the Open and Done tabs', search results').
-func (c *asksChipCounts) addItems(x askSources, items []attentionItem) {
-	bs, bt := c.bySource(), c.byType()
-	for _, it := range items {
-		c.add(itemType(it), x.ofItem(it), bs.keepItem(x, it), bt.keepItem(x, it))
-	}
-}
-
-// addDrafts counts drafts.
-func (c *asksChipCounts) addDrafts(x askSources, cards []plugins.DraftCard) {
-	bs, bt := c.bySource(), c.byType()
-	for _, d := range cards {
-		src := draftCardSource(d)
-		c.add(askTypeDraft, x.ofDraft(src), bs.keepDraft(x, src), bt.keepDraft(x, src))
-	}
-}
-
-// asksChipHref is the page's address with type and from set (each "" drops
-// it), keeping q and tab.
-func asksChipHref(q url.Values, typ, from string) string {
-	v := url.Values{}
-	for _, k := range []string{asksSearchParam, asksTabParam} {
-		if s := strings.TrimSpace(q.Get(k)); s != "" {
-			v.Set(k, s)
-		}
-	}
-	if typ != "" {
-		v.Set(asksTypeParam, typ)
-	}
-	if from != "" {
-		v.Set(askerFromParam, from)
-	}
-	if len(v) == 0 {
-		return attentionPath
-	}
-	return attentionPath + "?" + v.Encode()
-}
-
-// asksChipsView is the chip row for filter f over the view's counts c (q the
-// request's query, for each link's q and tab). The sources are busiest first
-// BY THE NUMBER THEIR CHIP SHOWS (shownSource: off a search, open items;
-// ties: by name); asksChipsShown of them inline, the rest under More — the
-// active one always inline, named even when the view holds none of its items.
-func asksChipsView(f asksFilter, c *asksChipCounts, q url.Values) ui.AsksChipsView {
-	var v ui.AsksChipsView
-	total := 0
-	for _, n := range c.sources {
-		total += n
-	}
-	for _, n := range c.types {
-		total += n
-	}
-	if total == 0 && !f.on() {
-		return v
-	}
-	for _, t := range askTypeChips {
-		to := t.key
-		if f.typ == t.key {
-			to = ""
-		}
-		v.Types = append(v.Types, ui.AsksChip{Label: t.label, Href: asksChipHref(q, to, f.from), Active: f.typ == t.key, Count: c.shownType(t.key), Key: t.key})
-	}
-	keys := append([]string(nil), c.order...)
-	sort.SliceStable(keys, func(i, j int) bool {
-		if a, b := c.shownSource(keys[i]), c.shownSource(keys[j]); a != b {
-			return a > b
-		}
-		return strings.ToLower(c.labels[keys[i]]) < strings.ToLower(c.labels[keys[j]])
-	})
-	chip := func(k, label string) ui.AsksChip {
-		to := k
-		if f.from == k {
-			to = ""
-		}
-		return ui.AsksChip{Label: label, Href: asksChipHref(q, f.typ, to), Active: f.from == k, Count: c.shownSource(k), Key: k}
-	}
-	if f.from != "" {
-		label := firstNonBlank(c.labels[f.from], f.label)
-		v.Sources = append(v.Sources, chip(f.from, label))
-	}
-	for _, k := range keys {
-		if k == f.from {
-			continue
-		}
-		if len(v.Sources) < asksChipsShown {
-			v.Sources = append(v.Sources, chip(k, c.labels[k]))
-		} else {
-			v.More = append(v.More, chip(k, c.labels[k]))
-		}
-	}
-	if f.on() {
-		v.Clear = asksChipHref(q, "", "")
-	}
-	return v
-}
 
 // asksFilterEmptyLine is a filtered list's empty line.
 const asksFilterEmptyLine = "Nothing here matches this filter."

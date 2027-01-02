@@ -1,0 +1,14 @@
+{
+  "/agents/keen-wren": true,
+  "/agents/keen-wren?session=3&from=list": true,
+  "/agents/keen-wren#session-moment": true,
+  "/agents/keen-wren/terminal": false,
+  "/agents/keen-wren/terminal?session=3": false,
+  "/agents": false,
+  "/agents/": false,
+  "/mirror/view?host=h&session=s&window=%401": true,
+  "/mirror/terminal?host=h&session=s": false,
+  "/mirror/terminal?host=h&session=s&window=%401": false,
+  "/officers/scout:docs": false,
+  "/tasks": false
+}

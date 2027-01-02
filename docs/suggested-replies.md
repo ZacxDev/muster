@@ -1,6 +1,6 @@
 # Suggested replies
 
-When a mirrored Claude Code session finishes a turn and hands control back to
+When a mirrored session (Claude Code, opencode or Codex) finishes a turn and hands control back to
 you (it asks a question, offers options, or says "should I…"), muster can
 offer up to three short replies for the composer, written by a model from what
 you asked for, what the session has been working on, and the agent's last
@@ -68,7 +68,7 @@ chips for its question ([attention.md](attention.md#suggested-replies-to-an-ask)
 
 ## When a set is generated
 
-Only for a mirrored Claude Code session **with a rendered view open**, and only
+Only for a session muster sends to, **with a rendered view open**, and only
 at the end of a turn: when the host's busy marker falls while the view is open,
 when the status's time moves to a non-busy status (a turn that started and
 ended between two of the host's looks), or when a view opens on a session that
@@ -79,9 +79,9 @@ served — the same checks run again whenever the composer asks):
 
 - suggestions are on: not `MUSTER_SUGGEST=off`, and turned on by you (they
   are off until you do);
-- the window is a Claude Code pane that names its session (not opencode, not a
-  plain terminal) and has a rendered view, on a host that is interactive (the
-  composer is enabled);
+- the window names its session (not a plain terminal) and has a rendered view,
+  on a host that is interactive, and muster sends to it: an opencode or Codex
+  window whose composer is disabled gets none;
 - the window's own status is **idle** — not busy, not **waiting** (a permission
   prompt or a question: text pasted there would answer the prompt), not
   unknown — and not held by the Claude prompt guard (a dialog or text on the
@@ -98,7 +98,7 @@ A set is served only for the turn it was made for: once the window's status
 changes, the old set is no longer offered (and the page takes the row away).
 
 **The turn's own status, by its token.** muster-mirror sends, with the busy
-flag on the transcript stream, the time Claude Code wrote that status
+flag on the transcript stream, the time of that status
 (`statusSince`, the same number the window list carries). The marker that
 ends a turn therefore names the turn's **own** idle, and the turn end waits
 for the window list to read exactly that token — and gives up at once when the

@@ -214,7 +214,7 @@ test.describe('desktop 1280×800', () => {
     await openView(page);
     const before = pasted();
     const more = page.locator('#mv-send-more');
-    const item = page.getByRole('menuitem', { name: 'Queue: send when Claude Code is idle' });
+    const item = page.getByRole('menuitem', { name: 'Queue: send when the session is idle' });
     await expect(more).toHaveAttribute('aria-expanded', 'false');
     await expect(item).toBeHidden();
 
@@ -447,7 +447,7 @@ test.describe('desktop 1280×800', () => {
     await makeStale(context);
     await input(page).fill('a stale queue');
     await page.locator('#mv-send-more').click();
-    await page.getByRole('menuitem', { name: 'Queue: send when Claude Code is idle' }).click();
+    await page.getByRole('menuitem', { name: 'Queue: send when the session is idle' }).click();
     await expect(page.locator('#term-confirm')).toBeVisible();
     await expect(queued(page)).toHaveCount(0);
     await page.fill('#term-confirm-password', password);
@@ -511,7 +511,7 @@ test.describe('phone 390×844 touch', () => {
     await expect.poll(pasted).toEqual([...before, `${pane} tapped send`]);
     await input(page).fill('tapped queue');
     await page.locator('#mv-send-more').tap();
-    await page.getByRole('menuitem', { name: 'Queue: send when Claude Code is idle' }).tap();
+    await page.getByRole('menuitem', { name: 'Queue: send when the session is idle' }).tap();
     await expect(queued(page)).toHaveCount(1);
     expect(pasted()).toEqual([...before, `${pane} tapped send`]);
     await cancelQueued(page);

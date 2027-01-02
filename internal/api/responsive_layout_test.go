@@ -149,9 +149,10 @@ func TestTheSettingsPagesDrawTilesNotBareLinks(t *testing.T) {
 		name, page string
 		want       []string
 	}{
-		{"account (password server, admin)", acct, []string{"account-tokens", "account-credentials", "account-features"}},
+		// The Errors tile (the error log, docs/errors.md) is every admin's.
+		{"account (password server, admin)", acct, []string{"account-tokens", "account-credentials", "account-features", "admin-errors-link"}},
 		{"admin users", render(t, asAdminOf(), func(w http.ResponseWriter, r *http.Request) { adm.renderAdminUsers(w, r, http.StatusOK, "", "") }),
-			[]string{"admin-users-link", "admin-invites-link", "admin-teams-link"}},
+			[]string{"admin-users-link", "admin-invites-link", "admin-teams-link", "admin-errors-link"}},
 		{"team", render(t, asAdminOf(), func(w http.ResponseWriter, r *http.Request) { adm.renderTeamPage(w, r, 2, http.StatusOK, "") }),
 			// Officers and connectors are off on this server: their tiles are
 			// not drawn (TestTheTeamPageDrawsATileOnlyWhereItsPageOpens).

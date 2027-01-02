@@ -75,18 +75,20 @@ func TestInFlowTabPanelsAreDirectChildrenOfTheMarker(t *testing.T) {
 	officer := officerTabsHTML(httptest.NewRequest("GET", "/officers/triage:main", nil), map[string]string{
 		officerTabOverview: card, officerTabContent: card, officerTabActivity: card, officerTabChat: card})
 	s := New(nil, AuthConfig{}, log.New(io.Discard, "", 0))
-	asks := s.asksTabsHTML("<ul><li>a</li></ul>", "<ul></ul>", true, []plugins.DraftCard{{}}, nil, "n", "log", asksTabOpen)
+	asks := s.asksHistoryTabsHTML("<ul></ul>", true, []plugins.DraftCard{{}}, "n", "log", asksTabDone)
 	panel := renderUI(t, ui.MirrorViewPage(ui.MirrorViewView{Host: "ws", Session: "main", Window: "@1",
 		Plugins: &ui.PluginChips{Host: "ws", Session: "main", Window: "@1", PagesOn: true, Pages: 2, Viewer: 9, AsksOn: true}}))
 
 	for _, c := range []struct {
 		name, doc, list string // list: the tablist's id
-		inFlow          bool
+		inFlow, swipe   bool
 		want            []string
 	}{
-		{"an officer's page", officer, officerTabsID, true, []string{"officer-tabs-panel-overview", "officer-tabs-panel-content", "officer-tabs-panel-activity", "officer-tabs-panel-chat"}},
-		{"the Asks page", asks, "asks-tabs", true, []string{"asks-tabs-panel-open", "asks-tabs-panel-done", "asks-tabs-panel-drafts", "asks-tabs-panel-nudges", "asks-tabs-panel-log"}},
-		{"the session panel", panel, "open-tabs", false, []string{"open-tabs-panel-previews", "open-tabs-panel-pages", "open-tabs-panel-asks"}},
+		{"an officer's page", officer, officerTabsID, true, true, []string{"officer-tabs-panel-overview", "officer-tabs-panel-content", "officer-tabs-panel-activity", "officer-tabs-panel-chat"}},
+		// The Asks History page: tabs in flow, and no swipe (the one feed:
+		// asks_history.go; the Asks page itself has no tabs).
+		{"the Asks History page", asks, "asks-tabs", true, false, []string{"asks-tabs-panel-done", "asks-tabs-panel-archived", "asks-tabs-panel-nudges", "asks-tabs-panel-log"}},
+		{"the session panel", panel, "open-tabs", false, true, []string{"open-tabs-panel-previews", "open-tabs-panel-pages", "open-tabs-panel-asks"}},
 	} {
 		// This tab set's panels (the mirror page draws other tab sets too).
 		var ids []string
@@ -104,8 +106,8 @@ func TestInFlowTabPanelsAreDirectChildrenOfTheMarker(t *testing.T) {
 		for i, p := range parents {
 			_, swipe := p[ui.TabSwipeAttr]
 			_, flow := p[ui.TabsInFlowAttr]
-			if !swipe {
-				t.Errorf("%s: panel %s's parent is not the tab swipe's area (%s): %v", c.name, ids[i], ui.TabSwipeAttr, p)
+			if swipe != c.swipe {
+				t.Errorf("%s: panel %s's parent is the tab swipe's area (%s) = %v, want %v: %v", c.name, ids[i], ui.TabSwipeAttr, swipe, c.swipe, p)
 			}
 			if flow != c.inFlow {
 				t.Errorf("%s: panel %s's parent carries %s = %v, want %v (parent %v)", c.name, ids[i], ui.TabsInFlowAttr, flow, c.inFlow, p)

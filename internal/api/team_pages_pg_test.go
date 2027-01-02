@@ -256,8 +256,8 @@ func TestATeamPagesViewHasTheTeamsCrumbAndOnlyTheCreatorsShare(t *testing.T) {
 	id := f.teamPage(t, "Offsite agenda")
 	sid := strconv.FormatInt(id, 10)
 	name := f.srv.teamNames(context.Background(), []int64{f.teamA})[f.teamA]
-	// The page switcher's ▾ sits right after "Pages" (page_switcher.go).
-	crumbs := `<a class="cr" href="/pages" data-page-crumb>Pages</a>` + `<button type="button" class="psw-btn" data-page-switcher-open aria-haspopup="dialog" aria-expanded="false" aria-controls="page-switcher" aria-label="Switch to another page" title="Switch page" aria-keyshortcuts="Control+K Meta+K"><span aria-hidden="true">▾</span></button>` + `<span class="sep" aria-hidden="true">›</span>` +
+	// "Pages" is the page switcher's button (page_switcher.go).
+	crumbs := `<button type="button" class="cr psw-btn" data-page-crumb data-page-switcher-open aria-haspopup="dialog" aria-expanded="false" aria-controls="page-switcher" aria-label="Pages: switch to another page" title="Switch page" aria-keyshortcuts="Control+K Meta+K">Pages<svg class="cv" viewBox="0 0 12 12" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button>` + `<span class="sep" aria-hidden="true">›</span>` +
 		`<span class="cr team" title="` + name + `" data-page-crumb>` + name + `</span><span class="sep" aria-hidden="true">›</span></nav>`
 	share := `action="/pages/` + sid + `/share"`
 	for who, c := range map[string]struct {
@@ -490,18 +490,12 @@ func TestAMemberRespondsFromTheOwnerViewAsThemselves(t *testing.T) {
 	if code != http.StatusForbidden || !strings.Contains(got, TeamPageNoFile) {
 		t.Errorf("a member's file from the owner view: %d %q; want 403 %q", code, got, TeamPageNoFile)
 	}
-	// Feedback from the owner view's pill: refused to members by name, and
-	// not drawn for them; nothing stored.
-	code, got = f.req(t, f.viewer, http.MethodPost, "/pages/"+sid+"/versions/2/feedback", `{"text":"member-feedback-6611"}`,
-		map[string]string{"Content-Type": "application/json"})
-	if code != http.StatusForbidden || !strings.Contains(got, TeamPageNoFeedback) {
-		t.Errorf("a member's feedback from the owner view: %d %q; want 403 %q", code, got, TeamPageNoFeedback)
-	}
-	if _, view := f.req(t, f.viewer, http.MethodGet, "/pages/"+sid+"/view", "", nil); strings.Contains(view, "data-feedback-pill") || !strings.Contains(view, "<iframe") {
-		t.Error("a member's view of a team's page draws the Feedback pill (or is not the view)")
+	// No Feedback pill (it is gone) and no microphone on a team's page.
+	if _, view := f.req(t, f.viewer, http.MethodGet, "/pages/"+sid+"/view", "", nil); strings.Contains(view, "data-feedback") || strings.Contains(view, "data-field-dictate") || !strings.Contains(view, "<iframe") {
+		t.Error("a member's view of a team's page draws a Feedback pill or a microphone (or is not the view)")
 	}
 	if rs, err := f.pages.Responses(f.asTeam(f.teamA), id, 0, 10); err != nil || len(rs) != 1 {
-		t.Errorf("after a member's refused feedback the page holds %d responses (%v); want only the submit", len(rs), err)
+		t.Errorf("the page holds %d responses (%v); want only the submit", len(rs), err)
 	}
 }
 

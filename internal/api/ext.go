@@ -21,12 +21,14 @@ import (
 	"github.com/ZacxDev/muster/internal/clientaddr"
 	"github.com/ZacxDev/muster/internal/connectors"
 	"github.com/ZacxDev/muster/internal/devices"
+	"github.com/ZacxDev/muster/internal/errlog"
 	"github.com/ZacxDev/muster/internal/fleet"
 	"github.com/ZacxDev/muster/internal/flows"
 	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/github"
 	"github.com/ZacxDev/muster/internal/githubapp"
 	"github.com/ZacxDev/muster/internal/jobs"
+	"github.com/ZacxDev/muster/internal/managed"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/notifypref"
@@ -34,6 +36,7 @@ import (
 	"github.com/ZacxDev/muster/internal/pins"
 	"github.com/ZacxDev/muster/internal/plugins"
 	"github.com/ZacxDev/muster/internal/provision"
+	"github.com/ZacxDev/muster/internal/push"
 	"github.com/ZacxDev/muster/internal/recents"
 	"github.com/ZacxDev/muster/internal/safedial"
 	"github.com/ZacxDev/muster/internal/sendqueue"
@@ -44,6 +47,7 @@ import (
 	"github.com/ZacxDev/muster/internal/signinreq"
 	"github.com/ZacxDev/muster/internal/suggest"
 	"github.com/ZacxDev/muster/internal/uploads"
+	"github.com/ZacxDev/muster/internal/waitdone"
 )
 
 // Extensions are the server's optional dependencies. A Server built without
@@ -201,6 +205,10 @@ type Extensions struct {
 	// agentoutcome.DefaultThresholds.
 	AgentWatchdog agentoutcome.Thresholds
 
+	// AgentSleep is how long an agent is idle before it sleeps
+	// (MUSTER_AGENT_SLEEP_AFTER, agent_sleep.go); the zero value is off.
+	AgentSleep AgentSleepAfter
+
 	// PublicURL is MUSTER_PUBLIC_URL, the externally reachable origin. Its host
 	// is one of the origins requireSameOrigin and the WebSockets accept
 	// (wsAllowedOrigins), for proxy setups that rewrite Host. "" accepts only
@@ -247,10 +255,20 @@ type Extensions struct {
 	// App is the admins' alone.
 	GitHubAppTeams map[int64]bool
 
+	// PoolEgressLocked reports whether an agent's pod is egress-locked by its
+	// worker pool (agentprovision.Adapter.PoolEgressLocked): no DNS, no public
+	// 443. nil: no pool is locked. Read by the toolchain note's audience
+	// (mcpToolchainNote), which points at a public binary cache.
+	PoolEgressLocked func(agents.Agent) bool
+
 	// Push is muster's own Web Push (internal/push; push_routes.go). nil: no
 	// VAPID keys are configured — no Enable button is drawn, the key route
 	// answers 503, and nothing is ever sent.
 	Push PushService
+	// PushLog records every push sendPush hands to Push (push_log.go;
+	// internal/push ledger.go, migration 0255). nil: nothing is recorded,
+	// and no push URL carries the tap marker.
+	PushLog push.LogStore
 
 	// Transcriber turns a recording into text for the message box's microphone
 	// (transcribe.go; internal/stt). nil: no speech-to-text service is
@@ -341,6 +359,11 @@ type Extensions struct {
 	// migration 0018): the session switcher's Recent view, and where home goes
 	// with no chief. nil (no database): no visit is recorded and Recent is empty.
 	Recents recents.Store
+
+	// WaitDone is each user's waiting windows marked Done on the Asks page
+	// (internal/waitdone, migration 0243), kept across a restart until the
+	// window waits again. nil (no database): a waiting card draws no Done.
+	WaitDone waitdone.Store
 
 	// SendQueue is the server-side send queue (internal/sendqueue, migration
 	// 0019). nil (no database): no composer draws Queue, the queue routes answer
@@ -454,6 +477,13 @@ type Extensions struct {
 	// database): the digest keeps no "since you last looked" baseline and no
 	// Fleet chat.
 	Fleet fleet.Store
+	// Managed is managed sessions (MUSTER_MANAGED_SESSIONS=1;
+	// managed_sessions.go): their store, and ManagedZone the zone a day is
+	// counted in for an owner whose browser named none. nil (the default, or no
+	// database): no route answers, nothing is swept, and every session behaves as
+	// it did before.
+	Managed     managed.Store
+	ManagedZone string
 	// MorningReport is the morning report (MUSTER_MORNING_REPORT=1;
 	// morning_report.go): its store and the server's report time. nil (the
 	// default, or no database): no job runs and /morning answers 404.
@@ -516,6 +546,21 @@ type Extensions struct {
 	// nothing and the page answers 404.
 	AskAttempts askattempt.Store
 
+	// ErrorLog is where the chokepoints hand an error in (internal/errlog,
+	// migration 0258; errors.go): its queue, written by its own goroutine.
+	// nil hands them to errlog.Default (none: recorded nowhere). ErrorStore
+	// is the same log read back — the Errors page, GET /api/errors, the
+	// retention sweep; nil (no database) and the page says so.
+	ErrorLog   *errlog.Recorder
+	ErrorStore errlog.Store
+	// ErrorReporter is this server's opt-in reporter (MUSTER_ERROR_REPORT_URL;
+	// error_reports.go): nil — the default — sends nothing, and `muster
+	// doctor` says reporting is off. ErrorIntake is this server acting as an
+	// intake for other installs' reports (POST /api/error-reports): with a
+	// database, always; nil answers 404.
+	ErrorReporter *errlog.Reporter
+	ErrorIntake   errlog.IntakeStore
+
 	// FleetReport is the fleet-report request's configuration
 	// (MUSTER_FLEET_REPORT_SENDERS, MUSTER_FLEET_REPORT_PATHS;
 	// fleet_report.go). nil — the senders unset — is OFF: such a mail is handed
@@ -532,7 +577,7 @@ type Extensions struct {
 
 	// Attention is the attention queue's explicit asks (internal/attention,
 	// migration 0025). nil (no database): the attention tools are not offered,
-	// /attention answers 404, and no link is drawn.
+	// /asks answers 404, and no link is drawn.
 	Attention attention.Store
 	// AskLog is the ask log (internal/asklog, migration 0089; MUSTER_ASK_LOG):
 	// every question an agent puts to its owner, with its answer, recorded

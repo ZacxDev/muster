@@ -37,7 +37,8 @@ func (f *frFixture) readFleet(t *testing.T, hdr map[string]string, since, until 
 // every session of theirs in the window — the ones the mail door would leave
 // out included, hosts named — and not the chief, not the other owner's
 // session, title or pull request; its sessions and coverage are the tool's,
-// byte for byte, for the same window. The other owner's token reads their
+// byte for byte, for the same window, but for each session's current focus,
+// which only the owner's reads carry. The other owner's token reads their
 // own session and nothing of the first owner's. The shared hook token is
 // refused 403 and no credential 401.
 func TestTheFleetReportRouteIsTheOwnersOwnToolReport(t *testing.T) {
@@ -73,8 +74,18 @@ func TestTheFleetReportRouteIsTheOwnersOwnToolReport(t *testing.T) {
 	if err := json.Unmarshal([]byte(tool), &fromTool); err != nil {
 		t.Fatalf("the tool's answer: %v %s", err, tool)
 	}
+	// The route's sessions are the tool's plus each one's current focus
+	// (fleetEncodeOpts.Current), which the tool leaves out: with that key
+	// taken off every route session, the two are equal; the route carries it
+	// for at least one session (each fixture session has a stored focus) and
+	// the tool for none.
+	routeSessions, withCurrent := withoutCurrent(t, fromRoute.Sessions)
+	toolSessions, toolCurrent := withoutCurrent(t, fromTool.Sessions)
+	if withCurrent == 0 || toolCurrent != 0 {
+		t.Errorf("sessions with a current focus: route %d (want some), tool %d (want none)", withCurrent, toolCurrent)
+	}
 	for name, pair := range map[string][2]json.RawMessage{"window": {fromRoute.Window, fromTool.Window},
-		"coverage": {fromRoute.Coverage, fromTool.Coverage}, "sessions": {fromRoute.Sessions, fromTool.Sessions},
+		"coverage": {fromRoute.Coverage, fromTool.Coverage}, "sessions": {routeSessions, toolSessions},
 		"untrusted": {fromRoute.Untrusted, fromTool.Untrusted}} {
 		if len(pair[1]) == 0 || string(pair[0]) != string(pair[1]) {
 			t.Errorf("the route's %s is not the tool's:\n route %s\n  tool %s", name, pair[0], pair[1])
@@ -105,6 +116,28 @@ func TestTheFleetReportRouteIsTheOwnersOwnToolReport(t *testing.T) {
 			t.Errorf("%s: %d %s; want %d and no report", name, code, body, c.code)
 		}
 	}
+}
+
+// withoutCurrent is sessions (a report's JSON array) with every session's
+// "current" key taken off, re-encoded, and how many carried one.
+func withoutCurrent(t *testing.T, sessions json.RawMessage) (json.RawMessage, int) {
+	t.Helper()
+	var rows []map[string]json.RawMessage
+	if err := json.Unmarshal(sessions, &rows); err != nil {
+		t.Fatalf("sessions: %v %s", err, sessions)
+	}
+	n := 0
+	for _, r := range rows {
+		if _, ok := r["current"]; ok {
+			n++
+			delete(r, "current")
+		}
+	}
+	out, err := json.Marshal(rows)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out, n
 }
 
 // TestTheFleetReportRouteRefusesAWindowOverTheCap: through the real door, a

@@ -37,7 +37,9 @@ through muster's proxy without seeing it. [connectors.md](connectors.md).
 the opposite of a mirrored session. [provisioner.md](provisioner.md),
 [mirroring.md](mirroring.md#mirrored-sessions-and-dispatched-agents).
 
-**Episode.** One stop of a session (waiting on you, or stalled), pushed once.
+**Episode.** One stop of a session (waiting on you, or stalled), pushed once;
+a stall the classifier judged (it asked nothing) is not pushed unless the
+chief says notify, only marked in the agent list.
 [features.md](features.md#session-state).
 
 **Features page.** `/account/features`: every feature by a plain name, what it
@@ -85,7 +87,8 @@ woken when work arrives; made on the Officers page.
 [officers.md](officers.md).
 
 **Page.** A small page an agent publishes for you (a showcase, a form, uploads),
-shareable by a link you approve. [pages.md](pages.md).
+private until it is shared by a link: you share it, or an agent does, without
+asking unless you turned that off. [pages.md](pages.md#when-an-agent-shares).
 
 **Plugin.** An out-of-process program that brings another system's messages
 (an inbox, ClankMail) to muster, or, as a viewer, serves its own origin to you.

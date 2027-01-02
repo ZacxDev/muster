@@ -303,9 +303,9 @@ func TestTaskDispatchRefusesAnotherOwnersTask(t *testing.T) {
 	}
 }
 
-// TestTaskDispatchRefusesAtTheLiveCap: a full cap of live agents the chief
-// started → the live cap's own refusal, nothing reserved for the next task.
-func TestTaskDispatchRefusesAtTheLiveCap(t *testing.T) {
+// TestTaskDispatchWaitsAtTheLiveCap: a full cap of live agents the chief
+// started → the next start waits, with nothing reserved for its task.
+func TestTaskDispatchWaitsAtTheLiveCap(t *testing.T) {
 	f := newTaskRouteFixture(t, true, true)
 	store := agents.NewPG(f.pool)
 	for i := 0; i < plugins.MaxChiefLiveAgents; i++ {
@@ -320,7 +320,8 @@ func TestTaskDispatchRefusesAtTheLiveCap(t *testing.T) {
 		}
 	}
 	n := f.task(t, "third")
-	f.mustRefuse(t, f.call(f.chief, agentDispatchTool, map[string]any{"task_id": n.ID}), chiefDispatchLiveCap, n.ID)
+	reserved, made := f.allReservations(t), len(f.ownersAgents(t))
+	f.waitsNothingReserved(t, f.call(f.chief, agentDispatchTool, map[string]any{"task_id": n.ID}), reserved, made)
 }
 
 // TestTaskDispatchRefusesAtTheDailyCap: ten reservations in the last day → the
@@ -408,6 +409,13 @@ func (f *taskRouteFixture) promoteOwner(t *testing.T) {
 	if _, err := f.pool.Exec(authz.System(f.ctx), `UPDATE users SET role = 'admin' WHERE id = $1`, f.owner); err != nil {
 		t.Fatal(err)
 	}
+	// Only one enabled admin is left behind: tests that count them share this
+	// database.
+	t.Cleanup(func() {
+		if _, err := f.pool.Exec(authz.System(context.Background()), `UPDATE users SET role = 'member' WHERE id = ANY($1)`, []int64{f.owner}); err != nil {
+			t.Errorf("demote: %v", err)
+		}
+	})
 	f.asOwner = authz.WithPrincipal(context.Background(), authz.Principal{UserID: f.owner, Role: authz.RoleAdmin, Via: authz.ViaSession})
 }
 
@@ -634,7 +642,7 @@ func (f *taskRouteFixture) taskEvents(t *testing.T, pluginID int64) []plugins.Me
 //   - a new comment (a new upstream event) on a task no agent works → filed,
 //     not routed (TestAnUpdateRoutesOnlyWhileALiveAgentWorksTheTask has both
 //     branches);
-//   - with no chief to take it, the task is on /attention as "Task to route",
+//   - with no chief to take it, the task is on /asks as "Task to route",
 //     and it leaves once the chief takes the event;
 //   - nothing is started by the hand-off itself.
 func TestRouteToChiefHandsTheTaskToTheChiefOnce(t *testing.T) {
@@ -703,7 +711,7 @@ func TestRouteToChiefHandsTheTaskToTheChiefOnce(t *testing.T) {
 	items, _ = f.srv.attentionItems(f.asOwner)
 	for _, it := range items {
 		if it.Kind == attentionKindTask {
-			t.Fatalf("the task is still on /attention after the chief took its events: %+v", it)
+			t.Fatalf("the task is still on /asks after the chief took its events: %+v", it)
 		}
 	}
 	if got := len(f.agentsOn(t, taskID)); got != 0 || f.prov.calls(0) != 0 {

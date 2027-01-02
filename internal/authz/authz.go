@@ -406,6 +406,10 @@ type Principal struct {
 	// read per request, internal/users Account). Phase 1 of team sharing reads
 	// it for nothing: no row a team owns is visible to a member yet.
 	Teams Memberships
+	// teamRead is set only by WithTeamRead: Teams reach the database
+	// (TeamScope) on a door outside teamVias, for one chief read. Unexported, so
+	// no door builds it by literal.
+	teamRead bool
 }
 
 // All reports whether this principal acts across every user's rows — true

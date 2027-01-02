@@ -9,6 +9,21 @@ the Attention page: where it is, and the chief's short message. A notice has
 nothing to answer. You go to the session (a host's jump key takes you there:
 [below](#jumping-to-a-notice)).
 
+**A stall the classifier judged sends no notification** (session state on).
+Stalls were rarely actionable, so muster shows them instead: when the
+[stall classifier](#the-stall-classifier) reads an idle stop and judges it as
+asking you nothing, the session's row in the sidebar's Agents list carries a
+small **Stalled** mark with how long (`Stalled · 12m`), and the stop is not
+pushed — unless the chief judges it **notify** while it judges your stops
+live (you are on its live-nudge list), which still pushes. A chief that only
+shadows you changes nothing: its notify is recorded, never read, and the
+stall stays marked, not pushed. A stop no
+classifier judged (none runs, or its call failed) is pushed as before, as is
+a session that **needs you**: waiting on a prompt, or read by the classifier
+as asking you something
+([attention.md](attention.md#stalled--waiting-session-state)). With session
+state off, the chief's notice about a stalled session is pushed as before.
+
 **It ships in shadow mode.** With the feature on, the chief judges your stalled
 sessions and every decision is recorded on the Asks page's **Chief nudges**
 tab. Nothing is sent and nothing is asked until an operator lists you as live
@@ -118,11 +133,17 @@ turned on). It considers:
   that reports status (one entry per opencode session, keyed
   `opencode:<id>`). Its status and status time come from the host's opencode
   event stream, and its messages from the rendered view's backfill, as for
-  Claude Code. It is **view only**: muster cannot type into it, so it is never
-  nudged; a nudge for it becomes a notice ([Limits](#limits));
+  Claude Code. A nudge reaches it through its host's
+  [own send](mirroring.md#sending-to-opencode); where the host does not send to it,
+  the nudge becomes a notice ([Limits](#limits));
+- every mirrored **Codex** window that names its session, in the same way (keyed
+  `codex:<id>`, its status read from its session file, nudged through
+  [Codex's queue](mirroring.md#sending-to-codex));
 - every **dispatched agent** of the owner's.
 
-It never considers an [officer](officers.md) (officers escalate through HQ),
+It never considers a session you asked your chief to
+[keep going](managed-sessions.md), while that is on and not paused: managed
+sessions judge it instead. Nor does it consider an [officer](officers.md) (officers escalate through HQ),
 the chief itself, or another user's agents. An agent's **conversations** are
 judged one by one (those active in the last 24 hours): the one that stalled is
 the one decided about and nudged.
@@ -177,7 +198,12 @@ With `MUSTER_SESSION_STATE=1` the chief answers **`nudge`, `leave` or
 no question, no summary, no options. A `notify` raises **no notice** at all:
 it is recorded (`notified`, in either mode) and the stop's episode carries the
 one text-free push ([attention.md](attention.md#stalled--waiting-session-state)),
-which also follows this sweep's other decisions: a nudge counts as handled only
+even on a stop the classifier judged stalled (the one decision that pushes
+such a stop: every other decision on it ends, at most, in its Stalled mark) —
+but only where the chief judges your stops live. For an owner it only
+shadows, no decision is read, so a shadow chief changes no outcome: a
+`notify` there pushes nothing, and a judged stall stays marked.
+The push also follows this sweep's other decisions: a nudge counts as handled only
 once its paste is **sent** (the stop is then quiet), a queued one holds its
 push (for at most 10 minutes), one that failed, was cancelled, capped or
 dropped pushes, and a `leave` quiets the stop only when the classifier says the
@@ -350,8 +376,8 @@ typed into a pane from one another agent sent there.
 
 A **waiting** window (a permission prompt, a question muster cannot answer) is
 never nudged: only an idle session is a candidate, and the send queue does not
-paste into a waiting one. An opencode window is never nudged either
-([Limits](#limits)).
+paste into a waiting one. An opencode or Codex window that its host does not send
+to is never nudged either ([Limits](#limits)).
 
 ## What the chief is asked
 
@@ -649,7 +675,7 @@ their `host` and `target`.
 
 ## The Chief nudges tab
 
-`/attention?tab=nudges` lists your 50 newest decisions, newest first, under a
+`/asks/history?tab=nudges` (the Asks page's History) lists your 50 newest decisions, newest first, under a
 **Decisions** label with their count. Each card shows the session (focus title
 and host, or agent) as its title, the decision and its age under it, a
 **Shadow** or **Live** badge, the message that was or would have been sent, and
@@ -718,11 +744,12 @@ an answer from the chief (its call failed, or it refused) has its why in
   unique key keeps two passes from deciding the same streak twice.
 - A window on an older `muster-mirror` (no prompt times) is never nudged, only
   pointed at with a notice or left.
-- An **opencode** pane is never nudged: muster cannot type into it. Its
-  prompts also carry no time (the host's opencode renderer sets none), so none
-  of your messages to it could authorise a nudge anyway. A decision to nudge
+- An **opencode** or **Codex** window is nudged only where its host sends to it:
+  the host turned that on (`-opencode-send`, `-codex-send`) and is sure which
+  session the window shows. Otherwise a decision to nudge
   it becomes a notice (a notify with session state on), with the reason
-  `view_only`, before any other rule.
+  `view_only` and why, before any other rule. A nudge the host could not confirm is
+  recorded as such and never sent again by itself.
 - An opencode session that has not changed status since its host's event
   stream connected has no status time, so it is not judged until its next turn
   ends. The smallest fix is for the host to seed that time from the session's

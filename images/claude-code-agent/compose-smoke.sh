@@ -4,7 +4,7 @@
 #
 #   images/claude-code-agent/compose-smoke.sh <image>:<tag>
 #
-# Run on the HOST (it drives `docker compose`), by CI's ccd-image job. The
+# Run on the HOST (it drives `docker compose`), by CI's compose job. The
 # chief-init and chief services are the chief-container add-on's OWN
 # (deploy/addons/chief-container.yml), unchanged: the spec volume, user 0:1001,
 # the capabilities, the instructions volume and the healthcheck all come from

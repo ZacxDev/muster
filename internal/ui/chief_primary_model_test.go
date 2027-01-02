@@ -10,7 +10,7 @@ import (
 // primary's ⋯ holds "Primary model" — the "+ New session" menu's own choices
 // (chiefModelChoices: Default, each Claude model, the OpenRouter search),
 // each posting to the primary-model route naming the primary, behind the
-// confirm; a side chat's ⋯ has none, and nor does a primary where no model is
+// inline confirm; a side chat's ⋯ has none, and nor does a primary where no model is
 // offered (the "+" menu has none either).
 func TestThePrimarysMenuOffersThePrimaryModelWithTheNewSessionPicker(t *testing.T) {
 	b := &ChiefChatBar{AgentID: 71, SessionID: 500, Primary: true, NewChatModels: []string{"opus", "sonnet", "haiku"}, OpenRouter: true}
@@ -31,9 +31,7 @@ func TestThePrimarysMenuOffersThePrimaryModelWithTheNewSessionPicker(t *testing.
 	if n := strings.Count(unescaped, `hx-post="/agents/71/sessions/primary-model?primary=500&current=500"`); n != 5 {
 		t.Errorf("%d forms post to the primary-model route naming the primary, want 5 (Default, 3 models, OpenRouter)", n)
 	}
-	if n := strings.Count(unescaped, `hx-confirm="`+PrimaryModelConfirm+`"`); n != 5 {
-		t.Errorf("%d Primary model forms ask the confirm, want 5", n)
-	}
+	// Behind the inline confirm: TestPrimaryModelPicksConfirmInsideTheMenu.
 	// The "+" menu's own picker, unchanged: no confirm there.
 	plus := html.UnescapeString(renderString(t, chiefNewChatChip(b, ChatSurfacePage)))
 	if strings.Contains(plus, PrimaryModelConfirm) || strings.Contains(plus, "primary-model") {

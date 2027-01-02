@@ -107,8 +107,7 @@ func (s *PGStore) ListChats(ctx context.Context, agentID int64) ([]ChatListing, 
 	rows, err := s.pool.Query(ctx, `
 		SELECT `+sessionCols+`,
 		       EXISTS (SELECT 1 FROM chat_messages cm
-		                WHERE cm.session_id = chat_sessions.id AND cm.role = 'assistant'
-		                  AND cm.created_at > chat_sessions.read_at) AS unread
+		                WHERE cm.session_id = chat_sessions.id AND `+unreadReply("cm", "chat_sessions")+`) AS unread
 		FROM chat_sessions WHERE agent_id = $1
 		ORDER BY updated_at DESC, id DESC`, agentID)
 	if err != nil {

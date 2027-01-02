@@ -75,7 +75,7 @@ const (
 	successionControl = "the kickoff holds a control character or invisible formatting (a zero-width, bidirectional or tag " +
 		"character) that would make what your owner reads differ from what runs; muster copies a kickoff only byte for byte, " +
 		"so it cannot be sent: ask your owner to fix it in that session"
-	successionTarget = "target %q is not a host target with its host and runtime named (host/<host>/claude or " +
+	successionTarget = "target %q is not a host target with its host and runtime named (host/<host>/claude, host/<host>/codex or " +
 		"host/<host>/opencode): a successor runs on a host for now"
 	successionNoModel = "this session's model is not known to muster (your owner opened it, not you): pass model, the " +
 		"OpenRouter id your owner named (<vendor>/<model>), or ask them which with ask_owner"
@@ -119,7 +119,7 @@ func successionProposeToolDef() agents.ToolDef {
 					"block": intProp("The fenced block's index in that message (session_context's blocks). Omit it for the whole message.", 0, 100),
 				},
 				"required": []string{"ref"}, "additionalProperties": false},
-			"target": strProp("Only when your owner named another host or runtime: host/<host>/claude or host/<host>/opencode."),
+			"target": strProp("Only when your owner named another host or runtime: host/<host>/claude, host/<host>/codex or host/<host>/opencode."),
 			"model":  strProp("Only for opencode, when your owner named a model or the session's is not known: its OpenRouter id (<vendor>/<model>)."),
 			"repo":   strProp("Only when your owner named the repository, or the session's is not known: owner/name, a connected repository."),
 			"base":   strProp("Only when your owner named the branch to start from."),
@@ -491,12 +491,12 @@ func (s *Server) toolSuccessionPropose(ctx context.Context, a agents.Agent, argu
 		return refuse(why)
 	}
 	model := strings.TrimSpace(in.Model)
-	switch t.Runtime {
-	case mirror.SpawnRuntimeClaude:
+	switch {
+	case !spawnNeedsModel(t.Runtime):
 		if model != "" {
 			return refuse(agentDispatchModel)
 		}
-	case mirror.SpawnRuntimeOpenCode:
+	default:
 		if model == "" && in.Target == "" && about.Runtime == t.Runtime {
 			model = strings.TrimPrefix(about.Model, mirror.SpawnModelProvider+"/")
 		}
@@ -620,10 +620,7 @@ func (s *Server) reserveSuccession(ctx context.Context, x plugins.Proposal, t ho
 	if prev > 0 {
 		key += "-default"
 	}
-	var wireModel string
-	if t.Runtime == mirror.SpawnRuntimeOpenCode {
-		wireModel = mirror.SpawnModelWire(x.Model)
-	}
+	wireModel := spawnWireModel(t.Runtime, x.Model)
 	detail := map[string]any{"kind": "host", "target": t.String(), "repo": repo, plugins.DetailRequestKey: key,
 		plugins.DetailRequestHash: sha256Hex(strings.Join([]string{t.String(), wireModel, repo, base, mode, x.KickoffSHA256}, "\x00")),
 		"succession":              x.ID, "succession_mode": mode, "kickoff_sha256": x.KickoffSHA256, "kickoff_ref": x.KickoffRef,
@@ -634,18 +631,21 @@ func (s *Server) reserveSuccession(ctx context.Context, x plugins.Proposal, t ho
 	}
 	row := plugins.HostDispatchNew{Host: t.Host, Runtime: t.Runtime, Model: wireModel, Repo: repo, Base: base,
 		Succession: x.ID, SuccessionPrev: prev, SuccessionMode: mode}
-	res, hd, err := hs.ReserveHostDispatch(ctx, object, detail, nil, row)
+	var (
+		res plugins.ChiefDispatch
+		hd  plugins.HostDispatch
+	)
+	err = s.withRoom(ctx, requestOwner(ctx), func() (*plugins.ChiefBudget, error) {
+		var err error
+		res, hd, err = hs.ReserveHostDispatch(ctx, object, detail, nil, row)
+		return res.Budget, err
+	})
 	switch {
 	case err == nil:
 	case errors.Is(err, plugins.ErrProposalDecided):
 		return plugins.HostDispatch{}, proposalDecidedAlready
 	case errors.Is(err, plugins.ErrChiefLiveCap):
-		// The card that lists who holds the slots, each with a Stop
-		// (chief_slots_card.go).
-		if s.raiseSlotsForRefusal(ctx, res.Budget) > 0 {
-			return plugins.HostDispatch{}, successionLiveCapCard
-		}
-		return plugins.HostDispatch{}, "you already have the most live agents muster may start for you"
+		return plugins.HostDispatch{}, successionLiveCap
 	case errors.Is(err, plugins.ErrChiefDailyCap):
 		return plugins.HostDispatch{}, "muster has started the most agents allowed for you in a day"
 	case errors.Is(err, plugins.ErrRequestKeyReused):

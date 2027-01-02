@@ -11,7 +11,6 @@ import (
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/fence"
 	"github.com/ZacxDev/muster/internal/focus"
-	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/plugins"
 )
 
@@ -99,7 +98,7 @@ const (
 func sessionRouteToolDefs() []agents.ToolDef {
 	return []agents.ToolDef{
 		{Type: "function", Name: sessionRouteTool,
-			Description: "Send ONE request to one or more of your owner's OTHER mirrored Claude Code sessions — only when your owner " +
+			Description: "Send ONE request to one or more of your owner's OTHER mirrored sessions — only when your owner " +
 				"asked you to (e.g. to hand one of them a task, or to ask it something only it knows). Subjects are " +
 				"\"mirror:<claude session id>\" (fleet_view or fleet_search return them; at most " + strconv.Itoa(routeManyMaxTargets) +
 				"). muster pastes your text into each session once it is idle, fenced and labelled as a request from another of " +
@@ -216,9 +215,9 @@ func (s *Server) toolSessionRoute(ctx context.Context, c toolCaller, arguments s
 		}
 		seen[sub.String()] = true
 		switch {
-		case sub.Kind != focus.KindMirror || !mirror.ValidClaudeSession(sub.Key):
+		case sub.Kind != focus.KindMirror:
 			skipped = append(skipped, routeManyRefused{Subject: sub.String(), Refused: RefusedUnsupported,
-				Error: "not a mirrored Claude Code session: session_route reaches those alone"})
+				Error: "not a mirrored session: session_route reaches those alone"})
 			continue
 		case sub.Key == from.session:
 			refused = append(refused, routeManyRefused{Subject: sub.String(), Refused: RefusedBadArguments, Error: sessionRouteSelf})

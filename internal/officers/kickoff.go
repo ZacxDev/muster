@@ -39,25 +39,12 @@ func KickoffTextWith(o Officer, n int, g KickoffGrants) string {
 	if o.ChatOnly(n) {
 		return chatOnlyKickoff(o, n)
 	}
+	if o.IsBuiltin() && o.OnHost() {
+		return hostKickoff(o, n, g)
+	}
 	caps := DeclaredCapabilities(o)
 	w := kickoffWordingFor(o)
-	list := []string{ToolBrief, ToolItems, ToolClaim, ToolHeartbeat, ToolComplete, ToolRelease}
-	if g.OutboundDrafts && ToolServed(o, caps, ToolPostDraft) {
-		list = append(list, ToolPostDraft)
-	}
-	if g.OutboundDrafts && ToolServed(o, caps, ToolContentDue) {
-		list = append(list, ToolContentDue)
-	}
-	if g.Contacts && ToolServed(o, caps, ToolContactGet) {
-		list = append(list, ContactTools...)
-	}
-	if ToolServed(o, caps, ToolTaskCreate) {
-		list = append(list, ToolTaskCreate)
-	}
-	if ToolServed(o, caps, ToolTaskHandoff) {
-		list = append(list, ToolTaskHandoff)
-	}
-	tools := strings.Join(list, ", ")
+	tools := strings.Join(kickoffTools(o, caps, g), ", ")
 	ask := ""
 	if ToolServed(o, caps, ToolAskPerson) {
 		ask = fmt.Sprintf(w.ask, ToolAskPerson)
@@ -76,6 +63,78 @@ Start now:
 		o.ID, o.InstanceLabel(n), o.MaxInstances, o.InstanceName(n), tools,
 		ToolBrief, ToolItems, ToolClaim, ToolHeartbeat, ToolComplete, ToolRelease, closingLine(o), ask,
 		w.produces, w.credential, w.backendNote, w.source, w.escalated, w.newWork, whereNote(o), w.rebrief, w.choices) + tierNote(o, w.source) + repoNote(o) + standingReadNote(o) + connectorsNote(o) + kubeNote(o) + obsRawNote(o, caps) + releaseNote(o, caps) + taskNote(o, caps, g) + freshNote(o)
+}
+
+// hostKickoff is a builtin HOST officer's first message (Officer.OnHost):
+// the pod and HQ text compressed to the contracts its tools' own descriptions
+// do NOT carry (the context audit of 2026-12-23: a host officer loads every
+// tool description anyway, so repeating the ask contract, the claim rules and
+// the task caps here only spent its context). What stays, because no tool
+// description says it: load the charter first and re-brief on
+// charter_changed; one item at a time; payload parts byte for byte; how a
+// person is reached (escalation or officer_ask_person, never
+// AskUserQuestion/attention_ask unless the charter says so); a task instead
+// of "I cannot", never re-filing a dismissed one, never saying a hand-off has
+// started; stop when nothing is claimable; the closing line; and the
+// officer's own notes (repository, read repos, connectors, task media, one
+// item per conversation).
+func hostKickoff(o Officer, n int, g KickoffGrants) string {
+	caps := DeclaredCapabilities(o)
+	var b strings.Builder
+	fmt.Fprintf(&b, "You are officer %s, instance %s of %d (%s): a standing agent working this officer's queue in muster. %s\n",
+		o.ID, o.InstanceLabel(n), o.MaxInstances, o.InstanceName(n), whereNote(o))
+	fmt.Fprintf(&b, "Your officer tools (MCP server \"muster\"): %s. They act for officer %s only, served from muster's own database: there is no token to hold or ask for. "+
+		"Each tool's description is its contract. A tool muster does not list for you is one this officer's backend does not serve; do not look for another way to it.\n",
+		strings.Join(kickoffTools(o, caps, g), ", "), o.ID)
+	fmt.Fprintf(&b, "1. Call %[1]s first: your charter (your standing instructions, versioned; follow it), open items and recent outcomes. Load it instead of looking for earlier conversation. "+
+		"When %[2]s or %[3]s answers charter_changed, call %[1]s again, follow the charter it returns, retry the call, and check any item you hold against it.\n",
+		ToolBrief, ToolClaim, ToolComplete)
+	fmt.Fprintf(&b, "2. One item at a time: %[1]s{} takes the next (item null: nothing claimable), %[2]s every few minutes while you work it, %[3]s{outcome: done|escalated|no_action} when finished, %[4]s if you cannot finish it. "+
+		"When your charter says to give part of an item's payload to a tool, write it out byte for byte.\n",
+		ToolClaim, ToolHeartbeat, ToolComplete, ToolRelease)
+	ask := ""
+	if ToolServed(o, caps, ToolAskPerson) {
+		ask = " or ask with " + ToolAskPerson + " (asking ends your lease)"
+	}
+	fmt.Fprintf(&b, "3. A person is needed: follow your charter. By default escalate (%s, outcome \"escalated\")%s. "+
+		"Never AskUserQuestion or attention_ask unless your charter says so: on an officer they may reach nobody.\n", ToolComplete, ask)
+	step := 4
+	if ToolServed(o, caps, ToolTaskCreate) {
+		fmt.Fprintf(&b, "%d. Work only a person or a machine with a shell can do: file it with %s instead of escalating that you cannot, then finish the item as your charter says (it may wait on the task); never file again one your owner dismissed.", step, ToolTaskCreate)
+		if ToolServed(o, caps, ToolTaskHandoff) {
+			fmt.Fprintf(&b, " %s sends a task you filed to the chief or a target; a person still approves it, so never say the work has started.", ToolTaskHandoff)
+		}
+		b.WriteString(taskMediaNote(o, caps, g) + "\n")
+		step++
+	}
+	fmt.Fprintf(&b, "%d. When %s{} answers item null and you hold no claim, stop: muster wakes you when there is new work.\n", step, ToolClaim)
+	b.WriteString(closingLine(o))
+	return b.String() + repoNote(o) + standingReadNote(o) + connectorsNote(o) + freshNote(o)
+}
+
+// kickoffTools is the officer tools a kickoff lists for o: the queue tools,
+// then each granted and served one.
+func kickoffTools(o Officer, caps Capabilities, g KickoffGrants) []string {
+	list := []string{ToolBrief, ToolItems, ToolClaim, ToolHeartbeat, ToolComplete, ToolRelease}
+	if g.OutboundDrafts && ToolServed(o, caps, ToolPostDraft) {
+		list = append(list, ToolPostDraft)
+	}
+	if g.OutboundDrafts && ToolServed(o, caps, ToolContentDue) {
+		list = append(list, ToolContentDue)
+	}
+	if g.Contacts && ToolServed(o, caps, ToolContactGet) {
+		list = append(list, ContactTools...)
+	}
+	if ToolServed(o, caps, ToolTaskCreate) {
+		list = append(list, ToolTaskCreate)
+	}
+	if ToolServed(o, caps, ToolTaskHandoff) {
+		list = append(list, ToolTaskHandoff)
+	}
+	// officer_propose_instructions is NOT listed: a work instance reads
+	// outside content (items, posts, replies), so it is offered only in its
+	// owner's chat (OperatorChatOnlyTool), whose header tells it.
+	return list
 }
 
 // taskNote tells a builtin officer what to do when its work needs something
@@ -137,6 +196,10 @@ const (
 	// MaxHandoffsPerDay bounds the tasks one officer hands to the chief in
 	// any 24 hours (builtin.RecordHandoff).
 	MaxHandoffsPerDay = 3
+	// InstructionsDeclinedKind is the item muster queues an officer when its
+	// owner declined its proposed change to its instructions, or the change
+	// could no longer be applied (builtin.EnqueueInstructionsDeclined).
+	InstructionsDeclinedKind = "instructions.declined"
 )
 
 // chatOnlyKickoff is the first message of a chat-only instance (Officer.
@@ -225,7 +288,7 @@ var builtinKickoffWording = kickoffWording{
 		" answers charter_changed, call " + ToolBrief + " again, follow the charter it returns from then on, and retry the call. " +
 		"An item you already hold stays yours: check it against that charter before you complete it.",
 	choices: " " + EscalationAskInstruction,
-	ask:     "   If what you need is your officer's owner's decision on the item, you may instead ask them with %[1]s{item_id, to: \"owner\", question, options?, deadline_seconds?} (the question always goes to the officer's owner, on muster's Attention view and their phone, whatever `to` says; images are not served). Asking ENDS your lease on the item: stop working it, and do not heartbeat, complete or release it; muster re-opens it with the answer (its asks[]), and wakes an instance to take it up again; an ask left unanswered past its deadline escalates the item to the owner.\n",
+	ask:     "   If what you need is your officer's owner's decision on the item, you may instead ask them with %[1]s{item_id, to: \"owner\", kind, decision, why_now, if_no_answer, …} (the same ask contract; images are not served). Asking ENDS your lease on the item: stop working it, and do not heartbeat, complete or release it; muster re-opens it with the answer (its asks[]) and wakes an instance to take it up again. An unanswered opinion re-opens the item without an answer.\n",
 }
 
 func kickoffWordingFor(o Officer) kickoffWording {
@@ -532,6 +595,19 @@ const (
 	// a BUILTIN officer's, while its type grants outbound_drafts (checked at
 	// call time by internal/api).
 	ToolPostReadback = "officer_post_readback"
+	// ToolPostMetrics reads the ENGAGEMENT SNAPSHOTS of the officer's sent
+	// posts (internal/plugins post_metrics.go): the reads muster scheduled at
+	// fixed offsets after each send and the counters its bound plugin
+	// answered. Read-only. Offered with officer_post_draft: a BUILTIN
+	// officer's, while its type grants outbound_drafts (checked at call time
+	// by internal/api).
+	ToolPostMetrics = "officer_post_metrics"
+	// ToolScoreboard reads the officer's PROGRESS SCOREBOARD
+	// (internal/officers/metrics): its type's KPIs over weekly buckets of its
+	// sent posts, against a frozen baseline. Read-only. Offered with
+	// officer_post_metrics: a BUILTIN officer's, while its type grants
+	// outbound_drafts (checked at call time by internal/api).
+	ToolScoreboard = "officer_scoreboard"
 	// ToolContentDue lists the entries of the owner's approved content sets
 	// for the officer whose day has come (internal/plugins content_sets.go):
 	// the posts it files, exactly, with officer_post_draft's content_entry.
@@ -592,7 +668,27 @@ const (
 	// Bounded per officer (MaxHandoffsPerDay; a task once). Offered with
 	// officer_task_create: a BUILTIN officer's only.
 	ToolTaskHandoff = "officer_task_handoff"
+	// ToolProposeInstructions PROPOSES a change to the officer's OWN type's
+	// charter (internal/api officer_instructions.go, builtin
+	// charter_proposals.go): muster draws its owner a card with the officer's
+	// summary and reason and a before/after of the text, and only the owner's
+	// Apply writes it. It changes nothing by itself, one open proposal per
+	// type, never the type's name, policy, capabilities or kpis. Offered to a
+	// BUILTIN POD officer only (ToolOffered), and then ONLY in its owner's
+	// chat (OperatorChatOnlyTool): never to a queue-work, host or team work
+	// instance. muster serves it, never the backend.
+	ToolProposeInstructions = "officer_propose_instructions"
 )
+
+// OperatorChatOnlyTool reports whether tool is offered to an officer ONLY in
+// its owner's chat (chat.go OperatorChatID): listed, and run, for a call from
+// that chat's lane and refused to every other caller — the instance's
+// primary, which works the queue, an HQ chat and another officer's chat.
+// 🔴 officer_propose_instructions is one: the owner's chat is where the
+// owner corrects the officer, while a queue-work instance reads outside
+// content (items, posts, replies) that could steer a proposal. internal/api's
+// listing (toolsFor) and its dispatch both ask it.
+func OperatorChatOnlyTool(tool string) bool { return tool == ToolProposeInstructions }
 
 // OwnTaskTools are the all-agents task tools an officer reads and comments
 // on its OWN tasks with (the tasks it filed with officer_task_create):
@@ -618,7 +714,7 @@ var hostTools = map[string]bool{
 	ToolBrief: true, ToolItems: true, ToolClaim: true, ToolHeartbeat: true, ToolComplete: true, ToolRelease: true, ToolAskPerson: true,
 	// officer_post_draft: filed against the instance's agent row (migration
 	// 0125), the type's outbound_drafts grant read at call time, as on pods.
-	ToolPostDraft: true, ToolContentDue: true, ToolPostReadback: true,
+	ToolPostDraft: true, ToolContentDue: true, ToolPostReadback: true, ToolPostMetrics: true, ToolScoreboard: true,
 	// the contact tools: the store's rows, the type's contacts grant read at
 	// call time, as officer_post_draft.
 	ToolContactGet: true, ToolContactsList: true, ToolContactNote: true, ToolEngagementByPost: true,
@@ -628,6 +724,8 @@ var hostTools = map[string]bool{
 	// officer_task_create: a task on its owner's board, as on pods; and its
 	// hand-off to the chief.
 	ToolTaskCreate: true, ToolTaskHandoff: true,
+	// NOT officer_propose_instructions: it is offered only in an owner's chat
+	// (OperatorChatOnlyTool), and a host officer's chat has no lane to run in.
 }
 
 // ReleaseOfficerType is the officer type whose instances evaluate releases.
@@ -637,6 +735,13 @@ const ReleaseOfficerType = "release"
 func (o Officer) Type() string {
 	t, _, _ := strings.Cut(o.ID, ":")
 	return t
+}
+
+// Area is the officer's area — the project it serves: the part of its id
+// after the colon (`inbox:acme` → `acme`).
+func (o Officer) Area() string {
+	_, a, _ := strings.Cut(o.ID, ":")
+	return a
 }
 
 // ToolOffered is THE rule for which officer tools officer o's instances get:
@@ -716,7 +821,7 @@ func ToolOffered(o Officer, tool string) bool {
 		// pool that reads compare diffs and attributes. HQ also refuses a
 		// type without pr_context_read.
 		return o.Type() == WebPerformanceOfficerType && o.Tier == TierJudgement
-	case ToolPostDraft, ToolContentDue, ToolPostReadback:
+	case ToolPostDraft, ToolContentDue, ToolPostReadback, ToolPostMetrics, ToolScoreboard:
 		// 🔴 A BUILTIN OFFICER'S ONLY. An HQ officer's outward actions are
 		// HQ's; the type grant (outbound_drafts) is read at call time.
 		return o.IsBuiltin()
@@ -728,6 +833,12 @@ func ToolOffered(o Officer, tool string) bool {
 		// 🔴 A BUILTIN OFFICER'S ONLY, EVERY ONE OF THEM (every type, pod or
 		// host): the task goes on its owner's board in muster. An HQ
 		// officer's outward actions are HQ's.
+		return o.IsBuiltin()
+	case ToolProposeInstructions:
+		// 🔴 A BUILTIN POD OFFICER'S ONLY (a host officer never reaches here:
+		// hostTools): its charter is in muster's store (an HQ officer's is
+		// HQ's). And only in its owner's chat (OperatorChatOnlyTool), which
+		// internal/api checks per call.
 		return o.IsBuiltin()
 	}
 	return false

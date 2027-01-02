@@ -19,7 +19,12 @@ import { startServer, Running } from '../lib/server';
 //   - Recent activity shows 20 entries and Show more appends the rest in
 //     place; the Nothing to do chip (an outcome chip) narrows it to the one
 //     item that ended with nothing to do — the one its schedule queued
-//     ("From schedule morning", titled "Its morning run").
+//     ("From schedule morning", titled "Its morning run");
+//   - the feed is drawn BY RUN, each under what woke it in words ("From its
+//     morning schedule", linked to How it runs), and a card's time is
+//     relative ("1 h ago"); the Overview's Last run opens its run as a chat;
+//   - the Overview's Its page card frames the officer's page at a readable
+//     size (at least 480px tall at both sizes), with Open still there.
 //
 // The officer is MUSTER_OFFICERS's (a builtin pod officer), its type, def
 // and schedule put through the admin API; its history is the fixture's
@@ -27,6 +32,9 @@ import { startServer, Running } from '../lib/server';
 //
 // 🔴 RED at origin/main: no #officer-summary, no [data-schedule-words], no
 // Show more and no chips (and, before the outcome chips, no Nothing to do).
+// The runs: no [data-run-head], Last run linked the tab's top (no #run-), a
+// card's time was "2026-… UTC", and the page frame was the browser's default
+// 150px (its height classes were written where Tailwind never looked).
 
 const origin = `http://localhost:${officerFullViewPort}`;
 const stamp = Date.now().toString(36);
@@ -94,6 +102,9 @@ test.beforeAll(async () => {
   server = await startServer(versionTerm, officerFullViewPort, {
     MUSTER_OFFICERS: JSON.stringify(roster),
     MUSTER_FOCUS_INTERVAL: '0',
+    // Pages on: the Overview's Its page card is drawn only where pages are
+    // served (officerPageHTML; off unless MUSTER_PAGES=1).
+    MUSTER_PAGES: '1',
     MUSTER_E2E_CHARTER_SUMMARY_URL: `http://127.0.0.1:${officerFullViewSummaryPort}/chat`,
     MUSTER_CONNECTOR_ENCRYPTION_KEY: Buffer.alloc(32, 0x53).toString('base64'),
     MUSTER_CONNECT_PORT: String(officerFullViewConnectPort),
@@ -134,6 +145,7 @@ for (const vp of vps) {
       });
       expect(s.status, `the schedule is put: ${await s.text()}`).toBeLessThan(300);
       const ids = JSON.parse(fix('activity', '1', id, String(ITEMS))) as { done: number[]; fired: number };
+      fix('page', '1', id);
       await signIn(page, origin);
       await page.goto(`${origin}/officers/${encodeURIComponent(id)}`);
 
@@ -142,8 +154,11 @@ for (const vp of vps) {
       await noSidewaysScroll(page);
       await page.screenshot({ path: testInfo.outputPath(`officer-full-view-${vp.key}.png`), fullPage: true });
 
-      // How it runs: the schedule's time in words, what it does under it,
-      // its cron only behind the ⓘ.
+      // How it runs: on top only the next run (relative, with its time in
+      // words) and the last; the schedule's time in words, what it does under
+      // it, its cron only behind the ⓘ — folded under one disclosure.
+      await expect(page.locator('#officer-schedules [data-next-run]')).toContainText('Its morning run');
+      await page.locator('#officer-schedules-more > summary').click();
       const at = page.locator('#officer-schedules [data-schedule-time="0 9 * * 1-5"]');
       await expect(at.locator('[data-schedule-words]')).toHaveText('Weekdays at 09:00 UTC');
       const sched = at.locator('[data-schedule="morning"]');
@@ -151,11 +166,39 @@ for (const vp of vps) {
       await expect(sched.locator('[data-schedule-when]')).toContainText('Has not run yet');
       await expect(page.locator('#officer-wakes')).toBeVisible();
 
+      // Its page: framed big enough to read, at a phone and a desktop alike
+      // (the old frame was the browser's default 150px), Open still there.
+      const frame = page.locator('#officer-page [data-officer-page-frame]');
+      await frame.scrollIntoViewIfNeeded();
+      const fb = (await frame.boundingBox())!;
+      expect(fb.height, 'the page preview is at least 480px tall').toBeGreaterThanOrEqual(480);
+      expect(fb.width, 'the page preview spans the card').toBeGreaterThanOrEqual(vp.use.viewport.width * 0.5);
+      await expect(page.locator('#officer-page #officer-page-open')).toBeVisible();
+
+      // Last run: the newest finished item (the last of the fixture's notes),
+      // and its link opens that run as a chat: the Chat tab on it, its card
+      // saying what woke it (internal/api officer_run_chat.go).
+      const newest = ids.done[ids.done.length - 1];
+      const lastRun = page.locator('#officer-schedules [data-last-run-link]');
+      await expect(lastRun).toHaveAttribute('href', new RegExp(`\\?tab=chat&run=${newest}#officer-chat$`));
+      await lastRun.click();
+      await page.waitForURL((u) => u.searchParams.get('tab') === 'chat' && u.searchParams.get('run') === String(newest));
+      const runCard = page.locator(`[data-run-card="${newest}"]`);
+      await expect(runCard).toBeVisible();
+      await expect(runCard.locator('[data-run-card-trigger]')).toHaveText('An app connected to it sent it something to handle');
+      // On the Activity tab, that run is still at its anchor, and opens as a
+      // chat too.
+      await page.locator('#officer-tabs-tab-activity').click();
+      const landed = page.locator(`#run-${newest}`);
+      await expect(landed.locator('[data-run-trigger]')).toHaveText('An app connected to it sent it something to handle');
+      await expect(landed.locator(`[data-timeline-item="${newest}"]`)).toBeVisible();
+      await expect(landed.locator('[data-run-chat]')).toHaveAttribute('href', new RegExp(`\\?tab=chat&run=${newest}#officer-chat$`));
+
       // Activity (its own tab): 20 entries, then Show more appends the rest
       // in place.
       await page.locator('#officer-tabs-tab-activity').click();
       const tl = page.locator('#officer-timeline');
-      const entries = tl.locator('[data-timeline] > li[data-timeline-entry]');
+      const entries = tl.locator('[data-timeline] li[data-timeline-entry]');
       await expect(entries).toHaveCount(20);
       const more = tl.locator('[data-feed-more-link]');
       expect((await more.boundingBox())!.height, 'Show more is a 44px target').toBeGreaterThanOrEqual(44);
@@ -172,6 +215,14 @@ for (const vp of vps) {
       await expect(tl.locator('[data-feed-more-link]')).toHaveCount(0);
       expect(page.url(), 'Show more stayed on the page (in place)').toBe(url);
       await expect(tl.locator(`[data-timeline-item="${ids.fired}"] [data-timeline-schedule]`)).toHaveText('From schedule morning');
+      // By run: the scheduled item under its trigger, which links to How it
+      // runs; each run's time and each card's are relative.
+      const firedRun = tl.locator(`#run-${ids.fired}`);
+      await expect(firedRun.locator('[data-run-trigger]')).toHaveText('From its morning schedule');
+      await expect(firedRun.locator('[data-run-trigger]')).toHaveAttribute('href', /\?tab=overview#officer-schedules$/);
+      await expect(firedRun.locator('[data-run-when]')).toHaveText('3 h ago');
+      await expect(firedRun.locator(`[data-timeline-item="${ids.fired}"] [data-timeline-when]`)).toHaveText('3 h ago');
+      await expect(tl.locator('[data-timeline-card]', { hasText: 'UTC' })).toHaveCount(0);
       await expect(tl.locator(`[data-timeline-item="${ids.done[0]}"] [data-timeline-summary]`)).toHaveText('E2E note 0');
 
       // Each row is titled in words — never "A piece of work" — and its
@@ -187,7 +238,7 @@ for (const vp of vps) {
       // The Nothing to do chip: only the item that ended with nothing to do.
       await tl.locator('[data-feed-chip="nothing"]').click();
       await page.waitForURL((u) => u.searchParams.get('activity_kind') === 'nothing');
-      await expect(page.locator('#officer-timeline [data-timeline] > li[data-timeline-entry]')).toHaveCount(1);
+      await expect(page.locator('#officer-timeline [data-timeline] li[data-timeline-entry]')).toHaveCount(1);
       await expect(page.locator(`#officer-timeline [data-timeline-item="${ids.fired}"] [data-timeline-schedule]`)).toHaveCount(1);
       await noSidewaysScroll(page);
 
@@ -199,7 +250,7 @@ for (const vp of vps) {
       const charter = page.locator('#officer-charter');
       const input = charter.locator('[data-charter-input]');
       await expect(input).toBeHidden();
-      await charter.locator('[data-charter-body] summary').click();
+      await charter.locator('[data-charter-body] > summary').click();
       await expect(input).toBeVisible();
       await expect(input).toHaveValue(CHARTER_1);
       await expect(charter.locator('[data-charter-shared]')).toHaveText('Every copy of this officer works from these instructions.');

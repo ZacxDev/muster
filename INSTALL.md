@@ -828,6 +828,14 @@ and pair this machine: `muster-mirror opencode-pair`
 ([docs/mirroring.md](docs/mirroring.md), "opencode's token"). The pair
 command says which of these is missing.
 
+**Codex: replying from muster is off until this machine opts in.** Its sessions
+show in muster as they are. To let the person send to them from the conversation
+view, start muster-mirror with `MUSTER_MIRROR_CODEX_SEND=1` beside
+`MUSTER_MIRROR_INTERACTIVE=1`. Ask first: a message can have that Codex do
+whatever it may do, and it stands for under a second on a command line that other
+users of the machine can read
+([docs/mirroring.md](docs/mirroring.md#sending-to-codex)).
+
 **The chief.** muster's *chief* is an agent that reports on the rest of the
 fleet. It runs on one of the person's machines that may start agents (Step 1's
 question 4), and nothing starts it until the person chooses one: tell them it
@@ -982,6 +990,48 @@ under "Agent ask tool" and "Ask cards" in
 <https://github.com/ZacxDev/muster/blob/main/docs/features.md#agent-ask-tool>.
 A line they add to `~/.config/muster-mirror/env` is kept when Step 2 runs
 again.
+
+**Per machine: muster's tools in Codex.** Only if the person uses Codex, and ask
+first: it changes their own Codex configuration. With the agent ask tool's endpoint
+on (its step 1), add this to `~/.codex/config.toml`. `muster doctor`'s `codex-mcp`
+line prints it with this machine's `<address>` and the secret's `<path>` filled in;
+never write the secret itself there:
+
+```toml
+[mcp_servers.muster]
+url = "http://<address>/mcp"
+http_headers = { "X-Muster-Client" = "codex" }
+http_headers_helper = "printf '{\"Authorization\":\"Bearer %s\"}' \"$(cat '<path>')\""
+tool_timeout_sec = 660
+```
+
+They start Codex again, and `muster doctor` then says `Codex has muster's tools`.
+What each line does, and which tools to let run without asking, is in
+<https://github.com/ZacxDev/muster/blob/main/docs/mirroring.md#codex-and-musters-tools>.
+
+**Per machine: approving Codex's commands from muster.** Only if the person uses
+Codex, and ask first: it changes their own Codex configuration, and whoever is signed
+in to their muster can then let a command run. It needs
+`MUSTER_MIRROR_INTERACTIVE=1` here. Add this to `~/.codex/config.toml`:
+
+```toml
+[[hooks.SessionStart]]
+hooks = [{ type = "command", command = "muster-mirror codex-hook", timeout = 10 }]
+
+[[hooks.PermissionRequest]]
+hooks = [{ type = "command", command = "muster-mirror codex-hook", timeout = 600, statusMessage = "Answer in muster, or press a key to answer here" }]
+```
+
+**The person trusts it, not you.** They start Codex; it says "Hooks need review"; they
+choose "Review hooks", check that the command is `muster-mirror codex-hook`, and trust
+it. Until they do, Codex does not run it, and every change to the entry needs trusting
+again. `muster doctor` then says `Codex asks muster before its terminal`.
+
+With `approval_policy = "never"` in that file Codex never asks, so there is nothing to
+approve from a phone, and doctor says so. Tell the person; changing it is theirs to
+decide. What the
+terminal does meanwhile, and what can't be allowed from a phone:
+<https://github.com/ZacxDev/muster/blob/main/docs/mirroring.md#approving-codexs-commands-from-muster>.
 
 **If this fails:**
 - `up --wait` fails with the new profile: `mi_logs --tail=80 <service>`.

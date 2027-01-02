@@ -73,13 +73,14 @@ func TestAnAsksSourceRowNamesItsWorkAndTheAskItFollows(t *testing.T) {
 	note := postPluginWork(t, w, "src-note-1", "note", "\n  Reply to the launch thread  \nmore")
 	earlier := sourceOfficerAsk(t, w, "Draft the thread?", note, note)
 	a := sourceOfficerAsk(t, w, "Post the thread now?", plan, plan, note)
-	follows := `<a href="/attention/asks/` + strconv.FormatInt(earlier.ID, 10) + `" class="`
+	follows := `<a href="/asks/asks/` + strconv.FormatInt(earlier.ID, 10) + `" class="`
 	for name, body := range map[string]string{"the ask page": operatorGet(w, askPagePath(a.ID)), "the Asks feed's card": feedCardOf(t, w, a.ID)} {
 		for _, want := range []string{
 			`>Plan · queued</button>`,
 			`data-ask-work-line>Plan cairn 2026-12-03: angle-honest-reads (x thread)</p>`,
 			`>Note · queued</button>`,
 			`data-ask-work-line>Reply to the launch thread</p>`,
+			// a queued item is not on the Activity timeline: its link is the timeline
 			`<a href="/officers/` + builtinOfficerID + `?tab=activity#officer-timeline" class=`,
 			`data-ask-officer-page>Officer&#39;s page</a>`,
 			follows,

@@ -30,17 +30,17 @@ func TestAnAnsweredCardIsTitledByTheSessionsName(t *testing.T) {
 		_, _ = f.pool.Exec(authz.System(context.Background()), `DELETE FROM agent_focus WHERE subject_key = $1`, focusSID)
 	})
 	a := f.mirrorAsk(t, "Ship the ledger fix?")
-	open := f.page(t, "/attention")
+	open := f.page(t, "/asks")
 	// The Open card leads with its sender line (ask_headline.go): the push's
 	// title, the session's name and " asks".
 	if !strings.Contains(itemLi(t, open, attentionAskKey(a.ID)), `data-ask-sender data-attention-title>Ledger cleanup asks</span>`) {
 		t.Fatalf("the Open card is not titled by the name:\n%s", itemLi(t, open, attentionAskKey(a.ID)))
 	}
 	rd, hdr := form(url.Values{"answer": {"Ship it"}})
-	if w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(a.ID, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
+	if w := f.call(t, http.MethodPost, "/asks/asks/"+strconv.FormatInt(a.ID, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
 		t.Fatalf("answer: %d %s", w.Code, w.Body)
 	}
-	card := itemLi(t, f.page(t, "/attention?tab=answered"), "answered-"+strconv.FormatInt(a.ID, 10))
+	card := itemLi(t, f.page(t, "/asks/history?tab=answered"), "answered-"+strconv.FormatInt(a.ID, 10))
 	for _, want := range []string{
 		`data-attention-title>Ledger cleanup</span>`,
 		// Where it runs in words; the exact target in the card's ⓘ.

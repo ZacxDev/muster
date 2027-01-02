@@ -11,15 +11,17 @@ import { startServer, Running } from '../lib/server';
 // a real browser against a real muster-server with pages on, over the five
 // pages e2e/pagesfix search writes through the real store:
 //
-//   - the ▾ after "Pages" opens the switcher: its cards are the whole Pages
-//     list in one answer, in the list's order, the page it was opened from
-//     marked current and its neighbours in view; "Pages" itself, to its very
-//     right edge, still goes to the list;
+//   - "Pages ▾", one button from its first letter to its chevron, opens the
+//     switcher: its cards are the whole Pages list in one answer, in the
+//     list's order, the page it was opened from marked
+//     current and its neighbours in view; "All pages" in it goes to the list,
+//     by a click or by Tab and Enter, before the cards load and when they
+//     fail to;
 //   - typing searches with the list's own rule, and a card opens its page's
 //     view in the same tab;
 //   - Ctrl+K opens it with the cursor in its search box (from the shell, and
 //     from inside the page's frame), ↑/↓ move the highlight, Enter opens the
-//     highlighted page, Escape closes it and gives the ▾ the focus back;
+//     highlighted page, Escape closes it and gives "Pages" the focus back;
 //     Enter before the first answer is drawn opens nothing; a page whose own
 //     script takes Ctrl+K keeps it;
 //   - in the session panel's frame (?embed=1) a card opens a new tab;
@@ -29,7 +31,7 @@ import { startServer, Running } from '../lib/server';
 //
 // Every value below is an obvious fake.
 //
-// NEW FEATURE: at the base the view's header has no ▾ and the rows say
+// NEW FEATURE: at the base the view's header has no switcher and the rows say
 // "today at 9:14", so every test here is red there.
 
 const origin = `http://localhost:${pagesSwitcherPort}`;
@@ -79,6 +81,7 @@ async function listOrder(page: Page): Promise<number[]> {
 
 const sw = (page: Page) => page.locator('#page-switcher');
 const swBtn = (page: Page) => page.locator('[data-page-switcher-open]');
+const swAll = (page: Page) => page.locator('[data-page-switcher-all]');
 const swBox = (page: Page) => page.locator('[data-page-switcher-search]');
 const cards = (page: Page) =>
   sw(page).locator('[role="option"]').evaluateAll((els) => els.map((e) => Number(e.getAttribute('data-page-switcher-page'))));
@@ -90,14 +93,15 @@ async function view(page: Page, id: number, query = '') {
   await expect(page.frameLocator('iframe#page').locator('main')).toBeVisible();
 }
 
-test('the ▾ opens the Pages list as cards, in its order, at the current page', async ({ browser }) => {
+test('Pages opens the Pages list as cards, in its order, at the current page', async ({ browser }) => {
   const page = await signedIn(browser, DESKTOP);
   const order = await listOrder(page);
   expect(order.length, 'CONTROL: the list has the fixture\'s five pages').toBe(5);
   const mid = order[2];
   await view(page, mid);
-  // "Pages" is still the list's link; the ▾ is right after it.
-  await expect(page.locator('a[data-page-crumb]').first()).toHaveAttribute('href', '/pages');
+  // "Pages" is the switcher's button, and no link is drawn beside it.
+  await expect(swBtn(page)).toHaveText('Pages');
+  await expect(page.locator('header a[data-page-crumb]')).toHaveCount(0);
   await expect(sw(page)).toBeHidden();
   await swBtn(page).click();
   await expect(sw(page)).toBeVisible();
@@ -111,14 +115,22 @@ test('the ▾ opens the Pages list as cards, in its order, at the current page',
   for (const id of [order[1], mid, order[3]]) {
     await expect(sw(page).locator(`[data-page-switcher-page="${id}"]`), `page ${id} in view`).toBeInViewport();
   }
-  // "Pages" still goes to the list, at its very right edge too (the ▾'s tap
-  // area does not cover it). (Open, its scrim covers the header, as the other
+  // The whole crumb opens it: the word's first letter, the seam before the
+  // chevron, the chevron. (Open, its scrim covers the header, as the other
   // popovers' do: Escape closes it.)
   await page.keyboard.press('Escape');
   await expect(sw(page)).toBeHidden();
-  const crumb = page.locator('a[data-page-crumb]').first();
-  const cb = (await crumb.boundingBox())!;
-  await Promise.all([page.waitForURL(`${origin}/pages`), page.mouse.click(cb.x + cb.width - 1, cb.y + cb.height / 2)]);
+  const cb = (await swBtn(page).boundingBox())!;
+  const cv = (await swBtn(page).locator('svg').boundingBox())!;
+  for (const [what, x] of [['the word', cb.x + 8], ['the seam', cv.x - 2], ['the chevron', cv.x + cv.width / 2]] as const) {
+    await page.mouse.click(x, cb.y + cb.height / 2);
+    await expect(sw(page), `a click on ${what} opens it`).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(sw(page)).toBeHidden();
+  }
+  // "All pages" goes to the list.
+  await swBtn(page).click();
+  await Promise.all([page.waitForURL(`${origin}/pages`), swAll(page).click()]);
   await view(page, mid);
   await swBtn(page).click();
   await expect.poll(() => cards(page)).toEqual(order);
@@ -144,7 +156,7 @@ test('a search narrows the cards with the list\'s rule, and a card opens its pag
   expect(page.context().pages().length, 'it opened in the same tab').toBe(1);
 });
 
-test('the keyboard: Ctrl+K, ↑/↓, Enter, and Escape back to the ▾', async ({ browser }) => {
+test('the keyboard: Ctrl+K, ↑/↓, Enter, and Escape back to Pages', async ({ browser }) => {
   const page = await signedIn(browser, DESKTOP);
   const order = await listOrder(page);
   const mid = order[2];
@@ -161,7 +173,7 @@ test('the keyboard: Ctrl+K, ↑/↓, Enter, and Escape back to the ▾', async (
   await expect.poll(() => highlighted(page)).toBe(String(order[1]));
   await Promise.all([page.waitForURL(`${origin}/pages/${order[1]}/view`), page.keyboard.press('Enter')]);
   await expect(page.frameLocator('iframe#page').locator('main')).toBeVisible();
-  // Escape closes it and puts the focus back on the ▾.
+  // Escape closes it and puts the focus back on Pages.
   await page.keyboard.press('Control+K');
   await expect(sw(page)).toBeVisible();
   await page.keyboard.press('Escape');
@@ -217,6 +229,31 @@ test('in the session panel\'s frame (?embed=1) a card opens a new tab', async ({
   const card = sw(page).locator(`[data-page-switcher-page="${ids.budget}"]`);
   await expect(card).toHaveAttribute('target', '_blank');
   await expect(card).toHaveAttribute('href', `/pages/${ids.budget}/view`);
+  // All pages too, and it leaves the switcher shut.
+  const [list] = await Promise.all([page.context().waitForEvent('page'), swAll(page).click()]);
+  await expect(list).toHaveURL(`${origin}/pages`);
+  await expect(sw(page)).toBeHidden();
+});
+
+test('All pages is there before the cards load and when they fail, one Tab from the search', async ({ browser }) => {
+  const page = await signedIn(browser, DESKTOP);
+  await view(page, ids.venue);
+  // The answer is held, then fails.
+  let release!: () => void;
+  const held = new Promise<void>((r) => (release = r));
+  await page.route('**/switcher*', async (route) => {
+    await held;
+    await route.fulfill({ status: 500, body: '' });
+  });
+  await swBtn(page).click();
+  await expect(swBox(page)).toBeFocused();
+  await expect(swAll(page), 'before the cards').toBeVisible();
+  release();
+  await expect(sw(page).locator('[data-page-switcher-error]')).toBeVisible();
+  await expect(swAll(page), 'after they failed').toBeVisible();
+  await page.keyboard.press('Tab');
+  await expect(swAll(page)).toBeFocused();
+  await Promise.all([page.waitForURL(`${origin}/pages`), page.keyboard.press('Enter')]);
 });
 
 test('on a phone the switcher is a bottom sheet the width of the screen', async ({ browser }) => {

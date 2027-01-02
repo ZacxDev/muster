@@ -24,6 +24,10 @@ import (
 // call's tool_result Output; its fallback description is read out of the
 // call's Input), so it is redacted with them.
 //
+// 🔴 AND EACH IS REDACTED BEFORE IT IS CUT: every reader of a transcript here reads
+// through hostText (cctranscript.Shortener says what that guarantees), and what
+// follows runs again over what it returned.
+//
 // Each field is capped again afterwards (a replacement can be longer than
 // what it replaced): text at MaxText, input at MaxInput, output at MaxOutput,
 // a prompt's index line at MaxPromptRefText, and a target at MaxText (it was
@@ -43,6 +47,9 @@ import (
 // A tool call's Input is JSON (a subagent card decodes its description out of
 // it), so it is redacted value by value and stays JSON; one that does not
 // decode (cut by CapInput) is redacted as text.
+
+// hostText is how this host shortens a session's text: redacted first.
+var hostText = cctranscript.Redacting(redactText)
 
 // redactLines redacts every event of lines in place.
 func redactLines(lines []cctranscript.Line) {

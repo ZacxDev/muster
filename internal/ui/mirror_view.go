@@ -49,6 +49,11 @@ type MirrorViewView struct {
 	// session_share.go), "" for none: a team's session, or no store. It is
 	// the ⋯'s Share entry.
 	Share string
+	// ManagedHref is its "Keep this session going" page, "" where that is not
+	// offered; Managed the line under the header while it is on or paused
+	// (managed_sessions.go).
+	ManagedHref string
+	Managed     *ManagedState
 	// PlaceAddress is the window's exact tmux target ("tmux fern:1 @ atlas",
 	// mirror.WhereTarget), which the header's ⓘ holds (mirrorViewTitleRow);
 	// "" draws no ⓘ.
@@ -274,16 +279,26 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 				Meta(Name("color-scheme"), Content("dark light")),
 				ThemeHead(),
 				docHead(v.Nav.Feat.Brand),
+				// The sidebar's in-place router (nav_inplace.go): in the head, so its
+				// popstate listener is bound before htmx's.
+				navInPlaceScript(),
 				TitleEl(g.Text(mirrorViewDocTitle(v))),
 				UserMarker(v.Nav.Feat),
 				Link(Rel("stylesheet"), Href(web.Asset("/static/app.css"))),
 				overlayNavHead(),
+				// Not used by this page: an agent's page needs it, and a page
+				// whose head lacks an asset the next one names is left by a
+				// real load, not in place (nav_inplace.go's sameAssets).
+				Script(Src(web.Asset("/static/vendor/sse.js")), Defer()),
 				faroHead(),
 			),
 			Body(
 				// The app shell (only #mv-log scrolls), sized to the visible
 				// viewport and ending above the pinned composer.
 				Class(shell+" bg-bg text-fg antialiased"),
+				// Its scripts are page-scoped (nav_inplace.go): a sidebar row
+				// may leave it, and enter it, in place.
+				g.Attr(NavInPlacePageAttr, ""),
 				// The navigation: position:fixed, so it takes no room in the
 				// column (nothing below moves), and an overlay at every width.
 				overlayNav(v.Nav, ""),
@@ -326,7 +341,7 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 					// The session's Open button (previews and pages), while it has
 					// something to open (plugin_chip.go).
 					previewButtonSlot(v.Plugins),
-					mirrorHeaderMenu("mv-log", ref.TerminalPath(), v.Share),
+					mirrorHeaderMenu("mv-log", ref.TerminalPath(), v.Share, v.ManagedHref),
 					// The Terminal entry is a view-swap link: the script that opens
 					// it in the kept frame travels with whatever draws one.
 					viewFrameScript(),
@@ -338,6 +353,7 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 				// name (session_name.go).
 				driftBanner(v.Drift),
 				mirrorHostBanner("mv-host-note", v.Offline, v.Note),
+				ManagedStrip(ref, v.Managed),
 				// The Open button's panel, closed (plugin_chip.go).
 				previewPanel(v.Plugins),
 				// A succession of this session's: the card, its line, the follow
@@ -357,6 +373,12 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 				mainTargetBefore(),
 				Main(
 					ID("mv-log"),
+					// Never in htmx's history cache: a Back to this view loads it
+					// from the server (in place) rather than re-running its
+					// scripts over a snapshot of what they already drew
+					// (nav_inplace.go). On the content, not <body>: htmx reads it
+					// as it saves the page being LEFT.
+					g.Attr("data-hx-history", "false"),
 					g.Attr("data-ws", ref.ViewWSPath()),
 					// Where an opened subagent card reads its steps
 					// (subagent_cards.go), before it adds `agent`.
@@ -372,6 +394,8 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 				// What Claude Code has queued itself (cc_queued.go): OUTSIDE the
 				// conversation, so it never moves what is being read there.
 				CCQueued(nil),
+				// The calls a Codex session is running now (running_calls.go).
+				RunningCalls(nil),
 				Div(
 					ID("mv-working"),
 					g.Attr("hidden", ""),
@@ -385,6 +409,7 @@ func MirrorViewPage(v MirrorViewView) g.Node {
 				mirrorComposer(composer),
 				g.If(v.Interactive && v.ViewOnly == "", confirmDialog(v.StepUp)),
 				g.If(v.Interactive && v.ViewOnly == "", stepUpScript()),
+				managedStripScripts(v.Managed),
 				// The snapshot store, PARSER-BLOCKING here (SnapScriptNow): it runs
 				// just before mirrorViewScript, which starts reading this window's
 				// snapshot — and opens the socket — while the rest of the document
@@ -769,6 +794,10 @@ type MirrorTranscript struct {
 	// and queuedDrawn whether any list has been drawn by this socket.
 	queued      []string
 	queuedDrawn bool
+	// running is the calls still running drawn last (running_calls.go), and
+	// runningDrawn whether any list has been drawn by this socket.
+	running      []cctranscript.Event
+	runningDrawn bool
 }
 
 const maxDrawnCalls = 2048
@@ -839,6 +868,7 @@ func (t *MirrorTranscript) Reset() {
 	t.usage, t.fresh, t.agentCtx = nil, false, nil
 	t.ledger, t.costs = cctranscript.ToolContext{}, nil
 	t.queued, t.queuedDrawn = nil, false
+	t.running, t.runningDrawn = nil, false
 	t.routedSeen = nil
 }
 
@@ -1064,7 +1094,7 @@ func (t *MirrorTranscript) TakeContext() *ContextView {
 		return contextView(c.Tokens, c.Limit, c.Model, AgentContextTitle)
 	case t.usage != nil:
 		t.fresh = false
-		return contextView(t.usage.Tokens, 0, "", ClaudeContextTitle)
+		return contextView(t.usage.Tokens, 0, t.usage.Model, ClaudeContextTitle)
 	}
 	return nil
 }
@@ -1533,6 +1563,8 @@ func noticeRow(ev cctranscript.Event) g.Node {
 		icon, label = "▸", "output"
 	case cctranscript.NoticeOpenCode:
 		icon, label = "◇", "opencode"
+	case cctranscript.NoticeCodex:
+		icon, label = "◇", "Codex"
 	}
 	// The status as the harness wrote it, drawn the tool rows' way: a known
 	// good one ✓, a known bad one ✗, anything else by name.
@@ -1575,6 +1607,7 @@ func noticeRow(ev cctranscript.Event) g.Node {
 func mirrorViewScript() g.Node {
 	return Script(g.Raw(`
 (function () {
+` + pageLeaveJS + `
   var log = document.getElementById('mv-log');
   if (!log) return;
 ` + liveRetryJS + `
@@ -1620,6 +1653,11 @@ func mirrorViewScript() g.Node {
     q.hidden = true;
     q.innerHTML = '';
     q.setAttribute('data-cc-queued', '0');
+  }
+  // clearRunning: the same, for the calls still running (running_calls.go).
+  function clearRunning() {
+    var r = document.getElementById('` + runningID + `');
+    if (r) { r.hidden = true; r.innerHTML = ''; r.setAttribute('data-running', '0'); }
   }
   var gen = '', offset = 0, retry = 0, closed = false, sock = null;
   // Liveness (live.go): when the socket last heard anything, whether it has
@@ -1704,7 +1742,7 @@ func mirrorViewScript() g.Node {
   function discard() {
     settled();
     clearLog();
-    clearQueued();
+    clearQueued(); clearRunning();
     window.muMirrorIndex = null;
     setContext(null);
     document.dispatchEvent(new CustomEvent('muster:chat-index'));
@@ -1843,6 +1881,10 @@ func mirrorViewScript() g.Node {
     // pending bubble goes in this same task, so the two are never on screen
     // together (composer_pending.go).
     if (window.musterPendingSends) window.musterPendingSends.reconcile();
+    // An inline ask card's box drawn by this batch: its mic is shown by the
+    // dictation script (dictate.go DictateRevealEvent), which also lets go of
+    // a recording whose card a reset or a redraw took away.
+    try { log.dispatchEvent(new Event('` + DictateRevealEvent + `', { bubbles: true })); } catch (e) {}
     if (m.gen) gen = m.gen;
     if (typeof m.offset === 'number') offset = m.offset;
     working.hidden = !m.busy;
@@ -1928,7 +1970,7 @@ func mirrorViewScript() g.Node {
     var url = (location.protocol === 'https:' ? 'wss:' : 'ws:') + '//' + location.host + base +
       (gen ? '&gen=' + encodeURIComponent(gen) + '&offset=' + offset : '') + (tp ? '&tp=' + encodeURIComponent(tp) : '');
     statusEl.textContent = 'Connecting…';
-    var s = sock = new WebSocket(url);
+    var s = sock = pageClose(new WebSocket(url));
     madeAt = lastAt = Date.now(); beat = false;
     if (opening) opening.mark('socket_created');
     var first = true;
@@ -1969,7 +2011,7 @@ func mirrorViewScript() g.Node {
         });
       }
       else if (m.type === 'error') {
-        clearQueued();
+        clearQueued(); clearRunning();
         endReason = m.reason || 'error';
         if (provisional) discard(); showError(m.message || 'The view ended.', m.detail || ''); caughtUp();
       }
@@ -2052,13 +2094,16 @@ func mirrorViewScript() g.Node {
   // it costs only freshness: the stored snapshot is the last one saved, whole
   // at its own offset, and a later open resumes from there.
   var leaving = false;
-  window.addEventListener('pagehide', function (e) { closed = true; clearTimeout(retryTimer); leaving = !!e.persisted; if (!e.persisted) save(); if (sock) sock.close(); });
+  pageOn(window, 'pagehide', function (e) { closed = true; clearTimeout(retryTimer); leaving = !!e.persisted; if (!e.persisted) save(); if (sock) sock.close(); });
   // Back and Forward (restore.go): the pagehide above closed the socket; a
   // restore opens it again, resuming from the offset the page already drew,
   // so nothing is painted twice. Caught up is the socket's first answer.
   var restoring = null;
   function caughtUp() { if (restoring) { var r = restoring; restoring = null; r(); } }
-  ` + restoreJoinJS(`{
+  var restorePart = {
+    // Only while this view is on screen: a view left in place
+    // (nav_inplace.go) must never be woken or shown again.
+    alive: function () { return log.isConnected; },
     show: function (why) {
       closed = false; leaving = false; retry = 0;
       return new Promise(function (resolve) {
@@ -2067,11 +2112,14 @@ func mirrorViewScript() g.Node {
       });
     },
     wake: wake
-  }`) + `
+  };
+  ` + restoreJoinJS("restorePart") + `
+  // ...and leaves the window's list with its page.
+  pageLeave(function () { var a = window.` + RestoreParticipantsVar + ` || [], k = a.indexOf(restorePart); if (k >= 0) a.splice(k, 1); });
   // Leaving fires visibilitychange BEFORE pagehide, so the hidden save waits
   // a quarter second and is skipped once pagehide has said the page may be kept:
   // a tab that was only switched away gets no pagehide and saves then.
-  document.addEventListener('visibilitychange', function () {
+  pageOn(document, 'visibilitychange', function () {
     if (document.hidden) setTimeout(function () { if (!leaving) save(); }, 250);
   });
   // Open: read this window's snapshot, if there is one this user may see,
@@ -2095,8 +2143,8 @@ func mirrorViewScript() g.Node {
           if (n && n.loadEventStart > 0) o.markAt('load', n.loadEventStart);
         } catch (e) {}
       };
-      if (document.readyState === 'complete') nav(); else window.addEventListener('load', nav);
-      document.addEventListener('DOMContentLoaded', nav);
+      if (document.readyState === 'complete') nav(); else pageOn(window, 'load', nav);
+      pageOn(document, 'DOMContentLoaded', nav);
     }
     snap = window.musterSnap && window.musterSnap.enabled ? window.musterSnap : null;
     snapRef = snap ? snap.refOf(log.getAttribute('data-ws')) : null;
@@ -2134,7 +2182,7 @@ func mirrorViewScript() g.Node {
     queued.splice(0).forEach(function (fn) { fn(); });
   }
   start();
-  if (parsed) whenParsed(); else document.addEventListener('DOMContentLoaded', whenParsed);
+  if (parsed) whenParsed(); else pageOn(document, 'DOMContentLoaded', whenParsed);
 
 })();
 `))

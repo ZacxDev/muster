@@ -23,6 +23,8 @@ import (
 	"github.com/ZacxDev/muster/internal/chiefusage"
 	"github.com/ZacxDev/muster/internal/connectors"
 	"github.com/ZacxDev/muster/internal/githubapp"
+	"github.com/ZacxDev/muster/internal/lander"
+	"github.com/ZacxDev/muster/internal/managed"
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/morning"
 	"github.com/ZacxDev/muster/internal/push"
@@ -280,12 +282,16 @@ func normaliseBannerLine(s string) string {
 // rather than papered over: see bannerExempt, which now has to NAME each
 // exclusion instead of gesturing at a parenthesised handful in prose.
 var bannerLedger = []string{
+	// The Lander: `lander: ON for <repo>, …`, or OFF.
+	envLander,
 	envDatabase,
 	// The chief's automatic primary rollover: `chief primary rollover: ON
 	// (…=<tokens>) — …`, INERT without a gateway or the usage store, or OFF (0).
 	envChiefPrimaryRolloverTokens,
 	// The outcome watchdog: `agent watchdog: ON — …` with all three, or OFF.
 	envAgentStuckNoReply, envAgentStuckSilent, envAgentWatchdogInterval,
+	// Sleeping agents: `agent sleep: ON — …` or OFF.
+	envAgentSleepAfter,
 	// The officer runtime: `officers: ON — n declared …` or `officers: OFF`.
 	envOfficers,
 	// The officer auto-restart: `officers: auto-restart ON — …` or OFF, both
@@ -298,6 +304,12 @@ var bannerLedger = []string{
 	// deploy mode <mode> …)` or `usage ping: OFF (<why>)`
 	// (TestTheBannerAndRegistrySayWhetherTheUsagePingRuns).
 	envUsagePing,
+	// The update check: `update check: ON — … to <host> …` or `update check:
+	// OFF (<why>)` (TestTheBannerAndRegistrySayWhetherTheUpdateCheckRuns).
+	envUpdateCheck,
+	// Opt-in error reports (errorreport.go): the `error reports:` line, ON
+	// naming the intake's host or OFF naming why.
+	envErrorReportURL,
 	// The Agents list's Idle section: one line in both directions (ON with the
 	// threshold / OFF).
 	envAgentsIdleAfter,
@@ -471,6 +483,9 @@ var bannerLedger = []string{
 	// 30 s and, where the chief's nudges classify, the same classifier runs on
 	// it — so the log must say which state this is.
 	envSessionState,
+	// MANAGED SESSIONS ARE LEDGERED: ON, muster types a saved prompt into the
+	// sessions their owners chose — so the log must say which state this is.
+	envManagedSessions,
 	// THE FLEET DIGEST IS LEDGERED: ON, the chief panel draws a card over
 	// every one of the owner's sessions and fleet_list reads their stops and
 	// pull requests (the GitHub App) — so the log must say which state this is.
@@ -479,9 +494,10 @@ var bannerLedger = []string{
 	// owner's hosts to read a session's arc from the store that host routes it
 	// to — so the log must say which state this is.
 	envFleetCairn,
-	// THE MORNING REPORT IS LEDGERED: ON, every person gets a push each
-	// morning built from their sessions, tasks and questions — so the log must
-	// say which state this is, and at what time.
+	// THE MORNING REPORT IS LEDGERED: ON, every person gets a report each
+	// morning built from their sessions, tasks and questions (pushed only with
+	// MUSTER_MORNING_REPORT_PUSH=1) — so the log must say which state this is,
+	// and at what time.
 	envMorningReport,
 	// THE DIAL GUARD IS LEDGERED: ON, postgres connectors refuse non-public
 	// databases; OFF, they reach whatever address they name — so the log must
@@ -520,12 +536,18 @@ var bannerLedger = []string{
 var bannerExempt = map[string]string{
 	envOIDCClientSecretFile: "a _FILE twin (secretfiles.go): it only says where its variable's value is read from, and the value it " +
 		"yields is announced on that variable's own line (the single sign-on line, ON or OFF); an unreadable file refuses boot",
+	envErrorReportToken: "a credential: never printed; the `error reports: ON` line it completes names the intake's host only " +
+		"(envErrorReportURL is ledgered)",
 	envUsagePingURL: "the collector's host is printed on the `usage ping: ON` line, whichever URL is in force (the default's " +
 		"or this one's); off, nothing is sent, so where it would go is not the state — and a malformed URL refuses boot",
+	envUpdateCheckURL: "the host asked is printed on the `update check: ON` line, whichever URL is in force (GitHub's or this " +
+		"one's); off, nothing is asked, so where it would go is not the state — and a malformed URL refuses boot",
 	envUsagePingDeploy: "set by deploy/docker-compose.yml, never by an operator: its value is printed on the `usage ping: ON` " +
 		"line as the deploy mode; off, it is not sent",
 	envMorningReportTZ: "printed with its value on the `morning report: ON` line; off, the report does not run, and a bad value " +
 		"refuses boot either way",
+	envMorningReportPush: "printed on the `morning report: ON` line, which says whether the report is pushed or NOT PUSHED; off, " +
+		"the report does not run, so it pushes nothing whatever this says",
 	envDatabaseFile: "a _FILE twin (secretfiles.go): it only says where its variable's value is read from, and the value it yields is " +
 		"announced on that variable's own line (set, or unset), so a second line would say the same thing twice; an unreadable " +
 		"file refuses boot",
@@ -567,8 +589,16 @@ var bannerExempt = map[string]string{
 		"poller's ON line; refused at boot without " + envCCUsagePushURL + ", which is refused with the poller off",
 	envCCUsagePollInterval: "printed with its value on the `claude account usage: ON` line; refused at boot with the poller off, " +
 		"whose OFF line names " + envCCUsagePoll,
+	envLanderAppKey:     "a secret; a Lander without it refuses the boot, and its line names " + envLander,
+	envLanderReviewKey:  "a secret; a Lander without it refuses the boot, and its line names " + envLander,
 	envPagesUploadBytes: "printed with its value on the `shareable pages: ON` line; it means nothing with pages off, whose OFF line names " + envPages,
-	envAskLogTextTTL:    "printed with its value on the `ask log: ON` line; it means nothing with the log off, whose OFF line names " + envAskLog,
+	envPagesAssetMaxBytes: "printed with its value (the cap in force) on the `shareable pages: ON` line; it means nothing with pages off, " +
+		"whose OFF line names " + envPages,
+	envPagesAssetsMaxBytes: "printed with its value (the cap in force) on the `shareable pages: ON` line; it means nothing with pages off, " +
+		"whose OFF line names " + envPages,
+	envPagesAssetsMaxCount: "printed with its value (the cap in force) on the `shareable pages: ON` line; it means nothing with pages off, " +
+		"whose OFF line names " + envPages,
+	envAskLogTextTTL: "printed with its value on the `ask log: ON` line; it means nothing with the log off, whose OFF line names " + envAskLog,
 	envAskLogClassify: "printed on the `ask log: ON` line in both its states (ON / off, naming itself); it means nothing with the " +
 		"log off, whose OFF line names " + envAskLog,
 	envChiefRuntime: "set, the compose driver logs `chief runtime: COMPOSE (MUSTER_CHIEF_RUNTIME=compose) — …` at boot " +
@@ -589,6 +619,11 @@ var bannerExempt = map[string]string{
 		"chats may reach their models through the LLM proxy …` at boot, naming the caps (boot is refused without the key or a " +
 		"database, so that is the one ON line); unset, every request carrying X-Muster-Chief-Session is refused 400 and " +
 		"nothing else changes, nothing new to announce; the Features page lists it under Chief session runtimes",
+	envCodexContainers: "set to 1, api.EnableCodexContainers logs `codex containers: ON, …`; anything but 1 with a setting of its own is refused at boot",
+	envCodexOpenAIKey:  "a secret, never printed; named on the `codex containers: ON` line, and refused at boot without MUSTER_CODEX_CONTAINERS=1",
+	envCodexDailyUSD:   "printed with its value on the `codex containers: ON` line; refused at boot without MUSTER_CODEX_CONTAINERS=1",
+	envCodexChatUSD: "printed on the `codex containers: ON` line in both its states (its value, or `no limit on one chat`); refused at boot " +
+		"without MUSTER_CODEX_CONTAINERS=1",
 	envChiefSessionsKey: "a secret, never printed; named on the `chief sessions:` ON line, and refused at boot without " +
 		"MUSTER_CHIEF_SESSIONS_OPENROUTER=1 or when it equals MUSTER_AGENT_OPENROUTER_KEY",
 	envChiefSessionsDailyUSD: "printed with its value on the `chief sessions:` ON line; refused at boot without " +
@@ -638,6 +673,7 @@ var bannerExempt = map[string]string{
 	envAgentCCAccounts:    "printed on the claude-code arm of the `agent kinds:` line (names only); same reason as " + envAgentCCImage,
 	envAgentCCTokenPrefix: "a PREFIX naming subscription credentials: the banner names the prefix and never a value (TestTheKindsBannerLineNamesAccountsNeverTokens)",
 	envAgentCCStorage:     "an optional size for the claude-code volume; refused at boot without the kind, defaulted with it (agentspec.DefaultClaudeCodeStorage)",
+	envAgentCCEphemeral:   "an optional ephemeral-storage budget for claude-code containers; refused at boot without the kind or unparseable, defaulted with it (defaultAgentCCEphemeral)",
 	envAgentCCCooldown: "an optional limit of the claude-code account pool; refused at boot without the kind, defaulted " +
 		"with it (ccpool.DefaultCooldown, config.ccPoolLimits), so there is no OFF state to announce",
 	envAgentCCMaxJobs: "an optional, opt-in limit of the claude-code account pool (unset is no cap, config.ccPoolLimits); " +
@@ -948,7 +984,9 @@ func bannerBothDirections(t *testing.T) (onOut, offOut string) {
 		OfficerAutoRestart: officers.AutoRestart{After: 7 * time.Minute, MaxPerDay: 3},
 		// The usage ping: on here (with the pool below); undecided, so off,
 		// in the OFF render.
-		UsagePing: usageping.Decision{On: true},
+		UsagePing: usageping.Decision{On: true}, UpdateCheck: usageping.Decision{On: true},
+		// Opt-in error reports: on here (with the pool below); unset, off.
+		ErrorReportURL: "https://intake.example.test/api/error-reports", ErrorReportToken: "mst_banner-test",
 
 		AgentProvisioner: provisionerNoop,
 		AgentImageRepo:   "registry.example.test/muster/agent-runtime",
@@ -1024,6 +1062,8 @@ func bannerBothDirections(t *testing.T) (onOut, offOut string) {
 		ChiefSessionRuntimes: []string{"claude-code"},
 		// The chief's stall nudges: the banner branches on ext.ChiefNudge (below).
 		ChiefNudges:          true,
+		Lander:               &api.LanderConfig{Config: lander.Config{Repo: "acme/widgets", Base: "main", AppID: 1, Mode: lander.ModeShadow}},
+		ManagedSessions:      true,
 		ChiefNudgeIdle:       15 * time.Minute,
 		ChiefNudgeHourlyCap:  4,
 		ChiefNudgeLiveOwners: map[int64]bool{1: true},
@@ -1103,6 +1143,7 @@ func bannerBothDirections(t *testing.T) (onOut, offOut string) {
 		TaskRouting:     &api.TaskRouting{DispatchOwners: map[int64]bool{1: true}},
 		SessionRuntimes: []string{"claude-code"},
 		ChiefNudge:      &api.ChiefNudges{Idle: 15 * time.Minute, HourlyCap: 4, Live: map[int64]bool{1: true}},
+		Managed:         managed.NewPG(nil),
 
 		// The automatic primary rollover: ON is a threshold and the usage store.
 		ChiefPrimaryRolloverTokens: on.ChiefPrimaryRolloverTokens,

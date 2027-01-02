@@ -35,6 +35,7 @@ type pushTagFamily struct {
 var pushTagFamilies = map[string]pushTagFamily{
 	// --- withdrawn when their thing stops waiting -------------------------------
 	"attention-*":            {Cleared: "an Attention item (an ask, a waiting session) leaving the queue: attentionClear, from askSettled and the session-state pass"},
+	"droppedPushTag":         {Cleared: "the last of the dropped messages it was about answered, dismissed or dealt with: clearDroppedPush, from askSettled"},
 	"plugin-draft-*":         {Cleared: "a reply draft decided or expired: clearDraftNote, and the draft decision's own withdrawal"},
 	"plugin-outreach-*":      {Cleared: "an outreach batch decided: outreach_batch.go's withdrawal"},
 	"task-*-done":            {Cleared: "a task leaving review: push_task.go's resolved push"},
@@ -64,7 +65,6 @@ var pushTagFamilies = map[string]pushTagFamily{
 	"page-*-shared":                 {Informational: "an agent made one of the owner's pages public"},
 	"page-*-updated":                {Informational: "an agent published a new version of a page"},
 	"proposalEventID()":             {Informational: "a new session started in place of one that ended (succession)"},
-	"route-*":                       {Informational: "the chief routed a message or a task to a session"},
 	"task-*-comment":                {Informational: "a machine commented on a task"},
 	"tasks-comments":                {Informational: "several machine comments, coalesced"},
 	"tasks-new":                     {Informational: "a machine created tasks"},

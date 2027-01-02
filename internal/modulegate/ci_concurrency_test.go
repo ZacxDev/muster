@@ -95,6 +95,8 @@ func TestCIConcurrencyGroupsPerEvent(t *testing.T) {
 		{"push to main", "push", "refs/heads/main", "ci-main", false},
 		{"re-run of a main run", "push", "refs/heads/main", "ci-4242", false},
 		{"tag push", "push", "refs/tags/v1.2.3", "ci-4242", false},
+		// A Lander batch's run is never cancelled by, or replaces, another.
+		{"Lander batch", "push", "refs/heads/lander-batch/7", "ci-4242", false},
 	} {
 		attempt := "1"
 		if c.name == "re-run of a main run" {

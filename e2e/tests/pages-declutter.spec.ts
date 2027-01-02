@@ -25,7 +25,8 @@ import { clumsyCounts, pageWords, setupJargon } from '../lib/plainwords';
 //     revoke one only with a live one, its versions newest first, and a tap
 //     on one opens it;
 //   - a long title wraps whole words and never overflows;
-//   - the owner's view's header: "Pages ›" goes to the list, the title opens
+//   - the owner's view's header: "Pages ›" opens the page switcher,
+//     whose "All pages" goes to the list, the title opens
 //     a popover with the whole title, the page's id and Copy ID, Share
 //     copies the page's link (or hands it to the share sheet), and a title
 //     far wider than a phone keeps the header one row inside the screen;
@@ -386,8 +387,8 @@ for (const [size, viewport] of sizes) {
 }
 
 // THE OWNER'S HEADER (internal/pages render.go Shell; docs/pages.md "The
-// owner's view"): "Pages ›" in the brand name's place, a link to the Pages
-// screen; the title a button whose popover holds the whole title wrapped,
+// owner's view"): "Pages ›" in the brand name's place, one button that opens
+// the page switcher, whose "All pages" goes to the Pages screen; the title a button whose popover holds the whole title wrapped,
 // "Page #<id> · v<n> · updated <when>" and Copy ID; Share at the header's
 // end. At 390px a title far wider than the phone stays one row, cut short,
 // with nothing past the screen's edge.
@@ -410,17 +411,19 @@ for (const [size, viewport] of sizes) {
       await signIn(page, origin);
       await page.goto(`/pages/${seeded.long}/view`);
       const header = page.locator('header[data-page-brand]');
-      const crumb = header.locator('a[data-page-crumb]');
+      const crumb = header.locator('button[data-page-crumb]');
       await expect(crumb).toHaveText('Pages');
-      await expect(crumb).toHaveAttribute('href', '/pages');
+      await expect(header.locator('a[data-page-crumb]')).toHaveCount(0);
       await expect(header.locator('[data-brand-name]'), 'the brand name is drawn beside the crumbs').toHaveCount(0);
       await expect(header.getByRole('button', { name: `Share “${FIXTURE[0]}”` })).toBeVisible();
+      await expect(header.locator('[data-page-share]'), 'Share is its icon alone').toHaveText('');
+      await expect(header.locator('[data-page-share]')).toHaveAttribute('title', "Share. Posted in a chat, the link shows the page's title on a plain card.");
       await shot(page, `${size}-05-owner-header`);
 
       // 1. One row; the title cut short but there; nothing past the edge.
       const fit = await header.evaluate((h) => {
         const t = h.querySelector('[data-page-title]') as HTMLElement;
-        const items = Array.from(h.querySelectorAll('img, .cr, .sep, [data-page-title], .sess, .chip, form>button')).map((e) => e.getBoundingClientRect());
+        const items = Array.from(h.querySelectorAll('.mn, img, .cr, .sep, [data-page-title], .sess, .chip, form>button')).map((e) => e.getBoundingClientRect());
         return {
           doc: document.documentElement.scrollWidth - window.innerWidth,
           past: items.filter((r) => r.width > 0 && (r.left < 0 || r.right > window.innerWidth + 0.5)).length,
@@ -483,8 +486,11 @@ for (const [size, viewport] of sizes) {
       await expect(about).toBeHidden();
       await expect(title).toHaveAttribute('aria-expanded', 'false');
 
-      // 4. Pages › goes to the Pages screen.
-      await Promise.all([page.waitForURL(`${origin}/pages`), press(viewport, crumb)]);
+      // 4. Pages › opens the switcher; its All pages goes to the Pages screen.
+      await press(viewport, crumb);
+      const all = page.locator('#page-switcher').getByRole('link', { name: 'All pages' });
+      expect((await all.boundingBox())!.height, 'All pages is at least 44px').toBeGreaterThanOrEqual(44);
+      await Promise.all([page.waitForURL(`${origin}/pages`), press(viewport, all)]);
       await expect(page.locator(`li[data-page-id="${seeded.long}"]`)).toBeVisible();
     } finally {
       await ctx.close();

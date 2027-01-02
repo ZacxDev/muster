@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/ZacxDev/muster/internal/itemorigin"
 	"github.com/ZacxDev/muster/internal/officers"
@@ -18,6 +19,7 @@ import (
 	"github.com/ZacxDev/muster/internal/textscreen"
 	"github.com/ZacxDev/muster/internal/ui"
 	"github.com/ZacxDev/muster/internal/users"
+	g "maragu.dev/gomponents"
 )
 
 // ---------------------------------------------------------------------------
@@ -162,6 +164,15 @@ const officerTimelineID = "officer-timeline"
 type timelineEntry struct {
 	at   time.Time
 	html string
+	// item is the item whose run the entry is drawn under (officer_activity_runs.go):
+	// its own, or the one a post was sent for; 0 for an entry that is its own
+	// run. trigger is what that item records about what created it, as far as
+	// the entry knows it (the run's heading reads the item's own record).
+	item    int64
+	trigger builtin.ItemTrigger
+	// kind and ownTrigger are an own run's class and words (a chief's act, an
+	// instructions change, a post for no item).
+	kind, ownTrigger string
 }
 
 // sentByOfficerReader is the plugins store's paged read of an officer's sent
@@ -188,6 +199,7 @@ type feedPage struct {
 // last looked (nil: never), for the "new" mark.
 func (s *Server) officerFeed(ctx context.Context, sc officerScope, v declaredOfficerView, q feedQuery, seen *time.Time) (feedPage, error) {
 	before := q.before
+	now := s.officerNow()
 	if before.IsZero() {
 		// The first page has no upper bound: not "now", whose clock a row's
 		// time need not share (a charter edit is stamped by the database).
@@ -215,11 +227,20 @@ func (s *Server) officerFeed(ctx context.Context, sc officerScope, v declaredOff
 			return feedPage{}, err
 		}
 		for _, d := range drafts {
+			// the item's anchor (what an ask's item chip links to) is on
+			// its newest sent draft's entry — the first drawn, newest first
+			anchored := d.OfficerItemID != nil && !sentItems[*d.OfficerItemID]
 			if d.OfficerItemID != nil {
 				sentItems[*d.OfficerItemID] = true
 			}
 			at := sentAt(d)
-			entries = append(entries, timelineEntry{at, sentEntryHTML(d, isNew(at), showSessionHTML(showSession(d.Origin, d.AgentName), d.Origin.SessionID > 0))})
+			e := timelineEntry{at: at, html: sentEntryHTMLAnchored(d, isNew(at), showSessionHTML(showSession(d.Origin, d.AgentName), d.Origin.SessionID > 0), anchored, now)}
+			if d.OfficerItemID != nil {
+				e.item = *d.OfficerItemID
+			} else {
+				e.kind, e.ownTrigger = "sent", triggerPostedAlone
+			}
+			entries = append(entries, e)
 		}
 	}
 	// Its work: every item for All; for an outcome chip, the items the
@@ -233,23 +254,24 @@ func (s *Server) officerFeed(ctx context.Context, sc officerScope, v declaredOff
 			return feedPage{}, err
 		}
 		for _, it := range items {
+			trig := builtin.ItemTrigger{ID: it.ID, Kind: it.Kind, SubjectKey: it.SubjectKey, Origin: it.Origin, Schedule: it.Schedule, Holder: it.ClaimedBy}
 			switch it.Event {
 			case builtin.EventFinished:
 				if sentItems[it.ID] {
 					continue
 				}
-				entries = append(entries, timelineEntry{it.At, itemEntryHTML(it, isNew(it.At))})
+				entries = append(entries, timelineEntry{at: it.At, html: itemEntryHTML(it, isNew(it.At), now), item: it.ID, trigger: trig})
 			case builtin.EventWorking:
 				link := ""
 				if it.ClaimedBy != "" {
 					link = showSessionHTML(showSession(itemorigin.Origin{}, it.ClaimedBy), false)
 				}
-				entries = append(entries, timelineEntry{it.At, workingEntryHTML(it, link)})
+				entries = append(entries, timelineEntry{at: it.At, html: workingEntryHTML(it, link, now), item: it.ID, trigger: trig})
 			}
 		}
 	}
 	if q.wantsAll() {
-		entries = append(entries, s.chiefActionEntriesBefore(ctx, sc, v.ID, before, n, isNew)...)
+		entries = append(entries, s.chiefActionEntriesBefore(ctx, sc, v.ID, before, n, isNew, now)...)
 	}
 	if q.wantsAll() {
 		edits, err := s.officerStore.CharterEditsOf(ctx, sc.Owner, v.ID, before, n)
@@ -257,7 +279,7 @@ func (s *Server) officerFeed(ctx context.Context, sc officerScope, v declaredOff
 			return feedPage{}, err
 		}
 		for _, e := range edits {
-			entries = append(entries, timelineEntry{e.At, charterEditEntryHTML(e)})
+			entries = append(entries, timelineEntry{at: e.At, html: charterEditEntryHTML(e, now), kind: "instructions", ownTrigger: triggerInstructions})
 		}
 	}
 	return cutFeedPage(entries, feedPageSize), nil
@@ -318,7 +340,7 @@ func (s *Server) officerSentDrafts(ctx context.Context, sc officerScope, id stri
 
 // chiefActionEntriesBefore is the chief's acts on officer id before before
 // (at most limit) as feed entries; none for a team's officer.
-func (s *Server) chiefActionEntriesBefore(ctx context.Context, sc officerScope, id string, before time.Time, limit int, isNew func(time.Time) bool) []timelineEntry {
+func (s *Server) chiefActionEntriesBefore(ctx context.Context, sc officerScope, id string, before time.Time, limit int, isNew func(time.Time) bool, now time.Time) []timelineEntry {
 	if sc.Team {
 		return nil
 	}
@@ -344,7 +366,7 @@ func (s *Server) chiefActionEntriesBefore(ctx context.Context, sc officerScope, 
 	}
 	out := make([]timelineEntry, 0, len(rows))
 	for _, e := range rows {
-		out = append(out, timelineEntry{e.At, chiefActionEntryHTML(e, isNew(e.At))})
+		out = append(out, timelineEntry{at: e.At, html: chiefActionEntryHTML(e, isNew(e.At), now), kind: "chief", ownTrigger: triggerChief})
 	}
 	return out
 }
@@ -379,10 +401,10 @@ func (s *Server) timelineHTML(ctx context.Context, sc officerScope, v declaredOf
 		b.WriteString(`<p class="text-sm text-fg2" id="officer-timeline-empty">` + esc(words) + `</p></section>`)
 		return b.String()
 	}
-	b.WriteString(`<ol class="` + ui.OfficerCardGridClass + `" data-timeline>`)
-	for _, e := range page.entries {
-		b.WriteString(e.html)
-	}
+	// By run: each under what woke it (officer_activity_runs.go).
+	b.WriteString(`<ol class="` + ui.OfficerFeedRunsClass + `" data-timeline>`)
+	// A run opens as a chat for whoever may chat with it (officer_run_chat.go).
+	b.WriteString(s.feedRunsHTML(ctx, sc, v.ID, page.entries, s.officerNow(), s.officerChatAvailable(sc, v) && s.officerRT != nil))
 	if !page.next.IsZero() {
 		more := feedQuery{kind: q.kind, before: page.next}.href(sc, v.ID)
 		b.WriteString(`<li class="` + ui.OfficerFeedMoreClass + `" data-feed-more><a href="` + esc(more) + `" hx-get="` + esc(more) +
@@ -452,12 +474,16 @@ const newMark = `<span class="rounded-full bg-accent px-1.5 text-[11px] font-sem
 // ids behind an ⓘ) as a sheet (ui.OfficerCardSheetHTML).
 type activityCard struct {
 	// id is the entry's id in the page ("draft-12"); attrs the <li>'s data
-	// attributes.
-	id, attrs string
+	// attributes; anchor the <li>'s own id ("item-740": what an ask's item
+	// chip links to, officerItemHref), "" for none.
+	id, attrs, anchor string
 	// kind is its badge's words; title its line; at when; fresh its "new".
 	kind, title string
 	at          time.Time
 	fresh       bool
+	// now is the clock the card's time is said against ("2 h ago"); its
+	// exact time is the <time>'s title and the detail's line.
+	now time.Time
 	// summary is the card's first lines (plain text, "" for none) and hint
 	// its one line (plain text, "" for none: drawn instead of summary); lead
 	// the sheet's body above its time, detail below it (HTML, escaped by the
@@ -475,10 +501,14 @@ func activityCardHTML(c activityCard) string {
 		n = newMark
 	}
 	var b strings.Builder
-	b.WriteString(`<li class="min-w-0" ` + c.attrs + `>`)
+	anchor := ""
+	if c.anchor != "" {
+		anchor = ` id="` + esc(c.anchor) + `"`
+	}
+	b.WriteString(`<li class="min-w-0"` + anchor + ` ` + c.attrs + `>`)
 	b.WriteString(`<button type="button" popovertarget="` + sheetID + `" aria-haspopup="dialog" class="` + ui.OfficerCardClass + `" data-timeline-card>` +
 		`<span class="flex flex-wrap items-center gap-2"><span class="` + ui.OfficerKindBadgeClass + `" data-timeline-kind-label>` + esc(c.kind) + `</span>` +
-		`<time class="min-w-0 flex-1 text-xs text-fg2" datetime="` + c.at.UTC().Format(time.RFC3339) + `">` + esc(fmtTime(c.at)) + `</time>` + n + `</span>` +
+		`<span class="min-w-0 flex-1 text-xs text-fg2" data-timeline-when>` + ui.RelativeWhenHTML("", c.at, c.now) + `</span>` + n + `</span>` +
 		`<span class="break-words text-sm font-semibold text-fg" data-timeline-title>` + esc(c.title) + `</span>`)
 	switch {
 	case c.hint != "":
@@ -496,19 +526,39 @@ func activityCardHTML(c activityCard) string {
 // sentEntryHTML is a sent draft's entry: what it did and where, the text it
 // sent, a link to the post where muster can build one, the session it was
 // filed from (link: showSessionHTML), and its ids behind an ⓘ.
-func sentEntryHTML(d plugins.Draft, fresh bool, link string) string {
+func sentEntryHTML(d plugins.Draft, fresh bool, link string, now time.Time) string {
+	return sentEntryHTMLAnchored(d, fresh, link, false, now)
+}
+
+// sentEntryHTMLAnchored is sentEntryHTML, with — anchored — the anchor of the
+// item the draft finished (officerItemAnchor): the item is drawn as its draft
+// (officerFeed), so its link lands here.
+func sentEntryHTMLAnchored(d plugins.Draft, fresh bool, link string, anchored bool, now time.Time) string {
 	esc := html.EscapeString
 	id := "draft-" + strconv.FormatInt(d.ID, 10)
 	c := activityCard{id: id, attrs: `data-timeline-entry="sent" data-timeline-draft="` + strconv.FormatInt(d.ID, 10) + `"`, kind: "Posted",
-		title: sentWords(d), at: sentAt(d), fresh: fresh}
+		title: sentWords(d), at: sentAt(d), fresh: fresh, now: now}
+	if anchored && d.OfficerItemID != nil {
+		c.anchor = officerItemAnchor(*d.OfficerItemID)
+	}
 	if d.Status == plugins.DraftShadow {
 		// shadow mode: what it WOULD have sent, never sent (DraftShadow)
 		c.attrs = `data-timeline-entry="shadow" data-timeline-draft="` + strconv.FormatInt(d.ID, 10) + `"`
 		c.kind, c.title = "Would have posted", "Would have sent (shadow mode): "+sentWords(d)
 	}
+	var spelled string
 	if body := strings.TrimSpace(d.Body); body != "" {
-		c.summary = textscreen.VisibleEscape(body)
-		c.detail = `<p class="whitespace-pre-wrap break-words text-sm text-fg" data-timeline-body>` + esc(textscreen.VisibleEscape(body)) + `</p>`
+		st := sentTextHTML(body)
+		c.summary = st.plain
+		c.detail = `<p class="whitespace-pre-wrap break-words text-sm text-fg" data-timeline-body>` + st.html + `</p>`
+		if st.marked() {
+			// The card's face would draw the hidden character raw, or the
+			// look-alike word as the real one: it says so instead, and the
+			// detail marks each where it sits.
+			c.hint = st.hint()
+			c.detail = st.notesHTML(`<p class="text-sm font-medium text-fg" `, `</p>`) + c.detail
+			spelled = body
+		}
 	}
 	if u := postURL(d.VenueText(), d.Target().Kind, d.ExternalRef); u != "" {
 		link = `<a href="` + esc(u) + `" target="_blank" rel="noopener noreferrer" class="text-sm text-fg underline underline-offset-2" data-timeline-post-link>See the post</a>` + link
@@ -522,19 +572,124 @@ func sentEntryHTML(d plugins.Draft, fresh bool, link string) string {
 		code += " · reference " + d.ExternalRef
 	}
 	c.sheet = ui.InfoSheet{ID: "timeline-" + id + "-info", Label: "Details of this post", Heading: "Details", Lead: "What muster records for it:", Code: code}
+	if spelled != "" {
+		c.sheet.Extra = g.Raw(sentSpelledHTML(spelled))
+	}
 	return activityCardHTML(c)
+}
+
+// A SENT POST IS A RECORD, NOT A DECISION. Its owner reads what went out as
+// it was written — "página", "¿Conoces", its blank lines — so its text is
+// drawn as written (sentTextHTML), never through textscreen.VisibleEscape:
+// that is the APPROVAL card's spelling, and on a record it wrote every accent
+// as "\u{e1}" and every line break as "\n". Approval and decision cards keep it.
+//
+// 🔴 What VisibleEscape guarded is still guarded, as marks instead of
+// spelling:
+//   - a HIDDEN character is never written raw: it is flagged where it sits.
+//     Which characters are hidden is the POSTING SCREEN's rule
+//     (textscreen.HiddenInPostAt, the one HiddenCharRefusalInPost refuses by),
+//     so an emoji sequence the screen accepted (👩🏽‍💻, ↔️) is not flagged;
+//   - a LOOK-ALIKE word ("Pаypal" with a Cyrillic а, a link with a non-ASCII
+//     letter, an overlay mark) is highlighted (stepUpLookalike, the step-up
+//     card's rule), while "página" and "café" are ordinary text;
+//   - either one puts a plain line on the post (sentHiddenNote,
+//     sentLookalikeNote) and the spelled-out form behind its ⓘ
+//     (sentSpelledHTML). Each is decided from what was DRAWN, so the line never
+//     claims a mark the text does not show.
+
+// sentHiddenNote is the line above a sent post's text that shows a hidden
+// character's flag.
+const sentHiddenNote = "This post contains hidden characters. Each is marked where it sits, and was part of what was sent. ⓘ shows the text spelled out."
+
+// sentLookalikeNote is the line above a sent post's text that shows a
+// highlighted look-alike word.
+const sentLookalikeNote = "Some words in this post use letters that only look like the usual ones. They are highlighted. ⓘ shows the text spelled out."
+
+// sentHiddenHint and sentLookalikeHint are a sent post's card line, in place
+// of its first lines, when its text shows a hidden character or a look-alike
+// word (hidden first).
+const (
+	sentHiddenHint    = "This post contains hidden characters. Open it to see where."
+	sentLookalikeHint = "Some words in this post use look-alike letters. Open it to see which."
+)
+
+// sentText is a sent post's text as drawn (sentTextHTML), and which marks the
+// drawing shows; plain is the text it drew, line breaks made "\n" and tabs
+// spaces (a card's first lines, which draw no marks: only when marked() is
+// false is it what the owner should see).
+type sentText struct {
+	html, plain       string
+	hidden, lookalike bool
+}
+
+// marked reports whether the drawing shows any mark.
+func (s sentText) marked() bool { return s.hidden || s.lookalike }
+
+// hint is the card's line for a marked text.
+func (s sentText) hint() string {
+	if s.hidden {
+		return sentHiddenHint
+	}
+	return sentLookalikeHint
+}
+
+// notesHTML is a marked text's note lines, each open + its data attribute +
+// ">" + its words + closer.
+func (s sentText) notesHTML(open, closer string) string {
+	out := ""
+	if s.hidden {
+		out += open + `data-sent-hidden-note>` + sentHiddenNote + closer
+	}
+	if s.lookalike {
+		out += open + `data-sent-lookalike-note>` + sentLookalikeNote + closer
+	}
+	return out
+}
+
+// sentTextHTML is a sent post's text as HTML, as written: line by line (a
+// "\r\n" or a lone "\r" is a line break, a tab a space), each line escaped
+// with its look-alike words highlighted and its hidden characters flagged
+// (stepUpMarkedHTMLBy under the posting screen's rule: sentSpace,
+// sentFlagHTML), its line breaks kept for a whitespace-pre-wrap box. Its
+// marks are read off the drawing itself.
+func sentTextHTML(body string) sentText {
+	plain := strings.ReplaceAll(strings.ReplaceAll(strings.ReplaceAll(body, "\r\n", "\n"), "\r", "\n"), "\t", " ")
+	lines := strings.Split(plain, "\n")
+	for i, l := range lines {
+		lines[i] = stepUpMarkedHTMLBy(l, sentSpace, sentFlagHTML)
+	}
+	h := strings.Join(lines, "\n")
+	return sentText{html: h, plain: plain, hidden: strings.Contains(h, "data-stepup-hidden="), lookalike: strings.Contains(h, "data-stepup-lookalike")}
+}
+
+// sentSpace reports whether r is a space a sent post's line splits into words
+// on: a space the posting screen does not refuse (a refused one stays in its
+// word, and is flagged there).
+func sentSpace(r rune) bool { return unicode.IsSpace(r) && !textscreen.HiddenInPostAt([]rune{r}, 0) }
+
+// sentFlagHTML is word w escaped, each character the posting screen refuses
+// (textscreen.HiddenInPostAt) drawn as its flag.
+func sentFlagHTML(w string) string { return ui.HiddenFlagHTMLBy(w, textscreen.HiddenInPostAt) }
+
+// sentSpelledHTML is the spelled-out form of a sent post's text for its ⓘ:
+// textscreen.VisibleEscape, every character that is not plain ASCII written
+// as its code, so a hidden one can be told from its neighbours.
+func sentSpelledHTML(body string) string {
+	return `<p class="text-sm text-fg2">The text spelled out, every character that is not a plain letter, digit or sign written as its code:</p>` +
+		`<code class="whitespace-pre-wrap break-all font-mono text-xs text-fg" data-sent-spelled>` + html.EscapeString(textscreen.VisibleEscape(body)) + `</code>`
 }
 
 // itemEntryHTML is a finished item's entry: its title (itemTitle) and how it
 // ended as a chip, at most one line of what it needs, proposes or did; its
 // detail the officer's report (itemReportHTML), where it came from, and the
 // summary behind Full report; its ids behind an ⓘ.
-func itemEntryHTML(it builtin.ActivityItem, fresh bool) string {
+func itemEntryHTML(it builtin.ActivityItem, fresh bool, now time.Time) string {
 	esc := html.EscapeString
 	id := strconv.FormatInt(it.ID, 10)
 	outcome, words := itemOutcomeChip(it)
-	c := activityCard{id: "item-" + id, attrs: `data-timeline-entry="item" data-timeline-item="` + id + `" data-timeline-kind="` + esc(it.Kind) +
-		`" data-timeline-outcome="` + outcome + `"`, kind: words, title: itemTitle(it), at: it.At, fresh: fresh, hint: itemHint(it)}
+	c := activityCard{id: "item-" + id, anchor: officerItemAnchor(it.ID), attrs: `data-timeline-entry="item" data-timeline-item="` + id + `" data-timeline-kind="` + esc(it.Kind) +
+		`" data-timeline-outcome="` + outcome + `"`, kind: words, title: itemTitle(it), at: it.At, fresh: fresh, hint: itemHint(it), now: now}
 	c.lead = itemReportHTML(it)
 	c.detail = fromScheduleHTML(it) + fullReportHTML(it)
 	c.sheet = itemSheet("timeline-item-"+id+"-info", it)
@@ -543,15 +698,15 @@ func itemEntryHTML(it builtin.ActivityItem, fresh bool) string {
 
 // workingEntryHTML is an item it is on now: picked up, or waiting on an
 // answer or a decision; link is its instance's session.
-func workingEntryHTML(it builtin.ActivityItem, link string) string {
+func workingEntryHTML(it builtin.ActivityItem, link string, now time.Time) string {
 	id := strconv.FormatInt(it.ID, 10)
 	outcome, words := itemOutcomeChip(it)
 	hint := ""
 	if it.Status == officers.StatusWaiting {
 		hint = "Waiting on an answer"
 	}
-	return activityCardHTML(activityCard{id: "working-" + id, attrs: `data-timeline-entry="working" data-timeline-item="` + id + `" data-timeline-kind="` + html.EscapeString(it.Kind) +
-		`" data-timeline-outcome="` + outcome + `"`, kind: words, title: itemTitle(it), hint: hint, at: it.At, detail: fromScheduleHTML(it), foot: link, sheet: itemSheet("timeline-working-"+id+"-info", it)})
+	return activityCardHTML(activityCard{id: "working-" + id, anchor: officerItemAnchor(it.ID), attrs: `data-timeline-entry="working" data-timeline-item="` + id + `" data-timeline-kind="` + html.EscapeString(it.Kind) +
+		`" data-timeline-outcome="` + outcome + `"`, kind: words, title: itemTitle(it), hint: hint, at: it.At, now: now, detail: fromScheduleHTML(it), foot: link, sheet: itemSheet("timeline-working-"+id+"-info", it)})
 }
 
 // itemOutcomeChip is THE outcome an item's row shows — its key (the row's
@@ -679,14 +834,14 @@ func fromScheduleHTML(it builtin.ActivityItem) string {
 }
 
 // charterEditEntryHTML is a change of its instructions.
-func charterEditEntryHTML(e builtin.CharterEdit) string {
+func charterEditEntryHTML(e builtin.CharterEdit, now time.Time) string {
 	title := "Its instructions changed: now version " + strconv.Itoa(e.Version)
 	if e.Version <= 1 {
 		title = "Its instructions were written"
 	}
 	v := strconv.Itoa(e.Version)
 	return activityCardHTML(activityCard{id: "charter-" + v, attrs: `data-timeline-entry="instructions" data-timeline-version="` + v + `"`, kind: "Instructions",
-		title: title, at: e.At, sheet: ui.InfoSheet{ID: "timeline-charter-" + v + "-info", Label: "Details of this entry", Heading: "Details",
+		title: title, at: e.At, now: now, sheet: ui.InfoSheet{ID: "timeline-charter-" + v + "-info", Label: "Details of this entry", Heading: "Details",
 			Lead: "What muster records for it:", Code: "charter_version " + v}})
 }
 

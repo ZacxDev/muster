@@ -88,6 +88,11 @@ type ChiefLLM struct {
 	// one no rule put on the route. On Compose the credential rule decides
 	// instead (ComposeChief.Credential).
 	Routed func(ctx context.Context, a agents.Agent) (bool, error)
+	// ClaudeToken: the chief has a Claude subscription token
+	// (MUSTER_CHIEF_CLAUDE_TOKEN). Compose turns the proxy on regardless, but
+	// such a chief runs on the subscription, not on Model (the "+ New chat"
+	// menu then names no model: chiefDefaultModel).
+	ClaudeToken bool
 }
 
 // chiefLLMRuntime is the chief's proxy and its settings; nil on the Server
@@ -97,6 +102,8 @@ type chiefLLMRuntime struct {
 	model  string
 	key    string
 	routed func(ctx context.Context, a agents.Agent) (bool, error)
+	// claudeToken is ChiefLLM.ClaudeToken.
+	claudeToken bool
 }
 
 // EnableChiefLLM puts the admin's chief on the LLM proxy. Call it after
@@ -121,7 +128,7 @@ func (s *Server) EnableChiefLLM(c ChiefLLM) error {
 	if err != nil {
 		return err
 	}
-	s.chiefLLM = &chiefLLMRuntime{px: px, model: model, key: strings.TrimSpace(c.Key), routed: c.Routed}
+	s.chiefLLM = &chiefLLMRuntime{px: px, model: model, key: strings.TrimSpace(c.Key), routed: c.Routed, claudeToken: c.ClaudeToken}
 	if s.chiefLLM.key == "" {
 		s.logger.Printf("chief llm: ON for the admin's chief (%s), but MUSTER_AGENT_OPENROUTER_KEY is empty: every request "+
 			"is refused until it is set", model)

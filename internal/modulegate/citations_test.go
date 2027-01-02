@@ -127,6 +127,8 @@ var unportedCitations = map[string][]string{
 	},
 	"internal/api/view.go": {"TestDetailRouteAndViewSeamAgreeOnEveryIdSpelling"},
 
+	"tests/mutprobe/main.go": {"TestGoFiles"}, // a field of `go list -json`, not a test
+
 	"internal/notes/notes.go": {
 		"TestPrivilegedAuthorSitesAreLedgered",
 		"TestReapCommentAuthorIsUnclaimable",

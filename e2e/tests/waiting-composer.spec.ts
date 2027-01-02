@@ -114,8 +114,8 @@ async function ask(question: string): Promise<number> {
 // navigation.
 async function answer(page: Page, id: number) {
   const other = await page.context().newPage();
-  await other.goto(origin + '/attention');
-  const recorded = other.waitForResponse((r) => new URL(r.url()).pathname === `/attention/asks/${id}/answer` && r.request().method() === 'POST');
+  await other.goto(origin + '/asks');
+  const recorded = other.waitForResponse((r) => new URL(r.url()).pathname === `/asks/asks/${id}/answer` && r.request().method() === 'POST');
   await other.locator(`#ask-${id}`).getByRole('button', { name: 'no', exact: true }).click();
   expect((await recorded).status(), 'the answer is recorded').toBe(200);
   await expect(other.locator(`#ask-${id}`)).toHaveAttribute('data-asks-settled', '');
@@ -135,7 +135,7 @@ async function waitingRows(page: Page): Promise<number> {
 // waitingRows, which leaves out what has no row: a notice, an officer's ask,
 // a task to route).
 async function openCount(page: Page): Promise<number> {
-  const html = await (await page.request.get(origin + '/attention/badge')).text();
+  const html = await (await page.request.get(origin + '/asks/badge')).text();
   return Number((html.match(/data-count="(\d+)"/) || ['', 'NaN'])[1]);
 }
 

@@ -284,7 +284,7 @@ func officerSection(page string) string {
 
 // TestTheOfficerScreenEmbedsItsPage (f): with no page, the screen draws no
 // "Its page" section; once the officer publishes, the Overview draws it right
-// after Needs you (decisions first) and above How it runs and its instances —
+// after the Budget card and Needs you and above How it runs and its instances —
 // titled by the page's own title, saying when it was updated, with an Open
 // button to the page's own view and the newest version framed (the owner
 // view, embedded) in the session panel's sandbox.
@@ -307,6 +307,9 @@ func TestTheOfficerScreenEmbedsItsPage(t *testing.T) {
 		`<iframe src="/pages/` + id + `/view?embed=1" sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-downloads"`,
 		`<a href="/pages/` + id + `/view" `,
 		`id="officer-page-open">Open</a>`,
+		// the frame, sized by a ui constant Tailwind sees (a utility written
+		// here in internal/api was never emitted: a 150px frame)
+		`class="block h-[75dvh] min-h-[480px] w-full rounded-lg border border-line bg-bg" data-officer-page-frame></iframe>`,
 	} {
 		if !strings.Contains(sec, want) {
 			t.Errorf("the officer's page section lacks %q:\n%s", want, sec)
@@ -316,9 +319,9 @@ func TestTheOfficerScreenEmbedsItsPage(t *testing.T) {
 		t.Errorf("the page section (at %d) is not after the Instructions (at %d)", its, ins)
 	}
 	its := strings.Index(page, `id="officer-page"`)
-	needs := strings.Index(page, `id="officer-needs-you"`)
-	if needs < 0 || needs > its {
-		t.Errorf("Needs you (at %d) is not above the officer's page (at %d)", needs, its)
+	budget := strings.Index(page, `id="officer-budget"`)
+	if budget < 0 || budget > its {
+		t.Errorf("the Budget card (at %d) is not above the officer's page (at %d)", budget, its)
 	}
 	for _, next := range []string{`id="officer-schedules"`, `id="officer-instances"`} {
 		at := strings.Index(page, next)

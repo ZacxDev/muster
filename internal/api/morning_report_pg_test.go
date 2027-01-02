@@ -108,7 +108,7 @@ func newMorningFixture(t *testing.T) *morningFixture {
 	}
 	now := f.day.Slot.Add(5 * time.Minute)
 	f.srv.now = func() time.Time { return now }
-	f.srv.ext.MorningReport = &MorningReport{Store: morning.NewPG(f.pool), Schedule: sched}
+	f.srv.ext.MorningReport = &MorningReport{Store: morning.NewPG(f.pool), Schedule: sched, Push: true}
 	f.srv.ext.Push = f.push
 	t.Cleanup(func() {
 		sys := authz.System(context.Background())
@@ -327,7 +327,7 @@ func TestEverySectionIsFilledFromItsSource(t *testing.T) {
 	}
 	page := f.page(t, f.asOwner, f.day.Date)
 	for _, want := range []string{
-		"Approve the lantern budget?", `action="/attention/asks/`, `name="return" value="/morning/` + f.day.Date + `"`,
+		"Approve the lantern budget?", `action="/asks/asks/`, `name="return" value="/morning/` + f.day.Date + `"`,
 		"Hang the lanterns over the gate", "Pull request merged at", "Hang the paper lanterns", "Complete task, changed overnight",
 		"failed: the build broke", "idle, nothing running", "Answer within 3h 30m",
 		"Your chief worked 2m and replied 2 times.", "Claude plan 1: short-term limit 37% used, weekly limit 62% used",

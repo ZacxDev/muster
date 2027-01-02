@@ -66,7 +66,7 @@ func newRLSFixture(t *testing.T, name string) *rlsFixture {
 // by 0007's default (the principal's muster.uid) and, for children, by the
 // composite foreign keys. tag keeps names unique.
 func writeEveryOwnedTable(ctx context.Context, pool *pgxpool.Pool, tag string) error {
-	var note, agent, session, plugin, message, device, page, link, contact, hostJob, contentSet, previewChat int64
+	var note, agent, session, plugin, message, device, page, link, contact, hostJob, contentSet, previewChat, managedSession, landerChange, landerRecord int64
 	var templateSet, template, templateDraft int64
 	steps := []struct {
 		sql  string
@@ -128,6 +128,8 @@ func writeEveryOwnedTable(ctx context.Context, pool *pgxpool.Pool, tag string) e
 		{`INSERT INTO session_shares (host, session, tmux_server, kind, token_sha256, expires_at) VALUES ('host-a', $1, '1:1', 'read', encode(sha256(convert_to($1, 'UTF8')), 'hex'), now() + interval '1 hour')`, func() []any { return []any{"share-" + tag} }, nil},
 		{`INSERT INTO officer_task_handoffs (officer, task_id, instance, why) VALUES ('marketing:example-' || lower($1), $2, 'officer-marketing-example-1', 'needs a shell')`, func() []any { return []any{tag, note} }, nil},
 		{`INSERT INTO plugin_readbacks (plugin_id, officer, instance, request) VALUES ($1, 'marketing:example-' || lower($2), 'officer-marketing-example-1', '{"venue":"x"}')`, func() []any { return []any{plugin, tag} }, nil},
+		{`INSERT INTO plugin_content_policies (plugin_id, posting_officer, author_officer, max_entries_per_set, max_sets_per_day, max_sets_per_week, venues, min_veto_hours, expires_at, policy_sha256) VALUES ($1, 'social:example-' || lower($2), 'content:example-' || lower($2), 1, 1, 1, '{example.social}', 2, now() + interval '1 day', repeat('a', 64))`, func() []any { return []any{plugin, tag} }, nil},
+		{`INSERT INTO asks_wait_done (mirror_host, mirror_session, mirror_window, wait_since) VALUES ('host-a', 'done-' || lower($1), '@1', 1)`, func() []any { return []any{tag} }, nil},
 		{`INSERT INTO plugin_chief_instructions (plugin_id, text, sha) VALUES ($1, $2, encode(sha256(convert_to($2, 'UTF8')), 'hex'))`, func() []any { return []any{plugin, "guide-" + tag} }, nil},
 		{`INSERT INTO plugin_messages (plugin_id, external_id, body, status, agent_id) VALUES ($1, $2, 'hello', 'delivering', $3) RETURNING id`, func() []any { return []any{plugin, "ext-" + tag, agent} }, &message},
 		{`INSERT INTO routing_rules (plugin_id, plugin_name, match_sender, action, settle_reason, chief_agent, source_message) VALUES ($1, 'example', 'news@example.test', 'settle', 'a newsletter', 1, $2)`, func() []any { return []any{plugin, message} }, nil},
@@ -141,7 +143,17 @@ func writeEveryOwnedTable(ctx context.Context, pool *pgxpool.Pool, tag string) e
 		{`INSERT INTO morning_reports (day, window_since, window_until, quiet) VALUES ('2000-01-02', '2000-01-01T14:00:00Z', '2000-01-02T14:00:00Z', true)`, func() []any { return nil }, nil},
 		{`INSERT INTO host_jobs (host, name, cron, command, timeout_s, reported_at) VALUES ('host-a', 'smoke-' || lower($1), '0 6 * * *', '{/bin/true}', 60, now()) RETURNING id`, func() []any { return []any{tag} }, &hostJob},
 		{`INSERT INTO host_job_runs (job_id, host, job, trigger, status, timeout_s, fired_at) VALUES ($1, 'host-a', 'smoke', 'cron', 'ok', 60, now())`, func() []any { return []any{hostJob} }, nil},
+		{`INSERT INTO lander_state (mode) VALUES ('shadow')`, func() []any { return nil }, nil},
+		{`INSERT INTO lander_batches (state, mode, base_sha, created_at, ended_at, nonce) VALUES ('dropped', 'shadow', repeat('a', 40), now(), now(), 'x')`, func() []any { return nil }, nil},
+		{`INSERT INTO lander_changes (pr, head_sha, title, asked_at) VALUES (7, repeat('b', 40), $1, now()) RETURNING id`, func() []any { return []any{tag} }, &landerChange},
+		{`INSERT INTO lander_records (kind, pr, title, made_by) VALUES ('hold', 7, $1, 'owner') RETURNING id`, func() []any { return []any{tag} }, &landerRecord},
+		{`INSERT INTO lander_matches (record_id, pr, how) VALUES ($1, 7, 'origin')`, func() []any { return []any{landerRecord} }, nil},
+		{`INSERT INTO lander_reviews (change_id, vendor, head_sha, queued_at) VALUES ($1, 'codex', repeat('b', 40), now())`, func() []any { return []any{landerChange} }, nil},
+		{`INSERT INTO lander_events (kind, key, at) VALUES ('mode', $1, now())`, func() []any { return []any{"mode:" + tag} }, nil},
 		{`INSERT INTO officer_auto_restarts (officer, day, instance, restarts) VALUES ('draft:example-' || lower($1), current_date, 'officer-example-1', 1)`, func() []any { return []any{tag} }, nil},
+		{`INSERT INTO agent_wake_queue (kind, agent_id, dedupe) VALUES ('dispatch', $1, 'start-' || lower($2))`, func() []any { return []any{agent, tag} }, nil},
+		{`INSERT INTO managed_sessions (session_key, mirror_host, mirror_session, prompt, gap_minutes, daily_limit, time_zone, authorized_at) VALUES ('sess-' || lower($1), 'host-a', 'main', 'keep going', 120, 6, 'UTC', now()) RETURNING id`, func() []any { return []any{tag} }, &managedSession},
+		{`INSERT INTO managed_rounds (managed_id, rev, run, streak_key, decision, outcome) VALUES ($1, 1, 1, 'since:1', 'wait', 'waited')`, func() []any { return []any{managedSession} }, nil},
 		{`INSERT INTO session_wakes (kind, page_id, response_count, mirror_host, mirror_session) VALUES ('page_responses', abs(hashtext($1))::bigint + 1, 1, 'host-a', 'sess-' || lower($1))`, func() []any { return []any{tag} }, nil},
 		{`INSERT INTO plugin_message_handling (plugin_message_id, handler) VALUES ($1, 'chief')`, func() []any { return []any{message} }, nil},
 		{`INSERT INTO plugin_reply_drafts (message_id, agent_id, agent_name, body, expires_at) VALUES ($1, $2, 'a', 'reply', now() + interval '1 day')`, func() []any { return []any{message, agent} }, nil},
@@ -179,6 +191,13 @@ func writeEveryOwnedTable(ctx context.Context, pool *pgxpool.Pool, tag string) e
 		{`INSERT INTO plugin_content_templates (set_id, key, venue, target_kind, body, body_sha256) VALUES ($1, 't-1', 'example', 'dm', 'hi', encode(sha256(convert_to('hi', 'UTF8')), 'hex')) RETURNING id`, func() []any { return []any{templateSet} }, &template},
 		{`INSERT INTO plugin_reply_drafts (agent_id, agent_name, body, expires_at, plugin_id, officer, venue, target_kind, target_ref, because_ref, contact_id, content_template_id, content_template_vars) VALUES ($1, 'a', 'hi', now() + interval '1 day', $2, 'marketing:example', 'example', 'dm', 'someone', 'r1', $3, $4, '{}') RETURNING id`, func() []any { return []any{agent, plugin, contact, template} }, &templateDraft},
 		{`INSERT INTO plugin_content_template_uses (template_id, draft_id) VALUES ($1, $2)`, func() []any { return []any{template, templateDraft} }, nil},
+		// 0255: one push's record (no text: tag, event, kind, type, its tap marker).
+		{`INSERT INTO push_log (tag, event, kind, type, open_key) VALUES ('task-' || lower($1) || '-done', 'review', 'task', 'send', substr(md5(random()::text), 1, 16))`, func() []any { return []any{tag} }, nil},
+		{`INSERT INTO codex_llm_requests (agent_id, session_key, model, day, held_usd) VALUES (1, $1, 'gpt-6.2-sol', '2000-01-01', 0.01)`, func() []any { return []any{tag} }, nil},
+		// 0252: a frozen KPI baseline (insert-only).
+		{`INSERT INTO officer_kpi_baselines (officer, metric, week_a, week_b, value, n) VALUES ('conf-' || lower($1) || ':a', 'post.reach@1', '2000-01-03', '2000-01-10', 1.5, 2)`, func() []any { return []any{tag} }, nil},
+		// 0248: a scheduled metric read of a draft (the shape is not checked against the draft's kind).
+		{`INSERT INTO plugin_post_metrics (plugin_id, draft_id, venue, post_id, post_ref, sent_at, offset_label, due_at) VALUES ($1, $2, 'example', 'p1', 'p1', now(), '24h', now() + interval '1 day')`, func() []any { return []any{plugin, templateDraft} }, nil},
 	}
 	for _, s := range steps {
 		var err error
@@ -228,7 +247,15 @@ var userKeyedTables = []string{"api_tokens", "audit_log", "invites", "team_membe
 //     re-check; policy pinned by TestMigration0201UserIdentities).
 //   - usage_ping (0200, the usage ping's random install id and last attempt;
 //     read and written as System by its background loop).
-var instanceTables = []string{"instance_branding", "passkey_rules", "plugin_server_pairs", "signin_requests", "usage_ping", "user_identities"}
+//   - officer_lapse_epoch (0253, when the server started lapsing unanswered
+//     escalations; read as System by the officer sweep; policy pinned by
+//     TestMigration0253OfficerLapseEpoch).
+//   - error_events (0258, the install's error log; read and written as
+//     System by internal/errlog, shown to admins only; policy pinned by
+//     internal/errlog's TestPGAUserPrincipalReadsAndWritesNothing).
+//   - error_report_state and error_reports (0259, opt-in reporting's one
+//     row and an intake's reports; System only, the same way).
+var instanceTables = []string{"error_events", "error_report_state", "error_reports", "instance_branding", "officer_lapse_epoch", "passkey_rules", "plugin_server_pairs", "signin_requests", "usage_ping", "user_identities"}
 
 // TestRLSCoversExactlyTheOwnedTables is the LEDGER: the set of public tables
 // with an owner_id column and the set carrying the owner_isolation policy must

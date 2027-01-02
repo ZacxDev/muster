@@ -164,6 +164,7 @@ func SessionLinkPage(v SessionLinkView) g.Node {
 						Class("flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto overflow-x-hidden px-3 py-3"),
 					),
 					CCQueued(nil),
+					RunningCalls(nil),
 					Div(
 						ID("mv-working"),
 						g.Attr("hidden", ""),

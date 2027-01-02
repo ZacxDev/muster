@@ -236,12 +236,15 @@ const (
 	HandlerTaskClaimed = "task_claimed"
 	HandlerRule        = "rule"
 	HandlerChief       = "chief"
+	// HandlerConversation: it continues a conversation one session is in (internal/api
+	// conversation_routes.go).
+	HandlerConversation = "conversation"
 )
 
 // MusterHandlers are the handlers that are muster's own deterministic paths
 // (neither a rule nor the chief).
 var MusterHandlers = []string{HandlerFleetReport, HandlerThread, HandlerClosedPR, HandlerPRRoute, HandlerMailResume, HandlerTaskEventMention,
-	HandlerTaskForward, HandlerTaskRoute, HandlerTaskBoard, HandlerTaskClaimed}
+	HandlerTaskForward, HandlerTaskRoute, HandlerTaskBoard, HandlerTaskClaimed, HandlerConversation}
 
 // Handling is who handled one inbound plugin message. RuleID is set exactly
 // for HandlerRule; FallbackRuleID for HandlerChief when a rule matched and its

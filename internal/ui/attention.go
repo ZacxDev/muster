@@ -8,7 +8,7 @@ import (
 	. "maragu.dev/gomponents/html"
 )
 
-// THE ATTENTION QUEUE's navigation entry: a link to /attention (a standalone
+// THE ATTENTION QUEUE's navigation entry: a link to /asks (a standalone
 // document, rendered by internal/api) with a live count of what is waiting on
 // the owner.
 //
@@ -22,7 +22,7 @@ import (
 // refused mid-test). TestTheBadgeFragmentCannotRetriggerItself pins it.
 
 // AttentionBadgePath is the badge fragment's route.
-const AttentionBadgePath = "/attention/badge"
+const AttentionBadgePath = "/asks/badge"
 
 // attentionBadgeTrigger refreshes the badge on the queue's SSE event (the
 // shell's /events stream; internal/api's EventAttentionChanged), on load, and
@@ -98,7 +98,7 @@ const attentionCatchUpMs = 2000
 // (event: internal/api's EventAttentionChanged) it re-fetches src into it —
 // unless the owner is typing an answer (askBusyFunc), in which case it waits
 // until they leave the field, or an Asks card is collapsing out
-// (AsksCollapsingAttr), in which case it waits for the collapse to end. The /attention page's list and a mirrored
+// (AsksCollapsingAttr), in which case it waits for the collapse to end. The /asks page's list and a mirrored
 // window's asks badge (AskerAsksLive) use it; each is its own document (no
 // htmx), so it opens its own stream.
 //
@@ -107,7 +107,7 @@ const attentionCatchUpMs = 2000
 // stream subscribes later, after the document's scripts run. An event in
 // between reaches neither, and nothing re-read the list until the minute's
 // backstop: an ask filed while the Asks page loaded was missing from it for
-// up to a minute (e2e routing-rules.spec's phone variant, which opens /attention
+// up to a minute (e2e routing-rules.spec's phone variant, which opens /asks
 // just as the chief's proposal is filed, failed on it in CI). So each stream's
 // first event, its hello (StreamHelloEvent: the stream's mark, read after it
 // subscribed), re-reads the list — unless it is the document's first stream
@@ -126,6 +126,7 @@ const attentionCatchUpMs = 2000
 func AttentionLiveScript(listID, src, event, mark string) string {
 	return `<script>
 (function () {
+` + pageLeaveJS + `
   var busy = ` + askBusyFunc + `;
   var list = document.getElementById(` + strconv.Quote(listID) + `);
   if (!list || !window.EventSource) return;
@@ -152,6 +153,8 @@ func AttentionLiveScript(listID, src, event, mark string) string {
   // A refresh held back while an Asks card collapsed out (AsksCollapsingAttr)
   // runs once it has.
   list.addEventListener(` + strconv.Quote(AsksCollapsedEvent) + `, function () { if (pending) setTimeout(refresh, 0); });
+  // A card form that keeps its card asks for the list now (AsksRefreshEvent).
+  list.addEventListener(` + strconv.Quote(AsksRefreshEvent) + `, function () { setTimeout(refresh, 0); });
   // A refresh a mic held back runs once the mic is idle again (dictate.go's
   // DictateIdleEvent); refresh asks busy() again, so a box the recording
   // filled still holds it.
@@ -181,7 +184,7 @@ func AttentionLiveScript(listID, src, event, mark string) string {
   function open() {
     if (es) { try { es.close(); } catch (e) {} }
     if (helloWait) { clearTimeout(helloWait); helloWait = null; }
-    try { es = new EventSource('/events'); } catch (e) { es = null; return; }
+    try { es = pageClose(new EventSource('/events')); } catch (e) { es = null; return; }
     lastAt = Date.now(); beat = false;
     var hear = function () { lastAt = Date.now(); };
     es.addEventListener('open', hear);
@@ -197,15 +200,29 @@ func AttentionLiveScript(listID, src, event, mark string) string {
   }
   open();
   if (!es) return;
-  ` + restoreJoinJS(`{
+  // Left in place (nav_inplace.go): its stream closed, its timers cleared,
+  // its restore entry out of the window's list — a hop must not leave a
+  // second /events stream open (six per host is the browser's limit).
+  var left = false;
+  var part = {
+    alive: function () { return !left; },
     hide: function () { gone = true; if (helloWait) { clearTimeout(helloWait); helloWait = null; } if (es) { try { es.close(); } catch (e) {} } },
     show: function () { gone = false; open(); },
     wake: function (why, staleMs) {
       if (gone || !es) return;
       if (es.readyState === 2 ? why !== 'tick' : (es.readyState === 1 && beat && Date.now() - lastAt > staleMs)) { open(); }
     }
-  }`) + `
-  setInterval(refresh, 60000);
+  };
+  ` + restoreJoinJS("part") + `
+  pageLeave(function () {
+    left = true; gone = true;
+    if (helloWait) { clearTimeout(helloWait); helloWait = null; }
+    if (catchHeld) { clearTimeout(catchHeld); catchHeld = null; }
+    if (es) { try { es.close(); } catch (e) {} es = null; }
+    var a = window.` + RestoreParticipantsVar + ` || [], k = a.indexOf(part);
+    if (k >= 0) a.splice(k, 1);
+  });
+  pageEvery(refresh, 60000);
 })();
 </script>`
 }
@@ -242,7 +259,7 @@ const askerAsksTrigger = "sse:" + askerAsksEvent + " delay:50ms, every 60s"
 // (suggest_row.go blocked(), the server's own rule: suggest.go withholds them
 // while any ask from the session is open).
 //
-// A full navigation (hx-boost="false"): /attention is a standalone document,
+// A full navigation (hx-boost="false"): /asks is a standalone document,
 // never a body swap of the agent page's shell (attentionLink's rule).
 func AskerAsksBadgeHTML(n int, href string, open bool) string {
 	mark := ""

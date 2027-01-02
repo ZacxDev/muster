@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 464" width="400" height="464" role="img" aria-labelledby="t d" font-family="system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif">
+<title id="t">The chief finds the right session</title>
+<desc id="d">You hand the chief work, or a task arrives. Either way the chief looks at what each session is on, here the sign-in page, billing emails and release notes. When one clearly fits, that session gets the work. When none does, or the chief is unsure, you decide.</desc>
+<rect x="0.75" y="0.75" width="398.5" height="462.5" rx="18" fill="#F6F4FB" stroke="#DCD7EA" stroke-width="1.5"/>
+<rect x="14" y="14" width="180" height="64" rx="14" fill="#FFFFFF" stroke="#835D0F" stroke-width="1.5"/>
+<rect x="28.0" y="28.0" width="36" height="36" rx="18.0" fill="#E3DFEF" stroke="#835D0F" stroke-width="1.5"/>
+<g transform="translate(35.56 35.56) scale(0.2175)"><rect fill="none" stroke="#835D0F" stroke-width="8" x="26" y="8" width="44" height="80" rx="11"/><path fill="none" stroke="#835D0F" stroke-width="8" stroke-linecap="round" d="M43 72 H53"/></g>
+<text x="76" y="41.5" font-size="16" font-weight="700" fill="#1A1630" text-anchor="start">You</text>
+<text x="76" y="61.5" font-size="14" font-weight="400" fill="#443E5E" text-anchor="start">hand it work</text>
+<rect x="206" y="14" width="180" height="64" rx="14" fill="#FFFFFF" stroke="#1C6B3F" stroke-width="1.5"/>
+<rect x="220.0" y="28.0" width="36" height="36" rx="8" fill="#E2F5E9" stroke="#1C6B3F" stroke-width="1.5"/>
+<g transform="translate(227.56 35.56) scale(0.2175)"><rect fill="none" stroke="#1C6B3F" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" x="14" y="14" width="68" height="68" rx="11"/><path fill="none" stroke="#1C6B3F" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M29 49 L42 62 L67 34"/></g>
+<text x="268" y="41.5" font-size="16" font-weight="700" fill="#1A1630" text-anchor="start">A task</text>
+<text x="268" y="61.5" font-size="14" font-weight="400" fill="#443E5E" text-anchor="start">arrives</text>
+<path d="M104 122 L98 112 L110 112 Z" fill="#443E5E"/>
+<path d="M104 78 L104 114" fill="none" stroke="#443E5E" stroke-width="2.5" stroke-linejoin="round"/>
+<path d="M296 122 L290 112 L302 112 Z" fill="#443E5E"/>
+<path d="M296 78 L296 114" fill="none" stroke="#443E5E" stroke-width="2.5" stroke-linejoin="round"/>
+<rect x="14" y="122" width="372" height="168" rx="14" fill="#FFFFFF" stroke="#7428B5" stroke-width="1.5"/>
+<rect x="28.0" y="138.0" width="36" height="36" rx="18.0" fill="#F3E8FF" stroke="#7428B5" stroke-width="1.5"/>
+<g transform="translate(35.56 145.56) scale(0.2175)"><path fill="none" stroke="#7428B5" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M18 16 H78 A8 8 0 0 1 86 24 V58 A8 8 0 0 1 78 66 H46 L28 82 V66 H18 A8 8 0 0 1 10 58 V24 A8 8 0 0 1 18 16 Z"/><path fill="none" stroke="#7428B5" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M28 34 H68 M28 48 H56"/></g>
+<text x="76" y="152" font-size="16" font-weight="700" fill="#1A1630" text-anchor="start">Chief</text>
+<text x="76" y="172" font-size="14" font-weight="400" fill="#443E5E" text-anchor="start">Looks at what each session is on</text>
+<rect x="28" y="188" width="344" height="27" rx="8" fill="#EEEBF6" stroke="#DCD7EA" stroke-width="1.5"/>
+<rect x="34.0" y="191.5" width="20" height="20" rx="10.0" fill="#E3ECFF" stroke="#1F4FB0" stroke-width="1.5"/>
+<g transform="translate(38.20 195.70) scale(0.1208)"><rect fill="none" stroke="#1F4FB0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" x="10" y="16" width="76" height="64" rx="9"/><path fill="none" stroke="#1F4FB0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M25 38 L38 49 L25 60"/><path fill="none" stroke="#1F4FB0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M46 62 H68"/></g>
+<text x="62" y="206.5" font-size="14" font-weight="400" fill="#1A1630" text-anchor="start">Sign-in page</text>
+<rect x="28" y="220" width="344" height="27" rx="8" fill="#E3ECFF" stroke="#1F4FB0" stroke-width="1.5"/>
+<rect x="34.0" y="223.5" width="20" height="20" rx="10.0" fill="#E3ECFF" stroke="#1F4FB0" stroke-width="1.5"/>
+<g transform="translate(38.20 227.70) scale(0.1208)"><rect fill="none" stroke="#1F4FB0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" x="10" y="16" width="76" height="64" rx="9"/><path fill="none" stroke="#1F4FB0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M25 38 L38 49 L25 60"/><path fill="none" stroke="#1F4FB0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M46 62 H68"/></g>
+<text x="62" y="238.5" font-size="14" font-weight="700" fill="#1A1630" text-anchor="start">Billing emails</text>
+<text x="362" y="238.5" font-size="14" font-weight="700" fill="#1F4FB0" text-anchor="end">✓ this one</text>
+<rect x="28" y="252" width="344" height="27" rx="8" fill="#EEEBF6" stroke="#DCD7EA" stroke-width="1.5"/>
+<rect x="34.0" y="255.5" width="20" height="20" rx="10.0" fill="#E3ECFF" stroke="#1F4FB0" stroke-width="1.5"/>
+<g transform="translate(38.20 259.70) scale(0.1208)"><rect fill="none" stroke="#1F4FB0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" x="10" y="16" width="76" height="64" rx="9"/><path fill="none" stroke="#1F4FB0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M25 38 L38 49 L25 60"/><path fill="none" stroke="#1F4FB0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M46 62 H68"/></g>
+<text x="62" y="270.5" font-size="14" font-weight="400" fill="#1A1630" text-anchor="start">Release notes</text>
+<path d="M104 376 L98 366 L110 366 Z" fill="#443E5E"/>
+<path d="M104 290 L104 368" fill="none" stroke="#443E5E" stroke-width="2.5" stroke-linejoin="round"/>
+<path d="M296 376 L290 366 L302 366 Z" fill="#443E5E"/>
+<path d="M296 290 L296 368" fill="none" stroke="#443E5E" stroke-width="2.5" stroke-linejoin="round"/>
+<rect x="22" y="312" width="164" height="30" rx="15" fill="#F6F4FB" stroke="#DCD7EA" stroke-width="1.5"/>
+<text x="104" y="332" font-size="14" font-weight="700" fill="#1A1630" text-anchor="middle">One clearly fits</text>
+<rect x="214" y="312" width="164" height="30" rx="15" fill="#F6F4FB" stroke="#DCD7EA" stroke-width="1.5"/>
+<text x="296" y="332" font-size="14" font-weight="700" fill="#1A1630" text-anchor="middle">None, or unsure</text>
+<rect x="14" y="376" width="180" height="74" rx="14" fill="#FFFFFF" stroke="#1F4FB0" stroke-width="1.5"/>
+<rect x="28.0" y="395.0" width="36" height="36" rx="18.0" fill="#E3ECFF" stroke="#1F4FB0" stroke-width="1.5"/>
+<g transform="translate(35.56 402.56) scale(0.2175)"><rect fill="none" stroke="#1F4FB0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" x="10" y="16" width="76" height="64" rx="9"/><path fill="none" stroke="#1F4FB0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M25 38 L38 49 L25 60"/><path fill="none" stroke="#1F4FB0" stroke-width="8" stroke-linecap="round" stroke-linejoin="round" d="M46 62 H68"/></g>
+<text x="76" y="408.5" font-size="16" font-weight="700" fill="#1A1630" text-anchor="start">Session</text>
+<text x="76" y="428.5" font-size="14" font-weight="400" fill="#443E5E" text-anchor="start">gets the work</text>
+<rect x="206" y="376" width="180" height="74" rx="14" fill="#FFFFFF" stroke="#835D0F" stroke-width="1.5"/>
+<rect x="220.0" y="395.0" width="36" height="36" rx="18.0" fill="#E3DFEF" stroke="#835D0F" stroke-width="1.5"/>
+<g transform="translate(227.56 402.56) scale(0.2175)"><rect fill="none" stroke="#835D0F" stroke-width="8" x="26" y="8" width="44" height="80" rx="11"/><path fill="none" stroke="#835D0F" stroke-width="8" stroke-linecap="round" d="M43 72 H53"/></g>
+<text x="268" y="408.5" font-size="16" font-weight="700" fill="#1A1630" text-anchor="start">You</text>
+<text x="268" y="428.5" font-size="14" font-weight="400" fill="#443E5E" text-anchor="start">decide</text>
+</svg>

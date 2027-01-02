@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -134,8 +135,8 @@ func TestTheAskPageAndItsCardOfferTheSameAnswer(t *testing.T) {
 	for _, want := range []string{
 		`<label for="ask-input-note" class="` + ui.AsksNoteLabelClass + `">Note (optional)</label>`,
 		`<textarea id="ask-input-note" name="note" rows="1" placeholder="Add a note…" maxlength="1000" class="` + ui.AsksNoteClass + `" data-asks-note></textarea>`,
-		`<form id="ask-answer" method="POST" action="/attention/asks/1001/answer" class="flex min-w-0 flex-col gap-2" data-attention-answer data-asks-controls hx-boost="false">
-<input type="hidden" name="return" value="/attention/asks/1001">`,
+		`<form id="ask-answer" method="POST" action="/asks/asks/1001/answer" class="flex min-w-0 flex-col gap-2" data-attention-answer data-asks-controls hx-boost="false">
+<input type="hidden" name="return" value="/asks/asks/1001">`,
 	} {
 		if !strings.Contains(page, want) {
 			t.Errorf("the multi-select page lacks %s:\n%s", want, page)
@@ -164,8 +165,8 @@ func TestTheAskPageHasBreadcrumbsBackToAsks(t *testing.T) {
 	if len(links) != 1 || nodeText(links[0]) != "Asks" {
 		t.Fatalf("the breadcrumbs' links: %d, want the one to Asks", len(links))
 	}
-	if href, _ := nodeAttr(links[0], "href"); href != "/attention" {
-		t.Errorf("Asks links %q, want /attention", href)
+	if href, _ := nodeAttr(links[0], "href"); href != "/asks" {
+		t.Errorf("Asks links %q, want /asks", href)
 	}
 	cur := nodesWith(crumbs[0], "aria-current", "page")
 	if len(cur) != 1 || nodeText(cur[0]) != "Ask #1001" {
@@ -215,8 +216,14 @@ func TestASettledAsksStepUpRetryHasItsConfirmDialog(t *testing.T) {
 	if !strings.Contains(page, ui.StepUpFormScript) {
 		t.Errorf("the page draws a step-up Retry but not the confirm dialog's script")
 	}
+	if !stepUpFormTag.MatchString(page) {
+		t.Fatalf("CONTROL: stepUpFormTag does not see the step-up Retry's form")
+	}
 	page = askPageBody(t, s, bare, askPagePath(bare.ID))
-	if !strings.Contains(page, ">Retry delivery</button>") || strings.Contains(page, "data-step-up-form") {
+	// A step-up FORM is what is looked for, not the attribute's name anywhere
+	// on the page: the page's own answer script names it (askPageScript
+	// yields to such a form's dialog).
+	if !strings.Contains(page, ">Retry delivery</button>") || stepUpFormTag.MatchString(page) {
 		t.Fatalf("CONTROL: the plain Retry is missing, or is a step-up form:\n%s", page)
 	}
 	if strings.Contains(page, ui.StepUpFormScript) {
@@ -262,3 +269,6 @@ func TestTheAskPagesLiveRegionIsNeverInsideAForm(t *testing.T) {
 		}
 	}
 }
+
+// stepUpFormTag matches a <form> start tag carrying data-step-up-form.
+var stepUpFormTag = regexp.MustCompile(`<form\b[^>]*\bdata-step-up-form\b`)

@@ -76,6 +76,8 @@ var teamHostTools = map[string]teamHostRule{
 	officers.ToolPostDraft:        teamKept(whyOfficer + "; its draft waits for a manager"),
 	officers.ToolContentDue:       teamKept(whyOfficer + "; a read of its own approved content"),
 	officers.ToolPostReadback:     teamKept(whyOfficer + "; asks its own bound plugin to read a post back, which sends nothing"),
+	officers.ToolPostMetrics:      teamKept(whyOfficer + "; a read of its own posts' engagement counters"),
+	officers.ToolScoreboard:       teamKept(whyOfficer + "; a read of its own progress scoreboard"),
 	officers.ToolContactGet:       teamKept(whyOfficer),
 	officers.ToolContactsList:     teamKept(whyOfficer),
 	officers.ToolContactNote:      teamKept(whyOfficer),
@@ -104,6 +106,9 @@ var teamHostTools = map[string]teamHostRule{
 	pluginContentSetSuspendTool:      teamRefused(whyOwnerAuthority),
 	pluginContentTemplateSuspendTool: teamRefused(whyOwnerAuthority),
 	officerItemEnqueueTool:           teamRefused(whyOwnerAuthority),
+	// The Lander is the operator's own: a team has none.
+	landRequestTool: teamRefused(whyOwnerAuthority),
+	landStatusTool:  teamRefused(whyEstateRead),
 	// Every read of the owner's whole estate.
 	agentsListTool:             teamRefused(whyEstateRead),
 	connectorRequestsListTool:  teamRefused(whyEstateRead),
@@ -127,6 +132,8 @@ var teamHostTools = map[string]teamHostRule{
 	pageGetTool:          teamRefused(whyPage),
 	pageListTool:         teamRefused(whyPage),
 	pageShareRequestTool: teamRefused(whyPage),
+	pageCapsRequestTool:  teamRefused(whyPage),
+	pageDataPutTool:      teamRefused(whyPage),
 	pageResponsesTool:    teamRefused(whyPage),
 	pageLinkRevokeTool:   teamRefused(whyPage),
 	pageAssetUploadTool:  teamRefused(whyPage),

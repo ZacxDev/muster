@@ -185,7 +185,7 @@ services:
   muster:
     # MUSTER_IMAGE exists so a locally built image can be tested with this
     # exact file; leave it unset to run the published release.
-    image: ${MUSTER_IMAGE:-ghcr.io/zacxdev/muster}:${MUSTER_VERSION:-0.383.0}
+    image: ${MUSTER_IMAGE:-ghcr.io/zacxdev/muster}:${MUSTER_VERSION:-0.437.0}
     restart: unless-stopped
     depends_on:
       # The secrets directory is muster's (see secrets-owner).
@@ -262,6 +262,13 @@ services:
       MUSTER_USAGE_PING: ${MUSTER_USAGE_PING:-}
       DO_NOT_TRACK: ${DO_NOT_TRACK:-}
       MUSTER_DEPLOY_MODE: compose
+      # The update check (docs/upgrading.md): every 6 hours, one plain request
+      # to GitHub for the latest release. ON unless .env says
+      # MUSTER_UPDATE_CHECK=off or DO_NOT_TRACK=1.
+      MUSTER_UPDATE_CHECK: ${MUSTER_UPDATE_CHECK:-}
+      # Opt-in error reports (docs/errors.md): OFF unless .env sets both.
+      MUSTER_ERROR_REPORT_URL: ${MUSTER_ERROR_REPORT_URL:-}
+      MUSTER_ERROR_REPORT_TOKEN: ${MUSTER_ERROR_REPORT_TOKEN:-}
 
       # ---- optional: every value below is empty unless .env sets it --------
       # docs/features.md names what each feature needs; .env.example has every
@@ -368,6 +375,9 @@ services:
       # fleet_list's fleet fields (docs/chief.md#fleet-digest). Off by
       # default; its states come from session state, above.
       MUSTER_FLEET_DIGEST: ${MUSTER_FLEET_DIGEST:-}
+      # Managed sessions: a prompt you save for a session, which the chief sends
+      # when it goes quiet (docs/features.md#managed-sessions). Off by default.
+      MUSTER_MANAGED_SESSIONS: ${MUSTER_MANAGED_SESSIONS:-}
 
       # The chief's Cairn arc read: session_arc and an arc block in
       # session_context, and session_cairn_search over a session's entries,
@@ -375,16 +385,29 @@ services:
       # (docs/features.md#fleet-cairn). Off by default.
       MUSTER_FLEET_CAIRN: ${MUSTER_FLEET_CAIRN:-}
 
-      # The morning report: one notification a morning, on days something
-      # happened, opening a read-only page (docs/features.md#morning-report).
-      # Off by default; needs only the database.
+      # The morning report: a read-only page each morning
+      # (docs/features.md#morning-report), pushed on days something happened
+      # only with MUSTER_MORNING_REPORT_PUSH=1. Off by default; needs only the
+      # database.
       MUSTER_MORNING_REPORT: ${MUSTER_MORNING_REPORT:-}
       MUSTER_MORNING_REPORT_TZ: ${MUSTER_MORNING_REPORT_TZ:-}
+      MUSTER_MORNING_REPORT_PUSH: ${MUSTER_MORNING_REPORT_PUSH:-}
+
+      # A chat of the chief in its container (addons/chief-container.yml) may
+      # run in Codex (docs/codex-containers.md). Off by default. BILLED BY USE
+      # to your OpenAI API key, which stays in this container.
+      MUSTER_CODEX_CONTAINERS: ${MUSTER_CODEX_CONTAINERS:-}
+      MUSTER_CODEX_OPENAI_API_KEY: ${MUSTER_CODEX_OPENAI_API_KEY:-}
+      MUSTER_CODEX_DAILY_USD: ${MUSTER_CODEX_DAILY_USD:-}
+      MUSTER_CODEX_CHAT_USD: ${MUSTER_CODEX_CHAT_USD:-}
 
       # Shareable pages: agents publish pages and ask before a share link goes
       # live (docs/features.md#pages). Off by default; needs only the database.
       MUSTER_PAGES: ${MUSTER_PAGES:-}
       MUSTER_PAGES_UPLOAD_BYTES: ${MUSTER_PAGES_UPLOAD_BYTES:-}
+      MUSTER_PAGES_ASSET_MAX_BYTES: ${MUSTER_PAGES_ASSET_MAX_BYTES:-}
+      MUSTER_PAGES_ASSETS_MAX_BYTES: ${MUSTER_PAGES_ASSETS_MAX_BYTES:-}
+      MUSTER_PAGES_ASSETS_MAX_COUNT: ${MUSTER_PAGES_ASSETS_MAX_COUNT:-}
 
       # Plugins and what routes through them (docs/features.md#plugins).
       MUSTER_PLUGINS: ${MUSTER_PLUGINS:-}
@@ -475,6 +498,12 @@ services:
       # A pod officer in the list refuses the boot here: there is no provisioner.
       MUSTER_OFFICERS: ${MUSTER_OFFICERS:-}
 
+      # The Lander, a merge queue that alone changes your main branch
+      # (docs/lander.md). Off by default; the last two are secrets.
+      MUSTER_LANDER: ${MUSTER_LANDER:-}
+      MUSTER_LANDER_APP_KEY: ${MUSTER_LANDER_APP_KEY:-}
+      MUSTER_LANDER_REVIEW_KEY: ${MUSTER_LANDER_REVIEW_KEY:-}
+
       # NOT FORWARDED, ON PURPOSE: agent dispatch and what needs it (the chief's
       # stall nudges, pod officers: MUSTER_AGENT_PROVISIONER,
       # MUSTER_CHIEF_NUDGES, …). Their provisioner uses Kubernetes in-cluster
@@ -498,7 +527,7 @@ services:
   # --- dictation, GPU (profile stt-cohere) ----------------------------------
   stt-cohere:
     profiles: ["stt-cohere"]
-    image: ${STT_COHERE_IMAGE:-ghcr.io/zacxdev/muster-stt-cohere}:${MUSTER_VERSION:-0.383.0}
+    image: ${STT_COHERE_IMAGE:-ghcr.io/zacxdev/muster-stt-cohere}:${MUSTER_VERSION:-0.437.0}
     restart: unless-stopped
     environment:
       # muster's MUSTER_STT_TOKEN is this server's bearer: one value, both sides.

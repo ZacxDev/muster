@@ -91,10 +91,18 @@ func (c *cacheRig) open(t *testing.T, id uint32, k windowKey) (batch string, ref
 func TestTmuxAnOpenListsTheServerOnceAndOpensTheRightPane(t *testing.T) {
 	t.Run("unchanged: one server-wide listing for every runtime the open asks", func(t *testing.T) {
 		c := newCacheRig(t)
-		k := c.byName["a1"]
-		batch, refused, listAll := c.open(t, 1, k)
-		if refused != "" || !strings.Contains(batch, "marker-a1") {
-			t.Fatalf("the open served %q (refused %q), want a1's conversation", batch, refused)
+		// The host lists once more by itself when it sees the rig's sessions files,
+		// written just before it connected, and that may fall into an open. So the
+		// fewest of three opens counts: one that lists once a runtime never lists once.
+		listAll := 0
+		for i, name := range []string{"a1", "a0", "b0"} {
+			batch, refused, n := c.open(t, uint32(i+1), c.byName[name])
+			if refused != "" || !strings.Contains(batch, "marker-"+name) {
+				t.Fatalf("the open served %q (refused %q), want %s's conversation", batch, refused, name)
+			}
+			if i == 0 || n < listAll {
+				listAll = n
+			}
 		}
 		// 🔴 THE ASSERTION THAT IS RED BEFORE openresolve.go: an open listed the
 		// whole server (`list-panes -a`) once per runtime that could claim the

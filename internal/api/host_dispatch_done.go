@@ -74,6 +74,18 @@ func (s *Server) callerHostDispatch(ctx context.Context, host, sid, window strin
 	return h, nil
 }
 
+// awaitsItsSession reports whether window of host is tagged with a dispatch of that
+// host's that names no session yet: a quick agent can call before it does. It binds
+// nothing; a tag on any other window reads as none.
+func (s *Server) awaitsItsSession(ctx context.Context, st hostDispatchStore, host, window string) bool {
+	h, ok := s.hostView(ctx, host)
+	if !ok || windowDispatch(h, window) <= 0 {
+		return false
+	}
+	r, err := st.HostDispatchByID(ctx, windowDispatch(h, window))
+	return err == nil && r.Host == host && r.AgentSession == "" && r.Status != plugins.HostDispatchEnded && (r.Window == "" || r.Window == window)
+}
+
 // hostDoneSummary is the summary as recorded and pushed: its first line, cut
 // to the push title's length, with every control, format and invisible code
 // point made visible (fence.Sanitize, as a relayed prompt is). A host dispatch
@@ -103,6 +115,9 @@ func (s *Server) toolHostReportDone(ctx context.Context, host, sid, window, argu
 	}
 	h, err := s.callerHostDispatch(ctx, host, sid, window)
 	if errors.Is(err, plugins.ErrHostDispatchNotFound) {
+		if s.awaitsItsSession(ctx, st, host, window) {
+			return toolErr("muster has not recorded this session as the one it started here yet; try again in a few seconds")
+		}
 		return toolJSON(map[string]any{"ok": false, "next": hostReportDoneNotDispatched})
 	}
 	if err != nil {
@@ -129,8 +144,8 @@ func (s *Server) toolHostReportDone(ctx context.Context, host, sid, window, argu
 		return toolJSON(map[string]any{"ok": false, "next": "Nothing was recorded: your dispatch is no longer running as this session. Tell your owner in your reply."})
 	}
 	s.hostDispatchDone(ctx, h, summary)
-	return toolJSON(map[string]any{"ok": true, "outcome": agentoutcome.Done,
-		"next": "Recorded: your owner is told you finished. Your window stays open; your owner closes it to end the dispatch."})
+	next := "Recorded: your owner is told you finished. Your window stays open; your owner closes it to end the dispatch."
+	return toolJSON(map[string]any{"ok": true, "outcome": agentoutcome.Done, "next": next})
 }
 
 // hostDispatchDone tells the owner host dispatch h finished — by either path

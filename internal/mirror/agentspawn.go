@@ -35,12 +35,97 @@ const (
 	TypeAgentSpawned = "agent-spawned"
 )
 
-// The runtimes a host can spawn (Msg.AgentSpawn). opencode is advertised only
-// beside Msg.OpenCodeSend (spawnRuntimesOf).
+// The runtimes a host can spawn (Msg.AgentSpawn): each is the runtime of the
+// same name (RuntimeSpec.Spawns).
 const (
 	SpawnRuntimeClaude   = "claude"
 	SpawnRuntimeOpenCode = "opencode"
+	SpawnRuntimeCodex    = "codex"
 )
+
+// SpawnSpec is what differs between runtimes when a host starts an agent
+// (RuntimeSpec.Spawns).
+type SpawnSpec struct {
+	// Needs reads, from a host's hello, what the host must offer beside the
+	// runtime itself. nil: nothing.
+	Needs func(hello Msg) bool
+	// NeedsModel: whoever starts one names its model (AgentSpawnReq.Model).
+	// false: it runs the model its own configuration says, and takes none.
+	NeedsModel bool
+	// ReadsReply: how its turn ended is read by its host from its final reply
+	// (outcomes.go), since it may have no muster tool to say so with.
+	ReadsReply bool
+	// NamesSessionLate: it chooses its own session's id, which its host learns
+	// only when the window shows it: a spawn's answer may name none yet, and the
+	// listing then does.
+	NamesSessionLate bool
+	// Kinds are the kinds of spawn, beside an agent the chief starts
+	// (SpawnKindAgent, every runtime's), a host starts as it: the chief, an
+	// officer's instance, an update agent. 🔴 A kind is here only when its host
+	// gives that one session muster's tools and, for the chief, no other
+	// server's (agentspawn_mcp.go, agentspawn_codex.go).
+	Kinds []string
+}
+
+// Starts reports whether a host starts a spawn of kind as this runtime.
+func (s SpawnSpec) Starts(kind string) bool {
+	return kind == SpawnKindAgent || slices.Contains(s.Kinds, kind)
+}
+
+// standingKinds is every kind of spawn muster starts for itself.
+var standingKinds = []string{SpawnKindChief, SpawnKindOfficer, SpawnKindUpdate}
+
+// StandingRuntimes is the name of every runtime a spawn of kind can run as,
+// Claude Code first: what a person is offered.
+func StandingRuntimes(kind string) []string {
+	return SpawnRuntimes(func(s SpawnSpec) bool { return s.Starts(kind) })
+}
+
+// SpawnRuntimeOr is name, or Claude Code for "": what a record or a declaration
+// from before the choice existed runs.
+func SpawnRuntimeOr(name string) string {
+	if name == "" {
+		return SpawnRuntimeClaude
+	}
+	return name
+}
+
+// SpawnSessionKey is the session key of the conversation a spawn of runtime
+// names (AgentSpawned.AgentSession): what muster records of it, what an MCP
+// caller is named by and what a close names. "" for "" and for a runtime muster
+// does not know.
+func SpawnSessionKey(runtime, session string) string {
+	r, ok := LookupRuntime(SpawnRuntimeOr(runtime))
+	switch {
+	case !ok || session == "":
+		return ""
+	case r.KeyPrefix == "":
+		return session
+	}
+	return r.AgentKey(session)
+}
+
+// SpawnSpecOf is the SpawnSpec of the runtime named name, ok false for one no
+// host starts.
+func SpawnSpecOf(name string) (SpawnSpec, bool) {
+	r, ok := LookupRuntime(name)
+	if !ok || r.Spawns == nil {
+		return SpawnSpec{}, false
+	}
+	return *r.Spawns, true
+}
+
+// SpawnRuntimes is the name of every runtime a host can start that keep takes
+// (nil: every one), Claude Code first.
+func SpawnRuntimes(keep func(SpawnSpec) bool) []string {
+	var out []string
+	for _, r := range runtimes {
+		if r.Spawns != nil && (keep == nil || keep(*r.Spawns)) {
+			out = append(out, r.Name)
+		}
+	}
+	return out
+}
 
 // The refusal codes of an agent-spawned (Msg.Refusal), design 3.1. Each names
 // the one thing the chief can do about it; Msg.Error is a fixed sentence.
@@ -102,6 +187,16 @@ const OfficerSpawnPreface = "muster: your owner's officer runtime started you"
 // muster-mirror.
 const ChiefSpawnPreface = "muster: you are your owner's chief, started on this machine"
 
+// UpdateSpawnPreface is how the first message of an UPDATE agent begins: the
+// Claude Code window an admin starts from muster's "Update with an agent"
+// (internal/api updates.go) to upgrade muster and check the result. The same
+// guard as SpawnPreface — never a subcommand name, never beginning with '-' —
+// and no prefix of it or of the other three. Its kind starts in a scratch
+// directory (it names no repository); a host older than this constant
+// refuses such a spawn, and muster offers only a host whose readiness says
+// it starts one (SpawnReadiness.Update).
+const UpdateSpawnPreface = "muster: an admin of this muster asked you to update it"
+
 // The kinds of host spawn (SpawnKindOf).
 const (
 	// SpawnKindAgent: an agent the chief started (SpawnPreface).
@@ -110,7 +205,26 @@ const (
 	SpawnKindOfficer = "officer"
 	// SpawnKindChief: the owner's chief itself (ChiefSpawnPreface).
 	SpawnKindChief = "chief"
+	// SpawnKindUpdate: an admin's update agent (UpdateSpawnPreface).
+	SpawnKindUpdate = "update"
 )
+
+// SpawnKindEnv is the environment variable a host-spawned OFFICER instance's
+// claude runs with, set to SpawnKindOfficer (internal/mirrorhost
+// officerEnvPrefix). It is how anything on the host — a hook, the MCP config's
+// MCPSpawnKindHeader — tells an officer's session from the owner's own: e.g.
+// a turn-end hook that tells sessions to ask with AskUserQuestion skips one
+// where it equals "officer". Unset for the chief and for agents the chief
+// starts. 🔴 NEVER AN AUTHORITY: any process of the host's user can set it; it
+// only picks wording.
+const SpawnKindEnv = "MUSTER_SPAWN_KIND"
+
+// MCPSpawnKindHeader carries SpawnKindEnv's value from a spawned claude (its
+// --mcp-config expands it) through the host's MCP proxy to muster, which
+// words its server instructions for an officer instance when it is
+// SpawnKindOfficer (internal/api mirror_mcp.go). Like SpawnKindEnv it picks
+// wording only, never a tool or a power.
+const MCPSpawnKindHeader = "X-Muster-Spawn-Kind"
 
 // SpawnKindOf is the kind of host spawn whose first message is prompt, and
 // whether it is one at all: THE rule the host applies to every agent-spawn's
@@ -123,6 +237,8 @@ func SpawnKindOf(prompt string) (string, bool) {
 	switch {
 	case strings.HasPrefix(prompt, ChiefSpawnPreface):
 		return SpawnKindChief, true
+	case strings.HasPrefix(prompt, UpdateSpawnPreface):
+		return SpawnKindUpdate, true
 	case strings.HasPrefix(prompt, OfficerSpawnPreface):
 		return SpawnKindOfficer, true
 	case strings.HasPrefix(prompt, SpawnPreface):
@@ -186,7 +302,8 @@ type AgentSpawnReq struct {
 	// Name is the short display label, used only for the window name after
 	// the host sanitises it.
 	Name string `json:"name,omitempty"`
-	// Model is opencode's openrouter/<vendor>/<model>; refused on claude.
+	// Model is opencode's openrouter/<vendor>/<model>; refused on a runtime that
+	// takes none (SpawnSpec.NeedsModel).
 	Model string `json:"model,omitempty"`
 	// Clone is muster's HINT of which of the host's clones of Repo to cut the
 	// worktree from: the main working tree's path EXACTLY as the host itself
@@ -196,23 +313,44 @@ type AgentSpawnReq struct {
 	// (SpawnBadClone) anything else; an older host ignores the field and keeps
 	// refusing a repository with several clones (no_repo), never guessing.
 	Clone string `json:"clone,omitempty"`
-	// Scratch asks for an OFFICER instance, or the CHIEF (SpawnKindOf), with
-	// no repository: Repo is empty,
+	// Scratch asks for an OFFICER instance, the CHIEF, or an UPDATE agent
+	// (SpawnKindOf), with no repository: Repo is empty,
 	// and the host starts it in a private scratch directory of its own
 	// (SpawnReadiness.Scratch: every host with -agent-spawn) that it removes
 	// once the window is gone. A host that does not offer scratch spawns
 	// refuses it (an older one refuses the empty Repo: no_repo), never
 	// guessing a repo.
 	Scratch bool `json:"scratch,omitempty"`
+	// ContentToken is the content-author token muster minted for THIS
+	// dispatch (internal/plugins content_policy_host.go): sent only when the
+	// dispatch is an officer's hand-off to a host its owner's content policy
+	// trusts. A claude spawn delivers it into the launched session's
+	// environment as ContentTokenEnv, through a 0600 file the wrapper reads
+	// and deletes — never an argv word, never logged. "" for every other
+	// spawn; an older host ignores the field (the session then has none).
+	ContentToken string `json:"content_token,omitempty"`
+	// FullContext asks, for an OFFICER instance only, that the host start
+	// it with the user's whole context — every MCP server the user
+	// configured, and the CLAUDE.md files — instead of the
+	// lean officer context (internal/mirrorhost spawnArgv). muster sets it when
+	// the officer's type grants host_full_context. Ignored for any other kind,
+	// and by an older host (which starts every officer with the full context).
+	FullContext bool `json:"full_context,omitempty"`
 }
+
+// ContentTokenEnv is the variable a spawned claude session finds its
+// content-author token in (`muster agent content-set` reads it).
+const ContentTokenEnv = "MUSTER_AGENT_TOKEN"
 
 // AgentSpawned is a successful agent-spawned's window (Msg.Spawned).
 type AgentSpawned struct {
-	Session      string `json:"session"`
-	Window       string `json:"window"`
-	Pane         string `json:"pane,omitempty"`
-	Worktree     string `json:"worktree"`
-	Branch       string `json:"branch"`
+	Session  string `json:"session"`
+	Window   string `json:"window"`
+	Pane     string `json:"pane,omitempty"`
+	Worktree string `json:"worktree"`
+	Branch   string `json:"branch"`
+	// AgentSession is the agent's session; "" when the runtime names it later
+	// (SpawnSpec.NamesSessionLate) and its window shows none yet.
 	AgentSession string `json:"agentSession"`
 	// Warning is a step that did not finish but did not refuse the spawn
 	// ("submodules incomplete").
@@ -232,7 +370,9 @@ var (
 // Detail its fixed sentence.
 type SpawnRefusedError struct{ Code, Detail string }
 
-func (e *SpawnRefusedError) Error() string { return "mirror: the host refused the spawn (" + e.Code + "): " + e.Detail }
+func (e *SpawnRefusedError) Error() string {
+	return "mirror: the host refused the spawn (" + e.Code + "): " + e.Detail
+}
 
 // spawnTimeout is the server's wait for agent-spawned: the host's own deadline
 // (120 s, from receipt) plus a 30 s margin for the frame to cross
@@ -370,19 +510,16 @@ func (h *Hub) listingApplied(hc *hostConn) {
 }
 
 // spawnRuntimesOf is the runtimes a hello advertises that this muster knows,
-// for an -interactive host only. opencode only beside hello.OpenCodeSend: the
-// spawn posts the first prompt through the same API the gated send uses, so a
-// host that does not send to opencode cannot start it (design 3.1).
+// for an -interactive host only, each only with what it needs beside it
+// (SpawnSpec.Needs: a host that does not send to opencode cannot start it,
+// design 3.1).
 func spawnRuntimesOf(hello Msg) []string {
 	if !hello.Interactive {
 		return nil
 	}
 	var out []string
 	for _, r := range hello.AgentSpawn {
-		if r == SpawnRuntimeOpenCode && !hello.OpenCodeSend {
-			continue
-		}
-		if (r == SpawnRuntimeClaude || r == SpawnRuntimeOpenCode) && !slices.Contains(out, r) {
+		if spec, ok := SpawnSpecOf(r); ok && (spec.Needs == nil || spec.Needs(hello)) && !slices.Contains(out, r) {
 			out = append(out, r)
 		}
 	}

@@ -124,8 +124,8 @@ test('an opencode session\'s ask carries a file from its session\'s directory, a
 
   await page.setViewportSize({ width: 1280, height: 800 });
   await rig.login(page);
-  await page.goto(`${rig.origin}/attention/asks/${out.id}`);
-  const thumb = page.locator(`img[src^="/attention/asks/${out.id}/attachments/"]`);
+  await page.goto(`${rig.origin}/asks/asks/${out.id}`);
+  const thumb = page.locator(`img[src^="/asks/asks/${out.id}/attachments/"]`);
   await expect(thumb).toHaveCount(1);
   await expect.poll(() => thumb.evaluate((i: HTMLImageElement) => i.complete && i.naturalWidth), { message: 'the thumbnail loads' }).toBe(2);
   await expect(page.locator('body')).toContainText(why);
@@ -135,7 +135,7 @@ test('an opencode session\'s ask carries a file from its session\'s directory, a
   expect(file.headers()['content-type']).toBe('image/png');
   expect(Buffer.compare(await file.body(), PNG)).toBe(0);
   // The escaping ask was never filed: the asks list holds only the one.
-  await page.goto(`${rig.origin}/attention`);
+  await page.goto(`${rig.origin}/asks`);
   await expect(page.locator('body')).toContainText(`Is this the right screen? (${stamp})`);
   await expect(page.locator('body')).not.toContainText(`Escape? (${stamp})`);
 });

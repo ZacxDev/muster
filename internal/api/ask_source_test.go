@@ -94,7 +94,7 @@ func TestAWorkChipSaysItsFinalStateAndItsBounds(t *testing.T) {
 	}{
 		{"done", workItem(9, "plugin.note", "done", "done", "x"), ">Note · done</button>", `data-ask-work-state><strong>This has already happened: </strong>Finished — done</p>`, true},
 		{"no action", workItem(9, "plugin.reply", "done", "no_action", "x"), ">Reply · nothing to do</button>", `data-ask-work-state><strong>This has already happened: </strong>Finished — nothing to do</p>`, true},
-		{"handed over", workItem(9, "manual.run", "escalated", "escalated", "x"), ">Run · handed to you</button>", `data-ask-work-state>Handed to you</p>`, false},
+		{"handed over", workItem(9, "manual.run", "escalated", "escalated", "x"), ">Run · needs you</button>", `data-ask-work-state>Needs you</p>`, false},
 		{"working", workItem(9, "scheduled.pass", "claimed", "", "x"), ">Scheduled pass · in progress</button>", `data-ask-work-state>Being worked on</p>`, false},
 		{"unknown kind", workItem(9, "custom.thing", "open", "", "x"), ">Work · queued</button>", `data-ask-work-state>In the queue</p>`, false},
 	} {
@@ -156,7 +156,7 @@ func TestTheSourceRowLinksWhereTheAskCameFrom(t *testing.T) {
 		`<a href="/tasks/42" class="`, `data-asks-task>Open task #42</a>`,
 		`<a href="/officers/marketing:example" class="`, `data-ask-officer-page>Officer&#39;s page</a>`,
 		`<a href="/mirror/view?host=atlas&amp;session=fern&amp;window=%401" class="`, `data-ask-about-session>Session it is about</a>`,
-		`<a href="/attention/asks/1362" class="`, `data-ask-follows>Follows ask #1362</a>`,
+		`<a href="/asks/asks/1362" class="`, `data-ask-follows>Follows ask #1362</a>`,
 		`>Plan · waiting</button>`,
 	}
 	rowRe := regexp.MustCompile(`(?s)<div class="[^"]*" data-ask-part="source" data-asks-controls>.*?</button><div id="ask-1365-work-0"`)

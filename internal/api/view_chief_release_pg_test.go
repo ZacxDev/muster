@@ -160,7 +160,7 @@ func TestAViewLineAnswersNoneOfTheChiefsAsks(t *testing.T) {
 	}
 	// Control: answered on its card, it closes.
 	rd, hdr := form(url.Values{"answer": {"use main"}})
-	if w := f.call(t, http.MethodPost, "/attention/asks/"+strconv.FormatInt(ask.ID, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
+	if w := f.call(t, http.MethodPost, "/asks/asks/"+strconv.FormatInt(ask.ID, 10)+"/answer", rd, merge(f.operator(), hdr)); w.Code != http.StatusSeeOther {
 		t.Fatalf("control: the card's answer: %d", w.Code)
 	}
 	if got := f.askStatus(t, ask.ID); got.Status != attention.Answered {

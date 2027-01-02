@@ -186,7 +186,7 @@ func TestReferenceCardsRenderOnTheAsksFeedAndTheOfficersPage(t *testing.T) {
 	onlyEscalationAsk(t, w)
 	cookie := func(r *http.Request) { r.Header.Set("Cookie", sessionCookieFor(w.srv)) }
 	card := regexp.MustCompile(`(?s)<li [^>]*data-ask-ref="draft"[^>]*>.*?</li>`)
-	for name, path := range map[string]string{"the Asks feed": "/attention", "the officer's page": officersPagePath + "/" + builtinOfficerID} {
+	for name, path := range map[string]string{"the Asks feed": "/asks", "the officer's page": officersPagePath + "/" + builtinOfficerID} {
 		rec := w.do(http.MethodGet, path, "", cookie)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("%s: %d", name, rec.Code)

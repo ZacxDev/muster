@@ -305,7 +305,7 @@ func (fakeTranscriberForFeatures) Transcribe(context.Context, io.Reader, string)
 // block: one form) draws NO mic with dictation off — the design review: a
 // disabled mic on every card was noise — and the real one when it is on.
 func TestTheAnswerBoxesShowTheMutedMicWhenDictationIsOff(t *testing.T) {
-	r := httptest.NewRequest(http.MethodGet, "/attention/asks/9", nil)
+	r := httptest.NewRequest(http.MethodGet, "/asks/asks/9", nil)
 	off := askPageAnswerHTML(r, attentionItem{Kind: attentionKindAsk, AskID: 9, dictateOff: true}, "", "", "")
 	if !strings.Contains(off, `id="ask-dictate-off" href="/account/features#dictation-setup"`) || strings.Contains(off, `id="ask-dictate"`) {
 		t.Errorf("ask page, dictation off: %s", off)

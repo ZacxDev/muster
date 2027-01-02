@@ -131,6 +131,36 @@ func TestTheCardsShareButtonPrefetchesOnlyAReusableLink(t *testing.T) {
 	}
 }
 
+// TestTheIconShareButtonIsTheSameShareWithNoWords: the owner's page view's
+// header draws Share as its icon alone: the same form, data and accessible
+// name as every Share button (so pageShareJS shares it, its toasts included),
+// a tooltip that says Share, and no words. The card's keeps its label.
+func TestTheIconShareButtonIsTheSameShareWithNoWords(t *testing.T) {
+	icon := render(PageShareIconButton(42, "Launch plan", "https://muster.example.test/s/abc", true, ""))
+	want := `<form method="POST" action="/pages/42/share" class="contents"><button type="submit" data-page-share="" data-page-id="42" data-share-title="Launch plan" ` +
+		`data-share-url="https://muster.example.test/s/abc" data-share-reusable="" aria-label="Share “Launch plan”" title="Share"><svg `
+	if !strings.HasPrefix(icon, want) {
+		t.Errorf("the icon Share is not the shared button: %s", icon)
+	}
+	if !strings.Contains(icon, `aria-hidden="true"`) || !strings.HasSuffix(icon, `</svg></button></form>`) || strings.Contains(icon, "<span") {
+		t.Errorf("the icon Share draws more than its icon: %s", icon)
+	}
+	// What a chat will show is in its tooltip and, for the toast, on it.
+	if told := render(PageShareIconButton(42, "Launch plan", "", true, `A picture & "its" title.`)); !strings.Contains(told, `title="Share. A picture &amp; &#34;its&#34; title." data-share-shows="A picture &amp; &#34;its&#34; title."`) {
+		t.Errorf("the icon Share does not say what a chat shows: %s", told)
+	}
+	card := render(PageCard(PageCardView{ID: 42, Title: "Launch plan", Kind: PageCardPublished}, ""))
+	if strings.Contains(card, "data-page-card-chat") {
+		t.Errorf("a card with nothing to say of a chat has a line for it: %s", card)
+	}
+	if told := render(PageCard(PageCardView{ID: 42, Title: "Launch plan", Kind: PageCardPublished, ChatShows: "<b>A picture."}, "")); !strings.Contains(told, `>&lt;b&gt;A picture.</p>`) {
+		t.Errorf("the page card does not say what a chat shows: %s", told)
+	}
+	if !strings.Contains(card, `<span aria-hidden="true">↗</span><span>Share</span></button>`) {
+		t.Errorf("the page card's Share lost its label: %s", card)
+	}
+}
+
 // TestTheSidebarHasPagesOnlyWhenServed: the Pages entry is drawn with the
 // feature on, and not without it.
 func TestTheSidebarHasPagesOnlyWhenServed(t *testing.T) {
@@ -148,7 +178,7 @@ func TestTheSidebarHasPagesOnlyWhenServed(t *testing.T) {
 // the copy fallback — once per window.
 func TestThePageShareScriptIsInTheAppScript(t *testing.T) {
 	js := renderString(t, appScript(Features{}))
-	for _, want := range []string{"window.__musterPageShare", "navigator.share(data)", "e.name === 'AbortError'", "window.cgCopyText(url)", "'Link copied'", "addEventListener('pointerdown', early, true)", "new ClipboardItem("} {
+	for _, want := range []string{"window.__musterPageShare", "navigator.share(data)", "e.name === 'AbortError'", "window.cgCopyText(url)", "'Link copied' + (shows ?", "addEventListener('pointerdown', early, true)", "new ClipboardItem("} {
 		if !strings.Contains(js, want) {
 			t.Errorf("appScript lacks %s", want)
 		}

@@ -89,7 +89,7 @@ func TestTheKickoffIsInNoReaderOfTheAsk(t *testing.T) {
 
 	// The positive control: the owner's own pages draw the kickoff whole.
 	whole := `data-attention-proposal-kickoff>` + html.EscapeString(r2Kickoff) + `</pre>`
-	if page := f.ownerGet(t, f.srv.handleAttentionItems, "/attention/items", 0); !strings.Contains(page, whole) {
+	if page := f.ownerGet(t, f.srv.handleAttentionItems, "/asks/items", 0); !strings.Contains(page, whole) {
 		t.Errorf("the owner's Attention view does not show the kickoff whole:\n%s", page)
 	}
 	if page := f.ownerGet(t, f.srv.handleAskPage, askPagePath(x.AskID), x.AskID); !strings.Contains(page, whole) {
@@ -120,7 +120,7 @@ func TestTheKickoffIsInNoReaderOfTheAsk(t *testing.T) {
 		t.Errorf("%d of the chief's chat rows hold the kickoff", n)
 	}
 	// G1: the Answered feed says muster recorded it, not that the chief read it.
-	page := f.ownerGet(t, f.srv.handleAttentionItems, "/attention/items?part=answered", 0)
+	page := f.ownerGet(t, f.srv.handleAttentionItems, "/asks/items?part=answered", 0)
 	if !strings.Contains(page, html.EscapeString(proposalAnsweredText)) || strings.Contains(page, "read it while waiting") {
 		t.Errorf("the Answered item of a proposal card:\n%s", page)
 	}
@@ -139,7 +139,7 @@ func TestACutKickoffIsCutOnTheAttentionCard(t *testing.T) {
 	if strings.Contains(a.Question, "0123456789abcdef") || strings.Join(a.Options, "|") != "Review on the session's view" {
 		t.Fatalf("the cut card's ask: %q %v", a.Question, a.Options)
 	}
-	page := f.ownerGet(t, f.srv.handleAttentionItems, "/attention/items", 0)
+	page := f.ownerGet(t, f.srv.handleAttentionItems, "/asks/items", 0)
 	if !strings.Contains(page, "data-attention-proposal-cut>"+html.EscapeString(successionCutNote)) ||
 		!strings.Contains(page, `data-attention-proposal-kickoff>`+strings.Repeat("0123456789abcdef\n", 100)) ||
 		strings.Contains(page, strings.Repeat("0123456789abcdef\n", 239)) {

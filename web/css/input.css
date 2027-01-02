@@ -401,6 +401,17 @@
 }
 
 /*
+ * …except an officer's empty chat (ui.OfficerChatEmptyAttr): its line and
+ * starter prompts sit at the log's TOP, right under the questions, not at the
+ * foot of its fixed-height column under a tall blank gap. The spacer takes no
+ * room while the log holds that line; the first message takes the line out
+ * and the log is bottom-aligned again.
+ */
+#chat-log:has(> [data-officer-chat-empty])::before {
+  margin-bottom: 0;
+}
+
+/*
  * BOTH LISTS OF WAITING MESSAGES OPEN AT ONCE — Claude Code's own queue
  * (internal/ui/cc_queued.go) and muster's send queue (send_queue.go) — share
  * the room one alone may take: each one's rows are bounded at 6rem (or 12dvh)
@@ -818,12 +829,12 @@ html:has(#global-switcher) #action-toasts {
  * The agent page's ⋯ menu draws BOTH Start and Stop (internal/ui/agent_actions.go
  * agentLifecycleItems) and shows the one the status calls for, read off the
  * header strip's #agent-status, which every strip refresh re-renders: Stop
- * while running or provisioning, Start otherwise. So the menu is drawn once
+ * while running, provisioning or asleep (Wake is on the page), Start otherwise. So the menu is drawn once
  * and never replaced — an open menu with an armed "Confirm delete" stays put.
  * Outside every @layer, so the items' own `flex` utility cannot outrank it.
  */
-body:has(#agent-status:is([data-agent-status="running"], [data-agent-status="provisioning"])) #agent-actions [data-lifecycle="idle"],
-body:not(:has(#agent-status:is([data-agent-status="running"], [data-agent-status="provisioning"]))) #agent-actions [data-lifecycle="live"] {
+body:has(#agent-status:is([data-agent-status="running"], [data-agent-status="provisioning"], [data-agent-status="asleep"])) #agent-actions [data-lifecycle="idle"],
+body:not(:has(#agent-status:is([data-agent-status="running"], [data-agent-status="provisioning"], [data-agent-status="asleep"]))) #agent-actions [data-lifecycle="live"] {
   display: none;
 }
 

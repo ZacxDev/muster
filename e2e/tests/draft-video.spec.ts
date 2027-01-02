@@ -91,7 +91,7 @@ for (const vp of [
       expect(r.headers()['x-content-type-options']).toBe('nosniff');
       expect((await r.body()).equals(bytes.subarray(0, 100)), 'the bytes are the film\'s').toBe(true);
 
-      await page.goto(`${origin}/attention/asks/${card.ask}`);
+      await page.goto(`${origin}/asks/asks/${card.ask}`);
       const video = page.locator('[data-stepup-card] video[data-stepup-video]');
       await expect(video).toBeVisible();
       await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState), { message: 'the film loaded its metadata' }).toBeGreaterThanOrEqual(1);
@@ -107,7 +107,7 @@ for (const vp of [
 
     test('the Asks feed draws the video as a thumbnail with a play mark, not a cramped player', async ({ page }) => {
       await signIn(page, origin);
-      await page.goto(`${origin}/attention`);
+      await page.goto(`${origin}/asks`);
       const cardEl = page.locator(`#ask-${card.ask}`);
       await expect(cardEl).toBeVisible();
       const thumb = cardEl.locator('[data-stepup-video-thumb]');
@@ -126,7 +126,7 @@ for (const vp of [
       // A tap on it opens the card's page, where it plays.
       if (vp.use.hasTouch) await thumb.tap();
       else await thumb.click();
-      await expect(page).toHaveURL(`${origin}/attention/asks/${card.ask}`);
+      await expect(page).toHaveURL(`${origin}/asks/asks/${card.ask}`);
       await expect(page.locator('[data-stepup-card] video[data-stepup-video]')).toBeVisible();
       // The card's page opens at its top.
       await page.waitForTimeout(500);

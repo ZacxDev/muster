@@ -317,6 +317,35 @@ test.describe('phone 412×915 touch', () => {
     await expectShownOnce(page, toolID, rowID!);
   });
 
+  // "OTHER" LEFT BLANK SKIPS A QUESTION, and a refused submit says so where
+  // the person is: the note is at the form's top, Submit at its end, further
+  // apart than a phone's screen is tall.
+  test('a blank Other skips its question, and a refusal is seen from the Submit button', async ({ page }) => {
+    await openView(page);
+    const toolID = 'toolu_e2e_skip_' + stamp;
+    await registered(toolID);
+    const c = card(page, toolID);
+    await expect(c).toHaveAttribute('data-ask-state', 'pending', { timeout: 10_000 });
+    const [q1, q2, q3] = [0, 1, 2].map((i) => c.locator('fieldset').nth(i));
+    await q1.getByRole('radio', { name: 'Other' }).tap();
+    await q2.getByText('Cat', { exact: true }).tap();
+    // Question 3 has nothing chosen: refused, and the refusal is on screen.
+    const submit = c.getByRole('button', { name: 'Submit answers' });
+    await submit.tap();
+    await expect(c.locator('[data-ask-form] > [data-ask-error]')).toBeInViewport();
+    await expect(c.locator('[data-ask-form] > [data-ask-error]')).toContainText('question 3 is not answered');
+    await q3.getByText('Beta', { exact: true }).tap();
+    await submit.tap();
+    await expect(c).toHaveAttribute('data-ask-state', 'answered', { timeout: 10_000 });
+    const lines = fs.readFileSync(tr, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const result = lines.find((l) => l.toolUseResult && l.message?.content?.[0]?.tool_use_id === toolID);
+    expect(result?.toolUseResult?.answers).toEqual({
+      'Which color do you prefer?': 'Skipped (no answer)',
+      'Which pets do you have?': 'Cat',
+      'What should the project be called?': 'Beta',
+    });
+  });
+
   // 🔴 THE CALL WITHOUT ITS ANSWER IS NOT THE ANSWERED CALL: a conversation
   // holding the call alone (a transcript cut between the two) draws it
   // "asking…", and the live card — the only place to answer it from — stays.
@@ -1057,9 +1086,14 @@ test.describe('a failed card, phone 412×915 touch', () => {
 
     // Its record: one attempt, no-picker, with the pane the host read.
     const rp = await page.context().newPage();
-    await rp.goto(origin + '/answers?card=' + encodeURIComponent(toolID));
     const tl = rp.locator('[data-testid="answers-card"]');
-    await expect(tl).toHaveAttribute('data-attempts', '1');
+    // The card fails a moment before its attempt is stored, and the page is read once.
+    // One that is never stored still fails here, with what the server said of it.
+    await expect(async () => {
+      await rp.goto(origin + '/answers?card=' + encodeURIComponent(toolID));
+      const said = (server?.log() ?? '').split('\n').filter((l) => l.includes('answer attempts:')).join('\n');
+      await expect(tl, `the first attempt is recorded (server log: ${said || 'no failed write'})`).toHaveAttribute('data-attempts', '1', { timeout: 1_000 });
+    }).toPass({ timeout: 15_000 });
     const first = tl.locator('[data-attempt-number="1"]');
     await expect(first).toHaveAttribute('data-reason', 'no-picker');
     await expect(first.locator('[data-attempt-snapshot]')).toContainText('no picker on screen');
@@ -1068,8 +1102,13 @@ test.describe('a failed card, phone 412×915 touch', () => {
     await c.getByRole('button', { name: 'Send as a message' }).tap();
     await expect(c, `sent as a message (log:\n${mirrorLog})`).toContainText('Sent as a message', { timeout: 10_000 });
     await expect(c.getByRole('button', { name: 'Send as a message' }), 'the answer is not offered twice').toHaveCount(0);
-    await rp.reload();
-    await expect(tl).toHaveAttribute('data-attempts', '2');
+    // The attempt log is written in the background (internal/api ask_attempts.go),
+    // so the page is read again until the second one is in it. One that never
+    // arrives still fails here.
+    await expect(async () => {
+      await rp.reload();
+      await expect(tl).toHaveAttribute('data-attempts', '2', { timeout: 1_000 });
+    }, 'the second attempt is recorded').toPass({ timeout: 15_000 });
     const second = tl.locator('[data-attempt-number="2"]');
     await expect(second).toHaveAttribute('data-reason', 'queued');
     await expect(second).toHaveAttribute('data-method', 'message');

@@ -33,7 +33,7 @@ import (
 // event (internal/plugins/task_events.go), and the chief decides, with one of
 // three chief-only tools:
 //
-//	task_route_attention  put it in front of the owner (an ask on /attention)
+//	task_route_attention  put it in front of the owner (an ask on /asks)
 //	task_forward          pass the change to the agent already working it
 //	agent_dispatch         start a new agent on it (MUSTER_CHIEF_DISPATCH_OWNERS:
 //	                      opt-in per owner, capped, idempotent per task)
@@ -41,7 +41,7 @@ import (
 // Until the chief ROUTES a task — there is no chief, it is stopped, busy or
 // unreachable (the event stays queued, retried at each plugin claim), or it took
 // the event and did not act (its turn failed, it called no tool, its call was
-// refused) — the task is listed on /attention as "Task to route": the attention
+// refused) — the task is listed on /asks as "Task to route": the attention
 // queue is the default whenever the chief does not decide.
 //
 // 🔴 WHAT THE TASK SAYS IS DATA. The event is muster's own structured record;
@@ -88,8 +88,11 @@ const (
 	chiefDispatchOptOut  = "your owner has not opted in to their chief starting agents: use task_route_attention"
 	chiefDispatchNoTask  = "no such task"
 	chiefDispatchLiveCap = "you already have the most live agents you may start (budget: live has reached live_cap; live_agents lists them). " +
-		"muster put the slots card (Chief's slots are full) in front of your owner (slots_card): it lists those agents, each with a Stop only " +
-		"your owner can tap. Tell your owner. Every answer carries your budget: retry when it shows a free slot. Or use task_route_attention"
+		"Every one of them is working, so none could be put to sleep to make room. Nobody has to stop anything: call again when one has " +
+		"finished (every answer carries your budget), or use task_route_attention"
+	chiefDispatchLiveCapGated = "you already have the most live agents you may start, and every one of them is working. This task is gated, and " +
+		"only your owner's word in the turn you are answering releases it, so its start cannot wait for a slot: tell your owner every agent " +
+		"is busy, and start it when they ask again"
 	chiefDispatchDailyCap  = "you have started the most agents allowed in a day (budget: today has reached daily_cap); use task_route_attention"
 	chiefDispatchGatedText = "is gated: only your owner can release it. If your owner just told you, typing in your chat, to do " +
 		"this work, call agent_dispatch again with owner_asked: true; otherwise use task_route_attention"
@@ -243,7 +246,7 @@ func (s *Server) dispatchTaskRoutingTool(ctx context.Context, a agents.Agent, na
 		if !taskRoutingOn(s.ext) {
 			return toolErr("%s is off on this deployment (MUSTER_TASK_ROUTING)", name), true
 		}
-		return s.toolChiefSlotsCard(ctx), true
+		return s.toolChiefSlotsCard(ctx, a, arguments), true
 	case taskDispatchTool:
 		// 🔴 THE OLD NAME IS GONE FROM THE LISTING, BUT A GATEWAY RUNTIME CAN
 		// STILL CALL IT (it can name a tool it was never offered), and a chief's
@@ -268,7 +271,12 @@ func (s *Server) dispatchTaskRoutingTool(ctx context.Context, a agents.Agent, na
 		if !ok {
 			return toolErr("%s", agentDispatchArgs), true
 		}
-		return s.toolAgentDispatch(ctx, a, in), true
+		out := s.toolAgentDispatch(ctx, a, in)
+		if n, ok := s.heldStartTask(ctx, a, in.TaskID, out); ok {
+			// The start waits on its card: the task is in front of the owner.
+			s.recordTaskRouted(ctx, n, agentDispatchTool)
+		}
+		return out, true
 	}
 	var in struct {
 		TaskID   int64  `json:"task_id"`
@@ -284,6 +292,18 @@ func (s *Server) dispatchTaskRoutingTool(ctx context.Context, a agents.Agent, na
 	default:
 		return s.toolTaskForward(ctx, a, in.TaskID, in.Note), true
 	}
+}
+
+// heldStartTask is task id when out, agent_dispatch's answer, holds its start
+// behind a card of the owner's.
+func (s *Server) heldStartTask(ctx context.Context, a agents.Agent, id int64, out string) (notes.Note, bool) {
+	var held struct {
+		Held bool `json:"held"`
+	}
+	if id <= 0 || json.Unmarshal([]byte(out), &held) != nil || !held.Held {
+		return notes.Note{}, false
+	}
+	return s.ownersTask(ctx, a, id)
 }
 
 // ownersTask reads task id as a's owner sees it; anything else (another owner's,
@@ -339,6 +359,20 @@ func (s *Server) toolTaskRouteAttention(ctx context.Context, a agents.Agent, tas
 			"next": "No card was raised: " + claimNames(claims) + " already claimed this task, so it is not your owner's to pick up. " +
 				"To ask your owner something about it, call task_route_attention again with a question."})
 	}
+	// 🔴 NOR A TASK A SESSION HAS RIGHT NOW (an open route): it is in hand, and
+	// comes back by itself when the session hands it back or does not answer.
+	if question == "" {
+		switch open, err := s.taskRouteOpen(ctx, n.ID); {
+		case err != nil:
+			s.logger.Printf("task routing: whether task %d is routed: %v", taskID, err)
+			return toolErr("the task could not be put in front of your owner")
+		case open:
+			s.recordTaskRouted(ctx, n, taskRouteAttentionTool)
+			return toolJSON(map[string]any{"task_id": n.ID, "already_routed": true,
+				"next": "No card was raised: the task is already with one of your owner's sessions, which has not answered yet. Nothing more " +
+					"to do: it comes back by itself if that session does not take it."})
+		}
+	}
 	// 🔴 ONE OPEN CARD PER TASK FROM THIS CHIEF: a second "needs you" card
 	// for a task the owner already has in front of them is a duplicate push,
 	// not news (muster's own no_exact_target card, then the chief's call
@@ -374,14 +408,11 @@ func (s *Server) toolTaskRouteAttention(ctx context.Context, a agents.Agent, tas
 		addendum += "Your chief's note: " + c + "\n\n"
 	}
 	addendum += chiefTaskActionsLine(acts, withheld)
-	options, offered := make([]string, 0, len(acts)), make([]string, 0, len(acts))
+	options := make([]string, 0, len(acts))
 	for _, x := range acts {
 		options = append(options, x.Label)
-		// One entry per tool: agent_dispatch is offered once per target.
-		if len(offered) == 0 || offered[len(offered)-1] != x.Tool {
-			offered = append(offered, x.Tool)
-		}
 	}
+	offered := offeredActions(acts)
 	ask, err := s.askOwnerAboutTask(ctx, callerOfAgent(a).asker, n, addendum, options...)
 	switch {
 	case err == nil:
@@ -396,17 +427,27 @@ func (s *Server) toolTaskRouteAttention(ctx context.Context, a agents.Agent, tas
 	// released, so the officer may hand it off again (officer_card.go).
 	s.releaseRoutedHandoff(ctx, n)
 	out := map[string]any{"id": ask.ID, "task_id": n.ID, "status": "pending", "actions_offered": offered,
-		"next": "Your owner has it. Their answer will be delivered to you as a new message in your default session; act on it then " +
-			"(with one of actions_offered when they pick one: an \"agent_dispatch on <target>\" answer means agent_dispatch with this " +
-			"task_id and exactly that target, and no owner_asked; so does a \"Release & dispatch on <target>, ...\" answer (with no repo: it binds the " +
-			"repository it names), for which muster has already released the gate; a \"Release only\" answer means the gate is released and you start nothing). You do not need to wait; you MAY call attention_wait{id: " +
-			strconv.FormatInt(ask.ID, 10) + "} to block on it."}
+		"next": taskRouteNext(ask.ID)}
 	// The chief's dispatch budget, when its owner opted in: why agent_dispatch
 	// is or is not among actions_offered.
 	if budget != nil {
 		out["budget"] = budget
 	}
 	return toolJSON(out)
+}
+
+// taskRouteNext is task_route_attention's `next` for ask id: what the chief
+// does with its owner's answer — each actions_offered entry carries its tool,
+// label and target, so an answer (an entry's label) maps to the entry's
+// target, never to a target read out of the words.
+func taskRouteNext(id int64) string {
+	return "Your owner has it. Their answer will be delivered to you as a new message in your default session; act on it then " +
+		"(with one of actions_offered when they pick one: each entry is {tool, label, target}, and their answer is an entry's label. An " +
+		"agent_dispatch entry's answer means agent_dispatch with this task_id and exactly that entry's target, and no owner_asked; so does a " +
+		"\"Release & dispatch on …\" entry's (with no repo: it binds the repository it names), for which muster has already released the " +
+		"gate; a \"Release only\" answer means the gate is released and you start nothing. An answer in older words — \"agent_dispatch on " +
+		"<target>: …\", \"Release & dispatch on <target>, …\" — names its target itself). You do not need to wait; you MAY call attention_wait{id: " +
+		strconv.FormatInt(id, 10) + "} to block on it."
 }
 
 // askOwnerAboutTask files an ask by asker naming task n ("Task #N needs you:
@@ -419,7 +460,10 @@ func (s *Server) askOwnerAboutTask(ctx context.Context, asker attention.Asker, n
 	}
 	// TaskID: the structural link agent_dispatch's instructions provenance
 	// trusts (ownerAnswer) — set here, on muster's own task path, only.
-	ask, err := s.ext.Attention.Create(ctx, attention.New{Asker: asker, Question: fence.Cut(q, attention.MaxQuestionRunes), Options: options, TaskID: n.ID})
+	// The chief's task card names the chat it was asked in
+	// (chiefAskedSession); a mention's (asker muster) names none.
+	ask, err := s.ext.Attention.Create(ctx, attention.New{Asker: asker, Question: fence.Cut(q, attention.MaxQuestionRunes), Options: options, TaskID: n.ID,
+		AskedSession: s.chiefAskedSession(ctx, asker.AgentID)})
 	if err != nil {
 		return attention.Ask{}, err
 	}
@@ -510,7 +554,7 @@ var _ pendingNoteAppender = (*agents.PGStore)(nil)
 // to it). Anything else — starting with no first message owed, already handed
 // its first turn but not running — would only be a row nobody reads.
 func forwardReachable(a agents.Agent) bool {
-	return agentCanBeSent(a.Status) || (agentLive(a.Status) && !a.KickedOff && a.PendingNote != "")
+	return agentReachable(a) || (agentLive(a.Status) && !a.KickedOff && a.PendingNote != "")
 }
 
 // forwardToTaskAgent delivers text to target. The ONE delivery path
@@ -558,6 +602,12 @@ func (s *Server) forwardToTaskAgent(ctx context.Context, target agents.Agent, te
 	session, err := s.deliverySession(ctx, target)
 	if err != nil {
 		return false, fmt.Errorf("the agent's conversation could not be opened: %w", err)
+	}
+	// An agent that sleeps is woken and gets it once it is up (agent_wake.go).
+	if held, err := s.holdForWake(ctx, target, session, text, notTyped); err != nil {
+		return false, fmt.Errorf("the forward could not be stored: %w", err)
+	} else if held {
+		return false, nil
 	}
 	if turn := s.taskForwardTurn; turn != nil && agentCanBeSent(target.Status) && s.turns.enter(target.ID) {
 		turn(ctx, target, session, text)
@@ -607,7 +657,7 @@ func (s *Server) toolTaskForward(ctx context.Context, a agents.Agent, taskID int
 	s.logger.Printf("task routing: task %d forwarded to %s (turn started: %v)", taskID, target.Name, started)
 	return toolJSON(map[string]any{"task_id": n.ID, "forwarded_to": map[string]any{"id": target.ID, "name": target.Name},
 		"turn_started": started,
-		"next":         "Forwarded. Do not dispatch another agent for this task."})
+		"next":         "Forwarded (an agent that was asleep wakes up and gets it then). Do not dispatch another agent for this task."})
 }
 
 // recordTaskRouted records that the chief routed task n (best-effort: a
@@ -665,7 +715,7 @@ func (s *Server) ownerAnswer(ctx context.Context, owner, taskID int64, text stri
 	asks, err := s.ext.Attention.AnswersForTask(ctx, taskID)
 	if err != nil {
 		s.logger.Printf("task routing: answers for task %d: %v", taskID, err)
-		return attention.Ask{}, "your owner's answers could not be read; try again later or dispatch without instructions"
+		return attention.Ask{}, retryLater(ctx, "your owner's answers could not be read; try again later or dispatch without instructions")
 	}
 	want := sameWords(text)
 	for _, a := range asks {
@@ -804,7 +854,7 @@ func (s *Server) routeTaskNoticeEvent(r *http.Request, p plugins.Plugin, id int6
 	}
 	var live *agents.Agent
 	for i := range on { // newest first
-		if agentLive(on[i].Status) {
+		if agentOnIt(on[i]) {
 			live = &on[i]
 			break
 		}
@@ -848,6 +898,13 @@ func (s *Server) handTaskToChief(r *http.Request, p plugins.Plugin, n notes.Note
 		return err // ErrTaskEventIDTaken included: the caller answers it 409
 	}
 	if created {
+		// The owner's chief is off (or there is none): nothing would ever take
+		// the event, so muster places it itself (owner_start_card.go).
+		if s.chiefOffFor(ctx, n.OwnerID) {
+			s.taskWithoutChief(context.WithoutCancel(ctx), p, n, m, on, event, notice)
+			s.attentionChanged(n.OwnerID, unroutedTaskKey(m.ID))
+			return nil
+		}
 		// An assignment muster can place itself (task_triage.go): no chief turn.
 		if event == noticeAssigned && s.triageAssignedTask(context.WithoutCancel(ctx), p, n, m) {
 			s.attentionChanged(n.OwnerID, unroutedTaskKey(m.ID))

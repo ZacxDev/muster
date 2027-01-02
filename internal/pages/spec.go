@@ -33,6 +33,8 @@ const (
 	BlockSession  = "session"
 	BlockFleet    = "fleet"
 	BlockOfficers = "officers"
+	// BlockPage is another page, embedded (embed.go).
+	BlockPage = "page"
 )
 
 // A review's decisions (Block.Decisions; review.go), in the order its
@@ -211,6 +213,10 @@ type Block struct {
 	// Officers are an officers block's officers (fleet.go), in order; none
 	// draws "No officers".
 	Officers []OfficerCard `json:"officers,omitempty"`
+	// Page is a page block's other page, by id (embed.go), and Size how it is
+	// drawn: EmbedSmall or EmbedMedium ("" too).
+	Page int64  `json:"page,omitempty"`
+	Size string `json:"size,omitempty"`
 }
 
 // GalleryItem is one item of a gallery or a review (Block.Items): a block's
@@ -300,6 +306,20 @@ func CleanTitle(s string) (string, error) {
 	return s, nil
 }
 
+// CleanSummary trims a summary and checks it as CleanTitle does a title: one
+// line of at most MaxSummaryRunes characters. Unlike a title it may be empty,
+// which is no summary.
+func CleanSummary(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	switch {
+	case utf8.RuneCountInString(s) > MaxSummaryRunes:
+		return "", invalid("the summary is longer than %d characters", MaxSummaryRunes)
+	case !plainLine(s):
+		return "", invalid("the summary is one line, and holds a line break, control or text-direction character")
+	}
+	return s, nil
+}
+
 // plainLine reports whether s holds no control, format (bidi) or line-break
 // character.
 func plainLine(s string) bool {
@@ -343,9 +363,14 @@ func Validate(blocks []Block) ([]Block, int, error) {
 	if len(blocks) > MaxBlocks {
 		return nil, 0, invalid("a page has at most %d blocks", MaxBlocks)
 	}
-	ids := map[string]bool{}
+	ids, embeds := map[string]bool{}, 0
 	for i := range blocks {
 		b := &blocks[i]
+		if b.Type == BlockPage {
+			if embeds++; embeds > MaxEmbeds {
+				return nil, 0, invalid("a page embeds at most %d other pages; link the rest", MaxEmbeds)
+			}
+		}
 		if err := validateBlock(b); err != nil {
 			return nil, 0, fmt.Errorf("block %d (%s): %w", i+1, b.Type, err)
 		}
@@ -430,9 +455,9 @@ func validateBlock(b *Block) error {
 	}
 	switch b.Type {
 	case BlockMarkdown, BlockQuestion, BlockChoice, BlockForm, BlockUpload, BlockApproval, BlockHTML, BlockGallery, BlockReview, BlockChat,
-		BlockCallout, BlockStats, BlockSections, BlockSession, BlockFleet, BlockOfficers:
+		BlockCallout, BlockStats, BlockSections, BlockSession, BlockFleet, BlockOfficers, BlockPage:
 	default:
-		return invalid("unknown block type %q (want markdown, callout, stats, sections, session, fleet, officers, question, choice, form, upload, approval, html, gallery, review or chat)", b.Type)
+		return invalid("unknown block type %q (want markdown, callout, stats, sections, session, fleet, officers, page, question, choice, form, upload, approval, html, gallery, review or chat)", b.Type)
 	}
 	if component(b.Type) {
 		switch {
@@ -480,6 +505,8 @@ func validateBlock(b *Block) error {
 		"session":         b.Session != nil,
 		"sessions":        len(b.Sessions) > 0,
 		"officers":        len(b.Officers) > 0,
+		"page":            b.Page != 0,
+		"size":            b.Size != "",
 	}
 	reads := map[string][]string{
 		BlockMarkdown: {"text"},
@@ -498,9 +525,10 @@ func validateBlock(b *Block) error {
 		BlockSession:  {"session"},
 		BlockFleet:    {"label", "sessions"},
 		BlockOfficers: {"label", "officers"},
+		BlockPage:     {"page", "size"},
 	}[b.Type]
 	for _, name := range []string{"text", "html", "required", "multiline", "options", "multiple", "fields", "submit_label", "comment", "label", "items", "pick", "layout", "variants", "decisions", "rank",
-		"decision_labels", "header", "messages", "draft", "tone", "title", "session", "sessions", "officers"} {
+		"decision_labels", "header", "messages", "draft", "tone", "title", "session", "sessions", "officers", "page", "size"} {
 		if !contains(reads, name) {
 			if err := unread(name, checks[name]); err != nil {
 				return err
@@ -553,6 +581,8 @@ func validateBlock(b *Block) error {
 		return validateFleet(b)
 	case BlockOfficers:
 		return validateOfficers(b)
+	case BlockPage:
+		return validatePageBlock(b)
 	case BlockForm:
 		if len(b.Fields) == 0 {
 			return invalid("a form needs fields")

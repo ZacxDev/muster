@@ -84,50 +84,70 @@ func relayOf(m agents.ChatMessage) *ui.ChatRelay {
 // the view strip all link mentions alike. The index is lazy: a log that names
 // nothing reads nothing.
 func (s *Server) withChatLogLive(ctx context.Context, v *ui.AgentDetailView, session agents.ChatSession) {
+	// 🔴 AN OFFICER'S CHAT (its page's Chat tab, ui.ChatSurfaceOfficer) IS
+	// LIVE BY THE SAME RULE, for what it can draw: whether a turn is running
+	// in it now (its turns are counted under its session's key by
+	// runOperatorChat, as every turn door counts an agent's), the page cards
+	// of its page tools, read as the viewer, and the mentions its replies
+	// make. Not the asks of its turn: its questions are their own slot
+	// above the conversation (officer_chat_tab.go). Not the chief's cards,
+	// the dispatched agents' or the routed answers: an officer's chat lane
+	// files none of them.
+	if v.Surface == ui.ChatSurfaceOfficer {
+		v.TurnInFlight = s.sessionTurns.inFlight(session.SessionKey)
+		v.PageCards = s.pageCardsFor(ctx, v.Messages)
+		v.Mentions = s.chatMentionIndex(ctx, false)
+		for _, l := range v.Messages {
+			if l.Role == "assistant" {
+				v.Mentions.Prime(l.Content)
+			}
+		}
+		return
+	}
 	// Every card below is drawn IN this chat: an owner card asked in it is
 	// answered here (askedInThisChat).
 	ctx, chat := withAskCardChat(ctx, session)
+	// The chief's question cards' "Other" box carries the microphone while
+	// dictation is on (ui owner_ask.go), on the page and on every refetch of
+	// its log alike: a refetch that drew it without one took the mic away.
+	v.Dictate = s.dictatePath()
 	v.TurnInFlight = s.sessionTurns.inFlight(session.SessionKey)
 	v.DispatchCards = s.dispatchCardsFor(ctx, v.Messages)
 	v.PageCards = s.pageCardsFor(ctx, v.Messages)
 	v.RouteAnswers = s.routeAnswerCardsFor(ctx, session.AgentID, v.Messages)
-	v.OwnerCards = s.ownerCardsFor(ctx, session, v.Messages)
-	// The chief's question cards this chat draws with buttons (#496's one card
-	// per answer): only those are answered here as the owner's next message.
-	chat.drawnFrom(v.Messages, v.OwnerCards)
-	// Each ask the agent raised, under the call that raised it (ask_cards.go).
-	v.AskCards = s.askCardsForChat(ctx, session, v.Messages)
 	// The chief's chat: its replies draw session cards (session_cards.go) and
 	// its newest reply is never folded (ui.AgentDetailView.UnfoldNewest).
 	a, chief, err := s.agentIsChief(ctx, session.AgentID)
 	if err != nil {
 		s.logger.Printf("chat log: agent %d: could not decide whether it is the chief: %v", session.AgentID, err)
 	}
-	// Every other ask the agent's calls raised — a call invite, a task's card,
-	// a proposal, a page share, a held start … — under its call, and, in the
-	// chief's chat, its asks still open that no call here draws, pinned at the
-	// top (chief_chat_asks.go).
 	back := ""
 	if a.Name != "" {
 		back = ui.AgentSessionHref(a.Name, session.ID)
 	}
-	// Not in the session view's chief strip either: the view draws its own
-	// proposal card whole (#mv-proposal-card), and a second copy in the
-	// strip, fixed above the composer, grew over it and took its taps.
-	var raised map[string]ui.AskCard
-	if v.Surface != ui.ChatSurfaceViewStrip {
-		raised = s.chiefRaisedCards(ctx, session, v.Messages, back)
-	}
-	for tool, c := range raised {
-		if v.AskCards == nil {
-			v.AskCards = map[string]ui.AskCard{}
-		}
-		v.AskCards[tool] = c
-	}
-	// Not where the pin is not drawn (the session view's chief strip): its
-	// reads would be thrown away.
+	// The cards its calls draw (chatCallCards). Not the raised ones in the
+	// session view's chief strip: the view draws its own proposal card whole
+	// (#mv-proposal-card), and a second copy in the strip, fixed above the
+	// composer, grew over it and took its taps.
+	v.OwnerCards, v.AskCards = s.chatCallCards(ctx, chat, session, v.Messages, back, v.Surface != ui.ChatSurfaceViewStrip)
+	// Not in the session view's chief strip, which draws no raised card. The
+	// asks of this chat no call here draws — its turn still running, a call
+	// out of the drawn window — are drawn at its end (chat_turn_asks.go). An
+	// ask of any other chat, or of none, is not drawn here at all: it is the
+	// Asks queue's (chief_chat_asks.go).
 	if chief && v.Surface != ui.ChatSurfaceViewStrip {
-		v.PinnedAsks = s.chiefPinnedAsks(ctx, session, a.ID, chiefChatPlaced(v), back)
+		v.TurnAsksLive = true
+		// Whether or not a turn is still COUNTED here (TurnInFlight): the
+		// turn that asked is the one whose rows are not stored yet, and a
+		// turn's count ends before its rows land (chat_turn_asks.go).
+		v.TurnAsks = s.chatTurnAsks(ctx, session, v.Messages, len(v.Messages) >= chatHistoryCap, chiefChatPlaced(v), true, back)
+	}
+	// A dispatched agent's chat: the asks of its turn not stored yet, at the
+	// chat's end, in a slot that re-reads them on every change of the asks
+	// (chat_turn_asks.go). Not an agent whose kind could not be read.
+	if err == nil && a.ID > 0 && !chief {
+		v.TurnAsksLive = s.ext.Attention != nil
+		v.TurnAsks = s.chatTurnAsks(ctx, session, v.Messages, len(v.Messages) >= chatHistoryCap, askCardsPlaced(v.AskCards), false, "")
 	}
 	// A team's shared chat names who typed each line (chatTypers).
 	s.chatTypers(ctx, agentOwnerID(a), v.Messages)
@@ -138,6 +158,31 @@ func (s *Server) withChatLogLive(ctx context.Context, v *ui.AgentDetailView, ses
 			v.Mentions.Prime(l.Content)
 		}
 	}
+}
+
+// chatCallCards is the cards session's chat (its stored rows lines) draws AT
+// ITS CALLS — THE ONE copy of that rule, for the log (withChatLogLive) and the
+// chief's slot read (chiefCallPlaced) alike: owner, each STORED ask_owner
+// card's state (ownerCardsFor), with the ones drawn with buttons recorded on
+// chat (#496: only those are answered here as the owner's next message); asks,
+// each attention_ask call's card (askCardsForChat) and, with raise, every other
+// card the agent's calls raised — a call invite, a task's card, a proposal, a
+// page share, a held start … (chiefRaisedCards; back is the chat's own page).
+func (s *Server) chatCallCards(ctx context.Context, chat *askCardChat, session agents.ChatSession, lines []ui.ChatLine, back string,
+	raise bool) (owner map[string]ui.OwnerCardState, asks map[string]ui.AskCard) {
+	owner = s.ownerCardsFor(ctx, session, lines)
+	chat.drawnFrom(lines, owner)
+	asks = s.askCardsForChat(ctx, session, lines)
+	if !raise {
+		return owner, asks
+	}
+	for tool, c := range s.chiefRaisedCards(ctx, session, lines, back) {
+		if asks == nil {
+			asks = map[string]ui.AskCard{}
+		}
+		asks[tool] = c
+	}
+	return owner, asks
 }
 
 // ownerCardsFor reads the stored ask of every ask_owner call in lines
@@ -244,6 +289,9 @@ func ownerCardState(a attention.Ask) ui.OwnerCardState {
 		st.Status, st.Closed = ui.OwnerCardClosed, "was withdrawn"
 	default:
 		st.Status = ui.OwnerCardOpen
+		// Where the card is answered when no chat claims it (a session view's
+		// chief strip): the ask's own answer route, named here only.
+		st.AnswerPath = askAnswerPath(strconv.FormatInt(a.ID, 10))
 	}
 	return st
 }

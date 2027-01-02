@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"sync"
@@ -277,6 +278,21 @@ func (o *Objects) Get(_ context.Context, key string) (io.ReadCloser, int64, erro
 		return nil, 0, uploads.ErrNotFound
 	}
 	return io.NopCloser(bytes.NewReader(b)), int64(len(b)), nil
+}
+
+// GetRange opens n bytes of a stored object from off.
+func (o *Objects) GetRange(_ context.Context, key string, off, n int64) (io.ReadCloser, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.Gets++
+	b, ok := o.objs[key]
+	if !ok {
+		return nil, uploads.ErrNotFound
+	}
+	if off < 0 || n < 1 || off+n > int64(len(b)) {
+		return nil, fmt.Errorf("uploadstest: bytes %d+%d of a %d-byte object", off, n, len(b))
+	}
+	return io.NopCloser(bytes.NewReader(b[off : off+n])), nil
 }
 
 // Delete removes an object.

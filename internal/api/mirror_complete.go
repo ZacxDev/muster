@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/ui"
@@ -11,9 +12,11 @@ import (
 
 // ---------------------------------------------------------------------------
 // THE COMPOSER MENU'S DATA (ui.MirrorCompletePath): what a mirrored window's
-// message bar offers after `/` (Claude Code's built-in commands, and the
-// commands and skills the window's host reports — user, plugin and the
-// window's PROJECT).
+// message bar offers after `/`. Where it comes from is the window's runtime's
+// (mirror.RuntimeSpec.Menu): for Claude Code its built-in commands, and the
+// commands and skills the window's host reports — user, plugin and the window's
+// PROJECT; for opencode the list its host read from opencode; for Codex the skills
+// its host found, typed with `$`; for a runtime with no list, nothing.
 //
 // 🔴 OWNER-SCOPED LIKE EVERY MIRROR ROUTE: the window is resolved through
 // mirrorEntry — the request principal's hosts only — so another user's host,
@@ -21,9 +24,9 @@ import (
 // lookup on the same principal again. Only the host's owner ever sees what that
 // host reports.
 //
-// 🔴 IT ALWAYS ANSWERS WITH THE BUILT-INS. A host that cannot say — an older
+// 🔴 IT ALWAYS ANSWERS WITH THE RUNTIME'S BUILT-INS. A host that cannot say — an older
 // muster-mirror, an offline host, one that timed out — is not an error to the
-// page: the built-in commands are still the menu, and Note says why nothing of
+// page: a runtime's built-in commands are still its menu, and Note says why nothing of
 // the host's is in it.
 //
 // The page draws every string as TEXT. encoding/json escapes `<`, `>` and `&`
@@ -44,8 +47,11 @@ type composerMenu struct {
 	Host bool `json:"host"`
 	// Truncated: the host's catalog was cut to the wire's bounds.
 	Truncated bool `json:"truncated,omitempty"`
-	// Note says why the host's commands are missing, "" when they are not.
+	// Note says why the host's commands are missing, or else the runtime's own
+	// word on its menu (mirror.RuntimeSpec.MenuNote).
 	Note string `json:"note,omitempty"`
+	// Sigil is what an entry is typed with, when it is not `/`.
+	Sigil string `json:"sigil,omitempty"`
 }
 
 // The notes the menu shows under a built-ins-only list.
@@ -54,6 +60,15 @@ const (
 	composerMenuNoteOffline = "Built-in commands only: the host is offline."
 	composerMenuNoteFailed  = "Built-in commands only: the host did not send its skills or commands."
 )
+
+// composerMenuNote is note for a window of r: one with no built-in commands
+// has no list to call one.
+func composerMenuNote(r mirror.RuntimeSpec, note string) string {
+	if rest, ok := strings.CutPrefix(note, "Built-in commands only: "); ok && len(r.BuiltinMenu) == 0 {
+		return "No commands to show: " + rest
+	}
+	return note
+}
 
 func (s *Server) registerMirrorCompleteRoutes(mux Mux) {
 	mux.HandleFunc("GET "+ui.MirrorCompletePath, s.requireSession(s.handleMirrorComplete))
@@ -69,8 +84,10 @@ func (s *Server) handleMirrorComplete(w http.ResponseWriter, r *http.Request) {
 	}
 	var host mirror.Catalog
 	out := composerMenu{}
+	runtime := e.MenuSpec()
 	cat, can := s.ext.Mirror.(mirrorCatalog)
 	switch {
+	case !runtime.HasMenu():
 	case !h.Online:
 		out.Note = composerMenuNoteOffline
 	case !can:
@@ -79,7 +96,7 @@ func (s *Server) handleMirrorComplete(w http.ResponseWriter, r *http.Request) {
 		c, err := cat.CatalogWindow(r.Context(), h.Host, e.Session, e.Window)
 		switch {
 		case err == nil:
-			host, out.Host, out.Truncated = c, true, c.Truncated
+			host = c
 		case errors.Is(err, mirror.ErrCatalogUnsupported):
 			out.Note = composerMenuNoteOld
 		case errors.Is(err, mirror.ErrHostOffline):
@@ -89,9 +106,20 @@ func (s *Server) handleMirrorComplete(w http.ResponseWriter, r *http.Request) {
 			out.Note = composerMenuNoteFailed
 		}
 	}
-	merged := mirror.MergeBuiltins(host)
-	out.Commands = merged.Commands
-	out.Truncated = out.Truncated || merged.Truncated
+	menu, fromHost := runtime.Menu(host)
+	switch {
+	case !runtime.HasMenu():
+	case out.Note != "":
+	case !fromHost:
+		// A catalog of another runtime: a host that predates this one's, or a
+		// pane whose agent changed since the window was listed.
+		out.Note = composerMenuNoteOld
+	default:
+		out.Host, out.Note = true, runtime.MenuNote
+	}
+	out.Sigil = runtime.MenuSigil
+	out.Note = composerMenuNote(runtime, out.Note)
+	out.Commands, out.Truncated = menu.Commands, menu.Truncated
 	if out.Commands == nil {
 		out.Commands = []mirror.CatalogEntry{}
 	}

@@ -35,6 +35,19 @@ const (
 // wrong reason (the test also asserts nothing was cut).
 const fcSentinel = "zq sentinel"
 
+// fcGitHubRepo is the fixture's GitHub repository: a sentinel too (the mail's
+// "zq" check catches it), but an <owner>/<name>, since only one is a
+// repository (focus.RepoOf) — fcSentinel's space makes it a plain folder's
+// name, which names none.
+const fcGitHubRepo = "zq-sentinel/githubrepo"
+
+// fcSentinelTime is the instant every non-mail time field is set to, and
+// fcSentinelStamp its RFC 3339 spelling, which the mail may not carry: no
+// other time in the fixture falls in that year.
+var fcSentinelTime = time.Date(1987, 6, 5, 4, 3, 2, 0, time.UTC)
+
+const fcSentinelStamp = "1987-06-05T04:03:02Z"
+
 // fcMailAllowed is the fleetFact fields whose VALUE the mail reply may carry
 // (screened); fcFact sets them to real values. Every OTHER field is filled
 // with sentinels, recursively, and none may appear: a field added to fleetFact
@@ -48,11 +61,15 @@ var fcMailAllowed = map[string]bool{"Subject": true, "Title": true, "Repo": true
 
 // fcFill puts a sentinel naming path into every string reachable from v:
 // a string, each element of a (one-element) slice, each field of a struct,
-// the target of a pointer. Any other kind — a number, a bool, a map, a struct
-// with unexported fields such as time.Time — cannot carry a sentinel, so it
-// fails the test instead of passing unseen.
+// the target of a pointer; a time.Time is set to fcSentinelTime. Any other
+// kind — a number, a bool, a map, a struct with unexported fields — cannot
+// carry a sentinel, so it fails the test instead of passing unseen.
 func fcFill(t *testing.T, v reflect.Value, path string) {
 	t.Helper()
+	if v.Type() == reflect.TypeOf(time.Time{}) {
+		v.Set(reflect.ValueOf(fcSentinelTime))
+		return
+	}
 	switch v.Kind() {
 	case reflect.String:
 		v.SetString(fcSentinel + " " + strings.ToLower(path))
@@ -98,6 +115,7 @@ func fcFact(t *testing.T, sub focus.Subject, title, cwd string) fleetFact {
 		}
 	}
 	f.Title, f.Repo = "pane-"+title[len("Collector-test "):len("Collector-test ")+4], "wombat-repo"
+	f.GitHubRepo = fcGitHubRepo
 	// Cwd decides the filter, so it must be a real directory; its LEAF is the
 	// sentinel, and the whole of it must not appear.
 	f.Cwd = cwd
@@ -134,7 +152,15 @@ func fcMail(t *testing.T, c fleetCollected) string {
 // with the contract's exact shape, and no sentinel, host, directory or
 // out-of-prefix/unknown-directory session anywhere.
 func TestTheMailEncoderCarriesNoCollectorOnlyField(t *testing.T) {
-	out := fcMail(t, fcCollected(t))
+	c := fcCollected(t)
+	// The in-prefix session is an OFFICER'S (fleetFact.Officer, sentinelled
+	// like every collector-only field — its project, what it is on and its
+	// last item): the mail must still carry none of it, no `officer` key (the
+	// shape check below), and no section words.
+	if o := c.Facts[0].Officer; o == nil || o.Now == nil || o.Last == nil || o.Project == "" {
+		t.Fatalf("the fixture's officer facts are not filled: %+v", o)
+	}
+	out := fcMail(t, c)
 	// Positive control: the in-prefix session IS described, so the absences
 	// below are not those of an empty reply.
 	if !strings.Contains(out, fcInTitle) || !strings.Contains(out, "acme-labs/wombat#7") || !strings.Contains(out, `"name":"pane-in-p"`) {
@@ -145,7 +171,8 @@ func TestTheMailEncoderCarriesNoCollectorOnlyField(t *testing.T) {
 	if strings.Contains(out, "secret-shaped") || strings.Contains(out, "[removed]") {
 		t.Fatalf("the secret screen cut something; the fixture must not look secret-shaped: %s", out)
 	}
-	for _, never := range []string{fcSentinel, "zq", fcPrefix, "/opt/", fcOutTitle, fcUnkTitle, "fc-out", "fc-unk"} {
+	for _, never := range []string{fcSentinel, "zq", fcPrefix, "/opt/", fcOutTitle, fcUnkTitle, "fc-out", "fc-unk", fcSentinelStamp,
+		"officer", "Officers"} {
 		if strings.Contains(out, never) {
 			t.Errorf("the mail carries %q: %s", never, out)
 		}
@@ -203,7 +230,7 @@ func TestTheToolEncoderShowsWhatTheMailWithholds(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{fcSentinel + " host", fcSentinel + " name", "zqonlinehost", "zqofflinehost",
-		fcOutTitle, fcUnkTitle} {
+		fcOutTitle, fcUnkTitle, `"officer":{"project":"` + fcSentinel + ` officerproject"}`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the tool lacks %q: %s", want, out)
 		}
@@ -212,6 +239,73 @@ func TestTheToolEncoderShowsWhatTheMailWithholds(t *testing.T) {
 	for _, never := range []string{"zqleaf"} {
 		if strings.Contains(out, never) {
 			t.Errorf("the tool carries %q: %s", never, out)
+		}
+	}
+}
+
+// TestTheCurrentFocusIsTheOwnersReadsOnly: each session's latest stored
+// focus — title, description and when it was written — is carried by the
+// owner's own reads (fleetEncodeOpts.Current) and by no other door: the
+// chief's tool leaves it out to keep its 32 KiB for sessions, and the mail
+// never carries a description. The GitHub repository is carried by the tool
+// and the reads (the page folds a worktree into its repository by it), never
+// by the mail (TestTheMailEncoderCarriesNoCollectorOnlyField's sentinels).
+func TestTheCurrentFocusIsTheOwnersReadsOnly(t *testing.T) {
+	c := fcCollected(t)
+	now := time.Unix(1_700_000_200, 0)
+	reads, err := encodeFleetReport(c, fleetWindow{}, nil, now, nil, fleetReportReadMaxBytes, fleetEncodeOpts{Current: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool, err := encodeFleetReport(c, fleetWindow{}, nil, now, nil, overviewMaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 🔴 The mail door ignores the option: asked for it, it still carries none.
+	id := "req-fc"
+	mail, err := encodeFleetReport(c, fleetWindow{Since: "S", Until: "U", Zone: "UTC"}, &id, now,
+		&fleetMail{paths: plugins.FleetReportPaths{fcPrefix}}, plugins.MaxDraftBytes, fleetEncodeOpts{Current: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	current := `"current":{"title":"` + fcSentinel + ` currenttitle","description":"` + fcSentinel +
+		` currentdescription","at":"` + fcSentinelStamp + `"}`
+	github := `"github_repo":"` + fcGitHubRepo + `"`
+	// An officer's session: its project rides with github_repo (the tool and
+	// the reads); what it is on now and its last item with the current focus
+	// (the reads only).
+	project := `"officer":{"project":"` + fcSentinel + ` officerproject"`
+	items := project + `,"now":{"title":"` + fcSentinel + ` officernowtitle","at":"` + fcSentinelStamp + `"},"last":{"title":"` +
+		fcSentinel + ` officerlasttitle","at":"` + fcSentinelStamp + `"}}`
+	for _, c := range []struct {
+		door, out       string
+		current, github bool
+	}{
+		{"the owner's reads", reads, true, true},
+		{"the chief's tool", tool, false, true},
+		{"the mail", mail, false, false},
+	} {
+		if got := strings.Contains(c.out, project); got != c.github {
+			t.Errorf("%s: carries the officer's project %v; want %v: %s", c.door, got, c.github, c.out)
+		}
+		if got := strings.Contains(c.out, items); got != c.current {
+			t.Errorf("%s: carries the officer's items %v; want %v: %s", c.door, got, c.current, c.out)
+		}
+		if got := strings.Contains(c.out, `"now":`) || strings.Contains(c.out, `"last":`); got != c.current {
+			t.Errorf("%s: has an officer item key %v; want %v", c.door, got, c.current)
+		}
+		if got := strings.Contains(c.out, current); got != c.current {
+			t.Errorf("%s: carries the current focus %v; want %v: %s", c.door, got, c.current, c.out)
+		}
+		if got := strings.Contains(c.out, `"current"`); got != c.current {
+			t.Errorf("%s: has a current key %v; want %v", c.door, got, c.current)
+		}
+		if got := strings.Contains(c.out, github); got != c.github {
+			t.Errorf("%s: carries the GitHub repository %v; want %v: %s", c.door, got, c.github, c.out)
+		}
+		// `repository` (focus.RepoOf) rides with github_repo: never the mail's.
+		if got := strings.Contains(c.out, `"repository":"`+fcGitHubRepo+`"`); got != c.github {
+			t.Errorf("%s: carries the repository %v; want %v: %s", c.door, got, c.github, c.out)
 		}
 	}
 }
@@ -335,6 +429,76 @@ func TestTheCollectorAndStallLedger(t *testing.T) {
 		sort.Strings(got[name])
 		if g := strings.Join(got[name], ","); g != callers {
 			t.Errorf("%s is referenced from [%s]; the ledger says [%s]", name, g, callers)
+		}
+	}
+}
+
+// fcCurrentCollected is one session whose window title and current focus are
+// title (written at at), described by desc.
+func fcCurrentCollected(title, desc string, at time.Time) fleetCollected {
+	return fleetCollected{Facts: []fleetFact{{Subject: focus.MirrorSubject("fc-cur"), State: "active",
+		FirstAt: time.Unix(1_700_000_000, 0), LastAt: time.Unix(1_700_000_100, 0),
+		Titles:  []focus.TitleAt{{Title: title, At: at}},
+		Current: &fleetCurrent{Title: title, Description: desc, At: at}}}}
+}
+
+// TestTheOwnersReadCountsAWithheldCurrentFieldOnce: a current focus title
+// (and description) holding an invisible character is withheld on the
+// owner's read like any field, but NOT counted again: the window's copy of
+// the title already counts it, so the read's coverage is the tool's, exactly
+// — one field withheld (positive control: the count is there at all).
+func TestTheOwnersReadCountsAWithheldCurrentFieldOnce(t *testing.T) {
+	c := fcCurrentCollected("Tuning the​ ferret cache", "Watching​ hit rates.", time.Unix(1_700_000_050, 0))
+	now := time.Unix(1_700_000_200, 0)
+	reads, err := encodeFleetReport(c, fleetWindow{}, nil, now, nil, fleetReportReadMaxBytes, fleetEncodeOpts{Current: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tool, err := encodeFleetReport(c, fleetWindow{}, nil, now, nil, overviewMaxBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var r, tl fleetReport
+	if err := json.Unmarshal([]byte(reads), &r); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(tool), &tl); err != nil {
+		t.Fatal(err)
+	}
+	rc, _ := json.Marshal(r.Coverage)
+	tc, _ := json.Marshal(tl.Coverage)
+	if string(rc) != string(tc) || !strings.Contains(string(tc), `"1 field(s) withheld (an invisible character)"`) {
+		t.Errorf("coverage: read %s, tool %s; want both exactly one field withheld", rc, tc)
+	}
+	if len(r.Sessions) != 1 || r.Sessions[0].Current == nil || r.Sessions[0].Current.Title != fleetWithheld ||
+		r.Sessions[0].Current.Description != fleetWithheld {
+		t.Errorf("the read's current focus is not withheld: %s", reads)
+	}
+}
+
+// TestTheOwnersReadLeavesOutAFocusWrittenAfterTheWindow: a current focus
+// written after the window's end (opts.Until) is left out of a past window;
+// one written at or before it, or with no bound, is carried.
+func TestTheOwnersReadLeavesOutAFocusWrittenAfterTheWindow(t *testing.T) {
+	at := time.Unix(1_700_000_050, 0)
+	c := fcCurrentCollected("Grooming the ferret backlog", "", at)
+	for _, x := range []struct {
+		name  string
+		until time.Time
+		want  bool
+	}{
+		{"a window ending before it", at.Add(-time.Second), false},
+		{"a window ending as it was written", at, true},
+		{"a window ending after it", at.Add(time.Hour), true},
+		{"no bound", time.Time{}, true},
+	} {
+		out, err := encodeFleetReport(c, fleetWindow{}, nil, at.Add(2*time.Hour), nil, fleetReportReadMaxBytes,
+			fleetEncodeOpts{Current: true, Until: x.until})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(out, `"current":{"title":"Grooming the ferret backlog"`); got != x.want {
+			t.Errorf("%s: carries the current focus %v; want %v: %s", x.name, got, x.want, out)
 		}
 	}
 }

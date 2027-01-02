@@ -38,6 +38,10 @@ var sitesLedger = map[string][]string{
 	"internal/connectors/proxy.go": {"header:forwarded", "header:x-forwarded-for", "header:x-real-ip"},
 	// The preview gateway STRIPS these before proxying to a host's app.
 	"internal/previewgw/proxy.go": {"header:forwarded", "header:true-client-ip", "header:x-real-ip"},
+	// The host daemon's MCP endpoint: the client's end of the connection, looked up
+	// in this machine's own /proc/net/tcp to find the PROCESS that holds it. It names
+	// no client by address, and must be the socket's own peer, never a header's word.
+	"internal/mirrorhost/mcpproxy_peer.go": {"RemoteAddr"},
 	// The tunnel's stream type implements net.Conn's RemoteAddr method.
 	"internal/preview/tunnel/tunnel.go": {"method:RemoteAddr"},
 }

@@ -166,6 +166,20 @@ type outboundFixture struct {
 	// bus, when set, is the server's event bus (from New, so nothing races
 	// its assignment): a test subscribes to read what was broadcast.
 	bus *sse.Broadcaster
+	// transcriber, when set, is the server's speech-to-text service (set
+	// before anything starts, as pushes): a message box draws its mic.
+	transcriber Transcriber
+	// reachPublic is OfficersConfig.InstancesReachPublic: the officer's
+	// instances may fetch a link on muster's public URL (false, the zero
+	// value: egress-locked pods, the chat's paperclip muted).
+	reachPublic bool
+	// reachConnect is OfficersConfig.InstancesReachConnect: a locked
+	// officer's instances reach muster's connect surface, where a chat's
+	// files are fetched instead (officer_chat_files.go).
+	reachConnect bool
+	// uploads, when set, is the server's upload service in place of the
+	// world's bare one (a store and a signer: a chat's attachments).
+	uploads *uploads.Service
 }
 
 func newOutboundWorldWith(t *testing.T, grant bool, fx outboundFixture) *outboundWorld {
@@ -217,6 +231,9 @@ func newOutboundWorldWith(t *testing.T, grant bool, fx outboundFixture) *outboun
 	ext := Extensions{Agents: agents.NewPG(f.pool), Connectors: f.store, Provisioner: stubProvisioner{}, Kinds: stubKinds{pick: "acct-one"},
 		Attention: attention.NewPG(f.pool), Plugins: ps, Users: users.NewPG(f.pool),
 		Uploads: &uploads.Service{Objects: objs}, APITokens: apitokens.NewPG(f.pool)}
+	if fx.uploads != nil {
+		ext.Uploads = fx.uploads
+	}
 	if fx.pages {
 		ext.Pages = pages.NewPG(f.pool)
 	}
@@ -228,6 +245,9 @@ func newOutboundWorldWith(t *testing.T, grant bool, fx outboundFixture) *outboun
 	}
 	if fx.gateway != nil {
 		ext.Gateway = fx.gateway
+	}
+	if fx.transcriber != nil {
+		ext.Transcriber = fx.transcriber
 	}
 	var pusher *payloadPusher
 	if fx.pushes {
@@ -265,7 +285,7 @@ func newOutboundWorldWith(t *testing.T, grant bool, fx outboundFixture) *outboun
 	if err := store.PutDef(ctx, 1, builtin.Def{Officer: builtinOfficerID, Enabled: true}); err != nil {
 		t.Fatal(err)
 	}
-	ocfg := OfficersConfig{Officers: list, InstallSession: discardSession, Builtin: store}
+	ocfg := OfficersConfig{Officers: list, InstallSession: discardSession, Builtin: store, InstancesReachPublic: fx.reachPublic, InstancesReachConnect: fx.reachConnect}
 	if fx.usage != nil {
 		ocfg.UsageSource, ocfg.NoUsageRun = fx.usage, true
 	}

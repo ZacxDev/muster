@@ -40,11 +40,12 @@ func (s *Server) failoverPolicy(a agents.Agent) (pinned, optIn bool) {
 // kickoff deliverer sends KickoffText once the restarted pod is ready, the
 // path a Start of an existing instance takes), and every live claim it held is
 // released so the item it was working is claimable again at once instead of
-// when its lease lapses. Every other agent: nothing (its next turn simply runs
-// on the new account).
+// when its lease lapses. Every other agent: its next turn simply runs on the new
+// account, and the files of one a message has just woken go along (keepOverMove).
 func (s *Server) failoverPrepare(ctx context.Context, a agents.Agent) error {
 	o, n, ok := s.officerOf(a)
 	if !ok {
+		s.keepOverMove(ctx, a)
 		return nil
 	}
 	octx := s.officerPrincipal(ctx, o.Owner)

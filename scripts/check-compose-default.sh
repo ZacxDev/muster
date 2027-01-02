@@ -2,7 +2,7 @@
 # deploy/docker-compose.yml defaults to a release this file can run, the
 # NEWEST one (after a short grace period), and that release's images exist.
 #
-#   scripts/check-compose-default.sh                 check (CI: release-dry-run)
+#   scripts/check-compose-default.sh                 check (CI: compose)
 #   scripts/check-compose-default.sh --state         the check, printing only its state:
 #                                                    ok | grace | bootstrap (exit 0), else exit 1
 #   scripts/check-compose-default.sh --bump [X.Y.Z]  rewrite the default to X.Y.Z (default: the

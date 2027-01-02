@@ -23,7 +23,7 @@ import (
 // fixture's waiting window, a pending reply draft, and the ask log holding
 // four stale rows that never got an outcome — and every surface that says how
 // much is open says the same literal 3: the Asks page's header, the sidebar's
-// Asks tab badge (/attention/badge; on More's header before Asks became a
+// Asks tab badge (/asks/badge; on More's header before Asks became a
 // tab), the ☰ menu badge (/ui/nav/waiting) — and the Asks tab LISTS that many
 // rows (ui.NavAsksPath, the one open set: nav_asks.go). (The
 // Log tab's "How it ended" "No answer" row is the log's own breakdown: 5.) And the Open feed is not "All clear" while a draft
@@ -48,7 +48,7 @@ func TestEverySurfaceShowsTheSameOpenCount(t *testing.T) {
 	}
 	const want = "3"
 
-	page := f.page(t, "/attention")
+	page := f.page(t, "/asks")
 	if !strings.Contains(page, `data-asks-open-count aria-live="polite">`+want+` open</span>`) {
 		t.Errorf("the page header: %s", regexp.MustCompile(`data-asks-open-count[^<]*<`).FindString(page))
 	}
@@ -68,7 +68,7 @@ func TestEverySurfaceShowsTheSameOpenCount(t *testing.T) {
 	// Total): its "No answer" is the rows with no outcome yet — the four stale
 	// rows and the live ask's — never the live open count (audit of #787, 🟡4),
 	// and never worded "Open" (TestTheLogNeverSaysTheHeadersOpenWord).
-	logPanel := f.page(t, "/attention?tab=log")
+	logPanel := f.page(t, "/asks/history?tab=log")
 	if got := regexp.MustCompile(`data-count="open"><dt[^>]*>No answer</dt><dd[^>]*>(\d+)</dd>`).FindStringSubmatch(logPanel); got == nil || got[1] != "5" {
 		t.Errorf("the Log's No answer row: %v, want the log's own 5", got)
 	}
@@ -78,21 +78,20 @@ func TestEverySurfaceShowsTheSameOpenCount(t *testing.T) {
 	}
 }
 
-// TestTheOpenFeedSaysDraftsWaitInsteadOfAllClear: with no card on the Open
-// feed and a reply draft pending, the feed draws the drafts' empty state (a
-// link to the Drafts tab, the count in words), never All clear; with nothing
-// at all it is All clear. Both carry the drafts marker the feed's script
-// counts. RED at origin/main: All clear beside "Drafts (1)".
-func TestTheOpenFeedSaysDraftsWaitInsteadOfAllClear(t *testing.T) {
+// TestTheFeedIsNotAllClearWhileADraftWaits: with no other card and a reply
+// draft pending, the queue's list draws no empty state at all — never All
+// clear, and no "drafts wait over there" line: the draft is a card of the same
+// feed (asks_history.go) — only the drafts marker the feed's script counts;
+// with nothing at all it is All clear. CHANGED (the one feed): a "Nothing
+// else is open" state linked to the Drafts tab.
+func TestTheFeedIsNotAllClearWhileADraftWaits(t *testing.T) {
 	draft := designItems()[5:6]
 	out, n := askFeedHTML(draft, "", 0, designNow)
-	if n != 0 || strings.Contains(out, "All clear") || !strings.Contains(out, `data-asks-empty="drafts"`) ||
-		!strings.Contains(out, `<span data-asks-drafts-n>1</span> draft waits for your decision.`) ||
-		!strings.Contains(out, `href="/attention?tab=drafts"`) || !strings.Contains(out, `<li hidden aria-hidden="true" data-asks-drafts="1"></li>`) {
+	if n != 0 || out != `<li hidden aria-hidden="true" data-asks-drafts="1"></li>` {
 		t.Fatalf("a draft alone: %s", out)
 	}
 	two := append(append([]attentionItem{}, draft...), draft...)
-	if out, _ := askFeedHTML(two, "", 0, designNow); !strings.Contains(out, `<span data-asks-drafts-n>2</span> drafts wait`) || !strings.Contains(out, `data-asks-drafts="2"`) {
+	if out, _ := askFeedHTML(two, "", 0, designNow); out != `<li hidden aria-hidden="true" data-asks-drafts="2"></li>` {
 		t.Errorf("two drafts: %s", out)
 	}
 	if out, _ := askFeedHTML(nil, "", 0, designNow); !strings.Contains(out, ">All clear</p>") || strings.Contains(out, "data-asks-drafts") {
@@ -124,7 +123,7 @@ func TestAnAgentAwaitingApprovalIsOneOpenItem(t *testing.T) {
 	if got := regexp.MustCompile(`id="nav-waiting-badge" data-nav-waiting="" data-count="(\d+)"`).FindStringSubmatch(f.page(t, ui.NavWaitingPath)); got == nil || got[1] != "1" {
 		t.Errorf("the ☰ badge: %v, want 1", got)
 	}
-	page := f.page(t, "/attention")
+	page := f.page(t, "/asks")
 	if !strings.Contains(page, `data-asks-open-count aria-live="polite">1 open</span>`) {
 		t.Errorf("the page header: %s", regexp.MustCompile(`data-asks-open-count[^<]*<`).FindString(page))
 	}
@@ -136,7 +135,7 @@ func TestAnAgentAwaitingApprovalIsOneOpenItem(t *testing.T) {
 	}
 	// One item per agent: an open ask of the same agent is the card, not two.
 	f.ask(t, f.opTok, "Ship it?")
-	if page := f.page(t, "/attention"); strings.Contains(askList(page), `id="`+"approval-"+strconv.FormatInt(f.op.ID, 10)+`"`) ||
+	if page := f.page(t, "/asks"); strings.Contains(askList(page), `id="`+"approval-"+strconv.FormatInt(f.op.ID, 10)+`"`) ||
 		!strings.Contains(page, `data-asks-open-count aria-live="polite">1 open</span>`) {
 		t.Errorf("a blocked agent with an open ask is drawn or counted twice:\n%s", askList(page))
 	}
@@ -189,12 +188,12 @@ func TestABlockedAgentThatIsAlsoStalledIsOneCard(t *testing.T) {
 		t.Fatalf("open the stalled episode: %v %v", claimed, err)
 	}
 	// Control: stalled alone, it is the one row and the one count.
-	page := f.page(t, "/attention")
+	page := f.page(t, "/asks")
 	if !strings.Contains(askList(page), `id="`+episodeKey(ep.ID)+`"`) || !strings.Contains(page, `data-asks-open-count aria-live="polite">1 open</span>`) {
 		t.Fatalf("control: a stalled agent alone is not one row and 1 open:\n%s", askList(page))
 	}
 	blockAgent(f.srv, f.op.ID)
-	page = f.page(t, "/attention")
+	page = f.page(t, "/asks")
 	list := askList(page)
 	if strings.Contains(list, `id="`+episodeKey(ep.ID)+`"`) || !strings.Contains(list, `id="approval-`+strconv.FormatInt(f.op.ID, 10)+`"`) {
 		t.Errorf("want the approval card alone, not the stalled row too:\n%s", list)

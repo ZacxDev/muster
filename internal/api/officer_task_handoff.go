@@ -13,7 +13,6 @@ import (
 	"github.com/ZacxDev/muster/internal/chiefusage"
 	"github.com/ZacxDev/muster/internal/fence"
 	"github.com/ZacxDev/muster/internal/github"
-	"github.com/ZacxDev/muster/internal/mirror"
 	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/officers"
 	"github.com/ZacxDev/muster/internal/officers/builtin"
@@ -132,6 +131,11 @@ func (s *Server) officerTaskHandoff(ctx context.Context, a agents.Agent, o offic
 	}
 	octx := s.officerPrincipal(ctx, o.Owner)
 	chief, err := s.chiefAgent(octx)
+	// The owner's chief is off (or there is none): the hand-off goes to the
+	// owner directly, as a card muster raises itself (owner_start_card.go).
+	if (errors.Is(err, ErrNoChief) || errors.Is(err, ErrChiefOff)) && s.ownerStartCards() != nil && s.chiefOffFor(octx, o.Owner) {
+		return s.handoffWithoutChief(octx, a, o, in.TaskID, in.Why, in.Target, in.Repo)
+	}
 	if err != nil {
 		if !errors.Is(err, ErrNoChief) && !errors.Is(err, ErrChiefOff) {
 			s.logger.Printf("officers: %s %s: resolve the chief: %v", a.Name, officers.ToolTaskHandoff, err)
@@ -286,7 +290,7 @@ func (s *Server) handoffTargetRefusal(ctx context.Context, chief agents.Agent, t
 	list := func() string {
 		var out []string
 		for _, c := range s.dispatchTargetsNow(ctx).Choices {
-			if t, ok := parseHostTarget(c.Target); ok && t.Runtime != mirror.SpawnRuntimeClaude {
+			if t, ok := parseHostTarget(c.Target); ok && spawnNeedsModel(t.Runtime) {
 				continue // a hand-off names no model
 			}
 			if c.Target == "pod/gateway" {
@@ -308,7 +312,7 @@ func (s *Server) handoffTargetRefusal(ctx context.Context, chief agents.Agent, t
 			return "a team's chief starts pod/claude-code agents only: target " + strconv.Quote(target) + " is not one." + list()
 		case t.Host == "" || t.Runtime == "":
 			return "name the host and the runtime in full (host/<host>/claude): a hand-off leaves nothing blank." + list()
-		case t.Runtime != mirror.SpawnRuntimeClaude:
+		case spawnNeedsModel(t.Runtime):
 			return "target " + strconv.Quote(target) + " needs a model, which a hand-off does not name: use host/" + t.Host +
 				"/claude, or leave target out for the chief to decide." + list()
 		case repo == "":
@@ -335,6 +339,13 @@ func (s *Server) handoffTargetRefusal(ctx context.Context, chief agents.Agent, t
 // the card — then the owner's card filed (fileHandoffCard). Only a card that
 // could not be filed undoes the row, so the task can be handed off again.
 func (s *Server) handoffWithTarget(octx context.Context, a agents.Agent, o officers.Officer, chief agents.Agent, h builtin.Handoff, target, repo string) string {
+	// An enabled content policy that auto-starts this officer's hand-offs
+	// to this host and repository (content_policy_host.go): started with no
+	// card. Anything it did not start falls through to the owner's card.
+	if out, started := s.handoffAutoStart(octx, chief, h, target, repo); started {
+		s.auditOfficerHandoff(octx, a, o, h, map[string]any{"target": target, "repo": repo, "auto_started": true})
+		return out
+	}
 	askID, why := s.fileHandoffCard(octx, chief, h, target, repo)
 	if why != "" {
 		if err := s.officerStore.DeleteHandoff(context.WithoutCancel(octx), h.ID); err != nil {

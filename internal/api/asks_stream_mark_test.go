@@ -81,7 +81,7 @@ func TestTheAsksPageCarriesTheMarkReadBeforeItsLists(t *testing.T) {
 	resp, body := get(attentionPath)
 	after := bus.Mark(1)
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("GET /attention: %d\n%s", resp.StatusCode, body)
+		t.Fatalf("GET /asks: %d\n%s", resp.StatusCode, body)
 	}
 	if before == after {
 		t.Fatal("control: the render published nothing, so this cannot tell a mark read before the lists from one read after")

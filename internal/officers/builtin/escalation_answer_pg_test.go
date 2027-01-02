@@ -41,7 +41,7 @@ func answerEscalation(t *testing.T, w *pgWorld, id, att int64, answer string) {
 	if won, err := w.store.NoticeRaised(sys, 1, id, 1, att); err != nil || !won {
 		t.Fatalf("raise item %d's notice: %v %v", id, won, err)
 	}
-	if _, _, err := w.store.SettleEscalation(sys, 1, id, 1, att, true, answer, w.clock()); err != nil {
+	if _, _, err := w.store.SettleEscalation(sys, 1, id, 1, att, true, answer, "", w.clock()); err != nil {
 		t.Fatalf("settle item %d: %v", id, err)
 	}
 	if st, _, _ := w.item(officers.ItemID(strconv.FormatInt(id, 10))); st != officers.StatusOpen {

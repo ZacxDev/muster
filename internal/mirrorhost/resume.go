@@ -18,14 +18,15 @@ import (
 	"github.com/ZacxDev/muster/internal/mirror"
 )
 
-// RESUMING AN ENDED CLAUDE CODE SESSION (spawn-resume): the host half. See
-// internal/mirror's resume.go for the wire and why it exists.
+// RESUMING AN ENDED SESSION (spawn-resume): the host half. See
+// internal/mirror's resume.go for the wire and why it exists. What follows is Claude
+// Code's; resume_runtimes.go says what differs for Codex and opencode.
 //
 // 🔴 OFF BY DEFAULT, AND REFUSED UNLESS THIS HOST OPTED IN: -interactive AND
 // -resume-spawn (Config.ResumeSpawn), whatever muster asks.
 //
 // 🔴 WHAT THIS HOST STARTS IS DECIDED HERE, NEVER BY THE REQUEST. The request
-// names a session id and nothing else. The argv is this host's configured
+// names a runtime and a session id, nothing else. The argv is this host's configured
 // Claude binary, `--resume`, and that id, run through the user's login shell
 // with a CONSTANT script (loginArgv: the shell interprets `exec "$@"` and
 // nothing else); no text from any message.
@@ -272,57 +273,54 @@ func (h *hostSide) spawnResume(m mirror.Msg) {
 		}
 		_ = h.send(ans)
 	}
-	w, err := h.c.resume(h.ctx, m.Gen, h.resumeSpawn())
+	runtime := m.Runtime
+	if runtime == "" {
+		runtime = mirror.RuntimeClaude // an older muster names none
+	}
+	w, err := h.c.resume(h.ctx, runtime, m.Gen, h.resumeSpawn())
 	reply(w, err)
 	if err == nil {
 		h.nudge()
 	}
 }
 
-// resume runs the checks and starts the window. offered is whether this
-// connection advertised the capability.
-func (c *Client) resume(ctx context.Context, sid string, offered bool) (mirror.ResumedWindow, error) {
+// resume runs the checks and starts the window, for ended session sid of runtime.
+// offered is whether this connection advertised the capability.
+func (c *Client) resume(ctx context.Context, runtime, sid string, offered bool) (mirror.ResumedWindow, error) {
 	rb, ok := ResumeOf(c.cfg.Backend)
 	if !offered || !ok {
 		return mirror.ResumedWindow{}, refuseResume(mirror.ResumeRefusalUnsupported, "this host does not resume sessions (muster-mirror needs -interactive and -resume-spawn)")
 	}
-	loc := c.cfg.ResumeLocator
-	// ⚠ THE HOST'S CONFIG DIR, NOT A PROCESS'S: the session has ENDED, so no
-	// process names the dir its transcript is in. A person whose profile sets
-	// CLAUDE_CONFIG_DIR keeps transcripts this lookup does not see, and the
-	// resume is REFUSED (a transcript this host does not hold) — fail closed.
-	// Giving muster-mirror's service the same CLAUDE_CONFIG_DIR (its env file)
-	// makes it find them (docs/mirroring.md, -resume-spawn).
-	tgt, err := findResumeTarget(loc.configDir(), sid)
+	rt, ok := runtimeNamed(runtime)
+	rs, can := rt.(resumer)
+	if !ok || !can {
+		return mirror.ResumedWindow{}, refuseResume(mirror.ResumeRefusalUnsupported, "this host does not resume sessions of %q", runtime)
+	}
+	// The checks read files, processes and, for opencode, its service; then one tmux
+	// command. Under the server's own wait (mirror's resumeTimeout).
+	ctx, cancel := context.WithTimeout(ctx, 12*time.Second)
+	defer cancel()
+	if why := rs.resumeOff(ctx, c); why != "" {
+		return mirror.ResumedWindow{}, refuseResume(mirror.ResumeRefusalUnsupported, "%s", why)
+	}
+	plan, err := rs.resumePlan(ctx, c, sid)
 	if err != nil {
 		return mirror.ResumedWindow{}, err
-	}
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-	defer cancel()
-	live, err := resumeLive(ctx, loc, c.cfg.Backend, sid)
-	switch {
-	case err != nil:
-		return mirror.ResumedWindow{}, refuseResume(mirror.ResumeRefusalLive, "whether session %s is running here cannot be read: %v", sid, err)
-	case live:
-		return mirror.ResumedWindow{}, refuseResume(mirror.ResumeRefusalLive, "session %s is running on this host already", sid)
 	}
 	session := c.cfg.ResumeSession
 	if session == "" {
 		session = DefaultResumeSession
 	}
-	bin := c.cfg.ResumeClaude
-	if bin == "" {
-		bin = DefaultResumeClaude
-	}
-	if err := c.resumes.take(sid, time.Now()); err != nil {
+	spec, _ := mirror.LookupRuntime(runtime)
+	if err := c.resumes.take(spec.KeyPrefix+sid, time.Now()); err != nil {
 		return mirror.ResumedWindow{}, err
 	}
 	name := "resume-" + sid[:min(8, len(sid))]
-	id, err := rb.NewResumeWindow(ctx, session, name, tgt.cwd, []string{bin, "--resume", sid})
+	id, err := rb.NewResumeWindow(ctx, session, name, plan.cwd, plan.argv)
 	if err != nil {
 		return mirror.ResumedWindow{}, fmt.Errorf("the window could not be started: %w", err)
 	}
-	c.log.Printf("muster-mirror: RESUMED Claude session %s in tmux %s:%s (cwd %s), as muster asked", sid, session, id, tgt.cwd)
+	c.log.Printf("muster-mirror: RESUMED %s session %s in tmux %s:%s (cwd %s), as muster asked", spec.Kind, sid, session, id, plan.cwd)
 	return mirror.ResumedWindow{Session: session, Window: id}, nil
 }
 
@@ -371,7 +369,9 @@ func (t Tmux) NewResumeWindow(ctx context.Context, session, name, dir string, ar
 	if _, herr := t.run(ctx, "has-session", "-t", "="+session); herr == nil {
 		out, err = t.runEnv(ctx, resumeEnv(), append(append([]string{"new-window", "-t", "=" + session + ":"}, opts...), argv...)...)
 	} else {
-		out, err = t.runEnv(ctx, resumeEnv(), append(append([]string{"new-session", "-s", session}, opts...), argv...)...)
+		// It may start the server: outside muster-mirror's service
+		// (tmuxscope.go), so a restart of muster-mirror never ends it.
+		out, err = t.runServerEnv(ctx, resumeEnv(), append(append([]string{"new-session", "-s", session}, opts...), argv...)...)
 		if err != nil && strings.Contains(err.Error(), "duplicate session") {
 			// Another resume created it in between.
 			out, err = t.runEnv(ctx, resumeEnv(), append(append([]string{"new-window", "-t", "=" + session + ":"}, opts...), argv...)...)

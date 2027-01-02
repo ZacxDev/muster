@@ -22,9 +22,9 @@ import (
 // THE PREVIEW TOOLS (docs/design/previews.md, "The MCP tools"): a second MCP
 // server on muster-mirror's loopback MCP endpoint, at /preview-mcp, beside
 // /mcp. muster-mirror's MCPProxy guards it as it guards /mcp (the per-host
-// secret, no Origin, POST only, the caller's tmux server — except for an
-// opencode-marked caller, which is bound by session id instead: mirrorhost's
-// "AN OPENCODE CALLER OF THE PREVIEW TOOLS") and then
+// secret, no Origin, POST only, the caller's tmux server — except for a caller
+// marked opencode's or Codex's, which is bound by session id instead:
+// mirrorhost's "A CALLER THAT NAMES ITS OWN SESSION") and then
 // hands the request to MCPServer, which answers EVERYTHING itself: nothing on
 // this path is forwarded to muster, and it holds no muster credential.
 //
@@ -90,7 +90,7 @@ const (
 	// CodeGatewayError: the gateway refused with something that is not a
 	// well-formed code (gatewayCode).
 	CodeGatewayError = "gateway_error"
-	// CodeNoWindow: the caller's pane — or, for opencode, the session its
+	// CodeNoWindow: the caller's pane — or, for opencode and Codex, the session its
 	// call names — is in no window this host mirrors, so
 	// the preview would belong to no one (not in the design's table: a
 	// session outside a mirrored window has nothing to bind a preview to).
@@ -107,12 +107,6 @@ const (
 // ProbeWait bounds preview_open's probe: a loopback dial and HEAD /, answered.
 const ProbeWait = 5 * time.Second
 
-// OpenCodeSessionMeta is mirror.OpenCodeSessionMeta: the key opencode puts
-// the calling session's id under in every tools/call's params._meta. Read
-// (mirror.OpenCodeCallSession) and handed to Caller; whether it is believed
-// is the caller resolver's decision.
-const OpenCodeSessionMeta = mirror.OpenCodeSessionMeta
-
 // mcpMaxBody bounds one JSON-RPC message (the /mcp proxy's own bound).
 const mcpMaxBody = 64 << 10
 
@@ -124,8 +118,9 @@ type MCPServer struct {
 	Host *Host
 	// Caller is the tmux window ("@12") the request's caller is in, from a
 	// fresh listing (mirrorhost.MCPProxy.CallerWindow): by its pane, or —
-	// for opencode, whose headers cannot name one — by agentSession, the
-	// session the tools/call itself names (OpenCodeSessionMeta; "" none). It
+	// for opencode and Codex, whose headers cannot name one — by agentSession,
+	// the session the tools/call itself names (mirror.RuntimeSpec.CallSession;
+	// "" none). It
 	// needs no Claude Code session in the pane: a preview belongs to the
 	// window.
 	Caller func(r *http.Request, agentSession string) (string, error)
@@ -210,9 +205,10 @@ func (s *MCPServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			writeRPC(w, req.ID, nil, -32602, "tools/call params must be {name, arguments}")
 			return
 		}
-		// A session id that is not a JSON string is none (the ONE reader of it,
-		// which muster-mirror's /mcp forwarder calls too).
-		c := call{r: r, agentSession: mirror.OpenCodeCallSession(req.Params)}
+		c := call{r: r}
+		if rt, ok := mirror.MCPClientRuntime(r.Header.Get(mirror.MCPClientHeader)); ok {
+			c.agentSession = rt.CallSession(req.Params)
+		}
 		var (
 			res  any
 			terr *toolError

@@ -151,7 +151,7 @@ func TestAGuestReachesNothingElse(t *testing.T) {
 	for _, c := range []struct{ method, path, body string }{
 		{"GET", "/tasks", ""},
 		{"GET", "/agents", ""},
-		{"GET", "/attention", ""},
+		{"GET", "/asks", ""},
 		{"GET", "/account", ""},
 		{"POST", "/account/tokens", "name=mine&scope=full"},
 		{"GET", sessionSharesPath + "?" + url.Values{"host": {"build-01"}, "session": {f.shared}}.Encode(), ""},
@@ -404,7 +404,7 @@ func TestAGuestTypingWithoutAFreshSignInIsRefused(t *testing.T) {
 // question stays open. CONTROL: A, its owner, reads it.
 //
 // 🔴 RED at e197e6fc2: the grant policies applied on every reader, so the ask
-// was in B's /attention and B answered it with no step-up and no audit row.
+// was in B's /asks and B answered it with no step-up and no audit row.
 func TestAMemberWhoRedeemedReadsNoneOfTheOwnersAsksElsewhere(t *testing.T) {
 	f := newShareFix(t)
 	w := f.w
@@ -428,7 +428,7 @@ func TestAMemberWhoRedeemedReadsNoneOfTheOwnersAsksElsewhere(t *testing.T) {
 		t.Fatalf("CONTROL: A reads her own ask: %+v, %v", a, err)
 	}
 	as := cred{sessionUser: w.b.uid}
-	for _, path := range []string{"/attention", "/attention/items", "/attention/asks/" + strconv.FormatInt(ask, 10)} {
+	for _, path := range []string{"/asks", "/asks/items", "/asks/asks/" + strconv.FormatInt(ask, 10)} {
 		if rec := w.do(w.h, "GET", path, "", as); strings.Contains(rec.Body.String(), question) {
 			t.Errorf("B's GET %s shows A's question (%d)", path, rec.Code)
 		}
@@ -449,10 +449,10 @@ func TestAMemberWhoRedeemedReadsNoneOfTheOwnersAsksElsewhere(t *testing.T) {
 	if _, err := w.srv.ext.Attention.Answer(tokenCtx, ask, "Left"); err == nil {
 		t.Errorf("B's token answered A's ask")
 	}
-	_ = w.do(w.h, "POST", "/attention/asks/"+strconv.FormatInt(ask, 10)+"/answer", "answer=Left", as)
+	_ = w.do(w.h, "POST", "/asks/asks/"+strconv.FormatInt(ask, 10)+"/answer", "answer=Left", as)
 	var status string
 	if err := w.pool.QueryRow(w.sys, `SELECT status FROM attention_asks WHERE id = $1`, ask).Scan(&status); err != nil || status != "open" {
-		t.Errorf("A's ask after B's answer on /attention: %q (%v); want still open", status, err)
+		t.Errorf("A's ask after B's answer on /asks: %q (%v); want still open", status, err)
 	}
 }
 

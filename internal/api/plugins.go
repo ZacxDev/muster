@@ -116,10 +116,15 @@ func (s *Server) registerPluginRoutes(mux Mux) {
 	mux.HandleFunc("POST "+pluginsPath+"/{id}/draft-checks", s.requirePluginsOn(s.requireOperatorWrite(s.handlePluginDraftChecksToggle)))
 	// Files tasks on or off (plugin_tasks_capability.go): draft-checks' gate.
 	mux.HandleFunc("POST "+pluginsPath+"/{id}/tasks", s.requirePluginsOn(s.requireOperatorWrite(s.handlePluginTasksToggle)))
+	// Whether the chief may choose the session for its messages
+	// (plugin_chief_judges.go): draft-checks' gate.
+	mux.HandleFunc("POST "+pluginsPath+"/{id}/chief-judges", s.requirePluginsOn(s.requireOperatorWrite(s.handlePluginChiefJudges)))
 	// Threads and Trusted senders on or off (plugin_threads_capability.go):
 	// draft-checks' gate.
 	mux.HandleFunc("POST "+pluginsPath+"/{id}/threads", s.requirePluginsOn(s.requireOperatorWrite(s.handlePluginThreadsToggle)))
 	mux.HandleFunc("POST "+pluginsPath+"/{id}/trusted-senders", s.requirePluginsOn(s.requireOperatorWrite(s.handlePluginTrustedSendersToggle)))
+	// Post metrics on or off (plugin_threads_capability.go): draft-checks' gate.
+	mux.HandleFunc("POST "+pluginsPath+"/{id}/post-metrics", s.requirePluginsOn(s.requireOperatorWrite(s.handlePluginPostMetricsToggle)))
 	// Binding a plugin to a builtin officer (plugin_outbound.go): the card's
 	// form (revoke's gate), and the admin REST door behind the hook tier.
 	mux.HandleFunc("POST "+pluginsPath+"/{id}/deliver-to", s.requirePluginsOn(s.requireOperatorWrite(s.handlePluginDeliverToForm)))
@@ -128,6 +133,10 @@ func (s *Server) registerPluginRoutes(mux Mux) {
 	mux.HandleFunc("POST "+contentSetsAPIPath, s.requirePluginsOn(s.requireArmedHookToken(s.handleContentSetCreate)))
 	mux.HandleFunc("GET "+contentSetsListAPIPath, s.requirePluginsOn(s.requireHookToken(s.handleContentSetsList)))
 	mux.HandleFunc("POST "+contentEntryMediaAPIPath, s.requirePluginsOn(s.requireArmedHookToken(s.handleContentEntryMediaOwner)))
+	// the owner's read of their post metrics (plugin_post_metrics.go): GET /api/content-sets' door
+	mux.HandleFunc("GET "+postMetricsListAPIPath, s.requirePluginsOn(s.requireHookToken(s.handlePostMetricsList)))
+	// auto-approval policies and the agent door (content_policies.go)
+	s.registerContentPolicyRoutes(mux)
 	// An outbound draft's media, as its owner sees them on the card.
 	mux.HandleFunc("GET "+pluginsPath+"/drafts/{id}/media/{n}", s.requirePluginsOn(s.requireSession(s.handleDraftMediaServe)))
 
@@ -185,6 +194,10 @@ func (s *Server) registerPluginRoutes(mux Mux) {
 	// plugin collects and answers its own; nothing here posts.
 	mux.HandleFunc("POST "+pluginAPIPrefix+"/readbacks/claim", s.requirePluginToken(s.handlePluginReadbackClaim, plugins.CapMessages))
 	mux.HandleFunc("POST "+pluginAPIPrefix+"/readbacks/{id}/answer", s.requirePluginToken(s.handlePluginReadbackAnswer, plugins.CapMessages))
+	// Engagement reads of the plugin's sent posts (plugin_post_metrics.go):
+	// only a plugin holding post_metrics; nothing here posts.
+	mux.HandleFunc("POST "+pluginAPIPrefix+"/post-metrics/claim", s.requirePluginToken(s.handlePluginPostMetricsClaim, plugins.CapPostMetrics))
+	mux.HandleFunc("POST "+pluginAPIPrefix+"/post-metrics/{id}/answer", s.requirePluginToken(s.handlePluginPostMetricAnswer, plugins.CapPostMetrics))
 	// The plugin's check of a pending draft before its owner may approve it
 	// (plugin_drafts.go): only a plugin minted with draft_checks.
 	mux.HandleFunc("GET "+pluginAPIPrefix+"/drafts/checks", s.requirePluginToken(s.handlePluginDraftChecks, plugins.CapDraftChecks))
@@ -382,6 +395,8 @@ var teamPluginRoutes = map[string]bool{
 	"POST /plugin/v1/drafts/{id}/result":                        false,
 	"POST /plugin/v1/readbacks/claim":                           false,
 	"POST /plugin/v1/readbacks/{id}/answer":                     false,
+	"POST /plugin/v1/post-metrics/claim":                        false,
+	"POST /plugin/v1/post-metrics/{id}/answer":                  false,
 	"POST /plugin/v1/messages":                                  false,
 	"POST /plugin/v1/messages/{id}/owner-answered":              false,
 	"POST /plugin/v1/task-writes/claim":                         false,
@@ -445,7 +460,10 @@ func (s *Server) handlePluginMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := pluginFromContext(r.Context())
-	m, created, err := s.ext.Plugins.Submit(r.Context(), p.ID, in)
+	m, created, err := s.storePluginMessage(r.Context(), p.ID, in)
+	if created {
+		defer s.pluginPlacing.Delete(m.ID)
+	}
 	switch {
 	case err == nil:
 	case errors.Is(err, plugins.ErrInvalid):
@@ -490,6 +508,41 @@ func (s *Server) handlePluginMessage(w http.ResponseWriter, r *http.Request) {
 	s.writeJSON(w, http.StatusAccepted, map[string]any{"id": m.ID, "status": string(m.Status)})
 }
 
+// storePluginMessage is Submit, a message it created marked as being placed
+// (pluginPlacing) before any retry can list it. The caller unmarks it.
+//
+// 🔴 WHY. A new message is `queued` while dispatchPluginMessage decides who
+// takes it, which can wait on GitHub (settleClosedPRReview), and every plugin
+// draft claim retries the owner's queued messages meanwhile. That retry gave
+// the message to the chief, and muster's own route to the session that wrote
+// the pull request was then refused as "not a plugin message delivered to
+// you": the chief was told the open session could not be reached, and asked
+// the owner to resume it (measured: every such refusal in a week).
+func (s *Server) storePluginMessage(ctx context.Context, pluginID int64, in plugins.MessageIn) (plugins.Message, bool, error) {
+	s.pluginPlacingMu.RLock()
+	defer s.pluginPlacingMu.RUnlock()
+	m, created, err := s.ext.Plugins.Submit(ctx, pluginID, in)
+	if err == nil && created {
+		s.pluginPlacing.Store(m.ID, true)
+	}
+	return m, created && err == nil, err
+}
+
+// retryablePluginMessages is owner's queued messages to retry: QueuedForOwner
+// less those being placed now (pluginPlacing).
+func (s *Server) retryablePluginMessages(ctx context.Context, owner int64) ([]plugins.Message, error) {
+	s.pluginPlacingMu.Lock()
+	defer s.pluginPlacingMu.Unlock()
+	msgs, err := s.ext.Plugins.QueuedForOwner(ctx, owner, pluginRetryBatch)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(msgs, func(m plugins.Message) bool {
+		_, placing := s.pluginPlacing.Load(m.ID)
+		return placing
+	}), nil
+}
+
 // dispatchPluginMessage hands a NEW message m on: answered by muster itself
 // when it is a fleet-report request from a listed, verified sender
 // (answerFleetReport), else to the session that started its thread
@@ -497,7 +550,8 @@ func (s *Server) handlePluginMessage(w http.ResponseWriter, r *http.Request) {
 // closed — settled by muster (settleClosedPRReview), else to the session that
 // authored the pull request it reviews (routeByPR), else — when that session's window is gone
 // and the gate allows it — to that session RESUMED (startMailResume, which
-// falls back to the chief itself), else by the first approved routing rule
+// falls back to the chief itself), else to the session whose conversation it
+// certainly continues (routeByConversation), else by the first approved routing rule
 // that matches it (applyRoutingRules: routing_rules.go says why it comes
 // last), or else to the owner's chief. A route is
 // made detached from the request, as the chief's delivery is: a client that
@@ -509,6 +563,8 @@ func (s *Server) handlePluginMessage(w http.ResponseWriter, r *http.Request) {
 // name, the rule, or the chief — with the rule that matched and could not act.
 func (s *Server) dispatchPluginMessage(r *http.Request, p plugins.Plugin, m plugins.Message) {
 	ctx := context.WithoutCancel(r.Context())
+	s.pluginPlacing.Store(m.ID, true)
+	defer s.pluginPlacing.Delete(m.ID)
 	for _, path := range []struct {
 		handler string
 		take    func(context.Context, plugins.Plugin, plugins.Message) bool
@@ -518,6 +574,7 @@ func (s *Server) dispatchPluginMessage(r *http.Request, p plugins.Plugin, m plug
 		{chiefusage.HandlerClosedPR, s.settleClosedPRReview},
 		{chiefusage.HandlerPRRoute, s.routeByPR},
 		{chiefusage.HandlerMailResume, s.startMailResume},
+		{chiefusage.HandlerConversation, s.routeByConversation},
 	} {
 		if path.take(ctx, p, m) {
 			s.recordHandling(ctx, p, m, path.handler, 0, 0)
@@ -563,6 +620,7 @@ func (s *Server) deliverPluginMessageCtx(parent context.Context, p plugins.Plugi
 			s.logger.Printf("plugins: plugin %d message %d: resolve the chief: %v", p.ID, m.ID, err)
 		}
 		s.pluginDeliverer.Deliver(ctx, p.ID, m.ID, chief)
+		s.taskTurnEnded(ctx, m.ID)
 	})
 }
 
@@ -717,7 +775,7 @@ func (s *Server) renderPluginsPage(w http.ResponseWriter, r *http.Request, code 
 		b.WriteString(`<div class="flex flex-col gap-2 rounded-md bg-bg px-3 py-3 ring-1 ring-inset ring-edge" data-testid="minted-plugin-token">
 <p class="text-sm font-semibold text-fg">Copy it now — it will not be shown again. It can only post this plugin's messages.</p>
 <div class="flex flex-wrap items-center gap-2">
-<code id="minted-plugin-token" class="min-h-[44px] min-w-0 flex-1 select-all break-all rounded-md bg-s1 px-3 py-2 font-mono text-sm text-fg ring-1 ring-inset ring-edge">` + esc(minted) + `</code>
+<code id="minted-plugin-token" class="` + ui.MintedTokenClass + `">` + esc(minted) + `</code>
 <button type="button" class="` + flowsQuietButton + `" data-copy-plugin-token>Copy</button>
 </div>
 </div>
@@ -772,6 +830,7 @@ func (s *Server) renderPluginsPage(w http.ResponseWriter, r *http.Request, code 
 			b.WriteString(pluginDraftChecksToggleHTML(p))
 			b.WriteString(s.pluginTasksToggleHTML(p))
 			b.WriteString(s.pluginThreadsToggleHTML(p))
+			b.WriteString(s.pluginChiefJudgesHTML(r, p))
 			if s.chiefInstructions() != nil {
 				b.WriteString(pluginChiefExtensionToggleHTML(p))
 				sec, gated := s.pluginChiefInstructionsHTML(r, p)
@@ -818,13 +877,15 @@ func (s *Server) renderPluginsPage(w http.ResponseWriter, r *http.Request, code 
 	b.WriteString(`<p class="text-sm text-fg2" data-testid="plugins-rules-usage">Messages your chief would place the same way every time can skip it: <a href="` +
 		routingRulesPath + `" class="text-accent underline">Routing rules</a>. What your chief costs: <a href="` + usagePath + `" class="text-accent underline">Usage</a>.</p>
 `)
-	b.WriteString(`<p class="text-sm text-fg2" data-testid="plugins-drafts-moved">Reply drafts are decided on the <a href="` + attentionPath + `?` +
-		asksTabParam + `=` + asksTabDrafts + `" class="text-accent underline">Asks page</a>, under Drafts.</p>
+	b.WriteString(`<p class="text-sm text-fg2" data-testid="plugins-drafts-moved">Reply drafts are decided on the <a href="` + attentionPath +
+		`" class="text-accent underline">Asks page</a>, among what waits on you.</p>
 <a href="/" class="inline-flex min-h-[44px] items-center text-sm text-accent underline">Back to muster</a>
 </section></div>
 <script>
 (function () {
-  if (/^#draft-[0-9]+$/.test(window.location.hash)) window.location.replace('` + attentionPath + `?` + asksTabParam + `=` + asksTabDrafts + `' + window.location.hash);
+  // ?draft= names it, so a draft decided since lands on History's Drafts
+  // (renderAsksPage), a pending one on the feed.
+  if (/^#draft-[0-9]+$/.test(window.location.hash)) window.location.replace('` + attentionPath + `?` + asksTabParam + `=` + asksTabDrafts + `&` + asksDraftParam + `=' + window.location.hash.slice(7) + window.location.hash);
 })();
 </script>`)
 	s.writeNavDocument(w, r, code, "Plugins", "", true, b.String())

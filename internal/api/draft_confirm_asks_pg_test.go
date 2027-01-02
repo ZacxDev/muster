@@ -22,9 +22,16 @@ import (
 
 // draftCardOf is draft id's card on the Drafts tab of page html ("" when
 // absent).
+//
+// The card is found by the draft it draws (data-draft-id), whichever face it
+// is: the drafts list's own (#draft-<id>) or a request's place in the queue's
+// list (#ask-<id>: ONE DRAFT, ONE CARD).
 func draftCardOf(page string, id int64) string {
-	open := `<li id="` + draftCardAnchor(id) + `"`
-	i := strings.Index(page, open)
+	at := strings.Index(page, `data-draft-id="`+strconv.FormatInt(id, 10)+`"`)
+	if at < 0 {
+		return ""
+	}
+	i := strings.LastIndex(page[:at], `<li id="`)
 	if i < 0 {
 		return ""
 	}
@@ -114,7 +121,7 @@ func TestTheDraftsTabNamesEachDraftsConfirmAsks(t *testing.T) {
 		seen[id] = true
 	}
 
-	w := f.call(t, http.MethodGet, "/attention?tab=drafts", nil, map[string]string{"Cookie": sessionCookieFor(f.srv)})
+	w := f.call(t, http.MethodGet, "/asks?tab=drafts", nil, map[string]string{"Cookie": sessionCookieFor(f.srv)})
 	if w.Code != http.StatusOK {
 		t.Fatalf("GET the Drafts tab: %d", w.Code)
 	}
@@ -129,7 +136,7 @@ func TestTheDraftsTabNamesEachDraftsConfirmAsks(t *testing.T) {
 	}
 
 	o := draftCardOf(page, one)
-	if got := askChipLinks(t, o); len(got) != 1 || got[0] != (askChip{href: "/attention/asks/" + strconv.FormatInt(single.ID, 10), label: "Ask #" + strconv.FormatInt(single.ID, 10), id: single.ID}) {
+	if got := askChipLinks(t, o); len(got) != 1 || got[0] != (askChip{href: "/asks/asks/" + strconv.FormatInt(single.ID, 10), label: "Ask #" + strconv.FormatInt(single.ID, 10), id: single.ID}) {
 		t.Errorf("one confirm ask: %+v\n%s", got, o)
 	}
 	if !strings.Contains(o, ui.DraftIDChipHTML(one)) || strings.Contains(o, "data-id-more") {
@@ -142,8 +149,8 @@ func TestTheDraftsTabNamesEachDraftsConfirmAsks(t *testing.T) {
 	var gotIDs []int64
 	for _, c := range got {
 		gotIDs = append(gotIDs, c.id)
-		if c.href != askPagePath(c.id) || c.href != "/attention/asks/"+strconv.FormatInt(c.id, 10) || c.label != "Ask #"+strconv.FormatInt(c.id, 10) {
-			t.Errorf("chip %+v: want href /attention/asks/%d and label Ask #%d", c, c.id, c.id)
+		if c.href != askPagePath(c.id) || c.href != "/asks/asks/"+strconv.FormatInt(c.id, 10) || c.label != "Ask #"+strconv.FormatInt(c.id, 10) {
+			t.Errorf("chip %+v: want href /asks/asks/%d and label Ask #%d", c, c.id, c.id)
 		}
 	}
 	if !slices.Equal(gotIDs, want) {
@@ -196,11 +203,15 @@ func TestADraftsOpenRequestIsOneCardAndTheOwnersDecisionClosesIt(t *testing.T) {
 
 	countRE := regexp.MustCompile(`data-asks-open-count[^>]*>(\d+) open<`)
 	page := f.page(t, attentionPath)
-	openFeed := pageBetween(page, "attention-items", "attention-answered")
-	draftsTab := pageBetween(page, "asks-tabs-panel-drafts", "")
-	for tab, body := range map[string]string{"the Open feed": openFeed, "the Drafts tab": draftsTab} {
-		if n := strings.Count(body, `data-draft-id="`+did+`"`); n != 1 {
-			t.Errorf("%s draws draft %s %d times, want once", tab, did, n)
+	openFeed := pageBetween(page, "attention-items", "asks-drafts-pending")
+	// ONE DRAFT, ONE CARD on the one feed: in the request's place, and not
+	// again in the drafts list.
+	for list, c := range map[string]struct {
+		body string
+		want int
+	}{"the queue's list": {openFeed, 1}, "the drafts list": {pendingList(page), 0}} {
+		if n := strings.Count(c.body, `data-draft-id="`+did+`"`); n != c.want {
+			t.Errorf("%s draws draft %s %d times, want %d", list, did, n, c.want)
 		}
 	}
 	// THE OPEN FEED: the request's place holds the draft's own card.
@@ -217,16 +228,8 @@ func TestADraftsOpenRequestIsOneCardAndTheOwnersDecisionClosesIt(t *testing.T) {
 			t.Errorf("the Open card lacks %q:\n%s", want, card)
 		}
 	}
-	if chips := askChipLinks(t, card); len(chips) != 1 || chips[0].id != f.card || chips[0].href != "/attention/asks/"+cid {
+	if chips := askChipLinks(t, card); len(chips) != 1 || chips[0].id != f.card || chips[0].href != "/asks/asks/"+cid {
 		t.Errorf("the Open card's ask chips: %+v; want Ask #%s", chips, cid)
-	}
-	// THE DRAFTS TAB: the same draft, the same request line and chip.
-	dcard := draftCardOf(draftsTab, f.draft.ID)
-	if !strings.Contains(dcard, line) || !strings.Contains(dcard, `action="/plugins/drafts/`+did+`/approve"`) {
-		t.Errorf("the Drafts tab's card does not name the request (%s):\n%s", line, dcard)
-	}
-	if chips := askChipLinks(t, dcard); len(chips) != 1 || chips[0].id != f.card {
-		t.Errorf("the Drafts tab card's ask chips: %+v; want Ask #%s", chips, cid)
 	}
 	n := countRE.FindStringSubmatch(page)
 	if n == nil {
@@ -245,7 +248,7 @@ func TestADraftsOpenRequestIsOneCardAndTheOwnersDecisionClosesIt(t *testing.T) {
 	// The owner approves the draft on the Open card, as its form posts.
 	w := f.ownerForm(t, "/plugins/drafts/"+did+"/approve", url.Values{"return": {attentionPath}, "card": {cid}, "body_sha256": {sha(f.body)},
 		"media_sha256": {sha("launch/hero-7") + "," + sha("launch/demo-8")}}, sessionCookieFor(f.srv))
-	if landing := "/attention?settled=" + cid + "#ask-" + cid; w.Code != http.StatusSeeOther || w.Header().Get("Location") != landing {
+	if landing := "/asks?settled=" + cid + "#ask-" + cid; w.Code != http.StatusSeeOther || w.Header().Get("Location") != landing {
 		t.Fatalf("the approve: %d to %q, want 303 to %q (%s)", w.Code, w.Header().Get("Location"), landing, w.Body)
 	}
 	if r := f.row(t, f.draft.ID); r.status != "approved" {
@@ -270,8 +273,8 @@ func TestADraftsOpenRequestIsOneCardAndTheOwnersDecisionClosesIt(t *testing.T) {
 		t.Error("the phone confirmed a card the owner's decision closed")
 	}
 	// Decided, the draft's card names no open request; the count did not grow.
-	after := draftCardOf(f.page(t, "/attention?tab=drafts"), f.draft.ID)
-	if strings.Contains(after, "data-draft-request") {
+	after := draftCardOf(archivedList(f.page(t, asksHistoryPath+"?tab=archived")), f.draft.ID)
+	if after == "" || strings.Contains(after, "data-draft-request") {
 		t.Errorf("a decided draft still names the request:\n%s", after)
 	}
 	if n := countRE.FindStringSubmatch(f.page(t, attentionPath)); n == nil {
@@ -299,7 +302,7 @@ func TestARequestWhoseDraftIsPastTheDraftsTabsCutIsStillDecidableFromOpen(t *tes
 	})
 	cid, did := strconv.FormatInt(f.card, 10), strconv.FormatInt(f.draft.ID, 10)
 	page := f.page(t, attentionPath)
-	if c := draftCardOf(pageBetween(page, "asks-tabs-panel-drafts", ""), f.draft.ID); c != "" {
+	if c := draftCardOf(pendingList(page), f.draft.ID); c != "" {
 		t.Fatalf("control: the draft is still in the Drafts tab's window:\n%s", c)
 	}
 	card := feedCard(page, f.card)

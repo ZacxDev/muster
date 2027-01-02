@@ -13,7 +13,7 @@ import { turnSuggestionsOn } from '../lib/suggest';
 // real model), the asker a real agent over the real /mcp connect door:
 //
 //   an agent asks (attention_ask, with options) → the notification's tap URL,
-//   /attention/open/ask-<id>, lands on /attention/asks/<id> → the question,
+//   /asks/open/ask-<id>, lands on /asks/asks/<id> → the question,
 //   its options as full-width buttons, the suggested replies as chips (made
 //   by the fake model in the background, arriving LIVE on a page that was
 //   already open), the answer box open beside the options — the feed card's
@@ -23,7 +23,7 @@ import { turnSuggestionsOn } from '../lib/suggest';
 //   answer, and the agent's wait returns it.
 //
 // 🔴 RED AT origin/main: there the tap URL redirects to /agents/<name>, and
-// /attention/asks/<id> is a 404.
+// /asks/asks/<id> is a 404.
 
 const origin = `http://localhost:${askPagePort}`;
 const connectURL = `http://127.0.0.1:${askPageConnectPort}`;
@@ -129,7 +129,7 @@ function posts(page: Page): string[] {
 
 // answered resolves on the answer form's POST being redirected back to the page.
 const answered = (page: Page, id: number) =>
-  page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `/attention/asks/${id}/answer` && r.status() === 303);
+  page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `/asks/asks/${id}/answer` && r.status() === 303);
 
 async function noSidewaysScroll(page: Page) {
   const { sw, iw } = await page.evaluate(() => ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth }));
@@ -155,11 +155,11 @@ for (const vp of [
       if (!vp.live) await expect.poll(() => calls - before, { timeout: 15_000 }).toBe(1);
 
       // The notification's own tap URL.
-      await page.goto(origin + `/attention/open/ask-${id}`);
-      await page.waitForURL(origin + `/attention/asks/${id}`);
+      await page.goto(origin + `/asks/open/ask-${id}`);
+      await page.waitForURL(origin + `/asks/asks/${id}`);
       await expect(page.getByRole('heading', { level: 1 })).toHaveText(`${agentName} asks`);
       await expect(page.locator('[data-ask-question]')).toHaveText(question(vp.name));
-      await expect(page.getByRole('link', { name: 'Back to Asks' })).toHaveAttribute('href', '/attention');
+      await expect(page.getByRole('link', { name: 'Back to Asks' })).toHaveAttribute('href', '/asks');
       await expect(page.locator('[data-ask-context]')).toHaveAttribute('href', `/agents/${agentName}`);
       const options = page.locator('#ask-answer [data-attention-option]');
       await expect(options).toHaveCount(2);
@@ -230,8 +230,8 @@ for (const vp of [
       // The page posts and comes back to ITSELF, so the URL alone cannot say
       // the answer was sent: wait for the POST's redirect.
       await Promise.all([answered(page, id), page.locator('#ask-send').tap()]);
-      await page.waitForURL(origin + `/attention/asks/${id}`);
-      expect(sent).toEqual([`/attention/asks/${id}/answer`]);
+      await page.waitForURL(origin + `/asks/asks/${id}`);
+      expect(sent).toEqual([`/asks/asks/${id}/answer`]);
       await expect(page.locator('[data-ask-closed]')).toBeVisible();
       // Settled, it is headed by its state, not "… is asking".
       await expect(page.getByRole('heading', { level: 1 })).toHaveText('Answered');
@@ -258,7 +258,7 @@ test.describe('multi-select ask, phone 390×844', () => {
     hold = undefined;
     await signIn(page, origin);
     const id = await askMulti(`Which checks should the release run? (${stamp})`, ['lint', 'typecheck', 'e2e']);
-    await page.goto(origin + `/attention/asks/${id}`);
+    await page.goto(origin + `/asks/asks/${id}`);
     const box = page.locator('#ask-input'), send = page.locator('#ask-send');
     // A multi ask's free-text row is OPEN, its optional note under it.
     await expect(box).toBeVisible();
@@ -273,12 +273,12 @@ test.describe('multi-select ask, phone 390×844', () => {
     const sent = posts(page);
     await Promise.all([
       page
-        .waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `/attention/asks/${id}/answer`, { timeout: 5_000 })
+        .waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `/asks/asks/${id}/answer`, { timeout: 5_000 })
         .catch(() => null),
       send.click({ force: true }),
     ]);
-    expect(sent, 'Send posted the ticked box').toEqual([`/attention/asks/${id}/answer`]);
-    await page.waitForURL(origin + `/attention/asks/${id}`);
+    expect(sent, 'Send posted the ticked box').toEqual([`/asks/asks/${id}/answer`]);
+    await page.waitForURL(origin + `/asks/asks/${id}`);
     await expect(page.locator('[data-ask-closed]')).toBeVisible();
     await expect(page.locator('[data-ask-answer]')).toHaveText('Your answer: lint');
     const waited = JSON.parse(await mcpCall('attention_wait', { id, wait_seconds: 0 })) as { status: string; answer: string };
@@ -308,10 +308,10 @@ for (const vp of [
       const id = await askMulti(`Which checks before the release? (${vp.name} ${stamp})`, ['lint', 'typecheck', 'e2e']);
 
       // The card on the Asks list offers the note; so does the page.
-      await page.goto(origin + '/attention');
+      await page.goto(origin + '/asks');
       const card = page.locator(`#ask-${id}`);
       await expect(card.locator('textarea[name="note"]'), 'the card offers the note').toBeVisible();
-      await page.goto(origin + `/attention/asks/${id}`);
+      await page.goto(origin + `/asks/asks/${id}`);
       const form = page.locator('#ask-answer');
       await expect(form.locator('input[type="checkbox"][name="option"]')).toHaveCount(3);
       const note = form.getByLabel('Note (optional)');
@@ -342,15 +342,15 @@ for (const vp of [
       await note.fill('run it twice');
       const sent = posts(page);
       await Promise.all([answered(page, id), page.locator('#ask-send').click()]);
-      expect(sent).toEqual([`/attention/asks/${id}/answer`]);
-      await page.waitForURL(origin + `/attention/asks/${id}`);
+      expect(sent).toEqual([`/asks/asks/${id}/answer`]);
+      await page.waitForURL(origin + `/asks/asks/${id}`);
       await expect(page.locator('[data-ask-answer]')).toHaveText('Your answer: typecheck — note: run it twice');
       const waited = JSON.parse(await mcpCall('attention_wait', { id, wait_seconds: 0 })) as { status: string; answer: string };
       expect(waited).toMatchObject({ status: 'answered', answer: 'typecheck — note: run it twice' });
 
       // The breadcrumbs take you back to the asks list.
       await page.getByRole('navigation', { name: 'Breadcrumb' }).getByRole('link', { name: 'Asks' }).click();
-      await page.waitForURL(origin + '/attention');
+      await page.waitForURL(origin + '/asks');
       await expect(page.locator('#attention-items')).toBeVisible();
     });
   });
@@ -367,7 +367,7 @@ test.describe('over-long answer, phone 390×844', () => {
     hold = undefined;
     await signIn(page, origin);
     const id = await askFree(question('over-long'));
-    await page.goto(origin + `/attention/asks/${id}`);
+    await page.goto(origin + `/asks/asks/${id}`);
     await expect(page.locator('[data-ask-source]')).toHaveCount(0);
     const box = page.locator('#ask-input');
     await box.evaluate((el: HTMLTextAreaElement) => {
@@ -375,7 +375,7 @@ test.describe('over-long answer, phone 390×844', () => {
       el.dispatchEvent(new Event('input', { bubbles: true }));
     });
     await Promise.all([
-      page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `/attention/asks/${id}/answer`),
+      page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `/asks/asks/${id}/answer`),
       page.locator('#ask-send').tap(),
     ]);
     await expect(page.getByText('Not recorded: the answer is longer than 8000 characters. Shorten it and send it again.')).toBeVisible();
@@ -397,10 +397,10 @@ test.describe('answered elsewhere, phone 390×844', () => {
     await signIn(page, origin);
     await turnSuggestionsOn(page, origin); // off until the user turns them on
     const id = await ask(question('elsewhere'));
-    await page.goto(origin + `/attention/asks/${id}`);
+    await page.goto(origin + `/asks/asks/${id}`);
     await expect(page.locator('[data-ask-dismiss]')).toBeVisible();
     // Another device answers it (the queue's own route, as the browser would).
-    const r = await page.request.post(origin + `/attention/asks/${id}/answer`, {
+    const r = await page.request.post(origin + `/asks/asks/${id}/answer`, {
       form: { option: 'wait until Monday' },
       headers: { Origin: origin },
       maxRedirects: 0,
@@ -422,8 +422,8 @@ test.describe('desktop 1280×800', () => {
     await signIn(page, origin);
     await turnSuggestionsOn(page, origin); // off until the user turns them on
     const id = await ask(question('desktop'));
-    await page.goto(origin + `/attention/open/ask-${id}`);
-    await page.waitForURL(origin + `/attention/asks/${id}`);
+    await page.goto(origin + `/asks/open/ask-${id}`);
+    await page.waitForURL(origin + `/asks/asks/${id}`);
     await expect(page.locator('#sidebar'), 'the side nav is shown on a desktop').toBeVisible();
     await expect(page.locator('#sidebar-open'), 'no hamburger on a desktop').toBeHidden();
     const main = (await page.locator('#app-main').boundingBox())!;
@@ -443,26 +443,26 @@ test.describe('desktop 1280×800', () => {
     // region shows the answer, and the Asks page loads slowly — so a test
     // that waits for the URL alone fails here every time it loses the race.
     const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
-    await page.route(`**/attention/asks/${id}/answer`, async (r) => {
+    await page.route(`**/asks/asks/${id}/answer`, async (r) => {
       const res = await r.fetch({ maxRedirects: 0 });
       await pause(2500);
       await r.fulfill({ response: res });
     });
-    await page.route('**/attention', async (r) => {
+    await page.route('**/asks', async (r) => {
       if (r.request().isNavigationRequest()) await pause(4000);
       await r.continue();
     });
     // So the test waits for the page's OWN load (the document it navigates to
     // after the post), not for its URL, which is the same before and after.
     const reloaded = page.waitForResponse(
-      (r) => r.request().isNavigationRequest() && r.request().method() === 'GET' && new URL(r.url()).pathname === `/attention/asks/${id}`,
+      (r) => r.request().isNavigationRequest() && r.request().method() === 'GET' && new URL(r.url()).pathname === `/asks/asks/${id}`,
     );
     await Promise.all([answered(page, id), page.getByRole('button', { name: 'wait until Monday', exact: true }).click()]);
     await reloaded;
     await page.waitForLoadState('load');
     await expect(page.locator('[data-ask-answer]')).toHaveText('Your answer: wait until Monday');
     // The queue page itself is unchanged: the ask is no longer open there.
-    await page.goto(origin + '/attention');
+    await page.goto(origin + '/asks');
     await expect(page.locator(`#ask-${id}`)).toHaveCount(0);
   });
 });
@@ -489,13 +489,13 @@ for (const vp of [
       const id = await askFree(q);
       let mode: 'error' | 'offline' | 'through' = 'error';
       let tries = 0;
-      await page.route(`**/attention/asks/${id}/answer`, async (r) => {
+      await page.route(`**/asks/asks/${id}/answer`, async (r) => {
         tries++;
         if (mode === 'error') return r.fulfill({ status: 500, contentType: 'text/plain', body: 'internal error' });
         if (mode === 'offline') return r.abort('internetdisconnected');
         return r.continue();
       });
-      await page.goto(origin + `/attention/asks/${id}`);
+      await page.goto(origin + `/asks/asks/${id}`);
       const box = page.locator('#ask-input'), send = page.locator('#ask-send'), err = page.locator('#ask-error');
       await expect(box).toBeVisible();
       await expect(err).toBeHidden();
@@ -505,7 +505,7 @@ for (const vp of [
       await expect(err).toHaveText("Your answer wasn't sent: muster couldn't record it. Try again.");
       await expect(err).toHaveAttribute('role', 'alert');
       expect(tries, 'the answer was posted once').toBe(1);
-      await expect(page).toHaveURL(origin + `/attention/asks/${id}`);
+      await expect(page).toHaveURL(origin + `/asks/asks/${id}`);
       await expect(page.locator('[data-ask-question]'), 'the page is still the question').toHaveText(q);
       await expect(box, 'the typed text is kept').toHaveValue('Cut it from main');
       await expect(send).toBeEnabled();
@@ -532,8 +532,8 @@ for (const vp of [
       await signIn(page, origin);
       const id = await ask(question('failed option ' + vp.name));
       let fail = true;
-      await page.route(`**/attention/asks/${id}/answer`, (r) => (fail ? r.fulfill({ status: 502, body: 'bad gateway' }) : r.continue()));
-      await page.goto(origin + `/attention/asks/${id}`);
+      await page.route(`**/asks/asks/${id}/answer`, (r) => (fail ? r.fulfill({ status: 502, body: 'bad gateway' }) : r.continue()));
+      await page.goto(origin + `/asks/asks/${id}`);
       const box = page.locator('#ask-input');
       await expect(box, 'beside options the box is open').toBeVisible();
       await page.getByRole('button', { name: 'wait until Monday', exact: true }).click();
@@ -568,7 +568,7 @@ test.describe('in-place post edges, phone 390×844', () => {
     hold = undefined;
     await signIn(page, origin);
     const id = await askFree(`Signed out mid-answer? ${stamp}`);
-    await page.goto(origin + `/attention/asks/${id}`);
+    await page.goto(origin + `/asks/asks/${id}`);
     await page.locator('#ask-input').fill('Ship it');
     await page.context().clearCookies({ name: 'muster_session' });
     // Whether the inline error was ever drawn, kept across the navigation
@@ -579,8 +579,8 @@ test.describe('in-place post edges, phone 390×844', () => {
         if (!el.hidden) sessionStorage.setItem('ask-error-shown', el.textContent || '');
       }).observe(el, { attributes: true, childList: true, characterData: true, subtree: true });
     });
-    const refused = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `/attention/asks/${id}/answer`);
-    const reloaded = page.waitForRequest((r) => r.method() === 'GET' && r.isNavigationRequest() && new URL(r.url()).pathname === `/attention/asks/${id}`);
+    const refused = page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === `/asks/asks/${id}/answer`);
+    const reloaded = page.waitForRequest((r) => r.method() === 'GET' && r.isNavigationRequest() && new URL(r.url()).pathname === `/asks/asks/${id}`);
     await page.locator('#ask-send').click();
     const res = await refused;
     expect([401, 403], `the signed-out post was refused (${res.status()})`).toContain(res.status());
@@ -597,10 +597,10 @@ test.describe('in-place post edges, phone 390×844', () => {
     hold = undefined;
     await signIn(page, origin);
     const id = await askFree(`Refused as cross-site? ${stamp}`);
-    await page.route(`**/attention/asks/${id}/answer`, (r) => r.fulfill({ status: 403, contentType: 'application/json', body: '{"error":"forbidden"}' }));
-    await page.goto(origin + `/attention/asks/${id}`);
+    await page.route(`**/asks/asks/${id}/answer`, (r) => r.fulfill({ status: 403, contentType: 'application/json', body: '{"error":"forbidden"}' }));
+    await page.goto(origin + `/asks/asks/${id}`);
     await page.locator('#ask-input').fill('Ship it');
-    const reloaded = page.waitForRequest((r) => r.method() === 'GET' && r.isNavigationRequest() && new URL(r.url()).pathname === `/attention/asks/${id}`);
+    const reloaded = page.waitForRequest((r) => r.method() === 'GET' && r.isNavigationRequest() && new URL(r.url()).pathname === `/asks/asks/${id}`);
     await page.locator('#ask-send').click();
     await reloaded;
     await page.waitForLoadState('load');
@@ -621,10 +621,10 @@ test.describe('in-place post edges, phone 390×844', () => {
     });
     await signIn(page, origin);
     const id = await ask(question('old FormData'));
-    await page.goto(origin + `/attention/asks/${id}`);
+    await page.goto(origin + `/asks/asks/${id}`);
     let body = '';
     page.on('request', (r) => {
-      if (r.method() === 'POST' && new URL(r.url()).pathname === `/attention/asks/${id}/answer`) body = r.postData() ?? '';
+      if (r.method() === 'POST' && new URL(r.url()).pathname === `/asks/asks/${id}/answer`) body = r.postData() ?? '';
     });
     await Promise.all([answered(page, id), page.getByRole('button', { name: 'wait until Monday', exact: true }).click()]);
     expect(new URLSearchParams(body).get('option'), 'the tapped option was posted').toBe('wait until Monday');
@@ -638,12 +638,12 @@ test.describe('in-place post edges, phone 390×844', () => {
     const id = await askFree(`Restored mid-post? ${stamp}`);
     let tries = 0;
     let through = false;
-    await page.route(`**/attention/asks/${id}/answer`, async (r) => {
+    await page.route(`**/asks/asks/${id}/answer`, async (r) => {
       tries++;
       if (!through) return; // held: never answered, as a page left mid-post
       return r.continue();
     });
-    await page.goto(origin + `/attention/asks/${id}`);
+    await page.goto(origin + `/asks/asks/${id}`);
     const form = page.locator('#ask-answer');
     await page.locator('#ask-input').fill('Ship it');
     await page.locator('#ask-send').click();

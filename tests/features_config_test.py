@@ -69,6 +69,8 @@ NOT_FORWARDED = {
     "it, so .env sets MUSTER_OIDC_CLIENT_SECRET itself (forwarded)",
     "MUSTER_USAGE_PING_URL": "points the usage ping at a collector you host or a test stub; the Compose stack sends to the "
     "default collector, and MUSTER_USAGE_PING=off (which it forwards) is the switch an install needs",
+    "MUSTER_UPDATE_CHECK_URL": "points the update check at a test stub or a mirror of GitHub; the Compose stack asks GitHub "
+    "itself, and MUSTER_UPDATE_CHECK=off (which it forwards) is the switch an install needs",
     "MUSTER_CC_USAGE_POLL": "opt-in: the Claude account usage poller calls the provider's usage endpoint with every pooled "
     "account's token, so the Compose file leaves it off rather than forwarding a switch nobody set",
     "MUSTER_CC_USAGE_POLL_INTERVAL": "the usage poller's interval; refused without MUSTER_CC_USAGE_POLL, which the Compose file does not forward",
@@ -106,14 +108,14 @@ NOT_FORWARDED = {
         "MUSTER_AGENT_WORKSPACE_STORAGE_CLASS", "MUSTER_AGENT_ENDPOINT_TEMPLATE", "MUSTER_AGENT_KUBE_QPS",
         "MUSTER_AGENT_CAIRN_URL",
         "MUSTER_AGENT_CAIRN_TOKEN", "MUSTER_AGENT_KINDS", "MUSTER_AGENT_CC_IMAGE", "MUSTER_AGENT_CC_ACCOUNTS",
-        "MUSTER_AGENT_CC_TOKEN_", "MUSTER_AGENT_CC_STORAGE_SIZE", "MUSTER_AGENT_CC_RATE_LIMIT_COOLDOWN",
+        "MUSTER_AGENT_CC_TOKEN_", "MUSTER_AGENT_CC_STORAGE_SIZE", "MUSTER_AGENT_CC_EPHEMERAL_STORAGE", "MUSTER_AGENT_CC_RATE_LIMIT_COOLDOWN",
         "MUSTER_AGENT_CC_MAX_CONCURRENT_JOBS", "MUSTER_AGENT_CC_FAILOVER", "MUSTER_AGENT_CC_BYPASS_POOLS", "MUSTER_AGENT_CC_BYPASS_TASKS",
         "MUSTER_AGENT_CC_POOL_DEPLOY_KEYS", "MUSTER_AGENT_CC_EGRESS_LOCKED_POOLS",
         "MUSTER_AGENT_NETPOL_FROM_NAMESPACE", "MUSTER_AGENT_NETPOL_FROM_POD_LABELS",
         "MUSTER_OFFICER_EGRESS_CIDRS", "MUSTER_OFFICER_EGRESS_DNS",
         # A host officer's instance never reports error: auto-restart is pods'.
         "MUSTER_OFFICER_AUTO_RESTART_AFTER", "MUSTER_OFFICER_AUTO_RESTART_MAX_PER_DAY",
-        "MUSTER_AGENT_REAP_STOPPED_AFTER", "MUSTER_CHECKOUT_WAIT_TIMEOUT", "MUSTER_CONNECT_PORT",
+        "MUSTER_AGENT_REAP_STOPPED_AFTER", "MUSTER_AGENT_SLEEP_AFTER", "MUSTER_CHECKOUT_WAIT_TIMEOUT", "MUSTER_CONNECT_PORT",
         "MUSTER_AGENT_CONNECT_URL", "MUSTER_OFFICER_IMAGE_PULL_SECRET", "MUSTER_CHIEF_SESSION_RUNTIMES",
         "MUSTER_CHIEF_DISPATCH_OWNERS", "MUSTER_CHIEF_DISPATCH_MODELS", "MUSTER_OFFICER_DISPATCH_LIVE",
         "MUSTER_OFFICER_DISPATCH_PER_DAY", "MUSTER_TEAMS_ON_SERVER_POOL",

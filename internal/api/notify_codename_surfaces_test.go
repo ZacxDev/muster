@@ -41,32 +41,6 @@ func sinkServer(t *testing.T, windows []mirror.Window, first bool) (s *Server, t
 	}
 }
 
-// TestAChiefRoutedPushStartsWithItsTargetWindow: "Chief routed it to …" names
-// the target window by its place; with the switch on it starts with that
-// window's codename@host instead (its tmux session:window when unlabelled) —
-// "Chief routed it here".
-func TestAChiefRoutedPushStartsWithItsTargetWindow(t *testing.T) {
-	labelled := mirror.SessionView{Host: "laptop", Session: "scratch13", Window: "@1", Index: 1, Label: "mango:1", Online: true}
-	plain := mirror.SessionView{Host: "laptop", Session: "main", Window: "@3", Index: 3, Online: true}
-	for _, c := range []struct {
-		what   string
-		first  bool
-		target routeTarget
-		want   string
-	}{
-		{"off, labelled", false, routeTarget{window: labelled}, "Chief routed it to mango:1 · tmux scratch13:1 @ laptop"},
-		{"on, labelled", true, routeTarget{window: labelled}, "mango:1@laptop · Chief routed it here"},
-		{"off, unlabelled", false, routeTarget{window: plain}, "Chief routed it to tmux main:3 @ laptop"},
-		{"on, unlabelled", true, routeTarget{window: plain}, "main:3@laptop · Chief routed it here"},
-	} {
-		s, title := sinkServer(t, nil, c.first)
-		s.notifyChiefRouted(operatorCtx(), 1, plugins.Route{RouteID: "r-" + c.what}, c.target, routedItem{msg: plugins.Message{Subject: "Invoice overdue"}})
-		if got := title(); got != c.want {
-			t.Errorf("%s: %q, want %q", c.what, got, c.want)
-		}
-	}
-}
-
 // TestAnApprovedSessionDispatchsPushStartsWithTheDispatchingWindow: "Agent
 // dispatched from your session" starts, with the switch on, with the window
 // running the dispatching session now; off, or a session no host lists, it is

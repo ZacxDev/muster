@@ -102,6 +102,10 @@ const (
 	// a fresh element (no mark, must load) from a refreshed one (marked, must not
 	// reload), and a server-rendered mark would make every body look already-loaded.
 	chiefPanelBodyLoadedAttr = "data-chief-panel-loaded"
+	// chiefPanelBodyRequestedAttr marks a body element whose fetch has STARTED
+	// (and not failed). Client-set, like the loaded mark: restore() asks for the
+	// body only while neither mark is on it.
+	chiefPanelBodyRequestedAttr = "data-chief-panel-requested"
 
 	// chiefPanelOpenEvent is dispatched on `document` when the panel opens. The
 	// body's hx-trigger listens for it, which is what makes the chat LAZY: a
@@ -160,6 +164,28 @@ type ChiefPanelView struct {
 	// about this", fleet_digest.go): the panel script puts it in the box once
 	// the body lands, after any draft already there, and sends nothing.
 	Prefill string
+	// MorningLink is today's morning report's page when it exists ("" for
+	// none): drawn as "This morning" above the chat, the way into a report
+	// that is not pushed by default (internal/api morning_report.go).
+	MorningLink string
+}
+
+// chiefMorningAttr marks the panel's "This morning" link.
+const chiefMorningAttr = "data-chief-morning"
+
+// ChiefMorningLinkText is the panel's link to today's morning report.
+const ChiefMorningLinkText = "This morning"
+
+// chiefMorningLink is the panel's way into today's morning report: one line,
+// in plain words, above the chat.
+func chiefMorningLink(href string) g.Node {
+	return A(
+		Href(href),
+		g.Attr(chiefMorningAttr, ""),
+		Class("press mb-2 inline-flex min-h-[44px] flex-none items-center gap-1.5 self-start text-sm"),
+		Span(Class("font-medium text-accent underline"), g.Text(ChiefMorningLinkText)),
+		Span(Class("text-xs text-muted"), g.Text("what happened while you were away")),
+	)
 }
 
 // ChiefPanelSubtitle is the line under "Chief" in its panel's header: what
@@ -266,6 +292,15 @@ func ChiefPanel(fleet bool) g.Node {
 	)
 }
 
+// ChiefPanelSetup is what the panel says to do when there is no chief: turn it
+// on under Account → Chief (docs/chief.md), the switch that starts one. It
+// used to say to dispatch an agent and set its display name to "chief" — the
+// setup from before that switch.
+const ChiefPanelSetup = "Turn your chief on under Account → Chief, then reopen this panel."
+
+// chiefPanelSetupAttr marks that line.
+const chiefPanelSetupAttr = "data-chief-panel-setup"
+
 // RenderChiefPanelBody writes the panel body partial.
 func RenderChiefPanelBody(w io.Writer, v ChiefPanelView) error {
 	return chiefPanelBody(v).Render(w)
@@ -276,7 +311,7 @@ func chiefPanelBody(v ChiefPanelView) g.Node {
 	if !v.Configured {
 		reason := v.Reason
 		if reason == "" {
-			reason = "No agent carries the chief display name."
+			reason = "You have no chief yet."
 		}
 		return g.Group{
 			// 🔴 THE SLOT IS CLEARED, NOT SKIPPED. hx-swap-oob replaces the element it
@@ -291,15 +326,17 @@ func chiefPanelBody(v ChiefPanelView) g.Node {
 				P(g.Text(reason)),
 				// 🔴 IT SAYS WHAT IS MISSING AND WHERE TO FIX IT. "Chief is
 				// unavailable" with no further text is the shape that gets reported as
-				// a broken feature; naming the DISPLAY NAME is what makes it a
-				// configuration statement a reader can act on.
-				P(g.Text("Dispatch an agent and set its display name to “chief”, then reopen this panel. "+
-					"The agent's own slug name is generated and does not have to be “chief”.")),
+				// a broken feature; naming the place to turn it on is what makes it
+				// a statement a reader can act on (ChiefPanelSetup).
+				P(g.Attr(chiefPanelSetupAttr, ""), g.Text(ChiefPanelSetup)),
 			),
 		}
 	}
 	return g.Group{
 		chiefPanelActions(v),
+		// Today's morning report, when there is one: above the chat, outside
+		// its column (the column's sheet covers that column whole).
+		g.If(v.MorningLink != "", chiefMorningLink(v.MorningLink)),
 		Div(
 			// 🔴 `relative` IS LOAD-BEARING, NOT COSMETIC. It makes THIS element the
 			// containing block for the chief's sheet's `absolute inset-0`
@@ -527,6 +564,7 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
   var OPEN_EVENT = '` + chiefPanelOpenEvent + `';
   var BODY_ID = '` + chiefPanelBodyID + `';
   var LOADED_ATTR = '` + chiefPanelBodyLoadedAttr + `';
+  var REQUESTED_ATTR = '` + chiefPanelBodyRequestedAttr + `';
   var FLEET_ID = '` + fleetDigestSlotID + `';
   var FLEET_PATH = '` + FleetDigestPath + `';
   var FLEET_OPEN_EVENT = '` + fleetOpenEvent + `';
@@ -701,7 +739,16 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
     // setOpen still dispatches on every OPEN, which is that case; this path
     // fires only for a body that has never been filled — a fresh page, or the
     // fresh element a boosted navigation builds.
-    if (open && !bodyLoaded()) {
+    //
+    // 🔴 NOR WHILE ITS FETCH IS IN FLIGHT (the requested mark). The loaded mark
+    // lands only when the swap does, and every settle between the restore's
+    // dispatch and that swap (the nav badges, the task list: several on a
+    // fresh page) dispatched AGAIN, so a reload with the panel open fetched
+    // the body twice. Each body starts the chat script, so the second one
+    // closed the first one's socket and opened its own: a tap in that window
+    // (an ask card's Send) was lost, the card left waiting under "working…"
+    // (measured: the e2e chief-ux "Other" answer, CI on a phone).
+    if (open && !bodyLoaded() && !bodyRequested()) {
       document.dispatchEvent(new CustomEvent(OPEN_EVENT, { bubbles: true }));
     }
     // 🔴 THE CARD IS FETCHED ONCE PER SLOT ELEMENT, NOT ON EVERY SETTLE: the
@@ -730,6 +777,13 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
   function bodyLoaded() {
     var b = document.getElementById(BODY_ID);
     return !!(b && b.hasAttribute(LOADED_ATTR));
+  }
+
+  // bodyRequested reports whether the CURRENT body element's fetch has started
+  // and not failed (on the element, for bodyLoaded's reason).
+  function bodyRequested() {
+    var b = document.getElementById(BODY_ID);
+    return !!(b && b.hasAttribute(REQUESTED_ATTR));
   }
 
   // --- drag-to-resize ---------------------------------------------------------
@@ -880,9 +934,28 @@ var chiefPanelScriptSrc = staticJS("chief-panel", `
     });
 
     // The card's request has started: restore() asks no more (see restore).
+    // The body's likewise, until it lands (the loaded mark) or fails: a
+    // failed fetch drops the mark, so the next restore asks again.
     document.addEventListener('htmx:beforeRequest', function (evt) {
       var el = evt && evt.target;
       if (el && el.id === FLEET_ID) el.setAttribute(FLEET_REQUESTED, '');
+      if (el && el.id === BODY_ID) el.setAttribute(REQUESTED_ATTR, '');
+    });
+    document.addEventListener('htmx:afterRequest', function (evt) {
+      var el = evt && evt.target;
+      if (el && el.id === BODY_ID && !(evt.detail && evt.detail.successful)) el.removeAttribute(REQUESTED_ATTR);
+    });
+    // 🔴 NEITHER MARK GOES INTO HISTORY. htmx snapshots <body> WITH its
+    // attributes when a boosted link leaves the page, so a body (or fleet
+    // slot) left while its fetch was in flight came back on Back still
+    // marked requested, on "Loading…", and nothing asked again. Dropped from
+    // the live elements just before the snapshot: the page Back restores
+    // asks once more (the fleet's ask is not a look).
+    document.addEventListener('htmx:beforeHistorySave', function () {
+      var b = document.getElementById(BODY_ID);
+      if (b) b.removeAttribute(REQUESTED_ATTR);
+      var fs = fleetSlot();
+      if (fs) fs.removeAttribute(FLEET_REQUESTED);
     });
 
     // A drill-in's name toggles it: open (the fetch), or shut when it is open —

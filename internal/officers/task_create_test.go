@@ -69,6 +69,23 @@ func TestEveryBuiltinKickoffTellsItToFileATask(t *testing.T) {
 	builtins, hq := taskOfficers(t)
 	for _, o := range builtins {
 		got := officers.KickoffText(o, 1)
+		if o.OnHost() {
+			// A host officer's compact kickoff (hostKickoff) leaves the caps,
+			// the own-task tools, task.done and the hand-off targets to the
+			// tools' descriptions (internal/api
+			// TestAHostOfficersToolDescriptionsCarryWhatItsKickoffDropped);
+			// what no description says stays here.
+			for _, want := range []string{
+				", officer_task_create, officer_task_handoff. They act for officer " + o.ID,
+				"file it with officer_task_create instead of escalating that you cannot, then finish the item as your charter says (it may wait on the task); never file again one your owner dismissed.",
+				"officer_task_handoff sends a task you filed to the chief or a target; a person still approves it, so never say the work has started.",
+			} {
+				if !strings.Contains(got, want) {
+					t.Errorf("%s (host): the kickoff lacks %q", o.ID, want)
+				}
+			}
+			continue
+		}
 		for _, want := range []string{
 			", officer_task_create, officer_task_handoff. They act for officer " + o.ID,
 			"do not escalate that you cannot do it: file a task on your owner's board with officer_task_create{item_id, title, body}",

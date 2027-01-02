@@ -58,7 +58,10 @@ import (
 //     with the TUI's version the service's, and a model the host's own opencode
 //     lists under OpenRouter — all checked before any git call; its prompt is
 //     POSTED through opencode's API once the window is bound, never an argv
-//     word.
+//     word;
+//   - Codex (agentspawn_codex.go) as Claude Code is, but with its trust, its MCP
+//     endpoint and its permission word on its own command line: its configuration
+//     is never written.
 
 // DefaultAgentSpawnRate is -agent-spawn-rate's default: 3 per 10 minutes and
 // 10 per 24 hours (its daily part equals the server's daily cap). It counts
@@ -116,13 +119,20 @@ type AgentSpawnConfig struct {
 	TenantServer string
 	// SkipPermissionPrompts is -agent-spawn-skip-permissions: start each
 	// spawned agent WITHOUT permission prompts (the permission words below) —
-	// claude in bypassPermissions mode, opencode with --auto. 🔴 OPT-IN: the
+	// claude in bypassPermissions mode, opencode with --auto. It says nothing
+	// to Codex (CodexNoSandbox). 🔴 OPT-IN: the
 	// zero value, the default, starts each in its CLI's normal permission
 	// mode, so a tool call the owner did not expect (naming another pane,
 	// clearing its window's dispatch tag, reading the mirror's token) is a
 	// permission prompt the owner sees (docs/mirroring.md, "Permission
 	// prompts").
 	SkipPermissionPrompts bool
+	// CodexNoSandbox is -agent-spawn-codex-no-sandbox: start each spawned Codex
+	// with its approvals AND its sandbox off (codexBypass). 🔴 ITS OWN OPT-IN,
+	// which SkipPermissionPrompts never implies: that one was given for agents
+	// that lose their questions, before muster started Codex, and Codex would
+	// lose its sandbox too.
+	CodexNoSandbox bool
 	// Geteuid is the mirror's effective uid (nil = os.Geteuid). 🔴 AS ROOT,
 	// CLAUDE KEEPS ITS PROMPTS: Claude Code exits 1 on bypassPermissions when
 	// it runs as root outside a sandbox of its own, so a root mirror starts
@@ -150,6 +160,9 @@ type AgentSpawnConfig struct {
 	// is compared with the service's; otherwise `opencode` on the tmux
 	// server's global PATH.
 	OpenCodeBin string
+	// CodexBin, when set, is the codex binary (absolute); otherwise `codex` on
+	// the tmux server's global PATH.
+	CodexBin string
 	// MirrorBin, when set, is the launcher binary an opencode window runs
 	// (`<MirrorBin> opencode -s <id>`); otherwise this process's own
 	// executable, so the launcher and the daemon are one build.
@@ -193,9 +206,9 @@ func (c AgentSpawnConfig) Root() bool {
 	return euid() == 0
 }
 
-// spawnSkips is whether a spawn of the runtime gets the permission words:
-// opencode's --auto follows the setting alone; claude's also needs a mirror
-// that is not root (ClaudeSkipsPermissions).
+// spawnSkips is whether a claude or opencode spawn gets the permission words:
+// opencode's --auto follows the setting alone; claude's also needs a mirror that
+// is not root (ClaudeSkipsPermissions). Codex's is CodexNoSandbox.
 func (c AgentSpawnConfig) spawnSkips(opencode bool) bool {
 	if opencode {
 		return c.SkipPermissionPrompts
@@ -237,8 +250,13 @@ const claudeWrapper = `p=$(cat -- "$1" && printf x) || exit 97; p=${p%x}; rm -f 
 // spawnConstantWords is every CONSTANT word the spawn hands tmux (the
 // argv's constants and tmux's own options). TestNoSpawnConstantWordEndsInASemicolon
 // asserts none ends in ';'.
-var spawnConstantWords = []string{claudeWrapper, claudeMCPWrapper, spawnMCPConfigFlag, spawnMCPStrictFlag, loginScript, "-l", "-c", "--session-id", "--", "opencode", "--opencode-bin", "-s",
-	claudeSkipPermissions[0], claudeSkipPermissions[1], claudeBypassAccepted[0], claudeBypassAccepted[1], openCodeSkipPermissions,
+var spawnConstantWords = []string{claudeWrapper, claudeMCPWrapper, contentTokenPrefix + claudeWrapper, contentTokenPrefix + claudeMCPWrapper,
+	officerEnvPrefix + claudeWrapper, officerEnvPrefix + claudeMCPWrapper, officerLeanEnvPrefix + claudeWrapper, officerLeanEnvPrefix + claudeMCPWrapper,
+	officerEnvPrefix + contentTokenPrefix + claudeWrapper, officerEnvPrefix + contentTokenPrefix + claudeMCPWrapper,
+	officerLeanEnvPrefix + contentTokenPrefix + claudeWrapper, officerLeanEnvPrefix + contentTokenPrefix + claudeMCPWrapper,
+	spawnMCPConfigFlag, spawnMCPStrictFlag, loginScript, "-l", "-c", "--session-id", "--", "opencode", "--opencode-bin", "-s",
+	claudeSkipPermissions[0], claudeSkipPermissions[1], claudeBypassAccepted[0], claudeBypassAccepted[1], openCodeSkipPermissions, codexBypass,
+	codexNoUpdateScreen[0], codexNoUpdateScreen[1], codexNoDaemon, codexEnvCommand, codexKeepSandbox[0], codexKeepSandbox[1], codexNoExtras[0], codexNoExtras[1], codexNoExtras[3], codexNoExtras[5],
 	"new-window", "new-session", "-d", "-P", "-F", "#{window_id} #{pane_id}", "-n", "-t", "-s", mirror.AgentSpawnSession,
 	"set-option", "-w", "automatic-rename", "off", mirror.DispatchOption, spawnNoConfig[0], spawnNoConfig[1]}
 
@@ -283,6 +301,83 @@ var (
 // wrapper passes "$@" on verbatim (TestTmuxASpawnedClaudeGetsThePromptVerbatimInATaggedWorktree).
 var claudeBypassAccepted = [2]string{"--settings", `{"skipDangerousModePermissionPrompt":true}`}
 
+// THE OFFICER'S CONTEXT (the context audit of 2026-12-23). A host officer
+// instance is a queue worker: across 143 measured officer sessions it called
+// muster's tools, Bash, WebFetch and WebSearch, two skills in all, and no MCP
+// server but muster — yet each loaded the owner's whole interactive context
+// first (~56K tokens before its first word). So an officer's claude starts
+// LEAN unless its type grants host_full_context (mirror.AgentSpawnReq.
+// FullContext):
+//   - --strict-mcp-config with this mirror's `muster` alone, as the chief's
+//     (agentspawn_mcp.go) — only when that endpoint is up: strict with no
+//     config would leave the officer no tools;
+//   - CLAUDE_CODE_DISABLE_CLAUDE_MDS=1: the user's and the worktree's
+//     CLAUDE.md files are not loaded; the officer's instructions are its
+//     kickoff and charter.
+//
+// Measured against Claude Code 2.1.357 (`claude -p` from an empty directory,
+// the owner's real configuration, first-turn input tokens): 55.7K as before;
+// 52.8K with --disable-slash-commands alone, 44.6K with the strict config
+// alone, 39.1K with CLAUDE_CODE_DISABLE_CLAUDE_MDS alone, 24.1K with all
+// three (so roughly 27K without the slash flag, which is not used: below) — still signed in (OAuth), still answering, and still listing the
+// mcp__muster__ tools (and no other server's). A probe for a heading of the
+// user's CLAUDE.md answered YES without the variable and NO with it.
+//
+// NOT --disable-slash-commands, though it measured another ~3K (52.8K alone):
+// it also disables the built-in /exit, and muster closes a host officer by
+// typing /exit into its window (agentclose.go). With the flag, Claude Code
+// 2.1.357 answers "Unknown command: /exit" and keeps running, so every
+// scale-to-zero waited out mirror.AgentCloseGrace and killed the window (the
+// PR #1546 audit; TestAnOfficersArgvIsLeanUnlessItsTypeGrantsTheFullContext
+// pins its absence).
+//
+// Every officer spawn, lean or not, also exports mirror.SpawnKindEnv=officer,
+// so a hook or the MCP header can tell its session from the owner's own.
+//
+// officerContext is which of those a spawn gets.
+type officerContext int
+
+const (
+	// notOfficer: the chief, or an agent the chief started: unchanged.
+	notOfficer officerContext = iota
+	// officerFull: an officer whose type grants host_full_context: the
+	// owner's whole context, plus the officer marker.
+	officerFull
+	// officerLean: every other officer (the default).
+	officerLean
+)
+
+// officerContextOf is the context of a claude spawn of kind with full
+// (AgentSpawnReq.FullContext): THE one rule.
+func officerContextOf(kind string, full bool) officerContext {
+	switch {
+	case kind != mirror.SpawnKindOfficer:
+		return notOfficer
+	case full:
+		return officerFull
+	default:
+		return officerLean
+	}
+}
+
+// officerEnvPrefix is the constant shell text put before a claude wrapper for
+// an officer (no positional parameter moves): the marker, and for a lean one
+// the CLAUDE.md switch. Constant words, so the shell parses no host value.
+const (
+	officerEnvPrefix     = "export " + mirror.SpawnKindEnv + "=" + mirror.SpawnKindOfficer + "; "
+	officerLeanEnvPrefix = "export " + mirror.SpawnKindEnv + "=" + mirror.SpawnKindOfficer + " CLAUDE_CODE_DISABLE_CLAUDE_MDS=1; "
+)
+
+func (oc officerContext) envPrefix() string {
+	switch oc {
+	case officerFull:
+		return officerEnvPrefix
+	case officerLean:
+		return officerLeanEnvPrefix
+	}
+	return ""
+}
+
 // spawnArgv is the argv a spawn's window runs: THE one place it is built.
 // claude: the constant wrapper reads promptFile and appends the prompt after
 // `--`; opencode: the launcher (bin, this host's own absolute binary, then
@@ -292,8 +387,10 @@ var claudeBypassAccepted = [2]string{"--settings", `{"skipDangerousModePermissio
 // MCP endpoint (agentspawn_mcp.go): its secret file follows the prompt file,
 // read by claudeMCPWrapper instead of claudeWrapper, and `--mcp-config
 // <config>` follows the binary (after `--strict-mcp-config` when mcp.strict,
-// the chief's); its zero value leaves the argv as it was.
-func spawnArgv(shell, promptFile, bin, sid string, mcp spawnMCPWords, opencode bool, openCodeBin string, skip bool, launcherArgs ...string) []string {
+// the chief's and a lean officer's); its zero value leaves the argv as it
+// was. oc (claude only) is the officer's context: its env prefix on the
+// wrapper; notOfficer leaves the argv as it was.
+func spawnArgv(shell, promptFile, bin, sid string, mcp spawnMCPWords, oc officerContext, opencode bool, openCodeBin string, skip bool, launcherArgs ...string) []string {
 	if opencode {
 		argv := append([]string{shell, "-l", "-c", loginScript, shell, bin}, launcherArgs...)
 		argv = append(argv, "opencode", "--opencode-bin", openCodeBin, "-s", sid)
@@ -302,11 +399,11 @@ func spawnArgv(shell, promptFile, bin, sid string, mcp spawnMCPWords, opencode b
 		}
 		return argv
 	}
-	argv := []string{shell, "-l", "-c", claudeWrapper, shell, promptFile, bin, "--session-id", sid}
+	argv := []string{shell, "-l", "-c", oc.envPrefix() + claudeWrapper, shell, promptFile, bin, "--session-id", sid}
 	if mcp.on() {
 		// --mcp-config takes several values: the next word, --session-id,
 		// ends them.
-		argv = []string{shell, "-l", "-c", claudeMCPWrapper, shell, promptFile, mcp.secret, bin}
+		argv = []string{shell, "-l", "-c", oc.envPrefix() + claudeMCPWrapper, shell, promptFile, mcp.secret, bin}
 		if mcp.strict {
 			argv = append(argv, spawnMCPStrictFlag)
 		}
@@ -623,13 +720,16 @@ func pathWithin(p, root string) bool {
 }
 
 // promptDir is where prompt files go.
-func promptDir(runtimeDir string) string { return filepath.Join(runtimeDir, "muster-mirror", "prompts") }
+func promptDir(runtimeDir string) string {
+	return filepath.Join(runtimeDir, "muster-mirror", "prompts")
+}
 
 // agentSpawnRuntimes is what this host advertises in its hello (Msg.AgentSpawn):
 // claude, when spawning is available and its binary resolves; opencode, when
 // this host also SENDS to opencode (Msg.OpenCodeSend: -opencode-send and a
 // token — the spawn posts the first prompt through that API) and both opencode
-// and the launcher resolve. Whether the service is up, its version and its
+// and the launcher resolve; codex, when its binary resolves and its windows can be
+// recognised here (codexOff). Whether the service is up, its version and its
 // models are checked at each spawn, never advertised (design 3.1).
 func (h *hostSide) agentSpawnRuntimes() []string {
 	if h.version >= 2 && h.c.cfg.FakeSpawn != nil && h.c.cfg.Interactive {
@@ -638,18 +738,25 @@ func (h *hostSide) agentSpawnRuntimes() []string {
 	if h.version < 2 || agentSpawnUnavailable(h.c.cfg) != "" {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(h.ctx, 5*time.Second)
-	defer cancel()
 	var out []string
-	if _, err := h.c.claudeBinary(ctx); err != nil {
+	// The PATH read bounds itself (tmuxServerPath: a timeout per attempt, one
+	// retry), so it is not cut short by the opencode check's budget below.
+	if _, err := h.c.claudeBinary(h.ctx); err != nil {
 		h.c.log.Printf("muster-mirror: -agent-spawn: claude is not offered: %v%s", err, claudePathHint)
 	} else {
 		out = append(out, mirror.SpawnRuntimeClaude)
 	}
+	ctx, cancel := context.WithTimeout(h.ctx, 5*time.Second)
+	defer cancel()
 	if why := h.c.openCodeSpawnOff(ctx, h.openCodeSend()); why != "" {
 		h.c.log.Printf("muster-mirror: -agent-spawn: opencode is not offered: %s", why)
 	} else {
 		out = append(out, mirror.SpawnRuntimeOpenCode)
+	}
+	if why := h.c.codexOff(ctx); why != "" {
+		h.c.log.Printf("muster-mirror: -agent-spawn: codex is not offered: %s", why)
+	} else {
+		out = append(out, mirror.SpawnRuntimeCodex)
 	}
 	return out
 }
@@ -685,11 +792,10 @@ func (c *Client) serverPathBinary(ctx context.Context, name, seam string) (strin
 	if !ok {
 		return "", errors.New("no tmux backend")
 	}
-	out, err := t.run(ctx, "show-environment", "-g", "PATH")
+	path, err := c.tmuxServerPath(ctx, t)
 	if err != nil {
-		return "", fmt.Errorf("the tmux server's PATH cannot be read: %v", err)
+		return "", err
 	}
-	path := strings.TrimPrefix(strings.TrimSpace(out), "PATH=")
 	for _, d := range filepath.SplitList(path) {
 		if !filepath.IsAbs(d) {
 			continue
@@ -700,6 +806,56 @@ func (c *Client) serverPathBinary(ctx context.Context, name, seam string) (strin
 		}
 	}
 	return "", fmt.Errorf("%s is not on the tmux server's PATH", name)
+}
+
+// tmuxPathAttemptTimeout bounds one `tmux show-environment -g PATH`; it is
+// tried twice (tmuxPathAttempts). A busy tmux server (a large session, a
+// paste in flight, a loaded machine) can take seconds to answer one command:
+// it was the 5 s budget of the whole readiness check, met in the field.
+const (
+	tmuxPathAttemptTimeout = 8 * time.Second
+	tmuxPathAttempts       = 2
+)
+
+// tmuxServerPath is the tmux server's global PATH.
+//
+// 🔴 ONE SLOW TMUX CALL DOES NOT WITHDRAW CLAUDE. The read is bounded per
+// attempt and retried once; when every attempt TIMED OUT, the PATH last read
+// is used (the binary is still checked against it on every call, so a claude
+// that was removed is still found missing). Only a read that never succeeded
+// since start, or one tmux ANSWERED with an error, is a failure: a definite
+// answer is not overridden by an old one. Before this a single timeout made
+// the readiness say claude was missing, which withdrew the offer (and, since
+// the readiness re-read, cost the connection a reconnect).
+func (c *Client) tmuxServerPath(ctx context.Context, t Tmux) (string, error) {
+	per := c.tmuxPathTimeout
+	if per <= 0 {
+		per = tmuxPathAttemptTimeout
+	}
+	var err error
+	timedOut := false
+	for i := 0; i < tmuxPathAttempts && ctx.Err() == nil; i++ {
+		actx, cancel := context.WithTimeout(ctx, per)
+		var out string
+		out, err = t.run(actx, "show-environment", "-g", "PATH")
+		timedOut = actx.Err() != nil
+		cancel()
+		if err == nil {
+			p := strings.TrimPrefix(strings.TrimSpace(out), "PATH=")
+			c.tmuxPath.Store(&p)
+			return p, nil
+		}
+	}
+	if err == nil { // ctx was already done: no attempt ran
+		err, timedOut = ctx.Err(), true
+	}
+	if last := c.tmuxPath.Load(); last != nil && timedOut {
+		if c.log != nil {
+			c.log.Printf("muster-mirror: the tmux server's PATH could not be read in time (%v); using the one last read", err)
+		}
+		return *last, nil
+	}
+	return "", fmt.Errorf("the tmux server's PATH cannot be read: %v", err)
 }
 
 // --- the audit log -----------------------------------------------------------
@@ -914,16 +1070,36 @@ func checkBase(ctx context.Context, git, base string) error {
 }
 
 // githubRepoOf is the <owner>/<repo> a GitHub remote URL names (lowercased),
-// "" for any other URL.
+// "" for any other URL. The shapes: scp-style "[user@]host:owner/name" and
+// "ssh://[user@]host[:port]/owner/name" for an ssh host sshGitHubHost takes;
+// "https://" / "git://" (credentials allowed) on github.com or
+// www.github.com. ".git" and a trailing "/" are dropped. The CONFIGURED url:
+// insteadOf rewrites are not applied (resolveClone and the window's
+// repository both read the config, never `remote get-url`).
 func githubRepoOf(raw string) string {
 	raw = strings.TrimSpace(raw)
 	var path string
-	switch {
-	case strings.HasPrefix(raw, "git@github.com:"):
-		path = strings.TrimPrefix(raw, "git@github.com:")
-	default:
+	if host, p, ok := scpRemote(raw); ok {
+		if !sshGitHubHost(host) {
+			return ""
+		}
+		path = p
+	} else {
 		u, err := url.Parse(raw)
-		if err != nil || !strings.EqualFold(u.Hostname(), "github.com") || (u.Scheme != "https" && u.Scheme != "ssh" && u.Scheme != "git") {
+		if err != nil {
+			return ""
+		}
+		h := strings.ToLower(u.Hostname())
+		switch u.Scheme {
+		case "ssh":
+			if !sshGitHubHost(h) {
+				return ""
+			}
+		case "https", "git":
+			if h != "github.com" && h != "www.github.com" {
+				return ""
+			}
+		default:
 			return ""
 		}
 		path = strings.TrimPrefix(u.Path, "/")
@@ -935,6 +1111,40 @@ func githubRepoOf(raw string) string {
 	return strings.ToLower(path)
 }
 
+// scpRemote splits git's scp-like remote "[user@]host:path" — git's own test:
+// no "://", and a ':' before any '/' — into its host and path. A path is kept
+// as written, so an absolute one ("host:/srv/x") is never an <owner>/<name>.
+func scpRemote(raw string) (host, path string, ok bool) {
+	if strings.Contains(raw, "://") {
+		return "", "", false
+	}
+	i := strings.IndexByte(raw, ':')
+	if i <= 0 || strings.Contains(raw[:i], "/") {
+		return "", "", false
+	}
+	host = raw[:i]
+	if at := strings.LastIndexByte(host, '@'); at >= 0 {
+		host = host[at+1:]
+	}
+	return strings.ToLower(host), raw[i+1:], host != ""
+}
+
+// sshGitHubHost reports whether an ssh remote's host h (lower case) is
+// GitHub's: github.com, ssh.github.com (ssh over port 443), or an ssh host
+// ALIAS — a ~/.ssh/config Host name, which this host does not resolve — that
+// is either dot-free ("gh-work"; not localhost) or "github.com-<suffix>". A
+// dotted host otherwise is another server (another forge, an enterprise
+// install), never taken for GitHub, since a spawn matches a clone by it.
+func sshGitHubHost(h string) bool {
+	switch {
+	case h == "github.com" || h == "ssh.github.com" || strings.HasPrefix(h, "github.com-"):
+		return true
+	case h == "" || h == "localhost" || strings.Contains(h, "."):
+		return false
+	}
+	return true
+}
+
 // resolveClone is the repository of repo directly under a root that the
 // spawn's worktree is cut from (clonesOf): with no hint, the ONLY one — none,
 // or two genuinely separate clones, is no_repo, naming the repository, as it
@@ -944,7 +1154,10 @@ func githubRepoOf(raw string) string {
 // single clone, is bad_clone: the host never cuts from a directory it did not
 // itself find, and never falls back to a guess.
 func resolveClone(ctx context.Context, git string, roots []string, repo, hint string) (string, error) {
-	found := clonesOf(ctx, git, roots, repo)
+	found, err := clonesOf(ctx, git, roots, repo)
+	if err != nil {
+		return "", refuseSpawn(mirror.SpawnUnavailable, "this host could not finish listing its clones of repo %s in time; try again", repo)
+	}
 	if hint != "" {
 		// Compared exactly as the host lists it (clonesOf: realpaths), never
 		// resolved on this filesystem: a path from the server touches nothing.
@@ -972,7 +1185,12 @@ func resolveClone(ctx context.Context, git string, roots []string, repo, hint st
 // The repository's MAIN working tree (the common dir's parent) must itself be
 // under a root. THE ONE enumeration a spawn resolves against and an
 // agent-clones-list answers with (clones.go).
-func clonesOf(ctx context.Context, git string, roots []string, repo string) []string {
+//
+// 🔴 A LISTING THAT RAN OUT OF TIME IS NO LIST: each git read fails once ctx
+// is done, so the entries after it would be skipped silently and a PARTIAL
+// (often empty) list read as the host's whole answer — "no clone" for a clone
+// that exists. errClonesIncomplete instead, with no list.
+func clonesOf(ctx context.Context, git string, roots []string, repo string) ([]string, error) {
 	want := strings.ToLower(repo)
 	underARoot := func(p string) bool {
 		for _, r := range roots {
@@ -990,6 +1208,9 @@ func clonesOf(ctx context.Context, git string, roots []string, repo string) []st
 			continue
 		}
 		for _, e := range entries {
+			if ctx.Err() != nil {
+				return nil, errClonesIncomplete
+			}
 			dir := filepath.Join(root, e.Name())
 			if fi, err := os.Stat(filepath.Join(dir, ".git")); err != nil || (!fi.IsDir() && !fi.Mode().IsRegular()) {
 				continue
@@ -1014,8 +1235,14 @@ func clonesOf(ctx context.Context, git string, roots []string, repo string) []st
 			}
 		}
 	}
-	return found
+	if ctx.Err() != nil {
+		return nil, errClonesIncomplete
+	}
+	return found, nil
 }
+
+// errClonesIncomplete: clonesOf ran out of time before it read every entry.
+var errClonesIncomplete = errors.New("the clone listing did not finish in time")
 
 // newSessionID is a fresh UUIDv4, minted here: claude's --session-id.
 func newSessionID() string {
@@ -1033,7 +1260,9 @@ func newSessionID() string {
 type spawnPlan struct {
 	clone, dir, branch, baseSHA, prompt string
 	// mcpSecret: the MCP secret file beside the prompt file ("" = none).
-	mcpSecret     string
+	mcpSecret string
+	// contentToken: the content-author token file beside it ("" = none).
+	contentToken  string
 	worktreeAdded bool
 	// scratchMade: this spawn made the scratch directory dir (a scratch
 	// spawn's), which undo removes.
@@ -1053,6 +1282,9 @@ func (p *spawnPlan) undo(git string) {
 	}
 	if p.mcpSecret != "" {
 		_ = os.Remove(p.mcpSecret)
+	}
+	if p.contentToken != "" {
+		_ = os.Remove(p.contentToken)
 	}
 	if p.session != "" && p.oc != nil {
 		p.oc.removeSession(p.session)
@@ -1088,10 +1320,13 @@ func (h *hostSide) agentSpawn(m mirror.Msg) {
 		ans.Spawned = &w
 	case errors.As(err, &e):
 		ans.Refusal, ans.Error = e.code, e.detail
+		if e.code == mirror.SpawnNotListed {
+			ans.Spawned = &w // the window is there, and only this names it
+		}
 	default:
 		ans.Refusal, ans.Error = mirror.SpawnFailed, err.Error()
 	}
-	_ = h.send(ans)
+	h.answerSpawn(ans)
 	if err == nil {
 		h.nudge()
 	}
@@ -1169,6 +1404,11 @@ func (c *Client) spawnAgentSteps(ctx context.Context, h *hostSide, m mirror.Msg,
 		return w, false, true, refuseSpawn(mirror.SpawnUnavailable, "%s", why)
 	}
 	// 3. The request, field by field.
+	if spec, known := mirror.SpawnSpecOf(req.Runtime); known {
+		if kind, ok := mirror.SpawnKindOf(req.Prompt); ok && !spec.Starts(kind) {
+			return w, false, true, refuseSpawn(mirror.SpawnFailed, "muster asked for %s as %s, which no host starts (a muster bug)", spawnKindWords[kind], req.Runtime)
+		}
+	}
 	switch req.Runtime {
 	case mirror.SpawnRuntimeClaude:
 		if req.Model != "" {
@@ -1183,6 +1423,15 @@ func (c *Client) spawnAgentSteps(ctx context.Context, h *hostSide, m mirror.Msg,
 		}
 		if why := c.openCodeSendOff(); why != "" {
 			return w, false, true, refuseSpawn(mirror.SpawnUnavailable, "%s", why)
+		}
+	case mirror.SpawnRuntimeCodex:
+		if req.Model != "" {
+			return w, false, true, refuseSpawn(mirror.SpawnFailed, "muster sent a model for codex (a muster bug)")
+		}
+		// The rule of every message to Codex (codex_send.go).
+		if codexExposes(req.Prompt) {
+			return w, false, true, refuseSpawn(mirror.SpawnFailed, "the instructions hold what looks like a password or a key, "+
+				"which other users of this machine could read while Codex starts")
 		}
 	default:
 		return w, false, true, refuseSpawn(mirror.SpawnFailed, "muster sent an unknown runtime (a muster bug)")
@@ -1208,12 +1457,14 @@ func (c *Client) spawnAgentSteps(ctx context.Context, h *hostSide, m mirror.Msg,
 		// operator's Q1): an officer with no repository, or the owner's chief
 		// (docs/design/three-components.md, "The chief on a host"), starts in
 		// <agent-spawn-dir>/scratch/<dispatch>, under every path guard below
-		// and trustSpawnedWorktree's. An agent the chief starts never does.
-		if kind != mirror.SpawnKindOfficer && kind != mirror.SpawnKindChief {
-			return w, false, true, refuseSpawn(mirror.SpawnNoRepo, "only an officer instance or the chief starts with no repository")
+		// and trustSpawnedWorktree's. So does an admin's UPDATE agent
+		// (mirror.UpdateSpawnPreface): it upgrades muster, which is no
+		// repository of the owner's. An agent the chief starts never does.
+		if kind != mirror.SpawnKindOfficer && kind != mirror.SpawnKindChief && kind != mirror.SpawnKindUpdate {
+			return w, false, true, refuseSpawn(mirror.SpawnNoRepo, "only an officer instance, the chief or an update agent starts with no repository")
 		}
-		if req.Repo != "" || req.Base != "" || req.Clone != "" || req.Runtime != mirror.SpawnRuntimeClaude {
-			return w, false, true, refuseSpawn(mirror.SpawnFailed, "a scratch spawn names no repository, base or clone, and runs claude (a muster bug)")
+		if req.Repo != "" || req.Base != "" || req.Clone != "" {
+			return w, false, true, refuseSpawn(mirror.SpawnFailed, "a scratch spawn names no repository, base or clone (a muster bug)")
 		}
 	case !validRepoName(req.Repo):
 		return w, false, true, refuseSpawn(mirror.SpawnNoRepo, "%q is not <owner>/<repo>", req.Repo)
@@ -1228,7 +1479,7 @@ func (c *Client) spawnAgentSteps(ctx context.Context, h *hostSide, m mirror.Msg,
 	// chief starts) and keep the chief "rate limited" for up to a day after
 	// the endpoint is fixed. The endpoint read here is the one the spawn uses.
 	mcpEP := c.spawnMCP.Load()
-	if kind == mirror.SpawnKindChief && req.Runtime == mirror.SpawnRuntimeClaude && mcpEP == nil {
+	if kind == mirror.SpawnKindChief && mcpEP == nil {
 		c.log.Printf("muster-mirror: spawn for dispatch %d refused: %s", m.Dispatch, spawnChiefNoMCP)
 		return w, false, true, refuseSpawn(mirror.SpawnUnavailable, "%s", spawnChiefNoMCP)
 	}
@@ -1269,6 +1520,9 @@ func (c *Client) spawnAgentSteps(ctx context.Context, h *hostSide, m mirror.Msg,
 	return w, admitted, true, err
 }
 
+// spawnKindWords names each kind of spawn muster starts for itself, for a refusal.
+var spawnKindWords = map[string]string{mirror.SpawnKindChief: "the chief", mirror.SpawnKindOfficer: "an officer", mirror.SpawnKindUpdate: "an update agent"}
+
 // spawnRuntimeOf is the runtime m asks for, for a log line.
 func spawnRuntimeOf(m mirror.Msg) string {
 	if m.Spawn == nil {
@@ -1277,12 +1531,12 @@ func spawnRuntimeOf(m mirror.Msg) string {
 	return m.Spawn.Runtime
 }
 
-// spawnRuntime is steps 7 onwards, ONE spawner for both runtimes with a branch
-// where they differ: the clone, the worktree, then claude's trust entry and
-// prompt file or opencode's session, the window, and for opencode the bind and
-// the first prompt through its API. mcpEP is this mirror's MCP endpoint as
-// spawnAgentSteps read it (nil when not up; never nil for the chief's claude,
-// which it refused).
+// spawnRuntime is steps 7 onwards, ONE spawner for every runtime with a branch
+// where they differ: the clone, the worktree, then claude's trust entry, claude's
+// or codex's prompt file, or opencode's session, the window, and for opencode the
+// bind and the first prompt through its API, for codex the conversation it opened. mcpEP is this mirror's MCP endpoint as
+// spawnAgentSteps read it (nil when not up; never nil for the chief, which it
+// refused).
 func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, req mirror.AgentSpawnReq, mcpEP *spawnMCPEndpoint, deadline time.Time) (mirror.AgentSpawned, error) {
 	sc := c.cfg.AgentSpawn
 	git := sc.git()
@@ -1314,10 +1568,14 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 			return mirror.AgentSpawned{}, refuseSpawn(mirror.SpawnUnavailable, "the %s session has a %s of its own", mirror.AgentSpawnSession, mirror.DispatchOption)
 		}
 	}
-	opencode := req.Runtime == mirror.SpawnRuntimeOpenCode
+	opencode, codex := req.Runtime == mirror.SpawnRuntimeOpenCode, req.Runtime == mirror.SpawnRuntimeCodex
+	claude := !opencode && !codex
 	var bin string
 	var oc *openCodeSpawn
-	if opencode {
+	var codexTools, codexCmd, codexSandbox []string
+	kind, _ := mirror.SpawnKindOf(req.Prompt)
+	switch {
+	case opencode:
 		// opencode's own preconditions and the model, against the host's
 		// opencode service — BEFORE any git call: a refusal here leaves
 		// nothing to undo.
@@ -1325,8 +1583,41 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 			return mirror.AgentSpawned{}, err
 		}
 		bin = oc.mirrorBin
-	} else if bin, err = c.claudeBinary(ctx); err != nil {
-		return mirror.AgentSpawned{}, refuseSpawn(mirror.SpawnUnavailable, "claude not found")
+	case codex:
+		if why := c.codexOff(ctx); why != "" {
+			return mirror.AgentSpawned{}, refuseSpawn(mirror.SpawnUnavailable, "%s", why)
+		}
+		if bin, err = c.codexBinary(ctx); err != nil {
+			return mirror.AgentSpawned{}, refuseSpawn(mirror.SpawnUnavailable, "codex not found")
+		}
+		if codexTools, err = codexMCP(mcpEP, kind); err != nil {
+			return mirror.AgentSpawned{}, refuseSpawn(mirror.SpawnUnavailable, "%s", err)
+		}
+		codexCmd = []string{bin}
+		if kind != mirror.SpawnKindAgent {
+			// 🔴 THE CONFIGURATION THIS HOST READ IS THE ONE THE WINDOW RUNS WITH, whatever
+			// the login shell's profile says: its sandbox and its servers were judged by it.
+			codexCmd = []string{codexEnvCommand, "CODEX_HOME=" + c.codexHome(), bin, codexNoDaemon}
+			if !sc.CodexNoSandbox {
+				if codexSandbox, err = codexStandingSandbox(c.codexHome(), codexSystemDir); err != nil {
+					c.log.Printf("muster-mirror: spawn for dispatch %d: %v", dispatch, err)
+					return mirror.AgentSpawned{}, refuseSpawn(mirror.SpawnUnavailable, "%s", err)
+				}
+			}
+		}
+		// muster's server alone, as Claude Code's --strict-mcp-config: the chief
+		// always, an officer unless its type grants the full context, and, as
+		// there, only with this mirror's own endpoint.
+		if mcpEP != nil && (kind == mirror.SpawnKindChief || officerContextOf(kind, req.FullContext) == officerLean) {
+			if codexTools, err = c.codexMusterAlone(ctx, bin, codexTools); err != nil {
+				c.log.Printf("muster-mirror: spawn for dispatch %d: %v", dispatch, err)
+				return mirror.AgentSpawned{}, refuseSpawn(mirror.SpawnUnavailable, "%s", errCodexServers)
+			}
+		}
+	default:
+		if bin, err = c.claudeBinary(ctx); err != nil {
+			return mirror.AgentSpawned{}, refuseSpawn(mirror.SpawnUnavailable, "claude not found")
+		}
 	}
 	// A SCRATCH spawn (an officer with no repository, checked in
 	// spawnAgentSteps) has no clone, base or branch: its directory is a fresh,
@@ -1374,11 +1665,18 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 		winName = "oc-" + strconv.FormatInt(dispatch, 10)
 		sid = opencodehost.NewSessionID(sc.now())
 	}
+	if codex {
+		winName, sid = "cx-"+strconv.FormatInt(dispatch, 10), "" // Codex names its own
+	}
 	if winSlug != "" {
 		winName += "-" + winSlug
 	}
 	promptFile := filepath.Join(promptDir(sc.RuntimeDir), nsPrefix+strconv.FormatInt(dispatch, 10))
-	words := []string{dir, branch, winName, sid, promptFile, bin}
+	words := []string{dir, branch, winName, promptFile, bin}
+	if !codex {
+		words = append(words, sid)
+	}
+	words = append(words, codexCmd...)
 	if opencode {
 		words = append(words, oc.openCodeBin)
 	}
@@ -1388,11 +1686,26 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 	// chief was refused before admission (spawnAgentSteps): never started on
 	// the user's own servers.
 	var mcp spawnMCPWords
-	kind, _ := mirror.SpawnKindOf(req.Prompt)
-	chief := kind == mirror.SpawnKindChief && !opencode
-	if mcpEP != nil && !opencode {
-		mcp = spawnMCPWords{secret: promptFile + ".mcp", config: filepath.Join(promptDir(sc.RuntimeDir), nsPrefix+spawnMCPConfigName), strict: chief}
+	chief := kind == mirror.SpawnKindChief && claude
+	// A claude officer's context (officerContext): lean unless its type grants the
+	// full one. (Codex's is codexMusterAlone, above.)
+	offCtx := notOfficer
+	if claude {
+		offCtx = officerContextOf(kind, req.FullContext)
+	}
+	if mcpEP != nil && claude {
+		mcp = spawnMCPWords{secret: promptFile + ".mcp", config: filepath.Join(promptDir(sc.RuntimeDir), nsPrefix+spawnMCPConfigName), strict: chief || offCtx == officerLean}
 		words = append(words, mcp.secret, mcp.config)
+	}
+	// The content-author token muster minted for this dispatch, if any
+	// (agentspawn_token.go): a file beside the prompt file, claude only.
+	tokenFile := ""
+	if req.ContentToken != "" && claude {
+		if !validContentToken(req.ContentToken) {
+			return mirror.AgentSpawned{}, refuseSpawn(mirror.SpawnFailed, "the content-author token is malformed")
+		}
+		tokenFile = promptFile + ".tok"
+		words = append(words, tokenFile)
 	}
 	for _, word := range words {
 		if !hostWordRE.MatchString(word) {
@@ -1466,7 +1779,8 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 			}
 		}
 	}
-	// 9. claude: the trust entry, then the prompt file. opencode: its session,
+	// 9. claude: the trust entry, then the prompt file. codex: the prompt file (its
+	// trust is a word of its argv). opencode: its session,
 	// in the worktree, on the model — which runs NOTHING until the prompt is
 	// posted after the bind (step 12), so a spawn that fails before then has
 	// started no agent and deletes the session (spawnPlan.undo).
@@ -1476,8 +1790,10 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 		}
 		plan.session = sid
 	} else {
-		if err := c.trustSpawnedWorktree(ctx, clone, dir, dispatch, true); err != nil {
-			return fail(err)
+		if claude {
+			if err := c.trustSpawnedWorktree(ctx, clone, dir, dispatch, true); err != nil {
+				return fail(err)
+			}
 		}
 		if err := writePromptFile(sc.RuntimeDir, promptFile, req.Prompt); err != nil {
 			return fail(refuseSpawn(mirror.SpawnFailed, "the prompt file could not be written"))
@@ -1493,6 +1809,12 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 			}
 			plan.mcpSecret = mcp.secret
 		}
+		if tokenFile != "" {
+			if err := writePromptFile(sc.RuntimeDir, tokenFile, req.ContentToken); err != nil {
+				return fail(refuseSpawn(mirror.SpawnFailed, "the content-author token could not be handed to the agent"))
+			}
+			plan.contentToken = tokenFile
+		}
 	}
 	// 10. THE DEADLINE CHECK, immediately before new-window: the point of no
 	// return.
@@ -1506,14 +1828,30 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 	if err != nil || !hostWordRE.MatchString(shell) {
 		return fail(refuseSpawn(mirror.SpawnUnavailable, "no login shell"))
 	}
-	// 🔴 NO PROMPT IN EITHER ARGV: claude's is read from its 0600 file by the
-	// constant wrapper; opencode's is posted through its API (step 12).
+	// 🔴 NO PROMPT IN ANY ARGV tmux is given: claude's and codex's is read from its
+	// 0600 file by the constant wrapper; opencode's is posted through its API (step 12).
 	ocBin := ""
 	var launcherArgs []string
 	if opencode {
 		ocBin, launcherArgs = oc.openCodeBin, oc.launcherArgs
 	}
-	argv := spawnArgv(shell, promptFile, bin, sid, mcp, opencode, ocBin, sc.spawnSkips(opencode), launcherArgs...)
+	argv := spawnArgv(shell, promptFile, bin, sid, mcp, offCtx, opencode, ocBin, sc.spawnSkips(opencode), launcherArgs...)
+	if codex {
+		trust := codexTrust("trusted", dir)
+		// Read as late as can be: what is checked out here is what Codex would load.
+		dirs, own := codexProject(c.spawnDir(), dir)
+		if own {
+			trust = codexTrust("untrusted", dirs...)
+			warning = strings.TrimPrefix(warning+"; "+codexAsksFirst, "; ")
+		}
+		limits := append(codexLimits(c.codexHome(), codexSystemDir, !own), codexSandbox...)
+		argv = codexSpawnArgv(shell, promptFile, codexCmd, trust, codexTools, limits, sc.CodexNoSandbox)
+	}
+	if tokenFile != "" {
+		if argv, err = withContentTokenFile(argv, tokenFile); err != nil {
+			return fail(refuseSpawn(mirror.SpawnFailed, "the content-author token could not be handed to the agent"))
+		}
+	}
 	winID, pane, err := t.newAgentWindow(ctx, winName, dir, argv)
 	if err != nil {
 		return fail(refuseSpawn(mirror.SpawnFailed, "the window could not be started"))
@@ -1565,6 +1903,13 @@ func (c *Client) spawnRuntime(ctx context.Context, h *hostSide, dispatch int64, 
 				return w, refuseSpawn(mirror.SpawnFailed, "prompt not confirmed: opencode did not answer, so it may have been delivered")
 			}
 			return w, refuseSpawn(mirror.SpawnFailed, "prompt not accepted")
+		}
+	}
+	if codex {
+		// 11'. The conversation Codex opened for the prompt. None in time is not a
+		// failure: the window is there, and may be asking its owner something first.
+		if w.AgentSession, err = c.waitCodexSession(ctx, winID); err != nil {
+			return killFail(refuseSpawn(mirror.SpawnFailed, "%s", err))
 		}
 	}
 	// 13. LISTING BEFORE REPLY: agent-spawned only once this connection has
@@ -1675,7 +2020,9 @@ func (t Tmux) newAgentWindow(ctx context.Context, name, dir string, argv []strin
 		// may have exited since). A server started here must never load the
 		// user's tmux config (spawnRuntime: its plugins would save over and
 		// restore into the wrong server). On a running server tmux ignores -f.
-		out, err = t.runEnv(ctx, resumeEnv(), append(append([]string{spawnNoConfig[0], spawnNoConfig[1], "new-session", "-s", session}, opts...), argv...)...)
+		// It may start the server: outside muster-mirror's service
+		// (tmuxscope.go), so a restart of muster-mirror never ends it.
+		out, err = t.runServerEnv(ctx, resumeEnv(), append(append([]string{spawnNoConfig[0], spawnNoConfig[1], "new-session", "-s", session}, opts...), argv...)...)
 		if err != nil && strings.Contains(err.Error(), "duplicate session") {
 			out, err = t.runEnv(ctx, resumeEnv(), append(append([]string{"new-window", "-t", "=" + session + ":"}, opts...), argv...)...)
 		}

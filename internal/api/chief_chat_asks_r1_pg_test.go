@@ -29,13 +29,16 @@ import (
 // TestAHoldPastTheWindowIsNeverAChatLineCard: a held start's call followed by
 // more raising calls than the chat draws cards for (ui.AskCardsMax). The hold
 // is drawn exactly ONCE, as the inline ask card posting to its answer route
-// (pinned: no call in the window draws it) — never as the question card whose
+// (at the chat's end: no call in the window draws it) — never as the question card whose
 // tap is a chat line. And a chat line naming the hold's card, the line that
 // card used to send, settles nothing. RED before round 1: the old question
 // card (data-owner-ask-id) was drawn at the call.
 func TestAHoldPastTheWindowIsNeverAChatLineCard(t *testing.T) {
 	f := newAskChatFixture(t)
+	// Raised in a turn of the primary, as the chief raises one there.
+	endTurn := f.srv.turnSessions.begin(f.chief.ID, f.primary.SessionKey)
 	held := f.callRaw(f.chief, agentDispatchTool, hostCall("host/host-bravo/claude", "cc-window-1", false))
+	endTurn()
 	hold, ok := ui.ReadOwnerCardResult(held)
 	if !ok {
 		t.Fatalf("agent_dispatch did not hold: %s", held)
@@ -61,11 +64,11 @@ func TestAHoldPastTheWindowIsNeverAChatLineCard(t *testing.T) {
 	if strings.Contains(page, `data-owner-ask-id="`+id+`"`) {
 		t.Fatal("the hold is drawn as a question card whose tap is a chat line")
 	}
-	if _, _, action := ccParts(ccCard(page, hold)); action != "/attention/asks/"+id+"/answer" {
+	if _, _, action := ccParts(ccCard(page, hold)); action != "/asks/asks/"+id+"/answer" {
 		t.Fatalf("the hold's card posts to %q, not its answer route", action)
 	}
-	if ccCard(ccPin(page), hold) == "" {
-		t.Error("the hold past the window is not in the pin")
+	if slot := strings.Index(page, `id="`+ui.TurnAsksID+`"`); slot < 0 || ccCard(page[slot:], hold) == "" {
+		t.Error("the hold past the window is not at the chat's end")
 	}
 	// The line the old card sent, naming the hold: nothing is settled.
 	f.srv.askerAddressedCard(f.asOwner, callerOfAgent(f.chief).asker, "Approve and start", hold)
@@ -121,7 +124,7 @@ func TestATeamChiefsCardIsAnsweredByAMemberAsOnTheAsksPage(t *testing.T) {
 	// The operator: the card, its two buttons, the answer route.
 	row := ccCard(chatAs(w.b.uid), card.ID)
 	title, options, action := ccParts(row)
-	if title != callInviteCardQuestion || strings.Join(options, "|") != "Invite to the call|Don't invite" || action != "/attention/asks/"+id+"/answer" {
+	if title != callInviteCardQuestion || strings.Join(options, "|") != "Invite to the call|Don't invite" || action != "/asks/asks/"+id+"/answer" {
 		t.Fatalf("the operator's card: %q %q %q\n%s", title, options, action, row)
 	}
 	// A viewer of the team: the card, read-only.
@@ -170,9 +173,10 @@ func (c *countingTracer) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQuer
 
 // TestTheChiefsChatReadsItsCardsInConstantQueries: one draw of the chief's
 // chat with N raising calls (call invites and approval-shaped cards) and N
-// pinned asks sends the same number of statements for N = 2 as for N = 10:
-// every card's ask, proposal, rule, page link and hold is one set read over
-// the drawn asks (ask_card_facts.go). The statements are counted on the
+// open asks of this chat no call draws sends the same number of statements for
+// N = 2 as for N = 10: every card's ask, proposal, rule, page link and hold is
+// one set read over the drawn asks (ask_card_facts.go). The same holds for a
+// side chat. The statements are counted on the
 // pool every store of the draw reads through; the positive control is that
 // the count is not zero.
 func TestTheChiefsChatReadsItsCardsInConstantQueries(t *testing.T) {
@@ -190,6 +194,11 @@ func TestTheChiefsChatReadsItsCardsInConstantQueries(t *testing.T) {
 	f.srv.ext.Agents, f.srv.ext.Pages = agents.NewPG(traced), pages.NewPG(traced)
 	f.st = agents.NewPG(traced)
 
+	side, err := f.st.CreateSession(f.asOwner, f.chief.ID, f.chief.Name)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	added := 0
 	grow := func(to int) {
 		for ; added < to; added++ {
@@ -198,28 +207,30 @@ func TestTheChiefsChatReadsItsCardsInConstantQueries(t *testing.T) {
 			if added%2 == 1 {
 				opts = []string{"Approve and start", "Don't start"} // the hold read's shape
 			}
-			raised, err := f.srv.raiseCard(f.in(f.primary), f.chief, "Card "+i+" for the count?", opts, true, "", 0, nil, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			f.seedCall(t, f.primary, "Count marker "+i+".", "call_count_"+i, "mcp__muster__call_invite", `{}`,
-				ccJSON(t, map[string]any{"status": callInviteAwaitingApproval, "ask_id": raised.ID}))
-			// A pinned one: the chief's, asked in no chat.
-			if _, err := f.srv.ext.Attention.Create(f.asOwner, attention.New{Asker: callerOfAgent(f.chief).asker,
-				Question: "Pinned " + i + " for the count?", Options: opts, OwnerCard: true}); err != nil {
-				t.Fatal(err)
+			// In each chat: one raised at a call, drawn there, and one no call
+			// draws, at the chat's end.
+			for _, sess := range []agents.ChatSession{f.primary, side} {
+				raised, err := f.srv.raiseCard(f.in(sess), f.chief, "Card "+i+" in "+sess.SessionKey+" for the count?", opts, true, "", 0, nil, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				f.seedCall(t, sess, "Count marker "+i+".", "call_count_"+i, "mcp__muster__call_invite", `{}`,
+					ccJSON(t, map[string]any{"status": callInviteAwaitingApproval, "ask_id": raised.ID}))
+				if _, err := f.srv.raiseCard(f.in(sess), f.chief, "Held "+i+" in "+sess.SessionKey+" for the count?", opts, true, "", 0, nil, nil); err != nil {
+					t.Fatal(err)
+				}
 			}
 		}
 	}
-	draw := func(n int) (int64, string) {
+	draw := func(sess agents.ChatSession, n int) (int64, string) {
 		grow(n)
-		msgs, err := f.st.ListChatMessages(f.asOwner, f.primary.ID)
+		msgs, err := f.st.ListChatMessages(f.asOwner, sess.ID)
 		if err != nil {
 			t.Fatal(err)
 		}
 		v := ui.AgentDetailView{Name: f.chief.Name, Status: "running", Messages: chatLinesOf(msgs)}
 		before := tr.n.Load()
-		f.srv.withChatLogLive(context.WithValue(f.asOwner, countedKey{}, true), &v, f.primary)
+		f.srv.withChatLogLive(context.WithValue(f.asOwner, countedKey{}, true), &v, sess)
 		used := tr.n.Load() - before
 		body, _, err := ui.ChatLogBody(v)
 		if err != nil {
@@ -227,18 +238,27 @@ func TestTheChiefsChatReadsItsCardsInConstantQueries(t *testing.T) {
 		}
 		return used, string(body)
 	}
-	small, page2 := draw(2)
-	large, page10 := draw(10)
-	if small == 0 {
-		t.Fatal("instrument check: no statement was counted")
-	}
-	// Control: the larger draw does draw 10 cards at their calls and 10 pinned.
-	if got := strings.Count(page10, `data-ask-card-row="`); got != 20 || strings.Count(page2, `data-ask-card-row="`) != 4 {
-		t.Fatalf("control: %d cards drawn at N=10 (want 20), %d at N=2 (want 4)", got, strings.Count(page2, `data-ask-card-row="`))
-	}
-	t.Logf("statements for one draw of the chief's chat: %d at N=2, %d at N=10", small, large)
-	if large != small {
-		t.Errorf("a draw sends %d statements at N=2 and %d at N=10: the card reads grow with N", small, large)
+	// Both chats at N=2, then both at N=10 (grow adds to both at once).
+	pSmall, pPage2 := draw(f.primary, 2)
+	sSmall, sPage2 := draw(side, 2)
+	pLarge, pPage10 := draw(f.primary, 10)
+	sLarge, sPage10 := draw(side, 10)
+	for _, c := range []struct {
+		name         string
+		small, large int64
+		page2, page  string
+	}{{"primary", pSmall, pLarge, pPage2, pPage10}, {"side chat", sSmall, sLarge, sPage2, sPage10}} {
+		if c.small == 0 {
+			t.Fatalf("%s: instrument check: no statement was counted", c.name)
+		}
+		// Control: each draw draws N cards at its calls and N at its end.
+		if got, got2 := strings.Count(c.page, `data-ask-card-row="`), strings.Count(c.page2, `data-ask-card-row="`); got != 20 || got2 != 4 {
+			t.Fatalf("%s: control: %d cards drawn at N=10 (want 20), %d at N=2 (want 4)", c.name, got, got2)
+		}
+		t.Logf("%s: statements for one draw of the chief's chat: %d at N=2, %d at N=10", c.name, c.small, c.large)
+		if c.large != c.small {
+			t.Errorf("%s: a draw sends %d statements at N=2 and %d at N=10: the card reads grow with N", c.name, c.small, c.large)
+		}
 	}
 }
 
@@ -257,13 +277,13 @@ func TestOnlyAGatedToolsResultNamesAStepUpCard(t *testing.T) {
 	}
 }
 
-// TestTheViewsChiefStripDrawsNoRaisedCardAndNoPin: the session view's chief
+// TestTheViewsChiefStripDrawsNoRaisedCard: the session view's chief
 // strip is a compact chat fixed above the view's composer, and the view
 // draws its own proposal card whole. A card drawn there again (the end or
 // succession proposal's) grew the strip over the view's own card and took
 // its taps (e2e chief-end-session, chief-succession), so the strip draws no
-// raised card and no pin. The control: the same rows on the page surface.
-func TestTheViewsChiefStripDrawsNoRaisedCardAndNoPin(t *testing.T) {
+// raised card, at a call or at its end. The control: the same rows on the page surface.
+func TestTheViewsChiefStripDrawsNoRaisedCard(t *testing.T) {
 	f := newAskChatFixture(t)
 	invite := &attention.Proposal{Approve: callInviteApprove, Tool: callInviteToolName, Subject: "mirror:3c4d5e6f-0000-4000-8000-00000000a7e1",
 		SubjectName: "weir-gate", Text: "it drew the plan", InviteID: 7741, InviteCode: "cai_" + strings.Repeat("S", 43),
@@ -274,8 +294,7 @@ func TestTheViewsChiefStripDrawsNoRaisedCardAndNoPin(t *testing.T) {
 	}
 	f.seedCall(t, f.primary, "Strip marker.", "call_strip", "mcp__muster__call_invite", `{}`,
 		ccJSON(t, map[string]any{"status": callInviteAwaitingApproval, "ask_id": inv.ID}))
-	if _, err := f.srv.ext.Attention.Create(f.asOwner, attention.New{Asker: callerOfAgent(f.chief).asker,
-		Question: "Pinned for the strip?", Options: []string{"Strip yes"}, OwnerCard: true}); err != nil {
+	if _, err := f.srv.raiseCard(f.in(f.primary), f.chief, "Held for the strip?", []string{"Strip yes"}, true, "", 0, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	msgs, err := f.st.ListChatMessages(f.asOwner, f.primary.ID)
@@ -288,8 +307,8 @@ func TestTheViewsChiefStripDrawsNoRaisedCardAndNoPin(t *testing.T) {
 	}{{ui.ChatSurfaceViewStrip, false}, {"", true}} {
 		v := ui.AgentDetailView{Name: f.chief.Name, Status: "running", Messages: chatLinesOf(msgs), Surface: c.surface}
 		f.srv.withChatLogLive(f.asOwner, &v, f.primary)
-		if got := len(v.AskCards) > 0 && len(v.PinnedAsks) > 0; got != c.cards || (!c.cards && (len(v.AskCards) > 0 || len(v.PinnedAsks) > 0)) {
-			t.Errorf("surface %q: raised cards %d, pinned %d; want both %v", c.surface, len(v.AskCards), len(v.PinnedAsks), c.cards)
+		if got := len(v.AskCards) > 0 && len(v.TurnAsks) > 0; got != c.cards || (!c.cards && (len(v.AskCards) > 0 || len(v.TurnAsks) > 0)) {
+			t.Errorf("surface %q: cards at calls %d, at the end %d; want both %v", c.surface, len(v.AskCards), len(v.TurnAsks), c.cards)
 		}
 	}
 }

@@ -99,9 +99,11 @@ func TestTheChiefOfficerToolSetIsOneSet(t *testing.T) {
 // TestTheOperatorChatHeaderNamesEveryOwnStateTool: the first turn of an
 // owner's chat with an officer — words the model reads — names its brief and
 // exactly the own-state tools, so a fifth own-state tool cannot be offered in
-// the chat without the header telling the officer about it.
+// the chat without the header telling the officer about it — and
+// officer_propose_instructions, since a chat is where its owner corrects it
+// (internal/officers operatorChatInstructionsNote).
 func TestTheOperatorChatHeaderNamesEveryOwnStateTool(t *testing.T) {
-	h := operatorChatHeader(officers.Officer{ID: "scout:main", Backend: officers.BackendBuiltin})
+	h := officers.OperatorChatHeader(officers.Officer{ID: "scout:main", Backend: officers.BackendBuiltin})
 	var named []string
 	for _, n := range regexp.MustCompile(`\bofficer_[a-z_]+\b`).FindAllString(h, -1) {
 		if !slices.Contains(named, n) {
@@ -109,7 +111,7 @@ func TestTheOperatorChatHeaderNamesEveryOwnStateTool(t *testing.T) {
 		}
 	}
 	sort.Strings(named)
-	want := []string{"officer_brief", "officer_confirm_card", "officer_my_state", "officer_refusal_drop", "officer_refusal_refile"}
+	want := []string{"officer_brief", "officer_confirm_card", "officer_my_state", "officer_propose_instructions", "officer_refusal_drop", "officer_refusal_refile"}
 	if !slices.Equal(named, want) {
 		t.Errorf("the operator chat header names %v, want exactly %v", named, want)
 	}

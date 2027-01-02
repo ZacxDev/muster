@@ -67,7 +67,10 @@ var wantBrowserOpen = map[string]bool{
 	"GET /ui-kit/v1/pdf.mjs": true, "GET /ui-kit/v1/pdf.worker.mjs": true, "GET /embed/preview-chat": true,
 	"GET /.well-known/assetlinks.json": true, "GET /api/device/web": true, "POST /api/device/pair": true,
 	"GET /f/{id}": true,
-	"GET /health": true,
+	// A page's media stream (page_asset_stream.go): a share link's video, as
+	// its shell is.
+	"GET /page-media/{cap}": true,
+	"GET /health":           true,
 }
 
 // isBrowserRefusal reports whether rec is one of the browser listener's 403s.

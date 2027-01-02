@@ -35,15 +35,15 @@ func askCardHTML(body string, id int64) string {
 	return body[i : i+j]
 }
 
-// asksListAs is the Asks list's live region (GET /attention/items) as ctx's
+// asksListAs is the Asks list's live region (GET /asks/items) as ctx's
 // browser session draws it.
 func asksListAs(t *testing.T, s *Server, ctx context.Context) string {
 	t.Helper()
-	r := httptest.NewRequest("GET", "/attention/items", nil).WithContext(ctx)
+	r := httptest.NewRequest("GET", "/asks/items", nil).WithContext(ctx)
 	rec := httptest.NewRecorder()
 	s.handleAttentionItems(rec, r)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("GET /attention/items: %d", rec.Code)
+		t.Fatalf("GET /asks/items: %d", rec.Code)
 	}
 	return rec.Body.String()
 }
@@ -130,7 +130,7 @@ func TestATeamViewerDrawsTheTeamsEndCardUnanswerable(t *testing.T) {
 	// waiting on V, so V's Asks badge and the chief's sidebar count leave it
 	// out (waitingOnReader); B's count it (the control).
 	badge := func(ctx context.Context) string {
-		r := httptest.NewRequest("GET", "/attention/badge", nil).WithContext(ctx)
+		r := httptest.NewRequest("GET", "/asks/badge", nil).WithContext(ctx)
 		rec := httptest.NewRecorder()
 		td.w.srv.handleAttentionBadge(rec, r)
 		return rec.Body.String()

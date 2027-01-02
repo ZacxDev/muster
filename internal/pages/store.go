@@ -9,6 +9,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
@@ -34,16 +35,19 @@ import (
 // pages its caller made (Creator), and another creator's page — the same
 // owner's included — reads as missing.
 type Store interface {
-	// Create makes a page with version 1. ErrTooMany past MaxPagesPerOwner.
-	Create(ctx context.Context, c Creator, title string, blocks []Block, size int) (Page, Version, error)
+	// Create makes a page with version 1. An owner may have any number of
+	// pages.
+	Create(ctx context.Context, c Creator, title string, blocks []Block, size int, opts ...VersionOption) (Page, Version, error)
 	// AddVersion adds the next version of c's page id and makes it current.
-	// ErrTooMany past MaxVersionsPerPage.
-	AddVersion(ctx context.Context, c Creator, id int64, title string, blocks []Block, size int) (Page, Version, error)
+	// ErrTooMany past MaxVersionsPerPage. A title of "", and each option not
+	// given, keep the ones of the version that was current (as every publish
+	// does), read under the page row's lock.
+	AddVersion(ctx context.Context, c Creator, id int64, title string, blocks []Block, size int, opts ...VersionOption) (Page, Version, error)
 	// AddVersionAsOwner adds the next version of page id, which the CALLER
 	// OWNS (owner_id is the principal's user: a team's page, or another
 	// person's, is ErrNotFound), and makes it current — a script of the
 	// owner's holding their personal token, which is no creator. A title of
-	// "" keeps the page's. Under the page row's lock it checks
+	// "" keeps the current version's. Under the page row's lock it checks
 	// o.IfVersion (*StaleVersionError); then, ALWAYS, it makes the page
 	// rolling for good and drops its oldest unreferenced version at
 	// MaxRollingVersions (rollingDrop) — ErrTooMany only when every older
@@ -82,7 +86,8 @@ type Store interface {
 	// first (by when each was made). Nothing, and no query, for an s that
 	// names no session (SessionRef.Valid).
 	SessionPages(ctx context.Context, s SessionRef) ([]Summary, error)
-	// Versions is page id's versions, newest first, without their blocks:
+	// Versions is page id's versions, newest first, without their blocks (or
+	// the page's Preview):
 	// every one (up to MaxRollingVersions) — a caller that draws them cuts
 	// the list (VersionListLimit).
 	Versions(ctx context.Context, id int64) ([]Version, error)
@@ -167,6 +172,36 @@ type Store interface {
 	// bound), NEWEST first, at most limit (the owner's screen's pages).
 	ResponsesBefore(ctx context.Context, id, before int64, limit int) ([]Response, error)
 
+	// The page's capabilities (capabilities.go, store_caps.go, migration 0261).
+
+	// Capabilities is page id's granted set, pending request and log.
+	Capabilities(ctx context.Context, id int64) (CapState, error)
+	// RequestCapabilities records r as page id's one pending request (what it
+	// asks that is not granted), returning the request it replaced; stored
+	// false when the page already has everything r asks for.
+	RequestCapabilities(ctx context.Context, id int64, r CapRequest) (st CapState, prev *CapRequest, stored bool, err error)
+	// SetCapabilityAsk records the owner card that decides page id's request,
+	// only while that request is the one fingerprint names and has no card.
+	SetCapabilityAsk(ctx context.Context, id, askID int64, fingerprint string) error
+	// CapabilityRequestByAsk is the page whose request card askID decides.
+	CapabilityRequestByAsk(ctx context.Context, askID int64) (int64, CapRequest, error)
+	// DecideCapabilityRequest grants or declines page id's pending request
+	// (only card askID's when askID > 0), once: ErrNoCapRequest otherwise.
+	DecideCapabilityRequest(ctx context.Context, id, askID int64, fingerprint string, grant bool, by string, byUser int64) (CapState, *CapRequest, error)
+	// RecentCapabilityRequests counts the requests made since since: on page
+	// id, on its owner's pages, and by requester by.
+	RecentCapabilityRequests(ctx context.Context, id int64, by string, since time.Time) (CapRequestCounts, error)
+	// SetCapabilities makes x page id's granted set exactly, logged.
+	SetCapabilities(ctx context.Context, id int64, x Caps, by string, byUser int64) (CapState, error)
+
+	// The page's live data (live.go, migration 0262).
+
+	// Data is page id's live data, key to compact JSON value.
+	Data(ctx context.Context, id int64) (map[string]json.RawMessage, error)
+	// PutData sets (or, with a nil value, deletes) key of page id's live
+	// data, under its caps; the data after the write.
+	PutData(ctx context.Context, id int64, key string, value json.RawMessage) (map[string]json.RawMessage, error)
+
 	// The author's assets (asset.go, migration 0164).
 
 	// AssetRoom is what c's page id may still take, under its caps: the bytes
@@ -177,7 +212,7 @@ type Store interface {
 	// AddAsset records a stored asset of c's page id, under the page row's
 	// lock: ErrTooMany past MaxAssetsPerPage or MaxAssetBytesPerPage (counted
 	// with a), ErrClosing for a page being deleted, ErrAssetType for a type
-	// that is not one of the six.
+	// that is not an asset type (AssetTypeAllowed).
 	AddAsset(ctx context.Context, c Creator, id int64, a Asset) (Asset, error)
 	// AssetFor is asset publicID of c's page id.
 	AssetFor(ctx context.Context, c Creator, id int64, publicID string) (Asset, error)
@@ -188,12 +223,30 @@ type Store interface {
 	// asset this version does not use, a missing one alike.
 	VersionAsset(ctx context.Context, id int64, v int, publicID string) (Asset, error)
 	// VersionAssets is every asset version v (0: the current one) of page id
-	// refers to.
+	// refers to, its cover and its preview's video included.
 	VersionAssets(ctx context.Context, id int64, v int) ([]Asset, error)
 	// DeleteAsset deletes asset publicID of c's page id and returns it (its
 	// bytes are the caller's to delete): ErrAssetInUse while any version
 	// refers to it.
 	DeleteAsset(ctx context.Context, c Creator, id int64, publicID string) (Asset, error)
+
+	// PreviewVideo is the video page id's link preview offers NOW: the one its
+	// current version's author picked, while that version's preview is not the
+	// title card (Version.ShownVideo's rule). ErrNotFound for none.
+	PreviewVideo(ctx context.Context, id int64) (Asset, error)
+
+	// What an embed of a page shows (embed.go, store_embeds.go).
+
+	// EmbedTargets is each of pages ids the caller reads, by id, in one
+	// query; any other id is absent.
+	EmbedTargets(ctx context.Context, ids []int64) (map[int64]EmbedTarget, error)
+	// EmbedSources hands each the current version of each of pages ids the
+	// caller reads, with its image assets, in one query and one at a time:
+	// a version's blocks may be half a megabyte.
+	EmbedSources(ctx context.Context, ids []int64, each func(EmbedSource)) error
+	// LinksByTokens is LinkByToken for each of tokens, in one query, by
+	// token; a token that names no live link is absent.
+	LinksByTokens(ctx context.Context, tokens []string) (map[string]Link, error)
 }
 
 // PGStore is Store on Postgres.
@@ -224,16 +277,17 @@ func (s *PGStore) LinksReusable() bool { return s.seal != nil }
 // sys is this package's ONE authz.System call (ledgered in
 // internal/authz/ledger_test.go): LinkByToken's read of one live link by the
 // sha256 of the presented token, which is how a viewer's request learns the
-// owner it then acts as. Only the link row is handed on.
+// owner it then acts as (and LinksByTokens', the same read of the few tokens a
+// page's author linked). Only the link row is handed on.
 func sys(ctx context.Context) context.Context { return authz.System(ctx) }
 
 const pageCols = `p.id, p.owner_id, p.title, p.current_version, coalesce(p.agent_id, 0), p.mirror_host, coalesce(p.mirror_session, ''), coalesce(p.mirror_tmux_session, ''), coalesce(p.mirror_window, ''), p.creator_label, coalesce(p.created_by_user, 0),
-	(p.created_by_user IS NOT NULL AND public.muster_is_team_member(p.owner_id, p.created_by_user)), p.created_at, p.updated_at, coalesce(p.api_token_id, 0)`
+	(p.created_by_user IS NOT NULL AND public.muster_is_team_member(p.owner_id, p.created_by_user)), p.created_at, p.updated_at, coalesce(p.api_token_id, 0), p.preview`
 
 func scanPage(row pgx.Row, extra ...any) (Page, error) {
 	var p Page
 	dest := append([]any{&p.ID, &p.OwnerID, &p.Title, &p.CurrentVersion, &p.Creator.AgentID, &p.Creator.MirrorHost, &p.Creator.MirrorSession, &p.Creator.MirrorTmuxSession, &p.Creator.MirrorWindow, &p.Creator.Label,
-		&p.Creator.ByUser, &p.CreatorInTeam, &p.CreatedAt, &p.UpdatedAt, &p.Creator.APITokenID}, extra...)
+		&p.Creator.ByUser, &p.CreatorInTeam, &p.CreatedAt, &p.UpdatedAt, &p.Creator.APITokenID, &p.Preview}, extra...)
 	err := row.Scan(dest...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Page{}, ErrNotFound
@@ -244,6 +298,9 @@ func scanPage(row pgx.Row, extra ...any) (Page, error) {
 // creatorClause is the WHERE clause (on alias p) scoping to c, from argument
 // position n.
 func creatorClause(c Creator, n int) (string, []any) {
+	if c.AsOwner > 0 && c.AgentID <= 0 && c.APITokenID <= 0 && c.MirrorHost == "" {
+		return fmt.Sprintf(" AND p.owner_id = $%d", n), []any{c.AsOwner}
+	}
 	if c.AgentID > 0 {
 		return fmt.Sprintf(" AND p.agent_id = $%d", n), []any{c.AgentID}
 	}
@@ -267,18 +324,59 @@ func (s *PGStore) inTx(ctx context.Context, fn func(pgx.Tx) error) error {
 	return tx.Commit(ctx)
 }
 
-func insertVersion(ctx context.Context, tx pgx.Tx, page int64, v int, title string, blocks []Block, size int, by string) (Version, error) {
-	enc, err := json.Marshal(blocks)
+// insertVersion writes version v of page, as c. A title of "", and what x
+// leaves nil, are kept from the version that is current now: every caller
+// holds the page row's lock (or has just made the page, which has none) and
+// moves current_version only after. So the title kept is the one the page's
+// readers see, never pages.title, which after a rollback is still the last
+// one published; the caller writes the version's there.
+func insertVersion(ctx context.Context, tx pgx.Tx, c Creator, page int64, v int, title string, x versionExtras, blocks []Block, size int, by string) (Version, error) {
+	out := Version{PageID: page, Version: v, CreatedBy: by}
+	var kept []byte
+	var keptSize int
+	err := tx.QueryRow(ctx, `SELECT v.title, v.summary, v.cover, p.preview, v.preview_video, v.preview_video_width, v.preview_video_height,
+			CASE WHEN $2 THEN v.blocks END, v.size_bytes
+		FROM page_versions v JOIN pages p ON p.id = v.page_id AND p.owner_id = v.owner_id
+		WHERE v.page_id = $1 AND v.version = p.current_version`, page, x.currentBlocks).
+		Scan(&out.Title, &out.Summary, &out.Cover, &out.Preview, &out.PreviewVideo.ID, &out.PreviewVideo.Width, &out.PreviewVideo.Height, &kept, &keptSize)
+	if err != nil && (x.currentBlocks || !errors.Is(err, pgx.ErrNoRows)) {
+		return Version{}, err
+	}
+	for _, f := range []struct{ to, given *string }{{&out.Summary, x.summary}, {&out.Cover, x.cover}, {&out.Preview, x.preview}} {
+		if f.given != nil {
+			*f.to = *f.given
+		}
+	}
+	if title != "" {
+		out.Title = title
+	}
+	if x.video != nil {
+		out.PreviewVideo = *x.video
+	}
+	if x.preview != nil {
+		if _, err := tx.Exec(ctx, `UPDATE pages SET preview = $2 WHERE id = $1`, page, out.Preview); err != nil {
+			return Version{}, err
+		}
+	}
+	enc := kept
+	if x.currentBlocks {
+		blocks, size = nil, keptSize
+		err = json.Unmarshal(kept, &blocks)
+	} else if err = checkPageBlocks(ctx, tx, c, page, x.embeds, blocks); err == nil {
+		enc, err = json.Marshal(blocks)
+	}
 	if err != nil {
 		return Version{}, err
 	}
-	out := Version{PageID: page, Version: v, Title: title, Blocks: blocks, SizeBytes: size, CreatedBy: by}
-	err = tx.QueryRow(ctx, `INSERT INTO page_versions (page_id, version, title, blocks, size_bytes, created_by)
-		VALUES ($1, $2, $3, $4, $5, $6) RETURNING id, created_at`, page, v, title, enc, size, by).Scan(&out.ID, &out.CreatedAt)
+	out.Blocks, out.SizeBytes = blocks, size
+	err = tx.QueryRow(ctx, `INSERT INTO page_versions (page_id, version, title, blocks, size_bytes, created_by, summary, cover,
+			preview_video, preview_video_width, preview_video_height)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING id, created_at`, page, v, out.Title, enc, size, by, out.Summary, out.Cover,
+		out.PreviewVideo.ID, out.PreviewVideo.Width, out.PreviewVideo.Height).Scan(&out.ID, &out.CreatedAt)
 	if err != nil {
 		return out, err
 	}
-	return out, insertVersionAssets(ctx, tx, page, v, blocks)
+	return out, insertVersionAssets(ctx, tx, page, v, blocks, out.Cover, out.PreviewVideo.ID)
 }
 
 // insertVersionAssets records the assets version v of page refers to
@@ -290,20 +388,40 @@ func insertVersion(ctx context.Context, tx pgx.Tx, page int64, v int, title stri
 // naming it. 0164's foreign key holds the same if this check ever went.
 //
 // A gallery's item must be an IMAGE (the gallery draws it as an <img>): a
-// video named there refuses the version too.
-func insertVersionAssets(ctx context.Context, tx pgx.Tx, page int64, v int, blocks []Block) error {
-	gallery := GalleryAssets(blocks)
-	for _, ref := range AssetRefs(blocks) {
+// video named there refuses the version too. So must the version's cover, and
+// its preview's video must be an MP4 of at most MaxPreviewVideoBytes: both are
+// recorded with the rest, so the version keeps them.
+func insertVersionAssets(ctx context.Context, tx pgx.Tx, page int64, v int, blocks []Block, cover, video string) error {
+	gallery, refs := GalleryAssets(blocks), AssetRefs(blocks)
+	for _, id := range []string{cover, video} {
+		if id != "" && !contains(refs, id) {
+			refs = append(refs, id)
+		}
+	}
+	for _, ref := range refs {
 		var ct string
-		err := tx.QueryRow(ctx, `SELECT content_type FROM page_assets WHERE page_id = $1 AND public_id = $2`, page, ref).Scan(&ct)
+		var size int64
+		err := tx.QueryRow(ctx, `SELECT content_type, size_bytes FROM page_assets WHERE page_id = $1 AND public_id = $2`, page, ref).Scan(&ct, &size)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return fmt.Errorf("%w: %s%s is not an asset of this page: attach the file to this page with page_asset_upload first, and use the ref it returns", ErrInvalid, AssetScheme, ref)
+			return NotThisPagesAsset(ref)
 		}
 		if err != nil {
 			return err
 		}
-		if gallery[ref] && IsVideo(ct) {
-			return fmt.Errorf("%w: %s%s is a video; a gallery shows images (put a video in a markdown or html block)", ErrInvalid, AssetScheme, ref)
+		if ref == cover && !IsImage(ct) {
+			return fmt.Errorf("%w: the cover %s%s is not an image", ErrInvalid, AssetScheme, ref)
+		}
+		if ref == video {
+			if err := CheckPreviewVideo(Asset{PublicID: ref, ContentType: ct, Size: size}); err != nil {
+				return err
+			}
+		}
+		if gallery[ref] && !IsImage(ct) {
+			what := "a " + string(AssetKindOf(ct))
+			if IsVideo(ct) {
+				what = "a video"
+			}
+			return fmt.Errorf("%w: %s%s is %s; a gallery shows images (put it in a markdown or html block)", ErrInvalid, AssetScheme, ref, what)
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO page_version_assets (page_id, version, asset_id) VALUES ($1, $2, $3)`, page, v, ref); err != nil {
 			return err
@@ -313,26 +431,13 @@ func insertVersionAssets(ctx context.Context, tx pgx.Tx, page int64, v int, bloc
 }
 
 // Create inserts the page and its version 1 in one transaction.
-func (s *PGStore) Create(ctx context.Context, c Creator, title string, blocks []Block, size int) (Page, Version, error) {
+func (s *PGStore) Create(ctx context.Context, c Creator, title string, blocks []Block, size int, opts ...VersionOption) (Page, Version, error) {
 	if !c.Valid() {
 		return Page{}, Version{}, fmt.Errorf("pages: create: a page needs one creator")
 	}
 	var p Page
 	var v Version
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
-		// The cap is the owner's: it counts the pages owned by muster.uid —
-		// the owner the INSERT below writes (the column's default). Not
-		// every page row-level security lets the caller read: since 0165 a
-		// member also reads each of their teams' pages, which are not theirs.
-		// Concurrent creates may pass it together by one or two: it bounds
-		// growth, it is not an accounting.
-		var n int
-		if err := tx.QueryRow(ctx, `SELECT count(*) FROM pages WHERE owner_id = nullif(current_setting('muster.uid', true), '')::bigint`).Scan(&n); err != nil {
-			return err
-		}
-		if n >= MaxPagesPerOwner {
-			return fmt.Errorf("%w: you have %d pages, the most one owner may", ErrTooMany, n)
-		}
 		var agent any
 		if c.AgentID > 0 {
 			agent = c.AgentID
@@ -364,7 +469,7 @@ func (s *PGStore) Create(ctx context.Context, c Creator, title string, blocks []
 		if p, err = scanPage(row); err != nil {
 			return err
 		}
-		v, err = insertVersion(ctx, tx, p.ID, 1, title, blocks, size, truncate(c.Label, 200))
+		v, err = insertVersion(ctx, tx, c, p.ID, 1, title, extrasOf(opts), blocks, size, truncate(c.Label, 200))
 		return err
 	})
 	if err != nil {
@@ -374,7 +479,7 @@ func (s *PGStore) Create(ctx context.Context, c Creator, title string, blocks []
 }
 
 // AddVersion adds the next version under the page row's lock.
-func (s *PGStore) AddVersion(ctx context.Context, c Creator, id int64, title string, blocks []Block, size int) (Page, Version, error) {
+func (s *PGStore) AddVersion(ctx context.Context, c Creator, id int64, title string, blocks []Block, size int, opts ...VersionOption) (Page, Version, error) {
 	var p Page
 	var v Version
 	err := s.inTx(ctx, func(tx pgx.Tx) error {
@@ -399,11 +504,11 @@ func (s *PGStore) AddVersion(ctx context.Context, c Creator, id int64, title str
 		} else if last >= MaxVersionsPerPage {
 			return fmt.Errorf("%w: page %d has %d versions, the most a page may", ErrTooMany, id, last)
 		}
-		if v, err = insertVersion(ctx, tx, id, last+1, title, blocks, size, truncate(c.Label, 200)); err != nil {
+		if v, err = insertVersion(ctx, tx, c, id, last+1, title, extrasOf(opts), blocks, size, truncate(c.Label, 200)); err != nil {
 			return err
 		}
 		p, err = scanPage(tx.QueryRow(ctx, `UPDATE pages p SET current_version = $2, title = $3, updated_at = now() WHERE p.id = $1 RETURNING `+pageCols,
-			id, last+1, title))
+			id, last+1, v.Title))
 		return err
 	})
 	if err != nil {
@@ -441,14 +546,11 @@ func (s *PGStore) AddVersionAsOwner(ctx context.Context, id int64, title string,
 		if err := rollingDrop(ctx, tx, id, held); err != nil {
 			return err
 		}
-		if title == "" {
-			title = p.Title
-		}
-		if v, err = insertVersion(ctx, tx, id, last+1, title, blocks, size, truncate(o.By, 200)); err != nil {
+		if v, err = insertVersion(ctx, tx, Creator{AsOwner: p.OwnerID}, id, last+1, title, versionExtras{summary: o.Summary, cover: o.Cover, preview: o.Preview, video: o.PreviewVideo, currentBlocks: o.CurrentBlocks}, blocks, size, truncate(o.By, 200)); err != nil {
 			return err
 		}
 		p, err = scanPage(tx.QueryRow(ctx, `UPDATE pages p SET current_version = $2, title = $3, updated_at = now(),
-			rolling_versions = true WHERE p.id = $1 RETURNING `+pageCols, id, last+1, title))
+			rolling_versions = true WHERE p.id = $1 RETURNING `+pageCols, id, last+1, v.Title))
 		return err
 	})
 	if err != nil {
@@ -508,7 +610,8 @@ const summaryCols = pageCols + `,
 	(SELECT count(*) FROM page_versions v WHERE v.page_id = p.id),
 	(SELECT count(*) FROM page_links l WHERE l.page_id = p.id AND l.state = 'live'),
 	(SELECT count(*) FROM page_links l WHERE l.page_id = p.id AND l.state = 'pending'),
-	(SELECT count(*) FROM page_responses r WHERE r.page_id = p.id)`
+	(SELECT count(*) FROM page_responses r WHERE r.page_id = p.id),
+	coalesce((SELECT v.summary FROM page_versions v WHERE v.page_id = p.id AND v.version = p.current_version), '')`
 
 func (s *PGStore) summaries(ctx context.Context, where string, args ...any) ([]Summary, error) {
 	return s.summariesOrdered(ctx, where, `p.updated_at DESC, p.id DESC`, args...)
@@ -525,7 +628,7 @@ func (s *PGStore) summariesOrdered(ctx context.Context, where, order string, arg
 	var out []Summary
 	for rows.Next() {
 		var x Summary
-		p, err := scanPage(rows, &x.Versions, &x.LiveLinks, &x.Pending, &x.Responses)
+		p, err := scanPage(rows, &x.Versions, &x.LiveLinks, &x.Pending, &x.Responses, &x.Line)
 		if err != nil {
 			return nil, wrap("list", err)
 		}
@@ -535,9 +638,14 @@ func (s *PGStore) summariesOrdered(ctx context.Context, where, order string, arg
 	return out, wrap("list", rows.Err())
 }
 
-// ListLimit bounds what one list (Pages, PagesFor, SessionPages) returns. A
-// var where a test lowers it.
+// ListLimit bounds what one list (Pages, PagesFor, SessionPages) returns:
+// the newest. An owner may have more pages than this, so a list this long says
+// it may have left older ones out (ListCut). A var where a test lowers it.
 var ListLimit = 500
+
+// ListCut reports whether a list of n rows is as long as one list may be, so
+// older pages may be missing from it.
+func ListCut(n int) bool { return n >= ListLimit }
 
 // Summary reads the caller's page id with its counts.
 func (s *PGStore) Summary(ctx context.Context, id int64) (Summary, error) {
@@ -682,7 +790,8 @@ func (s *PGStore) SessionPages(ctx context.Context, x SessionRef) ([]Summary, er
 
 // Versions lists a page's versions without their blocks.
 func (s *PGStore) Versions(ctx context.Context, id int64) ([]Version, error) {
-	rows, err := s.pool.Query(ctx, `SELECT id, page_id, version, title, size_bytes, created_by, created_at
+	rows, err := s.pool.Query(ctx, `SELECT id, page_id, version, title, summary, cover, preview_video, preview_video_width, preview_video_height,
+			size_bytes, created_by, created_at
 		FROM page_versions WHERE page_id = $1 ORDER BY version DESC`, id)
 	if err != nil {
 		return nil, wrap("versions", err)
@@ -691,7 +800,8 @@ func (s *PGStore) Versions(ctx context.Context, id int64) ([]Version, error) {
 	var out []Version
 	for rows.Next() {
 		var v Version
-		if err := rows.Scan(&v.ID, &v.PageID, &v.Version, &v.Title, &v.SizeBytes, &v.CreatedBy, &v.CreatedAt); err != nil {
+		if err := rows.Scan(&v.ID, &v.PageID, &v.Version, &v.Title, &v.Summary, &v.Cover, &v.PreviewVideo.ID, &v.PreviewVideo.Width, &v.PreviewVideo.Height,
+			&v.SizeBytes, &v.CreatedBy, &v.CreatedAt); err != nil {
 			return nil, wrap("versions", err)
 		}
 		out = append(out, v)
@@ -703,10 +813,12 @@ func (s *PGStore) Versions(ctx context.Context, id int64) ([]Version, error) {
 func (s *PGStore) Version(ctx context.Context, id int64, v int) (Version, error) {
 	var out Version
 	var raw []byte
-	err := s.pool.QueryRow(ctx, `SELECT v.id, v.page_id, v.version, v.title, v.blocks, v.size_bytes, v.created_by, v.created_at
+	err := s.pool.QueryRow(ctx, `SELECT v.id, v.page_id, v.version, v.title, v.summary, v.cover, p.preview, v.preview_video, v.preview_video_width, v.preview_video_height,
+			v.blocks, v.size_bytes, v.created_by, v.created_at
 		FROM page_versions v JOIN pages p ON p.id = v.page_id AND p.owner_id = v.owner_id
 		WHERE v.page_id = $1 AND v.version = CASE WHEN $2::int = 0 THEN p.current_version ELSE $2::int END`, id, v).
-		Scan(&out.ID, &out.PageID, &out.Version, &out.Title, &raw, &out.SizeBytes, &out.CreatedBy, &out.CreatedAt)
+		Scan(&out.ID, &out.PageID, &out.Version, &out.Title, &out.Summary, &out.Cover, &out.Preview, &out.PreviewVideo.ID, &out.PreviewVideo.Width, &out.PreviewVideo.Height,
+			&raw, &out.SizeBytes, &out.CreatedBy, &out.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Version{}, ErrNotFound
 	}
@@ -1325,27 +1437,22 @@ func insertResponse(ctx context.Context, tx pgx.Tx, owner, page, linkID int64, v
 // linkCapsLocked refuses a response of kind (dataLen bytes of data) that would
 // take link linkID past one of its caps, counted over that link's rows under
 // its row lock (AddResponse): MaxResponsesPerLink, MaxUploadsPerLink,
-// MaxResponseBytesPerLink, and MaxFeedbackPerLink in FeedbackCapWindow.
+// and MaxResponseBytesPerLink.
 //
-// 🔴 FEEDBACK HAS ITS OWN BUDGET (MaxFeedbackPerLink), and is not counted
-// against the form's (MaxResponsesPerLink): a viewer's messages from the
-// Feedback pill never use up the room a page's own form has. The bytes a
-// link's submits hold (their data as JSON text) are capped too
-// (MaxResponseBytesPerLink): a review's Save may be 1216 KiB.
+// A feedback message stored by the former Feedback pill (KindFeedback) is
+// not counted against MaxResponsesPerLink, as it never was: the room a page's
+// own form has is the form's. The bytes a link's submits hold (their data as
+// JSON text) are capped too (MaxResponseBytesPerLink): a review's Save may be
+// 1216 KiB.
 func linkCapsLocked(ctx context.Context, tx pgx.Tx, linkID int64, kind ResponseKind, dataLen int) error {
-	var all, files, feedback int
+	var all, files int
 	var stored int64
 	if err := tx.QueryRow(ctx, `SELECT count(*) FILTER (WHERE kind <> 'feedback'), count(*) FILTER (WHERE kind = 'upload'),
-		count(*) FILTER (WHERE kind = 'feedback' AND created_at > now() - make_interval(secs => $2)),
 		coalesce(sum(octet_length(data::text)) FILTER (WHERE kind = 'submit'), 0) FROM page_responses WHERE link_id = $1`,
-		linkID, FeedbackCapWindow.Seconds()).Scan(&all, &files, &feedback, &stored); err != nil {
+		linkID).Scan(&all, &files, &stored); err != nil {
 		return err
 	}
-	if kind == KindFeedback {
-		if feedback >= MaxFeedbackPerLink {
-			return fmt.Errorf("%w: %d feedback messages in %s", ErrFeedbackFull, feedback, FeedbackCapWindow)
-		}
-	} else if all >= MaxResponsesPerLink {
+	if all >= MaxResponsesPerLink {
 		return fmt.Errorf("%w: this link has recorded %d responses, the most one link may", ErrTooMany, all)
 	}
 	if kind == KindUpload && files >= MaxUploadsPerLink {

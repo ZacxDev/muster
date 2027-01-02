@@ -189,6 +189,9 @@ func ReadTailRows(f *os.File, size int64) [][]byte {
 	return bytes.Split(buf, []byte("\n"))
 }
 
+// stepText redacts a step's text before anything of it is cut.
+var stepText = cctranscript.Redacting(redact.Secrets)
+
 // Steps is what rows contribute as steps, oldest first: each tool call (its
 // tool and one-line target) and each reply text (its first line), with what
 // looks like a secret redacted. A subagent's prompt, its tool results and its
@@ -203,12 +206,12 @@ func Steps(rows [][]byte) []Step {
 		// Events drops a sidechain record — the parent's view must never show
 		// one inline — and this IS the sidechain, read on purpose.
 		r.IsSidechain = false
-		for _, ev := range cctranscript.Events(r) {
+		for _, ev := range stepText.Events(r) {
 			switch ev.Kind {
 			case cctranscript.KindToolCall:
-				out = append(out, Step{Tool: ev.Tool, Text: redact.Secrets(ev.Target), At: r.Time()})
+				out = append(out, Step{Tool: ev.Tool, Text: ev.Target, At: r.Time()})
 			case cctranscript.KindText, cctranscript.KindError:
-				out = append(out, Step{Text: redact.Secrets(firstLineOf(ev.Text)), At: r.Time()})
+				out = append(out, Step{Text: firstLineOf(ev.Text), At: r.Time()})
 			}
 		}
 	}

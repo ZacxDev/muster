@@ -2,6 +2,7 @@ package agentspec
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 
 	"github.com/ZacxDev/muster/internal/agents"
@@ -99,5 +100,86 @@ func TestEmptyOfficerEgressLeavesTheOfficerLockAsToday(t *testing.T) {
 	want := provision.Network{Isolate: true, ControllerEgressTCPPorts: []int{18191}, NoClusterDNS: true}
 	if got := mustBuild(t, ccAgent(), cfg, officerSession).Network; !reflect.DeepEqual(got, want) {
 		t.Errorf("officer network = %+v, want %+v", got, want)
+	}
+}
+
+// TestOfficerReachesPublicAddressesIsReadOffTheOfficersOwnNetwork pins
+// OfficerReachesPublicAddresses as literals per configuration — locked on
+// Kubernetes (bare, with the connect port, with the officer egress blocks and
+// DNS), unconfined in the Compose container — AND as a relationship with the
+// network Build gives an officer's spec under the same configuration: it says
+// "reaches" exactly when that network is unconfined or keeps a public port.
+// So a change to the officer's network this answer does not follow reds here.
+func TestOfficerReachesPublicAddressesIsReadOffTheOfficersOwnNetwork(t *testing.T) {
+	compose := ccConfig()
+	compose.ComposeContainer = true
+	connect := lockedConfig()
+	connect.ConnectURL, connect.ConnectPort = "http://muster.example.test:18191", 18191
+	for _, c := range []struct {
+		name string
+		cfg  Config
+		want bool
+	}{
+		{"kubernetes", lockedConfig(), false},
+		{"kubernetes, connect port", connect, false},
+		{"kubernetes, officer egress blocks and DNS", officerEgressConfig(true), false},
+		{"compose container", compose, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := OfficerReachesPublicAddresses(c.cfg); got != c.want {
+				t.Errorf("OfficerReachesPublicAddresses = %v, want %v", got, c.want)
+			}
+			n := mustBuild(t, ccAgent(), c.cfg, officerSession).Network
+			if open := !n.Isolate || len(n.PublicEgressTCPPorts) > 0; open != c.want {
+				t.Errorf("the officer's built network %+v: reaches public = %v, but the answer is %v", n, open, c.want)
+			}
+		})
+	}
+}
+
+// TestOfficerReachesConnectSurfaceIsReadOffTheOfficersOwnNetworkAndEnv pins
+// OfficerReachesConnectSurface as literals per configuration — locked on
+// Kubernetes without the connect port (false: nothing to reach, nothing
+// told), with it (true), with the officer egress blocks and DNS too (true),
+// in the Compose container without a connect URL (false) and with one (true)
+// — AND as a relationship with the spec Build gives an officer under the same
+// configuration: "reaches" exactly when the pod is told MUSTER_CONNECT_URL
+// and its network is unconfined or allows that one controller port. So a
+// change to either half of what the pod is given reds here.
+func TestOfficerReachesConnectSurfaceIsReadOffTheOfficersOwnNetworkAndEnv(t *testing.T) {
+	compose := ccConfig()
+	compose.ComposeContainer = true
+	composeConnect := ccConfig()
+	composeConnect.ComposeContainer = true
+	composeConnect.ConnectURL, composeConnect.ConnectPort = "http://muster.example.test:18191", 18191
+	connect := lockedConfig()
+	connect.ConnectURL, connect.ConnectPort = "http://muster.example.test:18191", 18191
+	for _, c := range []struct {
+		name string
+		cfg  Config
+		want bool
+	}{
+		{"kubernetes", lockedConfig(), false},
+		{"kubernetes, connect port", connect, true},
+		{"kubernetes, officer egress blocks and DNS", officerEgressConfig(true), true},
+		{"compose container", compose, false},
+		{"compose container, connect URL", composeConnect, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := OfficerReachesConnectSurface(c.cfg); got != c.want {
+				t.Errorf("OfficerReachesConnectSurface = %v, want %v", got, c.want)
+			}
+			spec := mustBuild(t, ccAgent(), c.cfg, officerSession)
+			got, _ := envValue(spec, "MUSTER_CONNECT_URL")
+			told := got == "http://muster.example.test:18191"
+			n := spec.Network
+			allowed := !n.Isolate || slices.Contains(n.ControllerEgressTCPPorts, 18191)
+			if told && allowed != c.want {
+				t.Errorf("the officer's built spec: told %v, port allowed %v (network %+v); the answer is %v", told, allowed, n, c.want)
+			}
+			if !told && c.want {
+				t.Errorf("the officer's built spec is not told the connect URL (%q), yet the answer is true", got)
+			}
+		})
 	}
 }

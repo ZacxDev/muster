@@ -6,12 +6,14 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
 	"github.com/ZacxDev/muster/internal/mirror"
+	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/plugins"
 )
 
@@ -182,8 +184,8 @@ func TestARemoteCallIsRefusedWhenItCouldBeBound(t *testing.T) {
 		"a host mirrored here":          {remoteAs(f.ws, remoteSID), "mirrors its sessions to this muster"},
 		"a host mirrored here, offline": {remoteAs(gone, remoteSID), "mirrors its sessions to this muster"},
 		"a bound session too":           {both, "never beside"},
-		"no session":                    {remoteAs(remote, ""), "not a Claude session id"},
-		"a malformed session":           {remoteAs(remote, "../etc"), "not a Claude session id"},
+		"no session":                    {remoteAs(remote, ""), "is not a session id"},
+		"a malformed session":           {remoteAs(remote, "../etc"), "is not a session id"},
 	} {
 		code, r, body := f.mirrorRPC(t, c.hdr, mcpToolCall(attentionAnswerTool, map[string]any{"id": id, "answer": "dispatch it"}))
 		if code != http.StatusOK || r == nil {
@@ -202,8 +204,9 @@ func TestARemoteCallIsRefusedWhenItCouldBeBound(t *testing.T) {
 // are on a remote caller's list. `muster task create`, pointed at THIS
 // instance (MUSTER_API_URL) from inside a session mirrored elsewhere, sends
 // that session's id (X-Muster-Session-Id, from CLAUDE_CODE_SESSION_ID); the
-// task's `created` link names it — so the remote caller's task scope here is
-// that task, not empty. Another remote session (the control) sees none.
+// task's `created` link names it. A remote caller is one of the owner's own
+// sessions, so its scope here is the owner's whole board: another remote
+// session sees the task too, and neither sees another owner's.
 func TestARemoteSessionWorksTheTasksItCreatedOnThatInstance(t *testing.T) {
 	f, _, _, _ := newMirrorMCPFixture(t)
 	remote := mirrorTok('r')
@@ -236,11 +239,21 @@ func TestARemoteSessionWorksTheTasksItCreatedOnThatInstance(t *testing.T) {
 		}
 		return ids
 	}
-	if ids := list(remoteSID); len(ids) != 1 || ids[0] != created.ID {
-		t.Fatalf("the creating session's remote tasks_list = %v, want [%d]", ids, created.ID)
+	theirs, err := f.notes.Create(asUser(f.member), notes.Note{Title: "remote theirs", Body: "another owner's", Status: notes.StatusOpen})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if ids := list(secondSID); len(ids) != 0 {
-		t.Fatalf("CONTROL: another remote session's tasks_list = %v, want none", ids)
+	t.Cleanup(func() {
+		_, _ = f.pool.Exec(authz.System(context.Background()), `DELETE FROM notes WHERE id = $1`, theirs.ID)
+	})
+	for _, sid := range []string{remoteSID, secondSID} {
+		ids := list(sid)
+		if !slices.Contains(ids, created.ID) {
+			t.Fatalf("remote session %s's tasks_list = %v, want the owner's task %d in it", sid, ids, created.ID)
+		}
+		if slices.Contains(ids, theirs.ID) {
+			t.Fatalf("remote session %s's tasks_list = %v holds another owner's task %d", sid, ids, theirs.ID)
+		}
 	}
 	_, r, _ := f.mirrorRPC(t, remoteAs(remote, remoteSID), mcpToolCall(taskCommentTool, map[string]any{"id": created.ID, "body": "from far"}))
 	if text, isErr := toolText(t, r); isErr || !strings.Contains(text, `"body":"from far"`) {

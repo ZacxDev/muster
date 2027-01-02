@@ -59,7 +59,7 @@ func TestChiefNudgeTheGenericAskShowsTheChiefsRead(t *testing.T) {
 	if !strings.HasPrefix(d.Reason, "classifier: needs_input") {
 		t.Fatalf("the row's reason lost muster's prefix (the control): %q", d.Reason)
 	}
-	for _, path := range []string{"/attention/asks/" + strconv.FormatInt(d.AskID, 10), "/attention"} {
+	for _, path := range []string{"/asks/asks/" + strconv.FormatInt(d.AskID, 10), "/asks"} {
 		if body := f.page(t, path); !strings.Contains(body, html.EscapeString(read)) || !strings.Contains(body, "read: "+html.EscapeString(read)) {
 			t.Fatalf("%s does not show the chief's read", path)
 		}

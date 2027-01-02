@@ -213,7 +213,7 @@ test.describe('on a phone', () => {
   // The answer box is the Asks card's now (the session page has none).
   test('the answer box grows as it is typed into, up to its cap', async ({ page }) => {
     await signIn(page, origin);
-    await page.goto(origin + '/attention');
+    await page.goto(origin + '/asks');
     const box = page.locator('[data-attention-item]').filter({ hasText: 'Question 1:' }).locator('textarea[name="answer"]');
     await box.scrollIntoViewIfNeeded();
     const h0 = (await box.boundingBox())!.height;
@@ -255,12 +255,12 @@ async function wordsAreWhole(card: ReturnType<Page['locator']>) {
   }
 }
 
-// theQueueDrawsTheCompactForm: the Asks queue (/attention) draws its card
+// theQueueDrawsTheCompactForm: the Asks queue (/asks) draws its card
 // feed's answer form (internal/api askFeedAnswerFormHTML): the options, then a
 // one-line box beside its mic and Answer, Dismiss the small icon in the card's
 // footer, nothing wider than the page.
 async function theQueueDrawsTheCompactForm(page: Page, name: string) {
-  await page.goto(origin + '/attention');
+  await page.goto(origin + '/asks');
   const card = page.locator('[data-attention-item]').filter({ hasText: 'Question 1:' });
   await expect(card).toHaveCount(1);
   await card.scrollIntoViewIfNeeded();
@@ -435,7 +435,9 @@ for (const vp of [
       expect.soft(sb.y, 'the bar starts under the header').toBeGreaterThanOrEqual(hb.y + hb.height - 0.5);
       expect.soft(sb.height, 'the bar is one row').toBeLessThanOrEqual(44.5);
       const trig = page.locator('#chief-sessions-picker-open');
-      await expect(strip.locator('summary')).toHaveCount(1);
+      // One disclosure on the bar, its trigger (a row's ⋯ menu — a popover —
+      // may hold Continue's <details>, which is the menu's, not the bar's).
+      await expect(strip.locator('summary:not([popover] summary)')).toHaveCount(1);
       await expect(trig).toHaveAccessibleName(/^Session: Primary\b/);
       await expect(trig).toHaveAttribute('aria-expanded', 'false');
       // What of it can be seen and tapped: nothing clipped, nothing over it.
@@ -458,7 +460,8 @@ for (const vp of [
       await expect(tab.locator('[data-chief-chat-row][aria-current="true"]')).toContainText('★Primary');
       const vw = page.viewportSize()!.width;
       const targets = await tab
-        .locator('[data-chief-chip]:not([hidden]) > *:not([popover]), button[data-chief-side-chat]')
+        // Not a row's ⋯ popover, nor its rename form while it is hidden.
+        .locator('[data-chief-chip]:not([hidden]) > *:not([popover]):not([hidden]), button[data-chief-side-chat]')
         .evaluateAll((els) => els.map((e) => { const r = e.getBoundingClientRect(); return { left: r.left, right: r.right, h: r.height, w: r.width }; }));
       expect(targets.length, 'the primary\'s link, its ⋯, and + New session').toBe(3);
       for (const t of targets) {
@@ -590,3 +593,48 @@ for (const vp of [
     });
   });
 }
+
+// THE BAR'S "+ NEW CHAT" ON A NARROW PHONE (internal/ui chiefBarNewChat): at
+// 320 and 360px it is icon-only, so the chat's name keeps room — at least ~8
+// characters visible — and nothing on the page is wider than the screen. A
+// side chat with a long title (its first line) is the worst case; the test
+// ends back on the primary, the chat the other cases open on.
+test.describe('the chat bar on a narrow phone', () => {
+  test.use({ viewport: { width: 360, height: 780 }, hasTouch: true, isMobile: true, storageState: { cookies: [], origins: [] } });
+  test('the chat name keeps ~8 characters beside the bar\'s + New chat at 360 and 320px, and nothing overflows', async ({ page }) => {
+    test.setTimeout(120_000);
+    await signIn(page, origin);
+    await page.goto(origin + '/agents/' + CHIEF);
+    await expect(page.locator('#chat-form')).toBeVisible();
+    const primary = await page.locator('#chief-sessions-picker-open').getAttribute('data-chief-current-chat');
+    const barBtn = page.locator('body > [data-chief-strip-row] [data-chief-bar-new-chat] button[data-chief-side-chat]');
+    await expect(barBtn).toHaveAccessibleName('New chat');
+    const url0 = page.url();
+    await barBtn.tap();
+    await page.waitForURL((u) => u.toString() !== url0);
+    appendToLatest(CHIEF, 'Investigate why the nightly fleet report keeps missing the long-running sessions on the second host');
+    await page.reload();
+    const name = page.locator('#chief-sessions-picker-open [data-chief-current-chat-name]');
+    await expect(name).toContainText('Investigate why');
+    for (const width of [360, 320]) {
+      await page.setViewportSize({ width, height: 780 });
+      await expect(barBtn).toBeVisible();
+      const m = await name.evaluate((el) => {
+        const text = el.textContent || '';
+        return { client: el.clientWidth, scroll: el.scrollWidth, chars: text.length };
+      });
+      const visible = m.chars * Math.min(1, m.client / Math.max(1, m.scroll));
+      expect.soft(visible, `${width}px: the chat's name shows ~8 characters or more (${m.client}/${m.scroll}px of ${m.chars})`).toBeGreaterThanOrEqual(8);
+      const over = await page.evaluate(() => ({ doc: document.documentElement.scrollWidth, vw: window.innerWidth }));
+      expect.soft(over.doc, `${width}px: nothing is wider than the screen`).toBeLessThanOrEqual(over.vw);
+      const bar = (await page.locator('body > [data-chief-strip-row] [data-chief-chat-strip]').boundingBox())!;
+      expect.soft(bar.x + bar.width, `${width}px: the bar is on screen`).toBeLessThanOrEqual(width + 0.5);
+      const b = (await barBtn.boundingBox())!;
+      expect.soft(b.x + b.width, `${width}px: + New chat is on screen`).toBeLessThanOrEqual(width + 0.5);
+      expect.soft(b.width, `${width}px: + New chat is a 44px target`).toBeGreaterThanOrEqual(44);
+    }
+    // Back on the primary, where the other cases open.
+    await page.goto(origin + '/agents/' + CHIEF + '?session=' + primary);
+    await expect(page.locator('#chief-sessions-picker-open')).toHaveAttribute('data-chief-current-chat', primary!);
+  });
+});

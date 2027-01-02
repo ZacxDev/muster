@@ -1025,6 +1025,34 @@ const chiefActedOn = `EXISTS (SELECT 1 FROM audit_log a
 		WHERE a.action IN ('` + ActionTaskRouted + `', '` + ActionChiefDispatchAgent + `') AND a.user_id = m.owner_id
 		  AND a.object = 'note:' || m.task_id AND a.at >= coalesce(m.last_attempt_at, m.created_at))`
 
+// unansweredTaskEvent is whether nothing came of the ASSIGNED task event m the
+// chief took (chiefTurnTaken): its delivery ended within the last day, the chief did not act on it (chiefActedOn), and no ask about its
+// task was raised since. A day, so that a deploy does not card a backlog
+// nobody is waiting on; an older one stays on "Task to route".
+const unansweredTaskEvent = `m.task_id IS NOT NULL AND m.subject = 'task assigned' AND ` + chiefTurnTaken + `
+	AND NOT ` + chiefActedOn + `
+	AND NOT EXISTS (SELECT 1 FROM attention_asks a WHERE a.task_id = m.task_id AND a.owner_id = m.owner_id AND a.created_at >= m.last_attempt_at)`
+
+// UnansweredTaskEvents is every owner's unansweredTaskEvent, oldest first, at
+// most limit. Under the system scope (internal/authz's ledger names it): each is
+// then put in front of its owner, as that owner.
+func (s *PGStore) UnansweredTaskEvents(ctx context.Context, limit int) ([]Message, error) {
+	rows, err := s.pool.Query(authz.System(ctx), `SELECT `+prefixed("m", messageCols)+` FROM plugin_messages m
+		WHERE `+unansweredTaskEvent+` ORDER BY m.id LIMIT $1`, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (Message, error) { return scanMessage(row) })
+}
+
+// TaskEventUnanswered reports whether the principal's message messageID is an
+// unansweredTaskEvent now.
+func (s *PGStore) TaskEventUnanswered(ctx context.Context, messageID int64) (bool, error) {
+	var open bool
+	err := s.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM plugin_messages m WHERE m.id = $1 AND `+unansweredTaskEvent+`)`, messageID).Scan(&open)
+	return open, err
+}
+
 // UnroutedTaskEvents: see DispatchStore.
 //
 // 🔴 FILTERED TO TASK EVENTS IN SQL, BEFORE THE LIMIT. Reading the owner's

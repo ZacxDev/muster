@@ -32,7 +32,8 @@ func (b guardedPaneBackend) PaneGuard(_ context.Context, pane string) (mirrorhos
 // host; muster receives it as ErrPasteRefused whose kind is that runtime's
 // (a paste-guard refusal) and whose words are the host's sentence, and
 // nothing is pasted. The Claude session on the same host is pasted into (the
-// control).
+// control). Codex's rule is the exception: the Terminal view types into it, so
+// it is not here (TestARenderedSendToCodexIsRefusedBeforeTheHost).
 func TestTheHostsGuardRefusalReachesMusterAsItsKind(t *testing.T) {
 	for _, c := range []struct{ rule, kind, text string }{
 		{"opencode", mirror.PasteRefusalOpenCode, mirror.PasteRefusedOpenCodeText},

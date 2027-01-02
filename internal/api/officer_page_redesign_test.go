@@ -61,16 +61,8 @@ func TestTheSpendBarLevels(t *testing.T) {
 	}
 }
 
-// TestTheSevenDayUsageFoldsIntoTheSpendBarsDetails: the last 7 days' usage
-// is in the bar's details (a closed <details>), not a card of its own.
-func TestTheSevenDayUsageFoldsIntoTheSpendBarsDetails(t *testing.T) {
-	week := "Last 7 days: 41 requests · about $3.17 (an estimate at list price)."
-	out := officerSpendHTML(officerSpend{read: true, spent: 1, budget: 10, reset: "00:00 UTC", week: week})
-	det := regexp.MustCompile(`(?s)<details data-spend-details>.*?</details>`).FindString(out)
-	if !strings.Contains(det, week) || strings.Contains(det, "<details data-spend-details open") {
-		t.Fatalf("the week's usage is not in the bar's closed details:\n%s", out)
-	}
-}
+// (The last 7 days' usage moved from the bar's details to Edit limit:
+// TestEditLimitHoldsWhatTheOldCardScattered.)
 
 // answerRow is item key's answer box row and what follows the box.
 func answerRow(t *testing.T, surface, out string) (row, actions string) {

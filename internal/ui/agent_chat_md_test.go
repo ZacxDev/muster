@@ -133,7 +133,8 @@ func TestAgentChatScriptBuildsNoMarkdown(t *testing.T) {
 		got = append(got, k)
 	}
 	sort.Strings(got)
-	want := []string{`'details'`, `'div'`, `'form'`, `'input'`, `'p'`, `'pre'`, `'span'`, `'summary'`, `'template'`}
+	// 'button': a failed turn's Retry (ChatRetryLabel), a control, never markup.
+	want := []string{`'button'`, `'details'`, `'div'`, `'form'`, `'input'`, `'p'`, `'pre'`, `'span'`, `'summary'`, `'template'`}
 	if strings.Join(got, " ") != strings.Join(want, " ") {
 		t.Errorf("agentChatScript creates elements %v, want exactly %v", got, want)
 	}

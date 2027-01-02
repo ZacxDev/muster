@@ -17,6 +17,8 @@ type memStore struct {
 	prunedBefore time.Time
 	// historyPrunedBefore is what the retention sweep last asked PruneHistory for.
 	historyPrunedBefore time.Time
+	// listReads counts List calls.
+	listReads int
 }
 
 func newMem() *memStore { return &memStore{rows: map[Subject]Focus{}, errs: map[Subject]string{}} }
@@ -26,6 +28,7 @@ func (m *memStore) Get(_ context.Context, s Subject) (Focus, bool, error) {
 	return f, ok, nil
 }
 func (m *memStore) List(context.Context) ([]Focus, error) {
+	m.listReads++
 	var out []Focus
 	for _, f := range m.rows {
 		out = append(out, f)

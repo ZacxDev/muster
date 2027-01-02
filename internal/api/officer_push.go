@@ -108,6 +108,13 @@ const (
 	// an officer filed — muster's own for a hand-off that named its target,
 	// or the chief's (officerCardFiled).
 	officerPushDispatchCard officerPush = "dispatch_card"
+	// officerPushAutoStart: an officer's hand-off its owner's content policy
+	// started with no card (content_policy_host.go). INFORMATION ONLY, by the
+	// owner's decision (pushes are decisions only, and the content is to run
+	// with no per-post involvement): never pushed, and no card is filed
+	// either, so an auto-start sends no push at all. Its record is the audit
+	// rows and the reservation naming the policy.
+	officerPushAutoStart officerPush = "auto_start"
 )
 
 // officerPushes is THE classification: true for a path that asks the operator
@@ -138,6 +145,7 @@ var officerPushes = map[officerPush]bool{
 	officerPushPageUpdated:      false, // the page is in the officer's chat
 	officerPushNotifyOwner:      false, // a decision goes through officer_ask_person instead
 	officerPushDispatchCard:     true,  // approve the agent start, or don't start it
+	officerPushAutoStart:        false, // a start the owner's policy made: nothing to decide; the policies page and the audit record it
 }
 
 // officerPushSends reports whether path k pushes: its row in officerPushes.

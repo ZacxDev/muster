@@ -142,7 +142,7 @@ func assertDraftControls(t *testing.T, face, html string, f *stepUpDraftFixture,
 		}
 	}
 	// 🔴 The card itself stays phone-only: no answer form to its own route.
-	if strings.Contains(html, `/attention/asks/`+strconv.FormatInt(f.card, 10)+`/answer`) {
+	if strings.Contains(html, `/asks/asks/`+strconv.FormatInt(f.card, 10)+`/answer`) {
 		t.Errorf("%s: the step-up card's own answer form is drawn", face)
 	}
 	for _, opt := range []string{`value="` + hostDecisionConfirm + `"`, `value="` + hostDecisionRefuse + `"`} {
@@ -227,7 +227,7 @@ func TestApprovingAStepUpCardsDraftSettlesTheCard(t *testing.T) {
 	form := url.Values{"return": {attentionPath}, "card": {strconv.FormatInt(f.card, 10)}, "body_sha256": {sha(f.body)},
 		"media_sha256": {sha("launch/hero-7") + "," + sha("launch/demo-8")}}
 	w := f.ownerForm(t, "/plugins/drafts/"+strconv.FormatInt(f.draft.ID, 10)+"/approve", form, sessionCookieFor(f.srv))
-	landing := "/attention?settled=" + strconv.FormatInt(f.card, 10) + "#ask-" + strconv.FormatInt(f.card, 10)
+	landing := "/asks?settled=" + strconv.FormatInt(f.card, 10) + "#ask-" + strconv.FormatInt(f.card, 10)
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != landing {
 		t.Fatalf("the approve: %d to %q, want 303 to %s (%s)", w.Code, w.Header().Get("Location"), landing, w.Body)
 	}

@@ -18,12 +18,12 @@ import (
 
 // ---------------------------------------------------------------------------
 // A MIRRORED START FROM THE OWNER'S OWN SESSION: dispatch_request /
-// dispatch_approve on target host/<host>/claude (dispatch_hold_tools.go's
+// dispatch_approve on target host/<host>/<runtime> (dispatch_hold_tools.go's
 // header; docs/chief.md, "Starting an agent from your own session").
 //
 // The request runs agent_dispatch's host checks that need no chief, through
-// the same predicates — the host can start Claude Code now (hostSpawnable),
-// no model, worker_pool or cc_account, the repository required and connected
+// the same predicates — the host can start the runtime now (hostSpawnable),
+// a model only for a runtime that needs one, no worker_pool or cc_account, the repository required and connected
 // (connectedRepoName, sent to the host by its canonical name), the task
 // (holdTask), the host's own word on the repository (decideClone: its
 // allow-list and its clones), the budget — and holds the start.
@@ -42,7 +42,7 @@ import (
 const hostHoldKind = "host"
 
 // dispatchRequestCloneHostOnly refuses clone on a pod target.
-const dispatchRequestCloneHostOnly = "clone is only for a host target (host/<host>/claude): omit it"
+const dispatchRequestCloneHostOnly = "clone is only for a host target (host/<host>/<runtime>): omit it"
 
 // sessionHostRulesNoTask closes a session-started host agent's first message
 // when it has no task: the session door's rules, with the host's
@@ -67,16 +67,16 @@ func (s *Server) spawnableHostNames(ctx context.Context, runtime string) string 
 }
 
 // requestHostHold is dispatch_request for host target t (see the header).
-func (s *Server) requestHostHold(ctx context.Context, c toolCaller, owner int64, in dispatchRequestIn, t hostTarget) string {
+func (s *Server) requestHostHold(ctx context.Context, door dispatchDoor, owner int64, in dispatchRequestIn, t hostTarget) string {
 	refuse := func(msg string) string { return dispatchRefusal(msg, s.chiefBudgetNow(ctx)) }
 	// The target names its host and its runtime: nobody is asked to choose.
 	if t.Host == "" {
 		return refuse(fmt.Sprintf(dispatchRequestHostBlank, s.spawnableHostNames(ctx, mirror.SpawnRuntimeClaude)))
 	}
-	if t.Runtime != mirror.SpawnRuntimeClaude {
-		return refuse(fmt.Sprintf(dispatchRequestHostRuntime, t.Host))
+	if t.Runtime == "" {
+		return refuse(fmt.Sprintf(dispatchRequestHostRuntime, t.Host, t.Host))
 	}
-	// The host can start Claude Code NOW (agent_dispatch's check): a host
+	// The host can start it NOW (agent_dispatch's check): a host
 	// spawn is never queued.
 	if s.hostDispatches() == nil || s.ext.Mirror == nil {
 		return refuse(fmt.Sprintf(agentDispatchHostOff, t.Host))
@@ -93,8 +93,12 @@ func (s *Server) requestHostHold(ctx context.Context, c toolCaller, owner int64,
 		return refuse(agentDispatchHostPool)
 	case in.CCAccount != "":
 		return refuse(dispatchRequestHostAccount)
-	case in.Model != "":
+	case in.Model != "" && !spawnNeedsModel(t.Runtime):
 		return refuse(dispatchRequestModel)
+	case in.Model == "" && spawnNeedsModel(t.Runtime):
+		return refuse(fmt.Sprintf(dispatchRequestHostModel, t.Host, t.Runtime))
+	case in.Model != "" && !mirror.ValidSpawnModel(in.Model):
+		return refuse(fmt.Sprintf(agentDispatchHostModelShape, in.Model))
 	case in.TaskID == 0 && strings.TrimSpace(in.Prompt) == "":
 		return refuse(dispatchRequestPrompt)
 	}
@@ -104,7 +108,7 @@ func (s *Server) requestHostHold(ctx context.Context, c toolCaller, owner int64,
 	}
 	effective := in.Repo
 	if in.TaskID > 0 {
-		n, why, err := s.holdTask(ctx, owner, in.TaskID)
+		n, why, err := s.holdTask(ctx, owner, in.TaskID, door.officerCard)
 		switch {
 		case err != nil:
 			s.logger.Printf("dispatch_request: read task %d: %v", in.TaskID, err)
@@ -131,6 +135,11 @@ func (s *Server) requestHostHold(ctx context.Context, c toolCaller, owner int64,
 	if why != "" {
 		return refuse(why)
 	}
+	// A host that lists NO clone of it would refuse the start (no_repo) only
+	// after the hold, its card and the owner's tap: refused here instead.
+	if why := noCloneRefusal(d, t.Host, t.Runtime); why != "" {
+		return refuse(why + ". Nothing was held")
+	}
 	clone := in.Clone
 	paths := func() string {
 		var p []string
@@ -151,7 +160,7 @@ func (s *Server) requestHostHold(ctx context.Context, c toolCaller, owner int64,
 		}
 		clone = hint
 	}
-	if b := s.chiefBudgetNow(ctx); b != nil {
+	if b := s.roomNow(ctx); b != nil {
 		switch {
 		case b.LiveFull():
 			return s.liveCapRefusal(ctx, dispatchRequestLiveCap, b)
@@ -159,27 +168,27 @@ func (s *Server) requestHostHold(ctx context.Context, c toolCaller, owner int64,
 			return dispatchRefusal(dispatchRequestDailyCap, b)
 		}
 	}
-	h := heldDispatch{Door: heldDoorMCP, Host: c.asker.MirrorHost, Session: c.asker.MirrorSession, SessionLabel: sessionLabel(c),
-		Target: t.String(), Kind: hostHoldKind, Repo: canonical, Base: in.Base, TaskID: in.TaskID, Clone: clone, Prompt: prompt,
-		PromptSHA256: promptDigest(prompt), PromptBytes: len(prompt)}
+	h := heldDispatch{Door: door.door, Host: door.host, Session: door.session, SessionLabel: door.label,
+		Target: t.String(), Kind: hostHoldKind, Model: in.Model, Repo: canonical, Base: in.Base, TaskID: in.TaskID, Clone: clone, Prompt: prompt,
+		PromptSHA256: promptDigest(prompt), PromptBytes: len(prompt), TaskHash: in.TaskHash}
 	hold, err := s.ext.ChiefDispatch.FileDispatchHold(ctx, h.detail())
 	if err != nil {
 		s.logger.Printf("dispatch_request: file the hold: %v", err)
 		return refuse("the request could not be held; try again later")
 	}
-	s.logger.Printf("dispatch: %s held %s (host) by the owner's session %s/%s", hold.ID, h.Target, h.Host, h.Session)
+	s.logger.Printf("dispatch: %s held %s (host) by %s", hold.ID, h.Target, door.approver())
 	return s.holdAnswer(ctx, hold, h)
 }
 
 // approveHostHold is dispatch_approve for a held host start h (see the
 // header). The caller (toolDispatchApprove) has read the hold, found it open,
 // and answered the deployment's refusal.
-func (s *Server) approveHostHold(ctx context.Context, c toolCaller, owner int64, hold plugins.DispatchHold, h heldDispatch) string {
+func (s *Server) approveHostHold(ctx context.Context, d dispatchDoor, owner int64, hold plugins.DispatchHold, h heldDispatch) string {
 	id := hold.ID
 	refuse := func(msg string) string { return dispatchRefusal(msg, s.chiefBudgetNow(ctx)) }
 	changed := func(why string) string { return refuse(fmt.Sprintf(dispatchApproveChanged, id, why)) }
 	t, ok := parseHostTarget(h.Target)
-	if !ok || t.Host == "" || t.Runtime != mirror.SpawnRuntimeClaude || h.Repo == "" {
+	if !ok || len(t.blanks()) > 0 || h.Repo == "" || (h.Model != "") != spawnNeedsModel(t.Runtime) {
 		s.logger.Printf("dispatch_approve: %s holds no host start dispatch_request files (%q)", id, h.Target)
 		return toolErr(dispatchApproveNoHold, id)
 	}
@@ -188,7 +197,7 @@ func (s *Server) approveHostHold(ctx context.Context, c toolCaller, owner int64,
 		return changed(fmt.Sprintf(agentDispatchHostOff, t.Host))
 	}
 	// What can have moved since the request, each with its own sentence: the
-	// host (online, still starting Claude Code), the repository.
+	// host (online, still starting that runtime), the repository.
 	if v, listed := s.hostView(ctx, t.Host); !listed || !hostSpawnable(v, t.Runtime) {
 		return changed(fmt.Sprintf(agentDispatchHostOff, t.Host))
 	}
@@ -204,15 +213,19 @@ func (s *Server) approveHostHold(ctx context.Context, c toolCaller, owner int64,
 			return refuse("the start could not be reserved")
 		}
 	}
-	approver := c.asker.MirrorHost + "/" + c.asker.MirrorSession
-	detail := map[string]any{"kind": hostHoldKind, "target": t.String(), plugins.DetailHeld: id, "door": heldDoorMCP,
-		"approved_from": approver, "requested_from": h.Host + "/" + h.Session, "prompt_sha256": h.PromptSHA256, "repo": h.Repo}
+	approver := d.approver()
+	detail := map[string]any{"kind": hostHoldKind, "target": t.String(), plugins.DetailHeld: id, "door": d.door,
+		"approved_from": approver, "requested_from": h.requestedFrom(), "prompt_sha256": h.PromptSHA256, "repo": h.Repo}
 	if h.Prompt != "" {
 		detail["instructions"] = h.Prompt
 	}
 	if h.Clone != "" {
 		detail["clone"] = h.Clone
 	}
+	if h.Model != "" {
+		detail["model"] = h.Model
+	}
+	wireModel := spawnWireModel(t.Runtime, h.Model)
 	readHold := func() (plugins.DispatchHold, string) {
 		now, err := s.ext.ChiefDispatch.DispatchHold(ctx, id)
 		switch {
@@ -239,7 +252,7 @@ func (s *Server) approveHostHold(ctx context.Context, c toolCaller, owner int64,
 		if !onTask {
 			return nil
 		}
-		n, why, err := s.holdTask(ctx, owner, h.TaskID)
+		n, why, err := s.holdTask(ctx, owner, h.TaskID, d.officerCard)
 		switch {
 		case err != nil:
 			return err
@@ -247,6 +260,9 @@ func (s *Server) approveHostHold(ctx context.Context, c toolCaller, owner int64,
 			return errTaskDispatch(fmt.Sprintf(dispatchApproveChanged, id, why))
 		case n.Repo != "" && !strings.EqualFold(n.Repo, h.Repo):
 			return errTaskDispatch(fmt.Sprintf(dispatchApproveChanged, id, fmt.Sprintf(dispatchRequestTaskRepo, h.TaskID, n.Repo)))
+		}
+		if err := heldTaskChanged(h, n); err != nil {
+			return err
 		}
 		task = n
 		markDispatchLane(detail, n)
@@ -257,8 +273,16 @@ func (s *Server) approveHostHold(ctx context.Context, c toolCaller, owner int64,
 	}
 	// HeldID names the hold the row's start consumed (0093's held_id: a card
 	// hold's on the chief's path, this session hold's here).
-	row := plugins.HostDispatchNew{Host: t.Host, Runtime: t.Runtime, Repo: h.Repo, Base: h.Base, TaskID: h.TaskID, HeldID: id}
-	res, hd, err := st.ReserveHostDispatch(ctx, object, detail, check, row)
+	row := plugins.HostDispatchNew{Host: t.Host, Runtime: t.Runtime, Model: wireModel, Repo: h.Repo, Base: h.Base, TaskID: h.TaskID, HeldID: id}
+	var (
+		res plugins.ChiefDispatch
+		hd  plugins.HostDispatch
+	)
+	err := s.withRoom(ctx, requestOwner(ctx), func() (*plugins.ChiefBudget, error) {
+		var err error
+		res, hd, err = st.ReserveHostDispatch(ctx, object, detail, check, row)
+		return res.Budget, err
+	})
 	var refusal errTaskDispatch
 	switch {
 	case err == nil:
@@ -282,13 +306,14 @@ func (s *Server) approveHostHold(ctx context.Context, c toolCaller, owner int64,
 		return changed("an agent was already started for task " + strconv.FormatInt(h.TaskID, 10))
 	}
 	render := func(text string, onTask bool) string {
-		return renderSessionRelay(text, "a session on host "+h.Host, onTask)
+		return d.relay(text, h, onTask)
 	}
 	rules := sessionHostRulesNoTask
 	if onTask {
-		rules = sessionDispatchRules
+		rules = d.taskRules()
 	}
-	req := mirror.AgentSpawnReq{Runtime: t.Runtime, Repo: h.Repo, Base: h.Base, Clone: h.Clone, Name: spawnName(task, onTask, h.Prompt),
+	rules = replyRules(t.Runtime, rules)
+	req := mirror.AgentSpawnReq{Runtime: t.Runtime, Model: wireModel, Repo: h.Repo, Base: h.Base, Clone: h.Clone, Name: spawnName(task, onTask, h.Prompt),
 		Prompt: spawnPromptWith(t.Runtime, t.Host, h.Repo, h.Prompt, task, onTask, render, rules, s.hostSkipsPermissions(ctx, t.Host))}
 	// THE SPAWN: agent_dispatch's own (spawnReserved): the host's refusal ends
 	// the row and releases the start, with its code's sentence.
@@ -298,8 +323,8 @@ func (s *Server) approveHostHold(ctx context.Context, c toolCaller, owner int64,
 		// Refused (the hold is used: its reservation was written and released).
 		return text
 	}
-	approved := map[string]any{"door": heldDoorMCP, "approved_from": approver, "approved_label": sessionLabel(c),
-		"requested_from": h.Host + "/" + h.Session, "requested_label": h.SessionLabel, "target": t.String(), "kind": hostHoldKind,
+	approved := map[string]any{"door": d.door, "approved_from": approver, "approved_label": d.label,
+		"requested_from": h.requestedFrom(), "requested_label": h.SessionLabel, "target": t.String(), "kind": hostHoldKind,
 		"prompt_sha256": h.PromptSHA256, "host_dispatch_id": hd.ID, "repo": h.Repo, "reservation": res.ReservationID}
 	if onTask {
 		approved["task_id"] = h.TaskID
@@ -317,7 +342,9 @@ func (s *Server) approveHostHold(ctx context.Context, c toolCaller, owner int64,
 			where = ui.MirrorRef{Host: t.Host, Session: sess, Window: win}.ViewPath()
 		}
 	}
-	s.pushSessionHostDispatch(ctx, owner, h, t, hd.ID, where)
+	if !d.ownerConsent {
+		s.pushSessionHostDispatch(ctx, owner, h, t, hd.ID, where)
+	}
 	out["hold_id"] = id
 	if next, _ := out["next"].(string); next != "" {
 		out["next"] = next + " Your owner was notified. Do not approve again."

@@ -21,9 +21,9 @@ import (
 	"github.com/ZacxDev/muster/internal/push"
 	"github.com/ZacxDev/muster/internal/stepup"
 	"github.com/ZacxDev/muster/internal/textplain"
-	"github.com/ZacxDev/muster/internal/textscreen"
 	"github.com/ZacxDev/muster/internal/ui"
 	"github.com/ZacxDev/muster/internal/uploads"
+	g "maragu.dev/gomponents"
 )
 
 // ---------------------------------------------------------------------------
@@ -264,14 +264,17 @@ func inVeto(cs plugins.ContentSet, now time.Time) []plugins.ContentEntry {
 	return out
 }
 
-// contentCardsHTML is the Drafts tab's content-set cards (nothing when there
+// contentCardsListHTML is the Asks feed's content-set cards (nothing when there
 // are none), each in place p.
-func contentCardsHTML(pending, review []plugins.ContentSet, now time.Time, p cardPlace) string {
+//
+// cls is its list's class (the Asks feed's: a part of its grid,
+// ui.AsksFeedPartClass).
+func contentCardsListHTML(pending, review []plugins.ContentSet, now time.Time, p cardPlace, cls string) string {
 	if len(pending)+len(review) == 0 {
 		return ""
 	}
 	var b strings.Builder
-	b.WriteString(`<ul id="asks-content-sets" class="` + ui.AsksGroupListClass + `" data-testid="content-sets">`)
+	b.WriteString(`<ul id="asks-content-sets" class="` + cls + `" data-testid="content-sets">`)
 	for _, cs := range pending {
 		b.WriteString(contentSetCardHTML(cs, p))
 	}
@@ -851,7 +854,23 @@ func postedCardHTML(d plugins.Draft) string {
 		`<span class="flex flex-wrap items-center gap-2"><span class="` + ui.OfficerKindBadgeClass + `">` + esc(venueWords(d.VenueText())) + `</span>` +
 		`<time class="min-w-0 flex-1 text-xs text-fg2" datetime="` + at.UTC().Format(time.RFC3339) + `" data-content-posted-at>` + esc(fmtTime(at)) + `</time></span>` +
 		`<span class="text-xs font-medium text-fg" data-content-posted-what>` + esc(sentWords(d)) + `</span>` +
-		`<span class="` + ui.OfficerCardTextClass + `" data-content-body>` + esc(textscreen.VisibleEscape(d.Body)) + `</span>` + link + `</div></li>`
+		postedBodyHTML(d) + link + `</div></li>`
+}
+
+// postedBodyHTML is a Posted card's text, as written (sentTextHTML: a record
+// of what went out, not a decision); a text showing a hidden character's flag
+// or a look-alike word says so under it, with the spelled-out form behind an
+// ⓘ (sentSpelledHTML).
+func postedBodyHTML(d plugins.Draft) string {
+	st := sentTextHTML(d.Body)
+	out := `<span class="` + ui.OfficerCardTextClass + `" data-content-body>` + st.html + `</span>`
+	if !st.marked() {
+		return out
+	}
+	return out + `<span class="flex flex-wrap items-center gap-2"><span class="flex min-w-0 flex-1 flex-col gap-1">` +
+		st.notesHTML(`<span class="text-xs font-medium text-fg" `, `</span>`) + `</span>` +
+		ui.InfoSheetHTML(ui.InfoSheet{ID: "content-posted-" + strconv.FormatInt(d.ID, 10) + "-text", Label: "This post's text spelled out", Heading: "Its text, spelled out",
+			Extra: g.Raw(sentSpelledHTML(d.Body))}) + `</span>`
 }
 
 // officerTemplateRowHTML is one template on the officer page's Content tab:

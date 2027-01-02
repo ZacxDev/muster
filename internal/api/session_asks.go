@@ -17,7 +17,7 @@ import (
 // session view's Open button counts the session's OPEN asks with its previews
 // and pages, and its panel's Asks tab lists the session's asks, open ones
 // first, then the answered ones with their answer, each linking to its own
-// page (/attention/asks/{id}).
+// page (/asks/asks/{id}).
 //
 // 🔴 A TAB OF THE OPEN PANEL, NOT A BLOCK ON THE PAGE (attention_asker.go's
 // operator decision, NO BLOCK ON THE SESSION PAGE): nothing is drawn on the

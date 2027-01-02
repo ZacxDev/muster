@@ -803,3 +803,30 @@ func strictObject(raw []byte) (map[string]json.RawMessage, error) {
 
 // BotLogin is a GitHub App's bot account login.
 func BotLogin(slug string) string { return slug + "[bot]" }
+
+// BotNoreplyEmail is THE noreply address of a GitHub App's bot (slug), for a
+// commit or tag it authors: `<userID>+<slug>[bot]@users.noreply.github.com`
+// when the bot account's user id is known (userID > 0) — the form GitHub
+// documents for attributing a commit to an account — else the id-less
+// `<slug>[bot]@users.noreply.github.com`. "" for a slug that cannot be an
+// App's (empty, or anything but [A-Za-z0-9-]): it is written into git
+// identities and tag objects, so nothing else may pass through it.
+//
+// 🔴 ONE HELPER, TWO CALLERS: a shipping officer's release tagger (gates.go)
+// and the claude-code pods' git author email (internal/cmd/server
+// gitauthor.go). Each built the address by hand before.
+func BotNoreplyEmail(slug string, userID int64) string {
+	slug = strings.TrimSpace(slug)
+	if slug == "" {
+		return ""
+	}
+	for _, r := range slug {
+		if !(r == '-' || r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z') {
+			return ""
+		}
+	}
+	if userID > 0 {
+		return strconv.FormatInt(userID, 10) + "+" + BotLogin(slug) + "@users.noreply.github.com"
+	}
+	return BotLogin(slug) + "@users.noreply.github.com"
+}

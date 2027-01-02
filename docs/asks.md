@@ -21,10 +21,11 @@ One row in `asks` per question, whatever kind it was:
 
 | kind | when it is recorded | how it ends |
 |---|---|---|
-| `plain_text` | A mirrored Claude Code window that names its session goes from busy to idle, or a dispatched agent's turn ends, and the turn's last assistant message passes the pre-filter (below). | The first user message after it is the answer, with what muster can prove about who wrote it (provenance, below). A newer assistant message with no user message in between: `moved_on`. The window gone from its (online) host first, or now showing another Claude session: `gone`. |
+| `plain_text` | A mirrored window (Claude Code, opencode or Codex) that names its session goes from busy to idle, or a dispatched agent's turn ends, and the turn's last assistant message passes the pre-filter (below). | The first user message after it is the answer, with what muster can prove about who wrote it (provenance, below). A newer assistant message with no user message in between: `moved_on`. The window gone from its (online) host first, or now showing another Claude session: `gone`. |
 | `ask_user_question` | The `AskUserQuestion` hook's registration is accepted. The questions (in the question column), and each one's header, option labels and whether it is multi-select (in options; never the question's text). | The CLI records the result: `answered` with the chosen labels (typed from muster or picked in the terminal), `declined` (dismissed), `superseded` (a newer question replaced it), `expired`. |
 | `attention_ask` | An agent or one of your mirrored sessions raises an `attention_ask` (a question, never a notice; muster's own asks are not recorded). | `answered` (by you, or by the chief for a question put to it), `answered_in_session`, `cancelled`, `expired`. |
 | `opencode_question`, `opencode_permission` | A mirrored opencode window starts waiting on a named form or permission request. | `answered` when you answer it from the Asks page; `moved_on` when it leaves the window unanswered from muster. |
+| `codex_question`, `codex_permission` | A mirrored Codex window starts waiting on a question it posted, or on a command its hook holds for you. | `answered` when you answer it in muster; `moved_on` when it leaves the window unanswered from muster (the terminal asked). |
 
 A plain-text question is captured at **every** turn end, not from session
 episodes: a question you answer quickly — before the session counts as idle
@@ -79,7 +80,7 @@ by default so the volume is measured before the classifier is spent on it.
 The point of the log is to find the questions your agents could have answered
 themselves. Three readers, all of **your own** asks only:
 
-- **The Asks page's Log tab** (`/attention?tab=log`). Every filter — kind,
+- **The Asks History page's Log tab** (`/asks/history?tab=log`). Every filter — kind,
   outcome, who answered, when (the last 24 hours, 7 days, 30 days, or *All
   time*: every row kept), the app (Claude Code, opencode or an agent), host,
   project (repository) and session — is behind one

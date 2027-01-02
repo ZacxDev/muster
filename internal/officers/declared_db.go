@@ -44,6 +44,9 @@ type Declaration struct {
 	Runtime string
 	// Host is the mirror host of a RuntimeHost officer; "" otherwise.
 	Host string
+	// AgentCLI is what its instances run as on a machine (Officer.CLI); "" is
+	// Claude Code.
+	AgentCLI string
 	// Repo is the officer's own repository ("" for none).
 	Repo string
 	// Connectors are the connectors besides github its instances may request.
@@ -85,6 +88,7 @@ func (d Declaration) Officer(runtime, host, namespacePrefix string) (Officer, er
 		Backend:      BackendBuiltin,
 		Runtime:      runtime,
 		Host:         host,
+		AgentCLI:     d.AgentCLI,
 		InstanceSlug: d.InstanceSlug,
 	}
 	if len(d.ReadRepos) > 0 {

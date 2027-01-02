@@ -46,7 +46,7 @@ func skipLinkDocuments() map[string]g.Node {
 		"components.go (shell /tasks)":  Page("tasks", navFeatures),
 		"components.go (shell /agents)": Page("agents", navFeatures),
 		"nav_layout.go (column page)":   NavDocument(NavDocumentView{Title: "Account", Entry: NavAccount, Feat: navFeatures, Main: "<h1>Account</h1>"}),
-		"nav_layout.go (app screen)":    NavDocument(NavDocumentView{Title: "Ask", Entry: NavAttention, Feat: navFeatures, App: &NavApp{Back: "/attention", BackLabel: "Back to Asks", Heading: "Ask"}, Main: "<p>An ask.</p>"}),
+		"nav_layout.go (app screen)":    NavDocument(NavDocumentView{Title: "Ask", Entry: NavAttention, Feat: navFeatures, App: &NavApp{Back: "/asks", BackLabel: "Back to Asks", Heading: "Ask"}, Main: "<p>An ask.</p>"}),
 		"agents_detail.go":              AgentDetailPage(sampleAgentDetailView(), navFeatures),
 		"mirror_view.go":                MirrorViewPage(MirrorViewView{Host: "laptop", Session: "work", Interactive: true, Nav: nav}),
 		"terminal.go":                   AgentTerminalPage(AgentTerminalView{Name: "keen-wren", RenderedHref: "/agents/keen-wren", Nav: nav}),
@@ -57,7 +57,7 @@ func skipLinkDocuments() map[string]g.Node {
 }
 
 // sidebarCall is a call that draws the sidebar in a document.
-var sidebarCall = regexp.MustCompile(`\b(sidebar|sidebarIn|overlayNav)\(`)
+var sidebarCall = regexp.MustCompile(`\b(sidebar|sidebarIn|sidebarRoot|overlayNav)\(`)
 
 // TestTheSkipLinkDocumentsAreEveryDocumentWithTheSidebar: the files that
 // draw the sidebar (a sidebar/sidebarIn/overlayNav call outside its own
@@ -79,7 +79,7 @@ func TestTheSkipLinkDocumentsAreEveryDocumentWithTheSidebar(t *testing.T) {
 		}
 		for _, line := range strings.Split(string(b), "\n") {
 			l := strings.TrimSpace(line)
-			if strings.HasPrefix(l, "//") || strings.HasPrefix(l, "func ") || strings.HasPrefix(l, "return sidebarIn(") {
+			if strings.HasPrefix(l, "//") || strings.HasPrefix(l, "func ") || strings.HasPrefix(l, "return sidebarIn(") || strings.HasPrefix(l, "return sidebarRoot(") {
 				continue
 			}
 			if sidebarCall.MatchString(l) && !strings.Contains(l, "`") {
@@ -87,6 +87,16 @@ func TestTheSkipLinkDocumentsAreEveryDocumentWithTheSidebar(t *testing.T) {
 				break
 			}
 		}
+	}
+	// nav_frame.go is the sidebar with NO content beside it (NavFramePage): a
+	// skip link there would lead nowhere, so it draws none.
+	if i := slices.Index(drawers, "nav_frame.go"); i < 0 {
+		t.Error("nav_frame.go no longer draws the sidebar: drop its exception here")
+	} else {
+		drawers = slices.Delete(drawers, i, i+1)
+	}
+	if doc := renderString(t, NavFramePage(navFeatures, NavPages)); strings.Contains(doc, SkipLinkID) || strings.Contains(doc, MainContentID) {
+		t.Error("the sidebar's own document has a skip link or its target, and no content")
 	}
 	slices.Sort(drawers)
 	var listed []string

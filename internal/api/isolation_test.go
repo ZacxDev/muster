@@ -58,6 +58,7 @@ import (
 	"github.com/ZacxDev/muster/internal/uploads"
 	"github.com/ZacxDev/muster/internal/uploads/uploadstest"
 	"github.com/ZacxDev/muster/internal/users"
+	"github.com/ZacxDev/muster/internal/waitdone"
 )
 
 // ---------------------------------------------------------------------------
@@ -239,6 +240,12 @@ var isolationClasses = map[string]routeClass{
 	// Reading the ask log (ask_log_read.go): the token owner's own asks.
 	"GET /api/asks/log":     classAPIToken,
 	"GET /api/asks/summary": classAPIToken,
+	// The error log (errors.go): the install's, an admin's token only.
+	"GET /api/errors":        classAPIToken,
+	"GET /api/errors/export": classAPIToken,
+	// The error-report intake (error_reports.go): another install's report,
+	// keyed by its own install id; an error-report key only.
+	"POST /api/error-reports": classAPIToken,
 	// Creating an agent (agent_create_api.go): an agent-create token only. Its
 	// note_id is read under the caller's row-level security, so B naming A's
 	// task is "no such task" (TestAnAgentCreateNamingAnotherUsersTaskIsNotFound).
@@ -253,10 +260,15 @@ var isolationClasses = map[string]routeClass{
 	// device tier is the device credential's alone.
 	"POST /account/devices/pair":        classList,
 	"POST /account/devices/{id}/remove": classParam,
+	// What one phone's summary may say (phone_summary.go).
+	"POST /account/devices/{id}/summary": classParam,
 	"GET /account/devices/live":         classList, // the caller's paired phones (A's is canary-named) and, out of band, push devices
 	"POST /api/device/pair":             classPublic,
 	"DELETE /api/device":                classDevice,
 	"GET /api/device/config":            classDevice,
+	// The phone's summary (phone_summary.go), read under the device owner's
+	// principal: TestThePhoneReadsItsOwnersSummaryAndNoOneElses.
+	"GET /api/device/state":  classDevice,
 	"PUT /api/device/push":              classDevice,
 	"DELETE /api/device/push":           classDevice,
 	// The stale-notification sweep's device door (push_sweep.go): the tags
@@ -271,6 +283,9 @@ var isolationClasses = map[string]routeClass{
 	// under the device owner's principal (row-level security), and nothing
 	// is done without a challenge THIS device asked for and signed.
 	"POST /api/device/challenge":                          classDevice,
+	// The signed message to the chief (device_chief_message.go): it names no
+	// id; the chief is the device owner's.
+	"POST /api/device/chief/message": classDevice,
 	"POST /api/device/actions/attention/asks/{id}/answer": classDevice,
 	"POST /api/device/actions/attention/asks/{id}/cancel": classDevice,
 	// A connector request's signed Approve and Deny
@@ -315,6 +330,15 @@ var isolationClasses = map[string]routeClass{
 	"PUT /api/instance/theme": classAdminOnly,
 	// The page those two are set on (appearance.go, requireAdminRole).
 	"GET /account/appearance": classAdminOnly,
+	// The update page and its start (updates.go, requireAdminRole): the
+	// server's own version, no person's row.
+	"GET /account/update":         classAdminOnly,
+	"POST /account/update":        classAdminOnly,
+	"POST /account/update/cancel": classAdminOnly,
+	// The error log's page (errors.go): the install's, admins only.
+	"GET /errors": classAdminOnly,
+	// The intake's page (error_reports.go): the server's, admins only.
+	"GET /admin/error-reports": classAdminOnly,
 
 	// Server-installed apps (admin_apps.go): an admin's page; the rotate and
 	// uninstall name a server app by id, which no person owns.
@@ -343,15 +367,23 @@ var isolationClasses = map[string]routeClass{
 	// The browser telemetry relay (faro_relay.go): names no object; it
 	// forwards the caller's own batch, rate-limited per user.
 	"POST /telemetry/faro": classList,
-	"GET /share":           classList,
-	"GET /tasks":           classList,
-	"GET /ui/nav/agents":   classList,
+	// The error log's browser door (errors.go): the poster's own report.
+	"POST /telemetry/errors": classList,
+	"GET /share":             classList,
+	"GET /tasks":             classList,
+	"GET /ui/nav/agents":     classList,
 	// The ☰ button's waiting badge: a count over the caller's own entries
 	// (agentsListEntries, as the list above).
 	"GET /ui/nav/waiting": classList,
+	// The sidebar as its own document (handleNavFrame): the caller's own nav,
+	// its rows loaded by the partials above; it names no object.
+	"GET /ui/nav/frame": classList,
 	// The sidebar's Asks tab: the caller's own open asks, the Asks page's
 	// read and visibility (asksCounted, nav_asks.go), naming no object.
 	"GET /ui/nav/asks": classList,
+	// Its Pages tab: the Pages list's own read (nav_pages.go), naming no
+	// object; owner isolation is TestTheSidebarsPagesAreTheViewersOwn's.
+	"GET /ui/nav/pages": classList,
 	// The palette's server search (palette.go): a session route naming no
 	// object — its live set is the caller's own entries; owner isolation is
 	// pinned by TestThePaletteServerSearchIsOwnerScoped and focus's
@@ -428,16 +460,20 @@ var isolationClasses = map[string]routeClass{
 	"POST /agents/{id}/sessions/{sid}/switch-back": classParam,
 	"POST /agents/{id}/sessions/{sid}/archive":     classParam,
 	"POST /agents/{id}/sessions/{sid}/unarchive":   classParam,
+	"POST /agents/{id}/sessions/{sid}/rename":      classParam,
 	"GET /ui/agents/{name}/chat-context":           classParam,
 	"POST /ui/agents/{name}/chat-presence":         classParam,
 	"POST /agents/{id}/start":                      classParam,
 	"POST /agents/{id}/stop":                       classParam,
+	"POST /agents/{id}/wake":                       classParam,
+	"POST /agents/waiting-starts/{id}/cancel":      classParam,
 	"POST /connectors/{name}/rotate":               classParam,
 	"POST /tasks/{id}/comments":                    classParam,
 	"POST /tasks/{id}/edit":                        classParam,
 	"POST /tasks/{id}/complete":                    classParam,
 	"POST /tasks/{id}/attachments":                 classParam,
 	"POST /tasks/{id}/tags":                        classParam,
+	"POST /tasks/{id}/start-agent":                 classParam,
 	"POST /ui/connector-grants/{id}/rerun":         classParam,
 	"POST /ui/connector-requests/{id}/approve":     classParam,
 	"POST /ui/connector-requests/{id}/deny":        classParam,
@@ -484,7 +520,20 @@ var isolationClasses = map[string]routeClass{
 	// Approved content sets (content_sets.go), hook tier, as their owner.
 	"POST /api/plugins/{plugin}/content-sets": classAdmin,
 	"GET /api/content-sets":                   classAdmin,
+	// The owner's read of their post metrics (plugin_post_metrics.go), the
+	// same door: the store reads only the principal's own rows.
+	"GET /api/post-metrics": classAdmin,
 	"POST /api/content-entries/{id}/media":    classAdmin,
+	// Auto-approval policies (content_policies.go), hook tier, as their
+	// owner: the store reads and writes only the principal's own policies.
+	"POST /api/plugins/{plugin}/content-policies": classAdmin,
+	"GET /api/content-policies":                   classAdmin,
+	"POST /api/content-policies/{id}/disable":     classAdmin,
+	// The agent door of content sets (content_policies.go): the agent's own
+	// token, its chain read under its owner's principal; another owner's
+	// entry is the same 404 (TestOnlyTheAuthoringAgentBindsItsPinnedMedia).
+	"POST /agent/content-sets/{plugin}":      classAgentToken,
+	"POST /agent/content-entries/{id}/media": classAgentToken,
 	// The built-in officer store's admin API (officer_admin.go): hook tier
 	// (personal token: its owner; shared hook token: the operator), every
 	// store call naming the caller's owner and under its principal.
@@ -497,11 +546,22 @@ var isolationClasses = map[string]routeClass{
 	"DELETE /api/officers/types/{key}":                     classAdmin,
 	"GET /api/officers/defs":                               classAdmin,
 	"PUT /api/officers/defs/{officer}":                     classAdmin,
+	"PUT /api/officers/defs/{officer}/ask-contract":        classAdmin,
 	"DELETE /api/officers/defs/{officer}":                  classAdmin,
 	"GET /api/officers/defs/{officer}/items":               classAdmin,
 	"POST /api/officers/defs/{officer}/items":              classAdmin,
 	"POST /api/officers/defs/{officer}/items/{id}/resolve": classAdmin,
 	"GET /api/officers/defs/{officer}/schedules":           classAdmin,
+	// The Lander (lander.go): the operator's alone. Every other owner gets the
+	// same 404 as on a server without one (TestTheLanderIsItsOwnersAlone drives
+	// both with one configured).
+	"GET /api/lander":                       classAdmin,
+	"GET /api/lander/changes/{pr}":          classAdmin,
+	"POST /api/lander/changes":              classAdmin,
+	"POST /api/lander/changes/{pr}/hold":    classAdmin,
+	"POST /api/lander/stop":                 classAdmin,
+	"POST /api/lander/reviews/claim":        classAdmin,
+	"POST /api/lander/reviews/{id}/verdict": classAdmin,
 	// Scheduled host jobs (hostjobs.go): requireArmedHookToken, as the caller.
 	"GET /api/host-jobs":                                               classAdmin,
 	"GET /api/host-jobs/{name}/runs":                                   classAdmin,
@@ -510,6 +570,8 @@ var isolationClasses = map[string]routeClass{
 	"POST /api/host-jobs/{name}/resume":                                classAdmin,
 	"DELETE /api/host-jobs/{name}":                                     classAdmin,
 	"GET /api/officers/defs/{officer}/usage":                           classAdmin,
+	"GET /api/officers/defs/{officer}/scoreboard":                      classAdmin,
+	"POST /api/officers/defs/{officer}/scoreboard/baseline":            classAdmin,
 	"PUT /api/officers/defs/{officer}/schedules/{name}":                classAdmin,
 	"DELETE /api/officers/defs/{officer}/schedules/{name}":             classAdmin,
 	"GET /api/officers/defs/{officer}/contacts":                        classAdmin,
@@ -545,6 +607,10 @@ var isolationClasses = map[string]routeClass{
 	// An officer instance's workspace image for an ask (officers.go): its own
 	// token decides the officer; any other agent is refused.
 	"POST /agent/officer/ask-images": classAgentToken,
+	// A locked officer instance fetching a file attached in a person's chat
+	// (officer_chat_files.go): its own token, then a credential scoped to
+	// that file and that chat of its own officer; anything else is 404.
+	"GET /agent/officer/chat-files/{id}": classAgentToken,
 	// A dispatched agent's ask attachment (ask_media.go): stored as the
 	// agent's owner's own upload; it names no object.
 	"POST /agent/ask-attachments": classAgentToken,
@@ -556,7 +622,9 @@ var isolationClasses = map[string]routeClass{
 	"GET /agent/connectors/{name}":          classConnect,
 	"POST /agent/connectors/{name}/request": classConnect,
 	"POST /mcp":                             classConnect,
+	"GET /mcp/ready":                        classConnect,
 	"POST /llm/v1/messages":                 classConnect,
+	"POST /llm/v1/responses":                classConnect,
 	// Refused 404 for every caller, before any credential is read.
 	"/llm/": classPublic,
 
@@ -637,10 +705,16 @@ var isolationClasses = map[string]routeClass{
 	// Files tasks on an existing plugin (0167) names A's plugin by id: B's
 	// session must get the ghost's 404 (row-level security).
 	"POST /plugins/{id}/tasks": classParam,
+	// Whether the chief may choose sessions names A's plugin by id: B's session
+	// must get the ghost's 404 (the store's owner filter).
+	"POST /plugins/{id}/chief-judges": classParam,
 	// Threads and Trusted senders (0196) name A's plugin by id: B's session
 	// must get the ghost's 404 (the store's owner filter).
 	"POST /plugins/{id}/threads":         classParam,
 	"POST /plugins/{id}/trusted-senders": classParam,
+	// Post metrics (0247) names A's plugin by id: B's session must get the
+	// ghost's 404 (the store's owner filter).
+	"POST /plugins/{id}/post-metrics": classParam,
 	// A plugin's chief instructions (0141): the toggle and the approval name
 	// A's plugin by id; B's session must get the ghost's 404 (row-level
 	// security and the store's owner filter).
@@ -766,6 +840,11 @@ var isolationClasses = map[string]routeClass{
 	// An entry's detail (content_entry_detail.go): A's entry by id; B's
 	// session reads it as the ghost's 404.
 	"GET /plugins/content-entries/{id}": classParam,
+	// Auto-approval policies' page and its forms (content_policies.go): the
+	// page lists the reader's own; A's policy by id is B's 404.
+	"GET /plugins/content-policies":               classList,
+	"POST /plugins/content-policies/{id}/enable":  classParam,
+	"POST /plugins/content-policies/{id}/disable": classParam,
 	// A plugin's chief instructions (0141): it names nothing — the token's
 	// own plugin's one section (TestAnotherOwnersChiefSectionNeverRenders).
 	"PUT /plugin/v1/chief/instructions": classPlugin,
@@ -787,6 +866,11 @@ var isolationClasses = map[string]routeClass{
 	// which B's plugin must not answer (404, as a missing one).
 	"POST /plugin/v1/readbacks/claim":       classPlugin,
 	"POST /plugin/v1/readbacks/{id}/answer": classPlugin,
+	// Post-metric reads (plugin_post_metrics.go): the claim names nothing and
+	// sees only this plugin's rows; the answer names A's read by id, which B's
+	// plugin must not answer (404, as a missing one).
+	"POST /plugin/v1/post-metrics/claim":       classPlugin,
+	"POST /plugin/v1/post-metrics/{id}/answer": classPlugin,
 
 	// The mirrored rendered view (tunnel v2) addresses its session like the
 	// mirrored terminal above (?host=&session=); the
@@ -827,7 +911,7 @@ var isolationClasses = map[string]routeClass{
 	"POST /mirror/view/ask/message": classMirror,
 	// An opencode ask's answer (attention_opencode.go): addressed by the
 	// window's host and session in the form, like a send.
-	"POST /attention/opencode/answer": classMirror,
+	"POST /asks/opencode/answer": classMirror,
 	// The Rendered view composer's `/` and `:` menu data: the same address in
 	// the query; B asking for A's window's catalog must 404 before the plugin.
 	"GET /mirror/view/complete": classMirror,
@@ -874,47 +958,73 @@ var isolationClasses = map[string]routeClass{
 	// The attention queue (0025). The page, its live list and the badge name
 	// no object (each reads the caller's own queue); the answer and dismiss
 	// forms name A's ask by id.
-	"GET /attention":        classList,
-	"GET /attention/items":  classList,
-	"GET /attention/drafts": classList,
+	"GET /asks":        classList,
+	"GET /asks/items":  classList,
+	"GET /asks/drafts": classList,
+	// The Asks History page (asks_history.go): the caller's own.
+	"GET /asks/history": classList,
 	// The Log tab's panel reads the caller's own asks (row-level security;
 	// TestTheAskLogReadsAreTheCallersOwn drives B against A's rows).
-	"GET /attention/log": classList,
+	"GET /asks/log": classList,
 	// A session page's asks badge names its asker by query (?from=agent:): A's
 	// agent's asks, never B's view of them. The tap route names an item by key.
-	"GET /attention/asker":      classParam,
-	"GET /attention/open/{key}": classParam,
+	"GET /asks/asker":      classParam,
+	"GET /asks/open/{key}": classParam,
 	// An ask's own page names A's ask by id (row-level security, and an
 	// explicit owner check).
-	"GET /attention/asks/{id}": classParam,
+	"GET /asks/asks/{id}": classParam,
 	// An ask's attachment (ask_media.go): A's ask by id, and A's upload it
 	// carries by its public id — row-level security on the ask, an explicit
 	// owner-or-team check, and only an upload the ask names.
-	"GET /attention/asks/{id}/attachments/{upload}": classParam,
-	"GET /attention/badge":                          classList,
-	"POST /attention/asks/{id}/answer":              classParam,
-	"POST /attention/asks/{id}/cancel":              classParam,
+	"GET /asks/asks/{id}/attachments/{upload}": classParam,
+	"GET /asks/badge":                          classList,
+	"POST /asks/asks/{id}/answer":              classParam,
+	"POST /asks/asks/{id}/cancel":              classParam,
 	// A step-up card's passkey decision (stepup_web_confirm.go): A's card by
 	// id — row-level security, and the pending decision's own owner check.
-	"POST /attention/asks/{id}/stepup/passkey/options": classParam,
-	"POST /attention/asks/{id}/stepup/passkey/verify":  classParam,
+	"POST /asks/asks/{id}/stepup/passkey/options": classParam,
+	"POST /asks/asks/{id}/stepup/passkey/verify":  classParam,
 	// An unconfirmed answer delivery's Retry (migration 0031): one of the
 	// caller's asks by id, under row-level security.
-	"POST /attention/asks/{id}/redeliver": classParam,
+	"POST /asks/asks/{id}/redeliver": classParam,
 	// A scheduled job's notice's buttons (hostjobs_notice.go): one of the
 	// caller's items by id, its job found through the run that recorded it —
 	// both under row-level security, and the item's owner checked.
-	"POST /attention/asks/{id}/job": classParam,
+	"POST /asks/asks/{id}/job": classParam,
 	// A row's Stop on the chief's slots card (chief_slots_card.go): the
 	// caller's own open card by id (row-level security and its owner checked)
 	// and an agent of the caller's own chief budget.
-	"POST /attention/chief-slots/{ask}/agents/{id}/stop": classParam,
+	"POST /asks/chief-slots/{ask}/agents/{id}/stop": classParam,
+	// The Lander's page and its buttons (lander_page.go): the operator's
+	// alone, 404 to everyone else.
+	"GET /lander":        classList,
+	"POST /lander/do":    classList,
+	"POST /lander/allow": classList,
 	// Account → Scheduled jobs' Pause / Resume (hostjobs_account.go): one of
 	// the caller's jobs by id, under row-level security, its owner checked.
 	"POST /account/jobs/{id}": classParam,
 	// A session wake's Retry delivery (migration 0177): one of the caller's
 	// wakes by id, under row-level security.
-	"POST /attention/wakes/{id}/retry": classParam,
+	"POST /asks/wakes/{id}/retry": classParam,
+	// The Asks page's OLD address (asks_legacy.go): its GETs redirect (no
+	// object read); its form routes are the /asks routes' own handlers.
+	"GET /attention":                                     classList,
+	"GET /attention/{rest...}":                           classParam,
+	"POST /attention/asks/{id}/answer":                   classParam,
+	"POST /attention/asks/{id}/cancel":                   classParam,
+	"POST /attention/asks/{id}/stepup/passkey/options":   classParam,
+	"POST /attention/asks/{id}/stepup/passkey/verify":    classParam,
+	"POST /attention/asks/{id}/redeliver":                classParam,
+	"POST /attention/asks/{id}/job":                      classParam,
+	"POST /attention/opencode/answer":                    classMirror,
+	"POST /attention/wakes/{id}/retry":                   classParam,
+	"POST /attention/chief-slots/{ask}/agents/{id}/stop": classParam,
+	// A waiting window's Done (asks_inline.go): the window is the session's
+	// own, read as it (waitingSessions); another's key is not found.
+	"POST /asks/sessions/done": classList,
+	// A stalled row's Dismiss (asks_inline.go): the episode read under the
+	// session's row-level security and checked to be its own.
+	"POST /asks/episodes/{id}/dismiss": classParam,
 	// Dictation (transcribe.go) names no object: it turns the caller's recording
 	// into text for the caller and reads or writes no row.
 	"POST /transcribe": classList,
@@ -983,17 +1093,24 @@ var isolationClasses = map[string]routeClass{
 	"GET /officers/{officer}/edit":                     classParam,
 	"POST /officers/{officer}/edit":                    classParam,
 	"POST /officers/{officer}/pause":                   classParam,
+	"POST /officers/{officer}/progress/baseline":       classParam,
 	"POST /officers/{officer}/resume":                  classParam,
 	"POST /officers/{officer}/mode":                    classParam,
 	"POST /officers/{officer}/run":                     classParam,
 	"POST /officers/{officer}/raise-cap":               classParam,
 	"POST /officers/{officer}/daily-limit":             classParam,
+	"POST /officers/{officer}/model":                   classParam,
 	"GET /officers/{officer}/chat-log":                 classParam,
+	"GET /officers/{officer}/chat-questions":           classParam,
 	"POST /officers/{officer}/charter":                 classParam,
+	"POST /officers/{officer}/instructions/apply":      classParam,
+	"POST /officers/{officer}/instructions/decline":    classParam,
+	"POST /officers/{officer}/instructions/revert":     classParam,
 	"POST /officers/{officer}/delete":                  classParam,
 	"POST /officers/{officer}/schedules":               classParam,
 	"POST /officers/{officer}/schedules/{name}/delete": classParam,
 	"GET /pages/{id}/view":                             classParam,
+	"GET /pages/{id}/live":                             classParam,
 	"GET /pages/{id}/switcher":                         classParam,
 	"GET /pages/{id}/preview":                          classParam,
 	"GET /pages/{id}/versions/{v}/content":             classParam,
@@ -1005,7 +1122,10 @@ var isolationClasses = map[string]routeClass{
 	// token only; the token's owner's sessions, never another's.
 	"GET /api/fleet-report": classAPIToken,
 	// ...and publishes its next version (page_publish_api.go): the same door.
-	"POST /api/pages/{id}/versions": classAPIToken,
+	"POST /api/pages/{id}/versions":  classAPIToken,
+	"PUT /api/pages/{id}/data/{key}": classAPIToken,
+	// ...and attaches a file to it (page_asset_api.go): the same door.
+	"POST /api/pages/{id}/assets": classAPIToken,
 	// The owner's token adds a file to their task (task_attach.go): the same
 	// door; another user's task is a 404.
 	"POST /api/tasks/{id}/attachments": classAPIToken,
@@ -1027,23 +1147,41 @@ var isolationClasses = map[string]routeClass{
 	"GET /api/token-relay/templates":                 classAPIToken,
 	"POST /api/token-relay/queue":                    classAPIToken,
 	"GET /api/token-relay/queue":                     classAPIToken,
-	"POST /pages/{id}/versions/{v}/submit":           classParam,
-	"POST /pages/{id}/versions/{v}/feedback":         classParam,
-	"POST /pages/{id}/versions/{v}/upload":           classParam,
-	"GET /pages/{id}/versions/{v}/assets/{asset}":    classParam,
-	"POST /pages/{id}/links/{link}/revoke":           classParam,
-	"POST /pages/{id}/share":                         classParam,
-	"POST /pages/{id}/share/rotate":                  classParam,
-	"POST /pages/{id}/share/revoke":                  classParam,
-	"GET /pages/{id}/card":                           classParam,
-	"POST /pages/{id}/rollback":                      classParam,
-	"POST /pages/{id}/delete":                        classParam,
-	"GET /s/{token}":                                 classPublic,
-	"GET /s/{token}/content":                         classPublic,
-	"POST /s/{token}/submit":                         classPublic,
-	"POST /s/{token}/feedback":                       classPublic,
-	"POST /s/{token}/upload":                         classPublic,
-	"GET /s/{token}/assets/{asset}":                  classPublic,
+	// An officer-items-read key's one read (token_officer_items.go): a
+	// personal token of that scope only; the route takes no officer id (the
+	// key's one bound officer is its whole reach), which
+	// token_officer_items_pg_test.go pins for another officer and another owner.
+	"GET /api/token-officer-items":                classAPIToken,
+	"POST /pages/{id}/versions/{v}/submit":        classParam,
+	"POST /pages/{id}/versions/{v}/upload":        classParam,
+	"GET /pages/{id}/versions/{v}/assets/{asset}": classParam,
+	"POST /pages/{id}/links/{link}/revoke":        classParam,
+	"POST /pages/{id}/share":                      classParam,
+	"POST /pages/{id}/share/rotate":               classParam,
+	"POST /pages/{id}/share/revoke":               classParam,
+	"GET /pages/{id}/card":                        classParam,
+	"GET /pages/{id}/link-picture":                classParam,
+	"POST /pages/{id}/rollback":                   classParam,
+	"POST /pages/{id}/capabilities":               classParam,
+	"POST /pages/{id}/capabilities/request":       classParam,
+	"POST /pages/{id}/delete":                     classParam,
+	"GET /s/{token}":                              classPublic,
+	"GET /s/{token}/content":                      classPublic,
+	"GET /s/{token}/live":                         classPublic,
+	"GET /s/{token}/card.png":                     classPublic,
+	"GET /s/{token}/card.jpg":                     classPublic,
+	"GET /s/{token}/preview.mp4":                  classPublic,
+	"POST /s/{token}/submit":                      classPublic,
+	"POST /s/{token}/upload":                      classPublic,
+	"GET /s/{token}/assets/{asset}":               classPublic,
+
+	// A video's stream: the owner's view's cap, the asset's own read; a
+	// link's cap and the stream it names, a token and then an HMAC no walker
+	// holds (page_asset_stream.go).
+	"GET /pages/{id}/versions/{v}/assets/{asset}/stream": classParam,
+	"GET /s/{token}/assets/{asset}/stream":               classPublic,
+	"GET /page-media/{cap}":                              classPublic,
+
 	// A mirrored session's share links (session_share.go): the owner's Share
 	// page and its writes name a window by host, session and window — another
 	// user's is the ghost's 404 — and a revoke names a link id RLS scopes.
@@ -1053,7 +1191,17 @@ var isolationClasses = map[string]routeClass{
 	// Pointing an ended link at the page's window: the link id is RLS-scoped
 	// and the window is the owner's own (sessionShareTarget).
 	"POST /session-shares/{id}/repoint": classParam,
-	"GET /w/{token}":                    classPublic,
+	// Managed sessions (managed_sessions_ui.go): a window is named by host,
+	// session and window (another user's is a 404, managedTarget), a managed
+	// session by an id row-level security scopes; with neither, the page lists
+	// the caller's own.
+	"GET /managed-sessions":              classParam,
+	"GET /managed-sessions/line":         classParam,
+	"POST /managed-sessions":             classParam,
+	"POST /managed-sessions/{id}/pause":  classParam,
+	"POST /managed-sessions/{id}/resume": classParam,
+	"POST /managed-sessions/{id}/off":    classParam,
+	"GET /w/{token}":                     classPublic,
 	// A preview chat token is a bearer capability no walker holds; its
 	// isolation is controlled in preview_chat_pg_test.go.
 	"POST /embed/preview-chat/api/open":       classPublic,
@@ -1078,6 +1226,7 @@ var isolationClasses = map[string]routeClass{
 	"POST /officers/{officer}/refusals/{item}/refile":    classParam,
 	"POST /officers/{officer}/refusals/{item}/drop":      classParam,
 	"POST /officers/{officer}/chat":                      classParam,
+	"POST /officers/{officer}/chat/read":                 classParam,
 	"POST /officers/{officer}/chat/cards/{card}/approve": classParam,
 	"POST /officers/{officer}/chat/cards/{card}/reject":  classParam,
 }
@@ -1120,7 +1269,7 @@ var wantCanaryForA = []string{
 	// and A's ask's own page (its canary-carrying question) show A's data.
 	// (The tap on A's ask opens that page, by its id — controlMarkers has its
 	// own control.)
-	"GET /attention/asker", "GET /attention/asks/{id}",
+	"GET /asks/asker", "GET /asks/asks/{id}",
 	// The attention summary through A's personal token: A's canary-carrying
 	// ask is on it (its why is the question).
 	"GET /api/attention/summary",
@@ -1216,7 +1365,11 @@ type isoWorld struct {
 	upHost       string
 	up           *isoUpstream
 	router       *isoRouter
-	prov         *isoProvisioner
+	// rechecks holds the server's deferred re-checks (recheckLater: the
+	// re-sent withdrawal of an ask or a connector request the walk settled),
+	// run at each waitForPushes instead of on a 15-second timer.
+	rechecks *capturedAfter
+	prov     *isoProvisioner
 	// gt is the fake GoTrue the admin pages talk to (accounts PR 5); opInvite
 	// is a pending invite the operator created.
 	gt       *gotruetest.Fake
@@ -1447,7 +1600,7 @@ func newIsoWorld(t *testing.T) *isoWorld {
 		// capability: A's own check of A's draft (awaiting it) differs from a
 		// ghost's, and B's plugin must get the ghost's answer.
 		tok, p, err := ps.CreatePlugin(as2(u), plugins.NewPlugin{Name: "iso-inbox", Label: "Iso inbox", DataScope: "iso",
-			Capabilities: []plugins.Capability{plugins.CapMessages, plugins.CapDraftChecks}})
+			Capabilities: []plugins.Capability{plugins.CapMessages, plugins.CapDraftChecks, plugins.CapPostMetrics}})
 		must(err, u.name+" plugin")
 		w.pluginTokens[u.uid] = tok
 		if u.uid == w.a.uid {
@@ -1504,6 +1657,14 @@ func newIsoWorld(t *testing.T) *isoWorld {
 	err = pool.QueryRow(ua, `INSERT INTO plugin_readbacks (plugin_id, officer, instance, request) VALUES ($1, 'marketing:a', 'officer-marketing-a-1', $2) RETURNING id`,
 		aPlugin1.ID, `{"venue":"x","text":"`+w.canary+` post"}`).Scan(&aReadback)
 	must(err, "a read-back")
+	// A pending post-metric read for A's FIRST plugin (0248, post_metrics
+	// above): the object POST /plugin/v1/post-metrics/{id}/answer names. A's
+	// own plugin answering an unclaimed read is 409 where a ghost's is 404;
+	// B's plugin must get the ghost's answer.
+	var aPostMetric int64
+	err = pool.QueryRow(ua, `INSERT INTO plugin_post_metrics (plugin_id, draft_id, venue, post_id, post_ref, sent_at, offset_label, due_at)
+		VALUES ($1, $2, 'x', $3, $3, now(), '24h', now() + interval '1 day') RETURNING id`, aPlugin1.ID, w.aDraft.ID, "iso-"+w.suffix).Scan(&aPostMetric)
+	must(err, "a post-metric read")
 	// A's chief routed that message to a mirrored session (0021): the object
 	// POST /api/routes/{id}/reply names.
 	aRoute, err := ps.CreateRoute(ua, w.a.agent.ID, w.a.uid, aMsg.ID,
@@ -1618,7 +1779,7 @@ func newIsoWorld(t *testing.T) *isoWorld {
 	w.officerStore = ost
 	// A's host officer spawn (0125): its host carries the canary, so the
 	// spawns page shows it to A and to nobody else.
-	aSpawn, err := officers.NewPGHostSpawnStore(pool).InsertHostSpawn(ua, aOffType+":a", "officer-iso-1", w.canary)
+	aSpawn, err := officers.NewPGHostSpawnStore(pool).InsertHostSpawn(ua, aOffType+":a", "officer-iso-1", w.canary, "claude")
 	must(err, "a host spawn")
 
 	w.aIdentities = []string{w.a.agent.Name, agents.ChiefNameFor(w.a.uid), w.aSessionLink, w.aTag, w.aProject}
@@ -1646,7 +1807,7 @@ func newIsoWorld(t *testing.T) *isoWorld {
 		tag: w.aTag, link: w.aSessionLink, mirrorHost: w.canary + "-host", mirrorSession: "main", token: w.aToken2.ID,
 		pushDevice: w.objA.pushDevice, flowJob: w.aJob.ID, runnerTok: w.aRunner2.ID, flowReq: w.aFlowReq.ID,
 		plugin: w.aPlugin2.ID, draft: w.aDraft.ID, queued: aQueued.ID, route: aRoute.RouteID, upload: aUpload.PublicID, ask: aAsk.ID,
-		pluginMsg: aMsg.ID, readback: aReadback, refWrite: aRefWrite.ID, refTask: aRef.Note.ID, rule: aRuleOn, ruleOff: aRuleOff, ruleDel: aRuleDel,
+		pluginMsg: aMsg.ID, readback: aReadback, postMetric: aPostMetric, refWrite: aRefWrite.ID, refTask: aRef.Note.ID, rule: aRuleOn, ruleOff: aRuleOff, ruleDel: aRuleDel,
 		page: aPage.ID, pageLink: aPageLink.ID, pageDel: aPageDel.ID, pageResp: aPageResp.ID, team: w.aTeam,
 		officerType: aOffType, officer: aOffType + ":a", officerItem: aOffItem, spawn: aSpawn.ID, morningDate: isoMorningDate}
 	// The ghost: ids and names that exist for NOBODY. A refusal of A's object
@@ -1657,7 +1818,7 @@ func newIsoWorld(t *testing.T) *isoWorld {
 		mirrorHost: "ghost-host", mirrorSession: "main", ccAccount: "ghostacct", token: ghostID, pushDevice: ghostID,
 		flowJob: ghostID, runnerTok: ghostID, flowReq: ghostID, plugin: ghostID, draft: ghostID, passkey: "00000000-0000-4000-a000-00000000ghost",
 		queued: ghostID, route: "rt_000000000000000000000000", upload: "GhostGhostGhostGhost00", ask: ghostID, pluginMsg: ghostID, standing: ghostID,
-		device: ghostID, readback: ghostID, refWrite: ghostID, refTask: ghostID, rule: ghostID, ruleOff: ghostID, ruleDel: ghostID,
+		device: ghostID, readback: ghostID, postMetric: ghostID, refWrite: ghostID, refTask: ghostID, rule: ghostID, ruleOff: ghostID, ruleDel: ghostID,
 		chief: ghostID, chiefChat: ghostID, chiefName: "ghost-agent" + w.suffix,
 		page: ghostID, pageLink: ghostID, pageDel: ghostID, pageResp: ghostID,
 		officerType: "ghostofficer", officer: "ghostofficer:a", officerItem: ghostID, morningDate: "1999-01-01"}
@@ -1726,6 +1887,8 @@ func newIsoWorld(t *testing.T) *isoWorld {
 		Pins:        pins.NewPG(pool),
 		SessionTags: sessiontags.NewPG(pool),
 		Recents:     recents.NewPG(pool),
+		// A waiting window's Done (0243): A's Done must not hide B's window.
+		WaitDone: waitdone.NewPG(pool),
 		// Session routing (0021), on: A's route is a real object B must not reach.
 		Routes:    plugins.NewPG(pool),
 		Routing:   &Routing{},
@@ -1813,6 +1976,11 @@ func newIsoWorld(t *testing.T) *isoWorld {
 		}
 		return authz.OperatorUserID
 	}
+	// The deferred re-checks run when the walk waits, never on a timer: one
+	// firing during waitForPushes' Wait did pushInFlight.Add from zero
+	// concurrently with it (the race detector, CI run 51974280032).
+	w.rechecks = &capturedAfter{}
+	srv.clearRetry.after = w.rechecks.after
 	w.srv = srv
 	w.h = srv.Handler()
 	w.connectH = OnlyConnectSurface(w.h)
@@ -2022,6 +2190,7 @@ type isoObjs struct {
 	route       string // a session route's id (0021)
 	pluginMsg   int64  // a plugin message's id (its retry route)
 	readback    int64  // an officer's read-back for A's first plugin (0210)
+	postMetric  int64  // a pending post-metric read for A's first plugin (0248)
 	refWrite    int64  // a write queued on a plugin task reference (0072)
 	refTask     int64  // the reference refWrite is on (its retry/dismiss routes' {id})
 	ask         int64  // an attention ask's id (0025)
@@ -2089,7 +2258,8 @@ func (w *isoWorld) fill(pattern string, o isoObjs, actor isoUser) (method, path,
 		strings.HasSuffix(path, "/sessions/primary-model") ||
 		strings.HasSuffix(path, "/sessions/{sid}/continue") || strings.HasSuffix(path, "/sessions/{sid}/fallback") ||
 		strings.HasSuffix(path, "/sessions/{sid}/switch-back") ||
-		strings.HasSuffix(path, "/sessions/{sid}/archive") || strings.HasSuffix(path, "/sessions/{sid}/unarchive"):
+		strings.HasSuffix(path, "/sessions/{sid}/archive") || strings.HasSuffix(path, "/sessions/{sid}/unarchive") ||
+		strings.HasSuffix(path, "/sessions/{sid}/rename"):
 		id, sid = strconv.FormatInt(o.chief, 10), strconv.FormatInt(o.chiefChat, 10)
 	// The failed-turn notice's × (agent_outcome_dismiss.go) names a CHIEF:
 	// any other agent is a 404 even to its owner, so A's own answer would not
@@ -2131,6 +2301,8 @@ func (w *isoWorld) fill(pattern string, o isoObjs, actor isoUser) (method, path,
 		id = strconv.FormatInt(o.refWrite, 10)
 	case strings.HasPrefix(path, "/plugin/v1/readbacks/{id}"):
 		id = strconv.FormatInt(o.readback, 10)
+	case strings.HasPrefix(path, "/plugin/v1/post-metrics/{id}"):
+		id = strconv.FormatInt(o.postMetric, 10)
 	case strings.Contains(path, "/ref-writes/{wid}"):
 		// The owner's retry/dismiss: {id} is the reference the write is on
 		// ({wid} is replaced below). A's write is leased (then settled by A's
@@ -2163,7 +2335,8 @@ func (w *isoWorld) fill(pattern string, o isoObjs, actor isoUser) (method, path,
 		id = o.upload
 	case strings.HasPrefix(path, "/account/jobs/{id}"):
 		id = strconv.FormatInt(o.hostJobID, 10)
-	case strings.HasPrefix(path, "/attention/asks/{id}"):
+	case strings.HasPrefix(path, "/asks/asks/{id}") || strings.HasPrefix(path, "/attention/asks/{id}"):
+		// (/attention/…: the Asks page's old address, asks_legacy.go.)
 		id = strconv.FormatInt(o.ask, 10)
 	case path == "/pages/{id}/delete":
 		id = strconv.FormatInt(o.pageDel, 10)
@@ -2179,7 +2352,7 @@ func (w *isoWorld) fill(pattern string, o isoObjs, actor isoUser) (method, path,
 		// The Officers pages (O-C): A's officer, and its schedule.
 		path = strings.NewReplacer("{officer}", url.PathEscape(o.officer), "{name}", "nightly").Replace(path)
 	}
-	if path == "/attention/asker" {
+	if path == "/asks/asker" {
 		// The asks badge of A's agent (the agent page's), by name.
 		path += "?" + askerRef{agent: o.agentName}.query()
 	}
@@ -2209,7 +2382,7 @@ func (w *isoWorld) fill(pattern string, o isoObjs, actor isoUser) (method, path,
 		path = "/static/app.css"
 	}
 	if strings.HasPrefix(path, "/mirror/terminal") || strings.HasPrefix(path, "/mirror/view") || path == "/mirror/confirm-send" || path == "/ui/mirror/preview-button" || path == "/ui/mirror/session-pages" || path == "/ui/mirror/session-asks" ||
-		path == "/send-queue" || path == "/send-queue/confirm" || path == "/attention/opencode/answer" {
+		path == "/send-queue" || path == "/send-queue/confirm" || path == "/asks/opencode/answer" {
 		q := url.Values{"host": {o.mirrorHost}, "session": {o.mirrorSession}}
 		if o.mirrorOwner != 0 {
 			// A team host's entry: owner= on every route, in the URL (where
@@ -2239,6 +2412,11 @@ func (w *isoWorld) fill(pattern string, o isoObjs, actor isoUser) (method, path,
 	}
 	if method == http.MethodGet || method == http.MethodDelete {
 		return method, path, ""
+	}
+	if strings.HasPrefix(path, "/plugin/v1/post-metrics/") && strings.HasSuffix(path, "/answer") {
+		// A valid post-metric answer (its status vocabulary is not the
+		// read-back's), so a refusal is about WHOSE read, not a bad field.
+		return method, path, `{"status":"unavailable","detail":"iso-write"}`
 	}
 	if strings.HasPrefix(path, "/plugin/") {
 		// A whole valid message: what B's plugin posts is accepted as B's own.
@@ -2277,6 +2455,10 @@ func (w *isoWorld) fill(pattern string, o isoObjs, actor isoUser) (method, path,
 		// A member's own notify switch (phase 2b.1): a valid value, so a
 		// refusal is about whose team, not a missing field.
 		return method, path, url.Values{"on": {"1"}}.Encode()
+	}
+	if strings.HasPrefix(path, "/account/devices/") && strings.HasSuffix(path, "/summary") {
+		// A valid choice, so a refusal is about whose phone.
+		return method, path, url.Values{"detail": {"numbers"}}.Encode()
 	}
 	winner := actor.task.ID
 	if actor.uid == w.a.uid {
@@ -2441,7 +2623,7 @@ func namesObject(route string) bool {
 		strings.HasPrefix(route, "GET /mirror/terminal") || strings.HasPrefix(route, "GET /mirror/view") ||
 		route == "POST /mirror/view/send" || route == "POST /mirror/terminal/send" || route == "POST /mirror/confirm-send" ||
 		route == "POST /mirror/view/chief" || route == "POST /mirror/view/proposal" ||
-		route == "POST /mirror/terminal/scroll" || route == "POST /mirror/view/ask" || route == "POST /mirror/view/suggest/event" || route == "POST /mirror/view/ask/cancel" || route == "POST /mirror/view/ask/message" || route == "POST /attention/opencode/answer" ||
+		route == "POST /mirror/terminal/scroll" || route == "POST /mirror/view/ask" || route == "POST /mirror/view/suggest/event" || route == "POST /mirror/view/ask/cancel" || route == "POST /mirror/view/ask/message" || route == "POST /asks/opencode/answer" || route == "POST /attention/opencode/answer" ||
 		route == "GET /send-queue" || route == "POST /send-queue" || route == "POST /send-queue/confirm" ||
 		// Focus history (0022) names its session in the query (?subject=agent:<id>),
 		// so it is held to the object routes' rules: B's answer about A's agent
@@ -2465,6 +2647,8 @@ func sortedRoutes() []string {
 		switch {
 		case strings.HasSuffix(r, "/delete"): // a POST that deletes (a plain HTML form cannot DELETE)
 			return 2
+		case r == "POST /account/devices/{id}/remove": // after what the phone's page sets on it
+			return 1
 		case !strings.HasPrefix(r, "DELETE "):
 			return 0
 		case strings.Contains(r, "{cid}"), strings.Contains(r, "{tag}"), strings.Contains(r, "grants"), strings.Contains(r, "approvals"):
@@ -2487,6 +2671,12 @@ func sortedRoutes() []string {
 // control cannot be read off the status. Each has its control asserted on the
 // side effect instead, at the end of the walk.
 var sideEffectControlled = map[string]string{
+	// The Lander (lander.go) is the operator's alone, and A is a member: the
+	// operator reaching its own and a member getting 404 on every route, with
+	// one configured, is TestTheLanderIsItsOwnersAlone.
+	"GET /api/lander/changes/{pr}":          "the operator's alone: controlled in TestTheLanderIsItsOwnersAlone",
+	"POST /api/lander/changes/{pr}/hold":    "the operator's alone: controlled in TestTheLanderIsItsOwnersAlone",
+	"POST /api/lander/reviews/{id}/verdict": "the operator's alone: controlled in TestTheLanderIsItsOwnersAlone",
 	// An officer-relay key's contact read (token_relay.go): only that scope
 	// reaches it (explicitScopeRoutes), so this walk's FULL tokens are
 	// refused at the door for A's person and a ghost alike. The key reaching
@@ -2505,7 +2695,24 @@ var sideEffectControlled = map[string]string{
 	// wires no session-wakes store, so every id answers 404 for A and the
 	// ghost alike. That another owner's Retry of A's wake reads nothing and
 	// queues nothing is TestAnotherOwnerNeitherSeesNorRetriesAWake.
+	"POST /asks/wakes/{id}/retry": "the walk's server has no session wakes: controlled in TestAnotherOwnerNeitherSeesNorRetriesAWake",
+	// The old address's Retry (asks_legacy.go): the same handler, the same
+	// absent store.
 	"POST /attention/wakes/{id}/retry": "the walk's server has no session wakes: controlled in TestAnotherOwnerNeitherSeesNorRetriesAWake",
+	// The old address's Stop on the chief's slots card (asks_legacy.go):
+	// the same handler as its /asks route, controlled where that one is.
+	"POST /attention/chief-slots/{ask}/agents/{id}/stop": "needs A's slots card and A's chief's slots; controlled in chief_slots_card_pg_test.go " +
+		"(TestTheSlotsCardStopsOnlyWhatItLists), as its /asks route",
+	// The old address's redirect (asks_legacy.go) reads no object: every
+	// path under it is answered with the same 301 for anyone signed in. That
+	// it sends each old address to its new one is
+	// TestEveryOldAttentionAddressMovesToAsks.
+	"GET /attention/{rest...}": "a redirect reads no object: controlled in TestEveryOldAttentionAddressMovesToAsks",
+	// A stalled row's Dismiss (asks_inline.go): the walk's server runs no
+	// session state, so every id answers 404 for A and the ghost alike. That
+	// another owner's Dismiss of A's episode is refused and ends nothing is
+	// TestAStalledRowIsDismissedStoppedOrRepliedToInPlace.
+	"POST /asks/episodes/{id}/dismiss": "the walk's server has no session state: controlled in TestAStalledRowIsDismissedStoppedOrRepliedToInPlace",
 	// The knock's withdrawal (plugin_notify.go): {ref} names no stored row. The
 	// tag it withdraws, and the record of which knocks are out, are the
 	// PRESENTING token's own plugin's, and the resolved goes to that token's
@@ -2525,6 +2732,14 @@ var sideEffectControlled = map[string]string{
 	// host's take-back revokes its owner's upload, and another owner's host
 	// naming that id gets 404 and leaves it live.
 	"DELETE /mirror/ask-attachments/{id}": "needs a listed session: controlled in TestAMirroredSessionsFileGoesFromItsHostIntoTheUploadStoreAndItsAskShowsIt",
+	// A chat file fetched by a locked officer's instance (officer_chat_files.go):
+	// it needs an officer instance's token, that instance holding the chat's
+	// lane, and a credential muster signed for that file and that chat, none of
+	// which the walk holds, so A's own call and the ghost's are both 404.
+	// Controlled in TestALockedOfficerFetchesAChatFileOnlyWithItsScopedCredential:
+	// the credential fetches its one file, and another file, another officer's
+	// or instance's token, another person's chat and an expired one get 404.
+	"GET /agent/officer/chat-files/{id}": "needs an officer instance holding the chat and a signed credential: controlled in TestALockedOfficerFetchesAChatFileOnlyWithItsScopedCredential",
 	// A machine's key request's collect (token_request.go): the request lives
 	// in memory, keyed by the mirror token that filed it AND the requester's
 	// secret, which the walk never holds, so A's own call and the ghost's are
@@ -2543,6 +2758,12 @@ var sideEffectControlled = map[string]string{
 	// (TestAnAssetIsReadByWhoCanReadItsPageAndNoOneElse).
 	"POST /mirror/pages/{id}/assets":              "needs a listed session of the page's host: controlled in TestAMirroredSessionsImageAndVideoReachItsPageThroughItsHost",
 	"GET /pages/{id}/versions/{v}/assets/{asset}": "an asset id the walk cannot name: controlled in TestAnAssetIsReadByWhoCanReadItsPageAndNoOneElse",
+
+	// A video's stream (page_asset_stream.go).
+	"GET /pages/{id}/versions/{v}/assets/{asset}/stream": "an asset id the walk cannot name: controlled in TestAVideoStreamsThroughItsCapAndNothingElse",
+	"GET /s/{token}/assets/{asset}/stream":               "a share link: its token is the credential no walker holds; controlled in TestAVideoStreamsThroughItsCapAndNothingElse",
+	"GET /page-media/{cap}":                              "a stream cap: its HMAC is the credential no walker holds; controlled in TestAVideoStreamsThroughItsCapAndNothingElse",
+
 	// A session share link's revoke (session_share.go) names a link to a
 	// LISTED mirrored window, which the walk has none of: controlled in
 	// TestAnotherOwnersLinkCannotBeRevokedOrListed (404, and the link stays live).
@@ -2551,7 +2772,12 @@ var sideEffectControlled = map[string]string{
 	// listed window of the page it is pressed on: controlled in
 	// TestARepointIsRefusedUnlessTheLinkEndedAndIsTheOwners (another owner's
 	// link is 404, and B gets no row).
-	"POST /session-shares/{id}/repoint": "needs an ended link and a listed session: controlled in TestARepointIsRefusedUnlessTheLinkEndedAndIsTheOwners",
+	// Managed sessions name a LISTED window or a managed session the walk has
+	// none of: controlled in TestAnotherOwnersManagedSessionIsRefused.
+	"POST /managed-sessions/{id}/pause":  "needs a managed session: controlled in TestAnotherOwnersManagedSessionIsRefused",
+	"POST /managed-sessions/{id}/resume": "needs a managed session: controlled in TestAnotherOwnersManagedSessionIsRefused",
+	"POST /managed-sessions/{id}/off":    "needs a managed session: controlled in TestAnotherOwnersManagedSessionIsRefused",
+	"POST /session-shares/{id}/repoint":  "needs an ended link and a listed session: controlled in TestARepointIsRefusedUnlessTheLinkEndedAndIsTheOwners",
 	// A shared session's routes name a GRANT id (a link the caller redeemed),
 	// which the walk has none of: controlled in session_guest_pg_test.go
 	// (another person's grant, and a grant's other window, are 404).
@@ -2604,8 +2830,11 @@ var sideEffectControlled = map[string]string{
 	// own page, and an unknown, pending, denied or revoked token is that 404.
 	"GET /s/{token}":                "a share link: its token is the credential no walker holds; controlled in pages_pg_test.go",
 	"GET /s/{token}/content":        "a share link: its token is the credential no walker holds; controlled in pages_pg_test.go",
+	"GET /s/{token}/live":           "a share link: its token is the credential no walker holds; controlled in page_live_pg_test.go (TestALinksStreamCarriesOnlyItsOwnPage)",
+	"GET /s/{token}/card.png":       "a share link: its token is the credential no walker holds; controlled in page_link_card_pg_test.go",
+	"GET /s/{token}/card.jpg":       "a share link: its token is the credential no walker holds; controlled in page_preview_pg_test.go",
+	"GET /s/{token}/preview.mp4":    "a share link: its token is the credential no walker holds; controlled in page_preview_pg_test.go",
 	"POST /s/{token}/submit":        "a share link: its token is the credential no walker holds; controlled in pages_pg_test.go",
-	"POST /s/{token}/feedback":      "a share link: its token is the credential no walker holds; controlled in page_feedback_pg_test.go (TestFeedbackThroughARevokedLinkIsRefused)",
 	"POST /s/{token}/upload":        "a share link: its token is the credential no walker holds; controlled in pages_pg_test.go",
 	"GET /s/{token}/assets/{asset}": "a share link: its token is the credential no walker holds; controlled in page_assets_pg_test.go (TestAnAssetIsReadByWhoCanReadItsPageAndNoOneElse)",
 	// 🔴 A BEARER CAPABILITY, AS GET /s/{token}: a session's share link.
@@ -2640,7 +2869,11 @@ var sideEffectControlled = map[string]string{
 	"POST /mirror/view/proposal":            "needs A's succession; controlled in succession_pg_test.go (TestTheTapIsTheOnlyStart)",
 	"GET /mirror/view/proposal":             "needs A's proposal; read as the principal (row-level security plus the owner in the WHERE)",
 	"POST /agents/{id}/stop":                "as start",
+	"POST /agents/{id}/wake":                "wakes a sleeping agent only; another owner's is refused in TestTheWakeButton",
 	"DELETE /agents/{id}":                   "as start (Destroy)",
+
+	"POST /agents/waiting-starts/{id}/cancel": "needs a start that waits; another person's is refused in TestAWaitingStartIsTakenBack",
+
 	"POST /agents/sessions/{sid}/read":      "A's chat_sessions.read_at moved; the mutation leg shows B's did not",
 	"POST /agent/approvals":                 "B's agent is refused 503 (a member); the admin agent files (newIsoWorld's control)",
 	"/connect/{connector}/{host}/{path...}": "A's secret reached the upstream for A, never for B",
@@ -2664,7 +2897,24 @@ var sideEffectControlled = map[string]string{
 	// sets or bind A's entry.
 	"POST /api/plugins/{plugin}/content-sets": "controlled in TestTheContentRoutesAreOwnerScoped (content_sets_pg_test.go)",
 	"GET /api/content-sets":                   "controlled in TestTheContentRoutesAreOwnerScoped (content_sets_pg_test.go)",
+	// Post metrics: this world has none; B's token never sees A's reads
+	// while A's own list shows them.
+	"GET /api/post-metrics": "controlled in TestTheOwnersPostMetricsAreTheirsAlone (plugin_post_metrics_pg_test.go)",
 	"POST /api/content-entries/{id}/media":    "controlled in TestTheContentRoutesAreOwnerScoped (content_sets_pg_test.go)",
+	// Auto-approval policies: this world has none, so A's own answer is the
+	// ghost's. B's token proposing on A's plugin, and B's token or session
+	// disabling or enabling A's policy, are each the ghost's 404 while A's own
+	// list shows it: TestAPolicyIsItsOwnersAlone (content_policies_pg_test.go).
+	"POST /api/plugins/{plugin}/content-policies": "controlled in TestAPolicyIsItsOwnersAlone (content_policies_pg_test.go)",
+	"POST /api/content-policies/{id}/disable":     "controlled in TestAPolicyIsItsOwnersAlone (content_policies_pg_test.go)",
+	"POST /plugins/content-policies/{id}/disable": "controlled in TestAPolicyIsItsOwnersAlone (content_policies_pg_test.go)",
+	// The agent door: this world's agents are bound to no handed-off task, so
+	// A's agent is refused as a ghost is. Another owner's agent binding A's
+	// entry is the 404, and the authoring agent's own binding succeeds:
+	// TestOnlyTheAuthoringAgentBindsItsPinnedMedia; only the hand-off chain
+	// files a set: TestOnlyTheHandOffChainQualifies (content_policies_pg_test.go).
+	"POST /agent/content-sets/{plugin}":      "controlled in TestOnlyTheHandOffChainQualifies (content_policies_pg_test.go)",
+	"POST /agent/content-entries/{id}/media": "controlled in TestOnlyTheAuthoringAgentBindsItsPinnedMedia (content_policies_pg_test.go)",
 	// The set's own plugin reads its entry's media; another plugin's token is
 	// answered 404 (TestThePluginReadsItsOwnEntrysMediaOnly).
 	"GET /plugin/v1/content-entries/{id}/media/{n}":             "controlled in TestThePluginReadsItsOwnEntrysMediaOnly (content_sets_round1_pg_test.go)",
@@ -2694,7 +2944,7 @@ var sideEffectControlled = map[string]string{
 	"GET /plugin/v1/pair/{request_id}": "a poll secret no walker holds; controlled in plugin_pairing_pg_test.go",
 
 	// A row's Stop on the chief's slots card (chief_slots_card.go).
-	"POST /attention/chief-slots/{ask}/agents/{id}/stop": "needs A's slots card and A's chief's slots; controlled in chief_slots_card_pg_test.go " +
+	"POST /asks/chief-slots/{ask}/agents/{id}/stop": "needs A's slots card and A's chief's slots; controlled in chief_slots_card_pg_test.go " +
 		"(TestTheSlotsCardStopsOnlyWhatItLists: another owner's Stop on the owner's card is not found and stops nothing)",
 }
 
@@ -2705,7 +2955,7 @@ var controlMarkers = map[string]string{
 	"POST /agent/connectors/{name}/request": `"exists":true`,
 	// The tap on A's OPEN ask redirects to that ask's own page; a ghost's (and
 	// another owner's) to its place on the queue.
-	"GET /attention/open/{key}": `href="/attention/asks/`,
+	"GET /asks/open/{key}": `href="/asks/asks/`,
 	// A's officer's usage row (numbers only: no canary can ride it).
 	"GET /api/officers/defs/{officer}/usage": `"requests":4242421`,
 }
@@ -2744,7 +2994,7 @@ func (w *isoWorld) checkOutsider(t *testing.T, who string, results []isoResult) 
 // carries one (a redirect to A's agent page) is a leak even though the route
 // names an object.
 var idFreePaths = map[string]bool{
-	"GET /attention/open/{key}": true,
+	"GET /asks/open/{key}": true,
 }
 
 func is2xx(code int) bool { return code >= 200 && code < 300 }
@@ -2811,8 +3061,8 @@ func TestNoRouteLetsOneUserReachAnothersData(t *testing.T) {
 		t.Errorf("CONTROL: B's personal API token was admitted on only %d routes — the leg is not walking", tokAdmitted)
 	}
 	// The plugin-token leg too: B's plugin must have been ADMITTED on its own
-	// door (its message stored as B's, its three claims — the drafts', the
-	// task writes' and the read-backs' — answered "nothing for you", and GET /plugin/v1/self naming
+	// door (its message stored as B's, its four claims — the drafts', the
+	// task writes', the read-backs' and the post-metric reads' — answered "nothing for you", and GET /plugin/v1/self naming
 	// B's own plugin, and GET /plugin/v1/drafts/checks listing only B's own
 	// drafts awaiting a check), or its clean answers
 	// everywhere else are only the refusal of an unknown token. The result
@@ -2827,8 +3077,8 @@ func TestNoRouteLetsOneUserReachAnothersData(t *testing.T) {
 			}
 		}
 	}
-	if plugAdmitted != 6 {
-		t.Errorf("CONTROL: B's plugin token was admitted on %d routes; want exactly its own message, three claim routes, its drafts awaiting a check and its self", plugAdmitted)
+	if plugAdmitted != 7 {
+		t.Errorf("CONTROL: B's plugin token was admitted on %d routes; want exactly its own message, four claim routes, its drafts awaiting a check and its self", plugAdmitted)
 	}
 	// The device-credential leg: B's device must have been ADMITTED on its own
 	// tier (its config read, its stale-notification sweep, its own unpair)
@@ -2845,8 +3095,8 @@ func TestNoRouteLetsOneUserReachAnothersData(t *testing.T) {
 			}
 		}
 	}
-	if devAdmitted != 3 {
-		t.Errorf("CONTROL: B's device credential was admitted on %d routes; want exactly its config read, its sweep and its own unpair", devAdmitted)
+	if devAdmitted != 4 {
+		t.Errorf("CONTROL: B's device credential was admitted on %d routes; want exactly its config read, its summary, its sweep and its own unpair", devAdmitted)
 	}
 	if len(bResults) < 5*len(isolationClasses) {
 		t.Fatalf("the walk drove %d requests for %d routes", len(bResults), len(isolationClasses))
@@ -3073,8 +3323,16 @@ func TestNoRouteLetsOneUserReachAnothersData(t *testing.T) {
 // Waiting for the deliveries first means no delivery can register a fan-out
 // once the Wait starts: the walk drives its requests synchronously and runs no
 // attention sweep, so nothing starts a new delivery between the two waits.
+//
+// 🔴 THE SAME FOR THE DEFERRED RE-CHECKS (recheckLater): an ask or a connector
+// request the walk settles schedules its withdrawal's re-send one fan-out
+// (15 s) later, and that timer's goNotifyOrdered did pushInFlight.Add from
+// zero while this Wait ran (CI run 51974280032: withdrawSettled's re-check
+// against this Wait). The world captures them (w.rechecks) and they run HERE,
+// in this goroutine, before the Wait: their fan-outs are counted first.
 func (w *isoWorld) waitForPushes() {
 	w.srv.WaitForAttentionDeliveries()
+	w.rechecks.runAll()
 	w.srv.WaitForPushes()
 }
 

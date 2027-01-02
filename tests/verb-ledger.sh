@@ -58,7 +58,9 @@ fi
 # task/agent surface below. If a thirteenth is genuinely wanted, add it here,
 # add it to tree_test.go's `wiring` with the route it reaches, move
 # `wantVerbCount`, and say so in the commit.
-LEDGER="agent create
+LEDGER="agent content-set media
+agent content-set put
+agent create
 agent ls
 agent messages
 agent resolve
@@ -71,8 +73,13 @@ asks summary
 chief ask
 chief replace
 content-set media
+content-set policy disable
+content-set policy ls
+content-set policy put
 content-set put
 doctor
+errors export
+errors list
 fleet-report
 flow cancel
 flow enqueue
@@ -84,6 +91,11 @@ job pause
 job resume
 job run
 job runs
+lander ask
+lander hold
+lander review
+lander status
+lander stop
 nudge next
 officer create
 officer def delete
@@ -104,6 +116,7 @@ officer type get
 officer type ls
 officer type put
 officer usage
+page asset add
 page publish
 plugins deliver-to
 plugins retry
@@ -156,7 +169,17 @@ whoami"
 # for with its mirror token and the owner approves on their phone).
 # 66 -> 67: `fleet-report` (the chief's fleet_report report with no chief
 #   turn, GET /api/fleet-report, docs/cli.md).
-WANT_COUNT=67
+# 67 -> 72: `content-set policy put|ls|disable` (an owner's auto-approval
+#   policies; enabling one is the browser's alone) and `agent content-set
+#   put|media` (the agent door an officer's handed-off task files a set
+#   through), docs/plugins.md "Auto-approval policies".
+# 72 -> 74: `errors list` and `errors export` (reading this install's error
+#   log, an admin's, docs/errors.md).
+# 74 -> 75: `page asset add` (a file attached to one of your pages with your
+#   own personal token, POST /api/pages/{id}/assets, docs/pages.md "Assets").
+# 75 -> 80: `lander ask|status|hold|stop|review` (the merge queue,
+#   docs/lander.md; no verb starts it or lets a change through).
+WANT_COUNT=80
 
 # FORBIDDEN is the other half of the split: verbs that belong to the upstream
 # CLI this one was extracted from and must NEVER appear here.

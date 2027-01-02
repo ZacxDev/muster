@@ -14,6 +14,7 @@ import (
 	"github.com/ZacxDev/muster/internal/agents"
 	"github.com/ZacxDev/muster/internal/chiefusage"
 	"github.com/ZacxDev/muster/internal/fence"
+	"github.com/ZacxDev/muster/internal/focus"
 	"github.com/ZacxDev/muster/internal/ui"
 )
 
@@ -23,6 +24,7 @@ import (
 //	POST /agents/{id}/sessions/side              a new side chat
 //	POST /agents/{id}/sessions/{sid}/archive     archive a side chat
 //	POST /agents/{id}/sessions/{sid}/unarchive   unarchive it
+//	POST /agents/{id}/sessions/{sid}/rename      name a chat (name)
 //	POST /agents/{id}/sessions/fresh-primary     a fresh primary, with a handover
 //	POST /agents/{id}/sessions/primary-model     the primary's model, then a fresh
 //	                                             primary on it (chief_primary_model.go)
@@ -61,6 +63,7 @@ func (s *Server) registerChiefChatRoutes(mux Mux) {
 	mux.HandleFunc("POST /agents/{id}/sessions/{sid}/switch-back", s.requireSession(s.requireGatewayProvisioner(s.requireSameOrigin(s.handleChiefSwitchBack))))
 	mux.HandleFunc("POST /agents/{id}/sessions/{sid}/archive", s.requireOperatorWrite(s.handleChiefChatArchive))
 	mux.HandleFunc("POST /agents/{id}/sessions/{sid}/unarchive", s.requireOperatorWrite(s.handleChiefChatUnarchive))
+	mux.HandleFunc("POST /agents/{id}/sessions/{sid}/rename", s.requireOperatorWrite(s.handleChiefChatRename))
 	mux.HandleFunc("GET /ui/agents/{name}/chat-context", s.requireSession(s.handleChiefChatContext))
 	// An open chief chat says whether it is showing (chief_reply_push.go).
 	mux.HandleFunc("POST /ui/agents/{name}/chat-presence", s.requireSession(s.requireSameOrigin(s.handleChatPresence)))
@@ -119,10 +122,10 @@ func sideChatRuntime(a agents.Agent) string {
 // meets the refusal.
 //
 // runtime is the "+" menu's runtime: "" or claude-code for a Claude model (or
-// the chief's own), opencode for an OpenRouter one — which always names its
-// model, checked against the catalogue by the same runtimeSessionModel.
+// the chief's own), opencode for an OpenRouter one and codex for an OpenAI one —
+// which always name their model, checked by the same runtimeSessionModel.
 func (s *Server) sideChatModel(ctx context.Context, a agents.Agent, runtime, model string) (string, error) {
-	if runtime == agents.SessionRuntimeOpencode {
+	if !agents.OnClaude(runtime) {
 		return s.runtimeSessionModel(ctx, a, runtime, model)
 	}
 	if runtime != "" && runtime != agents.SessionRuntimeClaudeCode {
@@ -143,12 +146,16 @@ func (s *Server) sideChatModel(ctx context.Context, a agents.Agent, runtime, mod
 // ⚠ THE NEWEST SIDE CHAT IS REUSED WHILE IT IS EMPTY, as POST
 // /agents/{id}/sessions reuses an empty latest one: a double tap opens one chat.
 // Only on the same runtime AND model: both are fixed for a chat's life, so an
-// empty chat on another model is not what was picked.
+// empty chat on another model is not what was picked. And only while it was
+// never NAMED (no title): a chat the operator renamed (the sessions list's
+// Rename), or one muster named (the Fleet chat), is theirs to come back to,
+// not a blank to hand out again.
 func (s *Server) openSideChatOn(ctx context.Context, a agents.Agent, runtime, model string) (agents.ChatSession, error) {
 	if cs, ok := s.chiefChatStore(); ok {
 		if list, err := cs.ListChats(ctx, a.ID); err == nil {
 			sw := agents.SwitcherOrder(list)
-			if len(sw.Side) > 0 && sw.Side[0].Runtime == runtime && sw.Side[0].Model == model {
+			if len(sw.Side) > 0 && sw.Side[0].Runtime == runtime && sw.Side[0].Model == model &&
+				strings.TrimSpace(sw.Side[0].Title) == "" {
 				if msgs, err := s.ext.Agents.ListRecentChatMessages(ctx, sw.Side[0].ID, 1); err == nil && len(msgs) == 0 {
 					return sw.Side[0].ChatSession, nil
 				}
@@ -181,7 +188,7 @@ func (s *Server) handleChiefSideChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	open := sideChatRuntime(a)
-	if runtime == agents.SessionRuntimeOpencode {
+	if !agents.OnClaude(runtime) {
 		open = runtime
 	}
 	// The primary is elected first, so the new chat can never be taken for it.
@@ -268,6 +275,69 @@ func (s *Server) setChatArchived(w http.ResponseWriter, r *http.Request, archive
 		// operator stays on theirs (stayOnCurrent).
 		s.answerSessionOpened(ctx, w, r, a, s.stayOnCurrent(ctx, r, a, sid, sess))
 	}
+}
+
+// errChatNameBad is the rename route's refusal of a name: the rule of every
+// session name (focus.CleanName), so a chat cannot be named what a session
+// could not.
+const errChatNameBad = "a chat's name is 1 to 60 characters of plain text"
+
+// handleChiefChatRename handles POST /agents/{id}/sessions/{sid}/rename: chat
+// sid of the caller's chief is named name (the sessions dropdown's Rename),
+// answered with the chat the operator is on (stayOnCurrent), so renaming
+// another chat never moves them.
+//
+// 🔴 A CHAT'S NAME IS ITS TITLE (chat_sessions.title), WRITTEN BY THE ONE
+// WRITER THE FLEET CHAT USES (sessionTitleSetter, agents.PGStore.SetSessionTitle).
+// A session's page's Rename… and the chief's session_rename name a MIRRORED
+// session or an AGENT (session_rename.go: focus manual names, display_name),
+// never one of the chief's chats, so neither is a door to this. The name is
+// checked by the same rule as theirs (focus.CleanName: one line, 1 to 60
+// characters); owner isolation is the chats' (chiefFor, then the session read
+// under the caller's principal and checked to be this chief's: another owner's
+// chat is a 404); a team's member is refused by teamAgentRoutes.
+func (s *Server) handleChiefChatRename(w http.ResponseWriter, r *http.Request) {
+	a, ok := s.chiefFor(w, r)
+	if !ok {
+		return
+	}
+	sid, err := strconv.ParseInt(r.PathValue("sid"), 10, 64)
+	if err != nil {
+		http.Error(w, "bad session id", http.StatusBadRequest)
+		return
+	}
+	ctx := r.Context()
+	sess, err := s.ext.Agents.GetSession(ctx, sid)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows) || (err == nil && sess.AgentID != a.ID):
+		http.NotFound(w, r)
+		return
+	case err != nil:
+		s.logger.Printf("chief chats: rename %d of %d: %v", sid, a.ID, err)
+		http.Error(w, "could not read the chat", http.StatusInternalServerError)
+		return
+	}
+	name, err := focus.CleanName(r.FormValue("name"))
+	if err != nil {
+		http.Error(w, errChatNameBad, http.StatusBadRequest)
+		return
+	}
+	ts, ok := s.ext.Agents.(sessionTitleSetter)
+	if !ok {
+		http.Error(w, "this deployment's store cannot name chats", http.StatusNotImplemented)
+		return
+	}
+	if err := ts.SetSessionTitle(ctx, sess.ID, name); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			http.NotFound(w, r)
+			return
+		}
+		s.logger.Printf("chief chats: rename %d of %d: %v", sid, a.ID, err)
+		http.Error(w, "could not rename the chat", http.StatusInternalServerError)
+		return
+	}
+	sess.Title = name
+	s.answerSessionOpened(ctx, w, r, a, s.stayOnCurrent(ctx, r, a, sid, sess))
 }
 
 // stayOnCurrent is the chat an action on chat touched leaves the operator on:
@@ -709,6 +779,11 @@ func (s *Server) chiefChatBarFor(ctx context.Context, a agents.Agent, sess agent
 		b.NewChatModels = agents.ClaudeCodeModels
 	}
 	b.OpenRouter = slices.Contains(rts, agents.SessionRuntimeOpencode)
+	b.Codex = slices.Contains(rts, agents.SessionRuntimeCodex)
+	if len(b.NewChatModels) > 0 || b.OpenRouter || b.Codex {
+		// The "+ New chat" menu names the chief's own model (no bare "Default").
+		b.DefaultModel = s.chiefDefaultModel(a)
+	}
 	// "Continue in a new session"'s runtimes: the same gate, labelled.
 	b.Runtimes = s.pickerRuntimes(ctx, a)
 	// 🔴 THE MESSAGE SEARCH ONLY ON THE VIEWER'S OWN CHIEF: its route
@@ -723,6 +798,30 @@ func (s *Server) chiefChatBarFor(ctx context.Context, a agents.Agent, sess agent
 	// (chief_limit.go).
 	s.limitBarFor(ctx, a, sess, b)
 	return b
+}
+
+// chiefDefaultModel is the model chief a's own chats — those opened on no
+// model of their own — run on, as the deployment's configuration ALREADY IN
+// MEMORY names it, for the "+ New chat" menu to name: a gateway chief's
+// configured model (its row, in hand), or the model the chief LLM pins every
+// request of the admin's claude-code chief to (MUSTER_CHIEF_LLM_MODEL,
+// EnableChiefLLM). "" when configuration does not name it — a claude-code chief
+// on its Claude account runs the account's default, which only the CLI knows.
+//
+// 🔴 NO STORE READ: it is asked on every draw of the chief's chat bar, so it
+// reads nothing but a and the server's own settings (an audit decision; it
+// read up to four usage rows per draw).
+func (s *Server) chiefDefaultModel(a agents.Agent) string {
+	if agents.ResolveKind(a.Kind) != agents.KindClaudeCode {
+		return a.Model
+	}
+	// 🔴 NOT WITH A CLAUDE TOKEN: Compose turns the proxy on whatever the
+	// credential, and a chief with MUSTER_CHIEF_CLAUDE_TOKEN runs on its Claude
+	// subscription's default, never on the proxy's model.
+	if s.chiefLLM != nil && !s.chiefLLM.claudeToken && ChiefLLMOwner(a.OwnerID) {
+		return s.chiefLLM.model
+	}
+	return ""
 }
 
 // chiefContextReader is the telemetry store's context read (chiefusage.PGStore).

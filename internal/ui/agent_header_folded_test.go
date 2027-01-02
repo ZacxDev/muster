@@ -14,8 +14,8 @@ func chiefPageView(chief bool) AgentDetailView {
 	return AgentDetailView{
 		ID: 7, Name: "chief-cc", DisplayName: "chief", Kind: agents.KindClaudeCode, CCAccount: "beta-acct",
 		LastFailover: "from alpha-acct · rate_limited · resets Nov 6 22:00 UTC", WorkerPool: "pool-gpu",
-		Status: agents.StatusRunning, ActiveSessionID: 3, AsksSrc: "/attention/asker?from=agent%3Achief-cc",
-		Asks: AskerAsksBadgeHTML(3, "/attention?from=agent%3Achief-cc", true),
+		Status: agents.StatusRunning, ActiveSessionID: 3, AsksSrc: "/asks/asker?from=agent%3Achief-cc",
+		Asks: AskerAsksBadgeHTML(3, "/asks?from=agent%3Achief-cc", true),
 		Card: AgentCardView{ID: 7, Name: "chief-cc", Status: agents.StatusRunning, Kind: agents.KindClaudeCode, IsChief: chief},
 	}
 }
@@ -148,7 +148,7 @@ func foldedPageCase(t *testing.T, chief bool) {
 	}
 	// The asks are the header's badge alone: one link, in the header, to the
 	// Asks page filtered to this agent's asks — and no asks block anywhere.
-	badgeInHeader(t, doc, header, "/attention?from=agent%3Achief-cc", "3")
+	badgeInHeader(t, doc, header, "/asks?from=agent%3Achief-cc", "3")
 	// Delete follows the chief guard, not the fold (the positive control that
 	// the two cases really are the chief and not).
 	if got := len(ccWithAttr(menu, "data-agent-action", "delete")); got != map[bool]int{true: 0, false: 1}[chief] {
@@ -175,7 +175,7 @@ func TestAGatewayAgentKeepsItsHeader(t *testing.T) {
 		if n := len(ccWithAttr(menu, "data-cc-account", "")) + len(ccWithAttr(menu, "id", "view-terminal")); n != 0 {
 			t.Errorf("chief %v: a gateway agent's menu holds claude-code items", chief)
 		}
-		badgeInHeader(t, doc, ccFirst(t, doc, "data-agent-title", "").Parent.Parent, "/attention?from=agent%3Achief-cc", "3")
+		badgeInHeader(t, doc, ccFirst(t, doc, "data-agent-title", "").Parent.Parent, "/asks?from=agent%3Achief-cc", "3")
 	}
 }
 

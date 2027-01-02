@@ -3,7 +3,6 @@ package mirrorhost
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -11,9 +10,9 @@ import (
 	"github.com/ZacxDev/muster/internal/askattach"
 )
 
-// A PAGE'S IMAGE OR VIDEO IS ON THIS HOST (internal/pages asset.go;
-// docs/pages.md "Images and video"). page_asset_upload names a file by path,
-// and muster-server cannot read this host's disk — nor should a 15 MiB video
+// A PAGE'S ASSET IS ON THIS HOST (internal/pages asset.go;
+// docs/pages.md "Assets"). page_asset_upload names a file by path,
+// and muster-server cannot read this host's disk — nor should a 200 MiB video
 // travel inside an MCP body. So the proxy takes the path out of the call
 // before it is forwarded, exactly as it does an ask's attachments
 // (mcpproxy_attach.go): resolved against the CALLING session's working
@@ -32,8 +31,8 @@ const pageAssetUploadTimeout = 5 * time.Minute
 
 // uploadPageAsset is body with page_asset_upload's file sent and its path
 // replaced by asset_id, or the refusal; body unchanged for any other call, or
-// one naming no path. sid is the calling Claude session.
-func (p *MCPProxy) uploadPageAsset(r *http.Request, body []byte, sid string, openCode bool) ([]byte, string) {
+// one naming no path. c is its bound caller.
+func (p *MCPProxy) uploadPageAsset(r *http.Request, body []byte, c mcpCaller) ([]byte, string) {
 	call, ok := parseCall(body)
 	if !ok || call.name != askattach.PageAssetTool {
 		return body, ""
@@ -56,22 +55,11 @@ func (p *MCPProxy) uploadPageAsset(r *http.Request, body []byte, sid string, ope
 			return nil, "content_type must be a string"
 		}
 	}
-	if openCode {
-		return nil, "page assets from an opencode session are not supported (only a Claude Code session's files are sent)"
+	root, why := p.callerRoot(r, c)
+	if why != "" {
+		return nil, why
 	}
-	c, _, err := p.callerClaude(r.Context(), r)
-	if err != nil {
-		return nil, err.Error()
-	}
-	if sid != "" && c.Gen != sid {
-		return nil, "the calling session changed while the call was bound; call again"
-	}
-	root, ok := p.cwdOf(c.PID)
-	if !ok || root == "" {
-		return nil, fmt.Sprintf("cannot read the working directory of this session's Claude Code process (%d), so the file cannot be found", c.PID)
-	}
-	t := askattach.Target{Base: strings.TrimRight(p.URL, "/"), Path: askattach.PageAssetMirrorPath(pageID),
-		Header: http.Header{"Authorization": {"Bearer " + p.Token}, MCPSessionHeader: {c.Gen}}}
+	t := askattach.Target{Base: strings.TrimRight(p.URL, "/"), Path: askattach.PageAssetMirrorPath(pageID), Header: askUploads{caller: c}.header(p.Token)}
 	ctx, cancel := context.WithTimeout(r.Context(), pageAssetUploadTimeout)
 	defer cancel()
 	rec, err := askattach.UploadPageAsset(ctx, p.Client, t, root, path, declared)
