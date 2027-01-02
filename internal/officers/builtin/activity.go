@@ -60,7 +60,8 @@ type ActivityItem struct {
 // The report is the officer's account of how the item ENDED; once it ends
 // otherwise (or is open again) that account is stale, and the row falls back
 // to its schedule's or kind's words under its new outcome. Only Complete
-// writes a report.
+// writes a report. An item that expired held back keeps its report
+// (ExpireHeldBack): nothing came of it, so the account still stands.
 const clearItemReport = `headline = NULL, report_checked = NULL, report_did = NULL, report_proposes = NULL, report_needs_you = NULL`
 
 // The outcome filters of ActivityItemsWhere: which item events a page of an
