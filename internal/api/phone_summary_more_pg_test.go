@@ -610,7 +610,8 @@ func TestThePartsCostTheSameQueriesHoweverMany(t *testing.T) {
 }
 
 // TestEveryWriterOfAPageOrARouteTellsThePhones: a function that calls one of the
-// stores' writes that change a part calls its phone…Changed too.
+// stores' writes that change a part calls its phone…Changed too. ⚠ It looks at
+// whole functions: one that writes twice and tells once passes.
 func TestEveryWriterOfAPageOrARouteTellsThePhones(t *testing.T) {
 	writes := map[string]string{}
 	for _, w := range []string{"Create", "AddVersion", "AddVersionAsOwner", "PublishOfficerPage", "SetCurrent", "Delete", "AddResponse", "AddOwnerResponse", "AddAsset"} {
