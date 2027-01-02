@@ -63,8 +63,9 @@ func (s *Server) returnLapsedStarts(ctx context.Context) {
 		s.logger.Printf("task cards: the start cards that lapsed: %v", err)
 		return
 	}
+	s.dropStartReturnWaits(lapsed)
 	for _, c := range lapsed {
-		if at, waits := s.startReturnNext.Load(c.TaskID); waits && s.now().Before(at.(time.Time)) {
+		if _, waits := s.startReturnNext.Load(c.TaskID); waits {
 			continue
 		}
 		octx := s.attentionPrincipal(ctx, c.Owner)
@@ -77,9 +78,24 @@ func (s *Server) returnLapsedStarts(ctx context.Context) {
 			s.logger.Printf("task cards: task %d, whose start card %d lapsed: %v (tried again in %s)", c.TaskID, c.AskID, err, startReturnRetry)
 			continue
 		}
-		s.startReturnNext.Delete(c.TaskID)
 		s.logger.Printf("task cards: task %d is in front of its owner again: its start card %d lapsed", c.TaskID, c.AskID)
 	}
+}
+
+// dropStartReturnWaits forgets the waits that are over, and those of tasks that no longer
+// come back (not in lapsed), so none is kept for ever.
+func (s *Server) dropStartReturnWaits(lapsed []plugins.LapsedTaskCard) {
+	listed := map[int64]bool{}
+	for _, c := range lapsed {
+		listed[c.TaskID] = true
+	}
+	now := s.now()
+	s.startReturnNext.Range(func(task, at any) bool {
+		if !listed[task.(int64)] || !now.Before(at.(time.Time)) {
+			s.startReturnNext.Delete(task)
+		}
+		return true
+	})
 }
 
 func (s *Server) returnLapsedStart(ctx context.Context, c plugins.LapsedTaskCard, chiefID int64) error {
@@ -89,11 +105,15 @@ func (s *Server) returnLapsedStart(ctx context.Context, c plugins.LapsedTaskCard
 	if err != nil {
 		return err
 	}
-	if !isChief || s.chiefOffFor(ctx, c.Owner) {
+	if off := s.chiefOffFor(ctx, c.Owner); off || !isChief {
+		what := "Your chief asked to start an agent on this, and that request expired."
+		if !isChief {
+			what = "The chief you had then asked to start an agent on this, and that request expired."
+		}
 		n, err := s.ext.Notes.Get(ctx, c.TaskID)
 		if err == nil {
 			_, err = s.raiseOwnerStartCardAs(ctx, n, plugins.OwnerStartCard{Source: "lapsed-start"}, true,
-				ownerStartAddendum("Your chief asked to start an agent on this, and that request expired."))
+				ownerStartAddendumOf(what, off))
 		}
 		return err
 	}

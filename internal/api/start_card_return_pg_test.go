@@ -12,7 +12,9 @@ import (
 
 	"github.com/ZacxDev/muster/internal/attention"
 	"github.com/ZacxDev/muster/internal/authz"
+	"github.com/ZacxDev/muster/internal/notes"
 	"github.com/ZacxDev/muster/internal/plugins"
+	"github.com/ZacxDev/muster/internal/stepup"
 )
 
 // A start card that lapses gives its task back to its owner (start_card_return.go).
@@ -205,6 +207,9 @@ func TestWithTheChiefOffALapsedStartCardIsMustersOwn(t *testing.T) {
 	if len(asks) != 1 || !asks[0].Asker.System || !asks[0].StaysOpen() || pushed() != before {
 		t.Fatalf("%d notifications and the cards %+v", pushed()-before, asks)
 	}
+	if want := "Your chief asked to start an agent on this, and that request expired. Your chief is off, so nothing will route it: Start agent "; !strings.Contains(asks[0].Question, want) {
+		t.Errorf("the card reads %q, want %q", asks[0].Question, want)
+	}
 }
 
 // TestNobodyIsToldATaskComesBackThatDoesNot: whatever keeps the task from coming back, the
@@ -287,10 +292,10 @@ func TestNobodyIsToldATaskComesBackThatDoesNot(t *testing.T) {
 				if asks := f.asksAbout(t, id); (len(asks) == 1) != c.comes || len(asks) > 1 {
 					t.Errorf("the task's cards: %+v, want one: %v", asks, c.comes)
 				}
-				notes := f.lapseNotes(t, card.ID)
-				if len(notes) != 1 || strings.Contains(notes[0], "muster puts its task in front of your owner again; do not ask about it yourself.") != c.comes ||
-					strings.Contains(notes[0], "If your owner still wants it, ask them again, with a new request_key.") == c.comes {
-					t.Errorf("the chief is told %q, want that it comes back: %v", notes, c.comes)
+				said := f.lapseNotes(t, card.ID)
+				if len(said) != 1 || strings.Contains(said[0], "muster puts its task in front of your owner again; do not ask about it yourself.") != c.comes ||
+					strings.Contains(said[0], "If your owner still wants it, ask them again, with a new request_key.") == c.comes {
+					t.Errorf("the chief is told %q, want that it comes back: %v", said, c.comes)
 				}
 			})
 		}
@@ -309,8 +314,42 @@ func TestATaskComesBackWhenItsChiefIsNoLongerTheChief(t *testing.T) {
 	f.ageHold(t, "was-1", "24 hours 1 minute")
 	f.sweepOnce()
 	f.sweepOnce()
-	if asks := f.asksAbout(t, id); len(asks) != 1 || !asks[0].Asker.System || !asks[0].StaysOpen() {
-		t.Fatalf("the task's cards: %+v, want muster's own", asks)
+	// The chief is on: no card of muster's may say it is off, the one that takes this
+	// card's place when the task changes included.
+	reads := func(want string) attention.Ask {
+		t.Helper()
+		asks := f.asksAbout(t, id)
+		if len(asks) != 1 || !asks[0].Asker.System || !asks[0].StaysOpen() {
+			t.Fatalf("the task's cards: %+v, want muster's own", asks)
+		}
+		if q := asks[0].Question; !strings.Contains(q, want) || strings.Contains(q, "chief is off") {
+			t.Errorf("the card reads %q, want %q", q, want)
+		}
+		return asks[0]
+	}
+	card := reads("The chief you had then asked to start an agent on this, and that request expired. Your chief is not handling this one: Start agent ")
+	body := "It is broken in another way."
+	if _, err := f.notes.UpdateNote(f.asOwner, id, notes.NoteUpdate{Body: &body}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.srv.answerAsk(stepup.WithAuthTime(f.owners(), time.Now()), card.ID, ownerStartAgentOption); err == nil {
+		t.Fatal("CONTROL: a card about the task as it was started it")
+	}
+	if c := reads("This task changed since you were first asked. Your chief is not handling this one: Start agent "); c.ID == card.ID {
+		t.Error("CONTROL: the card was not replaced")
+	}
+}
+
+// TestACardWithNoStartSaysWhetherTheChiefIsOff: for an owner who may not start an agent.
+func TestACardWithNoStartSaysWhetherTheChiefIsOff(t *testing.T) {
+	const rest = "it stays on your board, where one of your own sessions can pick it up. Dismiss closes this card."
+	for off, want := range map[bool]string{
+		true:  "Why. Your chief is off, so nothing will route it: " + rest,
+		false: "Why. Your chief is not handling this one: " + rest,
+	} {
+		if got := ownerNoStartAddendum(ownerStartAddendumOf("Why.", off)); got != want {
+			t.Errorf("chief off %v: %q, want %q", off, got, want)
+		}
 	}
 }
 
@@ -348,10 +387,34 @@ func TestATaskThatCannotComeBackIsTriedAgainLater(t *testing.T) {
 			t.Errorf("%q is logged %d times in three sweeps, want once:\n%s", line, n, logs.String())
 		}
 	}
+	waiting := func() (n int) {
+		f.srv.startReturnNext.Range(func(any, any) bool { n++; return true })
+		return n
+	}
+	if n := waiting(); n != 1 {
+		t.Fatalf("CONTROL: %d tasks wait for another try, want this one", n)
+	}
+	// Finished meanwhile, the task is not listed any more, and nothing is kept of it.
+	status := func(to string) {
+		t.Helper()
+		if _, err := f.pool.Exec(f.asOwner, `UPDATE notes SET status = $2 WHERE id = $1`, id, to); err != nil {
+			t.Fatal(err)
+		}
+	}
+	status(notes.StatusComplete)
+	f.sweepOnce()
+	if n := waiting(); n != 0 {
+		t.Errorf("%d tasks are kept after the only one was finished", n)
+	}
+	status(notes.StatusOpen)
+	f.sweepOnce()
+	if n := waiting(); n != 1 {
+		t.Fatalf("CONTROL: open again, %d tasks wait, want this one", n)
+	}
 	store.down = false
 	later.Store(int64(11 * time.Minute))
 	f.sweepOnce()
-	if asks := f.asksAbout(t, id); len(asks) != 1 {
-		t.Fatalf("the task's cards: %+v", asks)
+	if asks := f.asksAbout(t, id); len(asks) != 1 || waiting() != 0 {
+		t.Fatalf("%d still wait, and the task's cards: %+v", waiting(), asks)
 	}
 }
