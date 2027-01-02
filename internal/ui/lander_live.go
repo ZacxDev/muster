@@ -156,11 +156,12 @@ func LanderLiveScript(page, src, event, mark string) string {
 
   function soon(when, b, at) { return at - (when.get(b) || 0) < SETTLE; }
   function button(e) { var b = e.target.closest && e.target.closest('button'); return b && list.contains(b) ? b : null; }
-  // The click follows the finger's going up: held until it was sent.
+  // The click follows the finger's or the key's going up: held, and the key
+  // remembered, until it was sent. Many keys send none.
   function press() { down = true; clearTimeout(lift); lift = 0; }
   function up() {
     if (lift) return;
-    lift = pageLater(function () { lift = 0; down = finger = false; release(); }, 50);
+    lift = pageLater(function () { lift = 0; down = finger = false; key = null; release(); }, 50);
   }
   pageOn(document, 'pointerdown', function (e) {
     var b = button(e), now = Date.now();

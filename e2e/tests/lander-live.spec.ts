@@ -269,6 +269,30 @@ test('a key pressed as what its button sends changes is not taken; any other is'
   expect(after[0]).toContain('%2C99999');
 });
 
+test('a key that pressed nothing is not held against a later press without one', async ({ page }) => {
+  await hold(2);
+  let pairs: [RegExp, string][] = [];
+  const told = await rewritten(page, () => pairs);
+  await open(page);
+  const go = row(page, 2).getByRole('button', { name: 'Let this version go on' });
+  pairs = [[/name="records" value="(\d+)"/, 'name="records" value="$1,99999"']];
+  // A key that presses no button, at the moment what it sends changes.
+  await go.focus();
+  await page.evaluate(() => {
+    (window as any).drawn = new Promise<void>((done) => new MutationObserver((_, o) => {
+      o.disconnect();
+      for (const t of ['keydown', 'keyup']) document.activeElement!.dispatchEvent(new KeyboardEvent(t, { key: 'Shift', bubbles: true }));
+      done();
+    }).observe(document.getElementById('lander-live')!, { childList: true, subtree: true, attributes: true }));
+  });
+  await told();
+  await page.evaluate(() => (window as any).drawn);
+  await page.waitForTimeout(600);
+  // As a screen reader presses: a click with no key and no finger.
+  await go.evaluate((b) => (b as HTMLElement).click());
+  expect(await page.evaluate(() => (window as any).sent)).toHaveLength(1);
+});
+
 const needs = (page: Page) => page.getByTestId('lander-needs').locator('li');
 const yes = 'Yes, it may change the checks';
 
