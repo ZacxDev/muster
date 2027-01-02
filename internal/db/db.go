@@ -2,10 +2,13 @@ package db
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -72,6 +75,38 @@ func poolConfig(dsn string) (*pgxpool.Config, error) {
 	return cfg, nil
 }
 
+// dsnSetsJIT is whether the DSN chose jit itself, as jit=… or inside options=-c jit=….
+func dsnSetsJIT(params map[string]string) bool {
+	_, set := params["jit"]
+	return set || strings.Contains(params["options"], "jit=")
+}
+
+// turnJITOff is the pool's AfterConnect hook: once per new connection, for its life
+// (prepareConn and afterRelease set only the role and the scope).
+//
+// Postgres compiles (JIT) a plan it estimates as costly, and for some of muster's
+// queries compiling took seconds where running takes milliseconds. Compiling pays for
+// itself on long scans, and muster's queries are meant to be short.
+//
+// 🔴 NOT A STARTUP PARAMETER, as statement_timeout is: a connection pooler refuses a
+// connection over one it was not told of, so adding one breaks installs that work.
+//
+// 🔴 ON THE PgConn, which has no query tracer: a pool connects under the context of
+// whoever asked for a connection, so a traced statement here would be counted, and
+// traced, as the caller's own.
+//
+// A server that refuses the SET (Postgres before 11 has no jit) is used as it is: this
+// makes queries faster, and is nothing muster depends on. A connection that broke is an
+// error.
+func turnJITOff(ctx context.Context, conn *pgx.Conn) error {
+	_, err := conn.PgConn().Exec(ctx, `SET jit = off`).ReadAll()
+	var refused *pgconn.PgError
+	if errors.As(err, &refused) && !conn.IsClosed() {
+		return nil
+	}
+	return err
+}
+
 // Connect opens a pool against dsn with muster's connection settings applied,
 // and verifies it can actually reach the server before returning.
 func Connect(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
@@ -88,6 +123,9 @@ func Connect(ctx context.Context, dsn string) (*pgxpool.Pool, error) {
 	}
 	if _, set := cfg.ConnConfig.RuntimeParams["application_name"]; !set {
 		cfg.ConnConfig.RuntimeParams["application_name"] = "muster"
+	}
+	if !dsnSetsJIT(cfg.ConnConfig.RuntimeParams) {
+		cfg.AfterConnect = turnJITOff
 	}
 	// Row-level security: every acquire acts as AppRole with the context's
 	// principal; every release clears it. See scope.go.
