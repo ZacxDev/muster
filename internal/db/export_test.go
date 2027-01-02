@@ -1,6 +1,12 @@
 package db
 
-import "context"
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+)
 
 // AsMigratorForTest exposes the migration runner's context to this package's
 // external tests (package db_test). The migration and schema tests operate as
@@ -44,3 +50,19 @@ func EmbeddedMigrationsForTest() ([]EmbeddedMigrationForTest, error) {
 // AsksMigrationVersionForTest is the version RLSOn re-applies for asks, so the
 // migration test can check it names the file (renumbered together at merge).
 const AsksMigrationVersionForTest = asksMigrationVersion
+
+// ShortenPoolerProbeForTest sets the pooler check's budget for one test.
+func ShortenPoolerProbeForTest(t *testing.T, d time.Duration) {
+	old := poolerProbeBudget
+	poolerProbeBudget = d
+	t.Cleanup(func() { poolerProbeBudget = old })
+}
+
+// ConnectedDirectlyForTest is connectedDirectly on one of pool's connections.
+func ConnectedDirectlyForTest(ctx context.Context, pool *pgxpool.Pool) (direct bool, err error) {
+	err = pool.AcquireFunc(ctx, func(c *pgxpool.Conn) (err error) {
+		direct, err = connectedDirectly(ctx, c.Conn().PgConn())
+		return err
+	})
+	return direct, err
+}

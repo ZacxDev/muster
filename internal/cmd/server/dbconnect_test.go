@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"io/fs"
 	"log"
@@ -19,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgproto3"
 
 	"github.com/ZacxDev/muster/internal/api"
+	"github.com/ZacxDev/muster/internal/db"
 	"github.com/ZacxDev/muster/internal/dbtest"
 )
 
@@ -331,5 +333,27 @@ func TestBootWithoutAFallbackRetriesARefusedLoginInTheWindow(t *testing.T) {
 	defer app.Close()
 	if refusals.Load() < 2 || !strings.Contains(buf.String(), "SQLSTATE 28P01") || !strings.Contains(buf.String(), "db: connected with DATABASE_URL\n") {
 		t.Fatalf("want refused attempts retried and then DATABASE_URL connected (%d refusals); log:\n%s", refusals.Load(), buf.String())
+	}
+}
+
+// TestConnectDBRefusesAPoolerThatLosesSessionSettingsAtOnce: the refusal is
+// not retried for the whole window, and its sentence reaches the boot log.
+func TestConnectDBRefusesAPoolerThatLosesSessionSettingsAtOnce(t *testing.T) {
+	dsn := (&dbtest.Pooler{Size: 20}).Start(t, dbtest.DSN(t))
+	var logs bytes.Buffer
+	pool, err := connectDB(dbtest.AsOperator(context.Background()), dsn, log.New(&logs, "", 0), false)
+	if err == nil {
+		pool.Close()
+	}
+	if !errors.Is(err, db.ErrSessionSettingsLost) {
+		t.Fatalf("connectDB = %v, want ErrSessionSettingsLost", err)
+	}
+	if logs.Len() != 0 {
+		t.Errorf("connectDB retried: %s", logs.String())
+	}
+	if want := "DATABASE_URL goes through a connection pooler that does not keep session settings between " +
+		"statements (transaction or statement pooling), which muster needs: switch the pooler to session " +
+		"pooling, or point DATABASE_URL directly at Postgres"; err.Error() != want {
+		t.Errorf("the refusal reads %q, want %q", err, want)
 	}
 }
