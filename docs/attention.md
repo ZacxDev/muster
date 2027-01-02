@@ -527,6 +527,13 @@ In the last two cases muster closes the card itself, within a minute, and Histor
   with no notification, when its task is still open and has nobody on it. Work assigned
   within a month is likely still wanted; anything older is still on the board. A task
   whose card you ever dismissed, or answered since, does not come back.
+- **A request to start an agent.** When your chief asks you to approve starting an agent
+  on the task, that request still [ends after 24 hours](chief.md#approving-a-start-by-tap), and
+  on purpose: the task may have changed since, and an old approval would start something
+  you did not mean. If you have not answered by then, nothing is started and the task
+  comes back as the card described here, with no second notification. If you said no or
+  dismissed the request, it does not come back. Starting an agent from the new card asks
+  for the same recent sign-in as any other start.
 - **An agent waiting on the card** with `attention_wait` is told that it has no deadline,
   to stop waiting, and that the answer will reach it as a new message.
 

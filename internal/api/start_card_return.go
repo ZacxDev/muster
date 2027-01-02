@@ -1,0 +1,78 @@
+package api
+
+import (
+	"context"
+
+	"github.com/ZacxDev/muster/internal/notes"
+	"github.com/ZacxDev/muster/internal/plugins"
+)
+
+// ---------------------------------------------------------------------------
+// A START CARD LAPSES; ITS TASK DOES NOT (docs/attention.md "A task's card stays").
+//
+// A card asking to approve starting an agent lives a day (hold_lapse.go) and must: an
+// old approval could start an agent on a task that has changed. When one about an
+// assigned task lapses unanswered, and the task is left with nothing, muster puts the
+// task in front of its owner on the ordinary card that stays (task_cards.go), WITHOUT A
+// NOTIFICATION: the start card sent the one there is. A start picked there is asked for
+// afresh, with the same sign-in as any other.
+// ---------------------------------------------------------------------------
+
+// startLapsedNote is that card's note.
+const startLapsedNote = "your chief asked to start an agent on this, and that request expired after a day. Nothing was started."
+
+// startTaskReturns reports whether task taskID, whose start card raised by agent chiefID
+// just lapsed, will come back: an assigned task with nobody on it and no card of its own
+// open. ctx acts as the owner.
+func (s *Server) startTaskReturns(ctx context.Context, taskID, chiefID int64) bool {
+	if taskID <= 0 || s.ext.Notes == nil || s.ext.Agents == nil || !taskRoutingOn(s.ext) {
+		return false
+	}
+	n, err := s.ext.Notes.Get(ctx, taskID)
+	return err == nil && n.Status != notes.StatusComplete && s.taskCardStays(ctx, n, chiefID)
+}
+
+// returnLapsedStarts puts every task plugins.LapsedTaskStarts names in front of its
+// owner: as its chief, or, with the chief off, as muster's own start card.
+func (s *Server) returnLapsedStarts(ctx context.Context) {
+	st, ok := s.ext.Plugins.(taskCardStore)
+	if !ok || s.ext.Attention == nil || s.ext.Notes == nil || s.ext.Agents == nil || !taskRoutingOn(s.ext) {
+		return
+	}
+	lapsed, err := st.LapsedTaskStarts(ctx, lapsedTaskCardBatch)
+	if err != nil {
+		s.logger.Printf("task cards: the start cards that lapsed: %v", err)
+		return
+	}
+	for _, c := range lapsed {
+		octx := s.attentionPrincipal(ctx, c.Owner)
+		a, err := s.ext.Attention.Get(octx, c.AskID)
+		if err != nil || !s.startTaskReturns(octx, c.TaskID, a.Asker.AgentID) {
+			continue
+		}
+		if err := s.returnLapsedStart(octx, c, a.Asker.AgentID); err != nil {
+			s.logger.Printf("task cards: task %d, whose start card %d lapsed: %v", c.TaskID, c.AskID, err)
+			continue
+		}
+		s.logger.Printf("task cards: task %d is in front of its owner again: its start card %d lapsed", c.TaskID, c.AskID)
+	}
+}
+
+func (s *Server) returnLapsedStart(ctx context.Context, c plugins.LapsedTaskCard, chiefID int64) error {
+	if s.chiefOffFor(ctx, c.Owner) {
+		n, err := s.ext.Notes.Get(ctx, c.TaskID)
+		if err == nil {
+			_, err = s.raiseOwnerStartCardAs(ctx, n, plugins.OwnerStartCard{Source: "lapsed-start"}, true,
+				ownerStartAddendum("Your chief asked to start an agent on this, and that request expired."))
+		}
+		return err
+	}
+	chief, err := s.ext.Agents.Get(ctx, chiefID)
+	if err != nil {
+		return err
+	}
+	if out := s.taskRouteAttention(ctx, chief, c.TaskID, startLapsedNote, "", true); toolRefused(out) {
+		return errTaskDispatch(out)
+	}
+	return nil
+}

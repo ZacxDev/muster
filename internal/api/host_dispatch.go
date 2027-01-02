@@ -383,14 +383,17 @@ func cardQuestion(blank string, t hostTarget) string {
 
 // heldDetail is a card hold's detail (plugins.ActionDispatchHeld, door "card").
 type heldDetail struct {
-	Door         string            `json:"door"`
-	RequestKey   string            `json:"request_key"`
-	HeldHash     string            `json:"held_hash"`
-	Target       string            `json:"target"`
-	Blanks       []string          `json:"blanks"`
-	Options      map[string]string `json:"options"`
-	AskID        int64             `json:"ask_id"`
-	OwnerMessage int64             `json:"owner_message,omitempty"`
+	Door       string            `json:"door"`
+	RequestKey string            `json:"request_key"`
+	HeldHash   string            `json:"held_hash"`
+	Target     string            `json:"target"`
+	Blanks     []string          `json:"blanks"`
+	Options    map[string]string `json:"options"`
+	AskID      int64             `json:"ask_id"`
+	// TaskID is the task the request starts an agent on, 0 for none: what the
+	// attention sweep brings back when the hold lapses (start_card_return.go).
+	TaskID       int64 `json:"task_id,omitempty"`
+	OwnerMessage int64 `json:"owner_message,omitempty"`
 	// Approval: the card is an approval card (dispatch_approval.go), the owner's
 	// say-so for the whole request. Turn is the chief turn it was raised in
 	// (chiefTurnRow; 0 unknown) and Trigger what started that turn, as the
@@ -542,7 +545,7 @@ func (s *Server) fileHeldDispatch(ctx context.Context, a agents.Agent, in agentD
 	}
 	d := heldDetail{Door: cardHoldDoor, RequestKey: in.RequestKey, HeldHash: dispatchRequestHash(held, prompt), Target: held.Target,
 		Blanks: blanks, Options: values, OwnerMessage: ownerMsg, Approval: approval, Turn: turn, Trigger: req.trigger, Refile: req.refile,
-		CloneDecision: decision}
+		CloneDecision: decision, TaskID: in.TaskID}
 	if approval && req.onTask && isOfficerTask(req.task) {
 		d.OfficerTask, d.Officer = req.task.ID, notes.OfficerOf(req.task.CreatedBy)
 		d.Summary = officerCardSummary(req, origin, fromHandoff)

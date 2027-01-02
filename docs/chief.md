@@ -1119,6 +1119,12 @@ the hold lapsed after 15 minutes while its card stayed open, so a later tap
 approved nothing.) `dispatch_request` holds from your own sessions still lapse
 after 15 minutes: no card waits on them.
 
+When the card was about a task **assigned** to you and you had not answered it, the task
+is not lost with it: it comes back, with no second notification, as
+[a card that stays](attention.md#a-tasks-card-stays) until the task is dealt with, and the
+chief's note tells it not to ask again itself. A late tap then reads *"This request
+expired, so nothing was started. Its task comes back as a new card in a moment."*
+
 **Which clone a host start uses.** When the target host has **several clones**
 of the repository under its roots, muster asks the host for its own list of
 them first, each marked when one of the host's listed windows — your own

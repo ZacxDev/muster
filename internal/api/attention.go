@@ -2069,6 +2069,8 @@ func (s *Server) RunAttentionSweep(ctx context.Context, interval time.Duration) 
 		// (task_cards.go).
 		s.closeDoneTaskCards(ctx)
 		s.reopenLapsedTaskCards(ctx)
+		// …nor left with only a start card that lapsed (start_card_return.go).
+		s.returnLapsedStarts(ctx)
 		// The answer-attempt log's retention (ask_attempts.go): hourly.
 		s.pruneAskAttempts(ctx)
 		// The error log's retention (errors.go): hourly.

@@ -312,7 +312,10 @@ type LapsedCardHold struct {
 	HoldID     string
 	AskID      int64
 	RequestKey string
-	ExpiresAt  time.Time
+	// TaskID is the task the start was for, 0 for none (or a hold from before it
+	// was recorded).
+	TaskID    int64
+	ExpiresAt time.Time
 }
 
 // lapsedCardHoldsLookback bounds how far back LapsedCardHolds reads: no card
@@ -328,7 +331,7 @@ const lapsedCardHoldsLookback = 8 * 24 * time.Hour
 // (internal/authz's ledger names it): owners, ids and keys only, no detail.
 func (s *PGStore) LapsedCardHolds(ctx context.Context, limit int) ([]LapsedCardHold, error) {
 	rows, err := s.pool.Query(authz.System(ctx), `SELECT h.user_id, h.object, a.id, coalesce(h.detail->>'request_key', ''),
-	       h.at + make_interval(secs => $3)
+	       coalesce((h.detail->>'task_id')::bigint, 0), h.at + make_interval(secs => $3)
 	  FROM audit_log h
 	  JOIN attention_asks a ON a.owner_id = h.user_id AND a.id::text = h.detail->>'ask_id' AND a.status = 'open'
 	 WHERE h.action = $1 AND h.detail->>'door' = '`+CardHoldDoor+`'
@@ -344,7 +347,7 @@ func (s *PGStore) LapsedCardHolds(ctx context.Context, limit int) ([]LapsedCardH
 	var out []LapsedCardHold
 	for rows.Next() {
 		var l LapsedCardHold
-		if err := rows.Scan(&l.Owner, &l.HoldID, &l.AskID, &l.RequestKey, &l.ExpiresAt); err != nil {
+		if err := rows.Scan(&l.Owner, &l.HoldID, &l.AskID, &l.RequestKey, &l.TaskID, &l.ExpiresAt); err != nil {
 			return nil, err
 		}
 		out = append(out, l)
