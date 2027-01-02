@@ -42,6 +42,7 @@ func TestATrialRunSaysWhatItHoldsBackAndItExpires(t *testing.T) {
 			t.Fatalf("claim: %s", out)
 		}
 		if out := srv.dispatchAgentTool(ctx, a, officers.ToolComplete, `{"item_id":"`+strconv.FormatInt(id, 10)+`","headline":"Finished the item","outcome":"escalated",`+
+			`"checked":"Read both drafts","did":"Wrote a warm one","proposes":"Post it on Friday","needs_you":"A photo of the menu",`+
 			`"summary":"two tones fit","kind":"decision","decision":"Post it warm, or keep it held?","why_now":"Both tones fit the venue.",`+
 			`"options":[{"label":"Post it warm","effect":"It posts today."},{"label":"Keep it held","effect":"Nothing posts."}],"recommend":"Post it warm",`+
 			`"recommend_why":"The venue is friendly.","on_expiry":"Keep it held","if_no_answer":"Nothing posts."}`); isToolErr(out) {
@@ -92,6 +93,23 @@ func TestATrialRunSaysWhatItHoldsBackAndItExpires(t *testing.T) {
 	if p := page(); strings.Contains(p, "held back") {
 		t.Fatal("the page still says it holds something back after it expired")
 	}
+	// 🔴 The item's row still draws the officer's headline and every section,
+	// and says why it ended instead of asking for what it needed.
+	row := page()
+	i := strings.Index(row, `data-timeline-item="`+strconv.FormatInt(first, 10)+`"`)
+	if i < 0 {
+		t.Fatal("the expired item is not in its activity")
+	}
+	row = row[i:]
+	if top := strings.Join(strings.Fields(visibleText(row)), " "); !strings.Contains(top, "Finished the item Expired after 14 days: this officer was on a trial run") {
+		t.Errorf("the expired item's row does not say why it ended: %.400s", top)
+	}
+	for _, want := range []string{`data-timeline-section="needs_you"`, ">A photo of the menu</p>", `data-timeline-section="proposes"`, ">Post it on Friday</p>",
+		`data-timeline-section="did"`, ">Wrote a warm one</p>", `data-timeline-section="checked"`, ">Read both drafts</p>", "two tones fit</p>"} {
+		if !strings.Contains(row, want) {
+			t.Errorf("the expired item's detail lacks %q:\n%.3000s", want, row)
+		}
+	}
 
 	second := escalate("held-2")
 	if err := store.PutDef(authz.System(context.Background()), 1, builtin.Def{Officer: builtinOfficerID, Enabled: true, Mode: "live"}); err != nil {
@@ -111,7 +129,7 @@ func TestATrialRunSaysWhatItHoldsBackAndItExpires(t *testing.T) {
 func TestHeldBackLineCounts(t *testing.T) {
 	for n, want := range map[int]string{
 		0:  "",
-		1:  "1 problem held back while it is on a trial run: you were not asked about them. Each is closed after 14 days.",
+		1:  "1 problem held back while it is on a trial run: you were not asked about it. It is closed after 14 days.",
 		52: "52 problems held back while it is on a trial run: you were not asked about them. Each is closed after 14 days.",
 	} {
 		if got := strings.Join(strings.Fields(visibleText(heldBackHTML(n))), " "); got != want {

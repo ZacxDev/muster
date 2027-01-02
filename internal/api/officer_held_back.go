@@ -43,10 +43,10 @@ func heldBackHTML(n int) string {
 		return ""
 	}
 	count := strconv.Itoa(n)
-	words := count + " problems held back"
+	words, rest := count+" problems held back", "you were not asked about them. Each is closed after 14 days."
 	if n == 1 {
-		words = "1 problem held back"
+		words, rest = "1 problem held back", "you were not asked about it. It is closed after 14 days."
 	}
 	return `<p class="text-sm text-fg2" id="officer-held-back" data-held-back="` + count + `"><span class="font-semibold text-fg">` + words +
-		`</span> while it is on a trial run: you were not asked about them. Each is closed after 14 days.</p>`
+		`</span> while it is on a trial run: ` + rest + `</p>`
 }

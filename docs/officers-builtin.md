@@ -154,12 +154,17 @@ it is on a trial run, its page says how many problems it recorded without
 asking you (*12 problems held back*). One that stays untouched for **14 days
 expires** (`builtin.HeldBackExpireAfter`, as long as an
 [unanswered question](#asks-nobody-answers-expired-at-14-days-asked-again-once)
-is kept): it is closed (`done`, `no_action`), you are told nothing, and its
-summary opens with *Expired after 14 days: this officer was on a trial run…*,
-with what the officer reported kept under it. Only an escalation that reached
-nobody expires, and only while its officer is still on a trial run: once you
-switch it to live, nothing it escalated expires this way, the problems it held
-back before included.
+is kept), counted from when it was recorded, before this rule or after: it
+is closed (`done`, `no_action`), you are told nothing, and it
+does not count as new work of the officer's. Its row under Activity says
+*Expired after 14 days: this officer was on a trial run…*; what the officer
+reported stays on it, with the reason and the day at the head of the full
+report (a report at its 24,576-character limit loses its last words to them).
+Only an escalation that reached nobody is counted and expires: not one that
+comes from a question the officer put to you with `officer_ask_person`, which
+reaches you on a trial run too. And only while its officer is still on a trial
+run: once you switch it to live, nothing it escalated expires this way, the
+problems it held back before included.
 
 ### Host full context
 
