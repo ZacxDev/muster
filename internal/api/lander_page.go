@@ -44,8 +44,9 @@ var landerDecisions = map[string]string{lander.DecisionAllow: "Land it anyway", 
 // landerAllows are the buttons that let something through (POST
 // /lander/allow). 🔴 EVERY OTHER ONE ONLY SLOWS THE LANDER DOWN, so it needs no
 // fresh sign-in; a new button that lets anything go on belongs here.
-var landerAllows = map[string]bool{landerDoStart: true, landerDoRelease: true, landerDoEnd: true, landerDoConfirm: true,
-	lander.DecisionAllow: true, lander.DecisionAgain: true, lander.DecisionAllowGate: true}
+func landerAllows(do string) bool {
+	return slices.Contains([]string{landerDoStart, landerDoRelease, landerDoEnd, landerDoConfirm, lander.DecisionAllow, lander.DecisionAgain, lander.DecisionAllowGate}, do)
+}
 
 // LanderStepUp refuses one of them on a stale sign-in, and LanderStepUpWhy is
 // the confirm dialog's sentence.
@@ -64,7 +65,7 @@ var landerAllowGate = freshGate{route: "POST " + landerPath + "/allow", refusal:
 func landerButton(label, do string, fields ...string) string {
 	var b strings.Builder
 	to, gate := landerPath+"/do", ""
-	if landerAllows[do] {
+	if landerAllows(do) {
 		to, gate = landerPath+"/allow", " data-step-up-form"
 	}
 	b.WriteString(`<form method="POST" action="` + to + `" hx-boost="false"` + gate + `><input type="hidden" name="do" value="` + do + `">`)
@@ -96,8 +97,9 @@ func (s *Server) renderLanderPage(w http.ResponseWriter, r *http.Request, code i
 // landerSaid is what the page says after a button that could not do what it
 // says.
 var landerSaid = map[string]string{
-	"late":    "It was too late: that change is being landed at this moment.",
-	"changed": "Something changed before you pressed that. This is how it is now.",
+	"late":     "It was too late: that change is being landed at this moment.",
+	"question": "This question has changed. Read it again.",
+	"changed":  "Something changed before you pressed that. This is how it is now.",
 }
 
 func landerPageHTML(v landerView, said string, now time.Time) string {
@@ -203,7 +205,7 @@ func landerPageHTML(v landerView, said string, now time.Time) string {
 			if d == lander.DecisionAllow && c.Kind == lander.KindUnseen {
 				label = "I looked at it, go on"
 			}
-			bs = append(bs, landerButton(label, d, "id", id(c)))
+			bs = append(bs, landerButton(label, d, "id", id(c), "shown", c.Shown()))
 		}
 		line := c.Reason
 		if c.Kind == lander.KindUnseen {
@@ -248,6 +250,9 @@ func landerPageHTML(v landerView, said string, now time.Time) string {
 		line := "Landed " + landerAgo(c.EndedAt, now) + "."
 		if c.State == lander.WouldLand {
 			line = "Would have landed " + landerAgo(c.EndedAt, now) + ". This was practice."
+		}
+		if c.RoutineGate() {
+			line += " It changed the checks, and both reviewers called that routine."
 		}
 		row(c, line)
 	})
@@ -406,6 +411,9 @@ func landerDetails(c lander.Change, j landerChange) string {
 		if r.Summary != "" {
 			b.WriteString("\n" + r.Summary)
 		}
+		if r.risk != nil {
+			b.WriteString("\nCalls the change to the checks " + r.risk.Answer + ": " + r.risk.Why)
+		}
 		for _, f := range r.Findings {
 			kind := "note"
 			if f.Blocking {
@@ -435,7 +443,7 @@ func (s *Server) landerPress(w http.ResponseWriter, r *http.Request, allow bool)
 	ctx, st, now := r.Context(), s.lander.store, s.lander.now()
 	id, _ := strconv.ParseInt(r.PostFormValue("id"), 10, 64)
 	do := r.PostFormValue("do")
-	if landerAllows[do] != allow {
+	if landerAllows(do) != allow {
 		http.Error(w, "that is not one of this page's buttons", http.StatusBadRequest)
 		return
 	}
@@ -460,7 +468,7 @@ func (s *Server) landerPress(w http.ResponseWriter, r *http.Request, allow bool)
 	case landerDoWithdraw:
 		err = st.Withdraw(ctx, id, now)
 	case lander.DecisionAllow, lander.DecisionAgain, lander.DecisionTurnDown, lander.DecisionAllowGate:
-		err = st.Decide(ctx, id, do, now)
+		err = st.Decide(ctx, id, do, r.PostFormValue("shown"), now)
 	case landerDoConfirm:
 		err = st.ConfirmRule(ctx, r.PostFormValue("rule"), now)
 	case landerDoScore:
@@ -476,6 +484,8 @@ func (s *Server) landerPress(w http.ResponseWriter, r *http.Request, allow bool)
 			to += "?said=changed"
 			if errors.Is(err, lander.ErrTooLate) {
 				to = landerPath + "?said=late"
+			} else if errors.Is(err, lander.ErrQuestion) {
+				to = landerPath + "?said=question"
 			}
 		default:
 			http.Error(w, "that could not be recorded; go back and try again", http.StatusInternalServerError)

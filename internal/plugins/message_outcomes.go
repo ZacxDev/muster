@@ -56,14 +56,7 @@ func (s *PGStore) MessageOutcomes(ctx context.Context, since time.Time) (Message
 	if !ok || p.UserID <= 0 {
 		return o, errors.New("plugins: message outcomes need a user principal")
 	}
-	err := s.inTx(ctx, func(tx pgx.Tx) error {
-		// 🔴 NOT COMPILED: its plan looks costly enough for Postgres to compile (jit), which took
-		// 10 seconds, a request's whole limit, for a count that runs in a quarter of one.
-		if _, err := tx.Exec(ctx, `SET LOCAL jit = off`); err != nil {
-			return err
-		}
-		return countOutcomes(ctx, tx, p.UserID, since, &o)
-	})
+	err := s.inTx(ctx, func(tx pgx.Tx) error { return countOutcomes(ctx, tx, p.UserID, since, &o) })
 	return o, err
 }
 

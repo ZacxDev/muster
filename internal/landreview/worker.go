@@ -174,7 +174,12 @@ func one(ctx context.Context, g Git, r Reviewer, c landverdict.Claim) (landverdi
 		return landverdict.Verdict{}, fmt.Errorf("prepare the change: %w", err)
 	}
 	defer os.RemoveAll(dir)
-	return r.Review(ctx, dir)
+	r.Risk = c.Risk
+	v, err := r.Review(ctx, dir)
+	if !c.Risk {
+		v.Risk = nil // an older server reads no answer with it
+	}
+	return v, err
 }
 
 // Text is the result as the job's page shows it. It is the same whenever
