@@ -742,9 +742,9 @@ func (s *Server) fileStepUp(ctx context.Context, host string, c toolCaller, call
 // errHostDecisionLost, filing no wake; a lost route_reply card is not in the
 // pending set the route sweep reads, so its route's ending closes nothing
 // either), and an attention_answer card WITHDRAWN because its ask was settled
-// first (closeAnswerStepUps), lapse unannounced. Every other tool is pointed at the list tools
-// for that case; route_reply has no list tool that shows a route's outcome,
-// so it is told so rather than sent looking for one.
+// first (closeAnswerStepUps), lapse unannounced. Every other tool is pointed
+// at the list tools for that case; route_reply has no list tool that shows a
+// route's outcome, so it is told so rather than sent looking for one.
 func (s *Server) stepUpOutcomeWhere(name string, card *attention.StepUpCard) string {
 	route := name == routeReplyToolName
 	if card != nil && card.RaisedBySession != "" && s.wakesOn() {

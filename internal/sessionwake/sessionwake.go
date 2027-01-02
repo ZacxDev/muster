@@ -10,7 +10,7 @@
 // delivered): the owner's words, or a link viewer's, fenced as untrusted —
 // and (migration 0202) a confirmed step-up call the TOOL refused carries the
 // tool's one-line refusal, fenced as untrusted, so the session learns why —
-// and (migration 0282) a route_reply card muster closed because its route
+// and (migration 0279) a route_reply card muster closed because its route
 // stopped waiting names that route.
 //
 // The delivery itself — resolving the session's window, queueing the line in
@@ -85,7 +85,7 @@ const (
 	// KindStepUpDecided: the owner settled a step-up card the session's MCP
 	// call raised (confirmed or refused on their phone, decided its draft on
 	// another door, or dismissed it), or muster closed a route_reply card
-	// whose route stopped waiting (DecisionRouteClosed, migration 0282).
+	// whose route stopped waiting (DecisionRouteClosed, migration 0279).
 	// Component is the tool's name, AskID the card. A confirmed_failed one may
 	// carry the TOOL's refusal in OperatorText (migration 0202): one line of at
 	// most MaxStepUpReasonRunes, for a tool whose refusals muster relays
@@ -144,7 +144,7 @@ const (
 	// DecisionRouteClosed: a route_reply card closed, its call never run,
 	// because the route it answers stopped waiting for an answer (timed out,
 	// failed, answered or settled another way) before it could run
-	// (migration 0282). The one step-up decision that names a route
+	// (migration 0279). The one step-up decision that names a route
 	// (Wake.RouteID); it carries no text (the call never ran, so there is no
 	// tool refusal to relay).
 	DecisionRouteClosed = "route_closed"

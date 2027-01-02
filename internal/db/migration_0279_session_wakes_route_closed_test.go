@@ -8,20 +8,20 @@ import (
 	"github.com/ZacxDev/muster/internal/db"
 )
 
-// TestMigration0282RouteClosedKeepsWhatItRestates: before 0282 session_wakes
+// TestMigration0279RouteClosedKeepsWhatItRestates: before 0279 session_wakes
 // refuses a route_closed step-up wake (the control) and takes a
 // confirmed_failed wake with the tool's one-line refusal (0202's clause). At
-// 0282 a route_closed wake that names its route inserts; one without a route,
+// 0279 a route_closed wake that names its route inserts; one without a route,
 // one with text, a route on any other step-up decision, and route_closed on a
 // draft wake are refused — and 🔴 0202's refusal-text clause still holds
 // whole (text on confirmed_failed only, one line, at most 300 characters).
-// Re-applying 0177's body (what --rls-on does) and 0282 again narrows nothing,
+// Re-applying 0177's body (what --rls-on does) and 0279 again narrows nothing,
 // and the header's ROLLBACK block runs as written, restoring 0273's subject
 // CHECK (not 0202's: a change's outcome still inserts after it), after which
 // the file applies again.
-func TestMigration0282RouteClosedKeepsWhatItRestates(t *testing.T) {
+func TestMigration0279RouteClosedKeepsWhatItRestates(t *testing.T) {
 	ctx := ctx0006(t)
-	pool := freshAt(ctx, t, "ms_0282_route_closed", 281)
+	pool := freshAt(ctx, t, "ms_0279_route_closed", 278)
 	exec := func(q string) error {
 		_, err := pool.Exec(ctx, q)
 		return err
@@ -38,23 +38,23 @@ func TestMigration0282RouteClosedKeepsWhatItRestates(t *testing.T) {
 			VALUES (1, 'change_outcome', 'landed', ` + strconv.Itoa(pr) + `, 'tower', '` + sid + `')`
 	}
 	if err := exec(wake("9001", "route_closed", route, "")); err == nil {
-		t.Fatal("control: the schema before 0282 accepted a route_closed wake")
+		t.Fatal("control: the schema before 0279 accepted a route_closed wake")
 	}
 	if err := exec(wake("9002", "confirmed_failed", "", reason)); err != nil {
-		t.Fatalf("control: the schema before 0282 refused a confirmed_failed wake with the tool's refusal: %v", err)
+		t.Fatalf("control: the schema before 0279 refused a confirmed_failed wake with the tool's refusal: %v", err)
 	}
 
-	applyThroughFrom(ctx, t, pool, 282)
+	applyThroughFrom(ctx, t, pool, 279)
 
 	if err := exec(wake("9003", "route_closed", route, "")); err != nil {
-		t.Fatalf("0282 refused a route_closed wake naming its route: %v", err)
+		t.Fatalf("0279 refused a route_closed wake naming its route: %v", err)
 	}
-	// 0202's clause, kept by 0282's restated CHECK.
+	// 0202's clause, kept by 0279's restated CHECK.
 	if err := exec(wake("9004", "confirmed_failed", "", reason)); err != nil {
-		t.Fatalf("0282 dropped 0202's clause: a confirmed_failed wake with the tool's refusal was refused: %v", err)
+		t.Fatalf("0279 dropped 0202's clause: a confirmed_failed wake with the tool's refusal was refused: %v", err)
 	}
 	if err := exec(wake("9005", "confirmed_failed", "", strings.Repeat("é", 300))); err != nil {
-		t.Fatalf("0282 refused a 300-character refusal: %v", err)
+		t.Fatalf("0279 refused a 300-character refusal: %v", err)
 	}
 	for name, q := range map[string]string{
 		"a route_closed wake with no route":  wake("9010", "route_closed", "", ""),
@@ -70,7 +70,7 @@ func TestMigration0282RouteClosedKeepsWhatItRestates(t *testing.T) {
 			VALUES (1, 'draft_decided', 701, 'route_closed', '` + route + `', 'tower', '` + sid + `')`,
 	} {
 		if err := exec(q); err == nil {
-			t.Errorf("0282 accepted %s", name)
+			t.Errorf("0279 accepted %s", name)
 		}
 	}
 	for name, q := range map[string]string{
@@ -82,22 +82,22 @@ func TestMigration0282RouteClosedKeepsWhatItRestates(t *testing.T) {
 		"a change's outcome (0273)": outcome(7),
 	} {
 		if err := exec(q); err != nil {
-			t.Errorf("control: %s no longer inserts at 0282: %v", name, err)
+			t.Errorf("control: %s no longer inserts at 0279: %v", name, err)
 		}
 	}
 
-	mustExec(ctx, t, pool, readMigration(t, "0282_session_wakes_route_closed.sql"))
+	mustExec(ctx, t, pool, readMigration(t, "0279_session_wakes_route_closed.sql"))
 	mustExec(ctx, t, pool, readMigration(t, "0177_session_wakes.sql"))
 	if err := exec(wake("9030", "route_closed", route, "")); err != nil {
-		t.Fatalf("after 0177's body and 0282's ran again a route_closed wake was refused: %v", err)
+		t.Fatalf("after 0177's body and 0279's ran again a route_closed wake was refused: %v", err)
 	}
 	if err := exec(wake("9031", "confirmed_failed", "", reason)); err != nil {
-		t.Fatalf("after 0177's body and 0282's ran again a confirmed_failed wake with text was refused: %v", err)
+		t.Fatalf("after 0177's body and 0279's ran again a confirmed_failed wake with text was refused: %v", err)
 	}
 
 	// The header's ROLLBACK block, as written: its statements, then 0183's
 	// decision CHECK and 0273's subject CHECK as it says.
-	stmts := asksRollbackSQL(t, "0282_session_wakes_route_closed.sql")
+	stmts := asksRollbackSQL(t, "0279_session_wakes_route_closed.sql")
 	if len(stmts) != 3 {
 		t.Fatalf("instrument check: the ROLLBACK block has %d statements, want 3: %q", len(stmts), stmts)
 	}
@@ -123,9 +123,9 @@ func TestMigration0282RouteClosedKeepsWhatItRestates(t *testing.T) {
 	if err := exec(outcome(8)); err != nil {
 		t.Fatalf("the ROLLBACK block restored a CHECK without 0273's change_outcome: %v", err)
 	}
-	applyThroughFrom(ctx, t, pool, 282)
+	applyThroughFrom(ctx, t, pool, 279)
 	if err := exec(wake("9042", "route_closed", route, "")); err != nil {
-		t.Fatalf("0282 did not re-apply after its ROLLBACK block: %v", err)
+		t.Fatalf("0279 did not re-apply after its ROLLBACK block: %v", err)
 	}
 }
 
@@ -150,10 +150,10 @@ func constraintStatements(t *testing.T, sql, constraint string) string {
 // re-application must neither fail nor leave the next one refused, and 0273's own
 // kind must still insert.
 func TestRLSOnKeepsTheRouteClosedWake(t *testing.T) {
-	f := newRLSFixture(t, "ms_0282_rls_on")
+	f := newRLSFixture(t, "ms_0279_rls_on")
 	wake := func(ask int, decision, route string) error {
 		_, err := f.pool.Exec(f.mig, `INSERT INTO session_wakes (owner_id, kind, ask_id, decision, component, route_id, mirror_host, mirror_session)
-			VALUES (1, 'stepup_decided', $1, $2, 'route_reply', $3, 'tower', '5e55a1d0-0000-4000-8000-00000000b282')`, ask, decision, route)
+			VALUES (1, 'stepup_decided', $1, $2, 'route_reply', $3, 'tower', '5e55a1d0-0000-4000-8000-00000000b279')`, ask, decision, route)
 		return err
 	}
 	const route = "rt_0123456789abcdef01234567"
@@ -173,7 +173,7 @@ func TestRLSOnKeepsTheRouteClosedWake(t *testing.T) {
 		t.Error("after --rls-on a confirmed wake may name a route")
 	}
 	if _, err := f.pool.Exec(f.mig, `INSERT INTO session_wakes (owner_id, kind, component, response_count, mirror_host, mirror_session)
-		VALUES (1, 'change_outcome', 'landed', 9, 'tower', '5e55a1d0-0000-4000-8000-00000000b282')`); err != nil {
+		VALUES (1, 'change_outcome', 'landed', 9, 'tower', '5e55a1d0-0000-4000-8000-00000000b279')`); err != nil {
 		t.Errorf("after --rls-on a change's outcome is refused: %v", err)
 	}
 }

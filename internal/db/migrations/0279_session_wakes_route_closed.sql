@@ -1,4 +1,4 @@
--- muster 0282 — A ROUTE_REPLY CARD WHOSE ROUTE STOPPED WAITING IS CLOSED, AND
+-- muster 0279 — A ROUTE_REPLY CARD WHOSE ROUTE STOPPED WAITING IS CLOSED, AND
 -- ITS SESSION TOLD (internal/api stepup_route_cards.go, session_wake.go;
 -- docs/attention.md "Delivery").
 --
@@ -39,7 +39,7 @@
 -- Then restore 0183's decision CHECK (its session_wakes_decision_check
 -- statements) and 0273's subject CHECK (re-run its session_wakes_subject
 -- statements; NOT 0202's, which would drop 0273's change_outcome), and
---   DELETE FROM schema_migrations WHERE version = 282;
+--   DELETE FROM schema_migrations WHERE version = 279;
 -- The cards themselves are attention asks answered with a line of their own
 -- ("Closed: route … is no longer waiting …"), which an older image reads and
 -- draws like any answered step-up card.

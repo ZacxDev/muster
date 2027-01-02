@@ -521,23 +521,23 @@ const (
 	decidedViaSession0267 = `            AND decided_via_session ~ '^([0-9A-Za-z][0-9A-Za-z_-]{0,63}|opencode:[0-9A-Za-z][0-9A-Za-z_-]{0,127}|codex:[0-9A-Za-z][0-9A-Za-z_-]{0,127})$'`
 )
 
-// sessionWakesRouteClosedMigrationVersion is 0282: a step-up card closed with its
+// sessionWakesRouteClosedMigrationVersion is 0279: a step-up card closed with its
 // route (session_wakes.decision 'route_closed'). The same hazard as 0250's: RLSOn
 // re-applies 0273, whose session_wakes_subject takes no route_closed wake, and
-// which would fail on one already stored. On a schema that recorded 0282 the two
-// clauses it widened are 0282's.
+// which would fail on one already stored. On a schema that recorded 0279 the two
+// clauses it widened are 0279's.
 // 🔴 RENUMBER IT WITH THE FILE if the migration is renumbered at merge.
-const sessionWakesRouteClosedMigrationVersion = 282
+const sessionWakesRouteClosedMigrationVersion = 279
 
 const (
 	wakeDraftDecisions0273 = `AND decision NOT IN ('', 'plugin_refused') AND officer_item_id IS NULL)`
-	wakeDraftDecisions0282 = `AND decision NOT IN ('', 'plugin_refused', 'route_closed') AND officer_item_id IS NULL)`
+	wakeDraftDecisions0279 = `AND decision NOT IN ('', 'plugin_refused', 'route_closed') AND officer_item_id IS NULL)`
 	wakeStepUp0273         = "'settled_approved', 'settled_rejected')\n        AND component <> '' AND route_id = ''\n"
-	wakeStepUp0282         = "'settled_approved', 'settled_rejected', 'route_closed')\n        AND component <> '' AND (route_id = '') = (decision <> 'route_closed')\n"
+	wakeStepUp0279         = "'settled_approved', 'settled_rejected', 'route_closed')\n        AND component <> '' AND (route_id = '') = (decision <> 'route_closed')\n"
 )
 
 // rlsOnSQL is migration m's body as RLSOn re-applies it: as written, except
-// 0273's on a schema that recorded 0282 (sessionWakesRouteClosedMigrationVersion),
+// 0273's on a schema that recorded 0279 (sessionWakesRouteClosedMigrationVersion),
 // 0043's on a schema that recorded 0267 (sessionToolsMigrationVersion),
 // 0132's on a schema that recorded 0195, whose media bound is widened to
 // 0195's (outboundMediaTenMigrationVersion), and 0199's on a schema that
@@ -547,9 +547,9 @@ const (
 func rlsOnSQL(m migration, widened, taskDelivery, ownerAsks, officerRelay, officerItemsRead, errorReport, sessionTools, routeClosed bool) (string, error) {
 	if m.version == landerMigrationVersion && routeClosed {
 		if a, b := strings.Count(m.sql, wakeDraftDecisions0273), strings.Count(m.sql, wakeStepUp0273); a != 1 || b != 1 {
-			return "", fmt.Errorf("rls on: %s carries its session wake clauses %d and %d times, not once each: cannot widen them to 0282's", m.name, a, b)
+			return "", fmt.Errorf("rls on: %s carries its session wake clauses %d and %d times, not once each: cannot widen them to 0279's", m.name, a, b)
 		}
-		return strings.NewReplacer(wakeDraftDecisions0273, wakeDraftDecisions0282, wakeStepUp0273, wakeStepUp0282).Replace(m.sql), nil
+		return strings.NewReplacer(wakeDraftDecisions0273, wakeDraftDecisions0279, wakeStepUp0273, wakeStepUp0279).Replace(m.sql), nil
 	}
 	if m.version == standingGrantsMigrationVersion && sessionTools {
 		if n := strings.Count(m.sql, decidedViaSession0043); n != 1 {
