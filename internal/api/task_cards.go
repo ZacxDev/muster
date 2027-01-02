@@ -225,6 +225,9 @@ func (s *Server) taskCardChoiceRefusal(ctx context.Context, id int64, answer str
 		s.logger.Printf("task cards: ask %d: whether its button still works: %v", id, err)
 		return errReleaseRefused(taskCardUnreadable)
 	}
+	// As the card's owner, whoever answers: a team member's answer is judged by the
+	// team's chief and its allowance, never the member's own.
+	ctx = s.attentionPrincipal(ctx, a.Owner)
 	over, err := s.taskCardOver(ctx, a)
 	if err != nil {
 		return unreadable(err)
