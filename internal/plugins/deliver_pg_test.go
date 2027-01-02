@@ -112,6 +112,44 @@ func TestADeliveredMessageIsAFencedTurnInThePluginsOwnSession(t *testing.T) {
 	}
 }
 
+// tellingStore is a store that records what the chief was told went straight.
+type tellingStore struct {
+	*PGStore
+	told []StraightRoute
+}
+
+func (s *tellingStore) StraightTold(_ context.Context, told []StraightRoute) error {
+	s.told = append(s.told, told...)
+	return nil
+}
+
+// TestATurnThatEndedUnconfirmedToldTheChiefNothing (REGRESSION: red before): what went straight
+// to a session stays to be told when the turn that names it is cut off, and is told by the next.
+func TestATurnThatEndedUnconfirmedToldTheChiefNothing(t *testing.T) {
+	s, ag, gw, _, p, chief := deliverFixture(t)
+	st := &tellingStore{PGStore: s}
+	line := StraightRoute{RouteID: NewRouteID(), MessageID: 41, Sender: "Robin", Session: "invented"}
+	d, err := NewDeliverer(DelivererConfig{Store: st, Agents: ag, Gateway: gw, Turn: gw.Turn,
+		Hints: func(context.Context, agents.Agent, Message) Hints { return Hints{Straight: []StraightRoute{line}} }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, c := range []struct {
+		err  error
+		want Outcome
+		told int
+	}{{errors.New("cut off"), OutcomeUnconfirmed, 0}, {nil, OutcomeDelivered, 1}} {
+		gw.err = c.err
+		m, _, _ := s.Submit(plugin(2), p.ID, msg("told-"+string(c.want)))
+		if r := d.Deliver(plugin(2), p.ID, m.ID, chief); r.Outcome != c.want || !strings.Contains(gw.sent[i], StraightHeader) {
+			t.Fatalf("CONTROL: turn %d: %+v\n%s", i, r, gw.sent[i])
+		}
+		if len(st.told) != c.told {
+			t.Errorf("after a turn that ended %s: told %+v, want %d", c.want, st.told, c.told)
+		}
+	}
+}
+
 func TestAProvablyUnsentAttemptStaysQueuedAndAnUnprovenOneIsNeverResent(t *testing.T) {
 	s, _, gw, d, p, chief := deliverFixture(t)
 	m, _, _ := s.Submit(plugin(2), p.ID, msg("u-1"))

@@ -69,6 +69,22 @@ func TestRecordTurnAndHandlingStoreWhatTheyAreGiven(t *testing.T) {
 		Scan(&handler, &fallback); err != nil || handler != "chief" || fallback == nil || *fallback != 5 {
 		t.Fatalf("the handling after a second chief record: %s %v (%v); want chief, fallback rule 5 kept", handler, fallback, err)
 	}
+	// A late record that it went straight to a session does not take it from the chief; the
+	// chief's does replace that one.
+	for _, c := range []struct {
+		id   int64
+		then []string
+	}{{77, []string{HandlerConversation}}, {78, []string{HandlerConversation, HandlerChief}}} {
+		for _, h := range c.then {
+			if err := s.RecordHandling(as(2), Handling{MessageID: c.id, Plugin: "example-mail", Handler: h}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := pool.QueryRow(authz.System(context.Background()), `SELECT handler FROM plugin_message_handling WHERE plugin_message_id = $1`, c.id).
+			Scan(&handler); err != nil || handler != HandlerChief {
+			t.Errorf("message %d after %v: %s (%v), want the chief's", c.id, c.then, handler, err)
+		}
+	}
 	// Another owner's report sees none of it.
 	rep, err := s.Report(as(3), time.Now().Add(-time.Hour))
 	if err != nil || rep.Totals.Turns != 0 || rep.Totals.Messages != 0 {

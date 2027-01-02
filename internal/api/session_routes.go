@@ -601,8 +601,8 @@ func (s *Server) toolRouteToSession(ctx context.Context, chief agents.Agent, arg
 	}
 	if moving != nil {
 		// Its new session can take it now: judgedRoute checked.
-		if !s.takeBack(ctx, *moving) {
-			return routeHandledRefusal(plugins.ErrAlreadyRouted, it)
+		if refused := s.takeBack(ctx, *moving); refused != "" {
+			return refused
 		}
 		// The message is owed to the chief until the new route is made.
 		defer s.kickRouteSweep()

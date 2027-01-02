@@ -54,6 +54,26 @@ func (s *PGStore) ReturnStraight(ctx context.Context, routeID string, taken bool
 	return done && err == nil, err
 }
 
+// TakeBackRoute ends route routeID as taken back by its chief, owing it the message, when the
+// route is STILL ROUTED under its lock: took says so. 🔴 NOT AN ANSWERED ONE, which FailRoute
+// would end too: its answer is recorded, its session was told so, and it is about to be relayed.
+// A route not taken is returned as it is, with nothing changed.
+func (s *PGStore) TakeBackRoute(ctx context.Context, routeID string) (r Route, took bool, err error) {
+	err = s.inTx(ctx, func(tx pgx.Tx) error {
+		cur, err := lockRoute(ctx, tx, routeID)
+		if err != nil {
+			return err
+		}
+		if r = cur; cur.State != RouteRouted {
+			return nil
+		}
+		took = true
+		r, err = failRouteTx(ctx, tx, cur, RouteTakenBackError, RouteTakenBackError)
+		return err
+	})
+	return r, took && err == nil, err
+}
+
 // StraightRoute is a message that went straight to a session, as the chief is told of it.
 type StraightRoute struct {
 	RouteID   string

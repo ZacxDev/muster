@@ -383,7 +383,9 @@ func (d *Deliverer) Deliver(parent context.Context, pluginID, messageID int64, c
 		d.log.Printf("plugins: message %d was sent (%s) but could NOT be recorded (settled=%v): %v",
 			messageID, outcome, ok, rerr)
 	}
-	if t, ok := d.store.(straightTeller); ok && len(hints.Straight) > 0 {
+	// Not after a turn that ended unconfirmed: the chief may never have read it, and a line
+	// told twice costs less than one never told.
+	if t, ok := d.store.(straightTeller); ok && len(hints.Straight) > 0 && outcome == StatusDelivered {
 		if err := t.StraightTold(bctx, hints.Straight); err != nil {
 			d.log.Printf("plugins: message %d: record what the chief was told went straight: %v (it is told again)", messageID, err)
 		}

@@ -589,7 +589,7 @@ func (s *Server) hostStepUpGate(ctx context.Context, host string, c toolCaller, 
 	// Before anybody is looked for to confirm it: a spared one needs nobody.
 	if name == routeReplyToolName {
 		switch s.routeReplySpared(ctx, c, args, len(ids) > 0 || asks) {
-		case routeSparedNoAgentRunning, routeSparedSessionRoute:
+		case routeSparedNoAgentRunning, routeSparedSessionRoute, routeSparedRefused:
 			return "", false
 		case routeSparedBySwitch:
 			return s.toolRouteReply(plugins.WithAnswerUnconfirmed(ctx), c, args), true
@@ -1143,6 +1143,9 @@ const (
 	// routeSparedSessionRoute: rule 0 — a reply to a session's own route
 	// (session_route); the call runs as any uncovered call.
 	routeSparedSessionRoute
+	// routeSparedRefused: no rule's. The tool refuses the call whatever the route's state, so
+	// it runs to that refusal: no card that asks the owner for nothing, and no audit row.
+	routeSparedRefused
 )
 
 // routeReplySpared is THE ONE PREDICATE for a route_reply that files no card
@@ -1227,6 +1230,11 @@ func (s *Server) routeReplySpared(ctx context.Context, c toolCaller, args string
 	if r.State != plugins.RouteRouted {
 		return routeCarded
 	}
+	// no_answer on a route that has no such ending (the store's own rule), or with decline
+	// (routeEnding).
+	if in.NoAnswer && (in.Decline || !r.MayNeedNoAnswer()) {
+		return routeSparedRefused
+	}
 	dest := s.routeReplyInternalDest(ctx, r)
 	if in.Decline && (r.IsTask() || r.MessageID > 0) {
 		// A task handed back reaches only the owner, on their own card, whatever
@@ -1234,7 +1242,7 @@ func (s *Server) routeReplySpared(ctx context.Context, c toolCaller, args string
 		// only the chief, never its sender (declineRoute).
 		dest = routeDestDecline
 	}
-	if in.NoAnswer && r.MessageID > 0 {
+	if in.NoAnswer {
 		// Nothing leaves muster: the message is settled with the session's words.
 		dest = routeDestNoAnswer
 	}

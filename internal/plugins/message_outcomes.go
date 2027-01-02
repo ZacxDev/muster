@@ -45,9 +45,9 @@ const outcomeGrace = time.Hour
 // does (one whose answer went to the owner to decide stands whatever they decided, until the
 // chief writes a reply of its own):
 // one by conversation is straight's, the message's first is its handler's, a later one the
-// chief's, unless it only hands the message back to the same session to write its refused
-// answer again (redraft). What counts as the chief's act is messageHandled's (dropped.go),
-// less what muster does by itself: an ask of its own is a question to the owner, not the
+// chief's (chosen), unless muster made it to have the same session write its refused answer
+// again (RouteViaRedraft, by the route's own audit row: the chief may choose that session too).
+// What counts as the chief's act is messageHandled's (dropped.go), less what muster does by itself: an ask of its own is a question to the owner, not the
 // chief's work, and an answer a session wrote on a route the chief did not make is not its
 // either. Whoever acts after the owner was told of a dropped message dealt with it.
 func (s *PGStore) MessageOutcomes(ctx context.Context, since time.Time) (MessageOutcomes, error) {
@@ -65,14 +65,15 @@ func countOutcomes(ctx context.Context, tx pgx.Tx, owner int64, since time.Time,
 	return tx.QueryRow(ctx, `WITH trail AS MATERIALIZED (
 			SELECT action, object, detail->>'message_id' AS cited FROM audit_log
 			 WHERE user_id = $1 AND at >= $2 AND (action IN ('`+ActionDropTold+`', '`+ActionAskedAbout+`', '`+ActionGatedTask+`')
-			    OR (action = '`+ActionTurnActed+`' AND detail->>'tool' = '`+gatedTaskTool+`' AND detail->>'sure' = 'true'))),
+			    OR (action = '`+ActionTurnActed+`' AND detail->>'tool' = '`+gatedTaskTool+`' AND detail->>'sure' = 'true')
+			    OR (action = 'session_route.routed' AND starts_with(detail->>'routed_via', '`+RouteViaRedraft+` ')))),
+		made AS (SELECT r.*, row_number() OVER (PARTITION BY r.plugin_message_id ORDER BY r.id) > 1
+				AND 'session_route:' || r.route_id NOT IN (SELECT object FROM trail WHERE action = 'session_route.routed') AS chosen
+			FROM session_routes r WHERE r.plugin_message_id IS NOT NULL),
 		routes AS (SELECT r.plugin_message_id AS id, r.route_id, r.id AS seq, r.draft_id, r.state = 'fallback' AS owner_decides,
 			(r.state IN ('routed', 'answered', 'owner_answered') OR (r.state = 'relayed' AND NOT r.heads_up)) AS stands,
-			(r.by_conversation OR EXISTS (SELECT 1 FROM session_routes e
-				WHERE e.plugin_message_id = r.plugin_message_id AND e.id < r.id AND e.by_conversation AND e.redraft AND e.target_key = r.target_key)) AS straight,
-			EXISTS (SELECT 1 FROM session_routes e WHERE e.plugin_message_id = r.plugin_message_id AND e.id < r.id
-				AND NOT (e.redraft AND e.target_key = r.target_key)) AS later
-			FROM session_routes r WHERE r.plugin_message_id IS NOT NULL),
+			first_value(r.by_conversation) OVER w AND NOT bool_or(r.chosen) OVER w AS straight, bool_or(r.chosen) OVER w AS later
+			FROM made r WINDOW w AS (PARTITION BY r.plugin_message_id ORDER BY r.id)),
 		drafted AS (SELECT d.message_id AS id, max(d.id) FILTER (WHERE r.id IS NULL) AS own, bool_or(r.id IS NULL OR r.later) AS by_chief,
 			bool_or(NOT r.straight AND NOT r.later) AS by_first
 			FROM plugin_reply_drafts d LEFT JOIN routes r ON r.route_id = d.route_id WHERE d.message_id IS NOT NULL AND d.retry_of IS NULL GROUP BY 1),

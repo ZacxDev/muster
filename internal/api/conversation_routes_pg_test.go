@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -263,6 +264,57 @@ func TestTheChiefTakesAStraightMessageBack(t *testing.T) {
 	}
 	if id, turns := f.say(t, "Hello?", f.settle, theirs("m2", conTheirs, "")); turns != 1 {
 		t.Errorf("the next message has %d chief turn(s), routes %+v", turns, f.messageRoutes(t, id))
+	}
+}
+
+// answersMeanwhile is a route store whose session answers right after the chief's tool read the
+// message's routes: recorded, and not relayed yet.
+type answersMeanwhile struct {
+	*plugins.PGStore
+	t    *testing.T
+	done bool
+}
+
+func (a *answersMeanwhile) MessageRoutes(ctx context.Context, id int64) ([]plugins.JudgedRoute, error) {
+	rs, err := a.PGStore.MessageRoutes(ctx, id)
+	if !a.done {
+		a.done = true
+		if _, fresh, err := a.PGStore.AnswerRoute(ctx, rs[0].RouteID, "It hangs by the door."); err != nil || !fresh {
+			a.t.Errorf("CONTROL: the answer was not recorded: %v %v", fresh, err)
+		}
+	}
+	return rs, err
+}
+
+// TestAnAnswerThatLandsFirstIsNotTakenBack (REGRESSION: red before, when the recorded answer was
+// dropped and the tool said taken_back): the session answers between the chief's read and its
+// write. The chief is told that nothing was taken back, and the answer goes to the owner.
+func TestAnAnswerThatLandsFirstIsNotTakenBack(t *testing.T) {
+	for name, more := range map[string]map[string]any{"taken back": {"take_back": true},
+		"sent elsewhere": {"subject": "mirror:" + triSID2, "why": "It has the keys."}} {
+		t.Run(name, func(t *testing.T) {
+			f := newMessageJudgeFixture(t, true)
+			f.say(t, "Here is the plan.", f.settle, ours("o1", routeSID, ""))
+			id, r := f.sayStraight(t, routeSID, "Is the shed key with you?", theirs("m1", conTheirs, "o1"))
+			f.pasteSent(t, r)
+			more["message_id"] = id
+			real := f.srv.ext.Routes
+			f.srv.ext.Routes = &answersMeanwhile{PGStore: f.plugins, t: t}
+			out := f.call(f.chief, routeToSessionToolName, more)
+			f.srv.ext.Routes = real
+			if refusedAs(out) != RefusedAlreadyRouted || !strings.Contains(out, "was not taken back: its session answered first") {
+				t.Errorf("the tool: %s", out)
+			}
+			f.sql(t, `UPDATE session_routes SET answered_at = now() - interval '1 hour' WHERE route_id = $1`, r.RouteID) // the sweep relays it
+			f.sweep(t)
+			f.srv.WaitForPluginDeliveries()
+			if got := f.replyDrafts(t, id); len(got) != 1 || got[0] != "pending: It hangs by the door." {
+				t.Errorf("the answer: %q, want it with the owner", got)
+			}
+			if rs := f.messageRoutes(t, id); len(rs) != 1 || rs[0].State != plugins.RouteFallback || f.turnsAbout(id) != 0 {
+				t.Errorf("%d chief turn(s), routes %+v", f.turnsAbout(id), rs)
+			}
+		})
 	}
 }
 

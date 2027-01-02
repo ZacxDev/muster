@@ -123,7 +123,9 @@ func (s *PGStore) LatestContext(ctx context.Context, sessionID int64) (SessionCo
 
 // RecordHandling implements Store. One row per message: a later handler
 // replaces an earlier one (a mail resume that fell back to the chief is the
-// chief's), keeping the first fallback rule a chief hand-off names.
+// chief's), keeping the first fallback rule a chief hand-off names. Except
+// HandlerConversation over the chief: only a new message goes straight to a
+// session, so that record is late, of one that came back to the chief meanwhile.
 func (s *PGStore) RecordHandling(ctx context.Context, h Handling) error {
 	o, err := owner(ctx)
 	if err != nil {
@@ -142,7 +144,8 @@ func (s *PGStore) RecordHandling(ctx context.Context, h Handling) error {
 		ON CONFLICT (owner_id, plugin_message_id) DO UPDATE SET handler = EXCLUDED.handler, rule_id = EXCLUDED.rule_id,
 			plugin_name = EXCLUDED.plugin_name, sender = EXCLUDED.sender,
 			fallback_rule_id = CASE WHEN EXCLUDED.handler = 'chief'
-				THEN coalesce(EXCLUDED.fallback_rule_id, plugin_message_handling.fallback_rule_id) END`,
+				THEN coalesce(EXCLUDED.fallback_rule_id, plugin_message_handling.fallback_rule_id) END
+			WHERE NOT (EXCLUDED.handler = '`+HandlerConversation+`' AND plugin_message_handling.handler = '`+HandlerChief+`')`,
 		o, h.MessageID, cut(h.Plugin, 40), cut(h.Sender, 320), h.Handler, ruleID, fallback)
 	return err
 }
