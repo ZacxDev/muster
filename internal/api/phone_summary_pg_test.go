@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -51,7 +52,10 @@ type phoneRig struct {
 	gw     *markerGateway
 	chief  agents.Agent
 	n      int
-	clock  time.Time
+	// clock is read by goroutines the server starts too: only advance moves it,
+	// and only the test reads it bare.
+	clock   time.Time
+	clockMu sync.Mutex
 }
 
 func newPhoneRig(t *testing.T, more ...func(*Extensions, *pgxpool.Pool)) *phoneRig {
@@ -72,7 +76,7 @@ func newPhoneRig(t *testing.T, more ...func(*Extensions, *pgxpool.Pool)) *phoneR
 	})
 	appOwners[p.uid] = true
 	p.clock = time.Now()
-	p.s.now = func() time.Time { return p.clock }
+	p.s.now = func() time.Time { p.clockMu.Lock(); defer p.clockMu.Unlock(); return p.clock }
 	t.Cleanup(func() { p.wipe(p.uid) })
 	p.chief = p.agent(t, p.uid, "chief", agents.StatusRunning)
 	return p
@@ -152,7 +156,13 @@ func (p *phoneRig) asks(t *testing.T, uid int64, a agents.Agent, n attention.New
 }
 
 // later moves the clock past one computation's reuse.
-func (p *phoneRig) later() { p.clock = p.clock.Add(phoneSummaryReuse + time.Second) }
+func (p *phoneRig) later() { p.advance(phoneSummaryReuse + time.Second) }
+
+func (p *phoneRig) advance(d time.Duration) {
+	p.clockMu.Lock()
+	defer p.clockMu.Unlock()
+	p.clock = p.clock.Add(d)
+}
 
 // read is the phone's GET, on a fresh computation.
 func (p *phoneRig) read(t *testing.T, tok string) (phoneState, *httptest.ResponseRecorder) {
@@ -748,7 +758,7 @@ func TestTheSummaryDoesNotAgeAnotherReadersPullRequests(t *testing.T) {
 	p.prs.states["acme/shop#41"] = githubapp.PRState{State: "open"}
 	p.prs.mu.Unlock()
 	asked := p.prs.count()
-	p.clock = p.clock.Add(3 * time.Minute)
+	p.advance(3 * time.Minute)
 	if st, _ := p.read(t, p.tok); countWord(st.Counts.Finished) != "1" || p.prs.count() != asked {
 		t.Errorf("the summary asked GitHub again after 3 minutes: %s", st.Counts)
 	}
@@ -815,7 +825,7 @@ func (r *signalRig) fire(t *testing.T) {
 	t.Helper()
 	h := r.timers[0]
 	r.timers = r.timers[1:]
-	r.clock = r.clock.Add(h.d)
+	r.advance(h.d)
 	h.f()
 }
 
@@ -864,10 +874,10 @@ func TestAChangeIsSignalledOnceAThirtySecondsAndTheLastOneAlways(t *testing.T) {
 	if d := r.due(t); d != 30*time.Second {
 		t.Errorf("the next look is in %s, want 30s", d)
 	}
-	r.clock = r.clock.Add(10 * time.Second)
+	r.advance(10 * time.Second)
 	r.timers[0].d -= 10 * time.Second
 	change("four?")
-	r.clock = r.clock.Add(19 * time.Second)
+	r.advance(19 * time.Second)
 	r.timers[0].d -= 19 * time.Second
 	change("the last?")
 	if got := r.signals(t); len(got) != 1 {
