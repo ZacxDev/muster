@@ -52,8 +52,9 @@ const (
 	// MaxBatch is the most changes tested together.
 	MaxBatch = 3
 	// MaxRounds is how many blocked reviews of one pull request it takes to
-	// ask the owner.
-	MaxRounds = 2
+	// ask the owner. The ones before go back to whoever asked. 🔴 It is also what
+	// ends the spending: after it the work is not reviewed again without them.
+	MaxRounds = 5
 	// MaxUnclear is how many tests that said neither yes nor no it takes to
 	// ask the owner.
 	MaxUnclear = 3
@@ -81,21 +82,28 @@ var DefaultCorePaths = []string{
 // DefaultGatePaths is the CORE for muster's own repository: what decides that a
 // run is green, and the Lander itself. A batch's CI runs these as the batch
 // changes them, so a change to one could make its own verdict: it needs the
-// owner's yes. Kept short on purpose (about 7 in 100 changes), so that the
-// question is one the owner still reads.
+// owner's yes, unless it is a routine one (risk.go).
 //
 // What a browser test IS, e2e/spec-files.mjs says, and that one is here;
 // e2e/legs.json, which only shares them out, is watched.
-var DefaultGatePaths = []string{
-	".github/workflows/", ".github/scripts/",
-	"e2e/verdict*.mjs", "e2e/legs.mjs", "e2e/spec-files.mjs", "e2e/pick-legs*.mjs",
-	// One changed download address or setting here runs any code in the job
-	// that tests.
-	"e2e/package.json", "e2e/package-lock.json", "e2e/playwright.config.ts",
-	"tests/leakscan*", "tests/goshard*", "tests/verdict*.py",
-	"internal/lander/", "internal/landreview/", "internal/landverdict/", "internal/officership/github_lander*.go", "internal/api/lander*.go",
-	"internal/cmd/server/lander*.go", "cmd/muster/lander*.go", "internal/db/migrations/*_lander*.sql",
-	"internal/modulegate/ci_lander_test.go", "internal/modulegate/ci_gate_paths_test.go",
+//
+// 🔴 A FUNCTION THAT ANSWERS A PLAIN LIST OF STRINGS, AND NOTHING ELSE: made anew each
+// time, so no other code can change it; and risk.go reads it from a change's source,
+// and asks the owner about anything else.
+func DefaultGatePaths() []string {
+	return []string{
+		".github/workflows/", ".github/scripts/",
+		"e2e/verdict*.mjs", "e2e/legs.mjs", "e2e/spec-files.mjs", "e2e/pick-legs*.mjs",
+		// One changed download address or setting here runs any code in the job
+		// that tests.
+		"e2e/package.json", "e2e/package-lock.json", "e2e/playwright.config.ts",
+		"tests/leakscan*", "tests/goshard*", "tests/verdict*.py",
+		"internal/lander/", "internal/landreview/", "internal/landverdict/", "internal/officership/github_lander*.go", "internal/api/lander*.go",
+		"internal/cmd/server/lander*.go", "cmd/muster/lander*.go", "internal/db/migrations/*_lander*.sql",
+		"internal/modulegate/ci_lander_test.go", "internal/modulegate/ci_gate_paths_test.go",
+		// What reads this list.
+		"internal/officers/sensitive_match.go", "internal/officership/sensitive_files.go",
+	}
 }
 
 // DefaultWatchedPaths is everything else ci.yml runs or reads to decide. A
@@ -123,8 +131,8 @@ type Config struct {
 	RequiredJobs []string `json:"required_jobs"`
 	// CorePaths land alone (default DefaultCorePaths).
 	CorePaths []string `json:"core_paths"`
-	// GatePaths are the core: a change to one also needs its owner's yes, and
-	// lands alone (default DefaultGatePaths).
+	// GatePaths are the core: a change to one also needs its owner's yes unless it
+	// is routine (risk.go), and lands alone (default DefaultGatePaths).
 	GatePaths []string `json:"gate_paths"`
 	// WatchedPaths are the other checks: a change to one lands alone, and the
 	// reviewers are told of it (default DefaultWatchedPaths).
@@ -180,7 +188,7 @@ func ParseConfig(raw string) (Config, error) {
 		}
 	}
 	if len(c.GatePaths) == 0 {
-		c.GatePaths = DefaultGatePaths
+		c.GatePaths = DefaultGatePaths()
 	}
 	if len(c.WatchedPaths) == 0 {
 		c.WatchedPaths = DefaultWatchedPaths
@@ -228,7 +236,8 @@ const (
 	KindConflict = "conflict"
 	KindOwner    = "owner"
 	KindUnclear  = "unclear"
-	// KindGate: it changes the checks themselves, so it needs the owner's yes.
+	// KindGate: it changes the checks themselves, and not in a routine way
+	// (risk.go), so it needs the owner's yes.
 	KindGate = "gate"
 	// KindUnseen and KindSize: no reviewer can judge it (landverdict.Cannot).
 	KindUnseen = landverdict.Unseen
@@ -270,6 +279,14 @@ type Change struct {
 	// commit alone.
 	GateFiles   []string
 	GateAllowed bool
+	// GateRule is what the list in risk.go says of it, "" for nothing; nil: it was
+	// never asked.
+	GateRule *string
+	// GateShown is the keys of what reviewers said (Said) that its owner was shown
+	// when they were last asked about it.
+	GateShown []string
+	// GateOpen is the keys of all there was then, those that had no room included.
+	GateOpen []string
 	// WatchedFiles are the other checks it changes (Config.WatchedPaths).
 	WatchedFiles []string
 	// UnseenAllowed: its owner looked at what the reviewers cannot be shown,
@@ -471,7 +488,7 @@ func (c Config) Pair() []string {
 	if len(c.Reviewers) > 0 {
 		return c.Reviewers
 	}
-	return landverdict.Default
+	return landverdict.Default()
 }
 
 // other reports whether the reviewers are not the two that a server from before

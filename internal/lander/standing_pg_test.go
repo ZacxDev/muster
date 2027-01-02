@@ -96,8 +96,8 @@ func TestAskingAgainKeepsTheOwnersRefusal(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			w := newWorld(t, lander.ModeOn)
 			w.openWithDiff()
-			for i := 1; i <= 2; i++ {
-				if i == 2 {
+			for i := 1; i <= lander.MaxRounds; i++ {
+				if i > 1 {
 					w.gh.push(1)
 					w.gh.files[1][0].Patch = "@@ -0,0 +1 @@\n+package x"
 				}
@@ -107,18 +107,18 @@ func TestAskingAgainKeepsTheOwnersRefusal(t *testing.T) {
 				w.review(lander.VendorCodex, approve(), "")
 				w.tick()
 			}
-			if err := w.pg.Decide(w.ctx, w.want(1, lander.NeedsOwner).ID, lander.DecisionTurnDown, w.now); err != nil {
+			if err := w.pg.Decide(w.ctx, w.want(1, lander.NeedsOwner).ID, lander.DecisionTurnDown, "", w.now); err != nil {
 				t.Fatal(err)
 			}
 			how(w)
 			n := w.latestAsked()
 			w.passes(5)
-			c := w.want(n, lander.NeedsOwner) // for the two blocks; and it is held
+			c := w.want(n, lander.NeedsOwner) // for the blocks; and it is held
 			if !c.Held || w.gh.moves != 0 {
 				t.Fatalf("%+v, main moved %d times", c, w.gh.moves)
 			}
 			// Answering the one does not answer the other.
-			if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAllow, w.now); err != nil {
+			if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAllow, "", w.now); err != nil {
 				t.Fatal(err)
 			}
 			w.passes(4)
@@ -164,7 +164,7 @@ func TestTurningItDownReachesTheSameWorkUnderAnotherNumber(t *testing.T) {
 	c := w.want(1, lander.NeedsOwner)
 	again["the same commits under another number"](w)
 	w.want(2, lander.Waiting)
-	if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionTurnDown, w.now); err != nil {
+	if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionTurnDown, "", w.now); err != nil {
 		t.Fatal(err)
 	}
 	w.passes(3)
@@ -376,7 +376,8 @@ func TestAChangeToTheChecksNeedsItsOwner(t *testing.T) {
 	w := newWorld(t, lander.ModeOn)
 	w.gh.open(1)
 	w.gh.files[1] = []officership.File{{Path: "elsewhere.yml", Previous: ".github/workflows/ci.yml", Status: "renamed"}}
-	w.eng.Cfg.GatePaths = lander.DefaultGatePaths
+	w.gh.write(w.gh.branches["main"], ".github/workflows/ci.yml", ciBefore)
+	w.eng.Cfg.GatePaths = lander.DefaultGatePaths()
 	w.gh.open(2)
 	w.ask(1)
 	w.ask(2)
@@ -386,10 +387,10 @@ func TestAChangeToTheChecksNeedsItsOwner(t *testing.T) {
 	if c.Kind != lander.KindGate || !c.Core || len(c.GateFiles) != 1 {
 		t.Fatalf("%+v", c)
 	}
-	if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAllow, w.now); !errors.Is(err, lander.ErrDecision) {
+	if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAllow, "", w.now); !errors.Is(err, lander.ErrDecision) {
 		t.Fatalf("it may be landed past the reviewers: %v", err)
 	}
-	if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAllowGate, w.now); err != nil {
+	if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAllowGate, w.change(1).Shown(), w.now); err != nil {
 		t.Fatal(err)
 	}
 	w.tick()
@@ -400,7 +401,7 @@ func TestAChangeToTheChecksNeedsItsOwner(t *testing.T) {
 	w.ask(1)
 	w.passes(4)
 	w.want(1, lander.NeedsOwner) // the yes was for the other commit
-	if err := w.pg.Decide(w.ctx, w.change(1).ID, lander.DecisionAllowGate, w.now); err != nil {
+	if err := w.pg.Decide(w.ctx, w.change(1).ID, lander.DecisionAllowGate, w.change(1).Shown(), w.now); err != nil {
 		t.Fatal(err)
 	}
 	w.passes(3)
@@ -412,7 +413,7 @@ func TestTheCoreAndTheWatched(t *testing.T) {
 	for f, want := range map[string]string{
 		".github/workflows/ci.yml": "core", ".github/scripts/x.sh": "core", "tests/leakscan_denylist.txt": "core", "tests/goshard.py": "core", "tests/verdict.py": "core", "tests/verdict_test.py": "core",
 		"e2e/verdict.mjs": "core", "e2e/legs.mjs": "core", "e2e/spec-files.mjs": "core", "internal/lander/gate.go": "core", "internal/landreview/shown.go": "core",
-		"internal/api/lander_page.go": "core", "cmd/muster/lander.go": "core", "internal/db/migrations/0273_lander.sql": "core", "internal/db/migrations/0275_lander_reviewers.sql": "core",
+		"internal/api/lander_page.go": "core", "internal/officers/sensitive_match.go": "core", "internal/officership/sensitive_files.go": "core", "cmd/muster/lander.go": "core", "internal/db/migrations/0273_lander.sql": "core", "internal/db/migrations/0275_lander_reviewers.sql": "core",
 		"tests/gomtime.py": "watched", "tests/chart/x.py": "watched", "Makefile": "watched", "flake.nix": "watched", "e2e/lib/env.ts": "watched", "e2e/legs.json": "watched",
 		"e2e/package-lock.json": "core", "e2e/package.json": "core", "e2e/playwright.config.ts": "core", "e2e/lib/require-full.ts": "watched", "scripts/stamp-compose-version.sh": "watched", ".github/deadcode-ledger.txt": "watched",
 		"e2e/tests/cls.spec.ts": "", "internal/api/server.go": "", "internal/api/server_test.go": "", "docs/lander.md": "",
@@ -421,7 +422,7 @@ func TestTheCoreAndTheWatched(t *testing.T) {
 			return len(officership.SensitiveFiles(pats, []officership.File{{Path: f}})) > 0
 		}
 		got := ""
-		if is(lander.DefaultGatePaths) {
+		if is(lander.DefaultGatePaths()) {
 			got = "core"
 		} else if is(lander.DefaultWatchedPaths) {
 			got = "watched"
@@ -435,14 +436,14 @@ func TestTheCoreAndTheWatched(t *testing.T) {
 // TestAWatchedChangeLandsAloneAndAsksNobody; the reviewers are told.
 func TestAWatchedChangeLandsAloneAndAsksNobody(t *testing.T) {
 	w := newWorld(t, lander.ModeOn)
-	w.eng.Cfg.GatePaths, w.eng.Cfg.WatchedPaths = lander.DefaultGatePaths, lander.DefaultWatchedPaths
+	w.eng.Cfg.GatePaths, w.eng.Cfg.WatchedPaths = lander.DefaultGatePaths(), lander.DefaultWatchedPaths
 	w.gh.open(1)
 	w.gh.files[1] = append(w.gh.files[1], officership.File{Path: "tests/gomtime.py", Status: "modified", Patch: "+x"})
 	w.gh.open(2)
 	w.ask(1)
 	w.ask(2)
 	w.tick()
-	for _, v := range landverdict.Default {
+	for _, v := range landverdict.Default() {
 		c, ok, err := w.pg.ClaimReview(w.ctx, w.eng.Cfg.Pair(), v, w.now)
 		if err != nil || !ok || !slices.Equal(c.Checks, []string{"tests/gomtime.py"}) {
 			t.Fatalf("%s is handed %+v, %v, %v", v, c, ok, err)
@@ -506,7 +507,7 @@ func TestWhatIsLetThroughOnThePageIsTold(t *testing.T) {
 	w.gh.files[4][0].Path = "gate/x"
 	w.ask(4)
 	w.passes(6)
-	if err := w.pg.Decide(w.ctx, w.want(4, lander.NeedsOwner).ID, lander.DecisionAllowGate, w.now); err != nil {
+	if err := w.pg.Decide(w.ctx, w.want(4, lander.NeedsOwner).ID, lander.DecisionAllowGate, w.change(4).Shown(), w.now); err != nil {
 		t.Fatal(err)
 	}
 	last(lander.EventLet, "“Change 4”", "change the checks")
@@ -557,7 +558,7 @@ func TestAChangeNobodyCanReview(t *testing.T) {
 				t.Fatalf("the asker was told %d times", len(w.told.asker))
 			}
 			if x.state == lander.NeedsOwner {
-				if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAllow, w.now); err != nil {
+				if err := w.pg.Decide(w.ctx, c.ID, lander.DecisionAllow, "", w.now); err != nil {
 					t.Fatal(err)
 				}
 				w.tick()

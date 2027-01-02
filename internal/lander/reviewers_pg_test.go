@@ -133,7 +133,7 @@ func TestAChangeBeingTestedIsJudgedByTheSettingAsItIsNow(t *testing.T) {
 func TestTheOwnersWordOutlivesTheSetting(t *testing.T) {
 	w := newWorld(t, lander.ModeOn)
 	w.gh.open(1)
-	for range 2 {
+	for range lander.MaxRounds {
 		w.ask(1)
 		w.tick()
 		w.review(lander.VendorClaude, block(), "")
@@ -143,7 +143,7 @@ func TestTheOwnersWordOutlivesTheSetting(t *testing.T) {
 			w.gh.push(1)
 		}
 	}
-	if err := w.pg.Decide(w.ctx, w.want(1, lander.NeedsOwner).ID, lander.DecisionAllow, w.now); err != nil {
+	if err := w.pg.Decide(w.ctx, w.want(1, lander.NeedsOwner).ID, lander.DecisionAllow, "", w.now); err != nil {
 		t.Fatal(err)
 	}
 	w.tick()

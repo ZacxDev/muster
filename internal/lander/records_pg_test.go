@@ -83,7 +83,7 @@ func TestAnAmendedPushDoesNotShedAnInheritedHold(t *testing.T) {
 			w.ask(2)
 			if refuse {
 				w.passes(3)
-				if err := w.pg.Decide(w.ctx, w.want(1, lander.NeedsOwner).ID, lander.DecisionTurnDown, w.now); err != nil {
+				if err := w.pg.Decide(w.ctx, w.want(1, lander.NeedsOwner).ID, lander.DecisionTurnDown, "", w.now); err != nil {
 					t.Fatal(err)
 				}
 			} else {

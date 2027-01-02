@@ -21,6 +21,8 @@ type GitHub interface {
 	PRComments(ctx context.Context, n int) ([]officership.Comment, error)
 	PRCommits(ctx context.Context, n int) ([]officership.CommitDetail, error)
 	Compare(ctx context.Context, base, head string) (officership.Compare, error)
+	// FileAt is a file at a commit.
+	FileAt(ctx context.Context, path, ref string) ([]byte, error)
 	Tree(ctx context.Context, sha string) (map[string]string, error)
 	CommentTrail(ctx context.Context, n int) (officership.CommentTrail, error)
 	// Access is the repository's owner, read as the App.
@@ -376,7 +378,7 @@ func (p *pass) progress(ctx context.Context, b Batch) error {
 	if p.mode == ModeShadow {
 		return p.wouldLand(ctx, b, members)
 	}
-	return p.land(ctx, b, members)
+	return p.land(ctx, b, g)
 }
 
 // rerun runs a finished, not green batch's failed jobs again, once: GitHub's
@@ -484,8 +486,24 @@ func (p *pass) wouldLand(ctx context.Context, b Batch, members []Change) error {
 	return p.Store.EndBatch(ctx, p.l, b, members, "")
 }
 
-// land moves main to exactly the commit that was tested.
-func (p *pass) land(ctx context.Context, b Batch, members []Change) error {
+// land moves main to exactly the commit that was tested. 🔴 THE LAST DOOR: what
+// must be true of whatever lands is looked at here once more, whoever called it.
+func (p *pass) land(ctx context.Context, b Batch, g gate) error {
+	if g.state != gateGreen || g.run.SHA != b.HeadSHA {
+		return errors.New("its tests are not green on the commit that would land")
+	}
+	members, err := p.Store.Members(ctx, b) // as they are now
+	if err != nil {
+		return err
+	}
+	if len(members) == 0 || len(members) != b.Size {
+		return p.drop(ctx, b, "a change left it", nil)
+	}
+	if why, err := p.unapproved(ctx, members); err != nil {
+		return err
+	} else if why != "" {
+		return p.drop(ctx, b, why, nil)
+	}
 	if why, err := p.verifyChain(ctx, b, members); err != nil {
 		return err
 	} else if why != "" {
@@ -588,7 +606,7 @@ func (p *pass) checkMembers(ctx context.Context, b Batch) (members []Change, why
 }
 
 // unapproved is why members may not go on for want of an approval, "" when each
-// has both, or its owner's word instead.
+// has both, or its owner's word instead, and their yes where risk.go wants it.
 func (p *pass) unapproved(ctx context.Context, members []Change) (string, error) {
 	var ids []int64
 	for _, c := range members {
@@ -601,6 +619,16 @@ func (p *pass) unapproved(ctx context.Context, members []Change) (string, error)
 	for _, c := range members {
 		if !c.OwnerAllowed && judge(p.Cfg.Pair(), c, rs) != reviewsApproved {
 			return "a change in it lacks the approval of a reviewer that is needed now", nil
+		}
+		if len(c.GateFiles) == 0 {
+			continue
+		}
+		q, err := p.Store.Standing(ctx, c, p.Cfg.Pair())
+		if err != nil {
+			return "", err
+		}
+		if why, _ := asksOwner(p.Cfg.Pair(), c, rs, q); why != "" {
+			return "a change in it needs its owner's yes", nil
 		}
 	}
 	return "", nil
@@ -778,16 +806,18 @@ func (p *pass) consider(ctx context.Context, c *Change, l officership.Look) (boo
 				return false, err
 			}
 		}
-		rs, err := p.Store.Reviews(ctx, []int64{c.ID})
-		if err != nil {
-			return false, err
-		}
-		rs = p.Cfg.Counted(rs)
+	}
+	rs, err := p.Store.Reviews(ctx, []int64{c.ID})
+	if err != nil {
+		return false, err
+	}
+	rs = p.Cfg.Counted(rs)
+	if !c.OwnerAllowed {
 		switch judge(p.Cfg.Pair(), *c, rs) {
 		case reviewsBlocked:
 			c.Blocked, c.WaitingOn, c.Kind = true, "", KindReview
 			if c.Round >= MaxRounds {
-				c.State, c.Reason = NeedsOwner, "A reviewer found a problem again, after the first one was sent back."
+				c.State, c.Reason = NeedsOwner, fmt.Sprintf("Reviewers found a problem in it %d times. Each time before, it was sent back to be fixed.", c.Round)
 				return false, nil
 			}
 			c.State, c.EndedAt, c.Reason = Rejected, now, "A reviewer found a problem."
@@ -804,10 +834,8 @@ func (p *pass) consider(ctx context.Context, c *Change, l officership.Look) (boo
 		c.WaitingOn = tests
 		return false, nil
 	}
-	if len(c.GateFiles) > 0 && !c.GateAllowed {
-		c.State, c.Kind, c.WaitingOn = NeedsOwner, KindGate, ""
-		c.Reason = "It changes the checks that every change has to pass, so it needs your yes as well."
-		return false, nil
+	if ok, err := p.gateSays(ctx, c, rs); !ok || err != nil {
+		return false, err
 	}
 	c.WaitingOn = "It is ready, and waits for its turn."
 	return true, nil
