@@ -438,18 +438,24 @@ reads `GET /api/device/state` with its device credential and no signature
   you, and who a draft replies to (at most 10 of all these together); and
   whether you have a chief and how many of its replies are unread. The links
   open muster's own pages, and a mirrored session's names its computer and tmux
-  window. As before, it can also read an officer's draft while that draft's
+  window. **And, since the widget has tabs** (owner decision): **the titles of the
+  tasks and starts your chief has in flight**, with who has each and its state,
+  and **the titles of your own pages** with when each last changed (at most 20 of
+  each, and how many there are). As before, it can also read an officer's draft while that draft's
   card is open, and register an address of its own for this phone's
   notifications, which carry a question's text.
 - **What it still cannot read:** any chat or transcript, what a session said
   last before it asked, the command a session
   waits to run, a reply draft's or a message's text (beyond that open card), a
-  task's body, pages, files or settings. No other route takes the credential.
+  task's body, what a page holds or its share link, files or settings. A task
+  with no title is called by its first line, which is then sent as its title. No
+  other route takes the credential.
 - **What it still cannot do:** change anything about your work. Every action is
   signed by the phone's step-up key, the message to the chief included. The
   credential alone can only replace or remove its own push registration and
   unpair itself.
 - **Names and questions, or numbers only, per phone.** The default shows names.
+  Numbers only leaves out the titles too, and keeps how many there are.
   **Account → Devices** switches one phone to the counts alone, and only that
   signed-in page switches it, in either direction: the credential cannot turn
   the names back on.

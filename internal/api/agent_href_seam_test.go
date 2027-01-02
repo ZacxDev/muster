@@ -302,6 +302,9 @@ var agentHrefCallLedger = map[string]int{
 	// The fleet digest's Open session for an agent (fleet_read.go): its stop's
 	// conversation, or the bare page when it has none.
 	"AgentSessionHref ← internal/api/fleet_read.go:fleetSessionHref": 1,
+	// An agent the chief started, in a phone's summary, on its conversation (the
+	// stop's, else its latest, read once for them all).
+	"AgentSessionHref ← internal/api/phone_summary_more.go:Server.phoneWorkOf": 1,
 	// A chief chat's ask's tap target (attention_push_target.go): the chat that
 	// asked it, at its card (ui.AskInChatHref adds the fragment).
 	"AgentSessionHref ← internal/api/attention_push_target.go:Server.chiefChatAskPath": 1,

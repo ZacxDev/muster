@@ -151,6 +151,7 @@ func (s *Server) handlePagePublishAPI(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.pageLiveWake(pg.ID)
+	s.phonePagesChanged(pg.OwnerID)
 	if in.Notify {
 		s.pageUpdated(pagePublishSender(p.UserID, tok.ID), pageUpdatedRef{id: pg.ID, owner: pg.OwnerID, version: v.Version, title: pg.Title,
 			creator: pg.Creator, from: pagePublishFrom(tok.Name)})

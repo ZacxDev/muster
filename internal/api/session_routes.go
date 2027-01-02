@@ -805,6 +805,8 @@ func (s *Server) routeItem(ctx context.Context, chiefID, ownerID int64, it route
 		s.logger.Printf("routes: agent %d: route %s: %v", chiefID, what, err)
 		return plugins.Route{}, t, toolErr("the route could not be made")
 	}
+	// The session has it, or, when the paste below fails, nobody does.
+	defer s.phoneWorkChanged(ownerID)
 	by := "agent " + strconv.FormatInt(chiefID, 10)
 	switch {
 	case origin.Via == "", origin.ByChief:
@@ -1516,6 +1518,7 @@ func (s *Server) answerRoute(ctx context.Context, r plugins.Route, body string) 
 		return s.answerNoMailReviewRoute(ctx, r)
 	}
 	a, fresh, err := s.ext.Routes.AnswerRoute(ctx, r.RouteID, body)
+	defer s.phoneWorkChanged(r.OwnerID)
 	switch {
 	case err == nil:
 	case errors.Is(err, plugins.ErrInvalid):
@@ -1951,6 +1954,7 @@ func (s *Server) RouteTimeoutPass(ctx context.Context) (int, error) {
 		if !timedOut {
 			continue
 		}
+		s.phoneWorkChanged(r.OwnerID)
 		n++
 		if r.Error == plugins.RoutePRDeliveredError {
 			// A review the session had: handled, no hand-back owed (TimeOutRoute).
@@ -2067,6 +2071,7 @@ func (s *Server) routedPastePass(ctx context.Context) {
 			s.logger.Printf("routes: %s: fail (%s): %v", p.RouteID, why, err)
 			continue
 		}
+		s.phoneWorkChanged(p.OwnerID)
 		s.logger.Printf("routes: %s: failed: %s; handing it back to the chief", p.RouteID, why)
 		if it.State == sendqueue.Queued {
 			if _, err := s.ext.SendQueue.Cancel(octx, p.SendQueueID, now); err != nil && !errors.Is(err, sendqueue.ErrNotCancellable) {
@@ -2088,6 +2093,7 @@ func (s *Server) failCancelledRoute(ctx context.Context, routeID string) {
 	if _, err := s.ext.Routes.FailRoute(context.WithoutCancel(ctx), routeID, routePasteCancelled, routePasteCancelled); err != nil {
 		s.logger.Printf("routes: %s: fail on a cancelled message: %v (the sweep retries it)", routeID, err)
 	}
+	s.phoneWorkChanged(requestOwner(ctx))
 	s.kickRouteSweep()
 }
 

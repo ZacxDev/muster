@@ -725,6 +725,7 @@ func (s *Server) declineRoute(ctx context.Context, r plugins.Route, why string) 
 			"route with body alone, or do nothing and it goes back to the chief"}, http.StatusBadRequest
 	}
 	got, err := s.ext.Routes.DeclineRoute(ctx, r.RouteID, why)
+	s.phoneWorkChanged(r.OwnerID)
 	switch {
 	case err == nil:
 	case errors.Is(err, plugins.ErrInvalid):
